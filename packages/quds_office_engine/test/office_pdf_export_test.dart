@@ -916,6 +916,25 @@ void main() {
     expect(_pageCount(overridden), 1);
   });
 
+  test('native 100 percent print starts inside a whole-point left margin', () {
+    for (final (margin, textX) in [(0.75, 57.0), (0.52, 40.0)]) {
+      final sheet = SmlWorksheet(
+        name: 'Print',
+        sheetId: 1,
+        pageSetup: SmlPageSetup(marginLeftIn: margin),
+      );
+      sheet.cellA1('A1').value = 'Label';
+      final saved = SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet]));
+      final book = SheetDeserializer().readBytes(saved);
+      final pdf = PdfFile.open(OfficePrint.workbook(book));
+      final label = pdf
+          .displayList(0)
+          .runs
+          .singleWhere((run) => run.text == 'Label');
+      expect(label.x, closeTo(textX, 0.001));
+    }
+  });
+
   test('workbook print respects imported landscape paper and fit to page', () {
     final sheet = SmlWorksheet(
       name: 'Worksheet',

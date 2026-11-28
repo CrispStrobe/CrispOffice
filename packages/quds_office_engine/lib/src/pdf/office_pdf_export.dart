@@ -2328,7 +2328,9 @@ abstract final class OfficePdfExport {
             !setup.centerHorizontally &&
             !rtl) {
           if (scale == 1) {
-            printLeft = (left - 1e-9).ceilToDouble();
+            // Excel starts the grid at the first whole point inside the
+            // margin, even when the margin already lands on a whole point.
+            printLeft = (left + 1e-9).floorToDouble() + 1;
           } else if (!fit && options.scalePercentOverride == null) {
             if (fixedPrintPercent == 85 || fixedPrintPercent == 90) {
               final marginPoints = (left + 1e-9).floor();
