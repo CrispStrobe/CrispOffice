@@ -513,6 +513,10 @@ class SmlPageSetup {
   /// Print in draft quality.
   bool draft;
 
+  /// Horizontal and vertical device resolution stored in native XLSX.
+  int? importedHorizontalDpi;
+  int? importedVerticalDpi;
+
   /// Relationship to the source XLSX worksheet's native printer settings.
   String? importedPrinterSettingsRelationshipId;
 

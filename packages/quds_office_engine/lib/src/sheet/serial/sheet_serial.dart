@@ -374,6 +374,11 @@ class SheetDeserializer {
     }
   }
 
+  static int? _readPrintDpi(String? text) {
+    final dpi = text == null ? null : int.tryParse(text, radix: 10);
+    return dpi != null && dpi >= 0 && dpi <= 0xffffffff ? dpi : null;
+  }
+
   static String _elementText(XmlPullReader reader) {
     if (reader.isEmptyElement) {
       return '';
@@ -866,6 +871,12 @@ class SheetDeserializer {
         setup.fitToHeight =
             int.tryParse(reader.getAttribute('fitToHeight') ?? '') ??
             setup.fitToHeight;
+        setup.importedHorizontalDpi = _readPrintDpi(
+          reader.getAttribute('horizontalDpi'),
+        );
+        setup.importedVerticalDpi = _readPrintDpi(
+          reader.getAttribute('verticalDpi'),
+        );
         setup.blackAndWhite = reader.getAttribute('blackAndWhite') == '1';
         setup.draft = reader.getAttribute('draft') == '1';
         setup.useFirstPageNumber =
@@ -2539,6 +2550,9 @@ class SheetSerializer {
           'firstPageNumber': '${setup.firstPageNumber}',
         if (setup.blackAndWhite) 'blackAndWhite': '1',
         if (setup.draft) 'draft': '1',
+        if (setup.importedHorizontalDpi case final dpi?)
+          'horizontalDpi': '$dpi',
+        if (setup.importedVerticalDpi case final dpi?) 'verticalDpi': '$dpi',
         'r:id': ?printerSettingsId,
       },
     );

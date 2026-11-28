@@ -241,6 +241,33 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(reopened.scaleWithDocument, isFalse);
   });
 
+  test('XLSX page setup retains explicit device resolution', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final book = SmlWorkbook()..firstSheet.pageSetup = SmlPageSetup();
+    final source = SheetSerializer().write(book);
+    final part = source.getPart(sheetUri)!;
+    final worksheet = part.readText();
+    for (final (x, y, expectedX, expectedY) in [
+      ('0', '600', 0, 600),
+      ('300', '0', 300, 0),
+      ('-1', '4294967296', null, null),
+    ]) {
+      part.writeText(
+        worksheet.replaceFirst(
+          '<pageSetup ',
+          '<pageSetup horizontalDpi="$x" verticalDpi="$y" ',
+        ),
+      );
+      final imported = SheetDeserializer().read(source);
+      imported.firstSheet.pageSetup!.scale = 85;
+      final saved = SheetSerializer().write(imported);
+      final reopened = SheetDeserializer().read(saved).firstSheet.pageSetup!;
+      expect(reopened.scale, 85);
+      expect(reopened.importedHorizontalDpi, expectedX);
+      expect(reopened.importedVerticalDpi, expectedY);
+    }
+  });
+
   test('retains only a valid internal printer settings link in page setup', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     const settingsUri = '/xl/printerSettings/printerSettings1.bin';
