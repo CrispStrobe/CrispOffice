@@ -388,6 +388,31 @@ void main() {
     },
   );
 
+  test(
+    'strict XLSX recalculation retains typed native errors for unparsed formulas',
+    () {
+      final book = SmlWorkbook();
+      final sheet = book.firstSheet;
+      const formula = '-Unknown transport operator. Thank you.';
+      _formula(sheet, 'A1', formula, '#NAME?', type: SmlCellType.error);
+      _formula(sheet, 'A2', formula, '#NAME?', type: SmlCellType.string);
+      _formula(sheet, 'A3', 'IFERROR(A1,7)', 41);
+      _formula(sheet, 'A4', '1/0', '#NAME?', type: SmlCellType.error);
+      final source = SheetSerializer().writeBytes(book, recalculate: false);
+      final imported = SheetDeserializer().readBytes(source);
+      FormulaDepGraph(imported).recalculate(keepCachedOnUnsupported: false);
+
+      final saved = SheetSerializer().writeBytes(imported, recalculate: false);
+      final reopened = SheetDeserializer().readBytes(saved).firstSheet;
+      expect(reopened.cellA1('A1').formula, formula);
+      expect(reopened.cellA1('A1').type, SmlCellType.error);
+      expect(reopened.cellA1('A1').value, '#NAME?');
+      expect(reopened.cellA1('A2').value, startsWith('#ERROR!'));
+      expect(reopened.cellA1('A3').value, '#NAME?');
+      expect(reopened.cellA1('A4').value, '#DIV/0!');
+    },
+  );
+
   test('a missing dependent cache receives an explicit unsupported error', () {
     final book = SmlWorkbook();
     final sheet = book.firstSheet;
