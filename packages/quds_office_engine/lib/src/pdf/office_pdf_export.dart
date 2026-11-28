@@ -1849,12 +1849,24 @@ abstract final class OfficePdfExport {
     final styledDefaultRowHeight = authoredRows
         ? columnDefaultRowHeight()
         : null;
-    // Excel lays out automatic Aptos Narrow rows from the Normal font,
-    // independent of the cached default height stored for the worksheet grid.
-    final aptosDefaultRowHeight =
-        normalFont?.family.trim().toLowerCase() == 'aptos narrow'
-        ? (normalFont!.sizePoints * 1.25).roundToDouble()
-        : null;
+    // These Normal fonts use Excel print heights independently of the
+    // cached worksheet grid height.
+    const calibriRowHeights = <num, double>{
+      9: 12,
+      10: 14,
+      11: 14,
+      12: 15,
+      13: 16,
+      14: 18,
+      15: 19,
+      16: 20,
+    };
+    final normalFontFamily = normalFont?.family.trim().toLowerCase();
+    final normalDefaultRowHeight = switch (normalFontFamily) {
+      'aptos narrow' => (normalFont!.sizePoints * 1.25).roundToDouble(),
+      'calibri' => calibriRowHeights[normalFont!.sizePoints],
+      _ => null,
+    };
     double printRowHeight(int row) {
       final pixels = sheet.rowHeightAt(row);
       final points = _sheetPxToPt(pixels);
@@ -1876,7 +1888,7 @@ abstract final class OfficePdfExport {
           sheet.importedDefaultRowHeightPx != null &&
           !sheet.rowHeights.containsKey(row)) {
         return styledDefaultRowHeight ??
-            aptosDefaultRowHeight ??
+            normalDefaultRowHeight ??
             points.roundToDouble();
       }
       return (points + 1e-9).floorToDouble();
@@ -2535,19 +2547,25 @@ abstract final class OfficePdfExport {
                   splitMerge ||
                   (end != null && (anchor < firstCol || end > lastCol));
               final rawInset = size * 0.28;
-              // Aptos Narrow's native single-line baseline uses a whole-point
-              // inset before scaling, including the regular and bold faces.
-              final roundInset =
-                  authoredRows &&
-                  !wrap &&
-                  book.styles?.familyAt(stored.styleIndex)?.toLowerCase() ==
-                      'aptos narrow';
+              final family = book.styles
+                  ?.familyAt(stored.styleIndex)
+                  ?.trim()
+                  .toLowerCase();
+              // Excel quantizes these native single-line baselines before
+              // applying the worksheet print scale.
+              final printInset = authoredRows && !wrap
+                  ? switch (family) {
+                      'aptos narrow' => (rawInset / scale).round() * scale,
+                      'calibri' => (stored.fontSize / 4).round() * scale,
+                      _ => rawInset,
+                    }
+                  : rawInset;
+              final rowInset = authoredRows && family == 'calibri' && !wrap
+                  ? (rowBottomInset / scale).round() * scale
+                  : rowBottomInset;
               final bottomInset = math.max(
-                math.max(
-                  2,
-                  roundInset ? (rawInset / scale).round() * scale : rawInset,
-                ),
-                merge == null || merge.r0 == merge.r1 ? rowBottomInset : 0,
+                math.max(2, printInset),
+                merge == null || merge.r0 == merge.r1 ? rowInset : 0,
               );
               final clip = splitLabel
                   ? (

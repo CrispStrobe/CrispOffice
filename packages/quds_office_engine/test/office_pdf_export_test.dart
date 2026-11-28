@@ -1838,6 +1838,64 @@ void main() {
     expect(rowGap(), closeTo(16.5, 0.01));
   });
 
+  test('native Calibri print uses whole-point row heights and baselines', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: face, family: 'Calibri')],
+    );
+    for (final (size, printHeight, baselineInset) in [
+      (9, 12, 2),
+      (10, 14, 3),
+      (12, 15, 3),
+      (13, 16, 3),
+      (16, 20, 4),
+    ]) {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="$size"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Calibri', sheetId: 1)
+        ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginTopIn: 0.75)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(17);
+      for (final address in ['A1', 'A2']) {
+        sheet.cellA1(address)
+          ..value = 'X'
+          ..fontFamily = 'Calibri'
+          ..fontSize = size.toDouble()
+          ..hasExplicitStyleIndex = true;
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      List<double> baselines() {
+        final bytes = OfficePrint.workbook(book, fonts: fonts);
+        return [
+          for (final stream in _inflated(bytes))
+            for (final match in RegExp(
+              r'1 0 0 -1 53 ([0-9.]+) Tm',
+            ).allMatches(stream))
+              double.parse(match[1]!),
+        ];
+      }
+
+      final firstBaseline = 54 + printHeight - baselineInset;
+      expect(baselines(), [firstBaseline, firstBaseline + printHeight]);
+
+      book.firstSheet.importedDefaultRowHeightIsCustom = true;
+      final customBaseline = 54 + 17 - baselineInset;
+      expect(baselines(), [customBaseline, customBaseline + 17]);
+    }
+  });
+
   test(
     'native print sizes implicit columns in points and snaps the grid origin',
     () {
@@ -2011,7 +2069,7 @@ void main() {
 
     final raised = amountTop();
     blank.fontSize = 10;
-    expect(amountTop() - raised, closeTo(1.7, 0.02));
+    expect(amountTop() - raised, closeTo(2, 0.02));
   });
 
   test('native wrapped print labels use bottom alignment by default', () {
