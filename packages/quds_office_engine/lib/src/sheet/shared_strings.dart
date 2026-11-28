@@ -4,6 +4,18 @@ import '../xml/xml_reader.dart';
 import '../xml/xml_writer.dart';
 import 'styles/sml_styles.dart';
 
+final _spreadsheetEscape = RegExp(r'_x([0-9A-Fa-f]{4})_');
+final _spreadsheetLiteralEscape = RegExp(r'_(?=x[0-9A-Fa-f]{4}_)');
+
+String _decodeText(String text) => text.replaceAllMapped(
+  _spreadsheetEscape,
+  (match) => String.fromCharCode(int.parse(match[1]!, radix: 16)),
+);
+
+String _encodeText(String text) => text
+    .replaceAll(_spreadsheetLiteralEscape, '_x005F_')
+    .replaceAll('\r', '_x000D_');
+
 /// Native text and run properties for one imported XLSX string.
 class SmlRichString {
   SmlRichString._(this.text, this._source, this.runs);
@@ -22,9 +34,9 @@ class SmlRichString {
     final text = StringBuffer();
     for (final child in node.childElements) {
       if (child.localName == 't') {
-        text.write(child.text);
+        text.write(_readText(child));
       } else if (child.localName == 'r') {
-        final value = child.firstChild('t')?.text ?? '';
+        final value = _readText(child.firstChild('t'));
         text.write(value);
         runs.add(SmlRichStringRun._(value, child.firstChild('rPr')));
       }
@@ -38,6 +50,17 @@ class SmlRichString {
           ? null
           : SmlRichString._(visible, node, List.unmodifiable(runs)),
     );
+  }
+
+  static String _readText(XmlElement? element) {
+    if (element == null) return '';
+    final source = element.text;
+    // Preserve CR characters read from XML entities when we re-emit the
+    // original rich string. Literal CRs in XML text normalize to LF.
+    if (source.contains('\r')) {
+      element.text = source.replaceAll('\r', '_x000D_');
+    }
+    return _decodeText(source);
   }
 
   void _writeSharedItem(XmlWriter writer) {
@@ -156,7 +179,7 @@ class SharedStringTable {
   /// Reads the source indices without coalescing visually distinct strings.
   factory SharedStringTable.parse(String xml) {
     final table = SharedStringTable();
-    final reader = XmlPullReader(xml);
+    final reader = XmlPullReader(xml, preserveTextCarriageReturns: true);
     while (reader.next()) {
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'si') {
@@ -184,7 +207,7 @@ class SharedStringTable {
       w.writeStartElement('si');
       w.writeStartElement('t');
       w.writeAttribute('xml:space', 'preserve');
-      w.writeText(value);
+      w.writeText(_encodeText(value));
       w.writeEndElement();
       w.writeEndElement();
     }

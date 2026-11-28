@@ -139,6 +139,34 @@ void main() {
     expect(reopened.cellA1('A4').hyperlink, 'mailto:test@example.test');
   });
 
+  test('round-trips XLSX carriage returns and literal escape sequences', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final sheet = SmlWorksheet(name: 'Text', sheetId: 1)
+      ..cellA1('A1').value = 'First\r\nSecond _x000D_x005F_';
+    final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    final part = source.getPart(sheetUri)!;
+    part.writeText(
+      part.readText().replaceFirst('</sheetData>', '''
+<row r="2"><c r="A2" t="inlineStr"><is>
+  <r><rPr><b/></rPr><t>Rich&#13;
+Text</t></r><r><t>_x000D_End</t></r>
+</is></c></row></sheetData>'''),
+    );
+    final imported = SheetDeserializer().read(source);
+    final first = imported.firstSheet;
+    expect(first.cellA1('A1').asString, 'First\r\nSecond _x000D_x005F_');
+    expect(first.cellA1('A2').asString, 'Rich\r\nText\rEnd');
+
+    final saved = SheetSerializer().write(imported);
+    final strings = saved.getPart('/xl/sharedStrings.xml')!.readText();
+    expect(strings, contains('First_x000D_\nSecond'));
+    expect(strings, contains('Rich_x000D_\nText'));
+    final reopened = SheetDeserializer().read(saved).firstSheet;
+    expect(reopened.cellA1('A1').asString, first.cellA1('A1').asString);
+    expect(reopened.cellA1('A2').asString, first.cellA1('A2').asString);
+    expect(reopened.cellA1('A2').richString!.runs.first.bold, isTrue);
+  });
+
   test('defaults an omitted worksheet paper size to US Letter', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)

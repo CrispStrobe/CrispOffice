@@ -449,7 +449,10 @@ class SheetDeserializer {
     String sheetUri,
     SmlStyleSheet? styles,
   ) {
-    final XmlPullReader reader = XmlPullReader(xml);
+    final XmlPullReader reader = XmlPullReader(
+      xml,
+      preserveTextCarriageReturns: true,
+    );
     SmlCell? current;
     String? valueType;
     // `t="shared"` masters by `si`: formula text and the cell it is written for.
