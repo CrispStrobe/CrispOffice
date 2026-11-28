@@ -167,6 +167,32 @@ void main() {
     expect(SheetDeserializer().read(source).firstSheet.pageSetup!.paperSize, 9);
   });
 
+  test('keeps print preferences when header and footer text is empty', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final source = SheetSerializer().write(SmlWorkbook());
+    final part = source.getPart(sheetUri)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        '</worksheet>',
+        '<headerFooter alignWithMargins="0" scaleWithDoc="false"/></worksheet>',
+      ),
+    );
+
+    final book = SheetDeserializer().read(source);
+    expect(book.firstSheet.headerFooter!.isEmpty, isTrue);
+    final saved = SheetSerializer().write(book);
+    final sheet = XmlDocument.parse(saved.getPart(sheetUri)!.readText()).root!;
+    final element = sheet.firstChild('headerFooter')!;
+    expect(element.getAttribute('alignWithMargins'), '0');
+    expect(element.getAttribute('scaleWithDoc'), '0');
+    expect(element.childElements, isEmpty);
+
+    final reopened = SheetDeserializer().read(saved).firstSheet.headerFooter!;
+    expect(reopened.isEmpty, isTrue);
+    expect(reopened.alignWithMargins, isFalse);
+    expect(reopened.scaleWithDocument, isFalse);
+  });
+
   test('retains only a valid internal printer settings link in page setup', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     const settingsUri = '/xl/printerSettings/printerSettings1.bin';

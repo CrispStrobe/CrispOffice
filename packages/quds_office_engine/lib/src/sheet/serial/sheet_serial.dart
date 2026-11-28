@@ -2401,7 +2401,8 @@ class SheetSerializer {
     }
     _writePageSetup(w, sheet, printerSettingsId);
     final SmlHeaderFooter? hf = sheet.headerFooter;
-    if (hf != null && !hf.isEmpty) {
+    if (hf != null &&
+        (!hf.isEmpty || !hf.scaleWithDocument || !hf.alignWithMargins)) {
       w.writeStartElement('headerFooter');
       if (!hf.scaleWithDocument) w.writeAttribute('scaleWithDoc', '0');
       if (!hf.alignWithMargins) w.writeAttribute('alignWithMargins', '0');
