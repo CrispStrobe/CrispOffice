@@ -187,6 +187,57 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(reopened.viewDefaultGridColor, isTrue);
   });
 
+  test('preserves a selected worksheet tab without other view preferences', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final source = SheetSerializer().write(SmlWorkbook());
+    final part = source.getPart(sheetUri)!;
+    part.writeText(
+      part.readText().replaceFirst('<sheetData', '''
+<sheetViews><sheetView workbookViewId="0" tabSelected="true"/></sheetViews>
+<sheetData'''),
+    );
+
+    final book = SheetDeserializer().read(source);
+    book.firstSheet.cellA1('A1').value = 'Edited';
+    final saved = SheetSerializer().write(book);
+    final sheet = XmlDocument.parse(saved.getPart(sheetUri)!.readText()).root!;
+    final view = sheet.firstChild('sheetViews')!.firstChild('sheetView')!;
+    expect(view.getAttribute('tabSelected'), '1');
+  });
+
+  test('keeps printer defaults when a worksheet has only page margins', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final book = SmlWorkbook()..firstSheet.pageSetup = SmlPageSetup();
+    final source = SheetSerializer().write(book);
+    final part = source.getPart(sheetUri)!;
+    part.writeText(
+      part.readText().replaceFirst(RegExp(r'<pageSetup [^>]+/>'), ''),
+    );
+
+    final imported = SheetDeserializer().read(source);
+    imported.firstSheet.pageSetup!.marginLeftIn = 0.75;
+    final unchanged = SheetSerializer().write(imported);
+    final sheet = XmlDocument.parse(
+      unchanged.getPart(sheetUri)!.readText(),
+    ).root!;
+    expect(sheet.firstChild('pageMargins')!.getAttribute('left'), '0.75');
+    expect(sheet.firstChild('pageSetup'), isNull);
+
+    imported.firstSheet.pageSetup!.scale = 85;
+    final changed = SheetSerializer().write(imported);
+    final reopened = SheetDeserializer().read(changed).firstSheet.pageSetup!;
+    expect(reopened.scale, 85);
+    expect(reopened.paperSize, 9);
+
+    final explicit = SheetDeserializer().read(source);
+    explicit.firstSheet.pageSetup!.setExcelPaperSize(9);
+    final explicitSave = SheetSerializer().write(explicit);
+    expect(
+      explicitSave.getPart(sheetUri)!.readText(),
+      contains('paperSize="9"'),
+    );
+  });
+
   test('defaults an omitted worksheet paper size to US Letter', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)

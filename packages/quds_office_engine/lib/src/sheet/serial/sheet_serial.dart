@@ -464,6 +464,7 @@ class SheetDeserializer {
     final Map<String, ({String formula, SmlCellRef anchor})> shared =
         <String, ({String formula, SmlCellRef anchor})>{};
     SmlPageSetup? pageSetup;
+    var foundPageSetup = false;
     SmlPageSetup ensurePageSetup() => pageSetup ??= SmlPageSetup();
     SmlRange? conditionalRange;
     SmlConditionalRule? conditionalRule;
@@ -501,6 +502,11 @@ class SheetDeserializer {
           sheet.viewZoomPercent = zoom;
         }
         sheet.viewTopLeft = viewCell(reader.getAttribute('topLeftCell'));
+        sheet.viewTabSelected = switch (reader.getAttribute('tabSelected')) {
+          '1' || 'true' => true,
+          '0' || 'false' => false,
+          _ => null,
+        };
         sheet.viewShowGridlines = switch (reader.getAttribute(
           'showGridLines',
         )) {
@@ -850,6 +856,7 @@ class SheetDeserializer {
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'pageSetup') {
         final setup = ensurePageSetup();
+        foundPageSetup = true;
         setup.importedPrinterSettingsRelationshipId = reader.getAttribute(
           'id',
           namespaceUri: OfficeNamespaces.r,
@@ -1098,8 +1105,9 @@ class SheetDeserializer {
         if (target != null) sheet.cell(ref).hyperlink = target;
       }
     }
-    if (pageSetup != null) {
-      sheet.pageSetup = pageSetup;
+    if (pageSetup case final setup?) {
+      setup.importedWithoutPageSetup = !foundPageSetup;
+      sheet.pageSetup = setup;
     }
     SheetDrawingIo.readSheet(
       sheet,
@@ -2533,6 +2541,27 @@ class SheetSerializer {
         'footer': '${setup.footerMarginIn}',
       },
     );
+    final optionalSettings = <String, String>{
+      if (setup.printAcrossThenDown) 'pageOrder': 'overThenDown',
+      if (setup.useFirstPageNumber && setup.firstPageNumber != null)
+        'useFirstPageNumber': '1',
+      if (setup.useFirstPageNumber && setup.firstPageNumber != null)
+        'firstPageNumber': '${setup.firstPageNumber}',
+      if (setup.blackAndWhite) 'blackAndWhite': '1',
+      if (setup.draft) 'draft': '1',
+      if (setup.importedHorizontalDpi case final dpi?) 'horizontalDpi': '$dpi',
+      if (setup.importedVerticalDpi case final dpi?) 'verticalDpi': '$dpi',
+      'r:id': ?printerSettingsId,
+    };
+    if (setup.importedWithoutPageSetup &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        setup.scale == 100 &&
+        setup.fitToWidth == 1 &&
+        setup.fitToHeight == 1 &&
+        optionalSettings.isEmpty) {
+      return;
+    }
     w.writeEmptyElement(
       'pageSetup',
       attributes: <String, String>{
@@ -2541,19 +2570,9 @@ class SheetSerializer {
             ? 'landscape'
             : 'portrait',
         'scale': '${setup.scale}',
-        if (setup.printAcrossThenDown) 'pageOrder': 'overThenDown',
         'fitToWidth': '${setup.fitToWidth}',
         'fitToHeight': '${setup.fitToHeight}',
-        if (setup.useFirstPageNumber && setup.firstPageNumber != null)
-          'useFirstPageNumber': '1',
-        if (setup.useFirstPageNumber && setup.firstPageNumber != null)
-          'firstPageNumber': '${setup.firstPageNumber}',
-        if (setup.blackAndWhite) 'blackAndWhite': '1',
-        if (setup.draft) 'draft': '1',
-        if (setup.importedHorizontalDpi case final dpi?)
-          'horizontalDpi': '$dpi',
-        if (setup.importedVerticalDpi case final dpi?) 'verticalDpi': '$dpi',
-        'r:id': ?printerSettingsId,
+        ...optionalSettings,
       },
     );
   }
@@ -2596,6 +2615,7 @@ class SheetSerializer {
         sheet.viewZoomPercent == null &&
         sheet.viewTopLeft == null &&
         sheet.viewSelection == null &&
+        sheet.viewTabSelected == null &&
         sheet.viewShowGridlines == null &&
         sheet.viewDefaultGridColor == null) {
       return;
@@ -2603,6 +2623,9 @@ class SheetSerializer {
     w.writeStartElement('sheetViews');
     w.writeStartElement('sheetView');
     w.writeAttribute('workbookViewId', '0');
+    if (sheet.viewTabSelected case final selected?) {
+      w.writeAttribute('tabSelected', selected ? '1' : '0');
+    }
     if (sheet.viewShowGridlines case final show?) {
       w.writeAttribute('showGridLines', show ? '1' : '0');
     }

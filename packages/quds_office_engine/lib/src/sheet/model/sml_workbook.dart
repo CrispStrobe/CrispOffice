@@ -513,6 +513,9 @@ class SmlPageSetup {
   /// Print in draft quality.
   bool draft;
 
+  /// The imported worksheet had margins or print options but no page setup.
+  bool importedWithoutPageSetup = false;
+
   /// Horizontal and vertical device resolution stored in native XLSX.
   int? importedHorizontalDpi;
   int? importedVerticalDpi;
@@ -522,6 +525,7 @@ class SmlPageSetup {
 
   /// Applies a known Excel paper code while retaining unfamiliar codes.
   void setExcelPaperSize(int code) {
+    importedWithoutPageSetup = false;
     paperSize = code;
     final dimensions = switch (code) {
       1 => (8.5, 11.0),
@@ -711,6 +715,9 @@ class SmlWorksheet {
   int? viewZoomPercent;
   SmlCellRef? viewTopLeft;
   SmlCellRef? viewSelection;
+
+  /// Selection of this worksheet tab in the imported workbook view.
+  bool? viewTabSelected;
 
   /// Native worksheet gridline visibility and default-color preference.
   bool? viewShowGridlines;
