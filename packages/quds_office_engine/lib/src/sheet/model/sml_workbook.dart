@@ -708,6 +708,10 @@ class SmlWorksheet {
   SmlCellRef? viewTopLeft;
   SmlCellRef? viewSelection;
 
+  /// Native worksheet gridline visibility and default-color preference.
+  bool? viewShowGridlines;
+  bool? viewDefaultGridColor;
+
   /// Authored default row height in CSS pixels, before per-row overrides.
   double? importedDefaultRowHeightPx;
 

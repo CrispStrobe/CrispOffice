@@ -167,6 +167,26 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(reopened.cellA1('A2').richString!.runs.first.bold, isTrue);
   });
 
+  test('retains an XLSX view containing only gridline preferences', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final source = SheetSerializer().write(SmlWorkbook());
+    final part = source.getPart(sheetUri)!;
+    part.writeText(
+      part.readText().replaceFirst('<sheetData', '''
+<sheetViews><sheetView workbookViewId="0" showGridLines="false" defaultGridColor="1"/></sheetViews>
+<sheetData'''),
+    );
+
+    final saved = SheetSerializer().write(SheetDeserializer().read(source));
+    final root = XmlDocument.parse(saved.getPart(sheetUri)!.readText()).root!;
+    final view = root.firstChild('sheetViews')!.firstChild('sheetView')!;
+    expect(view.getAttribute('showGridLines'), '0');
+    expect(view.getAttribute('defaultGridColor'), '1');
+    final reopened = SheetDeserializer().read(saved).firstSheet;
+    expect(reopened.viewShowGridlines, isFalse);
+    expect(reopened.viewDefaultGridColor, isTrue);
+  });
+
   test('defaults an omitted worksheet paper size to US Letter', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)

@@ -496,6 +496,20 @@ class SheetDeserializer {
           sheet.viewZoomPercent = zoom;
         }
         sheet.viewTopLeft = viewCell(reader.getAttribute('topLeftCell'));
+        sheet.viewShowGridlines = switch (reader.getAttribute(
+          'showGridLines',
+        )) {
+          '1' || 'true' => true,
+          '0' || 'false' => false,
+          _ => null,
+        };
+        sheet.viewDefaultGridColor = switch (reader.getAttribute(
+          'defaultGridColor',
+        )) {
+          '1' || 'true' => true,
+          '0' || 'false' => false,
+          _ => null,
+        };
       }
       if (readingView &&
           reader.eventType == XmlEventType.startElement &&
@@ -2567,12 +2581,20 @@ class SheetSerializer {
         sheet.freezeCols <= 0 &&
         sheet.viewZoomPercent == null &&
         sheet.viewTopLeft == null &&
-        sheet.viewSelection == null) {
+        sheet.viewSelection == null &&
+        sheet.viewShowGridlines == null &&
+        sheet.viewDefaultGridColor == null) {
       return;
     }
     w.writeStartElement('sheetViews');
     w.writeStartElement('sheetView');
     w.writeAttribute('workbookViewId', '0');
+    if (sheet.viewShowGridlines case final show?) {
+      w.writeAttribute('showGridLines', show ? '1' : '0');
+    }
+    if (sheet.viewDefaultGridColor case final useDefault?) {
+      w.writeAttribute('defaultGridColor', useDefault ? '1' : '0');
+    }
     if (sheet.viewZoomPercent case final zoom?) {
       w.writeAttribute('zoomScale', '$zoom');
     }
