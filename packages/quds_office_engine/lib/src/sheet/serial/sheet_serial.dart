@@ -835,8 +835,10 @@ class SheetDeserializer {
         setup.orientation = reader.getAttribute('orientation') == 'landscape'
             ? SmlPageOrientation.landscape
             : SmlPageOrientation.portrait;
-        final paperSize = int.tryParse(reader.getAttribute('paperSize') ?? '');
-        if (paperSize != null) setup.setExcelPaperSize(paperSize);
+        final paperSize = reader.getAttribute('paperSize');
+        // CT_PageSetup defaults an omitted paperSize attribute to US Letter.
+        final paperCode = paperSize == null ? 1 : int.tryParse(paperSize);
+        if (paperCode != null) setup.setExcelPaperSize(paperCode);
         setup.printAcrossThenDown =
             reader.getAttribute('pageOrder') == 'overThenDown';
         setup.scale =

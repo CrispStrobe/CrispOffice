@@ -139,6 +139,34 @@ void main() {
     expect(reopened.cellA1('A4').hyperlink, 'mailto:test@example.test');
   });
 
+  test('defaults an omitted worksheet paper size to US Letter', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+      ..pageSetup = SmlPageSetup(fitToPage: true);
+    final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    final part = source.getPart(sheetUri)!;
+    final explicitA4 = part.readText();
+    expect(explicitA4, contains('paperSize="9"'));
+    expect(SheetDeserializer().read(source).firstSheet.pageSetup!.paperSize, 9);
+
+    part.writeText(explicitA4.replaceFirst(' paperSize="9"', ''));
+    final book = SheetDeserializer().read(source);
+    final setup = book.firstSheet.pageSetup!;
+    expect(setup.paperSize, 1);
+    expect(setup.paperWidthIn, 8.5);
+    expect(setup.paperHeightIn, 11);
+    expect(setup.fitToPage, isTrue);
+
+    final saved = SheetSerializer().write(book);
+    expect(saved.getPart(sheetUri)!.readText(), contains('paperSize="1"'));
+    final reopened = SheetDeserializer().read(saved).firstSheet.pageSetup!;
+    expect(reopened.paperWidthIn, 8.5);
+    expect(reopened.paperHeightIn, 11);
+
+    part.writeText(explicitA4.replaceFirst(RegExp(r'<pageSetup [^>]+/>'), ''));
+    expect(SheetDeserializer().read(source).firstSheet.pageSetup!.paperSize, 9);
+  });
+
   test('retains only a valid internal printer settings link in page setup', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     const settingsUri = '/xl/printerSettings/printerSettings1.bin';

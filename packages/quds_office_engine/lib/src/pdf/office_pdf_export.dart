@@ -2515,7 +2515,13 @@ abstract final class OfficePdfExport {
                   ? null
                   : _sheetDisplay(book, sheet, stored);
               if (shown == null || shown.text.isEmpty) continue;
-              final double size = math.max(4, stored!.fontSize * scale);
+              // Native fit-to-page jobs can legitimately print below 4 pt.
+              // A readability floor here changes wrapping and clips text in
+              // cells whose dimensions have already been scaled down.
+              final scaledSize = stored!.fontSize * scale;
+              final size = authoredRows
+                  ? scaledSize
+                  : math.max(4.0, scaledSize);
               final _TextAlign align = switch (stored.horizontalAlign) {
                 SmlHAlign.left => _TextAlign.left,
                 SmlHAlign.center => _TextAlign.center,

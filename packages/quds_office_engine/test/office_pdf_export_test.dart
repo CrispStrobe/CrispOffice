@@ -859,6 +859,33 @@ void main() {
     }
   });
 
+  test('imported worksheet fits text and cells at the same small scale', () {
+    final sheet = SmlWorksheet(
+      name: 'Wide',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(fitToPage: true),
+    );
+    sheet.printArea = SmlRange.parse('A1:D1');
+    for (var col = 0; col < 4; col++) {
+      sheet.setColumnWidth(col, 1000);
+    }
+    sheet.cellA1('A1')
+      ..value = 'Wide worksheet'
+      ..fontSize = 10;
+
+    final source = SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet]));
+    final book = SheetDeserializer().readBytes(source);
+    final bytes = OfficePrint.workbook(book, font: font);
+    final pdf = PdfFile.open(bytes);
+    expect(pdf.pageCount, 1);
+    final content = _inflated(bytes).join();
+    final fontSizes = RegExp(
+      r'/\S+ (\d+(?:\.\d+)?) Tf',
+    ).allMatches(content).map((match) => double.parse(match[1]!));
+    expect(fontSizes, isNotEmpty);
+    expect(fontSizes, everyElement(inExclusiveRange(0, 4)));
+  });
+
   test('workbook print respects imported landscape paper and fit to page', () {
     final sheet = SmlWorksheet(
       name: 'Worksheet',
