@@ -1948,6 +1948,9 @@ abstract final class OfficePdfExport {
       }
       scale = math.max(options.fitOverride == true ? 1e-9 : 0.01, scale);
     }
+    // At small print scales the usual device-space insets can consume
+    // the whole cell. Shrink those insets with the worksheet.
+    final cellInset = authoredRows ? math.min(1.0, 2 * scale) : 1.0;
     for (int i = 0; i < colPts.length; i++) {
       colPts[i] *= scale;
     }
@@ -2548,7 +2551,7 @@ abstract final class OfficePdfExport {
                   textSpan += colWAt(next);
                 }
               }
-              if (indent > 0 && indent >= textSpan - 2) continue;
+              if (indent > 0 && indent >= textSpan - 2 * cellInset) continue;
               final splitLabel =
                   splitMerge ||
                   (end != null && (anchor < firstCol || end > lastCol));
@@ -2570,17 +2573,18 @@ abstract final class OfficePdfExport {
                   ? (rowBottomInset / scale).round() * scale
                   : rowBottomInset;
               final bottomInset = math.max(
-                math.max(2, printInset),
+                math.max(2 * cellInset, printInset),
                 merge == null || merge.r0 == merge.r1 ? rowInset : 0,
               );
+              final cellLeft = x + cellInset;
+              final cellRight = x + textSpan - cellInset;
               final clip = splitLabel
                   ? (
-                      left: math.max(x + 1, printedLeft),
-                      right: math.min(
-                        x + textSpan - 1,
-                        printedLeft + printedWidth,
-                      ),
+                      left: math.max(cellLeft, printedLeft),
+                      right: math.min(cellRight, printedLeft + printedWidth),
                     )
+                  : authoredRows
+                  ? (left: cellLeft, right: cellRight)
                   : null;
               void paintLabel() {
                 if (splitLabel) {
@@ -2588,7 +2592,12 @@ abstract final class OfficePdfExport {
                   sink.canvas.clipRect(printedLeft, y, printedWidth, spanH);
                 }
                 sink.canvas.save();
-                sink.canvas.clipRect(x + 1, y + 1, textSpan - 2, spanH - 2);
+                sink.canvas.clipRect(
+                  cellLeft,
+                  y + cellInset,
+                  cellRight - cellLeft,
+                  spanH - 2 * cellInset,
+                );
                 final color = conditional.fontRgb ?? shown.color;
                 final rich = richLabelRuns(
                   stored,
@@ -2621,7 +2630,7 @@ abstract final class OfficePdfExport {
                       ? math.max(3, (stored.fontSize / 6 + 0.5).ceil())
                       : 2;
                   final padding = authoredRows
-                      ? math.max(1.0, inset * scale)
+                      ? math.max(cellInset, inset * scale)
                       : 3.0;
                   var available = textSpan - padding * 2 - indent;
                   final styles = book.styles;
@@ -2691,17 +2700,21 @@ abstract final class OfficePdfExport {
                           spanH -
                               (nativePlain
                                   ? bottomInset
-                                  : math.max(2, largest * 0.28)),
+                                  : math.max(2 * cellInset, largest * 0.28)),
                       };
-                  // A continuation page owns only its visible glyphs. A
-                  // full ActualText span would repeat the entire label there.
+                  // Use the full source label only when it fits inside this
+                  // cell and page. A clipped label exports its visible fragment.
                   final preserveLabel =
-                      nativePlain && shown.number == null && !splitLabel;
+                      nativePlain &&
+                      shown.number == null &&
+                      !splitLabel &&
+                      runX >= cellLeft &&
+                      runX + width <= cellRight;
                   if (preserveLabel) sink.canvas.beginActualText(shown.text);
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
-                        nativePlain && splitLabel && shown.number == null
+                        nativePlain && !preserveLabel && shown.number == null
                         ? <({int codePoint, double x, double advance})>[]
                         : null;
                     void emit(int codePoint, double x, double advance) {
@@ -2783,20 +2796,21 @@ abstract final class OfficePdfExport {
                       nativeBottomLines(stored, shown.text) &&
                           sheet.hasImportedAutomaticRowHeight(r) &&
                           (merge == null || merge.r0 == merge.r1)
-                      ? y + spanH - math.max(1.0, rowBottomInset)
+                      ? y + spanH - math.max(cellInset, rowBottomInset)
                       : null;
                   final native = wrap && nativeWrappedLabel(shown.text);
-                  final leftInset = (native ? 2 * scale : 3.0) + leadingIndent;
+                  final leftInset =
+                      (native ? 2 * scale : 3 * cellInset) + leadingIndent;
                   final rightInset =
                       (native
                           ? (align == _TextAlign.right ? 3 : 2) * scale
-                          : 3.0) +
+                          : 3 * cellInset) +
                       trailingIndent;
                   sink.drawText(
                     shown.text,
                     x + leftInset,
                     textVertical != null
-                        ? y + 1
+                        ? y + cellInset
                         : wrap
                         ? y + size
                         : y + spanH - bottomInset,
@@ -2817,7 +2831,7 @@ abstract final class OfficePdfExport {
                         ? null
                         : (
                             alignment: textVertical,
-                            height: spanH - 2,
+                            height: spanH - 2 * cellInset,
                             wrap: wrap,
                           ),
                   );

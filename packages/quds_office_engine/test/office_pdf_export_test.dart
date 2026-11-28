@@ -996,6 +996,7 @@ void main() {
       ..cellA1('E2').value = 'TopRight'
       ..cellA1('B6').value = 'BottomLeft'
       ..cellA1('E6').value = 'BottomRight';
+    sheet.setColumnWidth(4, 100);
     final book = SmlWorkbook(sheets: [sheet]);
     final package = OpcPackage.openBytes(SheetSerializer().writeBytes(book));
     final part = package.getPart('/xl/worksheets/sheet1.xml')!;
@@ -2448,6 +2449,33 @@ void main() {
       expect(left.last.y - right.last.y, closeTo(14, 0.01));
     },
   );
+
+  test('XLSX PDF omits text beyond the visible cell edge', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <cellXfs count="2"><xf/><xf><alignment vertical="top"/></xf></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(
+      name: 'Labels',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(scale: 10),
+      printArea: SmlRange.parse('A1:A2'),
+    );
+    sheet.setColumnWidth(0, 120);
+    sheet.cellA1('A1').value = 'Visible first cell with a hidden suffix';
+    sheet.cellA1('A2')
+      ..styleIndex = 1
+      ..value = 'Visible second cell with a hidden suffix';
+    final source = SheetSerializer().writeBytes(
+      SmlWorkbook(sheets: [sheet], styles: styles),
+    );
+    final book = SheetDeserializer().readBytes(source);
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final text = pdf.displayList(0).runs.map((run) => run.text).join();
+    expect(text, contains('Visible first'));
+    expect(text, contains('Visible second'));
+    expect(text, isNot(contains('hidden suffix')));
+  });
 
   test('fixed-scale XLSX print carries overflow onto continuation pages', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
