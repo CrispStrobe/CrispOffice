@@ -886,6 +886,36 @@ void main() {
     expect(fontSizes, everyElement(inExclusiveRange(0, 4)));
   });
 
+  test('imported fit-to-page paginates at the 10 percent minimum', () {
+    final sheet = SmlWorksheet(
+      name: 'Tall',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(fitToPage: true),
+      printArea: SmlRange.parse('A1:A32'),
+    );
+    for (var row = 0; row < 32; row++) {
+      sheet.setRowHeight(row, 400);
+      sheet.cell(SmlCellRef(0, row))
+        ..value = 'Row ${row + 1}'
+        ..fontSize = 10;
+    }
+
+    final source = SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet]));
+    final book = SheetDeserializer().readBytes(source);
+    final bytes = OfficePrint.workbook(book);
+    final pdf = PdfFile.open(bytes);
+    expect(pdf.pageCount, 2);
+    final lastPage = pdf.displayList(1).runs;
+    expect(lastPage.map((run) => run.text), contains('Row 32'));
+    expect(_inflated(bytes).join(), matches(RegExp(r' 1(?:\.0+)? Tf')));
+
+    final overridden = OfficePrint.workbook(
+      book,
+      options: const PdfSheetPrintOptions(fitOverride: true),
+    );
+    expect(_pageCount(overridden), 1);
+  });
+
   test('workbook print respects imported landscape paper and fit to page', () {
     final sheet = SmlWorksheet(
       name: 'Worksheet',

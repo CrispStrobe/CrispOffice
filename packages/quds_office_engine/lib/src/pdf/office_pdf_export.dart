@@ -1946,7 +1946,13 @@ abstract final class OfficePdfExport {
         // A width-only job retains its continuous scale and row pagination.
         scale = (scale * 100 + 1e-9).floor() / 100;
       }
-      scale = math.max(options.fitOverride == true ? 1e-9 : 0.01, scale);
+      // Saved Excel fit settings paginate once they reach the 10% floor.
+      final minimum = switch (options.fitOverride) {
+        true => 1e-9,
+        null when authoredFit => 0.10,
+        _ => 0.01,
+      };
+      scale = math.max(minimum, scale);
     }
     // At small print scales the usual device-space insets can consume
     // the whole cell. Shrink those insets with the worksheet.
