@@ -157,7 +157,18 @@ class SheetDeserializer {
     );
     final workbookXml = wb.readText();
     final XmlPullReader reader = XmlPullReader(workbookXml);
+    var foundWorkbookView = false;
     while (reader.next()) {
+      if (!foundWorkbookView &&
+          reader.eventType == XmlEventType.startElement &&
+          reader.depth == 3 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
+          reader.localName == 'workbookView') {
+        foundWorkbookView = true;
+        book.importedActiveSheetIndex = int.tryParse(
+          reader.getAttribute('activeTab') ?? '',
+        );
+      }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'workbookPr' &&
           reader.depth == 2) {
@@ -826,27 +837,24 @@ class SheetDeserializer {
           reader.localName == 'pane') {
         sheet.importedViewActivePane =
             reader.getAttribute('activePane') ?? 'topLeft';
-        // xSplit/ySplit are positional (1/20 pt) for frozen panes: Excel can
-        // write xSplit="1" while the frozen area is 36 columns wide. The
-        // authoritative anchor for a frozen pane is topLeftCell.
-        final String? state = reader.getAttribute('state');
-        final String? topLeft = reader.getAttribute('topLeftCell');
-        if (topLeft != null &&
-            (state == null || state == 'frozen' || state == 'frozenSplit')) {
-          final SmlCellRef anchor = SmlCellRef.parse(topLeft);
-          sheet.freezeCols = anchor.col.clamp(
-            0,
-            SmlWorksheet.excelColumnCount - 1,
-          );
-          sheet.freezeRows = anchor.row.clamp(
-            0,
-            SmlWorksheet.excelRowCount - 1,
-          );
-        } else {
-          final int x = int.tryParse(reader.getAttribute('xSplit') ?? '0') ?? 0;
-          final int y = int.tryParse(reader.getAttribute('ySplit') ?? '0') ?? 0;
-          sheet.freezeCols = x.clamp(0, SmlWorksheet.excelColumnCount - 1);
-          sheet.freezeRows = y.clamp(0, SmlWorksheet.excelRowCount - 1);
+        final state = reader.getAttribute('state');
+        final topLeft = viewCell(reader.getAttribute('topLeftCell'));
+        final columns = _paneSplit(reader.getAttribute('xSplit'));
+        final rows = _paneSplit(reader.getAttribute('ySplit'));
+        // frozenSplit can carry positional splits. Retain the imported
+        // anchor fallback for these and for older files that omit the state.
+        final anchorDefinesSplit =
+            topLeft != null && (state == null || state == 'frozenSplit');
+        sheet.freezeCols = (anchorDefinesSplit ? topLeft.col : columns).clamp(
+          0,
+          SmlWorksheet.excelColumnCount - 1,
+        );
+        sheet.freezeRows = (anchorDefinesSplit ? topLeft.row : rows).clamp(
+          0,
+          SmlWorksheet.excelRowCount - 1,
+        );
+        if (state == 'frozen' || anchorDefinesSplit) {
+          sheet.importedFrozenPaneTopLeft = topLeft;
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
@@ -1221,6 +1229,13 @@ class SheetDeserializer {
     _readSheetExtras(sheet, package, sheetUri);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
+  }
+
+  static int _paneSplit(String? raw) {
+    final value = double.tryParse(raw ?? '');
+    return value != null && value.isFinite && value == value.truncateToDouble()
+        ? value.toInt()
+        : 0;
   }
 
   static SmlRange? _sharedFormulaRange(String? address, SmlCellRef master) {
@@ -2868,7 +2883,10 @@ class SheetSerializer {
         attributes: {
           if (frozenCols) 'xSplit': '${sheet.freezeCols}',
           if (frozenRows) 'ySplit': '${sheet.freezeRows}',
-          'topLeftCell': SmlCellRef(sheet.freezeCols, sheet.freezeRows).a1,
+          'topLeftCell':
+              (sheet.frozenPaneTopLeft ??
+                      SmlCellRef(sheet.freezeCols, sheet.freezeRows))
+                  .a1,
           'activePane': activePane,
           'state': 'frozen',
         },

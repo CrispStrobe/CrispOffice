@@ -757,6 +757,18 @@ class SmlWorksheet {
 
   /// Native pane and selections in the primary worksheet view.
   String? importedViewActivePane;
+  SmlCellRef? importedFrozenPaneTopLeft;
+
+  /// First visible cell of the scrolling pane for the current split.
+  SmlCellRef? get frozenPaneTopLeft {
+    final topLeft = importedFrozenPaneTopLeft;
+    if (topLeft == null || (freezeCols == 0 && freezeRows == 0)) return null;
+    return SmlCellRef(
+      topLeft.col < freezeCols ? freezeCols : topLeft.col,
+      topLeft.row < freezeRows ? freezeRows : topLeft.row,
+    );
+  }
+
   final Map<String, SmlViewSelection> importedPaneSelections = {};
 
   /// Shared formula groups eligible for reuse on XLSX export.
@@ -1846,6 +1858,9 @@ class SmlWorkbook {
 
   /// sheets API.
   List<SmlWorksheet> sheets;
+
+  /// The active worksheet index saved in the primary XLSX workbook view.
+  int? importedActiveSheetIndex;
 
   /// sharedStrings API.
   List<String> sharedStrings;

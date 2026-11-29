@@ -12450,7 +12450,7 @@ class SheetEditorController extends OfficeController {
     SmlWorkbook? workbook,
     String? formulaLocale,
     super.config,
-    this._activeSheet = 0,
+    int? activeSheet,
     this.columnMetricsResolver = SheetFontMetrics.measure,
   }) : workbook = workbook ?? SmlWorkbook() {
     this.workbook.formulaLocale =
@@ -12461,17 +12461,7 @@ class SheetEditorController extends OfficeController {
       commitOnNewline: true,
     );
     this.workbook.resolveColumnMetrics(columnMetricsResolver);
-    if (this.workbook.sheets.isNotEmpty) {
-      final active = this
-          .workbook
-          .sheets[_activeSheet.clamp(0, this.workbook.sheets.length - 1)];
-      if (active.hidden) {
-        final firstVisible = this.workbook.sheets.indexWhere(
-          (sheet) => !sheet.hidden,
-        );
-        if (firstVisible >= 0) _activeSheet = firstVisible;
-      }
-    }
+    _activeSheet = _initialSheetIndex(activeSheet);
     if (this.workbook.sheets.isNotEmpty) _restoreSheetView();
     recalculateWorkbook();
   }
@@ -12507,7 +12497,7 @@ class SheetEditorController extends OfficeController {
     return resolved;
   }
 
-  int _activeSheet;
+  int _activeSheet = 0;
 
   @override
   set config(OfficeSurfaceConfig value) {
@@ -12739,8 +12729,7 @@ class SheetEditorController extends OfficeController {
     opened.formulaLocale ??= workbook.formulaLocale;
     workbook = opened;
     workbook.resolveColumnMetrics(columnMetricsResolver);
-    _activeSheet = workbook.sheets.indexWhere((sheet) => !sheet.hidden);
-    if (_activeSheet < 0) _activeSheet = 0;
+    _activeSheet = _initialSheetIndex();
     selectedDrawingIndex = null;
     _restoreSheetView();
     if (recalculate) {
@@ -12750,6 +12739,23 @@ class SheetEditorController extends OfficeController {
     notifyListeners();
   }
 
+  int _initialSheetIndex([int? requested]) {
+    final sheets = workbook.sheets;
+    final index = requested ?? workbook.importedActiveSheetIndex;
+    if (index != null &&
+        index >= 0 &&
+        index < sheets.length &&
+        !sheets[index].hidden) {
+      return index;
+    }
+    final selected = sheets.indexWhere(
+      (sheet) => !sheet.hidden && sheet.viewTabSelected == true,
+    );
+    if (selected >= 0) return selected;
+    final firstVisible = sheets.indexWhere((sheet) => !sheet.hidden);
+    return firstVisible < 0 ? 0 : firstVisible;
+  }
+
   void _restoreSheetView() {
     final current = sheet;
     final scale = ((current.viewZoomPercent ?? 100) / 100).clamp(
@@ -12757,10 +12763,18 @@ class SheetEditorController extends OfficeController {
       viewport.clampMax,
     );
     viewport.scale = scale;
-    final start = current.viewTopLeft;
+    final paneStart = current.frozenPaneTopLeft;
+    final start = paneStart ?? current.viewTopLeft;
     viewport.origin = start == null
         ? Offset.zero
-        : Offset(current.columnLeft(start.col), current.rowTop(start.row)) *
+        : Offset(
+                current.columnLeft(start.col) -
+                    current.columnLeft(
+                      paneStart == null ? 0 : current.freezeCols,
+                    ),
+                current.rowTop(start.row) -
+                    current.rowTop(paneStart == null ? 0 : current.freezeRows),
+              ) *
               scale;
     selection.selectCell(
       current.viewSelection ?? start ?? const SmlCellRef(0, 0),
