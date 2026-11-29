@@ -320,6 +320,13 @@ abstract final class StudioShortcutCatalog {
       key: LogicalKeyboardKey.digit5,
     ),
     StudioShortcutAction(
+      id: 'view.formattingMarks',
+      label: 'Show/Hide Formatting Marks',
+      key: LogicalKeyboardKey.digit8,
+      shift: true,
+      macShift: false,
+    ),
+    StudioShortcutAction(
       id: 'insert.pageBreak',
       label: 'Page break',
       key: LogicalKeyboardKey.enter,

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:desktop_drop/desktop_drop.dart' as desktop;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -158,6 +159,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     StudioLanguage.ar => ar,
   };
   var _wordRulers = true;
+  var _showWordFormattingMarks = false;
   var _sheetGridlines = true;
   var _sheetHeaders = true;
   var _slideHandles = true;
@@ -174,7 +176,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   OfficeLengthUnit _lengthUnit = OfficeLengthUnit.millimeters;
   var _showAnimPane = true;
   var _showSheetNav = true;
-  var _showPasteOptions = false;
+  Timer? _pasteOptionsTimer;
+  bool get _showPasteOptions =>
+      _app == SuiteApp.word &&
+      _canMutate &&
+      _pasteOptionsTimer != null &&
+      _word.canFormatLastPaste;
   final GlobalKey _settingsButtonKey = GlobalKey();
   final GlobalKey _themeScopeKey = GlobalKey();
   final GlobalKey _accountButtonKey = GlobalKey();
@@ -375,6 +382,31 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _rebuild();
   }
 
+  final _wordViewportPage = ValueNotifier<int>(0);
+  late final _wordStatusChanges = Listenable.merge([_word, _wordViewportPage]);
+  double _wordPointerScale = 1;
+
+  void _wordViewportChanged() {
+    final page = _word.visiblePageIndex;
+    final previousPage = _wordViewportPage.value;
+    _wordViewportPage.value = page;
+    final scale = _word.viewport.scale;
+    if (_wordPointerScale != scale) {
+      _wordPointerScale = scale;
+      _word.refreshView();
+      return;
+    }
+    // Only the View ribbon's page navigation buttons depend on whether
+    // scrolling reached the first or last page.
+    final lastPage = _word.pageCount - 1;
+    if (_app == SuiteApp.word &&
+        _tab == _RibbonTab.view &&
+        ((previousPage == 0) != (page == 0) ||
+            (previousPage == lastPage) != (page == lastPage))) {
+      setState(() {});
+    }
+  }
+
   static const Duration _wordChromeSettle = Duration(milliseconds: 400);
   Timer? _wordChromeTimer;
   List<Object?>? _lastWordChromeKey;
@@ -408,7 +440,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       w.canRedo,
       w.isDirty,
       w.pageCount,
-      w.visiblePageIndex,
+      w.viewport.scale,
       at,
       w.documentCaret.isCollapsed,
       w.isEditingComment,
@@ -479,7 +511,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _rebuild() {
-    if (_app == SuiteApp.word) _lastWordChromeKey = _wordChromeKey();
+    if (_app == SuiteApp.word) {
+      _lastWordChromeKey = _wordChromeKey();
+      _wordPointerScale = _word.viewport.scale;
+      _wordViewportPage.value = _word.visiblePageIndex;
+    }
     _commentReviewTimer?.cancel();
     if (_commentContextMenu != null &&
         !(_commentContextIsCurrent?.call() ?? false)) {
@@ -600,6 +636,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _mode,
       _language,
       _wordRulers,
+      _showWordFormattingMarks,
       _sheetGridlines,
       _sheetHeaders,
       _slideHandles,
@@ -614,6 +651,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       mode: _mode,
       theme: _officeTheme,
       showRulers: _app == SuiteApp.word && _wordRulers,
+      showFormattingMarks: _app == SuiteApp.word && _showWordFormattingMarks,
       showFormulaBar: true,
       showGridHeaders: _sheetHeaders,
       showGridlines: _sheetGridlines,
@@ -638,6 +676,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   @override
   void dispose() {
+    _pasteOptionsTimer?.cancel();
+    _wordViewportPage.dispose();
     for (final access in _recentAccess.values) {
       unawaited(access.close());
     }
@@ -933,6 +973,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (controller is WordEditorController) {
       await controller.pasteFromClipboard(
         mode: mode,
+        offerFormatting: true,
         isCurrent: () =>
             mounted &&
             _wordRouteIsCurrent &&
@@ -943,9 +984,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     } else {
       await controller.pasteFromClipboard(mode: mode);
     }
-    if (mounted && identical(_active, controller) && !_productivityActive) {
-      setState(() => _showPasteOptions = true);
+    if (mounted &&
+        identical(_active, controller) &&
+        !_productivityActive &&
+        controller is WordEditorController &&
+        controller.canFormatLastPaste) {
+      _pasteOptionsTimer?.cancel();
+      setState(() {
+        _pasteOptionsTimer = Timer(const Duration(seconds: 10), () {
+          setState(_clearPasteOptions);
+        });
+      });
     }
+  }
+
+  void _clearPasteOptions() {
+    _pasteOptionsTimer?.cancel();
+    _pasteOptionsTimer = null;
+    _word.discardLastPasteFormatting();
   }
 
   Future<void> _showNativeDialog(Future<void> Function() open) async {
@@ -968,6 +1024,15 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _fileShortcut(LogicalKeyboardKey.keyN): _newActiveFile,
       _fileShortcut(LogicalKeyboardKey.keyO): _openFile,
       _fileShortcut(LogicalKeyboardKey.keyW): _closeActiveFile,
+    },
+    if (_app == SuiteApp.word) ...{
+      const SingleActivator(LogicalKeyboardKey.digit8, meta: true):
+          _toggleWordFormattingMarks,
+      const SingleActivator(
+        LogicalKeyboardKey.digit8,
+        control: true,
+        shift: true,
+      ): _toggleWordFormattingMarks,
     },
     const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
         _saveFileAs,
@@ -1538,6 +1603,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (!_hasActiveFile) return false;
     if (id.startsWith('file.')) return _fileActionsAvailable;
     final textInput = _focusedTextInput != null;
+    if (id == 'view.formattingMarks') {
+      return _app == SuiteApp.word && !_printPreview && !textInput;
+    }
     final commentFormatting =
         id == 'format.bold' ||
         id == 'format.italic' ||
@@ -1622,6 +1690,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     'review.thesaurus': _word.requestThesaurus,
     'navigate.find': _openFind,
     'navigate.replace': _openReplace,
+    'view.formattingMarks': _toggleWordFormattingMarks,
     'view.zoomIn': _shortcutZoomIn,
     'view.zoomOut': _shortcutZoomOut,
     'view.zoomReset': _shortcutZoomReset,
@@ -1941,7 +2010,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       setState(() {
         _closedFiles.add(app);
         _findOpen = false;
-        _showPasteOptions = false;
+        _clearPasteOptions();
       });
       unawaited(StudioWindow.setTitle(_strings.appTitle));
     } finally {
@@ -4554,6 +4623,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         id: 'paragraph',
         title: _t('Paragraph', StudioStrings.de('Paragraph'), 'فقرة'),
         children: <Widget>[
+          IconButton(
+            tooltip: _t(
+              'Show/Hide Formatting Marks',
+              'Formatierungszeichen ein-/ausblenden',
+              'إظهار/إخفاء علامات التنسيق',
+            ),
+            isSelected: _showWordFormattingMarks,
+            onPressed: _toggleWordFormattingMarks,
+            icon: const Text('¶', style: TextStyle(fontSize: 20)),
+          ),
           _icon(
             Icons.straighten,
             _t(
@@ -8981,21 +9060,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             ),
             const SizedBox(width: 12),
             TextButton(
-              onPressed: () => _pasteMode(OfficePasteMode.keepSource),
+              onPressed: () =>
+                  _word.formatLastPaste(OfficePasteMode.keepSource),
               child: Text(strings.pasteKeepSource),
             ),
             TextButton(
-              onPressed: () => _pasteMode(OfficePasteMode.mergeFormatting),
+              onPressed: () =>
+                  _word.formatLastPaste(OfficePasteMode.mergeFormatting),
               child: Text(strings.pasteMerge),
             ),
             TextButton(
-              onPressed: () => _pasteMode(OfficePasteMode.keepTextOnly),
+              onPressed: () =>
+                  _word.formatLastPaste(OfficePasteMode.keepTextOnly),
               child: Text(strings.pasteTextOnly),
             ),
             const Spacer(),
             IconButton(
               tooltip: _strings.close,
-              onPressed: () => setState(() => _showPasteOptions = false),
+              onPressed: () => setState(_clearPasteOptions),
               icon: const Icon(Icons.close, size: 16),
             ),
           ],
@@ -11086,6 +11168,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _sheet.commitCellEdit();
   }
 
+  void _toggleWordFormattingMarks() {
+    setState(() => _showWordFormattingMarks = !_showWordFormattingMarks);
+    _wordFocus.requestFocus();
+  }
+
   void _newWord() {
     _wordPath = null;
     _wordName = 'Document1.docx';
@@ -11093,6 +11180,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       text: _t('New document', StudioStrings.de('New document'), 'مستند جديد'),
       rtl: _arabic,
     );
+    _word.document.paragraphs.single.properties
+      ..spacingAfter = 0
+      ..explicitSpacingAfter = true;
     _word.documentCaret.paragraphIndex = 0;
     _word.documentCaret.logicalIndex = 0;
     _word.documentCaret.collapseSelection();
@@ -11385,6 +11475,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                         !_opening &&
                         (kIsWeb ||
                             !Platform.environment.containsKey('FLUTTER_TEST')),
+                    fileDropBuilder: !kIsWeb && Platform.isMacOS
+                        ? _wordDesktopDropTarget
+                        : null,
+                    onViewportChanged: _wordViewportChanged,
                     onImageDropRejected: () => _toast(
                       _t(
                         'Some images could not be imported. Use a supported image up to 12 MB.',
@@ -11394,7 +11488,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     ),
                     onCommentContextMenuRequested: _showCommentCaretContext,
                     config: _printPreview
-                        ? _config.copyWith(mode: OfficeInteractionMode.viewing)
+                        ? _config.copyWith(
+                            mode: OfficeInteractionMode.viewing,
+                            showFormattingMarks: false,
+                          )
                         : _config,
                   ),
                   if (_printPreview) _wordPrintPreviewBanner(),
@@ -11487,6 +11584,50 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ),
       ),
     );
+  }
+
+  Widget _wordDesktopDropTarget(
+    Widget canvas,
+    Future<void> Function(Offset, List<WordDroppedFile>) importFiles,
+  ) {
+    // desktop_drop owns the macOS view registered for Finder file drags.
+    return desktop.DropTarget(
+      onDragDone: (event) => unawaited(
+        importFiles(event.globalPosition, [
+          for (final file in event.files.whereType<desktop.DropItemFile>())
+            (read) => _readWordDropFile(file, read),
+        ]),
+      ),
+      child: canvas,
+    );
+  }
+
+  Future<Uint8List?> _readWordDropFile(
+    desktop.DropItemFile file,
+    Future<Uint8List?> Function(String) read,
+  ) async {
+    final bookmark = file.extraAppleBookmark;
+    if (bookmark == null || bookmark.isEmpty) return read(file.path);
+    final drop = desktop.DesktopDrop.instance;
+    var accessed = false;
+    try {
+      try {
+        accessed = await drop.startAccessingSecurityScopedResource(
+          bookmark: bookmark,
+        );
+      } on PlatformException {
+        // Finder may also have granted direct access to this path.
+      }
+      return await read(file.path);
+    } finally {
+      if (accessed) {
+        try {
+          await drop.stopAccessingSecurityScopedResource(bookmark: bookmark);
+        } on PlatformException {
+          // A native bookmark failure must not discard an otherwise valid file.
+        }
+      }
+    }
   }
 
   Widget _wordPrintPreviewBanner() {
@@ -13612,7 +13753,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       // Caret paragraph and page change while typing without
                       // a workspace rebuild (see _rebuildWord).
                       child: _ThrottledStatusText(
-                        listenable: _word,
+                        listenable: _wordStatusChanges,
                         label: () => _opening
                             ? _openStatusLabel
                             : (_isSaving
