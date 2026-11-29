@@ -4522,6 +4522,7 @@ String? _brokenLineActualText(
   String source,
   BrokenLine line, {
   required bool first,
+  bool preservePaintedText = false,
 }) {
   var start = line.logicalStart;
   final end = line.logicalEnd;
@@ -4533,14 +4534,13 @@ String? _brokenLineActualText(
         .where((glyph) => glyph.codePoint >= 32)
         .map((glyph) => glyph.codePoint),
   );
-  return text == painted ? null : text;
+  return !preservePaintedText && text == painted ? null : text;
 }
 
 // Preserve logical source order for visible shaped glyphs. Avoid taking a
 // single substring across bidi runs, which can contain off-page characters.
 String? _sheetFragmentActualText(String source, Iterable<ShapedGlyph> glyphs) {
   final ordered = glyphs.toList();
-  final painted = String.fromCharCodes(ordered.map((glyph) => glyph.codePoint));
   ordered.sort((a, b) => a.logicalIndex.compareTo(b.logicalIndex));
   final text = StringBuffer();
   var end = 0;
@@ -4557,7 +4557,7 @@ String? _sheetFragmentActualText(String source, Iterable<ShapedGlyph> glyphs) {
     end = next;
   }
   final logical = text.toString();
-  return logical.isEmpty || logical == painted ? null : logical;
+  return logical.isEmpty ? null : logical;
 }
 
 bool _invisibleSourceRange(String source, int start, int end) =>
@@ -5006,7 +5006,14 @@ class _PageSink {
           }
         }
         final logicalText = hidden == null
-            ? _brokenLineActualText(text, line, first: i == 0)
+            ? _brokenLineActualText(
+                text,
+                line,
+                first: i == 0,
+                // A native worksheet label is still one string when it
+                // paints as individually positioned glyphs.
+                preservePaintedText: sheetClip != null && !wrapText,
+              )
             : _sheetFragmentActualText(
                 text,
                 line.glyphs.where(

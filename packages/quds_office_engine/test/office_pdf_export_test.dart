@@ -2324,6 +2324,40 @@ void main() {
     });
   });
 
+  test(
+    'native centered worksheet labels keep their visible PDF text together',
+    () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <cellXfs count="1"><xf applyAlignment="1">
+    <alignment horizontal="center" vertical="center"/>
+  </xf></cellXfs>
+</styleSheet>""");
+      final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1:A2');
+      sheet.setColumnWidth(0, 160);
+      sheet.cellA1('A1')
+        ..value = 'Centered label'
+        ..horizontalAlign = SmlHAlign.center;
+      sheet.cellA1('A2')
+        ..value = 'LEFTEND xxxxxxxxxxx center xxxxxxxxxxx RIGHTEND'
+        ..horizontalAlign = SmlHAlign.center;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      final labels = pdf.displayList(0).runs.map((run) => run.text).toList();
+      expect(labels, hasLength(2));
+      expect(labels.first, 'Centered label');
+      expect(labels.last, contains('center'));
+      expect(labels.last, isNot(contains('LEFTEND')));
+      expect(labels.last, isNot(contains('RIGHTEND')));
+    },
+  );
+
   test('native vertical alignment positions PDF cell text', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
