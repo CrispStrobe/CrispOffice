@@ -64,7 +64,8 @@ class FormulaDepGraph {
     Object? evaluateCell(SmlWorksheet sheet, SmlCellRef ref) {
       final key = _key(sheet, ref);
       if (results.containsKey(key)) return results[key];
-      final SmlCell cell = sheet.cell(ref);
+      final cell = sheet.cellOrNull(ref);
+      if (cell == null) return null;
       if (cell.formula == null || cell.formula!.isEmpty) {
         final value = cell.value;
         return cell.type == SmlCellType.error && value is String

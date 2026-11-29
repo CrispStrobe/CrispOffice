@@ -47,6 +47,74 @@ void main() {
     expect(reopened.sheets[1].cellA1('A1').value, 21);
   });
 
+  test('reading missing formula inputs leaves the worksheet sparse', () {
+    final book = SmlWorkbook();
+    final sheet = book.firstSheet;
+    sheet.cellA1('A1').value = 7;
+    _formula(sheet, 'A5', 'SUM(A1:B4)', null);
+    _formula(sheet, 'B5', 'Z20', null);
+    _formula(sheet, 'C5', 'FORMULATEXT(Z20)', null);
+
+    final context = FormulaContext(
+      workbook: book,
+      sheet: sheet,
+      origin: const SmlCellRef(25, 19),
+    );
+    expect(FormulaEvaluator.evaluate('SUM(A1:B4)', context), 7);
+    expect(FormulaEvaluator.evaluate('CELL("type")', context), 'b');
+    expect(FormulaEvaluator.evaluate('FORMULATEXT(Z20)', context), '#N/A');
+    expect(sheet.rows.keys, unorderedEquals([0, 4]));
+    expect(sheet.allCells.length, 4);
+
+    FormulaDepGraph(book).recalculate(keepCachedOnUnsupported: false);
+    expect(sheet.cellA1('A5').value, 7);
+    expect(sheet.cellA1('B5').value, 0);
+    expect(sheet.cellA1('C5').value, '#N/A');
+    expect(sheet.rows.keys, unorderedEquals([0, 4]));
+    expect(sheet.allCells.length, 4);
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    expect(reopened.firstSheet.rows.keys, unorderedEquals([0, 4]));
+    expect(reopened.firstSheet.allCells.length, 4);
+  });
+
+  test('SUM coerces scalar arguments and ignores text and logical cells', () {
+    final book = SmlWorkbook();
+    final sheet = book.firstSheet;
+    sheet.cellA1('A1').value = 15;
+    sheet.cellA1('A2').value = '5';
+    sheet.cellA1('A3').value = true;
+    book.namedRanges.add(
+      SmlNamedRange(
+        name: 'TextCell',
+        sheetName: sheet.name,
+        range: SmlRange.parse('A2'),
+      ),
+    );
+    final context = FormulaContext(
+      workbook: book,
+      sheet: sheet,
+      origin: const SmlCellRef(1, 0),
+    );
+    final expectations = {
+      'SUM(A1:A4)': 15,
+      'SUM(A:A)': 15,
+      'SUM(A2,A3,2)': 2,
+      'SUM("5",15,TRUE)': 21,
+      'SUM("not a number")': '#VALUE!',
+      'SUM(TextCell,2)': 2,
+      'SUM(INDIRECT("A2"),OFFSET(A2,0,0),INDEX(A1:A3,2),2)': 2,
+    };
+    for (final entry in expectations.entries) {
+      expect(
+        FormulaEvaluator.evaluate(entry.key, context),
+        entry.value,
+        reason: entry.key,
+      );
+    }
+  });
+
   test('whole-axis SUM preserves error and circular dependency semantics', () {
     final sheet = SmlWorksheet(name: 'Data', sheetId: 1);
     final book = SmlWorkbook(sheets: [sheet]);
