@@ -374,6 +374,12 @@ class SheetDeserializer {
     }
   }
 
+  static int? _readViewZoom(String? text, {bool allowAutomatic = false}) {
+    final zoom = text == null ? null : int.tryParse(text, radix: 10);
+    if (allowAutomatic && zoom == 0) return 0;
+    return zoom != null && zoom >= 10 && zoom <= 400 ? zoom : null;
+  }
+
   static int? _readPrintDpi(String? text) {
     final dpi = text == null ? null : int.tryParse(text, radix: 10);
     return dpi != null && dpi >= 0 && dpi <= 0xffffffff ? dpi : null;
@@ -497,10 +503,19 @@ class SheetDeserializer {
         foundView = readingView = true;
         final String? rtl = reader.getAttribute('rightToLeft');
         sheet.rightToLeft = rtl == '1' || rtl?.toLowerCase() == 'true';
-        final zoom = int.tryParse(reader.getAttribute('zoomScale') ?? '');
-        if (zoom != null && zoom >= 10 && zoom <= 400) {
-          sheet.viewZoomPercent = zoom;
-        }
+        sheet.viewZoomPercent = _readViewZoom(reader.getAttribute('zoomScale'));
+        sheet.viewNormalZoomPercent = _readViewZoom(
+          reader.getAttribute('zoomScaleNormal'),
+          allowAutomatic: true,
+        );
+        sheet.viewPageLayoutZoomPercent = _readViewZoom(
+          reader.getAttribute('zoomScalePageLayoutView'),
+          allowAutomatic: true,
+        );
+        sheet.viewPageBreakPreviewZoomPercent = _readViewZoom(
+          reader.getAttribute('zoomScaleSheetLayoutView'),
+          allowAutomatic: true,
+        );
         sheet.viewTopLeft = viewCell(reader.getAttribute('topLeftCell'));
         sheet.viewTabSelected = switch (reader.getAttribute('tabSelected')) {
           '1' || 'true' => true,
@@ -2620,6 +2635,9 @@ class SheetSerializer {
         sheet.freezeRows <= 0 &&
         sheet.freezeCols <= 0 &&
         sheet.viewZoomPercent == null &&
+        sheet.viewNormalZoomPercent == null &&
+        sheet.viewPageLayoutZoomPercent == null &&
+        sheet.viewPageBreakPreviewZoomPercent == null &&
         sheet.viewTopLeft == null &&
         sheet.viewSelection == null &&
         sheet.importedViewSelection == null &&
@@ -2642,6 +2660,15 @@ class SheetSerializer {
     }
     if (sheet.viewZoomPercent case final zoom?) {
       w.writeAttribute('zoomScale', '$zoom');
+    }
+    if (sheet.viewNormalZoomPercent case final zoom?) {
+      w.writeAttribute('zoomScaleNormal', '$zoom');
+    }
+    if (sheet.viewPageLayoutZoomPercent case final zoom?) {
+      w.writeAttribute('zoomScalePageLayoutView', '$zoom');
+    }
+    if (sheet.viewPageBreakPreviewZoomPercent case final zoom?) {
+      w.writeAttribute('zoomScaleSheetLayoutView', '$zoom');
     }
     if (sheet.viewTopLeft case final topLeft?) {
       w.writeAttribute('topLeftCell', topLeft.a1);

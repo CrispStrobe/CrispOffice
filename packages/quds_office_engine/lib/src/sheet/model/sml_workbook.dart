@@ -713,6 +713,12 @@ class SmlWorksheet {
 
   /// Native zoom and position saved in the primary Excel worksheet view.
   int? viewZoomPercent;
+
+  /// Native zoom presets for the other worksheet views. Zero is automatic.
+  int? viewNormalZoomPercent;
+  int? viewPageLayoutZoomPercent;
+  int? viewPageBreakPreviewZoomPercent;
+
   SmlCellRef? viewTopLeft;
   SmlCellRef? viewSelection;
 

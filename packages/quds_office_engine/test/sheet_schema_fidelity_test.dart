@@ -249,6 +249,46 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(view.getAttribute('tabSelected'), '1');
   });
 
+  test('XLSX preserves saved zoom presets independently of current zoom', () {
+    const uri = '/xl/worksheets/sheet1.xml';
+    final writer = SheetSerializer();
+    final source = writer.write(SmlWorkbook());
+    final part = source.getPart(uri)!;
+    final xml = part.readText();
+    part.writeText(
+      xml.replaceFirst('<sheetData', '''
+<sheetViews><sheetView workbookViewId="0" zoomScale="124" zoomScaleNormal="120"
+    zoomScalePageLayoutView="0" zoomScaleSheetLayoutView="85"/></sheetViews>
+<sheetData'''),
+    );
+    final book = SheetDeserializer().read(source);
+    expect(book.firstSheet.viewZoomPercent, 124);
+
+    book.firstSheet.viewZoomPercent = 150;
+    final saved = writer.write(book);
+    final view = XmlDocument.parse(
+      saved.getPart(uri)!.readText(),
+    ).root!.firstChild('sheetViews')!.firstChild('sheetView')!;
+    expect(view.getAttribute('zoomScale'), '150');
+    expect(view.getAttribute('zoomScaleNormal'), '120');
+    expect(view.getAttribute('zoomScalePageLayoutView'), '0');
+    expect(view.getAttribute('zoomScaleSheetLayoutView'), '85');
+
+    part.writeText(
+      xml.replaceFirst('<sheetData', '''
+<sheetViews><sheetView workbookViewId="0" zoomScaleNormal="120"
+    zoomScalePageLayoutView="401"/></sheetViews>
+<sheetData'''),
+    );
+    final presetsOnly = writer.write(SheetDeserializer().read(source));
+    final presets = XmlDocument.parse(
+      presetsOnly.getPart(uri)!.readText(),
+    ).root!.firstChild('sheetViews')!.firstChild('sheetView')!;
+    expect(presets.getAttribute('zoomScale'), isNull);
+    expect(presets.getAttribute('zoomScaleNormal'), '120');
+    expect(presets.getAttribute('zoomScalePageLayoutView'), isNull);
+  });
+
   test('keeps printer defaults when a worksheet has only page margins', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final book = SmlWorkbook()..firstSheet.pageSetup = SmlPageSetup();
