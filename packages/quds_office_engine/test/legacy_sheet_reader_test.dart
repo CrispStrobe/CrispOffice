@@ -108,6 +108,22 @@ void main() {
     }
   });
 
+  test('sheet-specific BIFF default height survives XLSX export', () {
+    for (final (twips, points) in [(260, 13.0), (0, 14.0)]) {
+      final book = LegacySheetReader.readBytes(
+        _legacyPrintWorkbook(defaultSheetRowTwips: twips),
+      );
+      final sheet = book.firstSheet;
+      final reopened = SheetDeserializer()
+          .readBytes(SheetSerializer().writeBytes(book, recalculate: false))
+          .firstSheet;
+      for (final version in [sheet, reopened]) {
+        expect(version.rowHeights, isEmpty);
+        expect(version.rowHeightAt(10), closeTo(points * 4 / 3, 0.001));
+      }
+    }
+  });
+
   test('undefined BIFF printer fields and malformed margins keep defaults', () {
     final setup = LegacySheetReader.readBytes(
       _legacyPrintWorkbook(noPrinterSettings: true),
@@ -164,7 +180,10 @@ void sharedFormulaTests() {
   });
 }
 
-Uint8List _legacyPrintWorkbook({bool noPrinterSettings = false}) {
+Uint8List _legacyPrintWorkbook({
+  bool noPrinterSettings = false,
+  int? defaultSheetRowTwips,
+}) {
   List<int> record(int op, List<int> data) => [
     op & 0xff,
     op >> 8,
@@ -176,7 +195,10 @@ Uint8List _legacyPrintWorkbook({bool noPrinterSettings = false}) {
     op,
     (ByteData(8)..setFloat64(0, value, Endian.little)).buffer.asUint8List(),
   );
-  final globals = record(0x0809, [0, 6, 5, 0]);
+  final globals = [
+    ...record(0x0809, [0, 6, 5, 0]),
+    ...record(0x0225, [0, 0, 280 & 0xff, 280 >> 8]),
+  ];
   final eof = record(0x000a, []);
   final name = 'Print'.codeUnits;
   final boundSheet = Uint8List(8 + name.length);
@@ -200,6 +222,13 @@ Uint8List _legacyPrintWorkbook({bool noPrinterSettings = false}) {
         ...record(0x0085, boundSheet),
         ...eof,
         ...record(0x0809, [0, 6, 0x10, 0]),
+        if (defaultSheetRowTwips != null)
+          ...record(0x0225, [
+            0,
+            0,
+            defaultSheetRowTwips & 0xff,
+            defaultSheetRowTwips >> 8,
+          ]),
         ...record(0x002a, [1, 0]),
         ...record(0x002b, [1, 0]),
         ...record(0x0081, [0, 1]),

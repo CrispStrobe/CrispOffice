@@ -331,11 +331,7 @@ class _BiffWorkbookParser {
         case 0x0042: // CODEPAGE
           break;
         case 0x0225: // DEFAULTROWHEIGHT
-          final reader = _Reader(record.data);
-          reader.u16(); // flags
-          _defaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
-            reader.u16() / 20,
-          );
+          _defaultRowHeightPx = _readDefaultRowHeight(_Reader(record.data));
         case 0x0085: // BOUNDSHEET
           final reader = _Reader(record.data);
           final position = reader.u32();
@@ -436,7 +432,8 @@ class _BiffWorkbookParser {
     SmlStyleSheet styles,
     Map<int, int> styleCache,
   ) {
-    final sheet = SmlWorksheet(name: bound.name, sheetId: sheetId);
+    final sheet = SmlWorksheet(name: bound.name, sheetId: sheetId)
+      ..importedDefaultRowHeightPx = _defaultRowHeightPx;
     if (bound.position <= 0 || bound.position >= bytes.length) {
       return sheet;
     }
@@ -453,7 +450,6 @@ class _BiffWorkbookParser {
     var paneRow = 0;
     var paneCol = 0;
     var frozen = false;
-    double? sheetDefaultRowHeight;
     Uint8List? sharedTokens;
     SmlCellRef? sharedOrigin;
     int sharedFirstRow = 0;
@@ -662,7 +658,7 @@ class _BiffWorkbookParser {
           reader.u16(); // last column
           final height = reader.u16() / 20;
           final px = SmlWorksheet.rowHeightFromExcel(height);
-          final baseline = sheetDefaultRowHeight ?? _defaultRowHeightPx;
+          final baseline = sheet.importedDefaultRowHeightPx;
           // ROW records are written for every used row; only non-default
           // heights are explicit formatting.
           if (height > 0 &&
@@ -742,15 +738,18 @@ class _BiffWorkbookParser {
           final options = reader.u16();
           frozen = (options & 0x0004) != 0;
         case 0x0225: // DEFAULTROWHEIGHT inside the worksheet substream
-          if (reader.remaining >= 4) {
-            reader.u16(); // flags
-            sheetDefaultRowHeight = SmlWorksheet.rowHeightFromExcel(
-              reader.u16() / 20,
-            );
-          }
+          sheet.importedDefaultRowHeightPx =
+              _readDefaultRowHeight(reader) ?? _defaultRowHeightPx;
       }
     }
     return sheet;
+  }
+
+  static double? _readDefaultRowHeight(_Reader reader) {
+    if (reader.remaining < 4) return null;
+    reader.u16(); // flags
+    final pixels = SmlWorksheet.rowHeightFromExcel(reader.u16() / 20);
+    return pixels > 0 && pixels <= SmlWorksheet.maxRowHeightPx ? pixels : null;
   }
 
   static bool _validPrintMargin(double margin) => margin >= 0 && margin < 49;
