@@ -436,7 +436,8 @@ class SmlAutoFilter {
         continue;
       }
       final int col = range.minCol + entry.key;
-      final String text = sheet.cell(SmlCellRef(col, row)).asString;
+      final String text =
+          sheet.cellOrNull(SmlCellRef(col, row))?.asString ?? '';
       if (entry.value.contains(text)) {
         return true;
       }

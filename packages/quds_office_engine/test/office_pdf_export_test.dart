@@ -916,6 +916,73 @@ void main() {
     expect(_pageCount(overridden), 1);
   });
 
+  test('XLSX PDF links only visible cells with web targets', () {
+    final sheet = SmlWorksheet(
+      name: 'Links',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(),
+      printArea: SmlRange.parse('A1:A7'),
+    );
+    final targets = [
+      'https://example.test/path?key=1#section',
+      'javascript:alert(1)',
+      'file:///private/document',
+      'https:///missing-host',
+      'https://name:secret@example.test/',
+      'http://example.test/hidden',
+      'http://example.test/second',
+      'https://example.test/excluded',
+    ];
+    for (final (index, target) in targets.indexed) {
+      sheet.cell(SmlCellRef(0, index))
+        ..value = 'Link'
+        ..hyperlink = target;
+    }
+    sheet.hiddenRows.add(5);
+    sheet.cellA1('A6').value = 'HiddenRowContent';
+    final source = SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet]));
+    final book = SheetDeserializer().readBytes(source);
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    expect(pdf.pageCount, 1);
+    final links = pdf.annotsOn(0);
+    expect(links.map((link) => link.uri), [targets[0], targets[6]]);
+    expect(links.first.rect.x, links.last.rect.x);
+    expect(links.first.rect.y, lessThan(links.last.rect.y));
+    expect(links.first.rect.width, greaterThan(0));
+    expect(
+      pdf.displayList(0).runs.map((run) => run.text).join(),
+      isNot(contains('HiddenRowContent')),
+    );
+    expect(links.first.rect.height, greaterThan(0));
+  });
+
+  test('filtered rows neither print their links nor create missing cells', () {
+    final sheet = SmlWorksheet(name: 'Filtered', sheetId: 1)
+      ..autoFilter = SmlAutoFilter(
+        range: SmlRange.parse('A1:B3'),
+        hiddenValues: {
+          0: {''},
+        },
+      );
+    sheet.cellA1('A1').value = 'Filter';
+    sheet.cellA1('A2').value = 'Keep';
+    sheet.cellA1('B2')
+      ..value = 'VisibleText'
+      ..hyperlink = 'https://example.test/visible';
+    sheet.cellA1('B3')
+      ..value = 'FilteredText'
+      ..hyperlink = 'https://example.test/filtered';
+
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet])),
+    );
+    final text = pdf.displayList(0).runs.map((run) => run.text).join();
+    expect(text, contains('VisibleText'));
+    expect(text, isNot(contains('FilteredText')));
+    expect(pdf.annotsOn(0).single.uri, 'https://example.test/visible');
+    expect(sheet.cellOrNull(const SmlCellRef(0, 2)), isNull);
+  });
+
   test('native 100 percent print starts inside a whole-point left margin', () {
     for (final (margin, textX) in [(0.75, 57.0), (0.52, 40.0)]) {
       final sheet = SmlWorksheet(

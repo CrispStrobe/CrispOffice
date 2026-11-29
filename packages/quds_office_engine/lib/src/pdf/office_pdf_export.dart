@@ -1336,6 +1336,21 @@ abstract final class OfficePdfExport {
     final band = setup == null ? 18.0 : 0.0;
     final headingH = showHeadings ? 14.0 : 0.0;
 
+    final filter = switch (sheet.autoFilter) {
+      final active? when active.enabled => active,
+      _ => null,
+    };
+    final filteredRows = <int, bool>{};
+    bool rowHidden(int row) =>
+        sheet.isRowHidden(row) ||
+        (filter != null &&
+            row > filter.range.minRow &&
+            row <= filter.range.maxRow &&
+            filteredRows.putIfAbsent(
+              row,
+              () => filter.isRowHidden(sheet, row),
+            ));
+
     final authoredRows = options.useWorksheetPageSetup && book.package != null;
     // An inferred native print range starts at A1, including empty leading
     // rows and columns. An explicit print area supplies its own origin.
@@ -1374,7 +1389,9 @@ abstract final class OfficePdfExport {
       }
 
       for (final cell in sheet.allCells) {
-        if (sheet.isColumnHidden(cell.ref.col)) continue;
+        if (sheet.isColumnHidden(cell.ref.col) || rowHidden(cell.ref.row)) {
+          continue;
+        }
         if (cell.hasContent ||
             (options.useWorksheetPageSetup &&
                 (cell.fillRgb.isNotEmpty ||
@@ -1624,7 +1641,11 @@ abstract final class OfficePdfExport {
       // Unwrapped labels in an inferred print area can extend the printable
       // range. This applies to both fitted and fixed-scale worksheet jobs.
       for (final cell in sheet.allCells) {
-        if (!cell.hasContent || sheet.isColumnHidden(cell.ref.col)) continue;
+        if (!cell.hasContent ||
+            sheet.isColumnHidden(cell.ref.col) ||
+            rowHidden(cell.ref.row)) {
+          continue;
+        }
         final shown = _sheetDisplay(book, sheet, cell);
         if (shown.text.isEmpty ||
             !canOverflow(cell, shown.number != null, wraps(cell, shown.text)) ||
@@ -1896,7 +1917,7 @@ abstract final class OfficePdfExport {
 
     final rowPts = [
       for (int row = minRow; row <= maxRow; row++)
-        math.max(4.0, printRowHeight(row)),
+        rowHidden(row) ? 0.0 : math.max(4.0, printRowHeight(row)),
     ];
 
     final double usableW = pageW - left - right - gutter;
@@ -2169,7 +2190,9 @@ abstract final class OfficePdfExport {
       // Preserve every intervening page. Borders and fills on empty cells
       // count, as do continuation pages of a marked merged cell.
       for (final cell in sheet.allCells) {
-        if (hasInk(cell) && !sheet.isColumnHidden(cell.ref.col)) {
+        if (hasInk(cell) &&
+            !sheet.isColumnHidden(cell.ref.col) &&
+            !rowHidden(cell.ref.row)) {
           mark(cell.ref.col, cell.ref.row);
         }
       }
@@ -2419,6 +2442,7 @@ abstract final class OfficePdfExport {
           var y = originY;
           for (int r = r0; r <= r1; r++) {
             final h = rowHAt(r);
+            if (h <= 0) continue;
             for (int c = minCol + cb.start; c <= minCol + cb.end; c++) {
               final cell = sheet.rows[r]?.cells[c];
               final edges = cell == null
@@ -2447,6 +2471,11 @@ abstract final class OfficePdfExport {
         }
 
         void paintRowRange(int r0, int r1, double originY) {
+          var rangeHeight = 0.0;
+          for (var r = r0; r <= r1; r++) {
+            rangeHeight += rowHAt(r);
+          }
+          final rangeBottom = math.min(originY + rangeHeight, pageH - bottom);
           var yCursor = originY;
           for (int r = r0; r <= r1; r++) {
             final double h = rowHAt(r);
@@ -2560,6 +2589,25 @@ abstract final class OfficePdfExport {
                 }
               }
               if (indent > 0 && indent >= textSpan - 2 * cellInset) continue;
+              if (_worksheetWebLink(stored.hyperlink) case final target?) {
+                final linkLeft = math.max(x, printedLeft);
+                final linkRight = math.min(
+                  x + spanW,
+                  printedLeft + printedWidth,
+                );
+                final linkBottom = math.min(y + spanH, rangeBottom);
+                if (linkRight > linkLeft && linkBottom > y) {
+                  sink.links.add(
+                    PdfLinkAnnot(
+                      x: linkLeft,
+                      y: y,
+                      width: linkRight - linkLeft,
+                      height: linkBottom - y,
+                      uri: target,
+                    ),
+                  );
+                }
+              }
               final splitLabel =
                   splitMerge ||
                   (end != null && (anchor < firstCol || end > lastCol));
@@ -3007,6 +3055,21 @@ abstract final class OfficePdfExport {
           : null,
       draw: draw,
     );
+  }
+
+  static final _invalidSheetUrlCharacter = RegExp(r'[\x00-\x20\x7f\\]');
+
+  static String? _worksheetWebLink(String? target) {
+    if (target == null || _invalidSheetUrlCharacter.hasMatch(target)) {
+      return null;
+    }
+    final uri = Uri.tryParse(target);
+    return uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https') &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty
+        ? target
+        : null;
   }
 
   static void _paintSheetRunUnderline(
