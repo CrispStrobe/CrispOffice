@@ -1637,6 +1637,27 @@ abstract final class OfficePdfExport {
           scale;
     }
 
+    ({double leading, double trailing}) textFormatInsets(
+      SmlCell cell,
+      double size,
+      double scale,
+    ) {
+      final spacers =
+          authoredRows && cell.value is String && cell.type != SmlCellType.error
+          ? book.styles?.textFormatSpacersAt(cell.styleIndex)
+          : null;
+      if (spacers == null) return (leading: 0, trailing: 0);
+      final run = plainLabelRun(cell, '', size, cell.fontRgb);
+      double measure(String glyphs) => glyphs.runes.fold<double>(
+        0,
+        (width, cp) => width + worksheetGlyphAdvance(run, cp, scale),
+      );
+      return (
+        leading: measure(spacers.leading),
+        trailing: measure(spacers.trailing),
+      );
+    }
+
     double worksheetRunWidth(
       _SheetLabelRun run,
       double scale, {
@@ -1711,8 +1732,14 @@ abstract final class OfficePdfExport {
                 (sum, run) => sum + worksheetRunWidth(run, 1),
               );
         final padding = authoredRows && runs.isNotEmpty ? 4.0 : 6.0;
+        final insets = textFormatInsets(cell, cell.fontSize, 1);
         var remaining =
-            width + padding + indentation(cell) - colPts[cell.ref.col - minCol];
+            width +
+            padding +
+            indentation(cell) +
+            insets.leading +
+            insets.trailing -
+            colPts[cell.ref.col - minCol];
         if (remaining <= 0) continue;
         final sourceFill = cellFill(cell.ref.col, cell.ref.row, cell);
         var end = cell.ref.col;
@@ -2865,8 +2892,14 @@ abstract final class OfficePdfExport {
               };
               final wrap = wraps(stored, shown.text);
               final indent = indentation(stored) * scale;
-              final leadingIndent = align == _TextAlign.left ? indent : 0.0;
-              final trailingIndent = align == _TextAlign.right ? indent : 0.0;
+              final insets = wrap || shown.number != null
+                  ? (leading: 0.0, trailing: 0.0)
+                  : textFormatInsets(stored, size, scale);
+              final leadingIndent =
+                  (align == _TextAlign.left ? indent : 0.0) + insets.leading;
+              final trailingIndent =
+                  (align == _TextAlign.right ? indent : 0.0) + insets.trailing;
+              final totalIndent = leadingIndent + trailingIndent;
               final vertical = book.styles?.verticalAlignAt(stored.styleIndex);
               final end = rowOverflow[anchor];
               var textSpan = spanW;
@@ -2882,7 +2915,9 @@ abstract final class OfficePdfExport {
                   textSpan += colWAt(next);
                 }
               }
-              if (indent > 0 && indent >= textSpan - 2 * cellInset) continue;
+              if (totalIndent > 0 && totalIndent >= textSpan - 2 * cellInset) {
+                continue;
+              }
               if (_worksheetWebLink(stored.hyperlink) case final target?) {
                 final linkLeft = math.max(x, printedLeft);
                 final linkRight = math.min(
@@ -2999,7 +3034,7 @@ abstract final class OfficePdfExport {
                   final padding = authoredRows
                       ? math.max(cellInset, inset * scale)
                       : 3.0;
-                  var available = textSpan - padding * 2 - indent;
+                  var available = textSpan - padding * 2 - totalIndent;
                   if (nativeNumeric && trailingSpacer != null) {
                     final run = runs.single;
                     // The formatted text contains a regular space for this

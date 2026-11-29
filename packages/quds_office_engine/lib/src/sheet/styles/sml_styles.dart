@@ -515,6 +515,27 @@ class SmlStyleSheet {
     return null;
   }
 
+  static final _textSpacerSection = RegExp(
+    r'^((?:_.)*)@((?:_.)*)$',
+    unicode: true,
+  );
+  static final _spacerGlyph = RegExp(r'_(.)', unicode: true);
+
+  /// Glyph widths reserved around a bare text placeholder in the fourth section.
+  ({String leading, String trailing})? textFormatSpacersAt(int styleIndex) {
+    final code = numberFormatCodeAt(styleIndex);
+    if (!code.contains('_') || !code.contains('@')) return null;
+    final sections = _numberFormatSections(code);
+    if (sections.length != 4) return null;
+    final spacer = _textSpacerSection.firstMatch(sections[3]);
+    if (spacer == null) return null;
+    String glyphs(int group) => _spacerGlyph
+        .allMatches(spacer.group(group)!)
+        .map((match) => match.group(1)!)
+        .join();
+    return (leading: glyphs(1), trailing: glyphs(2));
+  }
+
   /// format API.
   String format(
     Object? value,

@@ -3229,6 +3229,41 @@ void main() {
     }
   });
 
+  test('accounting text reserves glyph widths without inserting spaces', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="0;0;0;_-@_-"/></numFmts>
+  <cellXfs count="2"><xf/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 100);
+    sheet.cellA1('A1').value = 'Plain';
+    sheet.cellA1('A2')
+      ..value = 'Padded'
+      ..styleIndex = 1;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: face));
+    final runs = pdf.displayList(0).runs;
+    final plain = runs.singleWhere((run) => run.text == 'Plain');
+    final padded = runs.singleWhere((run) => run.text == 'Padded');
+    final metrics = FontMetrics(font: face, fontSizePoints: 11);
+    expect(
+      padded.x - plain.x,
+      closeTo(metrics.characterWidth(0x2d).round(), 0.01),
+    );
+    expect(book.firstSheet.cellA1('A2').value, 'Padded');
+  });
+
   test('native indent uses three Normal font spaces per level', () {
     final face = SfntFont.parse(
       File(
