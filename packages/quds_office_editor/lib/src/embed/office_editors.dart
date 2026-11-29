@@ -471,13 +471,14 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     _c.input.inputAllowed = _inputGuard;
     _c.detachInput();
     _ticker = createTicker((Duration elapsed) {
-      if (!_c.config.showsCaret) {
-        return;
-      }
+      if (!_c.config.showsCaret) return;
       final bool before = _c.caret.visible;
       _c.caret.tick(elapsed);
       if (before != _c.caret.visible && mounted) {
-        setState(() {});
+        final render = _canvasKey.currentContext?.findRenderObject();
+        if (render is RenderWordCanvas && render.hasFocus) {
+          render.repaintCaret();
+        }
       }
     })..start();
     _c.addListener(_onCtrl);
@@ -2436,6 +2437,9 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
                         onMoveDrawing: _c.previewDrawingMove,
                         onResizeDrawing: _c.previewDrawingResize,
                         onCommitDrawingTransform: _c.commitDrawingTransform,
+                        onViewportChanged: (zoomChanged) {
+                          if (zoomChanged) _c.refresh();
+                        },
                         onChanged: () {
                           _focus.requestFocus();
                           _c.refresh();
