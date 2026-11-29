@@ -1706,9 +1706,16 @@ abstract final class OfficePdfExport {
       final layout = sourceRow?.nativeLayout;
       final hasThickBorder =
           (layout?.thickTop ?? false) || (layout?.thickBottom ?? false);
-      // Automatic rows round to the nearest point. A thick horizontal
-      // border reserves space up to the next whole point.
-      var needed = hasThickBorder
+      // Fractional thick-bordered rows round up. Whole-point Calibri 12
+      // caches already include a grid allowance that Excel drops in print.
+      final cachedGridAllowance =
+          hasThickBorder &&
+          normalFontFamily == 'calibri' &&
+          normalFont?.sizePoints == 12 &&
+          stored == stored.roundToDouble();
+      var needed = cachedGridAllowance
+          ? stored - 1
+          : hasThickBorder
           ? (stored + 1e-9).floorToDouble() + 1
           : stored.roundToDouble();
       final cells = sourceRow?.cells;
@@ -1745,14 +1752,20 @@ abstract final class OfficePdfExport {
           largestBlank != null &&
           largestBlank.fontSize > largestPopulatedFont) {
         final style = largestBlank.styleIndex;
-        final blankHeight = rowMeasure.lineHeight(
-          largestBlank.fontSize,
-          family: book.styles?.familyAt(style),
-          bold: largestBlank.fontBold,
-          italic: book.styles?.italicAt(style) ?? false,
-        );
+        final family = book.styles?.familyAt(style);
         // A taller styled blank can set the row's minimum height.
-        needed = math.max(needed, (blankHeight + 2).ceilToDouble());
+        // The native row already accounts for blanks in its Normal font.
+        if (!(cachedGridAllowance &&
+            largestBlank.fontSize == normalFont?.sizePoints &&
+            family?.trim().toLowerCase() == normalFontFamily)) {
+          final blankHeight = rowMeasure.lineHeight(
+            largestBlank.fontSize,
+            family: family,
+            bold: largestBlank.fontBold,
+            italic: book.styles?.italicAt(style) ?? false,
+          );
+          needed = math.max(needed, (blankHeight + 2).ceilToDouble());
+        }
       }
       // Excel refits uniform, top-aligned Arial rows at the print widths.
       // The cached grid height can reflect a narrower, earlier layout.
@@ -1778,18 +1791,11 @@ abstract final class OfficePdfExport {
         final col = cell.ref.col;
         if (col < minCol || col > maxCol || !cell.hasContent) continue;
         if (sheet.isColumnHidden(col)) continue;
-        final merge = sheet.mergeAtRef(cell.ref);
-        if (merge != null && (merge.r0 != merge.r1 || merge.c0 != col)) {
-          continue;
-        }
+        // Excel keeps the cached height when wrapped text sits in a merge.
+        if (sheet.mergeAtRef(cell.ref) != null) continue;
         final shown = _sheetDisplay(book, sheet, cell);
         if (shown.text.isEmpty || !wraps(cell, shown.text)) continue;
-        var width = colPts[col - minCol];
-        if (merge != null) {
-          for (var next = col + 1; next <= math.min(merge.c1, maxCol); next++) {
-            width += colPts[next - minCol];
-          }
-        }
+        final width = colPts[col - minCol];
         final family = book.styles?.familyAt(cell.styleIndex);
         final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
         final rich = richLabelRuns(cell, shown.text, 1, shown.color);
@@ -1845,13 +1851,16 @@ abstract final class OfficePdfExport {
             book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.center;
         final measured = centeredCalibri
             ? lines * nativeLineAdvance(largest)
+            : cachedGridAllowance && native && lines == 1
+            ? nativeLineAdvance(largest) + 1
             : explicitLines
             ? lineBox + (lines - 1) * nativeLineAdvance(largest)
             : lines * lineBox;
         if (refitTopAlignedArial) {
           refittedHeight = math.max(
             refittedHeight,
-            (native ? lines * nativeLineAdvance(largest) : measured).toDouble(),
+            (native ? lines * nativeLineAdvance(largest) + 2 : measured)
+                .toDouble(),
           );
         }
         needed = math.max(needed, measured.toDouble());

@@ -2140,6 +2140,44 @@ void main() {
     expect(_pageCount(printSheet()), 2);
   });
 
+  test('native Calibri 12 print drops the cached thick-border allowance', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..printArea = SmlRange.parse('A1:A3')
+      ..pageSetup = SmlPageSetup();
+    for (final (row, height) in [17.0, 17.0, 26.0].indexed) {
+      sheet.cell(SmlCellRef(0, row)).value = row + 1;
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: true,
+      );
+      sheet.row(row).nativeLayout = (
+        styleIndex: null,
+        customFormat: false,
+        thickTop: false,
+        thickBottom: true,
+      );
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final marks = PdfFile.open(
+      OfficePrint.workbook(book, font: font),
+    ).displayList(0).runs;
+    expect(marks.map((run) => run.text), ['1', '2', '3']);
+    expect(marks[1].y - marks[0].y, closeTo(16, 0.01));
+    expect(marks[2].y - marks[1].y, closeTo(25, 0.01));
+  });
+
   test('automatic row height survives save and refits wrapped print text', () {
     final sheet = SmlWorksheet(name: 'Auto rows', sheetId: 1)
       ..printArea = SmlRange.parse('A1:A2')
