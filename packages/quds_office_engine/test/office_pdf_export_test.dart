@@ -1839,6 +1839,28 @@ void main() {
     expect((stroke.points[2].y - stroke.points[0].y).abs(), closeTo(1.6, 0.02));
   });
 
+  test('native worksheet print preserves a short custom spacer row', () {
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..printArea = SmlRange.parse('A1:A3')
+      ..pageSetup = SmlPageSetup();
+    for (final (row, points) in [20.0, 2.25, 20.0].indexed) {
+      sheet.rowHeights[row] = SmlWorksheet.rowHeightFromExcel(points);
+    }
+    sheet.cellA1('A1').value = 'Before';
+    sheet.cellA1('A2').value = 'Clipped';
+    sheet.cellA1('A3').value = 'After';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final text = PdfFile.open(
+      OfficePrint.workbook(book, font: font),
+    ).displayList(0).runs;
+    final before = text.singleWhere((run) => run.text == 'Before');
+    final after = text.singleWhere((run) => run.text == 'After');
+    expect(after.y - before.y, closeTo(22, 0.01));
+    expect(text.map((run) => run.text), isNot(contains('Clipped')));
+  });
+
   test('print quantizes imported row heights before packing a page', () {
     final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
       ..printArea = SmlRange.parse('A1:A3')
@@ -2175,6 +2197,106 @@ void main() {
       );
     }
     expect(_pageCount(printSheet()), 1);
+  });
+
+  test('Calibri automatic row caches convert to printer line heights', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="14"/><name val="Calibri"/></font>
+    <font><sz val="16"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="4">
+    <xf fontId="0"/>
+    <xf fontId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf fontId="1" applyFont="1"/>
+    <xf fontId="2" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..printArea = SmlRange.parse('A1:A6')
+      ..pageSetup = SmlPageSetup()
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.4);
+    sheet.setColumnWidth(0, 170);
+    sheet.cellA1('A1').value = 'Before';
+    sheet.cellA1('A2')
+      ..value = 'First\nSecond'
+      ..styleIndex = 1
+      ..wrapText = true;
+    sheet.cellA1('A3')
+      ..value = 'Heading'
+      ..fontSize = 16
+      ..styleIndex = 3;
+    sheet.cellA1('A4')
+      ..value = 'Subheading'
+      ..fontSize = 14
+      ..styleIndex = 2;
+    sheet.cellA1('A5')
+      ..fontSize = 16
+      ..styleIndex = 3;
+    sheet.cellA1('A6').value = 'After';
+    for (final (index, height) in [28.8, 21.0, 18.0, 21.0].indexed) {
+      sheet.importRowHeight(
+        index + 1,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: true,
+      );
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = OfficePrint.workbook(
+      book,
+      fonts: OfficeFontSet(
+        primary: face,
+        faces: [OfficeFontFace(family: 'Calibri', font: face)],
+      ),
+    );
+    final text = PdfFile.open(pdf).displayList(0).runs;
+    double baseline(List<PdfTextRun> runs, String label) =>
+        runs.singleWhere((run) => run.text == label).y;
+    expect(
+      baseline(text, 'After') - baseline(text, 'Before'),
+      closeTo(14 + 28 + 19 + 17 + 20, 0.01),
+    );
+
+    final grid = book.firstSheet;
+    grid.printArea = SmlRange.parse('B1:B2');
+    grid.importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.45);
+    grid.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(15),
+      automatic: true,
+    );
+    grid.importRowHeight(
+      1,
+      SmlWorksheet.rowHeightFromExcel(15),
+      automatic: true,
+    );
+    grid.cellA1('B1').value = 'One';
+    grid.cellA1('B2').value = 'Two';
+    final secondPdf = OfficePrint.workbook(
+      book,
+      fonts: OfficeFontSet(
+        primary: face,
+        faces: [OfficeFontFace(family: 'Calibri', font: face)],
+      ),
+    );
+    final second = PdfFile.open(secondPdf).displayList(0).runs;
+    expect(
+      baseline(second, 'Two') - baseline(second, 'One'),
+      closeTo(14, 0.01),
+    );
   });
 
   test('native Calibri 12 print drops the cached thick-border allowance', () {
@@ -3384,6 +3506,50 @@ void main() {
       RegExp(r' m\s+[-.\d]+ [-.\d]+ l\s+S').allMatches(_inflated(bytes).join()),
       hasLength(3),
     );
+  });
+
+  test('native PDF centers wrapped text in a short worksheet row', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <cellXfs count="2">
+    <xf/>
+    <xf applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+  </cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Text', sheetId: 1)
+      ..pageSetup = SmlPageSetup(scale: 85)
+      ..printArea = SmlRange.parse('A1:B1');
+    sheet.setColumnWidth(0, 145);
+    sheet.setColumnWidth(1, 145);
+    sheet.setRowHeight(0, 25 * 4 / 3);
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..value = 'Top\nBottom'
+      ..fontSize = 11
+      ..wrapText = true;
+    sheet.cellA1('B1')
+      ..styleIndex = 1
+      ..value = 'Center'
+      ..fontSize = 11
+      ..wrapText = true;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final text = PdfFile.open(
+      OfficePrint.workbook(book, font: face),
+    ).displayList(0).runs;
+    final top = text.firstWhere((run) => run.text.startsWith('T')).y;
+    final bottom = text.firstWhere((run) => run.text.startsWith('B')).y;
+    final center = text.firstWhere((run) => run.text.startsWith('C')).y;
+    expect(bottom - top, closeTo(14 * 0.85, 0.01));
+    expect((top + bottom) / 2, closeTo(center, 0.01));
   });
 
   test(

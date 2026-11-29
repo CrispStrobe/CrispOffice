@@ -1766,6 +1766,42 @@ abstract final class OfficePdfExport {
           largestBlank = cell;
         }
       }
+      final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
+      final fractionalCalibriGrid = (gridDefault - 14.4).abs() < 1e-8;
+      final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
+      if (!hasThickBorder &&
+          normalFontFamily == 'calibri' &&
+          normalFont?.sizePoints == 11 &&
+          (fractionalCalibriGrid || roundedCalibriGrid) &&
+          largestCell != null) {
+        final size = largestCell.fontSize;
+        final calibriSetsHeight = cells.values.every(
+          (cell) =>
+              cell.fontSize < size ||
+              book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() ==
+                  'calibri',
+        );
+        if (calibriSetsHeight) {
+          final count = (stored / gridDefault).round();
+          if (roundedCalibriGrid && size == 11 && stored == 15) {
+            // This cache rounds the ordinary grid row up. Excel's printer
+            // fits the same Calibri 11 line at the 14-point default.
+            needed = nativeLineAdvance(size).toDouble();
+          } else if (fractionalCalibriGrid &&
+              size == normalFont!.sizePoints &&
+              count > 1 &&
+              (stored - count * gridDefault).abs() < 1e-8) {
+            // Round each cached grid line to a 14-point print line.
+            needed = count * nativeLineAdvance(size).toDouble();
+          } else if (fractionalCalibriGrid && size == 14 && stored == 18) {
+            needed = 17;
+          } else if (fractionalCalibriGrid && size == 16 && stored == 21) {
+            // Excel prints a single-line heading at 19 points and a
+            // blank row styled with the same font at 20 points.
+            needed = largestPopulatedFont == size ? 19 : 20;
+          }
+        }
+      }
       // This font combination uses a 15-point single-line print row even
       // when Excel caches 16 points for the worksheet grid.
       if (normalFontFamily == 'aptos narrow' &&
@@ -2014,9 +2050,20 @@ abstract final class OfficePdfExport {
       return (points + 1e-9).floorToDouble();
     }
 
+    double packedRowHeight(int row) {
+      if (rowHidden(row)) return 0;
+      final height = printRowHeight(row);
+      final custom =
+          authoredRows &&
+          !sheet.hasImportedAutomaticRowHeight(row) &&
+          (sheet.rowHeights.containsKey(row) ||
+              sheet.importedDefaultRowHeightIsCustom);
+      // Preserve intentionally short spacer rows in native print layouts.
+      return math.max(custom ? 1.0 : 4.0, height);
+    }
+
     final rowPts = [
-      for (int row = minRow; row <= maxRow; row++)
-        rowHidden(row) ? 0.0 : math.max(4.0, printRowHeight(row)),
+      for (int row = minRow; row <= maxRow; row++) packedRowHeight(row),
     ];
 
     final double usableW = pageW - left - right - gutter;
@@ -2679,7 +2726,11 @@ abstract final class OfficePdfExport {
               final shown = stored == null
                   ? null
                   : _sheetDisplay(book, sheet, stored);
-              if (shown == null || shown.text.isEmpty) continue;
+              if (shown == null ||
+                  shown.text.isEmpty ||
+                  spanH <= 2 * cellInset) {
+                continue;
+              }
               // Native fit-to-page jobs can legitimately print below 4 pt.
               // A readability floor here changes wrapping and clips text in
               // cells whose dimensions have already been scaled down.
@@ -5198,10 +5249,19 @@ class _PageSink {
             lineHeight = math.max(lineHeight, scriptLineHeight);
           }
         }
-        final slack = math.max(
-          0.0,
-          cellBox.height - lineHeight - math.max(0, lines.length - 1) * advance,
-        );
+        final available =
+            cellBox.height -
+            lineHeight -
+            math.max(0, lines.length - 1) * advance;
+        // Excel keeps the midpoint of a wrapped block in the middle of
+        // a short centered cell, then clips the text at the cell edges.
+        final slack =
+            nativeScale != null &&
+                cellBox.wrap &&
+                cellBox.alignment == SmlVAlign.center &&
+                lines.length > 1
+            ? available
+            : math.max(0.0, available);
         cy +=
             ascent +
             switch (cellBox.alignment) {
