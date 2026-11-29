@@ -253,6 +253,60 @@ void main() {
       reopened.package!.relationshipsFor(uri).byId('outside')!.target,
       'file:///missing.xlsx',
     );
+
+    final editablePackage = reopened.package!;
+    final externalPart = editablePackage.getPart(uri)!;
+    externalPart.writeText(
+      externalPart.readText().replaceFirst(
+        '<sheetNames>',
+        '<links:alternateUrls xmlns:links="http://schemas.microsoft.com/office/spreadsheetml/2021/extlinks2021">'
+            '<links:absoluteUrl r:id="oldAbsolute"/></links:alternateUrls><sheetNames>',
+      ),
+    );
+    editablePackage
+        .relationshipsFor(uri)
+        .add(
+          id: 'oldAbsolute',
+          type: '$r/externalLinkPath',
+          target: 'file:///old%5B2%5D.xlsx',
+          targetMode: RelationshipTargetMode.external,
+        );
+    expect(
+      () => SheetSerializer().writeBytes(
+        reopened,
+        externalWorkbookFiles: {1: 'Link Copy.xlsx', 2: '../outside.xlsx'},
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      editablePackage.relationshipsFor(uri).byId('outside')!.target,
+      'file:///missing.xlsx',
+    );
+    final relinked = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        reopened,
+        externalWorkbookFiles: {1: 'Link Copy.xlsx'},
+      ),
+    );
+    final output = relinked.package!;
+    expect(
+      output.relationshipsFor(uri).byId('outside')!.target,
+      'Link%20Copy.xlsx',
+    );
+    expect(output.relationshipsFor(uri).byId('oldAbsolute'), isNull);
+    expect(output.getPart(uri)!.readText(), isNot(contains('alternateUrls')));
+    expect(
+      output
+          .relationshipsFor('/xl/externalLinks/externalLink1.xml')
+          .byId('outside')!
+          .target,
+      'file:///missing.xlsx',
+    );
+    FormulaDepGraph(relinked).recalculate();
+    expect(
+      List.generate(8, (i) => relinked.firstSheet.cellA1('A${i + 1}').value),
+      values,
+    );
   });
 
   for (final reverse in [false, true]) {
@@ -534,8 +588,9 @@ void main() {
     'imported scalar cache types survive three direct/isolate saves',
     () async {
       final package = OpcPackage.openBytes(
-        File('test/fixtures/fidelity/sheet-rename-native.xlsx')
-            .readAsBytesSync(),
+        File(
+          'test/fixtures/fidelity/sheet-rename-native.xlsx',
+        ).readAsBytesSync(),
       );
       const worksheet = '/xl/worksheets/sheet2.xml';
       // Independently authored native values intentionally disagree with a
@@ -570,8 +625,9 @@ void main() {
             ? await OfficeIsolateSave.workbook(book)
             : SheetSerializer().writeBytes(book);
         final saved = OpcPackage.openBytes(bytes);
-        final root = XmlDocument.parse(saved.getPart(worksheet)!.readText())
-            .root!;
+        final root = XmlDocument.parse(
+          saved.getPart(worksheet)!.readText(),
+        ).root!;
         final cells = root
             .firstChild('sheetData')!
             .childrenNamed('row')

@@ -1397,14 +1397,29 @@ class SheetSerializer {
     SmlWorkbook book, {
     bool recalculate = true,
     String? password,
+    Map<int, String> externalWorkbookFiles = const {},
   }) {
-    return write(book, recalculate: recalculate).save(password: password);
+    return write(
+      book,
+      recalculate: recalculate,
+      externalWorkbookFiles: externalWorkbookFiles,
+    ).save(password: password);
   }
 
-  /// write API.
-  OpcPackage write(SmlWorkbook book, {bool recalculate = true}) {
+  /// Writes the workbook. [externalWorkbookFiles] explicitly replaces native
+  /// external link targets with XLSX filenames next to the saved workbook.
+  /// The one-based indices are the indices used in formulas. Link caches and
+  /// formulas are retained. Saving never opens or refreshes the linked files.
+  OpcPackage write(
+    SmlWorkbook book, {
+    bool recalculate = true,
+    Map<int, String> externalWorkbookFiles = const {},
+  }) {
     book.package?.assertUnsignedForEditing();
     final sourcePackage = book.package;
+    if (externalWorkbookFiles.isNotEmpty) {
+      _retargetExternalWorkbooks(sourcePackage, externalWorkbookFiles);
+    }
     final sourceComments = <SmlWorksheet, PackagePart?>{};
     if (sourcePackage != null) {
       // Capture only existing source-sheet ownership before any parts change.

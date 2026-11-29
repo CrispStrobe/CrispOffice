@@ -64,6 +64,95 @@ const _workbookOrder = [
 const _pivotType = '${OfficeNamespaces.r}/pivotTable';
 const _cacheType = '${OfficeNamespaces.r}/pivotCacheDefinition';
 
+void _retargetExternalWorkbooks(OpcPackage? package, Map<int, String> files) {
+  const workbookUri = '/xl/workbook.xml';
+  const spreadsheet = OfficeNamespaces.x;
+  const officeRelationships = OfficeNamespaces.r;
+  const alternateNamespace =
+      'http://schemas.microsoft.com/office/spreadsheetml/2021/extlinks2021';
+  final part = package?.getPart(workbookUri);
+  final references = part == null
+      ? null
+      : XmlDocument.parse(part.readText()).root
+            ?.firstChild('externalReferences', namespaceUri: spreadsheet)
+            ?.childrenNamed('externalReference', namespaceUri: spreadsheet);
+  if (references == null) {
+    throw StateError('The workbook has no external workbook references');
+  }
+  final workbookRelationships = package!.relationshipsFor(workbookUri);
+  final validFilename = RegExp(
+    r'^[a-z0-9][a-z0-9 ._-]*\.xlsx$',
+    caseSensitive: false,
+  );
+  final updates = <void Function()>[];
+  for (final MapEntry(key: index, value: filename) in files.entries) {
+    if (index < 1 || index > references.length) {
+      throw ArgumentError.value(index, 'external workbook index');
+    }
+    if (!validFilename.hasMatch(filename) || filename.trim() != filename) {
+      throw ArgumentError.value(filename, 'linked XLSX filename');
+    }
+    final reference = references[index - 1];
+    final id = reference.getAttribute('id', namespaceUri: officeRelationships);
+    final link = id == null ? null : workbookRelationships.byId(id);
+    final linkPart =
+        link?.type == '$officeRelationships/externalLink' &&
+            link?.targetMode == RelationshipTargetMode.internal
+        ? package.getPart(workbookRelationships.resolve(link!))
+        : null;
+    final document = linkPart == null
+        ? null
+        : XmlDocument.parse(linkPart.readText());
+    final externalBook = document?.root?.firstChild(
+      'externalBook',
+      namespaceUri: spreadsheet,
+    );
+    final targetId = externalBook?.getAttribute(
+      'id',
+      namespaceUri: officeRelationships,
+    );
+    final targets = linkPart == null
+        ? null
+        : package.relationshipsFor(linkPart.uri);
+    final primary = targetId == null ? null : targets?.byId(targetId);
+    if (primary?.type != '$officeRelationships/externalLinkPath' ||
+        primary?.targetMode != RelationshipTargetMode.external) {
+      throw StateError('External workbook $index has no file target');
+    }
+    final alternate = externalBook!.firstChild(
+      'alternateUrls',
+      namespaceUri: alternateNamespace,
+    );
+    updates.add(() {
+      if (alternate != null) {
+        for (final child in alternate.childElements) {
+          final id = child.getAttribute(
+            'id',
+            namespaceUri: officeRelationships,
+          );
+          if (id != null &&
+              id != targetId &&
+              targets!.byId(id)?.type == primary!.type) {
+            targets.removeById(id);
+          }
+        }
+        externalBook.children.remove(alternate);
+        linkPart!.writeText(document!.toXmlString());
+      }
+      targets!.removeById(primary!.id);
+      targets.add(
+        type: primary.type,
+        target: Uri.encodeComponent(filename),
+        id: primary.id,
+        targetMode: RelationshipTargetMode.external,
+      );
+    });
+  }
+  for (final update in updates) {
+    update();
+  }
+}
+
 void _readExternalCellValues(
   XmlElement? workbook,
   OpcPackage package,
