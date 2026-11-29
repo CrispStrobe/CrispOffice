@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import '../core/virtual_viewport.dart';
+import '../core/wheel_scroll_animator.dart';
 import '../embed/office_context_menu.dart';
 import '../embed/office_host_fonts.dart';
 import '../embed/office_theme.dart';
@@ -316,7 +317,8 @@ class SheetGrid extends LeafRenderObjectWidget {
       ..onInsertColAt = onInsertColAt
       ..findHits = findHits
       ..activeFindIndex = activeFindIndex;
-    if (viewport != null) {
+    if (viewport != null && !identical(renderObject.viewport, viewport)) {
+      renderObject._wheelScroll.stop();
       renderObject.viewport = viewport!;
     }
     renderObject.markNeedsPaint();
@@ -540,6 +542,12 @@ class RenderSheetGrid extends RenderBox
 
   final _cellTextPainters = <_CellTextLayout, TextPainter>{};
   final _panePictures = <(bool, bool), _SheetPanePicture>{};
+  late final _wheelScroll = WheelScrollAnimator(
+    _panByWheel,
+    () => viewport.origin,
+  );
+  SmlConditionalResolver? _conditionalResolver;
+  (int, int, int)? _conditionalDay;
   final _rowHeights = <int, double>{};
   _SheetAxisOffsets? _columnOffsets;
   _SheetAxisOffsets? _rowOffsets;
@@ -559,6 +567,7 @@ class RenderSheetGrid extends RenderBox
     _columnOffsets = null;
     _rowHeights.clear();
     _findHitIndices = null;
+    _conditionalResolver = null;
     _clearPanePictures();
     super.markNeedsPaint();
   }
@@ -579,6 +588,7 @@ class RenderSheetGrid extends RenderBox
 
   @override
   void dispose() {
+    _wheelScroll.dispose();
     _clearPanePictures();
     _clearCellTextPainters();
     _images.dispose();
@@ -1208,6 +1218,30 @@ class RenderSheetGrid extends RenderBox
     }
   }
 
+  Offset _panByWheel(Offset delta) {
+    final origin = viewport.origin;
+    final scale = viewport.scale;
+    viewport.pan(delta);
+    _updateViewport(origin, scale);
+    return viewport.origin - origin;
+  }
+
+  SmlConditionalResolver? _conditionalFormatsForPaint() {
+    if (sheet.conditionalFormats.isEmpty) return null;
+    final now = DateTime.now();
+    final day = (now.year, now.month, now.day);
+    if (_conditionalDay != day) {
+      _conditionalDay = day;
+      _conditionalResolver = null;
+      _clearPanePictures();
+    }
+    return _conditionalResolver ??= SmlConditionalResolver(
+      sheet: sheet,
+      workbook: workbook,
+      cacheLimit: 16384,
+    );
+  }
+
   int _lastVisibleCol(int firstCol) {
     final double limit = viewport.origin.dx + size.width + 8;
     var col = firstCol;
@@ -1419,6 +1453,7 @@ class RenderSheetGrid extends RenderBox
   @override
   /// detach API.
   void detach() {
+    _wheelScroll.stop();
     _pan?.dispose();
     _pan = null;
     super.detach();
@@ -1438,23 +1473,29 @@ class RenderSheetGrid extends RenderBox
         if (signal is! PointerScrollEvent) {
           return;
         }
-        final origin = viewport.origin;
-        final scale = viewport.scale;
         if (HardwareKeyboard.instance.isControlPressed ||
             HardwareKeyboard.instance.isMetaPressed) {
+          _wheelScroll.stop();
+          final origin = viewport.origin;
+          final scale = viewport.scale;
           viewport.setScale(
             viewport.scale * (signal.scrollDelta.dy > 0 ? 0.9 : 1.1),
           );
-        } else if (HardwareKeyboard.instance.isShiftPressed) {
-          viewport.pan(Offset(signal.scrollDelta.dy, signal.scrollDelta.dx));
+          _updateViewport(origin, scale);
         } else {
-          viewport.pan(Offset(signal.scrollDelta.dx, signal.scrollDelta.dy));
+          final raw = signal.scrollDelta;
+          _wheelScroll.scroll(
+            HardwareKeyboard.instance.isShiftPressed
+                ? Offset(raw.dy, raw.dx)
+                : raw,
+            precise: signal.kind == ui.PointerDeviceKind.trackpad,
+          );
         }
-        _updateViewport(origin, scale);
       });
       return;
     }
     if (event is PointerPanZoomStartEvent) {
+      _wheelScroll.stop();
       _panZoomScale = 1;
       return;
     }
@@ -1480,6 +1521,7 @@ class RenderSheetGrid extends RenderBox
       _panZoomScale = 1;
       return;
     }
+    if (event is PointerDownEvent) _wheelScroll.stop();
     if (!config.allowsSelection) {
       return;
     }
@@ -1835,6 +1877,9 @@ class RenderSheetGrid extends RenderBox
   }
 
   _SheetInsertHit? _sheetInsertHit(Offset local) {
+    final nearColumnHandle = (local.dy - (_barH + 2)).abs() <= 8;
+    final rowHandleX = _rtl ? _rowHeadLeft + _headW + 8 : _rowHeadLeft - 2;
+    if (!nearColumnHandle && (local.dx - rowHandleX).abs() > 8) return null;
     for (final _SheetInsertHit hit in _sheetInsertHits()) {
       if (hit.button.inflate(2).contains(local)) {
         return hit;
@@ -2857,9 +2902,7 @@ class RenderSheetGrid extends RenderBox
   @override
   /// paint API.
   void paint(PaintingContext context, Offset offset) {
-    final conditionalFormats = sheet.conditionalFormats.isEmpty
-        ? null
-        : SmlConditionalResolver(sheet: sheet, workbook: workbook);
+    final conditionalFormats = _conditionalFormatsForPaint();
     final Canvas canvas = context.canvas;
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
@@ -2882,12 +2925,8 @@ class RenderSheetGrid extends RenderBox
         ],
       );
     }
-    final int firstCol = sheet
-        .columnAt(viewport.origin.dx / viewport.scale)
-        .clamp(0, _excelCols - 1);
-    final int firstRow = sheet
-        .rowAt(viewport.origin.dy / viewport.scale)
-        .clamp(0, _excelRows - 1);
+    final int firstCol = _columnAt(viewport.origin.dx / viewport.scale);
+    final int firstRow = _rowAt(viewport.origin.dy / viewport.scale);
     final int lastCol = _lastVisibleCol(firstCol);
     final int lastRow = _lastVisibleRow(firstRow);
     final int scrollCol0 = firstCol < _fc ? _fc : firstCol;

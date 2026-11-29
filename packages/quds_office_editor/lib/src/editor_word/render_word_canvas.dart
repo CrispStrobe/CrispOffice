@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import '../core/virtual_viewport.dart';
+import '../core/wheel_scroll_animator.dart';
 import '../embed/office_context_menu.dart';
 import '../embed/office_theme.dart';
 import '../proofing/word_proofing_findings.dart';
@@ -470,6 +471,7 @@ class WordCanvas extends LeafRenderObjectWidget {
       ..proofingLookup = proofingLookup
       ..activeFindIndex = activeFindIndex;
     if (viewport != null && !identical(renderObject.viewport, viewport)) {
+      renderObject._wheelScroll.stop();
       renderObject.viewport = viewport!;
       // A replacement viewport has no extent until layout initializes it.
       // Painting with a zero extent culls every page after the first one.
@@ -906,6 +908,9 @@ class RenderWordCanvas extends RenderBox
 
   WmlDocument? _paragraphIndicesFor;
   Map<WmlParagraph, int>? _paragraphIndicesCache;
+  List<WmlParagraph>? _bodyParagraphsSnapshot;
+  Map<int, List<WmlRevision>>? _bodyRevisionPaintIndex;
+  Map<WmlParagraph, List<WordZoteroFieldSelectionRange>>? _zoteroPaintIndex;
   final Map<LaidOutPage, Map<int, WmlFrame>> _frameOwnersCache =
       <LaidOutPage, Map<int, WmlFrame>>{};
   final _pageCellIndices = <LaidOutPage, WordPageCellIndex>{};
@@ -917,6 +922,10 @@ class RenderWordCanvas extends RenderBox
   final _pageProofingPictures = <LaidOutPage, ui.Picture>{};
   final _pageBackdrops = <(Size, Color, Color), ui.Picture>{};
   final _rulerTicks = WordRulerTickCache();
+  late final _wheelScroll = WheelScrollAnimator(
+    _panByWheel,
+    () => viewport.origin,
+  );
   final _formattingMarkPainters = <(String, Color, String?), TextPainter>{};
   TextPainter? _scrollTipPainter;
   String? _scrollTipLabel;
@@ -926,6 +935,9 @@ class RenderWordCanvas extends RenderBox
 
   @override
   void markNeedsPaint() {
+    _bodyParagraphsSnapshot = null;
+    _bodyRevisionPaintIndex = null;
+    _zoteroPaintIndex = null;
     // A model or proofing update may mutate findings behind the lookup.
     for (final picture in _pageProofingPictures.values) {
       picture.dispose();
@@ -939,6 +951,7 @@ class RenderWordCanvas extends RenderBox
 
   @override
   void dispose() {
+    _wheelScroll.dispose();
     _rulerTicks.clear();
     _images.dispose();
     for (final picture in _pageProofingPictures.values) {
@@ -983,6 +996,9 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _clearTextPictures() {
+    _bodyParagraphsSnapshot = null;
+    _bodyRevisionPaintIndex = null;
+    _zoteroPaintIndex = null;
     for (final cached in _textPictures.values) {
       cached.dispose();
     }
@@ -1467,6 +1483,7 @@ class RenderWordCanvas extends RenderBox
   @override
   /// detach API.
   void detach() {
+    _wheelScroll.stop();
     _tap?.dispose();
     _pan?.dispose();
     _tap = null;
@@ -1597,22 +1614,34 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _applyWheelScroll(PointerScrollEvent event) {
-    final origin = viewport.origin;
-    final scale = viewport.scale;
     if (_zoomKeys) {
+      _wheelScroll.stop();
+      final origin = viewport.origin;
+      final scale = viewport.scale;
       _zoomViewport(
         event.scrollDelta.dy > 0 ? 0.9 : 1.1,
         focal: event.localPosition,
       );
+      _finishPointerScroll(origin, scale);
     } else {
       Offset delta = event.scrollDelta;
       if (HardwareKeyboard.instance.isShiftPressed &&
           delta.dx.abs() < delta.dy.abs()) {
         delta = Offset(delta.dy, 0);
       }
-      viewport.pan(delta);
+      _wheelScroll.scroll(
+        delta,
+        precise: event.kind == ui.PointerDeviceKind.trackpad,
+      );
     }
+  }
+
+  Offset _panByWheel(Offset delta) {
+    final origin = viewport.origin;
+    final scale = viewport.scale;
+    viewport.pan(delta);
     _finishPointerScroll(origin, scale);
+    return viewport.origin - origin;
   }
 
   void _applyPanZoom(PointerPanZoomUpdateEvent event) {
@@ -1631,6 +1660,7 @@ class RenderWordCanvas extends RenderBox
   @override
   /// handleEvent API.
   void handleEvent(PointerEvent event, covariant BoxHitTestEntry entry) {
+    if (event is PointerDownEvent) _wheelScroll.stop();
     if (compact &&
         (event is PointerScrollEvent ||
             event is PointerPanZoomStartEvent ||
@@ -1649,6 +1679,7 @@ class RenderWordCanvas extends RenderBox
       return;
     }
     if (event is PointerPanZoomStartEvent) {
+      _wheelScroll.stop();
       _panZoomScale = 1;
       return;
     }
@@ -1749,8 +1780,7 @@ class RenderWordCanvas extends RenderBox
   _RulerView _rulerView() {
     final useBodySource =
         bodyLayoutIsCurrent && !_editingHeaderFooter && storyParagraphs == null;
-    late final story =
-        storyParagraphs ?? document.paragraphs.toList(growable: false);
+    late final story = storyParagraphs ?? _bodyParagraphsForPaint;
     WmlParagraph? paragraphAt(int index) =>
         story.isEmpty ? null : story[index.clamp(0, story.length - 1)];
 
@@ -3766,7 +3796,7 @@ class RenderWordCanvas extends RenderBox
   /// paint API.
   void paint(PaintingContext context, Offset offset) {
     _resetPaintFit();
-    final zoteroRanges = _zoteroRangesForDocument();
+    final zoteroRanges = _zoteroPaintIndex ??= _zoteroRangesForDocument();
     late final findHitsByParagraph = _findHitsInSelection();
     final Canvas canvas = context.canvas;
     canvas.save();
@@ -3841,9 +3871,6 @@ class RenderWordCanvas extends RenderBox
     canvas.clipRect(Offset.zero & size);
     canvas.translate(-viewport.origin.dx, -viewport.origin.dy);
 
-    late final revisionsByParagraph = WordRevisions.bodyRevisionsByParagraph(
-      document,
-    );
     final viewBottom = viewport.origin.dy + size.height;
     final firstPage = laidOut.pageIndexAtContentY(viewport.origin.dy, scale);
     final centeredPage = laidOut.pageIndexAtContentY(
@@ -3967,11 +3994,7 @@ class RenderWordCanvas extends RenderBox
           }
         }
       }
-      final pictures = _textPicturesForPage(
-        page,
-        centered: i == centeredPage,
-        revisionsForBody: () => revisionsByParagraph,
-      );
+      final pictures = _textPicturesForPage(page, centered: i == centeredPage);
       canvas.drawPicture(pictures.body);
       if (!_editingHeaderFooter &&
           config.showsCaret &&
@@ -4659,7 +4682,7 @@ class RenderWordCanvas extends RenderBox
     );
     var band = _selectionPaths[key];
     if (band == null && !_selectionPaths.containsKey(key)) {
-      late final bodyParagraphs = document.paragraphs.toList(growable: false);
+      late final bodyParagraphs = _bodyParagraphsForPaint;
       for (final LaidOutLine line in page.lines) {
         if (!_paintsLineSelection(line, page)) {
           continue;
@@ -5357,7 +5380,7 @@ class RenderWordCanvas extends RenderBox
         _paragraphIndicesCache != null) {
       return _paragraphIndicesCache!;
     }
-    final paragraphs = document.paragraphs.toList(growable: false);
+    final paragraphs = _bodyParagraphsForPaint;
     _paragraphIndicesFor = document;
     return _paragraphIndicesCache = <WmlParagraph, int>{
       for (var index = 0; index < paragraphs.length; index++)
@@ -5419,7 +5442,6 @@ class RenderWordCanvas extends RenderBox
   _CachedPageText _textPicturesForPage(
     LaidOutPage page, {
     required bool centered,
-    required Map<int, List<WmlRevision>> Function() revisionsForBody,
   }) {
     final inkState = _pageTextInkState(page);
     final cached = _textPictures.remove(page);
@@ -5434,7 +5456,8 @@ class RenderWordCanvas extends RenderBox
     }
     final frameOwners = _frameOwners(page);
     final hasRevisions = document.revisions.isNotEmpty;
-    late final revisions = revisionsForBody();
+    late final revisions = _bodyRevisionPaintIndex ??=
+        WordRevisions.bodyRevisionsByParagraph(document);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.clipRect(Rect.fromLTWH(0, 0, page.width, page.height));
@@ -5950,8 +5973,11 @@ class RenderWordCanvas extends RenderBox
         return line.isFooter ? section.footer : section.header;
       }
     }
-    return bodyParagraphs?.call() ?? document.paragraphs.toList();
+    return bodyParagraphs?.call() ?? _bodyParagraphsForPaint;
   }
+
+  List<WmlParagraph> get _bodyParagraphsForPaint =>
+      _bodyParagraphsSnapshot ??= document.paragraphs.toList(growable: false);
 
   WmlSection? _pageSectionForLine(LaidOutLine line) {
     if (line.pageIndex < 0 || line.pageIndex >= laidOut.pages.length) {

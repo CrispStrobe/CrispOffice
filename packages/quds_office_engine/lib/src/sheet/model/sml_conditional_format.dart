@@ -24,17 +24,20 @@ class SmlConditionalStyle {
   final String? iconSetType;
 }
 
-/// Resolves conditional colors for one paint/export operation. Create a new
-/// resolver after any workbook edit; its value and aggregate caches are local
-/// to that operation. Evaluation never creates cells or changes formula caches.
+/// Resolves conditional colors for an unchanged workbook. Create a new
+/// resolver after any workbook edit. Evaluation never creates cells or changes
+/// formula caches.
 class SmlConditionalResolver {
   SmlConditionalResolver({
     required this.sheet,
     SmlWorkbook? workbook,
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now,
+    this.cacheLimit,
+  }) : assert(cacheLimit == null || cacheLimit > 0),
+       _now = now ?? DateTime.now,
        _formulas = _ConditionalFormulas(
          workbook ?? SmlWorkbook(sheets: [sheet]),
+         cacheLimit,
        ) {
     final priorities = effectivePriorities(sheet.conditionalFormats);
     final order = List<int>.generate(priorities.length, (index) => index)
@@ -43,6 +46,9 @@ class SmlConditionalResolver {
   }
 
   final SmlWorksheet sheet;
+
+  /// Optional bound on resolved styles and evaluated cell values.
+  final int? cacheLimit;
   final DateTime Function() _now;
   final _ConditionalFormulas _formulas;
   late final List<SmlConditionalRule> _rules;
@@ -82,49 +88,54 @@ class SmlConditionalResolver {
   }
 
   /// Includes absent cells in a painted region without materializing them.
-  SmlConditionalStyle resolve(SmlCellRef ref) =>
-      _styles.putIfAbsent((ref.col, ref.row), () {
-        String? fill;
-        String? font;
-        double? dataBarFraction;
-        String? dataBarColor;
-        int? iconSetIndex;
-        String? iconSetType;
-        final cell = sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
-        for (final rule in _rules) {
-          if (!rule.range.containsRef(ref)) continue;
-          if (rule.kind == SmlConditionalKind.dataBar) {
-            final fraction = _dataBarFraction(rule, cell);
-            if (fraction != null) {
-              dataBarFraction = fraction;
-              dataBarColor = rule.dataBarColor;
-            }
-            if (rule.stopIfTrue) break;
-            continue;
+  SmlConditionalStyle resolve(SmlCellRef ref) {
+    final key = (ref.col, ref.row);
+    if (_styles[key] case final style?) return style;
+    final limit = cacheLimit;
+    if (limit != null && _styles.length >= limit) _styles.clear();
+    return _styles.putIfAbsent(key, () {
+      String? fill;
+      String? font;
+      double? dataBarFraction;
+      String? dataBarColor;
+      int? iconSetIndex;
+      String? iconSetType;
+      final cell = sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
+      for (final rule in _rules) {
+        if (!rule.range.containsRef(ref)) continue;
+        if (rule.kind == SmlConditionalKind.dataBar) {
+          final fraction = _dataBarFraction(rule, cell);
+          if (fraction != null) {
+            dataBarFraction = fraction;
+            dataBarColor = rule.dataBarColor;
           }
-          if (rule.kind == SmlConditionalKind.iconSet) {
-            final index = _iconSetIndex(rule, cell);
-            if (index != null) {
-              iconSetIndex = index;
-              iconSetType = rule.iconSetType;
-            }
-            if (rule.stopIfTrue) break;
-            continue;
-          }
-          if (!matches(rule, cell)) continue;
-          if (rule.fillRgb.isNotEmpty) fill ??= rule.fillRgb;
-          if (rule.fontRgb.isNotEmpty) font ??= rule.fontRgb;
           if (rule.stopIfTrue) break;
+          continue;
         }
-        return SmlConditionalStyle(
-          fillRgb: fill,
-          fontRgb: font,
-          dataBarFraction: dataBarFraction,
-          dataBarColor: dataBarColor,
-          iconSetIndex: iconSetIndex,
-          iconSetType: iconSetType,
-        );
-      });
+        if (rule.kind == SmlConditionalKind.iconSet) {
+          final index = _iconSetIndex(rule, cell);
+          if (index != null) {
+            iconSetIndex = index;
+            iconSetType = rule.iconSetType;
+          }
+          if (rule.stopIfTrue) break;
+          continue;
+        }
+        if (!matches(rule, cell)) continue;
+        if (rule.fillRgb.isNotEmpty) fill ??= rule.fillRgb;
+        if (rule.fontRgb.isNotEmpty) font ??= rule.fontRgb;
+        if (rule.stopIfTrue) break;
+      }
+      return SmlConditionalStyle(
+        fillRgb: fill,
+        fontRgb: font,
+        dataBarFraction: dataBarFraction,
+        dataBarColor: dataBarColor,
+        iconSetIndex: iconSetIndex,
+        iconSetType: iconSetType,
+      );
+    });
+  }
 
   /// Evaluates the modeled rule kinds. Unsupported formulas and actual errors
   /// do not match. Formula references are relative to the range's top-left cell.
@@ -362,8 +373,9 @@ class _ConditionalAggregate {
 /// A bounded subset of the existing formula engine for painting. No dynamic
 /// references, array generators, volatile functions or workbook writes.
 class _ConditionalFormulas {
-  _ConditionalFormulas(this.workbook);
+  _ConditionalFormulas(this.workbook, this.cacheLimit);
   final SmlWorkbook workbook;
+  final int? cacheLimit;
   final _values = <(SmlWorksheet, int, int), Object?>{};
   static const _unsupported = FormulaErrorValue('#VALUE!', isUnsupported: true);
   static const _functions = {
@@ -483,6 +495,8 @@ class _ConditionalFormulas {
       } else if (cell?.type == SmlCellType.error && value is String) {
         value = FormulaErrorValue(value);
       }
+      final limit = cacheLimit;
+      if (limit != null && _values.length >= limit) _values.clear();
       _values[key] = value;
       return value;
     } on Object {

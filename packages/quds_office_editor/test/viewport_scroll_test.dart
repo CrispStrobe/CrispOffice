@@ -19,14 +19,94 @@ class _CountingWorksheet extends SmlWorksheet {
   }
 }
 
-Future<void> _scroll(WidgetTester tester, Finder target, Offset delta) async {
+class _CountingDocument extends WmlDocument {
+  _CountingDocument(List<WmlParagraph> paragraphs)
+    : super(sections: [WmlSection(blocks: paragraphs)]);
+
+  var paragraphScans = 0;
+
+  @override
+  Iterable<WmlParagraph> get paragraphs {
+    paragraphScans++;
+    return super.paragraphs;
+  }
+}
+
+Future<void> _scroll(
+  WidgetTester tester,
+  Finder target,
+  Offset delta, {
+  PointerDeviceKind kind = PointerDeviceKind.mouse,
+}) async {
   tester.binding.handlePointerEvent(
-    PointerScrollEvent(position: tester.getCenter(target), scrollDelta: delta),
+    PointerScrollEvent(
+      position: tester.getCenter(target),
+      scrollDelta: delta,
+      kind: kind,
+    ),
   );
   await tester.pump();
 }
 
 void main() {
+  for (final word in [true, false]) {
+    testWidgets('coarse wheel motion advances across frames (Word: $word)', (
+      tester,
+    ) async {
+      final viewport = VirtualViewport();
+      final selection = SelectionMatrix();
+      final sheet = SmlWorksheet(name: 'Data', sheetId: 1);
+      sheet.cell(const SmlCellRef(0, 100)).value = 'Last row';
+      final document = WmlDocument.empty(text: 'Motion');
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: word
+              ? WordCanvas(
+                  document: document,
+                  laidOut: WordLayoutEngine(font: null).layout(document),
+                  caret: CaretEngine(),
+                  viewport: viewport,
+                )
+              : SheetGrid(
+                  sheet: sheet,
+                  selection: selection,
+                  viewport: viewport,
+                ),
+        ),
+      );
+      final target = find.byType(word ? WordCanvas : SheetGrid);
+      await _scroll(tester, target, const Offset(0, 96));
+      final first = viewport.origin.dy;
+      expect(first, allOf(greaterThan(0), lessThan(96)));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(viewport.origin.dy, allOf(greaterThan(first), lessThan(96)));
+      await _scroll(tester, target, const Offset(0, 48));
+      for (var i = 0; i < 14; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(viewport.origin.dy, closeTo(144, 0.001));
+      await _scroll(
+        tester,
+        target,
+        const Offset(0, 64),
+        kind: PointerDeviceKind.trackpad,
+      );
+      expect(viewport.origin.dy, closeTo(208, 0.001));
+      await _scroll(tester, target, const Offset(0, -400));
+      for (var i = 0; i < 14; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(viewport.origin.dy, 0);
+      await _scroll(tester, target, const Offset(0, 96));
+      // A programmatic jump supersedes any unpainted wheel motion.
+      viewport.origin = const Offset(0, 300);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(viewport.origin.dy, 300);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final rtl in [false, true]) {
     testWidgets('Excel reuses moving panes across small pans (RTL: $rtl)', (
       tester,
@@ -71,15 +151,26 @@ void main() {
       final initial = labels;
       expect(initial, greaterThan(0));
       final target = find.byType(SheetGrid);
-      await _scroll(tester, target, const Offset(9, 26));
-      await _scroll(tester, target, const Offset(9, 26));
+      for (var i = 0; i < 2; i++) {
+        await _scroll(
+          tester,
+          target,
+          const Offset(9, 26),
+          kind: PointerDeviceKind.trackpad,
+        );
+      }
       expect(viewport.origin.dy, 52);
       expect(labels, initial);
       final cachedPixels = (await pixels())!.buffer.asUint8List();
       await tester.pumpWidget(grid());
       final freshPixels = (await pixels())!.buffer.asUint8List();
       expect(cachedPixels, orderedEquals(freshPixels));
-      await _scroll(tester, target, const Offset(0, 450));
+      await _scroll(
+        tester,
+        target,
+        const Offset(0, 450),
+        kind: PointerDeviceKind.trackpad,
+      );
       expect(labels, greaterThan(initial));
       final afterPan = labels;
       sheet.cell(SmlCellRef(1, 30)).value = 'updated';
@@ -97,6 +188,12 @@ void main() {
       sheet.cell(SmlCellRef(0, row)).value = row;
       sheet.setRowHeight(row, row.isEven ? 26 : 34);
     }
+    sheet.conditionalFormats.add(
+      SmlConditionalRule(
+        range: SmlRange(const SmlCellRef(0, 0), const SmlCellRef(0, 1999)),
+        kind: SmlConditionalKind.dataBar,
+      ),
+    );
     final controller = SheetEditorController(
       workbook: SmlWorkbook(sheets: [sheet]),
     );
@@ -186,4 +283,57 @@ void main() {
     await tester.pump();
     expect(lookups, greaterThan(initialLookups));
   });
+
+  testWidgets(
+    'Word crosses reviewed pages without walking the document again',
+    (tester) async {
+      final paragraphs = [
+        for (var i = 0; i < 220; i++)
+          WmlParagraph(inlines: [WmlRun(text: 'Reviewed paragraph $i')]),
+      ];
+      final document = _CountingDocument(paragraphs);
+      document.revisions.add(
+        WmlRevision(
+          id: 1,
+          kind: WmlRevisionKind.insert,
+          paragraphIndex: 0,
+          start: 0,
+          end: 8,
+          text: 'Reviewed',
+          targetParagraph: paragraphs.first,
+        ),
+      );
+      final laidOut = WordLayoutEngine(font: null).layout(document);
+      final viewport = VirtualViewport();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: WordCanvas(
+            document: document,
+            laidOut: laidOut,
+            caret: CaretEngine(),
+            viewport: viewport,
+            config: const OfficeSurfaceConfig(showRulers: true),
+            onViewportChanged: () {},
+          ),
+        ),
+      );
+      final target = find.byType(WordCanvas);
+      final render = tester.renderObject<RenderWordCanvas>(target);
+      final scans = document.paragraphScans;
+      for (var i = 0; i < 6; i++) {
+        await _scroll(
+          tester,
+          target,
+          const Offset(0, 500),
+          kind: PointerDeviceKind.trackpad,
+        );
+      }
+      expect(render.debugCachedTextPageIndices.length, greaterThan(2));
+      expect(document.paragraphScans, scans);
+      render.markNeedsPaint();
+      await tester.pump();
+      expect(document.paragraphScans, greaterThan(scans));
+    },
+  );
 }
