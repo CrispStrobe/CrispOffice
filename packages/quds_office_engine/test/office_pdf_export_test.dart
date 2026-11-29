@@ -3029,6 +3029,47 @@ void main() {
     );
   });
 
+  test('a split XLSX rich label keeps visible text on its own PDF page', () {
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:B1')
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 100)
+      ..mergeAndCenter(SmlRange.parse('A1:B1'));
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t xml:space="preserve">Left </t></r>'
+      '<r><rPr><b/></rPr><t>MIXED</t></r>'
+      '<r><t xml:space="preserve"> 12345678 TAIL</t></r>'
+      '</si></sst>',
+    );
+    sheet.cellA1('A1')
+      ..horizontalAlign = SmlHAlign.left
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0);
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        font: font,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 108, height: 200),
+          marginOverride: 10,
+        ),
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    String textOnPage(int page) =>
+        pdf.displayList(page).runs.map((run) => run.text).join();
+    expect(pdf.displayList(0).runs.map((run) => run.text), contains('MIXED'));
+    expect(textOnPage(0), isNot(contains('TAIL')));
+    expect(textOnPage(1), contains('TAIL'));
+    expect(textOnPage(1), isNot(contains('MIXED')));
+  });
+
   test('wrapped XLSX PDF text retains and measures each rich run', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
       ..pageSetup = SmlPageSetup()

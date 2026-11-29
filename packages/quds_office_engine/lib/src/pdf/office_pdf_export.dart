@@ -2795,8 +2795,9 @@ abstract final class OfficePdfExport {
                       rich.every(
                         (run) => run.size == largest && run.baselineOffset == 0,
                       );
+                  final canPreserveLabel = nativePlain || sameBaselineRichLabel;
                   final preserveLabel =
-                      (nativePlain || sameBaselineRichLabel) &&
+                      canPreserveLabel &&
                       !splitLabel &&
                       runX >= cellLeft &&
                       runX + width <= cellRight;
@@ -2810,7 +2811,9 @@ abstract final class OfficePdfExport {
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
-                        nativePlain && !preserveLabel && shown.number == null
+                        canPreserveLabel &&
+                            !preserveLabel &&
+                            shown.number == null
                         ? <({int codePoint, double x, double advance})>[]
                         : null;
                     void emit(int codePoint, double x, double advance) {
