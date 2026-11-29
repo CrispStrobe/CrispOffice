@@ -859,6 +859,35 @@ void main() {
     }
   });
 
+  test(
+    'authored A3 fit uses whole-point paper and margins at the scale cutoff',
+    () {
+      final sheet = SmlWorksheet(name: 'A3', sheetId: 1)
+        ..pageSetup = (SmlPageSetup(
+          orientation: SmlPageOrientation.landscape,
+          marginLeftIn: 0.7,
+          marginRightIn: 0.7,
+          fitToPage: true,
+        )..setExcelPaperSize(8))
+        ..printArea = SmlRange.parse('A1:C1');
+      sheet.cellA1('A1')
+        ..value = 'Scale'
+        ..fontSize = 10;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+      for (final (column, width) in [464.0, 464.0, 467.5].indexed) {
+        book.firstSheet.setColumnWidth(column, width * 4 / 3);
+      }
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      expect(pdf.pageCount, 1);
+      expect(
+        pdf.displayList(0).ops.whereType<PdfDrawText>().first.size,
+        closeTo(7.8, 0.01),
+      );
+    },
+  );
+
   test('imported worksheet fits text and cells at the same small scale', () {
     final sheet = SmlWorksheet(
       name: 'Wide',
@@ -2138,6 +2167,14 @@ void main() {
       );
     }
     expect(_pageCount(printSheet()), 2);
+    for (final row in book.firstSheet.rows.keys) {
+      book.firstSheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(23),
+        automatic: true,
+      );
+    }
+    expect(_pageCount(printSheet()), 1);
   });
 
   test('native Calibri 12 print drops the cached thick-border allowance', () {
@@ -2785,6 +2822,50 @@ void main() {
     expect(text, contains('Visible first'));
     expect(text, contains('Visible second'));
     expect(text, isNot(contains('hidden suffix')));
+  });
+
+  test('a printed overflowing label hides the border it crosses', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <borders count="3">
+    <border/>
+    <border><right style="thin"><color rgb="FFFF0000"/></right></border>
+    <border>
+      <left style="thin"><color rgb="FFFF0000"/></left>
+      <right style="thin"><color rgb="FF0000FF"/></right>
+    </border>
+  </borders>
+  <cellXfs count="3"><xf/><xf borderId="1"/><xf borderId="2"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:C1');
+    sheet.setColumnWidth(0, 64);
+    sheet.setColumnWidth(1, 120);
+    sheet.cellA1('A1')
+      ..value = 'A long heading spilling'
+      ..styleIndex = 1;
+    sheet.cellA1('B1').styleIndex = 2;
+    sheet.cellA1('C1').value = 123;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+
+    Set<int> borderColors() {
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      return pdf
+          .displayList(0)
+          .ops
+          .whereType<PdfStrokePath>()
+          .map((stroke) => stroke.color)
+          .toSet();
+    }
+
+    expect(borderColors(), {0xFF0000FF});
+    book.firstSheet.cellA1('A1').value = 'Short';
+    expect(borderColors(), {0xFFFF0000, 0xFF0000FF});
   });
 
   test('fixed-scale XLSX print carries overflow onto continuation pages', () {

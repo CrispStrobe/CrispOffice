@@ -1716,7 +1716,7 @@ abstract final class OfficePdfExport {
       var needed = cachedGridAllowance
           ? stored - 1
           : hasThickBorder
-          ? (stored + 1e-9).floorToDouble() + 1
+          ? (stored - 1e-9).ceilToDouble()
           : stored.roundToDouble();
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
@@ -2012,9 +2012,19 @@ abstract final class OfficePdfExport {
       if (fitWidth > 0 && needW > 0) {
         // Excel allows a two-point horizontal clearance on each authored
         // fit-to-page band before rounding the scale to a whole percentage.
+        // Its A3 print geometry uses whole points for the paper and margins.
+        final authoredWidth =
+            setup?.paperSize == 8 &&
+                options.paperOverride == null &&
+                options.marginOverride == null
+            ? pageW.roundToDouble() - left.floor() - right.floor() - gutter
+            : usableW;
         final width = switch (options.fitOverride) {
           true => usableW - 0.01,
-          null when authoredFit && fitHeight > 0 => math.max(0.0, usableW - 2),
+          null when authoredFit && fitHeight > 0 => math.max(
+            0.0,
+            authoredWidth - 2,
+          ),
           _ => usableW,
         };
         scale = math.min(scale, width * fitWidth / needW);
@@ -2511,6 +2521,8 @@ abstract final class OfficePdfExport {
           }
         }
 
+        final overflowBoundaries = <int, Set<int>>{};
+
         void paintNativeBorders(int r0, int r1, double originY) {
           final styles = book.styles;
           if (styles == null) return;
@@ -2528,10 +2540,13 @@ abstract final class OfficePdfExport {
               final endX = x + colWAt(c);
               final endY = y + h;
               final merge = sheet.mergeAt(c, r);
-              if (merge == null || c == (rtl ? merge.c1 : merge.c0)) {
+              final coveredBoundaries = overflowBoundaries[r];
+              if ((merge == null || c == (rtl ? merge.c1 : merge.c0)) &&
+                  coveredBoundaries?.contains(c) != true) {
                 paintNativeBorder(edges.left, x, y, x, endY);
               }
-              if (merge == null || c == (rtl ? merge.c0 : merge.c1)) {
+              if ((merge == null || c == (rtl ? merge.c0 : merge.c1)) &&
+                  coveredBoundaries?.contains(c + 1) != true) {
                 paintNativeBorder(edges.right, endX, y, endX, endY);
               }
               if (merge == null || r == merge.r0) {
@@ -2822,6 +2837,20 @@ abstract final class OfficePdfExport {
                         _TextAlign.center => slack / 2,
                         _ => 0,
                       };
+                  if (authoredRows && merge == null && textSpan > spanW) {
+                    // Printed labels hide vertical borders they cross when
+                    // spilling into empty cells with the same fill.
+                    final endX = math.min(runX + width, cellRight);
+                    for (
+                      var next = math.max(anchor + 1, firstCol);
+                      next <= lastCol && colX(next) < endX;
+                      next++
+                    ) {
+                      if (colX(next) > runX) {
+                        (overflowBoundaries[r] ??= {}).add(next);
+                      }
+                    }
+                  }
                   final baseline =
                       y +
                       switch (vertical) {

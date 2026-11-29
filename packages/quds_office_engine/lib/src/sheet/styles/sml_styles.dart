@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
@@ -1530,21 +1531,70 @@ class SmlStyleSheet {
     return hex;
   }
 
-  /// applyTint API.
+  /// Applies SpreadsheetML tint in Excel's integer HLS colour space.
   static String applyTint(String rgb, double tint) {
-    int channel(int value) {
-      final double n = value / 255;
-      final double out = tint < 0 ? n * (1 + tint) : n * (1 - tint) + tint;
-      return (out.clamp(0, 1) * 255).round();
+    if (!tint.isFinite || tint == 0) return rgb;
+    const hlsMax = 240;
+    const channelMax = 255;
+    final value = int.parse(rgb, radix: 16);
+    final red = (value >> 16) & channelMax;
+    final green = (value >> 8) & channelMax;
+    final blue = value & channelMax;
+    final high = math.max(red, math.max(green, blue));
+    final low = math.min(red, math.min(green, blue));
+    final sum = high + low;
+    final light = (sum * hlsMax + channelMax) ~/ (2 * channelMax);
+    final tinted =
+        (tint < 0 ? light * (1 + tint) : light + (hlsMax - light) * tint)
+            .clamp(0, hlsMax)
+            .toInt();
+
+    String channel(int level) => ((level * channelMax + hlsMax ~/ 2) ~/ hlsMax)
+        .toRadixString(16)
+        .padLeft(2, '0')
+        .toUpperCase();
+
+    if (high == low) {
+      final gray = channel(tinted);
+      return '$gray$gray$gray';
     }
 
-    final int v = int.parse(rgb, radix: 16);
-    final String r = channel(
-      (v >> 16) & 0xFF,
-    ).toRadixString(16).padLeft(2, '0');
-    final String g = channel((v >> 8) & 0xFF).toRadixString(16).padLeft(2, '0');
-    final String b = channel(v & 0xFF).toRadixString(16).padLeft(2, '0');
-    return '$r$g$b'.toUpperCase();
+    final range = high - low;
+    final saturationDivisor = light <= hlsMax ~/ 2 ? sum : 2 * channelMax - sum;
+    final saturation =
+        (range * hlsMax + saturationDivisor ~/ 2) ~/ saturationDivisor;
+    const sixth = hlsMax ~/ 6;
+    const third = hlsMax ~/ 3;
+    int hueDistance(int component) =>
+        ((high - component) * sixth + range ~/ 2) ~/ range;
+
+    final redDistance = hueDistance(red);
+    final greenDistance = hueDistance(green);
+    final blueDistance = hueDistance(blue);
+    final hue = red == high
+        ? blueDistance - greenDistance
+        : green == high
+        ? third + redDistance - blueDistance
+        : 2 * third + greenDistance - redDistance;
+    final upper = tinted <= hlsMax ~/ 2
+        ? (tinted * (hlsMax + saturation) + hlsMax ~/ 2) ~/ hlsMax
+        : tinted + saturation - (tinted * saturation + hlsMax ~/ 2) ~/ hlsMax;
+    final lower = 2 * tinted - upper;
+
+    int levelAt(int angle) {
+      final wrapped = angle % hlsMax;
+      final edge = switch (wrapped) {
+        < sixth => wrapped,
+        < 3 * sixth => sixth,
+        < 4 * sixth => 4 * sixth - wrapped,
+        _ => 0,
+      };
+      return lower + ((upper - lower) * edge + sixth ~/ 2) ~/ sixth;
+    }
+
+    return '${channel(levelAt(hue + third))}'
+        '${channel(levelAt(hue))}'
+        '${channel(levelAt(hue - third))}';
   }
 }
 
