@@ -10451,7 +10451,9 @@ class WordEditorController extends OfficeController {
     }
     if (edit.indent != null) {
       for (final WmlParagraph para in _rulerTargets) {
-        para.properties.indent = edit.indent!;
+        para.properties
+          ..indent = edit.indent!
+          ..explicitIndent = true;
       }
     }
     if (edit.tabs != null) {

@@ -283,7 +283,12 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => Directionality(
+  Widget build(BuildContext context) => OfficeDialogDefaultAction(
+    onApply: widget.controller.config.allowsMutation ? _apply : null,
+    child: _buildDialog(context),
+  );
+
+  Widget _buildDialog(BuildContext context) => Directionality(
     textDirection: widget.language == StudioLanguage.ar
         ? TextDirection.rtl
         : TextDirection.ltr,
@@ -448,6 +453,7 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
                         ),
                         FilledButton(
                           key: const ValueKey('page-layout-apply'),
+                          autofocus: true,
                           onPressed: widget.controller.config.allowsMutation
                               ? _apply
                               : null,

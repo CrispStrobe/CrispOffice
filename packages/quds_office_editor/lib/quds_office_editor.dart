@@ -8,6 +8,7 @@ export 'src/core/input_bridge.dart';
 export 'src/core/virtual_viewport.dart';
 export 'src/embed/office_clipboard.dart';
 export 'src/embed/office_context_menu.dart';
+export 'src/embed/office_dialog_default_action.dart';
 export 'src/embed/office_controller.dart';
 export 'src/embed/word_page_layout.dart';
 export 'src/embed/office_direction_keys.dart';

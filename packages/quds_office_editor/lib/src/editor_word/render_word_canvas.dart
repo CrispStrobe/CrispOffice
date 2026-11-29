@@ -1043,6 +1043,7 @@ class RenderWordCanvas extends RenderBox
   RulerHit? _rulerHover;
   RulerHit? _rulerDrag;
   Offset? _rulerDown;
+  ({double pointerX, double pageX})? _indentDragPosition;
   WmlIndent? _rulerIndent;
   List<WmlTabStop>? _rulerTabs;
   WmlPageMargins? _rulerMargins;
@@ -1833,14 +1834,15 @@ class RenderWordCanvas extends RenderBox
                   ? focus.sourceParagraph
                   : null) ??
               paragraphAt(focus.paragraphIndex);
+    // A fallback line supplies geometry for an empty or hidden caret
+    // paragraph. The ruler still shows the settings the dialog edits.
+    final properties = (caretParagraph ?? para)?.properties;
     final WmlIndent indent =
-        _rulerIndent ?? para?.properties.indent ?? const WmlIndent();
-    final List<WmlTabStop> tabs =
-        _rulerTabs ?? para?.properties.tabs ?? const <WmlTabStop>[];
+        _rulerIndent ?? properties?.indent ?? const WmlIndent();
+    final List<WmlTabStop> tabs = _rulerTabs ?? properties?.tabs ?? const [];
     final WmlPageMargins margins = _rulerMargins ?? section.margins;
     final bool rtl =
-        para?.properties.rightToLeft == true ||
-        para?.properties.bidiBaseLevel == 1;
+        properties?.rightToLeft == true || properties?.bidiBaseLevel == 1;
     final ({double left, double right}) box = _rulerContentBox(
       section,
       para,
@@ -2059,6 +2061,30 @@ class RenderWordCanvas extends RenderBox
     } else {
       _rulerCreatedTab = false;
       _rulerDrag = hit;
+      if (hit.isLeftFamily || hit.kind == RulerHitKind.rightIndent) {
+        final (x, _) = WordRuler.guideLocal(
+          active: hit,
+          pageLeft: view.pageLeft,
+          pageTop: view.pageTop,
+          scale: view.scale,
+          pageWidth: view.pageWidth,
+          pageHeight: view.pageHeight,
+          margins: view.margins,
+          indent: view.indent,
+          tabs: view.tabs,
+          rtl: view.rtl,
+          contentLeft: view.contentLeft,
+          contentRight: view.contentRight,
+        );
+        _indentDragPosition = (
+          pointerX: local.dx,
+          pageX: WordRuler.pageX(
+            x ?? local.dx,
+            pageLeft: view.pageLeft,
+            scale: view.scale,
+          ),
+        );
+      }
     }
     markNeedsPaint();
     return true;
@@ -2156,10 +2182,18 @@ class RenderWordCanvas extends RenderBox
       markNeedsPaint();
       return;
     }
-    final double px = _snapRuler(
-      WordRuler.pageX(local.dx, pageLeft: view.pageLeft, scale: view.scale),
-      disable: snapOff,
-    );
+    final previous = _indentDragPosition;
+    if (previous == null) return;
+    // Option bypasses snapping. With Shift also held, each pointer movement
+    // moves the marker a quarter as far, without changing its position when
+    // either modifier is pressed or released.
+    final fine = snapOff && HardwareKeyboard.instance.isShiftPressed;
+    final position =
+        previous.pageX +
+        (local.dx - previous.pointerX) / view.scale * (fine ? 0.25 : 1);
+    _indentDragPosition = (pointerX: local.dx, pageX: position);
+    final origin = view.rtl ? view.contentRight : view.contentLeft;
+    final double px = origin + _snapRuler(position - origin, disable: snapOff);
     _rulerIndent = WordRuler.applyIndentDrag(
       indent: _rulerIndent ?? view.indent,
       kind: drag.kind,
@@ -2170,8 +2204,10 @@ class RenderWordCanvas extends RenderBox
       contentLeft: view.contentLeft,
       contentRight: view.contentRight,
     );
-    _rulerReadout = _rulerLabel(
+    _rulerReadout = WordRuler.measurementLabel(
       view.rtl ? view.contentRight - px : px - view.contentLeft,
+      unit: config.lengthUnit,
+      fractionDigits: snapOff ? 3 : 2,
     );
     onPreviewRulerEdit?.call(WordRulerEdit(indent: _rulerIndent));
     markNeedsPaint();
@@ -2205,6 +2241,7 @@ class RenderWordCanvas extends RenderBox
     onCommitRulerEdit?.call();
     _rulerDrag = null;
     _rulerDown = null;
+    _indentDragPosition = null;
     _rulerIndent = null;
     _rulerTabs = null;
     _rulerMargins = null;
@@ -3157,6 +3194,18 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _handleContext(PointerDownEvent event) {
+    if (config.showRulers &&
+        !compact &&
+        event.localPosition.dy <= WordRuler.size &&
+        event.localPosition.dx >= WordRuler.size) {
+      onContextMenu?.call(
+        OfficeContextHit(
+          kind: OfficeContextKind.horizontalRuler,
+          globalPosition: event.position,
+        ),
+      );
+      return;
+    }
     final (int pageHint, Offset localHint) = _hitPage(event.localPosition);
     final _TableGeom? handle = pageHint >= 0 && pageHint < laidOut.pages.length
         ? _tableHandleAt(laidOut.pages[pageHint], localHint)

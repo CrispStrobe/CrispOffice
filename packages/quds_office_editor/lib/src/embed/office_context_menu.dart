@@ -13,6 +13,7 @@ import 'pdf_controller.dart';
 /// Enum OfficeContextKind.
 enum OfficeContextKind {
   document,
+  horizontalRuler,
   table,
   tableHandle,
   picture,

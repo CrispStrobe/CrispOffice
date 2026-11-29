@@ -3565,6 +3565,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
+  Future<void> _openWordTabIndent() => showWordTabIndentDialog(
+    _themedContext,
+    controller: _word,
+    unit: _lengthUnit,
+    translate: (label) => _t(label, StudioStrings.de(label), label),
+  );
+
   List<StudioRibbonGroup> _compactRibbonGroups(
     _RibbonTab tab,
     List<StudioRibbonGroup> groups,
@@ -4641,15 +4648,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               'Tabstopps und Einzüge…',
               'علامات الجدولة والمسافات البادئة…',
             ),
-            _wordFullFormat
-                ? () => showWordTabIndentDialog(
-                    _themedContext,
-                    controller: _word,
-                    unit: _lengthUnit,
-                    translate: (label) =>
-                        _t(label, StudioStrings.de(label), label),
-                  )
-                : null,
+            _wordFullFormat ? _openWordTabIndent : null,
           ),
           _icon(
             Icons.format_align_left,
@@ -11522,6 +11521,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       ),
                     ),
                     onCommentContextMenuRequested: _showCommentCaretContext,
+                    onRulerSettingsRequested: _openWordTabIndent,
                     config: _printPreview
                         ? _config.copyWith(
                             mode: OfficeInteractionMode.viewing,

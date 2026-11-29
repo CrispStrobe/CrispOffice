@@ -56,7 +56,7 @@ void main() {
     await tester.enterText(fields.at(0), '2');
     await tester.enterText(fields.at(1), '4');
     await tester.enterText(fields.at(2), '60,5');
-    await tester.tap(find.text('Insert'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     final table = _table(controller);
     expect(table.grid, [60.5, 60.5, 60.5, 60.5]);

@@ -548,6 +548,7 @@ class OfficeStrings {
     this.deleteTable = 'Delete table',
     this.tableLayout = 'Table Layout…',
     this.tableCellLayout = 'Cell Layout…',
+    this.rulerTabStops = 'Tab Stops and Indents…',
     this.autoFitContents = 'AutoFit contents',
     this.autoFitWindow = 'AutoFit window',
     this.autoFitFixed = 'Fixed column width',
@@ -703,6 +704,7 @@ class OfficeStrings {
   final String deleteTable;
   final String tableLayout;
   final String tableCellLayout;
+  final String rulerTabStops;
 
   /// autoFitContents API.
   final String autoFitContents;
@@ -966,6 +968,7 @@ class OfficeStrings {
     insertRowAbove: 'إدراج صف أعلى',
     tableLayout: 'تخطيط الجدول…',
     tableCellLayout: 'تخطيط الخلية…',
+    rulerTabStops: 'علامات الجدولة والمسافات البادئة…',
     insertRowBelow: 'إدراج صف أسفل',
     insertColumnLeft: 'إدراج عمود يسار',
     insertColumnRight: 'إدراج عمود يمين',
@@ -1055,6 +1058,7 @@ class OfficeStrings {
     insertRowAbove: 'Zeile oberhalb einfügen',
     tableLayout: 'Tabellenlayout…',
     tableCellLayout: 'Zelllayout…',
+    rulerTabStops: 'Tabstopps und Einzüge…',
     insertRowBelow: 'Zeile unterhalb einfügen',
     insertColumnLeft: 'Spalte links einfügen',
     insertColumnRight: 'Spalte rechts einfügen',

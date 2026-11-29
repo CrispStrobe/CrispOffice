@@ -26,6 +26,7 @@ import 'word_review_dialog.dart';
 import 'word_review_pane.dart';
 import 'word_review_status.dart';
 import 'word_table_dialog.dart';
+import 'word_tab_indent_dialog.dart';
 import 'word_thesaurus_dialog.dart';
 import '../proofing/word_proofing.dart';
 
@@ -228,6 +229,7 @@ class QudsWordEditor extends StatefulWidget {
     this.onImageDropRejected,
     this.onSelectionChanged,
     this.onCommentContextMenuRequested,
+    this.onRulerSettingsRequested,
     this.enableLiveProofing = true,
     this.showReviewStatus = true,
     this.thesaurusService,
@@ -299,6 +301,9 @@ class QudsWordEditor extends StatefulWidget {
   /// presses the Menu key or Shift+F10. The host owns the comment canvas and
   /// must validate its current source and restore focus after dismissal.
   final VoidCallback? onCommentContextMenuRequested;
+
+  /// Opens the host's tab stop and indent settings from the horizontal ruler.
+  final VoidCallback? onRulerSettingsRequested;
 
   /// Enables background checks on first attachment unless the session already
   /// has an explicit preference. Optional manual providers remain explicit.
@@ -821,6 +826,37 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     WmlRevision? preferredRevision,
   }) {
     _dismissContextMenu();
+    if (hit.kind == OfficeContextKind.horizontalRuler) {
+      if (!_c.config.allowsMutation) return;
+      _contextMenu = OfficeContextMenu.show(
+        context: context,
+        globalPosition: hit.globalPosition,
+        enableFiltering: false,
+        actions: [
+          OfficeContextAction(
+            id: 'rulerTabsAndIndents',
+            label: _c.config.strings.rulerTabStops,
+          ),
+        ],
+        onDismiss: () => _contextMenu = null,
+        onSelect: (_) {
+          _contextMenu = null;
+          final open = widget.onRulerSettingsRequested;
+          if (open != null) {
+            open();
+          } else {
+            unawaited(
+              showWordTabIndentDialog(
+                context,
+                controller: _c,
+                unit: _c.config.lengthUnit,
+              ),
+            );
+          }
+        },
+      );
+      return;
+    }
     // Capture before the menu steals focus or detaches an active IME.
     final thesaurusCapture = _c.captureThesaurusTarget();
     final issues = hit.paragraph != null && hit.proofingOffset != null

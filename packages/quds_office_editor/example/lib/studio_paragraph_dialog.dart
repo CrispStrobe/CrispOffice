@@ -589,7 +589,12 @@ class _StudioParagraphDialogState extends State<_StudioParagraphDialog> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => OfficeDialogDefaultAction(
+    onApply: widget.target != null ? _apply : null,
+    child: _buildDialog(context),
+  );
+
+  Widget _buildDialog(BuildContext context) {
     final direction = widget.language == StudioLanguage.ar
         ? TextDirection.rtl
         : TextDirection.ltr;
@@ -861,6 +866,7 @@ class _StudioParagraphDialogState extends State<_StudioParagraphDialog> {
                     ),
                     FilledButton(
                       key: const ValueKey('paragraph-apply'),
+                      autofocus: true,
                       onPressed: _apply,
                       child: Text(_t('Apply', 'Übernehmen', 'تطبيق')),
                     ),

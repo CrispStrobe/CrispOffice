@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import 'office_controller.dart';
+import 'office_dialog_default_action.dart';
 import 'office_theme.dart';
 
 typedef _Label = String Function(String en, String de, String ar);
@@ -260,40 +261,48 @@ Future<bool> _showForm(
   final form = GlobalKey<FormState>();
   return await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          scrollable: true,
-          content: SizedBox(
-            width: 430,
-            child: Form(
-              key: form,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final field in fields)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: field,
-                    ),
-                ],
+        builder: (context) {
+          void apply() {
+            if (!form.currentState!.validate()) return;
+            form.currentState!.save();
+            Navigator.pop(context, true);
+          }
+
+          return OfficeDialogDefaultAction(
+            onApply: apply,
+            child: AlertDialog(
+              title: Text(title),
+              scrollable: true,
+              content: SizedBox(
+                width: 430,
+                child: Form(
+                  key: form,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final field in fields)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: field,
+                        ),
+                    ],
+                  ),
+                ),
               ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(tr('Cancel', 'Abbrechen', 'إلغاء')),
+                ),
+                FilledButton(
+                  autofocus: true,
+                  onPressed: apply,
+                  child: Text(action ?? tr('Apply', 'Übernehmen', 'تطبيق')),
+                ),
+              ],
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(tr('Cancel', 'Abbrechen', 'إلغاء')),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (!form.currentState!.validate()) return;
-                form.currentState!.save();
-                Navigator.pop(context, true);
-              },
-              child: Text(action ?? tr('Apply', 'Übernehmen', 'تطبيق')),
-            ),
-          ],
-        ),
+          );
+        },
       ) ??
       false;
 }
