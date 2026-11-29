@@ -2815,26 +2815,29 @@ void main() {
         ..pageSetup = SmlPageSetup()
         ..printArea = SmlRange.parse('A1:A2');
       sheet.setColumnWidth(0, 140);
-      sheet.cellA1('A1').value = 123.45;
+      sheet.cellA1('A1').value = 12345.67;
       sheet.cellA1('A2')
-        ..value = 123.45
+        ..value = 12345.67
         ..styleIndex = 1;
       final book = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(
           SmlWorkbook(sheets: [sheet], styles: styles),
         ),
-      );
+      )..formulaLocale = 'de_DE';
       final pdf = PdfFile.open(OfficePrint.workbook(book, font: face));
       final euros = pdf
           .displayList(0)
           .runs
-          .where((run) => run.text == '€')
+          .where((run) => run.text.contains('€'))
           .toList();
       final dash = FontMetrics(
         font: face,
         fontSizePoints: 11,
       ).characterWidth(0x2d);
-      expect(euros, hasLength(2));
+      expect(euros.map((run) => run.text.trim()), [
+        '12.345,67 €',
+        '12.345,67 €',
+      ]);
       expect(euros.first.x - euros.last.x, closeTo(dash.round(), 0.01));
     },
   );

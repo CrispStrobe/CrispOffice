@@ -2772,11 +2772,14 @@ abstract final class OfficePdfExport {
                   // cell and page. A clipped label exports its visible fragment.
                   final preserveLabel =
                       nativePlain &&
-                      shown.number == null &&
                       !splitLabel &&
                       runX >= cellLeft &&
                       runX + width <= cellRight;
-                  if (preserveLabel) sink.canvas.beginActualText(shown.text);
+                  if (preserveLabel) {
+                    // Preserve the displayed number as a unit when individual
+                    // rounded glyph advances would break PDF text extraction.
+                    sink.canvas.beginActualText(runs.single.text);
+                  }
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
