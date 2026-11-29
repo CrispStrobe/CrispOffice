@@ -231,6 +231,65 @@ Text</t></r><r><t>_x000D_End</t></r>
     },
   );
 
+  test('XLSX restores the active frozen pane and its range selection', () {
+    const uri = '/xl/worksheets/sheet1.xml';
+    final writer = SheetSerializer();
+    final source = writer.write(SmlWorkbook());
+    final part = source.getPart(uri)!;
+    part.writeText(
+      part.readText().replaceFirst('<sheetData', """
+<sheetViews><sheetView workbookViewId="0">
+  <pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>
+  <selection activeCell="B1" sqref="B1"/>
+  <selection pane="bottomLeft" activeCell="D20" sqref="D19:D21"/>
+</sheetView></sheetViews>
+<sheetData"""),
+    );
+    final book = SheetDeserializer().read(source);
+    final sheet = book.firstSheet;
+    expect(sheet.freezeRows, 1);
+    expect(sheet.freezeCols, 0);
+    expect(sheet.viewSelection?.a1, 'D20');
+
+    XmlElement savedView() {
+      final root = XmlDocument.parse(
+        writer.write(book).getPart(uri)!.readText(),
+      ).root!;
+      return root.firstChild('sheetViews')!.firstChild('sheetView')!;
+    }
+
+    final saved = savedView();
+    expect(saved.firstChild('pane')!.getAttribute('activePane'), 'bottomLeft');
+    final selections = {
+      for (final item in saved.childElements)
+        if (item.localName == 'selection')
+          item.getAttribute('pane'): item.getAttribute('sqref'),
+    };
+    expect(selections, {'topLeft': 'B1', 'bottomLeft': 'D19:D21'});
+    expect(
+      SheetDeserializer().read(writer.write(book)).firstSheet.viewSelection?.a1,
+      'D20',
+    );
+
+    sheet.viewSelection = const SmlCellRef(2, 0);
+    final edited = savedView();
+    expect(edited.firstChild('pane')!.getAttribute('activePane'), 'topLeft');
+    final editedSelection = edited.childElements.singleWhere(
+      (item) =>
+          item.localName == 'selection' &&
+          item.getAttribute('pane') == 'topLeft',
+    );
+    expect(editedSelection.getAttribute('sqref'), 'C1');
+    expect(
+      SheetDeserializer().read(writer.write(book)).firstSheet.viewSelection?.a1,
+      'C1',
+    );
+
+    sheet.freezeRows = 0;
+    expect(savedView().firstChild('pane'), isNull);
+    expect(savedView().firstChild('selection')!.getAttribute('pane'), isNull);
+  });
+
   test('preserves a selected worksheet tab without other view preferences', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final source = SheetSerializer().write(SmlWorkbook());

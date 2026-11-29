@@ -571,6 +571,13 @@ class SmlColumnSnapshot {
   final Map<String, String> properties;
 }
 
+/// Native selection of a worksheet pane.
+typedef SmlViewSelection = ({
+  String? activeCell,
+  String? rangeReferences,
+  String? activeRangeIndex,
+});
+
 /// Class SmlWorksheet.
 class SmlWorksheet {
   /// SmlWorksheet API.
@@ -729,9 +736,12 @@ class SmlWorksheet {
   SmlCellRef? viewTopLeft;
   SmlCellRef? viewSelection;
 
-  /// Original selection references for the primary, unsplit worksheet view.
-  ({String? activeCell, String? rangeReferences, String? activeRangeIndex})?
-  importedViewSelection;
+  /// Original selection references for the active pane in the primary view.
+  SmlViewSelection? importedViewSelection;
+
+  /// Native pane and selections in the primary worksheet view.
+  String? importedViewActivePane;
+  final Map<String, SmlViewSelection> importedPaneSelections = {};
 
   /// Selection of this worksheet tab in the imported workbook view.
   bool? viewTabSelected;

@@ -540,15 +540,14 @@ class SheetDeserializer {
       if (readingView &&
           reader.eventType == XmlEventType.startElement &&
           reader.depth == 4 &&
-          reader.localName == 'selection' &&
-          reader.getAttribute('pane') == null &&
-          sheet.importedViewSelection == null) {
-        final active = viewCell(reader.getAttribute('activeCell'));
-        sheet.viewSelection = active;
-        sheet.importedViewSelection = (
-          activeCell: active?.a1,
-          rangeReferences: reader.getAttribute('sqref'),
-          activeRangeIndex: reader.getAttribute('activeCellId'),
+          reader.localName == 'selection') {
+        sheet.importedPaneSelections.putIfAbsent(
+          reader.getAttribute('pane') ?? 'topLeft',
+          () => (
+            activeCell: viewCell(reader.getAttribute('activeCell'))?.a1,
+            rangeReferences: reader.getAttribute('sqref'),
+            activeRangeIndex: reader.getAttribute('activeCellId'),
+          ),
         );
       }
       if (reader.eventType == XmlEventType.startElement &&
@@ -805,8 +804,12 @@ class SheetDeserializer {
           }
         }
       }
-      if (reader.eventType == XmlEventType.startElement &&
+      if (readingView &&
+          reader.eventType == XmlEventType.startElement &&
+          reader.depth == 4 &&
           reader.localName == 'pane') {
+        sheet.importedViewActivePane =
+            reader.getAttribute('activePane') ?? 'topLeft';
         // xSplit/ySplit are positional (1/20 pt) for frozen panes: Excel can
         // write xSplit="1" while the frozen area is 36 columns wide. The
         // authoritative anchor for a frozen pane is topLeftCell.
@@ -1139,6 +1142,11 @@ class SheetDeserializer {
         if (target != null) sheet.cell(ref).hyperlink = target;
       }
     }
+    final primaryPane = sheet.importedViewActivePane ?? 'topLeft';
+    sheet.importedViewSelection =
+        sheet.importedPaneSelections[primaryPane] ??
+        sheet.importedPaneSelections['topLeft'];
+    sheet.viewSelection = viewCell(sheet.importedViewSelection?.activeCell);
     if (pageSetup case final setup?) {
       setup.importedWithoutPageSetup = !foundPageSetup;
       sheet.pageSetup = setup;
@@ -2696,37 +2704,78 @@ class SheetSerializer {
     if (sheet.rightToLeft) {
       w.writeAttribute('rightToLeft', '1');
     }
-    if (sheet.freezeRows > 0 || sheet.freezeCols > 0) {
-      w.writeStartElement('pane');
-      w.writeAttribute('xSplit', '${sheet.freezeCols}');
-      w.writeAttribute('ySplit', '${sheet.freezeRows}');
-      w.writeAttribute(
-        'topLeftCell',
-        SmlCellRef(sheet.freezeCols, sheet.freezeRows).a1,
-      );
-      w.writeAttribute('activePane', 'bottomRight');
-      w.writeAttribute('state', 'frozen');
-      w.writeEndElement();
-    }
-    final active = sheet.viewSelection?.a1;
+    final frozenRows = sheet.freezeRows > 0;
+    final frozenCols = sheet.freezeCols > 0;
+    final selection = sheet.viewSelection;
+    final active = selection?.a1;
     final imported = sheet.importedViewSelection;
-    if (imported != null && imported.activeCell == active) {
+    final sameSelection = imported?.activeCell == active;
+    String? activePane;
+    if (frozenRows || frozenCols) {
+      final panes = {
+        'topLeft',
+        if (frozenCols) 'topRight',
+        if (frozenRows) 'bottomLeft',
+        if (frozenRows && frozenCols) 'bottomRight',
+      };
+      final originalPane = sheet.importedViewActivePane;
+      final inLowerPane =
+          frozenRows &&
+          (selection?.row ?? sheet.freezeRows) >= sheet.freezeRows;
+      final inRightPane =
+          frozenCols &&
+          (selection?.col ?? sheet.freezeCols) >= sheet.freezeCols;
+      activePane = selection == null && panes.contains(originalPane)
+          ? originalPane!
+          : switch ((inLowerPane, inRightPane)) {
+              (true, true) => 'bottomRight',
+              (true, false) => 'bottomLeft',
+              (false, true) => 'topRight',
+              (false, false) => 'topLeft',
+            };
       w.writeEmptyElement(
-        'selection',
-        attributes: <String, String>{
-          'activeCell': ?active,
-          'activeCellId': ?imported.activeRangeIndex,
-          'sqref': ?imported.rangeReferences,
+        'pane',
+        attributes: {
+          if (frozenCols) 'xSplit': '${sheet.freezeCols}',
+          if (frozenRows) 'ySplit': '${sheet.freezeRows}',
+          'topLeftCell': SmlCellRef(sheet.freezeCols, sheet.freezeRows).a1,
+          'activePane': activePane,
+          'state': 'frozen',
         },
       );
+      for (final pane in panes) {
+        if (pane == activePane) continue;
+        final previous = sheet.importedPaneSelections[pane];
+        if (previous != null) _writeViewSelection(w, previous, pane: pane);
+      }
+    }
+    if (imported != null && sameSelection) {
+      _writeViewSelection(w, imported, pane: activePane);
     } else if (active != null) {
-      w.writeEmptyElement(
-        'selection',
-        attributes: <String, String>{'activeCell': active, 'sqref': active},
-      );
+      _writeViewSelection(w, (
+        activeCell: active,
+        activeRangeIndex: null,
+        rangeReferences: active,
+      ), pane: activePane);
     }
     w.writeEndElement();
     w.writeEndElement();
+  }
+
+  static void _writeViewSelection(
+    XmlWriter w,
+    SmlViewSelection selection, {
+    required String? pane,
+  }) {
+    w.writeEmptyElement(
+      'selection',
+      attributes: {
+        'pane': ?pane,
+        'activeCell': ?selection.activeCell,
+        'activeCellId': ?selection.activeRangeIndex,
+        'sqref': ?selection.rangeReferences,
+      },
+    );
   }
 
   static void _writeCols(XmlWriter w, SmlWorksheet sheet) {
