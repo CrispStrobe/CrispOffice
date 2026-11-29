@@ -559,10 +559,12 @@ class SheetDeserializer {
         );
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'autoFilter') {
         final String? ref = reader.getAttribute('ref');
         if (ref != null && ref.isNotEmpty) {
-          sheet.autoFilter = SmlAutoFilter(range: SmlRange.parse(ref));
+          sheet.autoFilter = SmlAutoFilter.imported(SmlRange.parse(ref));
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
@@ -2138,6 +2140,9 @@ class SheetSerializer {
     String sheetUri,
   ) {
     final sourceXml = package.getPart(sheetUri)?.readText();
+    final filter = sheet.autoFilter;
+    final preserveFilter =
+        sourceXml != null && filter?.retainsNativeSettings == true;
     String? printerSettingsId;
     if (sheet.pageSetup?.importedPrinterSettingsRelationshipId case final id?) {
       final relationships = package.relationshipsFor(sheetUri);
@@ -2287,8 +2292,7 @@ class SheetSerializer {
       w.writeEndElement();
     }
     w.writeEndElement();
-    if (sheet.autoFilter != null) {
-      final filter = sheet.autoFilter!;
+    if (filter != null && !preserveFilter) {
       final ref = '${filter.range.start.a1}:${filter.range.end.a1}';
       if (filter.hiddenValues.values.every((values) => values.isEmpty)) {
         w.writeEmptyElement('autoFilter', attributes: {'ref': ref});
@@ -2297,17 +2301,10 @@ class SheetSerializer {
         w.writeAttribute('ref', ref);
         for (final entry in filter.hiddenValues.entries) {
           if (entry.value.isEmpty) continue;
-          final column = filter.range.minCol + entry.key;
-          final values = <String>{};
-          for (
-            var row = filter.range.minRow + 1;
-            row <= filter.range.maxRow;
-            row++
-          ) {
-            final value = sheet.cell(SmlCellRef(column, row)).asString;
-            if (value.isNotEmpty) values.add(value);
-          }
-          final visible = values.difference(entry.value).toList()..sort();
+          final visible = filter
+              .uniqueValues(sheet, entry.key)
+              .where((value) => !entry.value.contains(value))
+              .toList();
           if (visible.isEmpty) continue;
           w.writeStartElement('filterColumn');
           w.writeAttribute('colId', '${entry.key}');
@@ -2628,7 +2625,7 @@ class SheetSerializer {
         'cols',
         'sheetData',
         'sheetProtection',
-        'autoFilter',
+        if (!preserveFilter) 'autoFilter',
         if (!preserveConditional) 'conditionalFormatting',
         if (!preserveValidations) 'dataValidations',
         'mergeCells',

@@ -383,6 +383,79 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(presets.getAttribute('zoomScalePageLayoutView'), isNull);
   });
 
+  test(
+    'keeps native worksheet filters and nested sort settings until edited',
+    () {
+      const uri = '/xl/worksheets/sheet1.xml';
+      const nativeFilter = """
+<autoFilter ref="A1:A4" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision" xr:uid="{00000000-0009-0000-0000-000000000000}">
+  <filterColumn colId="0"><filters><filter val="One"/></filters></filterColumn>
+  <sortState ref="A2:A4"><sortCondition descending="1" ref="A2:A4"/></sortState>
+</autoFilter>""";
+      final writer = SheetSerializer();
+      final original = SmlWorkbook();
+      original.firstSheet
+        ..cellA1('A1').value = 'Header'
+        ..cellA1('A2').value = 'One'
+        ..cellA1('A4').value = 'Two';
+      final source = writer.write(original);
+      final part = source.getPart(uri)!;
+      part.writeText(
+        part.readText().replaceFirst(
+          '</sheetData>',
+          '</sheetData>$nativeFilter',
+        ),
+      );
+
+      final book = SheetDeserializer().read(source);
+      final sheet = book.firstSheet;
+      sheet.cellA1('B2').value = 'Unrelated edit';
+
+      XmlElement? savedFilter() => XmlDocument.parse(
+        writer.write(book).getPart(uri)!.readText(),
+      ).root!.firstChild('autoFilter');
+
+      final retained = savedFilter()!;
+      expect(retained.getAttribute('ref'), 'A1:A4');
+      expect(
+        retained.getAttribute(
+          'uid',
+          namespaceUri:
+              'http://schemas.microsoft.com/office/spreadsheetml/2014/revision',
+        ),
+        '{00000000-0009-0000-0000-000000000000}',
+      );
+      expect(
+        _descendants(retained, 'filter').single.getAttribute('val'),
+        'One',
+      );
+      expect(
+        _descendants(
+          retained,
+          'sortCondition',
+        ).single.getAttribute('descending'),
+        '1',
+      );
+
+      final filter = sheet.autoFilter!;
+      filter.hiddenValues[0] = {'One'};
+      final changed = savedFilter()!;
+      expect(changed.firstChild('sortState'), isNull);
+      expect(
+        changed
+            .firstChild('filterColumn')!
+            .firstChild('filters')!
+            .firstChild('filter')!
+            .getAttribute('val'),
+        'Two',
+      );
+      expect(sheet.rows.containsKey(2), isFalse);
+
+      sheet.autoFilter = null;
+      expect(savedFilter(), isNull);
+    },
+  );
+
   test('keeps printer defaults when a worksheet has only page margins', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final book = SmlWorkbook()..firstSheet.pageSetup = SmlPageSetup();
