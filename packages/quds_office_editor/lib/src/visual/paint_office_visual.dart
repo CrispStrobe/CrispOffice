@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -33,7 +34,7 @@ class VisualImageCache {
   /// Optional bounded converter supplied by the embedding app for metafiles.
   static FutureOr<Uint8List?> Function(Uint8List bytes)? metafileAsSvg;
 
-  final Map<Uint8List, ui.Image> _ready = Map<Uint8List, ui.Image>.identity();
+  final _ready = LinkedHashMap<Uint8List, ui.Image>.identity();
   final Set<Uint8List> _loading = Set<Uint8List>.identity();
   final Set<Uint8List> _failed = Set<Uint8List>.identity();
   static final _svgElement = RegExp(r'<(?:[\w.-]+:)?svg[\s/>]');
@@ -52,6 +53,14 @@ class VisualImageCache {
   void endFrame() {
     final budget = decodedByteBudget;
     if (budget == null) return;
+    // Move the just-painted images to the end so this removes older
+    // offscreen pixels first when scrolling back and forth.
+    if (_ready.length > 1) {
+      for (final key in _painted) {
+        final image = _ready.remove(key);
+        if (image != null) _ready[key] = image;
+      }
+    }
     if (_decodedBytes > budget) {
       for (final key in _ready.keys.toList()) {
         if (_decodedBytes <= budget) break;
@@ -235,6 +244,18 @@ class VisualImageCache {
 
 /// Class PaintOfficeVisual.
 abstract final class PaintOfficeVisual {
+  /// Whether a picture and its border are wholly outside the visible area.
+  /// Rotated pictures and shadows can reach beyond the authored rectangle.
+  static bool pictureOutsideViewport(
+    OfficeVisual visual,
+    Rect picture,
+    Rect viewport,
+  ) =>
+      visual.isPicture &&
+      !visual.picture.shadow &&
+      visual.picture.rotationDeg.abs() <= 0.05 &&
+      !viewport.inflate(24).overlaps(picture);
+
   /// paint API.
   static void paint(
     Canvas canvas,

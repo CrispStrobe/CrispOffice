@@ -53,6 +53,19 @@ class _CountingComments extends ListBase<SmlComment> {
   void operator []=(int index, SmlComment comment) => entries[index] = comment;
 }
 
+class _TrackedPicture extends OfficeVisual {
+  _TrackedPicture()
+    : super(kind: OfficeVisualKind.picture, width: 120, height: 64);
+
+  var reads = 0;
+
+  @override
+  Uint8List? get imageBytes {
+    reads++;
+    return super.imageBytes;
+  }
+}
+
 Future<void> _scroll(
   WidgetTester tester,
   Finder target,
@@ -70,6 +83,62 @@ Future<void> _scroll(
 }
 
 void main() {
+  for (final word in [true, false]) {
+    testWidgets('offscreen pictures wait for the viewport (Word: $word)', (
+      tester,
+    ) async {
+      final viewport = VirtualViewport();
+      final visible = _TrackedPicture();
+      final offscreen = _TrackedPicture();
+      final document = WmlDocument.empty(text: 'Previews');
+      final layout = WordLayoutEngine(font: null).layout(document);
+      layout.pages.first.frames.addAll([
+        for (final (picture, top) in [(visible, 80.0), (offscreen, 600.0)])
+          LaidOutBox(
+            x: 80,
+            y: top,
+            width: picture.width,
+            height: picture.height,
+            kind: LaidOutBoxKind.picture,
+            visual: picture,
+          ),
+      ]);
+      final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+        ..drawings.addAll([
+          SmlDrawing(visual: visible, col: 1, row: 2),
+          SmlDrawing(visual: offscreen, col: 1, row: 35),
+        ]);
+      sheet.cell(const SmlCellRef(1, 100)).value = 'Last row';
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: word
+              ? WordCanvas(
+                  document: document,
+                  laidOut: layout,
+                  caret: CaretEngine(),
+                  viewport: viewport,
+                  onViewportChanged: () {},
+                )
+              : SheetGrid(
+                  sheet: sheet,
+                  selection: SelectionMatrix(),
+                  viewport: viewport,
+                ),
+        ),
+      );
+      expect(visible.reads, greaterThan(0));
+      expect(offscreen.reads, 0);
+      await _scroll(
+        tester,
+        find.byType(word ? WordCanvas : SheetGrid),
+        const Offset(0, 420),
+        kind: PointerDeviceKind.trackpad,
+      );
+      expect(offscreen.reads, greaterThan(0));
+    });
+  }
+
   for (final word in [true, false]) {
     testWidgets(
       'macOS trackpad continues naturally after release (Word: $word)',

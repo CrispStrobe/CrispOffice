@@ -100,9 +100,10 @@ class SmlConditionalResolver {
       String? dataBarColor;
       int? iconSetIndex;
       String? iconSetType;
-      final cell = sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
+      SmlCell? candidate;
       for (final rule in _rules) {
         if (!rule.range.containsRef(ref)) continue;
+        final cell = candidate ??= sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
         if (rule.kind == SmlConditionalKind.dataBar) {
           final fraction = _dataBarFraction(rule, cell);
           if (fraction != null) {
@@ -126,6 +127,7 @@ class SmlConditionalResolver {
         if (rule.fontRgb.isNotEmpty) font ??= rule.fontRgb;
         if (rule.stopIfTrue) break;
       }
+      if (candidate == null) return const SmlConditionalStyle();
       return SmlConditionalStyle(
         fillRgb: fill,
         fontRgb: font,
@@ -327,18 +329,56 @@ class SmlConditionalResolver {
       _aggregates.putIfAbsent(rule, () {
         final counts = <String, int>{};
         final numbers = <double>[];
-        for (final cell in sheet.allCells) {
-          if (!rule.range.containsRef(cell.ref)) continue;
+        final compareDuplicates = rule.kind == SmlConditionalKind.duplicate;
+        for (final cell in _populatedCellsIn(rule.range)) {
           final value = _formulas.cellValue(sheet, cell);
           if (value is FormulaErrorValue) continue;
-          final text = value?.toString() ?? '';
-          if (text.isNotEmpty) counts[text] = (counts[text] ?? 0) + 1;
-          final number = _number(value);
-          if (number != null) numbers.add(number);
+          if (compareDuplicates) {
+            final text = value?.toString() ?? '';
+            if (text.isNotEmpty) counts[text] = (counts[text] ?? 0) + 1;
+          } else {
+            final number = _number(value);
+            if (number != null) numbers.add(number);
+          }
         }
         numbers.sort();
         return _ConditionalAggregate(counts, numbers);
       });
+
+  Iterable<SmlCell> _populatedCellsIn(SmlRange range) sync* {
+    final rows = sheet.rows;
+    final firstRow = range.minRow;
+    final lastRow = range.maxRow;
+    final firstColumn = range.minCol;
+    final lastColumn = range.maxCol;
+    final columnCount = lastColumn - firstColumn + 1;
+    Iterable<SmlRow> relevantRows() sync* {
+      if (lastRow - firstRow + 1 < rows.length) {
+        for (var index = firstRow; index <= lastRow; index++) {
+          if (rows[index] case final row?) yield row;
+        }
+      } else {
+        for (final entry in rows.entries) {
+          if (entry.key >= firstRow && entry.key <= lastRow) yield entry.value;
+        }
+      }
+    }
+
+    for (final row in relevantRows()) {
+      final cells = row.cells;
+      if (columnCount < cells.length) {
+        for (var index = firstColumn; index <= lastColumn; index++) {
+          if (cells[index] case final cell?) {
+            if (range.containsRef(cell.ref)) yield cell;
+          }
+        }
+      } else {
+        for (final cell in cells.values) {
+          if (range.containsRef(cell.ref)) yield cell;
+        }
+      }
+    }
+  }
 
   static double? _number(Object? value) {
     final number = value is num
@@ -424,8 +464,17 @@ class _ConditionalFormulas {
     'COLUMNS',
   };
 
-  Object? cellValue(SmlWorksheet sheet, SmlCell cell) =>
-      _value(sheet, cell.ref, _ConditionalBudget(), supplied: cell);
+  Object? cellValue(SmlWorksheet sheet, SmlCell cell) {
+    if (!_valid(cell.ref)) return _unsupported;
+    final value = cell.value;
+    final formula = cell.formula;
+    if (formula?.isNotEmpty == true && (value == null || value == formula)) {
+      return _value(sheet, cell.ref, _ConditionalBudget(), supplied: cell);
+    }
+    return cell.type == SmlCellType.error && value is String
+        ? FormulaErrorValue(value)
+        : value;
+  }
 
   Object? evaluate(
     String source,

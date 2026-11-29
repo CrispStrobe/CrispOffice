@@ -2756,15 +2756,24 @@ class RenderSheetGrid extends RenderBox
           continue;
         }
         final Rect box = _drawingRect(drawing);
+        final selected = config.allowsSelection && selectedDrawingIndex == i;
+        if (!selected &&
+            PaintOfficeVisual.pictureOutsideViewport(
+              drawing.visual,
+              box,
+              clip,
+            )) {
+          continue;
+        }
         PaintOfficeVisual.paint(
           canvas,
           box,
           drawing.visual,
           fontFamily: _theme.fontFamily ?? PaintRunText.fontFallbacks.first,
           images: _images,
-          onImageReady: markNeedsPaint,
+          onImageReady: super.markNeedsPaint,
         );
-        if (config.allowsSelection && selectedDrawingIndex == i) {
+        if (selected) {
           TransformHandles(box).paint(
             canvas,
             strokeColor: _theme.focusRing,

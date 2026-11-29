@@ -5167,21 +5167,26 @@ class RenderWordCanvas extends RenderBox
       }
       final OfficeVisual? visual = box.visual;
       if (visual != null && box.kind != LaidOutBoxKind.tableCell) {
+        final bool selected =
+            selectedVisual != null && identical(visual, selectedVisual!.visual);
+        if (!selected &&
+            visibleInk != null &&
+            PaintOfficeVisual.pictureOutsideViewport(
+              visual,
+              rect,
+              visibleInk,
+            )) {
+          continue;
+        }
         PaintOfficeVisual.paint(
           canvas,
           rect,
           visual,
           fontFamily: _theme.fontFamily ?? PaintRunText.fontFallbacks.first,
           images: _images,
-          onImageReady: markNeedsPaint,
-          cropPreview:
-              pictureCropMode &&
-              visual.isPicture &&
-              selectedVisual != null &&
-              identical(visual, selectedVisual!.visual),
+          onImageReady: super.markNeedsPaint,
+          cropPreview: pictureCropMode && visual.isPicture && selected,
         );
-        final bool selected =
-            selectedVisual != null && identical(visual, selectedVisual!.visual);
         if (!selected &&
             config.allowsSelection &&
             (isVisualInSelection?.call(visual) ?? false)) {

@@ -21,6 +21,27 @@ ui.Image _image() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('the picture budget evicts older offscreen images first', () {
+    final cache = VisualImageCache(
+      decodedByteBudget: 8,
+      decodeImage: (_, ready) => ready(_image()),
+    );
+    addTearDown(cache.dispose);
+    final first = Uint8List.fromList([1]);
+    final second = Uint8List.fromList([2]);
+    final third = Uint8List.fromList([3]);
+    cache.load(first, () {});
+    cache.load(second, () {});
+    final recentlyPainted = cache.get(first);
+    cache.endFrame();
+    cache.load(third, () {});
+    final visible = cache.get(third);
+    cache.endFrame();
+    expect(cache.get(second), isNull);
+    expect(cache.get(first), same(recentlyPainted));
+    expect(cache.get(third), same(visible));
+  });
+
   test('a frame exceeding the budget keeps visible images through paint', () {
     final images = <ui.Image>[];
     final cache = VisualImageCache(
