@@ -3522,11 +3522,16 @@ void main() {
     <font><sz val="15"/><name val="$family"/></font>
     <font><b/><sz val="15"/><name val="$family"/></font>
   </fonts>
-  <cellXfs count="2"><xf fontId="0"/><xf fontId="1" applyFont="1"/></cellXfs>
+  <cellXfs count="3">
+    <xf fontId="0"/><xf fontId="1" applyFont="1"/>
+    <xf fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+  </cellXfs>
 </styleSheet>""");
       final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
         ..pageSetup = SmlPageSetup()
-        ..printArea = SmlRange.parse('A1:A2');
+        ..printArea = SmlRange.parse('A1:A4');
       sheet.setColumnWidth(0, 125);
       for (final (row, bold) in [false, true].indexed) {
         sheet.setRowHeight(row, 40);
@@ -3536,6 +3541,21 @@ void main() {
           ..fontSize = 15
           ..fontBold = bold;
       }
+      final rich = SharedStringTable.parse(
+        '<sst xmlns="${OfficeNamespaces.x}"><si>'
+        '<r><rPr><b/><sz val="15"/><rFont val="$family"/></rPr><t>1234</t></r>'
+        '<r><t>X</t></r></si></sst>',
+      );
+      sheet.cellA1('A3')
+        ..value = rich[0]
+        ..sourceRichString = rich.richAt(0)
+        ..fontSize = 15;
+      sheet.cellA1('A4')
+        ..value = 1234
+        ..styleIndex = 2
+        ..horizontalAlign = SmlHAlign.center
+        ..fontSize = 15
+        ..fontBold = true;
       final book = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(
           SmlWorkbook(sheets: [sheet], styles: styles),
@@ -3555,12 +3575,14 @@ void main() {
         final y = double.parse(match[2]!);
         (positions[y] ??= []).add(x);
       }
-      expect(positions.values.map((line) => line.length), [4, 8]);
-      final normal = positions.values.first;
-      final bold = positions.values.last;
+      expect(positions.values.map((line) => line.length), [4, 8, 9, 8]);
+      final [normal, bold, mixed, centered] = positions.values.toList();
       expect(bold.first, closeTo(normal.first, 0.01));
       expect(normal[1] - normal.first, closeTo(8, 0.01));
       expect(bold[2] - bold.first, closeTo(9, 0.01));
+      expect(mixed[2] - mixed.first, closeTo(9, 0.01));
+      expect(mixed.last - mixed.first, closeTo(4 * 8, 0.01));
+      expect(centered[2] - centered.first, closeTo(9, 0.01));
     },
   );
 

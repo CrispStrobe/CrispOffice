@@ -1507,10 +1507,19 @@ abstract final class OfficePdfExport {
           (cp) => _PageSink._isWinAnsi(cp) || (cp >= 0x25a0 && cp <= 0x25ff),
         );
 
-    bool nativeInlineLabel(SmlCell cell, String text) =>
-        authoredRows &&
-        simpleInlineLabel(cell, text) &&
-        book.styles?.verticalAlignAt(cell.styleIndex) == null;
+    bool isFranklinGothicBook(String? family) =>
+        family?.trim().toLowerCase() == 'franklin gothic book';
+
+    bool nativeInlineLabel(SmlCell cell, String text) {
+      if (!authoredRows || !simpleInlineLabel(cell, text)) return false;
+      final vertical = book.styles?.verticalAlignAt(cell.styleIndex);
+      // A centered Franklin label uses the same rounded advances as an
+      // unaligned one, including the separate faux-bold paint metrics.
+      return vertical == null ||
+          (vertical == SmlVAlign.center &&
+              cell.horizontalAlign == SmlHAlign.center &&
+              isFranklinGothicBook(book.styles?.familyAt(cell.styleIndex)));
+    }
 
     _SheetLabelRun plainLabelRun(
       SmlCell cell,
@@ -1598,9 +1607,7 @@ abstract final class OfficePdfExport {
     }
 
     bool usesFranklinBoldSpacing(String? family, bool bold) =>
-        authoredRows &&
-        bold &&
-        family?.trim().toLowerCase() == 'franklin gothic book';
+        authoredRows && bold && isFranklinGothicBook(family);
 
     double worksheetGlyphAdvance(
       _SheetLabelRun run,
@@ -1629,7 +1636,7 @@ abstract final class OfficePdfExport {
       final synthesized =
           face != null &&
           face.weight < 600 &&
-          face.family.trim().toLowerCase() == 'franklin gothic book';
+          isFranklinGothicBook(face.family);
       // This family has no bold Book cut in Excel's font catalog. Excel
       // preserves the regular advance for alignment and expands the
       // printed glyph advances before rounding them to whole points.
@@ -3268,6 +3275,12 @@ abstract final class OfficePdfExport {
                       sink.canvas.endActualText();
                     }
                     _paintSheetRunUnderline(sink, run, start, runX, baseline);
+                    if (runs.length > 1 &&
+                        usesFranklinBoldSpacing(run.family, run.bold)) {
+                      // The wider synthesized ink stays within this run.
+                      // Continue at the original layout position.
+                      runX = start + worksheetRunWidth(run, scale);
+                    }
                   }
                   if (preserveLabel) sink.canvas.endActualText();
                 } else {
