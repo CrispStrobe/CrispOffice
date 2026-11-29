@@ -4878,6 +4878,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             : null,
       ),
       _cmd(
+        Icons.format_align_left,
+        _config.strings.convertTableToText,
+        table != null && _word.canConvertTableToText(table)
+            ? () => showWordTableToTextDialog(_themedContext, _word, table)
+            : null,
+      ),
+      _cmd(
         Icons.tune,
         _config.strings.tableCellLayout,
         editable && location != null
@@ -5051,6 +5058,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.table_chart,
             _t('Table', 'Tabelle', 'جدول'),
             <StudioCmd>[
+              _cmd(
+                Icons.table_rows_outlined,
+                _config.strings.convertTextToTable,
+                _canMutate && _word.canConvertTextToTable
+                    ? () => showWordTextToTableDialog(_themedContext, _word)
+                    : null,
+              ),
               _cmd(
                 Icons.draw_outlined,
                 _t('Draw Table…', 'Tabelle zeichnen…', 'رسم جدول…'),

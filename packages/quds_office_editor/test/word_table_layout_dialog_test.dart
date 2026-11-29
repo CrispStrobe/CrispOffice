@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -178,6 +180,168 @@ void main() {
     controller.redo();
     expect(table.rows[1].exactHeight, 48);
     expect(table.rows[1].cells[1].noWrap, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('selected paragraphs convert with a validated custom delimiter', (
+    tester,
+  ) async {
+    final original = [
+      WmlParagraph(
+        inlines: [
+          WmlRun(text: 'Name|City', properties: WmlRunProps(bold: true)),
+        ],
+      ),
+      WmlParagraph(inlines: [WmlRun(text: 'Ada|Zürich')]),
+    ];
+    final controller = WordEditorController()
+      ..document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [...original]),
+        ],
+      );
+    addTearDown(controller.dispose);
+    expect(controller.canConvertTextToTable, isFalse);
+    controller.selectAll();
+    expect(controller.canConvertTextToTable, isTrue);
+    await _show(
+      tester,
+      (context) => showWordTextToTableDialog(context, controller),
+    );
+    final field = find.widgetWithText(TextFormField, 'Custom delimiter');
+    await tester.enterText(field, '||');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter one character'), findsOneWidget);
+    await tester.enterText(field, '|');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final table = _table(controller);
+    expect(controller.tableAtCaret?.table, same(table));
+    expect(table.rows.length, 2);
+    expect(table.grid.length, 2);
+    expect(
+      (table.rows.last.cells.last.blocks.single as WmlParagraph).text,
+      'Zürich',
+    );
+    controller.undo();
+    expect(controller.document.sections.single.blocks, original);
+    controller.redo();
+    expect(_table(controller), same(table));
+    final bytes = controller.saveBytes();
+    final reopened = WordDeserializer().readBytes(bytes);
+    final savedTable = reopened.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    final markedCell =
+        savedTable.rows.first.cells.last.blocks.single as WmlParagraph;
+    expect(markedCell.text, 'City');
+    expect((markedCell.inlines.single as WmlRun).properties.bold, isTrue);
+    if (Platform.environment['CRISP_WRITER_CONVERSION_FIXTURE']
+        case final path?) {
+      File('$path-table.docx').writeAsBytesSync(bytes);
+    }
+  });
+
+  test('converts a reverse partial selection and keeps surrounding text', () {
+    final original = WmlParagraph(inlines: [WmlRun(text: 'Keep A|B after')]);
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [original]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    controller.caret
+      ..selectionAnchorParagraph = 0
+      ..selectionAnchor = 8
+      ..paragraphIndex = 0
+      ..logicalIndex = 5;
+    expect(controller.convertTextToTable(separator: '|'), isTrue);
+    final blocks = controller.document.sections.single.blocks;
+    expect(blocks.whereType<WmlParagraph>().map((p) => p.text), [
+      'Keep ',
+      ' after',
+    ]);
+    expect(
+      _table(controller).rows.single.cells.map(
+        (cell) => (cell.blocks.single as WmlParagraph).text,
+      ),
+      ['A', 'B'],
+    );
+    controller.undo();
+    expect(blocks.single, same(original));
+  });
+
+  testWidgets('cell menu converts a rich table, saves DOCX and supports undo', (
+    tester,
+  ) async {
+    final controller =
+        WordEditorController(
+          config: const OfficeSurfaceConfig(showRulers: false),
+        )..insertTable(
+          rows: 2,
+          columns: 2,
+          cellText: (row, column) {
+            return ['Name', 'City', 'Ada', 'Zürich'][row * 2 + column];
+          },
+        );
+    final table = _table(controller);
+    final cellParagraph =
+        table.rows.first.cells.first.blocks.single as WmlParagraph;
+    (cellParagraph.inlines.single as WmlRun).properties.bold = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QudsWordEditor(
+            controller: controller,
+            enableLiveProofing: false,
+          ),
+        ),
+      ),
+    );
+    await _editorFrames(tester);
+    final canvas = tester.renderObject<RenderWordCanvas>(
+      find.byType(WordCanvas),
+    );
+    final cell = controller.documentLaidOut.pages.first.frames.firstWhere(
+      (box) => identical(box.table, table),
+    );
+    final gesture = await tester.startGesture(
+      canvas.localToGlobal(
+        canvas.windowForPagePoint(0, Offset(cell.x + 10, cell.y + 8)),
+      ),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await gesture.up();
+    await _editorFrames(tester);
+    await tester.tap(find.text('Convert Table to Text…'));
+    await _editorFrames(tester);
+    expect(find.text('Tabs'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _editorFrames(tester);
+    final blocks = controller.document.sections.single.blocks;
+    expect(blocks.whereType<WmlTable>(), isEmpty);
+    expect(blocks.whereType<WmlParagraph>().map((p) => p.text), [
+      '',
+      'Name\tCity',
+      'Ada\tZürich',
+    ]);
+    controller.undo();
+    expect(_table(controller), same(table));
+    controller.redo();
+    final bytes = controller.saveBytes();
+    final reopened = WordDeserializer().readBytes(bytes);
+    final rows = reopened.sections.single.blocks.whereType<WmlParagraph>();
+    expect(rows.map((row) => row.text), ['', 'Name\tCity', 'Ada\tZürich']);
+    expect((rows.elementAt(1).inlines.first as WmlRun).properties.bold, isTrue);
+    if (Platform.environment['CRISP_WRITER_CONVERSION_FIXTURE']
+        case final path?) {
+      File('$path-text.docx').writeAsBytesSync(bytes);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });

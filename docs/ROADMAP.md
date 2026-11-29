@@ -11,6 +11,7 @@ and detailed acceptance notes are preserved in
 | **Mail** | Live-provider qualification for native IMAP, EWS, Gmail and Microsoft 365; encrypted/local store parity; unified cached search and conversation indexing |
 | **Proofing** | Installed-desktop and browser acceptance for thesaurus, Arabic providers and optional native models; broader German/English quality review |
 | **Office fidelity** | Close documented ODF and legacy gaps; preserve unknown structures only where the model supports them; keep vendor comparisons reproducible |
+| **Documents Editor** | Follow the [Writer workflow parity roadmap](roadmaps/writer-parity.md), starting with table editing and DOCX/ODT interchange |
 | **Typing performance** | Keep layout, selection, proofing and paint work bounded during active typing; validate release/AOT builds on real documents |
 | **Zotero** | Installed Zotero/Word interop, ODT edge cases and bibliography layout regressions |
 | **Security** | Close the parser, decompression, PDF and signature gaps in the [security register](security-gaps-2026-11.md); keep fuzz reproducers as regressions |
@@ -60,6 +61,7 @@ and detailed acceptance notes are preserved in
 - [Standards coverage](STANDARDS.md)
 - [Mission](MISSION.md)
 - [Office remaining gaps](office-remaining-gaps.md)
+- [Writer workflow parity](roadmaps/writer-parity.md)
 - [Proofing](PROOFING.md)
 - [Mail status](roadmaps/mail/status.md)
 - [VBA parity](VBA_PARITY_ROADMAP.md)

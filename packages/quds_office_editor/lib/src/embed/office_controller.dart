@@ -3506,6 +3506,164 @@ class WordEditorController extends OfficeController {
     }
   }
 
+  bool canConvertTableToText(WmlTable table) {
+    if (isDisposed ||
+        !config.allowsMutation ||
+        document.trackRevisions ||
+        !document.sections.any((section) => section.blocks.contains(table)) ||
+        !WordTable.canConvertToText(table)) {
+      return false;
+    }
+    return !_hasConversionRevisions(WmlClone.paragraphsOf(table));
+  }
+
+  bool _hasConversionRevisions(List<WmlParagraph> paragraphs) {
+    if (document.revisions.isEmpty) return false;
+    final owned = paragraphs.toSet();
+    return document.revisions.any(
+      (revision) =>
+          owned.contains(WordRevisions.resolveParagraph(document, revision)),
+    );
+  }
+
+  /// Whether the selection is within contiguous editable body paragraphs.
+  bool get canConvertTextToTable => _textToTableSource() != null;
+
+  ({
+    WmlSection section,
+    int at,
+    List<WmlParagraph> paragraphs,
+    int start,
+    int end,
+  })?
+  _textToTableSource() {
+    if (isDisposed ||
+        !config.allowsMutation ||
+        document.trackRevisions ||
+        caret.isCollapsed ||
+        isEditingComment) {
+      return null;
+    }
+    final range = caret.normalizedRange;
+    final body = _paragraphs;
+    if (range.startPara < 0 || range.endPara >= body.length) {
+      return null;
+    }
+    final endsAtNextParagraph =
+        range.endIdx == 0 && range.endPara > range.startPara;
+    final last = endsAtNextParagraph ? range.endPara - 1 : range.endPara;
+    final paragraphs = body.sublist(range.startPara, last + 1);
+    for (final section in document.sections) {
+      final at = section.blocks.indexOf(paragraphs.first);
+      if (at < 0 || at + paragraphs.length > section.blocks.length) continue;
+      if (paragraphs.indexed.every(
+            (pair) =>
+                identical(section.blocks[at + pair.$1], pair.$2) &&
+                WordTable.canConvertParagraph(pair.$2),
+          ) &&
+          !_hasConversionRevisions(paragraphs)) {
+        return (
+          section: section,
+          at: at,
+          paragraphs: paragraphs,
+          start: range.startIdx,
+          end: endsAtNextParagraph ? paragraphs.last.text.length : range.endIdx,
+        );
+      }
+    }
+    return null;
+  }
+
+  /// Converts selected text into a fitted editable table.
+  bool convertTextToTable({String? separator}) {
+    final source = _textToTableSource();
+    if (source == null) return false;
+    final selected = <WmlParagraph>[];
+    WmlParagraph? prefix;
+    WmlParagraph? suffix;
+    for (final (index, paragraph) in source.paragraphs.indexed) {
+      final length = paragraph.text.length;
+      final first = index == 0;
+      final last = index == source.paragraphs.length - 1;
+      final from = first ? source.start : 0;
+      final to = last ? source.end : length;
+      if (from == 0 && to == length) {
+        selected.add(paragraph);
+        continue;
+      }
+      final range = WmlRunEdit.normalizeRange(paragraph, from, to);
+      if (first && range.start > 0) {
+        prefix = WmlClone.slicedParagraph(paragraph, 0, range.start);
+      }
+      if (last && range.end < length) {
+        suffix = WmlClone.slicedParagraph(paragraph, range.end, length);
+      }
+      selected.add(
+        WmlClone.slicedParagraph(paragraph, range.start, range.end),
+      );
+    }
+    final table = WordTable.fromText(
+      selected,
+      width: source.section.columnWidth,
+      separator: separator,
+    );
+    if (table == null) return false;
+    _replaceTableConversion(
+      source.section.blocks,
+      source.at,
+      source.paragraphs,
+      [if (prefix != null) prefix, table, if (suffix != null) suffix],
+      table.rows.first.cells.first.blocks.first as WmlParagraph,
+    );
+    return true;
+  }
+
+  /// Replaces the table with editable paragraphs in one undoable command.
+  bool convertTableToText(WmlTable table, {String? separator}) {
+    if (!canConvertTableToText(table)) return false;
+    final replacement = WordTable.toText(table, separator: separator);
+    if (replacement == null) return false;
+    final host = document.sections
+        .firstWhere((section) => section.blocks.contains(table))
+        .blocks;
+    _replaceTableConversion(
+      host,
+      host.indexOf(table),
+      [table],
+      replacement,
+      replacement.first,
+    );
+    return true;
+  }
+
+  void _replaceTableConversion(
+    List<WmlBlock> host,
+    int at,
+    List<WmlBlock> previous,
+    List<WmlBlock> replacement,
+    WmlParagraph first,
+  ) {
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () =>
+            host.replaceRange(at, at + previous.length, replacement),
+        undoFn: () => host.replaceRange(at, at + replacement.length, previous),
+      ),
+    );
+    selectedTable = null;
+    selectedTableBand = null;
+    final index = _paragraphs.indexOf(first);
+    if (index >= 0) {
+      caret.paragraphIndex = index;
+      caret.logicalIndex = 0;
+      caret.collapseSelection();
+    }
+    _refreshListLabels();
+    relayout();
+    _syncImeSelection();
+    notifyListeners();
+  }
+
   /// deleteTable API.
   void deleteTable({WmlTable? table}) {
     final WmlTable? target = table ?? selectedTable ?? tableAtCaret?.table;

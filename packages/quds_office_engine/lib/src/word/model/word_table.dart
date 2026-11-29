@@ -8,6 +8,138 @@ enum WordTableAutoFit { contents, window, fixed }
 
 /// Locate and mutate Word tables (insert / delete rows and columns).
 abstract final class WordTable {
+  /// Whether this table has one independent paragraph per cell.
+  static bool canConvertToText(WmlTable table) =>
+      table.rows.isNotEmpty &&
+      !hasRowOmissions(table) &&
+      table.rows.first.cells.isNotEmpty &&
+      table.rows.every(
+        (row) =>
+            row.cells.length == table.rows.first.cells.length &&
+            row.cells.every(
+              (cell) =>
+                  spanOf(cell) == 1 &&
+                  cell.vMerge == WmlVMerge.none &&
+                  cell.blocks.length == 1 &&
+                  cell.blocks.single is WmlParagraph &&
+                  canConvertParagraph(cell.blocks.single as WmlParagraph),
+            ),
+      );
+
+  static bool canConvertParagraph(WmlParagraph paragraph) {
+    final props = paragraph.properties;
+    return paragraph.contentControlWrappers.isEmpty &&
+        props.fieldInstruction == null &&
+        !props.fieldBegin &&
+        !props.fieldSeparate &&
+        !props.fieldEnd &&
+        !props.pageNumberField &&
+        props.bookmarkName == null &&
+        props.sourceBookmarkName == null &&
+        paragraph.inlines.every(
+          (inline) => inline is WmlRun && inline.commentIds.isEmpty,
+        );
+  }
+
+  static bool isTextSeparator(String? separator) =>
+      separator == null ||
+      (separator.runes.length == 1 && separator != '\n' && separator != '\r');
+
+  /// Converts cells in logical order. A null separator keeps each cell as
+  /// a separate paragraph. A delimiter combines each row into one paragraph.
+  static List<WmlParagraph>? toText(WmlTable table, {String? separator}) {
+    if (!canConvertToText(table) || !isTextSeparator(separator)) {
+      return null;
+    }
+    return [
+      for (final row in table.rows)
+        if (separator == null)
+          for (final cell in row.cells)
+            WmlClone.paragraph(cell.blocks.single as WmlParagraph)
+        else
+          WmlParagraph(
+            properties: (row.cells.first.blocks.single as WmlParagraph)
+                .properties
+                .copy(),
+            inlines: [
+              for (final (index, cell) in row.cells.indexed) ...[
+                if (index != 0) WmlRun(text: separator),
+                ...WmlClone.inlines(
+                  (cell.blocks.single as WmlParagraph).inlines,
+                ),
+              ],
+            ],
+          ),
+    ];
+  }
+
+  /// Treats each paragraph as one row and pads uneven rows with empty cells.
+  static WmlTable? fromText(
+    List<WmlParagraph> paragraphs, {
+    required double width,
+    String? separator,
+  }) {
+    if (paragraphs.isEmpty ||
+        !width.isFinite ||
+        width <= 0 ||
+        !isTextSeparator(separator) ||
+        !paragraphs.every(canConvertParagraph)) {
+      return null;
+    }
+    final contents = [
+      for (final paragraph in paragraphs)
+        if (separator == null)
+          [WmlClone.paragraph(paragraph)]
+        else
+          _splitParagraph(paragraph, separator),
+    ];
+    final columns = contents.fold(
+      1,
+      (count, row) => row.length > count ? row.length : count,
+    );
+    final columnWidth = width / columns;
+    return WmlTable(
+      grid: List.filled(columns, columnWidth, growable: true),
+      rows: [
+        for (final row in contents)
+          WmlTableRow(
+            cells: [
+              for (int column = 0; column < columns; column++)
+                WmlTableCell(
+                  width: columnWidth,
+                  blocks: [
+                    if (column < row.length) row[column] else WmlParagraph(),
+                  ],
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  static List<WmlParagraph> _splitParagraph(
+    WmlParagraph paragraph,
+    String separator,
+  ) {
+    WmlParagraph newCell() =>
+        WmlParagraph(properties: paragraph.properties.copy());
+    final cells = [newCell()];
+    for (final run in paragraph.inlines.cast<WmlRun>()) {
+      if (run.isAtomic || !run.text.contains(separator)) {
+        cells.last.inlines.addAll(WmlClone.inlines([run]));
+        continue;
+      }
+      for (final (index, part) in run.text.split(separator).indexed) {
+        if (index > 0) cells.add(newCell());
+        if (part.isNotEmpty) {
+          final copy = WmlClone.inlines([run]).single as WmlRun;
+          cells.last.inlines.add(copy..text = part);
+        }
+      }
+    }
+    return cells;
+  }
+
   /// emptyCell API.
   static WmlTableCell emptyCell() {
     return WmlTableCell(

@@ -83,6 +83,104 @@ Future<void> showWordInsertTableDialog(
   }
 }
 
+/// Replaces a table with ordinary editable paragraphs.
+Future<void> showWordTableToTextDialog(
+  BuildContext context,
+  WordEditorController controller,
+  WmlTable table,
+) async {
+  if (!controller.canConvertTableToText(table)) return;
+  final choice = await _tableConversionSeparator(
+    context,
+    controller,
+    controller.config.strings.convertTableToText,
+  );
+  if (choice != null) {
+    controller.convertTableToText(table, separator: choice.separator);
+  }
+}
+
+/// Converts the selected paragraphs into a table using the chosen separator.
+Future<void> showWordTextToTableDialog(
+  BuildContext context,
+  WordEditorController controller,
+) async {
+  if (!controller.canConvertTextToTable) return;
+  final document = controller.document;
+  final selection = controller.caret.normalizedRange;
+  final choice = await _tableConversionSeparator(
+    context,
+    controller,
+    controller.config.strings.convertTextToTable,
+  );
+  if (choice != null &&
+      !controller.isDisposed &&
+      identical(document, controller.document) &&
+      selection == controller.caret.normalizedRange) {
+    controller.convertTextToTable(separator: choice.separator);
+  }
+}
+
+Future<({String? separator})?> _tableConversionSeparator(
+  BuildContext context,
+  WordEditorController controller,
+  String title,
+) async {
+  final tr = _labels(controller);
+  var separator = '\t';
+  var custom = '';
+  final accepted = await _showForm(
+    context,
+    tr,
+    title: title,
+    action: tr('Convert', 'Umwandeln', 'تحويل'),
+    fields: [
+      _choice(
+        tr('Separate cells with', 'Zellen trennen durch', 'فصل الخلايا بـ'),
+        separator,
+        {
+          '\t': tr('Tabs', 'Tabulatoren', 'علامات الجدولة'),
+          ',': tr('Commas', 'Kommas', 'فواصل'),
+          ';': tr('Semicolons', 'Semikolons', 'فواصل منقوطة'),
+          '': tr('Paragraphs', 'Absätze', 'فقرات'),
+        },
+        (value) => separator = value,
+      ),
+      TextFormField(
+        decoration: InputDecoration(
+          labelText: tr(
+            'Custom delimiter',
+            'Eigenes Trennzeichen',
+            'فاصل مخصص',
+          ),
+          helperText: tr(
+            'Leave blank to use the list above',
+            'Leer lassen, um die Auswahl oben zu verwenden',
+            'اتركه فارغًا لاستخدام الاختيار أعلاه',
+          ),
+        ),
+        validator: (value) =>
+            value == null || value.isEmpty || WordTable.isTextSeparator(value)
+            ? null
+            : tr(
+                'Enter one character',
+                'Ein Zeichen eingeben',
+                'أدخل حرفًا واحدًا',
+              ),
+        onSaved: (value) => custom = value ?? '',
+      ),
+    ],
+  );
+  if (!accepted) return null;
+  return (
+    separator: custom.isNotEmpty
+        ? custom
+        : separator.isEmpty
+        ? null
+        : separator,
+  );
+}
+
 /// Edit either the whole table or the physical cell supplied by the caller.
 Future<void> showWordTableLayoutDialog(
   BuildContext context,
@@ -648,7 +746,8 @@ Widget _number(
     keyboardType: TextInputType.numberWithOptions(decimal: !integer),
     validator: (text) {
       if (optional && (text ?? '').trim().isEmpty) return null;
-      if (text == initialText && initial != null && initial.isFinite) return null;
+      if (text == initialText && initial != null && initial.isFinite)
+        return null;
       final value = parse(text);
       if (value != null &&
           value.isFinite &&

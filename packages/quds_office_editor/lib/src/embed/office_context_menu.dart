@@ -285,6 +285,12 @@ abstract final class OfficeContextMenu {
             icon: Icons.tune,
             enabled: editable,
           ),
+        OfficeContextAction(
+          id: 'convertTableToText',
+          label: strings.convertTableToText,
+          icon: Icons.format_align_left,
+          enabled: controller.canConvertTableToText(table),
+        ),
       ]);
     }
     if ((hit.kind == OfficeContextKind.table ||

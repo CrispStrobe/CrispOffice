@@ -1031,6 +1031,10 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         }
       case 'insertRowAbove':
         _c.insertTableRow(after: false, table: hit.table, row: hit.tableRow);
+      case 'convertTableToText':
+        if (hit.table case final table?) {
+          unawaited(showWordTableToTextDialog(context, _c, table));
+        }
       case 'insertRowBelow':
         _c.insertTableRow(after: true, table: hit.table, row: hit.tableRow);
       case 'insertColLeft':

@@ -547,6 +547,8 @@ class OfficeStrings {
     this.deleteColumn = 'Delete column',
     this.deleteTable = 'Delete table',
     this.tableLayout = 'Table Layout…',
+    this.convertTableToText = 'Convert Table to Text…',
+    this.convertTextToTable = 'Convert Text to Table…',
     this.tableCellLayout = 'Cell Layout…',
     this.rulerTabStops = 'Tab Stops and Indents…',
     this.splitCellIntoColumns = 'Split cell into two columns',
@@ -704,6 +706,8 @@ class OfficeStrings {
   /// deleteTable API.
   final String deleteTable;
   final String tableLayout;
+  final String convertTableToText;
+  final String convertTextToTable;
   final String tableCellLayout;
   final String rulerTabStops;
   final String splitCellIntoColumns;
@@ -969,6 +973,8 @@ class OfficeStrings {
     deleteComment: 'حذف التعليق',
     insertRowAbove: 'إدراج صف أعلى',
     tableLayout: 'تخطيط الجدول…',
+    convertTableToText: 'تحويل الجدول إلى نص…',
+    convertTextToTable: 'تحويل النص إلى جدول…',
     tableCellLayout: 'تخطيط الخلية…',
     rulerTabStops: 'علامات الجدولة والمسافات البادئة…',
     splitCellIntoColumns: 'تقسيم الخلية إلى عمودين',
@@ -1060,6 +1066,8 @@ class OfficeStrings {
     deleteComment: 'Kommentar löschen',
     insertRowAbove: 'Zeile oberhalb einfügen',
     tableLayout: 'Tabellenlayout…',
+    convertTableToText: 'Tabelle in Text umwandeln…',
+    convertTextToTable: 'Text in Tabelle umwandeln…',
     tableCellLayout: 'Zelllayout…',
     rulerTabStops: 'Tabstopps und Einzüge…',
     splitCellIntoColumns: 'Zelle in zwei Spalten teilen',

@@ -1,0 +1,115 @@
+# Documents Editor parity with Writer and ONLYOFFICE
+
+Baseline reviewed 29 November 2026 against local CrispOffice, [LibreOffice
+Writer Help](https://help.libreoffice.org/latest/en-US/text/swriter/main0000.html)
+and the [ONLYOFFICE Document Editor guide](https://helpcenter.onlyoffice.com/docs/userguides/document-editor).
+The target is equivalent document workflows, including operations where the two
+suites differ. Equivalent results can use CrispOffice's existing UI. Each
+backlog group includes both missing features and existing features whose
+supported scope needs to be measured. Update the corresponding row when an
+implementation and its evidence land.
+
+## Existing plans and baseline
+
+- [Roadmap](../ROADMAP.md) and [November roadmap archive](../roadmap-details-2026-11.md)
+  cover layout, PDF, fields, numbering, styles and platform work already delivered
+  in earlier waves. Those waves describe subsets of the corresponding features.
+- [Standards coverage](../STANDARDS.md) records engine capabilities such as
+  sections, tables, notes, comments, fields and mail merge. Engine capability
+  still needs a reachable workflow and save/reopen acceptance in the editor.
+- [Remaining format work](../office-remaining-gaps.md) tracks bounded ODT
+  authoring and picture fidelity. Standalone Studio can edit imported ODT,
+  saves the active document as DOCX and offers a separate Zotero-compatible
+  ODT export. Native ODT save back to the source remains open.
+  [Zotero parity](zotero/word-processor-parity.md),
+  [VBA parity](../VBA_PARITY_ROADMAP.md), [proofing](../PROOFING.md) and
+  [typing performance](typing-autocorrect-performance.md) retain their detailed
+  worklists.
+- Build 55 added the Insert > Table picker, detailed table and cell dialogs,
+  row/column distribution and basic cell splitting. DOCX can retain native
+  rotated-text, fit-to-cell and decorative borders beyond the current editor
+  rendering or editing coverage.
+- The Documents ribbon exposes table of figures, index terms, compare and
+  mail-merge preview workflows. Those entries provide a starting point for the
+  detailed capability checks in R1, R2 and D2.
+
+## Delivery order
+
+| Group | Baseline and remaining work | Acceptance fixture |
+| --- | --- | --- |
+| T1 Table operations | Broaden conversion. Add table sort, split and join tables, multi-row and multi-column split, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T2 Table pagination | Repeat leading header rows, keep whole table together, handle row splitting edge cases and merged cell continuation, and verify page-aware selection and hit testing | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
+| T3 Table appearance and data | Cell text orientation and fit, theme and conditional table styles, banding, spacing between cells, border precedence and ornate borders, wrapping around floating tables, native column/row size rules, formulas and numeric sorting | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
+| L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
+| L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
+| L3 Objects and media | Audit graphic sizing, anchors, crop and image corrections, text wrapping and layering, drawing and shapes, charts, text boxes, equations, embedded objects, SVG/vector, SmartArt and video behavior | Gallery of inline and floating objects with overlaps, captions and accessibility labels |
+| R1 References and long documents | Audit navigator and outline editing, bookmarks and cross-references, fields and field update controls, captions, contents and figures/tables lists, alphabetical and custom indexes, bibliography, note placement/numbering and endnote separators | Dissertation with chapter reorder, updated refs, separate bibliographies and notes |
+| R2 Review and protection | Audit revisions including table/move/format changes, author display and filters, comment replies and resolution, compare/combine, document/section protections, read-only and signed files, redaction and personal metadata removal | Independent author versions, overlapping revisions, protected ranges and resolved comments |
+| D1 Styles, templates and exchange | Audit style organizer/import, reusable templates and text snippets, fonts/themes, DOCX and native ODT edit/save, legacy DOC/RTF import, flat ODF and supported text/HTML paths, PDF tagged export and print options | Open-edit-save-reopen in both suites and measure structure, page layout and accessibility |
+| D2 Forms and mail merge | Audit document properties, checkboxes/dropdowns/date/text controls, fill-only mode, ODT form controls and PDF forms, data sources, field rules and preview, labels/envelopes and serial output | Form with protected controls and personalized letters from CSV with empty rows and conditional fields |
+| E1 Editing, navigation and language | Audit macOS shortcuts, find/replace with regex and formatting, navigator, word statistics, multilingual spell/grammar, dictionaries, thesaurus and autocorrect, RTL/complex scripts and vertical writing | German/English/Arabic editing with keyboard-only navigation, IME, spelling and paste |
+| E2 Platform experience | Audit screen reader operation, keyboard/focus handling, accessibility checker, high contrast, large document scrolling/typing/paste/save, multiwindow, file recovery and autosave across supported hosts | VoiceOver, keyboard and pointer runs, 100+ page documents, injected save failure and recovery |
+| C1 Shared editing and extensibility | ONLYOFFICE-style co-editing, presence, sharing permissions, version history and conflict recovery require a host service. Writer macro/extensions and ONLYOFFICE plugins/macros require their own compatibility surfaces and permissions. Link implementation decisions to the host and VBA worklists | Two independently running clients, offline conflict and reconnect, extension permission and file compatibility |
+
+Table reference workflows are documented in [Writer Table Properties](https://help.libreoffice.org/latest/en-US/text/swriter/01/05090000.html),
+[Writer table conversion](https://help.libreoffice.org/latest/en-US/text/swriter/01/06090000.html)
+and [ONLYOFFICE tables](https://helpcenter.onlyoffice.com/docs/userguides/document-editor/operations-on-objects/insert-tables).
+
+## Verification and progress
+
+For each item, cover model and edge cases with unit tests, public editing paths
+and undo/redo with editor integration tests, and persistence with save/reopen.
+Use a signed macOS build for live desktop behaviors such as native focus,
+scrolling and file dialogs. Use installed LibreOffice and ONLYOFFICE when
+available to validate edited fixtures and PDF layout independently. Record app
+versions and tested formats with the relevant item. Preserve unsupported
+native document structures when they can be retained safely and identify
+downgrades explicitly.
+
+### T1 conversion
+
+- **Implemented**. Insert > Table converts a selection within consecutive body
+  paragraphs into a table. Layout and the cell context menu convert a
+  rectangular body table with one paragraph per cell into text. Both operations
+  support tabs, commas, semicolons, paragraph breaks and a custom separator.
+  They retain character formatting and empty cells and have one undo step.
+- Remaining conversion cases include multiple paragraphs per cell, nested or
+  merged tables, and protected, tracked, or annotated document structures.
+  For delimited table-to-text conversion, each new paragraph uses the original
+  first cell's paragraph formatting.
+- Verified with 27 engine tests and 11 editor tests. LibreOffice Writer
+  26.8.2.2 opened both exported DOCX files and preserved the table grid and
+  values in one file and native tab-separated paragraphs in the other.
+
+Run engine tests from `packages/quds_office_engine` with
+`dart test test/word_table_conversion_test.dart`. The editor tests can also
+emit the DOCX fixtures for the LibreOffice check. Run the following commands
+from the repository root.
+
+```bash
+fixture_dir="$(mktemp -d)"
+(cd packages/quds_office_editor &&
+  CRISP_WRITER_CONVERSION_FIXTURE="$fixture_dir/conversion" \
+    flutter test test/word_table_layout_dialog_test.dart)
+python3 tool/office-validation/test_writer_table_conversion_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/conversion"
+(cd packages/quds_office_editor/example &&
+  flutter test -d macos integration_test/word_table_conversion_test.dart)
+```
+
+### Next table milestones
+
+1. Repeating header rows. Add a leading-row designation in Table Layout,
+   read and write the native DOCX and ODT markings, and use the same repetition
+   in the editor and PDF. Verify continuation pages, a header block with no
+   room for a body row, tall rows and vertical merges. Pointer and keyboard
+   edits should target the original row.
+2. Table and row operations. Add undoable split and join, then stable row sorting
+   with an optional header, text and numeric keys, and a clear behavior for
+   empty cells or mixed types. Verify source cells, widths, bookmarks and
+   revisions survive safe operations.
+3. Appearance and calculation. Cover rotation and text fit, table styles with
+   first/last row and banding rules, then sizing and border conflict resolution
+   against generated vendor fixtures. Add table formulas with update on edits,
+   explicit recalculate and matching saved results.
