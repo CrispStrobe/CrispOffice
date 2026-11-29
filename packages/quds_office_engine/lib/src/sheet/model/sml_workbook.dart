@@ -523,6 +523,14 @@ class SmlPageSetup {
   /// The imported worksheet had margins or print options but no page setup.
   bool importedWithoutPageSetup = false;
 
+  /// Explicit scale and fit attributes in an imported XLSX page setup.
+  /// Null denotes a page setup created by the app.
+  Set<String>? importedPrintScalingAttributes;
+
+  /// Native printer preferences preserved for XLSX save without interpreting
+  /// them in the PDF renderer.
+  Map<String, String> importedPrinterPreferences = const {};
+
   /// Horizontal and vertical device resolution stored in native XLSX.
   int? importedHorizontalDpi;
   int? importedVerticalDpi;

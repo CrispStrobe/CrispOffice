@@ -25,6 +25,14 @@ import 'sheet_drawing_io.dart';
 
 part 'sheet_package_fidelity.dart';
 
+const _printScalingAttributes = ['scale', 'fitToWidth', 'fitToHeight'];
+const _printerPreferences = [
+  'usePrinterDefaults',
+  'copies',
+  'cellComments',
+  'errors',
+];
+
 bool _hasOtherPartReference(
   OpcPackage package,
   String targetUri, {
@@ -562,6 +570,8 @@ class SheetDeserializer {
         sheet.protection = SmlSheetProtection(enabled: true);
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'headerFooter') {
         final scale = reader.getAttribute('scaleWithDoc');
         if (scale == '0' || scale == 'false') {
@@ -573,12 +583,16 @@ class SheetDeserializer {
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 3 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'oddHeader') {
         sheet.headerFooter ??= SmlHeaderFooter();
         final String text = _elementText(reader);
         _applyHeaderFooterSection(sheet.headerFooter!, text, header: true);
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 3 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'oddFooter') {
         sheet.headerFooter ??= SmlHeaderFooter();
         final String text = _elementText(reader);
@@ -841,15 +855,22 @@ class SheetDeserializer {
         _readManualPageBreaks(reader, sheet);
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'printOptions') {
         final setup = ensurePageSetup();
-        setup.printHeadings = reader.getAttribute('headings') == '1';
-        setup.printGridlines = reader.getAttribute('gridLines') == '1';
-        setup.centerHorizontally =
-            reader.getAttribute('horizontalCentered') == '1';
-        setup.centerVertically = reader.getAttribute('verticalCentered') == '1';
+        setup.printHeadings = _readBoolean(reader.getAttribute('headings'));
+        setup.printGridlines = _readBoolean(reader.getAttribute('gridLines'));
+        setup.centerHorizontally = _readBoolean(
+          reader.getAttribute('horizontalCentered'),
+        );
+        setup.centerVertically = _readBoolean(
+          reader.getAttribute('verticalCentered'),
+        );
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 3 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'pageSetUpPr') {
         final fit = reader.getAttribute('fitToPage');
         if (fit != null) {
@@ -857,6 +878,8 @@ class SheetDeserializer {
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'pageMargins') {
         final setup = ensurePageSetup();
         setup.marginLeftIn =
@@ -879,9 +902,19 @@ class SheetDeserializer {
             setup.footerMarginIn;
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'pageSetup') {
         final setup = ensurePageSetup();
         foundPageSetup = true;
+        setup.importedPrintScalingAttributes = {
+          for (final name in _printScalingAttributes)
+            if (reader.getAttribute(name) != null) name,
+        };
+        setup.importedPrinterPreferences = {
+          for (final name in _printerPreferences)
+            name: ?reader.getAttribute(name),
+        };
         setup.importedPrinterSettingsRelationshipId = reader.getAttribute(
           'id',
           namespaceUri: OfficeNamespaces.r,
@@ -909,10 +942,13 @@ class SheetDeserializer {
         setup.importedVerticalDpi = _readPrintDpi(
           reader.getAttribute('verticalDpi'),
         );
-        setup.blackAndWhite = reader.getAttribute('blackAndWhite') == '1';
-        setup.draft = reader.getAttribute('draft') == '1';
-        setup.useFirstPageNumber =
-            reader.getAttribute('useFirstPageNumber') == '1';
+        setup.blackAndWhite = _readBoolean(
+          reader.getAttribute('blackAndWhite'),
+        );
+        setup.draft = _readBoolean(reader.getAttribute('draft'));
+        setup.useFirstPageNumber = _readBoolean(
+          reader.getAttribute('useFirstPageNumber'),
+        );
         setup.firstPageNumber = int.tryParse(
           reader.getAttribute('firstPageNumber') ?? '',
         );
@@ -2646,6 +2682,8 @@ class SheetSerializer {
       },
     );
     final optionalSettings = <String, String>{
+      for (final name in _printerPreferences)
+        name: ?setup.importedPrinterPreferences[name],
       if (setup.printAcrossThenDown) 'pageOrder': 'overThenDown',
       if (setup.useFirstPageNumber && setup.firstPageNumber != null)
         'useFirstPageNumber': '1',
@@ -2666,6 +2704,11 @@ class SheetSerializer {
         optionalSettings.isEmpty) {
       return;
     }
+    final importedScale = setup.importedPrintScalingAttributes;
+    bool writeScaling(String name, int value, int defaultValue) =>
+        importedScale == null ||
+        importedScale.contains(name) ||
+        value != defaultValue;
     w.writeEmptyElement(
       'pageSetup',
       attributes: <String, String>{
@@ -2673,9 +2716,11 @@ class SheetSerializer {
         'orientation': setup.orientation == SmlPageOrientation.landscape
             ? 'landscape'
             : 'portrait',
-        'scale': '${setup.scale}',
-        'fitToWidth': '${setup.fitToWidth}',
-        'fitToHeight': '${setup.fitToHeight}',
+        if (writeScaling('scale', setup.scale, 100)) 'scale': '${setup.scale}',
+        if (writeScaling('fitToWidth', setup.fitToWidth, 1))
+          'fitToWidth': '${setup.fitToWidth}',
+        if (writeScaling('fitToHeight', setup.fitToHeight, 1))
+          'fitToHeight': '${setup.fitToHeight}',
         ...optionalSettings,
       },
     );

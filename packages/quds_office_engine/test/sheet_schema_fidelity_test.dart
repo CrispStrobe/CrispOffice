@@ -470,6 +470,90 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(reopened.scaleWithDocument, isFalse);
   });
 
+  test('keeps implicit print scaling and native printer preferences', () {
+    const uri = '/xl/worksheets/sheet1.xml';
+    final writer = SheetSerializer();
+    final source = writer.write(
+      SmlWorkbook()..firstSheet.pageSetup = SmlPageSetup(),
+    );
+    final part = source.getPart(uri)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        RegExp(r'<pageSetup [^>]+/>'),
+        '<pageSetup paperSize="9" orientation="portrait" '
+        'copies="3" usePrinterDefaults="true" cellComments="atEnd" '
+        'errors="blank" blackAndWhite="true" draft="true" fitToHeight="1"/>',
+      ),
+    );
+    final book = SheetDeserializer().read(source);
+    final setup = book.firstSheet.pageSetup!;
+    expect(setup.scale, 100);
+    expect(setup.fitToWidth, 1);
+    expect(setup.blackAndWhite, isTrue);
+    expect(setup.draft, isTrue);
+
+    XmlElement savedSetup() {
+      final saved = writer.write(book);
+      return XmlDocument.parse(
+        saved.getPart(uri)!.readText(),
+      ).root!.firstChild('pageSetup')!;
+    }
+
+    final before = savedSetup();
+    expect(before.getAttribute('scale'), isNull);
+    expect(before.getAttribute('fitToWidth'), isNull);
+    expect(before.getAttribute('fitToHeight'), '1');
+
+    setup.scale = 85;
+    setup.fitToWidth = 2;
+    setup.fitToHeight = 0;
+    setup.draft = false;
+    final after = savedSetup();
+    expect(after.getAttribute('scale'), '85');
+    expect(after.getAttribute('fitToWidth'), '2');
+    expect(after.getAttribute('fitToHeight'), '0');
+    expect(after.getAttribute('copies'), '3');
+    expect(after.getAttribute('usePrinterDefaults'), 'true');
+    expect(after.getAttribute('cellComments'), 'atEnd');
+    expect(after.getAttribute('errors'), 'blank');
+    expect(after.getAttribute('blackAndWhite'), '1');
+    expect(after.getAttribute('draft'), isNull);
+  });
+
+  test('keeps custom worksheet print settings in their own view', () {
+    const uri = '/xl/worksheets/sheet1.xml';
+    const custom = """
+<customSheetViews><customSheetView guid="{F3A061A9-D5FD-4F9C-A7CD-483AD476BA25}">
+  <pageMargins left="2" right="2" top="1" bottom="1" header="0.3" footer="0.3"/>
+  <printOptions gridLines="true"/>
+  <pageSetup paperSize="5" orientation="landscape" scale="60"/>
+  <headerFooter><oddHeader>&amp;CAlternate header</oddHeader></headerFooter>
+</customSheetView></customSheetViews>""";
+    final writer = SheetSerializer();
+    final source = writer.write(SmlWorkbook());
+    final part = source.getPart(uri)!;
+    part.writeText(
+      part.readText().replaceFirst('</worksheet>', '$custom</worksheet>'),
+    );
+
+    final book = SheetDeserializer().read(source);
+    expect(book.firstSheet.pageSetup, isNull);
+    expect(book.firstSheet.headerFooter, isNull);
+    final saved = writer.write(book).getPart(uri)!.readText();
+    final root = XmlDocument.parse(saved).root!;
+    expect(root.firstChild('pageSetup'), isNull);
+    final view = root
+        .firstChild('customSheetViews')!
+        .firstChild('customSheetView')!;
+    expect(view.firstChild('pageSetup')!.getAttribute('scale'), '60');
+    expect(view.firstChild('pageMargins')!.getAttribute('left'), '2');
+    expect(view.firstChild('printOptions')!.getAttribute('gridLines'), 'true');
+    expect(
+      view.firstChild('headerFooter')!.firstChild('oddHeader')!.text,
+      '&CAlternate header',
+    );
+  });
+
   test('XLSX page setup retains explicit device resolution', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final book = SmlWorkbook()..firstSheet.pageSetup = SmlPageSetup();
