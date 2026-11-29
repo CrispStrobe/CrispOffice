@@ -2258,9 +2258,11 @@ void main() {
       return sheet;
     }
 
-    PdfFile printSheet(SmlWorksheet sheet) {
+    PdfFile printSheet(SmlWorksheet sheet, {SmlStyleSheet? styles}) {
       final book = SheetDeserializer().readBytes(
-        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
       );
       return PdfFile.open(
         OfficePrint.workbook(
@@ -2288,6 +2290,27 @@ void main() {
         for (final run in pdf.displayList(0).runs) run.text.trim(): run.y,
       };
       expect(positions['S']! - positions['F']!, closeTo(13, 0.02));
+    });
+
+    test('centered Calibri wrap shares the automatic row padding', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellXfs count="2">
+    <xf fontId="0"/>
+    <xf fontId="0" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+</styleSheet>""");
+      final sheet = makeSheet(28.8, 11);
+      sheet.cellA1('A1')
+        ..value = 'First\nSecond'
+        ..styleIndex = 1
+        ..wrapText = true;
+      final pdf = printSheet(sheet, styles: styles);
+      expect(pdf.pageCount, 1);
+      expect(pdf.displayList(0).runs.any((run) => run.text == 'Next'), isTrue);
     });
 
     test('a larger blank font outside the print area can grow the row', () {

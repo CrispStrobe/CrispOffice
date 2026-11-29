@@ -1795,7 +1795,17 @@ abstract final class OfficePdfExport {
         final explicitLines =
             nativeBottomLines(cell, shown.text) &&
             lines == '\n'.allMatches(shown.text).length + 1;
-        final measured = explicitLines
+        // Centered Calibri labels use the print line advance for the whole
+        // block. Charging a padded line box per line makes auto rows too tall.
+        final centeredCalibri =
+            native &&
+            rich.isEmpty &&
+            lines > 1 &&
+            family?.trim().toLowerCase() == 'calibri' &&
+            book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.center;
+        final measured = centeredCalibri
+            ? lines * nativeLineAdvance(largest)
+            : explicitLines
             ? lineBox + (lines - 1) * nativeLineAdvance(largest)
             : lines * lineBox;
         needed = math.max(needed, measured.toDouble());
