@@ -1492,7 +1492,7 @@ abstract final class OfficePdfExport {
           .toDouble();
     }
 
-    bool nativeWrappedLabel(String text) =>
+    bool nativeWesternLabel(String text) =>
         authoredRows && _PageSink._winAnsiOnly(text);
 
     bool simpleInlineLabel(SmlCell cell, String text) =>
@@ -1729,6 +1729,11 @@ abstract final class OfficePdfExport {
     }
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
+    final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
+    final fractionalCalibriGrid = (gridDefault - 14.4).abs() < 1e-8;
+    final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
+    final calibri11Grid =
+        normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
     final rowMeasure = _PageSink(0, 0, pack, images);
     int nativeLineAdvance(double size) => (size * 1.25 - 1e-9).ceil();
     bool nativeBottomLines(SmlCell cell, String text) =>
@@ -1766,13 +1771,25 @@ abstract final class OfficePdfExport {
           largestBlank = cell;
         }
       }
-      final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
-      final fractionalCalibriGrid = (gridDefault - 14.4).abs() < 1e-8;
-      final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
       if (!hasThickBorder &&
-          normalFontFamily == 'calibri' &&
-          normalFont?.sizePoints == 11 &&
-          (fractionalCalibriGrid || roundedCalibriGrid) &&
+          calibri11Grid &&
+          roundedCalibriGrid &&
+          stored == 15 &&
+          cells.values.every((cell) {
+            final family = book.styles
+                ?.familyAt(cell.styleIndex)
+                ?.trim()
+                .toLowerCase();
+            return (family == 'calibri' && cell.fontSize <= 11) ||
+                (family == 'verdana' && cell.fontSize <= 9);
+          })) {
+        // The cached grid rounds these single-line rows up. Both faces fit
+        // within the Normal style's 14-point row in Excel's print layout.
+        needed = nativeLineAdvance(normalFont!.sizePoints).toDouble();
+      }
+      if (!hasThickBorder &&
+          calibri11Grid &&
+          fractionalCalibriGrid &&
           largestCell != null) {
         final size = largestCell.fontSize;
         final calibriSetsHeight = cells.values.every(
@@ -1783,19 +1800,16 @@ abstract final class OfficePdfExport {
         );
         if (calibriSetsHeight) {
           final count = (stored / gridDefault).round();
-          if (roundedCalibriGrid && size == 11 && stored == 15) {
-            // This cache rounds the ordinary grid row up. Excel's printer
-            // fits the same Calibri 11 line at the 14-point default.
-            needed = nativeLineAdvance(size).toDouble();
-          } else if (fractionalCalibriGrid &&
-              size == normalFont!.sizePoints &&
+          if (size == normalFont!.sizePoints &&
               count > 1 &&
+              cells.length > 1 &&
               (stored - count * gridDefault).abs() < 1e-8) {
-            // Round each cached grid line to a 14-point print line.
+            // For multi-cell rows, Excel fits each cached grid line to a
+            // whole print line. A single-cell row keeps the rounded total.
             needed = count * nativeLineAdvance(size).toDouble();
-          } else if (fractionalCalibriGrid && size == 14 && stored == 18) {
+          } else if (size == 14 && stored == 18) {
             needed = 17;
-          } else if (fractionalCalibriGrid && size == 16 && stored == 21) {
+          } else if (size == 16 && stored == 21) {
             // Excel prints a single-line heading at 19 points and a
             // blank row styled with the same font at 20 points.
             needed = largestPopulatedFont == size ? 19 : 20;
@@ -1824,9 +1838,14 @@ abstract final class OfficePdfExport {
           largestBlank.fontSize > largestPopulatedFont) {
         final style = largestBlank.styleIndex;
         final family = book.styles?.familyAt(style);
-        // A taller styled blank can set the row's minimum height.
-        // The native row already accounts for blanks in its Normal font.
-        if (!(cachedGridAllowance &&
+        // Excel's 23-point screen cache for an empty 18-point Helvetica
+        // Neue cell allows 21 points in print alongside smaller content.
+        if (!hasThickBorder &&
+            stored == 23 &&
+            largestBlank.fontSize == 18 &&
+            family?.trim().toLowerCase() == 'helvetica neue') {
+          needed = 21;
+        } else if (!(cachedGridAllowance &&
             largestBlank.fontSize == normalFont?.sizePoints &&
             family?.trim().toLowerCase() == normalFontFamily)) {
           final blankHeight = rowMeasure.lineHeight(
@@ -1870,7 +1889,7 @@ abstract final class OfficePdfExport {
         final family = book.styles?.familyAt(cell.styleIndex);
         final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
         final rich = richLabelRuns(cell, shown.text, 1, shown.color);
-        final native = nativeWrappedLabel(shown.text);
+        final native = nativeWesternLabel(shown.text);
         final padding = native
             ? (cell.horizontalAlign == SmlHAlign.right ? 5 : 4)
             : 6;
@@ -2046,6 +2065,38 @@ abstract final class OfficePdfExport {
         return styledDefaultRowHeight ??
             normalDefaultRowHeight ??
             points.roundToDouble();
+      }
+      if (calibri11Grid &&
+          roundedCalibriGrid &&
+          usesSheetDefault &&
+          sheet.rowHeights.containsKey(row)) {
+        // A fixed row that matches this fractional Normal grid leaves
+        // a point for the boundary in Excel's printed row.
+        return normalDefaultRowHeight! - 1;
+      }
+      if (calibri11Grid &&
+          roundedCalibriGrid &&
+          points == 27 &&
+          (sheet.rows[row]?.cells.values.any((cell) {
+                if (!cell.hasContent ||
+                    cell.wrapText != true ||
+                    cell.fontSize != 9) {
+                  return false;
+                }
+                final family = book.styles
+                    ?.familyAt(cell.styleIndex)
+                    ?.trim()
+                    .toLowerCase();
+                final merge = sheet.mergeAtRef(cell.ref);
+                return family == 'verdana' &&
+                    merge != null &&
+                    !merge.isCovered(cell.ref.col, row) &&
+                    merge.r1 == row + 1;
+              }) ??
+              false)) {
+        // Excel reserves two points for the boundary at a wrapped Verdana
+        // label spanning two rows in this grid.
+        return 25;
       }
       return (points + 1e-9).floorToDouble();
     }
@@ -3135,7 +3186,12 @@ abstract final class OfficePdfExport {
                           (merge == null || merge.r0 == merge.r1)
                       ? y + spanH - math.max(cellInset, rowBottomInset)
                       : null;
-                  final native = wrap && nativeWrappedLabel(shown.text);
+                  // Explicit vertical centering still uses Aptos's
+                  // native horizontal inset and glyph advances.
+                  final native =
+                      nativeWesternLabel(shown.text) &&
+                      (wrap ||
+                          (vertical == SmlVAlign.center && family == 'aptos'));
                   final leftInset =
                       (native ? 2 * scale : 3 * cellInset) + leadingIndent;
                   final rightInset =
@@ -5529,6 +5585,14 @@ class _PageSink {
   }) {
     final bool anchor = runStyles.isEmpty && _needsAuthoredLtr(text, baseLevel);
     final SfntFont? layoutFont = pack.layoutFont;
+    // Excel wraps plain Verdana using the font's fractional widths, then
+    // places glyphs at whole-point advances before applying print zoom.
+    final fractionalWrap =
+        nativeScale != null &&
+        !anchor &&
+        !justify &&
+        runStyles.isEmpty &&
+        family?.trim().toLowerCase() == 'verdana';
     double advance(
       int cp,
       double size,
@@ -5543,7 +5607,8 @@ class _PageSink {
         weight: bold ? 700 : 400,
         italic: italic,
       );
-      return nativeScale == null ? width : width.roundToDouble() * nativeScale;
+      if (nativeScale == null) return width;
+      return (fractionalWrap ? width : width.roundToDouble()) * nativeScale;
     }
 
     final List<BrokenLine> lines = LineBreaker.breakLines(
@@ -5588,31 +5653,51 @@ class _PageSink {
               ),
             ),
     );
-    if (!anchor) return lines;
-    return <BrokenLine>[
-      for (final BrokenLine line in lines)
-        BrokenLine(
-          glyphs: <ShapedGlyph>[
-            for (final ShapedGlyph glyph in line.glyphs)
-              ShapedGlyph(
-                codePoint: glyph.codePoint,
-                glyphId: glyph.glyphId,
-                advance: glyph.advance,
-                logicalIndex: math.max(0, glyph.logicalIndex - 1),
-                level: glyph.level,
-                isSpace: glyph.isSpace,
-                paintDx: glyph.paintDx,
-                paintDy: glyph.paintDy,
-                isDiscretionaryHyphen: glyph.isDiscretionaryHyphen,
-                sourceLength: glyph.sourceLength,
-              ),
-          ],
-          width: line.width,
-          logicalStart: math.max(0, line.logicalStart - 1),
-          logicalEnd: math.max(0, line.logicalEnd - 1),
-          justificationRatio: line.justificationRatio,
+    if (!anchor && !fractionalWrap) return lines;
+    return [
+      for (final line in lines)
+        _adjustPrintLine(
+          line,
+          scale: fractionalWrap ? nativeScale : null,
+          sourceOffset: anchor ? 1 : 0,
         ),
     ];
+  }
+
+  static BrokenLine _adjustPrintLine(
+    BrokenLine line, {
+    required double? scale,
+    required int sourceOffset,
+  }) {
+    final glyphs = <ShapedGlyph>[];
+    var width = 0.0;
+    for (final glyph in line.glyphs) {
+      final advance = scale == null
+          ? glyph.advance
+          : (glyph.advance / scale).round() * scale;
+      glyphs.add(
+        ShapedGlyph(
+          codePoint: glyph.codePoint,
+          glyphId: glyph.glyphId,
+          advance: advance,
+          logicalIndex: math.max(0, glyph.logicalIndex - sourceOffset),
+          level: glyph.level,
+          isSpace: glyph.isSpace,
+          paintDx: glyph.paintDx,
+          paintDy: glyph.paintDy,
+          isDiscretionaryHyphen: glyph.isDiscretionaryHyphen,
+          sourceLength: glyph.sourceLength,
+        ),
+      );
+      width += advance;
+    }
+    return BrokenLine(
+      glyphs: glyphs,
+      width: scale == null ? line.width : width,
+      logicalStart: math.max(0, line.logicalStart - sourceOffset),
+      logicalEnd: math.max(0, line.logicalEnd - sourceOffset),
+      justificationRatio: line.justificationRatio,
+    );
   }
 
   double lineHeight(

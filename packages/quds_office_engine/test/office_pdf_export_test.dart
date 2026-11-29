@@ -2207,17 +2207,19 @@ void main() {
     );
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
-  <fonts count="3">
+  <fonts count="4">
     <font><sz val="11"/><name val="Calibri"/></font>
     <font><sz val="14"/><name val="Calibri"/></font>
     <font><sz val="16"/><name val="Calibri"/></font>
+    <font><sz val="9"/><name val="Verdana"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="4">
+  <cellXfs count="5">
     <xf fontId="0"/>
     <xf fontId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
     <xf fontId="1" applyFont="1"/>
     <xf fontId="2" applyFont="1"/>
+    <xf fontId="3" applyFont="1"/>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
@@ -2267,24 +2269,64 @@ void main() {
         runs.singleWhere((run) => run.text == label).y;
     expect(
       baseline(text, 'After') - baseline(text, 'Before'),
+      closeTo(14 + 29 + 19 + 17 + 20, 0.01),
+    );
+    final grid = book.firstSheet;
+    grid.cellA1('B2')
+      ..styleIndex = 1
+      ..wrapText = true;
+    final withStyledBlank = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(family: 'Calibri', font: face)],
+        ),
+      ),
+    ).displayList(0).runs;
+    expect(
+      baseline(withStyledBlank, 'After') - baseline(withStyledBlank, 'Before'),
       closeTo(14 + 28 + 19 + 17 + 20, 0.01),
     );
 
-    final grid = book.firstSheet;
-    grid.printArea = SmlRange.parse('B1:B2');
+    grid.printArea = SmlRange.parse('B1:B7');
+    grid.setColumnWidth(1, 170);
+    grid.cellA1('A3')
+      ..styleIndex = 0
+      ..fontSize = 11;
     grid.importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.45);
-    grid.importRowHeight(
-      0,
-      SmlWorksheet.rowHeightFromExcel(15),
-      automatic: true,
-    );
-    grid.importRowHeight(
-      1,
-      SmlWorksheet.rowHeightFromExcel(15),
-      automatic: true,
-    );
+    for (var row = 0; row < 3; row++) {
+      grid.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(15),
+        automatic: true,
+      );
+    }
     grid.cellA1('B1').value = 'One';
-    grid.cellA1('B2').value = 'Two';
+    grid.cellA1('B2')
+      ..value = 'Two'
+      ..styleIndex = 4
+      ..fontSize = 9;
+    grid.cellA1('B3').value = 'Three';
+    grid.merges.add(SmlMerge(c0: 1, r0: 3, c1: 1, r1: 4));
+    grid.cellA1('B4')
+      ..value = 'Label\nContinued'
+      ..styleIndex = 4
+      ..fontSize = 9
+      ..wrapText = true;
+    for (final (index, height) in [27.0, 14.45, 14.45].indexed) {
+      grid.importRowHeight(
+        index + 3,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: false,
+      );
+    }
+    grid.cellA1('B7').value = 'After merge';
+    grid.importRowHeight(
+      6,
+      SmlWorksheet.rowHeightFromExcel(15),
+      automatic: true,
+    );
     final secondPdf = OfficePrint.workbook(
       book,
       fonts: OfficeFontSet(
@@ -2294,9 +2336,55 @@ void main() {
     );
     final second = PdfFile.open(secondPdf).displayList(0).runs;
     expect(
-      baseline(second, 'Two') - baseline(second, 'One'),
-      closeTo(14, 0.01),
+      baseline(second, 'Three') - baseline(second, 'One'),
+      closeTo(28, 0.01),
     );
+    expect(
+      baseline(second, 'After merge') - baseline(second, 'Three'),
+      closeTo(25 + 13 + 13 + 14, 0.01),
+    );
+  });
+
+  test('print uses the smaller height of a large styled blank cell', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Arial"/></font>
+    <font><sz val="18"/><name val="Helvetica Neue"/></font>
+  </fonts>
+  <cellXfs count="2"><xf fontId="0"/><xf fontId="1" applyFont="1"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:B3')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13);
+    sheet.cellA1('A1').value = 'Before';
+    sheet.cellA1('A2').value = 'Label';
+    sheet.cellA1('B2')
+      ..styleIndex = 1
+      ..fontSize = 18;
+    sheet.cellA1('A3').value = 'After';
+    sheet.importRowHeight(
+      1,
+      SmlWorksheet.rowHeightFromExcel(23),
+      automatic: true,
+    );
+
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: face));
+    final runs = pdf.displayList(0).runs;
+    double baseline(String text) =>
+        runs.singleWhere((run) => run.text == text).y;
+    expect(baseline('After') - baseline('Before'), closeTo(21 + 13, 0.01));
   });
 
   test('native Calibri 12 print drops the cached thick-border allowance', () {
@@ -3036,22 +3124,76 @@ void main() {
       rounded += advance.round();
     }
     expect(rounded, greaterThan(exact + 3));
-    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+    for (final family in ['Liberation Sans', 'Verdana']) {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="$family"/></font></fonts>
+  <cellXfs count="1"><xf fontId="0"><alignment wrapText="1"/></xf></cellXfs>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+        ..pageSetup = SmlPageSetup(scale: 85)
+        ..printArea = SmlRange.parse('A1');
+      final width = ((exact + rounded) / 2 + 4) * 4 / 3;
+      sheet.setColumnWidth(0, width);
+      sheet.setRowHeight(0, 60);
+      sheet.cellA1('A1')
+        ..value = label
+        ..fontSize = 11
+        ..wrapText = true;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          book,
+          fonts: OfficeFontSet(
+            primary: face,
+            faces: [OfficeFontFace(family: family, font: face)],
+          ),
+        ),
+      );
+      final runs = pdf.displayList(0).runs;
+      expect(
+        runs.map((run) => run.y).toSet(),
+        hasLength(family == 'Verdana' ? 1 : 2),
+      );
+    }
+  });
+
+  test('centered Aptos uses whole-point print advances', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Aptos"/></font></fonts>
+  <cellXfs count="1">
+    <xf fontId="0" applyAlignment="1"><alignment vertical="center"/></xf>
+  </cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Centered', sheetId: 1)
       ..pageSetup = SmlPageSetup(scale: 85)
       ..printArea = SmlRange.parse('A1');
-    final width = ((exact + rounded) / 2 + 4) * 4 / 3;
-    sheet.setColumnWidth(0, width);
-    sheet.setRowHeight(0, 60);
-    sheet.cellA1('A1')
-      ..value = label
-      ..fontSize = 11
-      ..wrapText = true;
+    sheet.setColumnWidth(0, 100);
+    sheet.cellA1('A1').value = 'kkkk';
     final book = SheetDeserializer().readBytes(
-      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
     );
-    final pdf = PdfFile.open(OfficePrint.workbook(book, font: face));
-    final runs = pdf.displayList(0).runs;
-    expect(runs.map((run) => run.y).toSet(), hasLength(2));
+    final bytes = OfficePrint.workbook(book, font: face);
+    final positions = RegExp(r'1 0 0 -1 ([0-9.]+) [0-9.]+ Tm')
+        .allMatches(_inflated(bytes).join())
+        .map((match) => double.parse(match.group(1)!))
+        .toList();
+    expect(positions, hasLength(4));
+    for (var i = 1; i < positions.length; i++) {
+      expect(positions[i] - positions[i - 1], closeTo(6 * 0.85, 0.001));
+    }
   });
 
   test('native indent uses three Normal font spaces per level', () {
