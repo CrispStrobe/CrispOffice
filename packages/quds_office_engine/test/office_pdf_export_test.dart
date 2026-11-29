@@ -2520,6 +2520,39 @@ void main() {
     );
   });
 
+  test('authored 100% print truncates the A4 margins independently', () {
+    PdfFile export(double top, double bottom, {double? marginOverride}) {
+      final sheet = SmlWorksheet(name: 'Pagination', sheetId: 1)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 9,
+          marginTopIn: top / 72,
+          marginBottomIn: bottom / 72,
+        )
+        ..printArea = SmlRange.parse('A1:A3');
+      for (final (row, points) in [240.0, 240.0, 249.0].indexed) {
+        sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(points));
+        sheet.cell(SmlCellRef(0, row)).value = 'Row ${row + 1}';
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+      return PdfFile.open(
+        OfficePrint.workbook(
+          book,
+          options: PdfSheetPrintOptions(
+            useWorksheetPageSetup: true,
+            marginOverride: marginOverride,
+          ),
+        ),
+      );
+    }
+
+    expect(export(56.9, 57).pageCount, 2);
+    expect(export(57, 56.9).pageCount, 2);
+    expect(export(56.9, 56.9).pageCount, 1);
+    expect(export(56.9, 56.9, marginOverride: 56.9).pageCount, 2);
+  });
+
   test('trailing blank print pages are omitted from an inferred range', () {
     final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
       ..pageSetup = SmlPageSetup()

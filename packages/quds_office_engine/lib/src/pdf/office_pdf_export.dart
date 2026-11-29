@@ -2098,9 +2098,20 @@ abstract final class OfficePdfExport {
     final double headingReserve = showHeadings
         ? math.max(12.0, rowPts.isEmpty ? 16.0 : rowPts.first)
         : 0;
+    // Excel's native 100% pagination truncates the paper height and each
+    // margin to whole points. Keep the actual margins for placement.
+    final rowBudget =
+        useGridOrigin &&
+            !fit &&
+            scale == 1 &&
+            options.marginOverride == null &&
+            options.paperOverride == null
+        ? (pageH.floor() - (top + 1e-9).floor() - (bottom + 1e-9).floor())
+              .toDouble()
+        : usableH;
     final List<({int start, int end})> rowBands = _packSheetAxis(
       dataRowPts.isEmpty ? rowPts : dataRowPts,
-      usableH - headingReserve - titleRowsHeight,
+      rowBudget - headingReserve - titleRowsHeight,
       breaksBefore: useManualBreaks
           ? sheet.importedRowPageBreaks
                 .map((row) => row - firstPackedRow)
