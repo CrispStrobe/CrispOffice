@@ -9,7 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import '../core/virtual_viewport.dart';
-import '../core/wheel_scroll_animator.dart';
+import '../core/viewport_scroll_motion.dart';
 import '../embed/office_context_menu.dart';
 import '../embed/office_theme.dart';
 import '../proofing/word_proofing_findings.dart';
@@ -471,7 +471,7 @@ class WordCanvas extends LeafRenderObjectWidget {
       ..proofingLookup = proofingLookup
       ..activeFindIndex = activeFindIndex;
     if (viewport != null && !identical(renderObject.viewport, viewport)) {
-      renderObject._wheelScroll.stop();
+      renderObject._scrollMotion.stop();
       renderObject.viewport = viewport!;
       // A replacement viewport has no extent until layout initializes it.
       // Painting with a zero extent culls every page after the first one.
@@ -922,8 +922,8 @@ class RenderWordCanvas extends RenderBox
   final _pageProofingPictures = <LaidOutPage, ui.Picture>{};
   final _pageBackdrops = <(Size, Color, Color), ui.Picture>{};
   final _rulerTicks = WordRulerTickCache();
-  late final _wheelScroll = WheelScrollAnimator(
-    _panByWheel,
+  late final _scrollMotion = ViewportScrollMotion(
+    _panViewport,
     () => viewport.origin,
   );
   final _formattingMarkPainters = <(String, Color, String?), TextPainter>{};
@@ -951,7 +951,7 @@ class RenderWordCanvas extends RenderBox
 
   @override
   void dispose() {
-    _wheelScroll.dispose();
+    _scrollMotion.dispose();
     _rulerTicks.clear();
     _images.dispose();
     for (final picture in _pageProofingPictures.values) {
@@ -1483,7 +1483,7 @@ class RenderWordCanvas extends RenderBox
   @override
   /// detach API.
   void detach() {
-    _wheelScroll.stop();
+    _scrollMotion.stop();
     _tap?.dispose();
     _pan?.dispose();
     _tap = null;
@@ -1586,7 +1586,11 @@ class RenderWordCanvas extends RenderBox
   void _finishPointerScroll(Offset origin, double scale) {
     _clampViewport();
     if (origin == viewport.origin && scale == viewport.scale) return;
-    _scrollPageTip = _pageAtViewport();
+    final pointer = _hoverLocal;
+    _scrollPageTip =
+        _scrollDrag || (pointer != null && _vTrack.contains(pointer))
+        ? _pageAtViewport()
+        : null;
     super.markNeedsPaint();
     _notifyViewportChanged();
   }
@@ -1615,7 +1619,7 @@ class RenderWordCanvas extends RenderBox
 
   void _applyWheelScroll(PointerScrollEvent event) {
     if (_zoomKeys) {
-      _wheelScroll.stop();
+      _scrollMotion.stop();
       final origin = viewport.origin;
       final scale = viewport.scale;
       _zoomViewport(
@@ -1629,14 +1633,14 @@ class RenderWordCanvas extends RenderBox
           delta.dx.abs() < delta.dy.abs()) {
         delta = Offset(delta.dy, 0);
       }
-      _wheelScroll.scroll(
+      _scrollMotion.scroll(
         delta,
         precise: event.kind == ui.PointerDeviceKind.trackpad,
       );
     }
   }
 
-  Offset _panByWheel(Offset delta) {
+  Offset _panViewport(Offset delta) {
     final origin = viewport.origin;
     final scale = viewport.scale;
     viewport.pan(delta);
@@ -1645,22 +1649,25 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _applyPanZoom(PointerPanZoomUpdateEvent event) {
-    final origin = viewport.origin;
-    final scale = viewport.scale;
     if (_zoomKeys || (event.scale - _panZoomScale).abs() > 0.02) {
+      _scrollMotion.stop();
+      final origin = viewport.origin;
+      final scale = viewport.scale;
       final double current = _panZoomScale == 0 ? 1 : _panZoomScale;
       _zoomViewport(event.scale / current, focal: event.localPosition);
       _panZoomScale = event.scale == 0 ? current : event.scale;
+      _finishPointerScroll(origin, scale);
     } else {
-      viewport.pan(-event.localPanDelta);
+      _scrollMotion.panTrackpad(-event.localPanDelta, event.timeStamp);
     }
-    _finishPointerScroll(origin, scale);
   }
 
   @override
   /// handleEvent API.
   void handleEvent(PointerEvent event, covariant BoxHitTestEntry entry) {
-    if (event is PointerDownEvent) _wheelScroll.stop();
+    if (event is PointerDownEvent || event is PointerScrollInertiaCancelEvent) {
+      _scrollMotion.stop();
+    }
     if (compact &&
         (event is PointerScrollEvent ||
             event is PointerPanZoomStartEvent ||
@@ -1679,7 +1686,7 @@ class RenderWordCanvas extends RenderBox
       return;
     }
     if (event is PointerPanZoomStartEvent) {
-      _wheelScroll.stop();
+      _scrollMotion.beginTrackpad(event.timeStamp);
       _panZoomScale = 1;
       return;
     }
@@ -1688,6 +1695,7 @@ class RenderWordCanvas extends RenderBox
       return;
     }
     if (event is PointerPanZoomEndEvent) {
+      _scrollMotion.endTrackpad(event.timeStamp);
       _panZoomScale = 1;
       _scrollPageTip = null;
       super.markNeedsPaint();

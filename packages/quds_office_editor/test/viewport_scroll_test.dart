@@ -50,6 +50,84 @@ Future<void> _scroll(
 
 void main() {
   for (final word in [true, false]) {
+    testWidgets(
+      'macOS trackpad continues naturally after release (Word: $word)',
+      (tester) async {
+        final viewport = VirtualViewport();
+        final sheet = SmlWorksheet(name: 'Data', sheetId: 1);
+        sheet.cell(const SmlCellRef(0, 100)).value = 'Last row';
+        final document = WmlDocument.empty(text: 'Trackpad gesture');
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: word
+                ? WordCanvas(
+                    document: document,
+                    laidOut: WordLayoutEngine(font: null).layout(document),
+                    caret: CaretEngine(),
+                    viewport: viewport,
+                  )
+                : SheetGrid(
+                    sheet: sheet,
+                    selection: SelectionMatrix(),
+                    viewport: viewport,
+                  ),
+          ),
+        );
+        final position = tester.getCenter(
+          find.byType(word ? WordCanvas : SheetGrid),
+        );
+        Future<void> pan({
+          required int start,
+          required int releaseDelay,
+        }) async {
+          final gesture = await tester.createGesture(
+            kind: PointerDeviceKind.trackpad,
+          );
+          await gesture.panZoomStart(
+            position,
+            timeStamp: Duration(milliseconds: start),
+          );
+          for (var i = 1; i <= 4; i++) {
+            await gesture.panZoomUpdate(
+              position,
+              pan: Offset(0, -16.0 * i),
+              timeStamp: Duration(milliseconds: start + 12 * i),
+            );
+          }
+          await gesture.panZoomEnd(
+            timeStamp: Duration(milliseconds: start + 48 + releaseDelay),
+          );
+        }
+
+        await pan(start: 100, releaseDelay: 4);
+        expect(viewport.origin.dy, 64);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        final first = viewport.origin.dy;
+        await tester.pump(const Duration(milliseconds: 16));
+        final second = viewport.origin.dy;
+        expect(first, greaterThan(64));
+        expect(second, greaterThan(first));
+        expect(second - first, lessThan(first - 64));
+
+        tester.binding.handlePointerEvent(
+          PointerScrollInertiaCancelEvent(
+            position: position,
+            kind: PointerDeviceKind.trackpad,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(viewport.origin.dy, second);
+
+        await pan(start: 400, releaseDelay: 90);
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(viewport.origin.dy, closeTo(second + 64, 0.001));
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
     testWidgets('coarse wheel motion advances across frames (Word: $word)', (
       tester,
     ) async {
@@ -122,6 +200,7 @@ void main() {
       }
       final viewport = VirtualViewport();
       final surface = GlobalKey();
+      final labelRows = <int>{};
       var labels = 0;
       Widget grid() => MaterialApp(
         home: RepaintBoundary(
@@ -132,6 +211,7 @@ void main() {
             viewport: viewport,
             cellLabel: (cell) {
               labels++;
+              labelRows.add(cell.ref.row);
               return cell.asString;
             },
           ),
@@ -165,6 +245,8 @@ void main() {
       await tester.pumpWidget(grid());
       final freshPixels = (await pixels())!.buffer.asUint8List();
       expect(cachedPixels, orderedEquals(freshPixels));
+      final rowsBeforeBoundary = Set<int>.of(labelRows);
+      labelRows.clear();
       await _scroll(
         tester,
         target,
@@ -172,6 +254,8 @@ void main() {
         kind: PointerDeviceKind.trackpad,
       );
       expect(labels, greaterThan(initial));
+      expect(labelRows, isNotEmpty);
+      expect(labelRows.intersection(rowsBeforeBoundary), isEmpty);
       final afterPan = labels;
       sheet.cell(SmlCellRef(1, 30)).value = 'updated';
       await tester.pumpWidget(grid());

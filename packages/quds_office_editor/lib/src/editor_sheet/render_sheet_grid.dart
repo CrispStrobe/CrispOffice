@@ -8,7 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import '../core/virtual_viewport.dart';
-import '../core/wheel_scroll_animator.dart';
+import '../core/viewport_scroll_motion.dart';
 import '../embed/office_context_menu.dart';
 import '../embed/office_host_fonts.dart';
 import '../embed/office_theme.dart';
@@ -318,7 +318,7 @@ class SheetGrid extends LeafRenderObjectWidget {
       ..findHits = findHits
       ..activeFindIndex = activeFindIndex;
     if (viewport != null && !identical(renderObject.viewport, viewport)) {
-      renderObject._wheelScroll.stop();
+      renderObject._scrollMotion.stop();
       renderObject.viewport = viewport!;
     }
     renderObject.markNeedsPaint();
@@ -541,9 +541,9 @@ class RenderSheetGrid extends RenderBox
   );
 
   final _cellTextPainters = <_CellTextLayout, TextPainter>{};
-  final _panePictures = <(bool, bool), _SheetPanePicture>{};
-  late final _wheelScroll = WheelScrollAnimator(
-    _panByWheel,
+  final _panePictures = <(bool, bool), _SheetPanePictures>{};
+  late final _scrollMotion = ViewportScrollMotion(
+    _panViewport,
     () => viewport.origin,
   );
   SmlConditionalResolver? _conditionalResolver;
@@ -574,7 +574,7 @@ class RenderSheetGrid extends RenderBox
 
   void _clearPanePictures() {
     for (final entry in _panePictures.values) {
-      entry.picture.dispose();
+      entry.dispose();
     }
     _panePictures.clear();
   }
@@ -588,7 +588,7 @@ class RenderSheetGrid extends RenderBox
 
   @override
   void dispose() {
-    _wheelScroll.dispose();
+    _scrollMotion.dispose();
     _clearPanePictures();
     _clearCellTextPainters();
     _images.dispose();
@@ -892,6 +892,8 @@ class RenderSheetGrid extends RenderBox
     required int c1,
     required List<(FormulaRefSpan, Color)> formulaRefs,
     required SmlConditionalResolver? conditionalFormats,
+    Canvas? borderLayer,
+    Canvas? contentLayer,
   }) {
     if (r1 <= r0 || c1 <= c0) {
       return;
@@ -980,7 +982,7 @@ class RenderSheetGrid extends RenderBox
         }
       }
     }
-    _paintNativeBorders(canvas, r0, r1, c0, c1);
+    _paintNativeBorders(borderLayer ?? canvas, r0, r1, c0, c1);
     if (formulaRefs.isNotEmpty) {
       _paintFormulaRefs(canvas, refs: formulaRefs, borders: false);
       if (editing) {
@@ -1000,6 +1002,7 @@ class RenderSheetGrid extends RenderBox
         }
       }
     }
+    final ink = contentLayer ?? canvas;
     for (int r = r0; r < r1; r++) {
       for (int c = c0; c < c1; c++) {
         final SmlMerge? merge = sheet.mergeAt(c, r);
@@ -1079,7 +1082,7 @@ class RenderSheetGrid extends RenderBox
             );
           }
           _paintCellText(
-            canvas,
+            ink,
             _indentedTextRect(textCell, data),
             label,
             isEdit: isEdit,
@@ -1103,7 +1106,7 @@ class RenderSheetGrid extends RenderBox
                 false,
           );
         }
-        _paintCellChrome(canvas, cell, textCol, textRow);
+        _paintCellChrome(ink, cell, textCol, textRow);
       }
     }
     if (formulaRefs.isNotEmpty) {
@@ -1146,43 +1149,84 @@ class RenderSheetGrid extends RenderBox
       if (cached == null ||
           cached.scale != viewport.scale ||
           cached.size != size ||
-          r0 < cached.r0 ||
-          r1 > cached.r1 ||
-          c0 < cached.c0 ||
-          c1 > cached.c1) {
-        cached?.picture.dispose();
-        // Record beyond the viewport so a small pan across a row or column
-        // boundary can still translate the existing display list.
-        final firstRow = frozenRows ? r0 : math.max(_fr, r0 - 6);
-        final lastRow = frozenRows ? r1 : math.min(_excelRows, r1 + 6);
+          c0 < cached.firstColumn ||
+          c1 > cached.endColumn) {
+        cached?.dispose();
         final firstCol = frozenCols ? c0 : math.max(_fc, c0 - 2);
         final lastCol = frozenCols ? c1 : math.min(_excelCols, c1 + 2);
-        final recorder = ui.PictureRecorder();
-        _paintCellRange(
-          Canvas(recorder),
-          r0: firstRow,
-          r1: lastRow,
-          c0: firstCol,
-          c1: lastCol,
-          formulaRefs: const [],
-          conditionalFormats: conditionalFormats,
-        );
-        cached = _panePictures[key] = (
-          picture: recorder.endRecording(),
-          r0: firstRow,
-          r1: lastRow,
-          c0: firstCol,
-          c1: lastCol,
-          pan: pan,
+        cached = _panePictures[key] = _SheetPanePictures(
+          firstColumn: firstCol,
+          endColumn: lastCol,
           scale: viewport.scale,
           size: size,
         );
       }
-      final delta = pan - cached.pan;
-      canvas.translate(delta.dx, delta.dy);
-      canvas.drawPicture(cached.picture);
+      _paintPaneBands(
+        canvas,
+        cached,
+        pan: pan,
+        firstRow: r0,
+        endRow: r1,
+        frozenRows: frozenRows,
+        conditionalFormats: conditionalFormats,
+      );
     }
     canvas.restore();
+  }
+
+  void _paintPaneBands(
+    Canvas canvas,
+    _SheetPanePictures pane, {
+    required Offset pan,
+    required int firstRow,
+    required int endRow,
+    required bool frozenRows,
+    required SmlConditionalResolver? conditionalFormats,
+  }) {
+    const rowsPerBand = 8;
+    const layers = 3;
+    final paneStart = frozenRows ? 0 : _fr;
+    final paneEnd = frozenRows ? _fr : _excelRows;
+    final first = firstRow ~/ rowsPerBand;
+    final last = (endRow - 1) ~/ rowsPerBand;
+    final warm = pane.bands.isEmpty ? 1 : 0;
+    final warmFirst = math.max(paneStart ~/ rowsPerBand, first - warm);
+    final warmLast = math.min((paneEnd - 1) ~/ rowsPerBand, last + warm);
+    for (var band = warmFirst; band <= warmLast; band++) {
+      pane.bands.putIfAbsent(band, () {
+        final recorders = List.generate(layers, (_) => ui.PictureRecorder());
+        _paintCellRange(
+          Canvas(recorders[0]),
+          r0: math.max(paneStart, band * rowsPerBand),
+          r1: math.min(paneEnd, (band + 1) * rowsPerBand),
+          c0: pane.firstColumn,
+          c1: pane.endColumn,
+          formulaRefs: const [],
+          conditionalFormats: conditionalFormats,
+          borderLayer: Canvas(recorders[1]),
+          contentLayer: Canvas(recorders[2]),
+        );
+        return _SheetBandPictures(pan, [
+          for (final recorder in recorders) recorder.endRecording(),
+        ]);
+      });
+    }
+    pane.bands.removeWhere((band, picture) {
+      if (band >= first - 2 && band <= last + 2) return false;
+      picture.dispose();
+      return true;
+    });
+    // Preserve the pane's paint order across shared cell edges.
+    for (var layer = 0; layer < layers; layer++) {
+      for (var band = first; band <= last; band++) {
+        final pictures = pane.bands[band]!;
+        final delta = pan - pictures.pan;
+        canvas.save();
+        canvas.translate(delta.dx, delta.dy);
+        canvas.drawPicture(pictures.layers[layer]);
+        canvas.restore();
+      }
+    }
   }
 
   Size get _sheetContentSize {
@@ -1218,7 +1262,7 @@ class RenderSheetGrid extends RenderBox
     }
   }
 
-  Offset _panByWheel(Offset delta) {
+  Offset _panViewport(Offset delta) {
     final origin = viewport.origin;
     final scale = viewport.scale;
     viewport.pan(delta);
@@ -1453,7 +1497,7 @@ class RenderSheetGrid extends RenderBox
   @override
   /// detach API.
   void detach() {
-    _wheelScroll.stop();
+    _scrollMotion.stop();
     _pan?.dispose();
     _pan = null;
     super.detach();
@@ -1475,7 +1519,7 @@ class RenderSheetGrid extends RenderBox
         }
         if (HardwareKeyboard.instance.isControlPressed ||
             HardwareKeyboard.instance.isMetaPressed) {
-          _wheelScroll.stop();
+          _scrollMotion.stop();
           final origin = viewport.origin;
           final scale = viewport.scale;
           viewport.setScale(
@@ -1484,7 +1528,7 @@ class RenderSheetGrid extends RenderBox
           _updateViewport(origin, scale);
         } else {
           final raw = signal.scrollDelta;
-          _wheelScroll.scroll(
+          _scrollMotion.scroll(
             HardwareKeyboard.instance.isShiftPressed
                 ? Offset(raw.dy, raw.dx)
                 : raw,
@@ -1495,33 +1539,41 @@ class RenderSheetGrid extends RenderBox
       return;
     }
     if (event is PointerPanZoomStartEvent) {
-      _wheelScroll.stop();
+      _scrollMotion.beginTrackpad(event.timeStamp);
       _panZoomScale = 1;
       return;
     }
     if (event is PointerPanZoomUpdateEvent) {
-      final origin = viewport.origin;
-      final scale = viewport.scale;
       final bool zoomKeys =
           HardwareKeyboard.instance.isControlPressed ||
           HardwareKeyboard.instance.isMetaPressed;
       if (zoomKeys || (event.scale - _panZoomScale).abs() > 0.02) {
+        _scrollMotion.stop();
+        final origin = viewport.origin;
+        final scale = viewport.scale;
         final double current = _panZoomScale == 0 ? 1 : _panZoomScale;
         viewport.setScale(viewport.scale * (event.scale / current));
         _panZoomScale = event.scale == 0 ? current : event.scale;
-      } else if (HardwareKeyboard.instance.isShiftPressed) {
-        viewport.pan(Offset(-event.localPanDelta.dy, -event.localPanDelta.dx));
+        _updateViewport(origin, scale);
       } else {
-        viewport.pan(-event.localPanDelta);
+        final delta = -event.localPanDelta;
+        _scrollMotion.panTrackpad(
+          HardwareKeyboard.instance.isShiftPressed
+              ? Offset(delta.dy, delta.dx)
+              : delta,
+          event.timeStamp,
+        );
       }
-      _updateViewport(origin, scale);
       return;
     }
     if (event is PointerPanZoomEndEvent) {
+      _scrollMotion.endTrackpad(event.timeStamp);
       _panZoomScale = 1;
       return;
     }
-    if (event is PointerDownEvent) _wheelScroll.stop();
+    if (event is PointerDownEvent || event is PointerScrollInertiaCancelEvent) {
+      _scrollMotion.stop();
+    }
     if (!config.allowsSelection) {
       return;
     }
@@ -3104,16 +3156,40 @@ typedef _CellTextLayout = ({
 });
 
 /// Prefix sums for the sparse authored size overrides used by the grid.
-typedef _SheetPanePicture = ({
-  ui.Picture picture,
-  int r0,
-  int r1,
-  int c0,
-  int c1,
-  Offset pan,
-  double scale,
-  Size size,
-});
+final class _SheetPanePictures {
+  _SheetPanePictures({
+    required this.firstColumn,
+    required this.endColumn,
+    required this.scale,
+    required this.size,
+  });
+
+  final int firstColumn;
+  final int endColumn;
+  final double scale;
+  final Size size;
+  final bands = <int, _SheetBandPictures>{};
+
+  void dispose() {
+    for (final band in bands.values) {
+      band.dispose();
+    }
+    bands.clear();
+  }
+}
+
+final class _SheetBandPictures {
+  _SheetBandPictures(this.pan, this.layers);
+
+  final Offset pan;
+  final List<ui.Picture> layers;
+
+  void dispose() {
+    for (final picture in layers) {
+      picture.dispose();
+    }
+  }
+}
 
 final class _SheetAxisOffsets {
   _SheetAxisOffsets(Map<int, double> sizes, this.defaultSize, int limit)
