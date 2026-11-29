@@ -1332,6 +1332,8 @@ abstract final class OfficePdfExport {
         options.gridlinesOverride ??
         setup?.printGridlines ??
         options.showGridlines;
+    final nativeGridlines = setup?.printGridlines == true;
+    final gridlineColor = nativeGridlines ? '000000' : 'D0D0D0';
     final gutter = showHeadings ? 28.0 : 0.0;
     final band = setup == null ? 18.0 : 0.0;
     final headingH = showHeadings ? 14.0 : 0.0;
@@ -1351,7 +1353,9 @@ abstract final class OfficePdfExport {
               () => filter.isRowHidden(sheet, row),
             ));
 
-    final authoredRows = options.useWorksheetPageSetup && book.package != null;
+    final authoredRows =
+        options.useWorksheetPageSetup &&
+        (book.package != null || book.styles?.normalFont != null);
     // An inferred native print range starts at A1, including empty leading
     // rows and columns. An explicit print area supplies its own origin.
     final useGridOrigin = authoredRows && setup != null;
@@ -1442,7 +1446,7 @@ abstract final class OfficePdfExport {
         if (native != null) {
           return math.max(4, (native * digitPoints).roundToDouble());
         }
-        if (book.package != null && !sheet.columnWidths.containsKey(col)) {
+        if (authoredRows && !sheet.columnWidths.containsKey(col)) {
           // Excel adds five print points after measuring the base width in
           // whole-point Normal digits. The worksheet grid uses pixel padding.
           final digits = sheet.nativeBaseColumnWidth ?? 8;
@@ -2040,10 +2044,26 @@ abstract final class OfficePdfExport {
     final normalDefaultRowHeight = switch (normalFontFamily) {
       'aptos narrow' => (normalFont!.sizePoints * 1.25).roundToDouble(),
       'calibri' => calibriRowHeights[normalFont!.sizePoints],
+      'arial' when normalFont?.sizePoints == 10 => 13.0,
       _ => null,
     };
     double printRowHeight(int row) {
-      final pixels = sheet.rowHeightAt(row);
+      final defaultPixels = sheet.effectiveDefaultRowHeightPx;
+      var pixels = sheet.rowHeightAt(row);
+      final explicitHeight = sheet.rowHeights.containsKey(row);
+      if (authoredRows &&
+          !explicitHeight &&
+          pixels > defaultPixels &&
+          (sheet.rows[row]?.cells.values.every((cell) {
+                final value = cell.value;
+                return value is! String ||
+                    !_printLabel(book.styles, cell, value).contains('\n');
+              }) ??
+              false)) {
+        // An unwrapped terminal line break can add a line to the editable
+        // grid even though it occupies no additional row height in print.
+        pixels = defaultPixels;
+      }
       final points = _sheetPxToPt(pixels);
       if (authoredRows &&
           pixels > 0 &&
@@ -2060,8 +2080,10 @@ abstract final class OfficePdfExport {
       }
       // Excel rounds the automatic worksheet default to whole print points.
       if (usesSheetDefault &&
-          sheet.importedDefaultRowHeightPx != null &&
-          !sheet.rowHeights.containsKey(row)) {
+          !explicitHeight &&
+          (sheet.importedDefaultRowHeightPx != null ||
+              book.styles?.hasNativeSource == false &&
+                  normalDefaultRowHeight != null)) {
         return styledDefaultRowHeight ??
             normalDefaultRowHeight ??
             points.roundToDouble();
@@ -2638,8 +2660,10 @@ abstract final class OfficePdfExport {
           double spanW,
           double spanH,
           SmlCell? stored,
-          SmlConditionalStyle conditional,
-        ) {
+          SmlConditionalStyle conditional, {
+          required bool hideGridLeft,
+          required bool hideGridRight,
+        }) {
           final fill = conditional.fillRgb ?? stored?.fillRgb ?? '';
           if (fill.isNotEmpty) {
             sink.canvas.fillRect(x, y, spanW, spanH, fill);
@@ -2650,7 +2674,27 @@ abstract final class OfficePdfExport {
             );
             sink.canvas.strokeRect(x, y, spanW, spanH, stored.borderRgb);
           } else if (showGridlines) {
-            sink.canvas.strokeRect(x, y, spanW, spanH, 'D0D0D0');
+            if (!hideGridLeft && !hideGridRight) {
+              sink.canvas.strokeRect(x, y, spanW, spanH, gridlineColor);
+            } else {
+              final right = x + spanW;
+              final bottom = y + spanH;
+              sink.canvas.endText();
+              sink.canvas.setStrokeColor(gridlineColor);
+              sink.canvas.moveTo(x, y);
+              sink.canvas.lineTo(right, y);
+              sink.canvas.moveTo(x, bottom);
+              sink.canvas.lineTo(right, bottom);
+              if (!hideGridLeft) {
+                sink.canvas.moveTo(x, y);
+                sink.canvas.lineTo(x, bottom);
+              }
+              if (!hideGridRight) {
+                sink.canvas.moveTo(right, y);
+                sink.canvas.lineTo(right, bottom);
+              }
+              sink.canvas.stroke();
+            }
           }
         }
 
@@ -2720,7 +2764,7 @@ abstract final class OfficePdfExport {
             if (showHeadings) {
               sink.canvas.fillRect(rowGutterX, y, gutter, h, 'F2F2F2');
               if (showGridlines) {
-                sink.canvas.strokeRect(rowGutterX, y, gutter, h, 'D0D0D0');
+                sink.canvas.strokeRect(rowGutterX, y, gutter, h, gridlineColor);
               }
               sink.drawText(
                 '${r + 1}',
@@ -2732,6 +2776,18 @@ abstract final class OfficePdfExport {
             }
             final overflowingLabels = <void Function()>[];
             final rowOverflow = labelOverflow[r] ?? const <int, int>{};
+            // A label spilling across an empty cell covers its internal
+            // vertical gridline. Keep the outside border on each page.
+            final coveredGridBoundaries = <int>{
+              if (showGridlines && nativeGridlines)
+                for (final spill in rowOverflow.entries)
+                  for (
+                    var col = math.max(firstCol + 1, spill.key + 1);
+                    col <= math.min(lastCol, spill.value);
+                    col++
+                  )
+                    col,
+            };
             for (final c in [
               for (final spill in rowOverflow.entries)
                 if (spill.key < firstCol && spill.value >= firstCol) spill.key,
@@ -2771,7 +2827,18 @@ abstract final class OfficePdfExport {
                 sink.canvas.clipRect(printedLeft, y, printedWidth, spanH);
               }
               if (c >= firstCol) {
-                paintCellFrame(x, y, spanW, spanH, stored, conditional);
+                paintCellFrame(
+                  x,
+                  y,
+                  spanW,
+                  spanH,
+                  stored,
+                  conditional,
+                  hideGridLeft: coveredGridBoundaries.contains(anchor),
+                  hideGridRight: coveredGridBoundaries.contains(
+                    (merge?.c1 ?? c) + 1,
+                  ),
+                );
               }
               if (splitMerge) sink.canvas.restore();
               final shown = stored == null
@@ -3258,7 +3325,7 @@ abstract final class OfficePdfExport {
             final double w = colWAt(c);
             sink.canvas.fillRect(x, gridY, w, headingH, 'F2F2F2');
             if (showGridlines) {
-              sink.canvas.strokeRect(x, gridY, w, headingH, 'D0D0D0');
+              sink.canvas.strokeRect(x, gridY, w, headingH, gridlineColor);
             }
             sink.drawText(
               SmlCellRef(c, 0).a1.replaceAll(RegExp(r'\d+'), ''),
@@ -3522,6 +3589,18 @@ abstract final class OfficePdfExport {
     return text;
   }
 
+  static final _trailingLineBreaks = RegExp(r'(?:\r?\n)+$');
+
+  static String _printLabel(SmlStyleSheet? styles, SmlCell cell, String text) {
+    if (text.endsWith('\n') &&
+        cell.richString == null &&
+        !(cell.wrapText ?? styles?.wrapAt(cell.styleIndex) ?? false)) {
+      final trimmed = text.replaceFirst(_trailingLineBreaks, '');
+      if (!trimmed.contains('\n')) return trimmed;
+    }
+    return text;
+  }
+
   static ({String text, String color, num? number}) _sheetDisplay(
     SmlWorkbook book,
     SmlWorksheet sheet,
@@ -3545,7 +3624,11 @@ abstract final class OfficePdfExport {
       if (formatted.startsWith('RED:')) {
         return (text: formatted.substring(4), color: 'C00000', number: number);
       }
-      return (text: formatted, color: ink, number: number);
+      return (
+        text: _printLabel(book.styles, cell, formatted),
+        color: ink,
+        number: number,
+      );
     }
     if (value is num) {
       if (value == value.roundToDouble()) {
@@ -3553,7 +3636,11 @@ abstract final class OfficePdfExport {
       }
       return (text: value.toStringAsFixed(2), color: ink, number: value);
     }
-    return (text: value.toString(), color: ink, number: null);
+    return (
+      text: _printLabel(null, cell, value.toString()),
+      color: ink,
+      number: null,
+    );
   }
 
   static void _paintShape(

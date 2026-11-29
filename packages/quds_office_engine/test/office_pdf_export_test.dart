@@ -3007,6 +3007,32 @@ void main() {
     },
   );
 
+  test('an unwrapped terminal newline leaves the print row at its default', () {
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 100);
+    sheet.cellA1('A1').value = 'Heading\n';
+    sheet.cellA1('A2').value = 'Later';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final loaded = book.firstSheet;
+    expect(loaded.cellA1('A1').value, 'Heading\n');
+    expect(
+      loaded.rowHeightAt(0),
+      greaterThan(loaded.effectiveDefaultRowHeightPx),
+    );
+
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final runs = pdf.displayList(0).runs;
+    final before = runs.firstWhere((run) => run.text == 'Heading');
+    final after = runs.firstWhere((run) => run.text == 'Later');
+    expect(
+      after.y - before.y,
+      closeTo(loaded.effectiveDefaultRowHeightPx * 3 / 4, 0.01),
+    );
+  });
+
   test('XLSX PDF omits text beyond the visible cell edge', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -3080,7 +3106,7 @@ void main() {
 
   test('fixed-scale XLSX print carries overflow onto continuation pages', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
-      ..pageSetup = SmlPageSetup();
+      ..pageSetup = SmlPageSetup(printGridlines: true);
     const label = 'One long heading with an allocation reference and a clerk';
     sheet.cellA1('A1').value = label;
     for (var col = 0; col < 8; col++) {
@@ -3103,6 +3129,13 @@ void main() {
     expect(pageText(0), isNot(contains('clerk')));
     expect(pageText(pdf.pageCount - 1), contains('clerk'));
     expect(pageText(pdf.pageCount - 1), isNot(contains('One long')));
+
+    final grid = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    final gridCommands = String.fromCharCodes(grid);
+    expect(gridCommands, contains('0 0 0 RG'));
+    // Column A and B share only the horizontal grid edges under the label.
+    expect(gridCommands, contains('15 15 m\n63 15 l'));
+    expect(gridCommands, isNot(contains('63 15 m\n63 30 l')));
 
     book.firstSheet.printArea = SmlRange.parse('A1');
     expect(_pageCount(OfficePrint.workbook(book, options: options)), 1);

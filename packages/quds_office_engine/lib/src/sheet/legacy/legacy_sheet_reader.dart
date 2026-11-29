@@ -407,9 +407,22 @@ class _BiffWorkbookParser {
     if (_sheets.isEmpty) {
       throw const LegacySheetFormatException('Workbook has no worksheets');
     }
+    // BIFF's first style XF defines the workbook's built-in Normal style.
+    final normalFont = _xfs.isNotEmpty && _xfs.first.isStyle
+        ? _fontAt(_xfs.first.fontIndex)
+        : null;
     final book = SmlWorkbook(
       sheets: <SmlWorksheet>[],
-      styles: SmlStyleSheet(),
+      styles: SmlStyleSheet(
+        normalFont: normalFont == null
+            ? null
+            : SmlNormalFont(
+                family: normalFont.family,
+                sizePoints: normalFont.size,
+                bold: normalFont.bold,
+                italic: normalFont.italic,
+              ),
+      ),
       uses1904Dates: _uses1904Dates,
     );
     final styles = book.styles!;
@@ -664,6 +677,13 @@ class _BiffWorkbookParser {
           if (height > 0 &&
               (baseline == null || (px - baseline).abs() > 0.01)) {
             sheet.rowHeights[row] = px;
+          }
+        case 0x0055: // DEFCOLWIDTH, in Normal-style characters
+          if (reader.remaining >= 2) {
+            final width = reader.u16();
+            if (width <= 255) {
+              sheet.importDefaultColumnWidth(baseCharacters: width);
+            }
           }
         case 0x007D: // COLINFO
           final first = reader.u16();
@@ -1106,10 +1126,12 @@ class _BiffFont {
     required this.bold,
     required this.color,
     required this.family,
+    required this.italic,
   });
 
   final double size;
   final bool bold;
+  final bool italic;
   final String color;
   final String family;
 
@@ -1138,6 +1160,7 @@ class _BiffFont {
     return _BiffFont(
       size: height / 20,
       bold: (weight >= 700) || (attributes & 0x01) != 0,
+      italic: (attributes & 0x02) != 0,
       color: rgb ?? '',
       family: name.isEmpty ? 'Calibri' : name,
     );

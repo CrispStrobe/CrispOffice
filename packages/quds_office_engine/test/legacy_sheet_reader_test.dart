@@ -108,6 +108,28 @@ void main() {
     }
   });
 
+  test('BIFF Normal font and default column width survive XLSX export', () {
+    final book = LegacySheetReader.readBytes(
+      _legacyPrintWorkbook(normalFont: 'Arial', defaultColumnCharacters: 8),
+    );
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book, recalculate: false),
+    );
+    for (final version in [book, reopened]) {
+      final font = version.styles!.normalFont!;
+      expect(font.family, 'Arial');
+      expect(font.sizePoints, 10);
+      expect(font.italic, isTrue);
+      expect(version.styles!.italicAt(0), isTrue);
+      expect(version.firstSheet.nativeBaseColumnWidth, 8);
+      expect(version.firstSheet.columnWidths, isEmpty);
+    }
+    final invalid = LegacySheetReader.readBytes(
+      _legacyPrintWorkbook(defaultColumnCharacters: 256),
+    );
+    expect(invalid.firstSheet.nativeBaseColumnWidth, isNull);
+  });
+
   test('sheet-specific BIFF default height survives XLSX export', () {
     for (final (twips, points) in [(260, 13.0), (0, 14.0)]) {
       final book = LegacySheetReader.readBytes(
@@ -183,6 +205,8 @@ void sharedFormulaTests() {
 Uint8List _legacyPrintWorkbook({
   bool noPrinterSettings = false,
   int? defaultSheetRowTwips,
+  String? normalFont,
+  int? defaultColumnCharacters,
 }) {
   List<int> record(int op, List<int> data) => [
     op & 0xff,
@@ -198,6 +222,29 @@ Uint8List _legacyPrintWorkbook({
   final globals = [
     ...record(0x0809, [0, 6, 5, 0]),
     ...record(0x0225, [0, 0, 280 & 0xff, 280 >> 8]),
+    if (normalFont != null) ...[
+      ...record(0x0031, [
+        200,
+        0,
+        2,
+        0,
+        0xff,
+        0x7f,
+        0x90,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        normalFont.length,
+        0,
+        ...normalFont.codeUnits,
+      ]),
+      ...record(0x00e0, [0, 0, 0, 0, 4, 0, ...List<int>.filled(14, 0)]),
+      ...record(0x0293, [0, 0x80, 0, 0xff]),
+    ],
   ];
   final eof = record(0x000a, []);
   final name = 'Print'.codeUnits;
@@ -222,6 +269,11 @@ Uint8List _legacyPrintWorkbook({
         ...record(0x0085, boundSheet),
         ...eof,
         ...record(0x0809, [0, 6, 0x10, 0]),
+        if (defaultColumnCharacters != null)
+          ...record(0x0055, [
+            defaultColumnCharacters & 0xff,
+            defaultColumnCharacters >> 8,
+          ]),
         if (defaultSheetRowTwips != null)
           ...record(0x0225, [
             0,

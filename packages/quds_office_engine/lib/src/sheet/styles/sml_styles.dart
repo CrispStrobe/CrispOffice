@@ -65,6 +65,7 @@ typedef SmlColumnMetricsResolver =
 /// Parsed `styles.xml` subset: numFmts, fills, fonts, and cellXfs.
 class SmlStyleSheet {
   XmlDocument? _source;
+  final SmlNormalFont? _generatedNormalFont;
   List<XmlElement>? _sourceFonts;
   List<XmlElement>? _sourceFills;
   final Map<int, int> _fontBases = {};
@@ -92,15 +93,17 @@ class SmlStyleSheet {
     List<String>? dxfFonts,
     List<String>? themeColors,
     Map<String, String>? themeFontFamilies,
-  }) : numFmts = numFmts ?? Map<int, String>.from(_builtIn),
+    SmlNormalFont? normalFont,
+  }) : _generatedNormalFont = normalFont,
+       numFmts = numFmts ?? Map<int, String>.from(_builtIn),
        cellXfsNumFmt = cellXfsNumFmt ?? <int>[0],
        cellXfsAlign = cellXfsAlign ?? <SmlHAlign>[SmlHAlign.general],
        cellXfsWrap = cellXfsWrap ?? <bool>[false],
        fillRgbs = fillRgbs ?? <String>['', ''],
        fontRgbs = fontRgbs ?? <String>[''],
-       fontBolds = fontBolds ?? <bool>[false],
-       fontSizes = fontSizes ?? <double>[11],
-       fontFamilies = fontFamilies ?? <String>['Calibri'],
+       fontBolds = fontBolds ?? <bool>[normalFont?.bold ?? false],
+       fontSizes = fontSizes ?? <double>[normalFont?.sizePoints ?? 11],
+       fontFamilies = fontFamilies ?? <String>[normalFont?.family ?? 'Calibri'],
        cellXfsFillId = cellXfsFillId ?? <int>[0],
        cellXfsFontId = cellXfsFontId ?? <int>[0],
        dxfFills = dxfFills ?? <String>[],
@@ -162,7 +165,7 @@ class SmlStyleSheet {
   /// as a fallback for producers that omit builtinId.
   SmlNormalFont? get normalFont {
     final root = _source?.root;
-    if (root == null) return null;
+    if (root == null) return _generatedNormalFont;
     final styles = root
         .firstChild('cellStyles', namespaceUri: root.namespaceUri)
         ?.childrenNamed('cellStyle', namespaceUri: root.namespaceUri);
@@ -719,7 +722,12 @@ class SmlStyleSheet {
   bool italicAt(int styleIndex) {
     final font = _nativeFontAt(styleIndex);
     final value = font?.firstChild('i', namespaceUri: font.namespaceUri);
-    if (value == null) return false;
+    if (value == null) {
+      return _generatedNormalFont?.italic == true &&
+          styleIndex >= 0 &&
+          styleIndex < cellXfsFontId.length &&
+          cellXfsFontId[styleIndex] == 0;
+    }
     final enabled = value.getAttribute('val', namespaceUri: '');
     return enabled == null || enabled == '1' || enabled.toLowerCase() == 'true';
   }
@@ -1070,6 +1078,9 @@ class SmlStyleSheet {
       if (bold) {
         buf.write('<b/>');
       }
+      if (i == 0 && _generatedNormalFont?.italic == true) {
+        buf.write('<i/>');
+      }
       buf.write('<sz val="$size"/>');
       if (font.isNotEmpty) {
         buf.write('<color rgb="FF$font"/>');
@@ -1127,6 +1138,13 @@ class SmlStyleSheet {
       }
     }
     buf.write('</cellXfs>');
+    if (_generatedNormalFont != null) {
+      buf.write(
+        '<cellStyles count="1">'
+        '<cellStyle name="Normal" xfId="0" builtinId="0"/>'
+        '</cellStyles>',
+      );
+    }
     if (dxfs.isNotEmpty) {
       buf.write('<dxfs count="${dxfs.length}">');
       for (final dxf in dxfs) {
