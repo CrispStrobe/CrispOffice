@@ -158,6 +158,7 @@ final class StudioStrings {
   String get viewLicences =>
       _t('View licences', 'Lizenzen anzeigen', 'عرض التراخيص');
   String get aboutVersion => _t('Version', 'Version', 'الإصدار');
+  String get aboutBuildId => _t('Build ID', 'Build-ID', 'معرّف البناء');
   String get aboutProduct => _t('Product', 'Produkt', 'المنتج');
   String get aboutLegal => _t('Legal', 'Rechtliches', 'قانوني');
   String get aboutSource =>

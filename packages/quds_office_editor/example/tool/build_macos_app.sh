@@ -251,6 +251,9 @@ fi
 
 log "flutter build macos --$BUILD_MODE"
 cd "$EXAMPLE"
+if build_revision="$(git rev-parse --verify --short=12 HEAD 2>/dev/null)"; then
+  FLUTTER_ARGS+=("--dart-define=CRISPOFFICE_BUILD_REVISION=$build_revision")
+fi
 flutter build macos "--$BUILD_MODE" ${FLUTTER_ARGS[@]+"${FLUTTER_ARGS[@]}"}
 [[ -d "$APP" ]] || { echo "missing $APP" >&2; exit 1; }
 
