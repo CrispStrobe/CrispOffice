@@ -84,6 +84,36 @@ List<String> _groupIds(WidgetTester tester) => tester
     .toList();
 
 void main() {
+  testWidgets('Documents Table menu and Layout ribbon open table dialogs', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    await _selectInsert(tester);
+    await _menu(tester, 'table', 'Draw Table…');
+    expect(_key('word-table-drawing-surface'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _frames(tester);
+    await _menu(tester, 'table', 'Insert Table…');
+    await tester.tap(find.widgetWithText(FilledButton, 'Insert'));
+    await _frames(tester);
+    expect(word.isInTable, isTrue);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+    expect(_groupIds(tester), contains('table-layout'));
+    final tableLayout = find.byTooltip('Table Layout…');
+    await tester.ensureVisible(tableLayout);
+    await tester.tap(tableLayout);
+    await _frames(tester);
+    expect(find.widgetWithText(AlertDialog, 'Table Layout…'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _frames(tester);
+    final cellLayout = find.byTooltip('Cell Layout…');
+    await tester.ensureVisible(cellLayout);
+    await tester.tap(cellLayout);
+    await _frames(tester);
+    expect(find.widgetWithText(AlertDialog, 'Cell Layout…'), findsOneWidget);
+  });
+
   testWidgets(
     'compact Insert menus execute table and footnote commands with undo',
     (tester) async {

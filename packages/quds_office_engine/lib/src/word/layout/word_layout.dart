@@ -1176,7 +1176,8 @@ class WordLayoutEngine {
     }
     if (pending != null) {
       for (final MapEntry<int, List<_NoteSlice>> entry in pending.entries) {
-        if (!_sameSlices(entry.value, _notePages[entry.key]?.slices)) return false;
+        if (!_sameSlices(entry.value, _notePages[entry.key]?.slices))
+          return false;
       }
     }
     return true;
@@ -3792,7 +3793,6 @@ class WordLayoutEngine {
     var cursorY = y + (imported ? 0 : 6);
     var idx = pageIndex;
     var para = paragraphIndex;
-    final double tableX = originX ?? section.margins.left;
     final double tableWidth = cols.fold<double>(
       0,
       (double sum, double width) => sum + width,
@@ -3806,6 +3806,16 @@ class WordLayoutEngine {
         'Laid-out table columns must have finite positive widths.',
       );
     }
+    final extraWidth = math.max(
+      0.0,
+      (maxWidthOverride ?? section.contentWidth) - tableWidth,
+    );
+    final alignmentOffset = switch (table.properties.alignment) {
+      WmlJustification.center => extraWidth / 2,
+      WmlJustification.right => extraWidth,
+      _ => 0.0,
+    };
+    final tableX = (originX ?? section.margins.left) + alignmentOffset;
     final bool rtl = table.properties.rightToLeft;
 
     for (final WmlTableRow row in table.rows) {

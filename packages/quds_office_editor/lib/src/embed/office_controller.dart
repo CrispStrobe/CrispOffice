@@ -3312,6 +3312,126 @@ class WordEditorController extends OfficeController {
     );
   }
 
+  /// Applies whole-table layout in a single undoable edit.
+  void applyTableLayout(
+    WmlTable table, {
+    required WmlJustification alignment,
+    required double cellMargin,
+    required bool borders,
+    required bool rightToLeft,
+    double? width,
+  }) {
+    if (isDisposed ||
+        _parentBlocksOfBlock(table) == null ||
+        !cellMargin.isFinite ||
+        cellMargin < 0 ||
+        (width != null && (!width.isFinite || width <= 0))) {
+      return;
+    }
+    _mutateWordTable(table, () {
+      table.properties
+        ..alignment = alignment
+        ..cellMargin = cellMargin
+        ..borders = borders
+        ..rightToLeft = rightToLeft;
+      if (width != null) {
+        final widths = _tableGridWidths(table);
+        final total = widths.fold(0.0, (sum, value) => sum + value);
+        if (total > 0) {
+          _setTableGridWidths(table, [
+            for (final value in widths) value / total * width,
+          ]);
+        }
+      }
+    }, (_) {});
+  }
+
+  /// Edits the clicked cell's text alignment and its shared row/column geometry.
+  void applyTableCellLayout(
+    WmlTable table,
+    WmlTableCell cell, {
+    required double? rowHeight,
+    required bool exactHeight,
+    required bool allowRowBreak,
+    double? columnWidth,
+    WmlJustification? textAlignment,
+  }) {
+    if (isDisposed ||
+        _parentBlocksOfBlock(table) == null ||
+        (rowHeight != null && (!rowHeight.isFinite || rowHeight <= 0)) ||
+        (columnWidth != null && (!columnWidth.isFinite || columnWidth <= 0))) {
+      return;
+    }
+    for (final row in table.rows) {
+      final index = row.cells.indexOf(cell);
+      if (index == -1) continue;
+      final paragraphs = textAlignment == null
+          ? const <WmlParagraph>[]
+          : WordTree.visibleBlocks(
+              cell.blocks,
+            ).whereType<WmlParagraph>().toList();
+      _mutateWordTable(
+        table,
+        () {
+          row
+            ..height = rowHeight
+            ..heightIsExact = rowHeight != null && exactHeight
+            ..cantSplit = !allowRowBreak;
+          if (columnWidth != null && WordTable.spanOf(cell) == 1) {
+            final widths = _tableGridWidths(table);
+            widths[WordTable.gridStart(row, index)] = columnWidth;
+            _setTableGridWidths(table, widths);
+          }
+          for (final paragraph in paragraphs) {
+            paragraph.properties.justification = textAlignment!;
+          }
+        },
+        (_) {},
+        alignmentTargets: paragraphs,
+      );
+      return;
+    }
+  }
+
+  List<double> _tableGridWidths(WmlTable table) {
+    final count = WordTable.columnCount(table);
+    return [
+      for (var i = 0; i < count; i++)
+        if (i < table.grid.length &&
+            table.grid[i].isFinite &&
+            table.grid[i] > 0)
+          table.grid[i]
+        else
+          96,
+    ];
+  }
+
+  void _setTableGridWidths(WmlTable table, List<double> widths) {
+    final previous = _tableGridWidths(table);
+    table.grid
+      ..clear()
+      ..addAll(widths);
+    for (final row in table.rows) {
+      var col = 0;
+      for (final cell in row.cells) {
+        final span = WordTable.spanOf(cell);
+        var width = 0.0;
+        var changed = false;
+        for (var i = col; i < col + span; i++) {
+          width += widths[i];
+          changed |= widths[i] != previous[i];
+        }
+        if (changed) {
+          cell
+            ..width = width
+            ..sourceWidthXml = null
+            ..sourceWidthPoints = null;
+        }
+        col += span;
+      }
+    }
+  }
+
   /// deleteTable API.
   void deleteTable({WmlTable? table}) {
     final WmlTable? target = table ?? selectedTable ?? tableAtCaret?.table;
@@ -3632,12 +3752,17 @@ class WordEditorController extends OfficeController {
   void _mutateWordTable(
     WmlTable table,
     void Function() mutate,
-    void Function(WmlTable table) place,
-  ) {
+    void Function(WmlTable table) place, {
+    List<WmlParagraph> alignmentTargets = const [],
+  }) {
     if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
       return;
     }
     final WordTableHistoryState before = WordTableHistoryState.capture(table);
+    final alignments = [
+      for (final paragraph in alignmentTargets)
+        paragraph.properties.justification,
+    ];
     WordTableHistoryState? after;
     commands.commit(
       _CallbackCommand(
@@ -3650,7 +3775,15 @@ class WordEditorController extends OfficeController {
           }
           place(table);
         },
-        undoFn: before.restore,
+        undoFn: () {
+          before.restore();
+          for (var i = 0; i < alignmentTargets.length; i++) {
+            alignmentTargets[i].properties.justification = alignments[i];
+          }
+          // The table snapshot keeps paragraph identity, so the next execution
+          // must reapply the paragraph edits alongside the table geometry.
+          if (alignmentTargets.isNotEmpty) after = null;
+        },
       ),
     );
     fitPaintMetrics(themeFamily: config.theme.fontFamily);
@@ -4497,7 +4630,10 @@ class WordEditorController extends OfficeController {
     }
   }
 
-  void _insertBlocksAfterCurrent(List<WmlBlock> blocks) {
+  void _insertBlocksAfterCurrent(
+    List<WmlBlock> blocks, {
+    void Function()? placeCaret,
+  }) {
     final ({List<WmlBlock> parent, int index})? slot = _topLevelInsertSlot();
     final List<WmlBlock> parent =
         slot?.parent ?? document.sections.first.blocks;
@@ -4517,7 +4653,11 @@ class WordEditorController extends OfficeController {
       ),
     );
     _refreshListLabels();
-    _placeCaretAtEndOf(blocks);
+    if (placeCaret == null) {
+      _placeCaretAtEndOf(blocks);
+    } else {
+      placeCaret();
+    }
     relayout();
     notifyListeners();
   }
@@ -8728,28 +8868,57 @@ class WordEditorController extends OfficeController {
   }
 
   /// insertTable API.
-  void insertTable({int rows = 3, int columns = 3}) {
+  void insertTable({
+    int rows = 3,
+    int columns = 3,
+    List<double>? columnWidths,
+    List<double>? rowHeights,
+    bool fitPage = false,
+    bool focusFirstCell = false,
+    String Function(int row, int column)? cellText,
+  }) {
     if (!config.allowsMutation) {
       return;
     }
     final int cols = columns.clamp(1, 20);
-    final WmlTable table = WmlTable(
-      grid: List<double>.filled(cols, 96, growable: true),
+    final rowCount = rows.clamp(1, 50);
+    if ((columnWidths != null &&
+            (columnWidths.length != cols ||
+                columnWidths.any((width) => !width.isFinite || width <= 0))) ||
+        (rowHeights != null &&
+            (rowHeights.length != rowCount ||
+                rowHeights.any((height) => !height.isFinite || height <= 0)))) {
+      return;
+    }
+    final widths = fitPage
+        ? List<double>.filled(cols, sectionAtCaret.columnWidth / cols)
+        : columnWidths;
+    final table = WmlTable(
+      grid: widths == null
+          ? List<double>.filled(cols, 96, growable: true)
+          : List<double>.of(widths),
       rows: <WmlTableRow>[
-        for (int r = 0; r < rows.clamp(1, 50); r++)
+        for (int r = 0; r < rowCount; r++)
           WmlTableRow(
+            height: rowHeights?[r],
             cells: <WmlTableCell>[
               for (int c = 0; c < cols; c++)
                 WmlTableCell(
+                  width: widths?[c],
                   blocks: <WmlBlock>[
-                    WmlParagraph(inlines: <WmlInline>[WmlRun()]),
+                    WmlParagraph(
+                      inlines: [WmlRun(text: cellText?.call(r, c) ?? '')],
+                    ),
                   ],
                 ),
             ],
           ),
       ],
     );
-    _insertBlocksAfterCurrent(<WmlBlock>[table]);
+    _insertBlocksAfterCurrent(
+      <WmlBlock>[table],
+      placeCaret: focusFirstCell ? () => _placeCaretInTable(table, 0, 0) : null,
+    );
   }
 
   /// insertPicture API.

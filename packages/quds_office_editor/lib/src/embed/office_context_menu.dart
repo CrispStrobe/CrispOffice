@@ -267,6 +267,25 @@ abstract final class OfficeContextMenu {
         separatorBefore: true,
       ),
     ];
+    if (hit.table case final table?) {
+      final editable = mutate && !WordTable.hasRowOmissions(table);
+      items.addAll([
+        OfficeContextAction(
+          id: 'tableLayout',
+          label: strings.tableLayout,
+          icon: Icons.table_chart_outlined,
+          enabled: editable,
+          separatorBefore: true,
+        ),
+        if (hit.tableRow != null && hit.tableCol != null)
+          OfficeContextAction(
+            id: 'tableCellLayout',
+            label: strings.tableCellLayout,
+            icon: Icons.tune,
+            enabled: editable,
+          ),
+      ]);
+    }
     if ((hit.kind == OfficeContextKind.table ||
             hit.kind == OfficeContextKind.tableHandle) &&
         hit.table != null) {

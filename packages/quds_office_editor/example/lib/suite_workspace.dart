@@ -3587,6 +3587,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
     for (final group in groups) {
       final compact = switch ((_app, tab, group.id)) {
+        (SuiteApp.word, _RibbonTab.layout, 'table-layout') => false,
         (SuiteApp.word, _RibbonTab.layout, _) => true,
         (SuiteApp.word, _RibbonTab.design, 'symbols' || 'structures') => true,
         (SuiteApp.excel, _RibbonTab.formulas, 'function') => true,
@@ -4782,6 +4783,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         id: 'table',
         title: _t('Table', StudioStrings.de('Table'), 'جدول'),
         children: <Widget>[
+          ..._wordTableLayoutButtons(),
           _cmd(
             Icons.keyboard_arrow_up,
             _t('Row above', StudioStrings.de('Row above'), 'صف أعلى'),
@@ -4853,6 +4855,35 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _canMutate ? _word.deleteTable : null,
           ),
         ],
+      ),
+    ];
+  }
+
+  List<Widget> _wordTableLayoutButtons() {
+    final location = _word.tableAtCaret;
+    final table = _word.selectedTable ?? location?.table;
+    final editable =
+        _canMutate && table != null && !WordTable.hasRowOmissions(table);
+    return [
+      _cmd(
+        Icons.table_chart_outlined,
+        _config.strings.tableLayout,
+        editable
+            ? () => showWordTableLayoutDialog(_themedContext, _word, table)
+            : null,
+      ),
+      _cmd(
+        Icons.tune,
+        _config.strings.tableCellLayout,
+        editable && location != null
+            ? () => showWordTableLayoutDialog(
+                _themedContext,
+                _word,
+                location.table,
+                rowIndex: location.row,
+                columnIndex: location.col,
+              )
+            : null,
       ),
     ];
   }
@@ -5003,6 +5034,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             Icons.table_chart,
             _t('Table', 'Tabelle', 'جدول'),
             <StudioCmd>[
+              _cmd(
+                Icons.draw_outlined,
+                _t('Draw Table…', 'Tabelle zeichnen…', 'رسم جدول…'),
+                _canMutate
+                    ? () => showWordDrawTableDialog(_themedContext, _word)
+                    : null,
+              ),
+              _cmd(
+                Icons.tune,
+                _t('Insert Table…', 'Tabelle einfügen…', 'إدراج جدول…'),
+                _canMutate
+                    ? () => showWordInsertTableDialog(_themedContext, _word)
+                    : null,
+              ),
               _cmd(
                 Icons.table_chart,
                 _t('2×2', StudioStrings.de('2×2'), '٢×٢'),
@@ -5449,6 +5494,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final WmlPageSize size = _word.pageSize;
     final int columns = _word.sectionAtCaret.columnCount;
     return <StudioRibbonGroup>[
+      if (_word.isInTable || _word.selectedTable != null)
+        StudioRibbonGroup(
+          id: 'table-layout',
+          title: _t('Table', 'Tabelle', 'جدول'),
+          children: _wordTableLayoutButtons(),
+        ),
       StudioRibbonGroup(
         id: 'margins',
         title: _t('Margins', StudioStrings.de('Margins'), 'الهوامش'),
@@ -9517,30 +9568,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   void _insertWordTable(int rows, int cols) {
     if (!_canMutate || !_word.config.allowsMutation) return;
-    _word.insertTable(rows: rows, columns: cols);
-    final table = _word.tableAtCaret?.table;
-    if (table != null) {
-      // Preserve the preset's dimensions and starter cells on the inserted
-      // object. The controller owns that object's insertion and undo history.
-      table.grid.fillRange(0, table.grid.length, cols == 2 ? 180 : 120);
-      for (var row = 0; row < table.rows.length; row++) {
-        for (var column = 0; column < table.rows[row].cells.length; column++) {
-          final paragraph =
-              table.rows[row].cells[column].blocks.first as WmlParagraph;
-          paragraph.inlines
-            ..clear()
-            ..add(
-              WmlRun(
-                text: _arabic
-                    ? 'خلية ${row + 1}×${column + 1}'
-                    : 'Cell ${row + 1}×${column + 1}',
-              ),
-            );
-        }
-      }
-      _word.relayout();
-      _word.refresh();
-    }
+    _word.insertTable(
+      rows: rows,
+      columns: cols,
+      columnWidths: List<double>.filled(cols, cols == 2 ? 180 : 120),
+      cellText: (row, column) => _arabic
+          ? 'خلية ${row + 1}×${column + 1}'
+          : 'Cell ${row + 1}×${column + 1}',
+    );
   }
 
   Future<Uint8List> _pictureBytes({required bool fromFile}) async {

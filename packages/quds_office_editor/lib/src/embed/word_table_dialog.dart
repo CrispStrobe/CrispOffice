@@ -1,0 +1,623 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:quds_office_engine/quds_office_engine.dart';
+
+import 'office_controller.dart';
+import 'office_theme.dart';
+
+typedef _Label = String Function(String en, String de, String ar);
+
+_Label _labels(WordEditorController controller) {
+  final strings = controller.config.strings;
+  return (en, de, ar) => switch (strings) {
+    OfficeStrings.german => de,
+    OfficeStrings.arabic => ar,
+    _ => en,
+  };
+}
+
+/// Inserts an empty table with explicit dimensions and column sizing.
+Future<void> showWordInsertTableDialog(
+  BuildContext context,
+  WordEditorController controller,
+) async {
+  if (!controller.config.allowsMutation) return;
+  final document = controller.document;
+  final tr = _labels(controller);
+  var rows = 3;
+  var columns = 3;
+  double? width;
+  final accepted = await _showForm(
+    context,
+    tr,
+    title: tr('Insert Table', 'Tabelle einfügen', 'إدراج جدول'),
+    action: tr('Insert', 'Einfügen', 'إدراج'),
+    fields: [
+      _number(
+        tr,
+        tr('Rows', 'Zeilen', 'صفوف'),
+        3,
+        (n) => rows = n!.toInt(),
+        min: 1,
+        max: 50,
+        integer: true,
+      ),
+      _number(
+        tr,
+        tr('Columns', 'Spalten', 'أعمدة'),
+        3,
+        (n) => columns = n!.toInt(),
+        min: 1,
+        max: 20,
+        integer: true,
+      ),
+      _number(
+        tr,
+        tr('Column width (pt)', 'Spaltenbreite (pt)', 'عرض العمود (نقطة)'),
+        null,
+        (n) => width = n,
+        min: 12,
+        max: 900,
+        optional: true,
+        hint: tr(
+          'Blank fits the page',
+          'Leer passt an die Seite an',
+          'اتركه فارغًا لملاءمة الصفحة',
+        ),
+      ),
+    ],
+  );
+  if (accepted &&
+      !controller.isDisposed &&
+      identical(controller.document, document)) {
+    controller.insertTable(
+      rows: rows,
+      columns: columns,
+      fitPage: width == null,
+      focusFirstCell: true,
+      columnWidths: width == null ? null : List.filled(columns, width!),
+    );
+  }
+}
+
+/// Edit either the whole table or the physical cell supplied by the caller.
+Future<void> showWordTableLayoutDialog(
+  BuildContext context,
+  WordEditorController controller,
+  WmlTable table, {
+  int? rowIndex,
+  int? columnIndex,
+}) async {
+  if (!controller.config.allowsMutation || WordTable.hasRowOmissions(table)) {
+    return;
+  }
+  final tr = _labels(controller);
+  if (rowIndex != null && columnIndex != null) {
+    if (rowIndex < 0 || rowIndex >= table.rows.length) return;
+    final row = table.rows[rowIndex];
+    if (columnIndex < 0 || columnIndex >= row.cells.length) return;
+    final cell = row.cells[columnIndex];
+    final gridColumn = WordTable.gridStart(row, columnIndex);
+    final initialWidth = gridColumn < table.grid.length
+        ? table.grid[gridColumn]
+        : cell.width;
+    var rowHeight = row.height;
+    var exact = row.heightIsExact;
+    var allowBreak = !row.cantSplit;
+    double? width;
+    WmlJustification? alignment;
+    final accepted = await _showForm(
+      context,
+      tr,
+      title: controller.config.strings.tableCellLayout,
+      fields: [
+        if (WordTable.spanOf(cell) == 1)
+          _number(
+            tr,
+            tr('Column width (pt)', 'Spaltenbreite (pt)', 'عرض العمود (نقطة)'),
+            initialWidth,
+            (n) {
+              if (n != initialWidth) width = n;
+            },
+            min: 12,
+            max: math.max(900, initialWidth ?? 0),
+            optional: true,
+          ),
+        _number(
+          tr,
+          tr('Row height (pt)', 'Zeilenhöhe (pt)', 'ارتفاع الصف (نقطة)'),
+          rowHeight,
+          (n) => rowHeight = n,
+          min: 1,
+          max: math.max(1440, rowHeight ?? 0),
+          optional: true,
+          hint: tr(
+            'Blank sizes to content',
+            'Leer passt an den Inhalt an',
+            'اتركه فارغًا لملاءمة المحتوى',
+          ),
+        ),
+        _check(
+          tr('Exact row height', 'Exakte Zeilenhöhe', 'ارتفاع صف ثابت'),
+          exact,
+          (value) => exact = value,
+        ),
+        _check(
+          tr(
+            'Allow row to break across pages',
+            'Zeilenumbruch über Seiten zulassen',
+            'السماح بتقسيم الصف عبر الصفحات',
+          ),
+          allowBreak,
+          (value) => allowBreak = value,
+        ),
+        _alignment(
+          tr,
+          tr(
+            'Cell text alignment',
+            'Textausrichtung der Zelle',
+            'محاذاة نص الخلية',
+          ),
+          null,
+          (value) => alignment = value,
+        ),
+      ],
+    );
+    if (accepted) {
+      controller.applyTableCellLayout(
+        table,
+        cell,
+        rowHeight: rowHeight,
+        exactHeight: exact,
+        allowRowBreak: allowBreak,
+        columnWidth: width,
+        textAlignment: alignment,
+      );
+    }
+    return;
+  }
+
+  final properties = table.properties;
+  var alignment = properties.alignment;
+  var margin = properties.cellMargin;
+  var borders = properties.borders;
+  var rtl = properties.rightToLeft;
+  final initialWidth = WordTable.gridWidth(table);
+  double? width;
+  final accepted = await _showForm(
+    context,
+    tr,
+    title: controller.config.strings.tableLayout,
+    fields: [
+      _alignment(
+        tr,
+        tr('Table alignment', 'Tabellenausrichtung', 'محاذاة الجدول'),
+        alignment,
+        (value) {
+          if (value != null) alignment = value;
+        },
+      ),
+      _number(
+        tr,
+        tr('Table width (pt)', 'Tabellenbreite (pt)', 'عرض الجدول (نقطة)'),
+        initialWidth > 0 ? initialWidth : null,
+        (n) {
+          if (n != initialWidth) width = n;
+        },
+        min: 12,
+        max: math.max(2400, initialWidth),
+        optional: true,
+      ),
+      _number(
+        tr,
+        tr(
+          'Cell padding (pt)',
+          'Zellinnenabstand (pt)',
+          'الحشو داخل الخلية (نقطة)',
+        ),
+        margin,
+        (n) => margin = n!,
+        min: 0,
+        max: math.max(100, margin),
+      ),
+      _check(
+        tr('Show borders', 'Rahmen anzeigen', 'إظهار الحدود'),
+        borders,
+        (value) => borders = value,
+      ),
+      _check(
+        tr(
+          'Right-to-left columns',
+          'Spalten von rechts nach links',
+          'الأعمدة من اليمين إلى اليسار',
+        ),
+        rtl,
+        (value) => rtl = value,
+      ),
+    ],
+  );
+  if (accepted) {
+    controller.applyTableLayout(
+      table,
+      alignment: alignment,
+      cellMargin: margin,
+      borders: borders,
+      rightToLeft: rtl,
+      width: width,
+    );
+  }
+}
+
+Future<bool> _showForm(
+  BuildContext context,
+  _Label tr, {
+  required String title,
+  String? action,
+  required List<Widget> fields,
+}) async {
+  final form = GlobalKey<FormState>();
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          scrollable: true,
+          content: SizedBox(
+            width: 430,
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final field in fields)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: field,
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('Cancel', 'Abbrechen', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (!form.currentState!.validate()) return;
+                form.currentState!.save();
+                Navigator.pop(context, true);
+              },
+              child: Text(action ?? tr('Apply', 'Übernehmen', 'تطبيق')),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
+Widget _number(
+  _Label tr,
+  String label,
+  double? initial,
+  ValueChanged<double?> save, {
+  required double min,
+  required double max,
+  bool integer = false,
+  bool optional = false,
+  String? hint,
+}) {
+  final initialText = initial == null
+      ? ''
+      : initial == initial.roundToDouble()
+      ? initial.toStringAsFixed(0)
+      : initial.toString();
+  double? parse(String? text) =>
+      double.tryParse((text ?? '').trim().replaceAll(',', '.'));
+  return TextFormField(
+    initialValue: initialText,
+    decoration: InputDecoration(labelText: label, hintText: hint),
+    keyboardType: TextInputType.numberWithOptions(decimal: !integer),
+    validator: (text) {
+      if (optional && (text ?? '').trim().isEmpty) return null;
+      final value = parse(text);
+      if (value != null &&
+          value.isFinite &&
+          value >= min &&
+          value <= max &&
+          (!integer || value == value.roundToDouble())) {
+        return null;
+      }
+      return tr(
+        'Enter a number from $min to $max',
+        'Zahl von $min bis $max eingeben',
+        'أدخل رقمًا من $min إلى $max',
+      );
+    },
+    onSaved: (text) => save(parse(text)),
+  );
+}
+
+Widget _check(String label, bool initial, ValueChanged<bool> save) =>
+    FormField<bool>(
+      initialValue: initial,
+      onSaved: (value) => save(value!),
+      builder: (field) => CheckboxListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(label),
+        value: field.value,
+        onChanged: field.didChange,
+      ),
+    );
+
+Widget _alignment(
+  _Label tr,
+  String label,
+  WmlJustification? initial,
+  ValueChanged<WmlJustification?> save,
+) {
+  final choices = {
+    WmlJustification.left: tr('Left', 'Links', 'يسار'),
+    WmlJustification.center: tr('Center', 'Zentriert', 'وسط'),
+    WmlJustification.right: tr('Right', 'Rechts', 'يمين'),
+    if (initial == null)
+      WmlJustification.justify: tr('Justify', 'Blocksatz', 'ضبط'),
+  };
+  return DropdownButtonFormField<WmlJustification>(
+    initialValue: choices.containsKey(initial) ? initial : null,
+    decoration: InputDecoration(labelText: label),
+    isExpanded: true,
+    hint: Text(
+      tr(
+        'Keep current alignment',
+        'Ausrichtung beibehalten',
+        'إبقاء المحاذاة الحالية',
+      ),
+    ),
+    items: [
+      for (final choice in choices.entries)
+        DropdownMenuItem(value: choice.key, child: Text(choice.value)),
+    ],
+    onChanged: (_) {},
+    onSaved: save,
+  );
+}
+
+/// Lets the user sketch a table outline, then draw full row and column dividers.
+Future<void> showWordDrawTableDialog(
+  BuildContext context,
+  WordEditorController controller,
+) async {
+  if (!controller.config.allowsMutation) return;
+  final document = controller.document;
+  final result = await showDialog<(List<double>, List<double>)>(
+    context: context,
+    builder: (_) => _DrawTableDialog(_labels(controller)),
+  );
+  if (result == null ||
+      controller.isDisposed ||
+      !identical(document, controller.document)) {
+    return;
+  }
+  final (widths, heights) = result;
+  final total = widths.fold(0.0, (sum, value) => sum + value);
+  final scale = math.min(1.0, controller.sectionAtCaret.columnWidth / total);
+  controller.insertTable(
+    rows: heights.length,
+    columns: widths.length,
+    columnWidths: [for (final width in widths) width * scale],
+    rowHeights: heights,
+    focusFirstCell: true,
+  );
+}
+
+class _DrawTableDialog extends StatefulWidget {
+  const _DrawTableDialog(this.tr);
+
+  final _Label tr;
+
+  @override
+  State<_DrawTableDialog> createState() => _DrawTableDialogState();
+}
+
+class _DrawTableDialogState extends State<_DrawTableDialog> {
+  Rect? _outline;
+  final _dividers = <(bool vertical, double position)>[];
+  Offset? _start;
+  Offset? _end;
+
+  List<double> _sizes(bool vertical) {
+    final box = _outline!;
+    final edges = [
+      vertical ? box.left : box.top,
+      for (final (isVertical, value) in _dividers)
+        if (vertical == isVertical) value,
+      vertical ? box.right : box.bottom,
+    ]..sort();
+    return [for (var i = 1; i < edges.length; i++) edges[i] - edges[i - 1]];
+  }
+
+  void _finish() {
+    final start = _start;
+    final end = _end;
+    _start = _end = null;
+    if (start == null || end == null) return;
+    final box = _outline;
+    if (box == null) {
+      final rect = Rect.fromPoints(start, end);
+      if (rect.width >= 24 && rect.height >= 24) _outline = rect;
+      return;
+    }
+    final delta = end - start;
+    final vertical = delta.dy.abs() > delta.dx.abs();
+    final pos = vertical ? (start.dx + end.dx) / 2 : (start.dy + end.dy) / 2;
+    final min = vertical ? box.left : box.top;
+    final max = vertical ? box.right : box.bottom;
+    final along = vertical ? delta.dy.abs() : delta.dx.abs();
+    final across = vertical ? delta.dx.abs() : delta.dy.abs();
+    final first = vertical ? start.dy : start.dx;
+    final last = vertical ? end.dy : end.dx;
+    final spanStart = vertical ? box.top : box.left;
+    final spanEnd = vertical ? box.bottom : box.right;
+    if (along < 12 ||
+        along < across * 2 ||
+        math.max(first, last) < spanStart ||
+        math.min(first, last) > spanEnd ||
+        pos < min + 12 ||
+        pos > max - 12 ||
+        _sizes(vertical).length >= (vertical ? 20 : 50) ||
+        _dividers.any(
+          (line) => line.$1 == vertical && (line.$2 - pos).abs() < 12,
+        )) {
+      return;
+    }
+    _dividers.add((vertical, pos));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = widget.tr;
+    final colors = Theme.of(context).colorScheme;
+    final box = _outline;
+    return AlertDialog(
+      title: Text(tr('Draw Table', 'Tabelle zeichnen', 'رسم جدول')),
+      scrollable: true,
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              box == null
+                  ? tr(
+                      'Drag to draw the table outline.',
+                      'Ziehen Sie den Tabellenrahmen auf.',
+                      'اسحب لرسم إطار الجدول.',
+                    )
+                  : tr(
+                      'Draw horizontal lines for rows and vertical lines for columns.',
+                      'Zeichnen Sie waagerechte Linien für Zeilen und senkrechte für Spalten.',
+                      'ارسم خطوطًا أفقية للصفوف وخطوطًا عمودية للأعمدة.',
+                    ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 260,
+              width: double.infinity,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  Offset clamp(Offset point) => Offset(
+                    point.dx.clamp(0, constraints.maxWidth),
+                    point.dy.clamp(0, constraints.maxHeight),
+                  );
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.precise,
+                    child: GestureDetector(
+                      key: const ValueKey('word-table-drawing-surface'),
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onPanStart: (details) => setState(() {
+                        _start = _end = clamp(details.localPosition);
+                      }),
+                      onPanUpdate: (details) =>
+                          setState(() => _end = clamp(details.localPosition)),
+                      onPanEnd: (_) => setState(_finish),
+                      onPanCancel: () => setState(() => _start = _end = null),
+                      child: CustomPaint(
+                        painter: _TableSketch(
+                          box,
+                          List.of(_dividers),
+                          _start,
+                          _end,
+                          colors,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (box != null)
+              Text(
+                tr(
+                  '${_sizes(false).length} rows × ${_sizes(true).length} columns',
+                  '${_sizes(false).length} Zeilen × ${_sizes(true).length} Spalten',
+                  '${_sizes(false).length} صف × ${_sizes(true).length} عمود',
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: box == null
+              ? null
+              : () => setState(() {
+                  if (_dividers.isEmpty) {
+                    _outline = null;
+                  } else {
+                    _dividers.removeLast();
+                  }
+                }),
+          child: Text(tr('Undo stroke', 'Strich rückgängig', 'تراجع عن الخط')),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('Cancel', 'Abbrechen', 'إلغاء')),
+        ),
+        FilledButton(
+          onPressed: box == null
+              ? null
+              : () => Navigator.pop(context, (_sizes(true), _sizes(false))),
+          child: Text(tr('Insert', 'Einfügen', 'إدراج')),
+        ),
+      ],
+    );
+  }
+}
+
+class _TableSketch extends CustomPainter {
+  _TableSketch(this.outline, this.dividers, this.start, this.end, this.colors);
+
+  final Rect? outline;
+  final List<(bool, double)> dividers;
+  final Offset? start;
+  final Offset? end;
+  final ColorScheme colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bounds = Offset.zero & size;
+    canvas.clipRect(bounds);
+    canvas.drawRect(bounds, Paint()..color = colors.surfaceContainerHighest);
+    final pen = Paint()
+      ..color = colors.onSurface
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    if (outline case final box?) {
+      canvas.drawRect(box, pen);
+      for (final (vertical, position) in dividers) {
+        canvas.drawLine(
+          vertical ? Offset(position, box.top) : Offset(box.left, position),
+          vertical ? Offset(position, box.bottom) : Offset(box.right, position),
+          pen,
+        );
+      }
+    }
+    if (start case final a?) {
+      final b = end ?? a;
+      pen.color = colors.primary;
+      if (outline == null) {
+        canvas.drawRect(Rect.fromPoints(a, b), pen);
+      } else {
+        canvas.drawLine(a, b, pen);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TableSketch oldDelegate) => true;
+}

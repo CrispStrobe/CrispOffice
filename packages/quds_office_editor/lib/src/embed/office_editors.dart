@@ -25,6 +25,7 @@ import 'word_proofing_dialog.dart';
 import 'word_review_dialog.dart';
 import 'word_review_pane.dart';
 import 'word_review_status.dart';
+import 'word_table_dialog.dart';
 import 'word_thesaurus_dialog.dart';
 import '../proofing/word_proofing.dart';
 
@@ -979,6 +980,19 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         _c.pasteFromClipboard();
       case 'selectAll':
         _c.selectAll();
+      case 'tableLayout' || 'tableCellLayout':
+        if (hit.table case final table?) {
+          final cell = id == 'tableCellLayout';
+          unawaited(
+            showWordTableLayoutDialog(
+              context,
+              _c,
+              table,
+              rowIndex: cell ? hit.tableRow : null,
+              columnIndex: cell ? hit.tableCol : null,
+            ),
+          );
+        }
       case 'insertRowAbove':
         _c.insertTableRow(after: false, table: hit.table, row: hit.tableRow);
       case 'insertRowBelow':
@@ -1174,6 +1188,15 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       }
     }
     if (event.logicalKey == LogicalKeyboardKey.tab) {
+      final keyboard = HardwareKeyboard.instance;
+      if (keyboard.isAltPressed &&
+          !keyboard.isMetaPressed &&
+          !keyboard.isControlPressed &&
+          !shift &&
+          _c.isInTable) {
+        if (_c.config.allowsMutation) _c.insertText('\t');
+        return KeyEventResult.handled;
+      }
       if (_c.moveTableCell(forward: !shift)) {
         return KeyEventResult.handled;
       }

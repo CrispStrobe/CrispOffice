@@ -34,6 +34,7 @@ class WordTableHistoryState {
 class _RowState {
   _RowState(this.row)
     : _height = row.height,
+      _heightIsExact = row.heightIsExact,
       _cantSplit = row.cantSplit,
       _gridBefore = row.gridBefore,
       _gridAfter = row.gridAfter,
@@ -41,6 +42,7 @@ class _RowState {
 
   final WmlTableRow row;
   final double? _height;
+  final bool _heightIsExact;
   final bool _cantSplit;
   final int _gridBefore;
   final int _gridAfter;
@@ -49,6 +51,7 @@ class _RowState {
   void restore() {
     row
       ..height = _height
+      ..heightIsExact = _heightIsExact
       ..cantSplit = _cantSplit
       ..gridBefore = _gridBefore
       ..gridAfter = _gridAfter;
@@ -67,6 +70,8 @@ class _CellState {
       _span = cell.gridSpan,
       _merge = cell.vMerge,
       _width = cell.width,
+      _sourceWidthXml = cell.sourceWidthXml,
+      _sourceWidthPoints = cell.sourceWidthPoints,
       _fill = cell.fillColor,
       _top = cell.borderTop,
       _bottom = cell.borderBottom,
@@ -78,6 +83,8 @@ class _CellState {
   final int _span;
   final WmlVMerge _merge;
   final double? _width;
+  final String? _sourceWidthXml;
+  final double? _sourceWidthPoints;
   final String? _fill;
   final bool? _top;
   final bool? _bottom;
@@ -89,6 +96,8 @@ class _CellState {
       ..gridSpan = _span
       ..vMerge = _merge
       ..width = _width
+      ..sourceWidthXml = _sourceWidthXml
+      ..sourceWidthPoints = _sourceWidthPoints
       ..fillColor = _fill
       ..borderTop = _top
       ..borderBottom = _bottom
