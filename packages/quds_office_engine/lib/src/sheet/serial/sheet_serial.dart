@@ -998,6 +998,18 @@ class SheetDeserializer {
           );
           final thickTop = _readBoolean(reader.getAttribute('thickTop'));
           final thickBottom = _readBoolean(reader.getAttribute('thickBot'));
+          final baselineDescent = double.tryParse(
+            reader.getAttribute(
+                  'dyDescent',
+                  namespaceUri: OfficeNamespaces.x14ac,
+                ) ??
+                '',
+          );
+          if (baselineDescent != null &&
+              baselineDescent.isFinite &&
+              baselineDescent >= 0) {
+            sheet.row(r).nativeBaselineDescentPx = baselineDescent;
+          }
           if ((style != null && style >= 0) ||
               customFormat ||
               thickTop ||
@@ -2081,6 +2093,11 @@ class SheetSerializer {
     _writeSheetFormat(w, sheet, sourceXml);
     _writeCols(w, sheet);
     w.writeStartElement('sheetData');
+    if (sheet.rows.values.any((row) => row.nativeBaselineDescentPx != null)) {
+      w.writeNamespace('x14ac', OfficeNamespaces.x14ac);
+      w.writeNamespace('mc', OfficeNamespaces.mc);
+      w.writeAttribute('mc:Ignorable', 'x14ac');
+    }
     final Set<int> rowKeys = <int>{
       ...sheet.rows.keys,
       ...sheet.rowHeights.keys,
@@ -2092,6 +2109,9 @@ class SheetSerializer {
       final SmlRow row = sheet.rows[r] ?? SmlRow(r);
       w.writeStartElement('row');
       w.writeAttribute('r', '${r + 1}');
+      if (row.nativeBaselineDescentPx case final descent?) {
+        w.writeAttribute('x14ac:dyDescent', '$descent');
+      }
       if (row.nativeLayout case final native?) {
         final style = native.styleIndex;
         if (style != null) w.writeAttribute('s', '$style');

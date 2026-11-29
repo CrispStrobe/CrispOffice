@@ -335,11 +335,18 @@ typedef SmlNativeRowLayout = ({
 /// Class SmlRow.
 class SmlRow {
   /// SmlRow API.
-  SmlRow(this.index, {Map<int, SmlCell>? cells, this.nativeLayout})
-    : cells = cells ?? <int, SmlCell>{};
+  SmlRow(
+    this.index, {
+    Map<int, SmlCell>? cells,
+    this.nativeLayout,
+    this.nativeBaselineDescentPx,
+  }) : cells = cells ?? <int, SmlCell>{};
 
   /// Imported XLSX row format.
   SmlNativeRowLayout? nativeLayout;
+
+  /// Native baseline distance from the bottom of the row at 100% zoom.
+  double? nativeBaselineDescentPx;
 
   /// index API.
   final int index;
@@ -1683,7 +1690,11 @@ class SmlWorksheet {
   }
 
   static SmlRow _moveRow(SmlRow source, int newIndex) {
-    final SmlRow moved = SmlRow(newIndex, nativeLayout: source.nativeLayout);
+    final SmlRow moved = SmlRow(
+      newIndex,
+      nativeLayout: source.nativeLayout,
+      nativeBaselineDescentPx: source.nativeBaselineDescentPx,
+    );
     for (final MapEntry<int, SmlCell> e in source.cells.entries) {
       e.value.ref = SmlCellRef(e.key, newIndex);
       moved.cells[e.key] = e.value;

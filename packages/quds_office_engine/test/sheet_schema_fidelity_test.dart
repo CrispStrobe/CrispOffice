@@ -249,6 +249,41 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(view.getAttribute('tabSelected'), '1');
   });
 
+  test('XLSX row baseline metadata follows the row through an insertion', () {
+    const uri = '/xl/worksheets/sheet1.xml';
+    final writer = SheetSerializer();
+    final book = SmlWorkbook()..firstSheet.cellA1('A1').value = 'Authored';
+    final source = writer.write(book);
+    final part = source.getPart(uri)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        '<sheetData><row r="1">',
+        '<sheetData xmlns:sourceAc="${OfficeNamespaces.x14ac}">'
+            '<row r="1" sourceAc:dyDescent="0.25">',
+      ),
+    );
+    final imported = SheetDeserializer().read(source);
+    expect(imported.firstSheet.rows[0]?.nativeBaselineDescentPx, 0.25);
+    imported.firstSheet.insertRows(0, 1);
+    final saved = writer.write(imported);
+    final data = XmlDocument.parse(
+      saved.getPart(uri)!.readText(),
+    ).root!.firstChild('sheetData')!;
+    final row = data.firstChild('row')!;
+    expect(row.getAttribute('r'), '2');
+    expect(
+      row.getAttribute('dyDescent', namespaceUri: OfficeNamespaces.x14ac),
+      '0.25',
+    );
+    expect(
+      data.getAttribute('Ignorable', namespaceUri: OfficeNamespaces.mc),
+      'x14ac',
+    );
+    final reopened = SheetDeserializer().read(saved);
+    expect(reopened.firstSheet.rows[1]?.nativeBaselineDescentPx, 0.25);
+    expect(reopened.firstSheet.cellA1('A2').value, 'Authored');
+  });
+
   test('XLSX preserves saved zoom presets independently of current zoom', () {
     const uri = '/xl/worksheets/sheet1.xml';
     final writer = SheetSerializer();
