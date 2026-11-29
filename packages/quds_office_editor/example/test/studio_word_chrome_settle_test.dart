@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,42 +20,51 @@ Future<void> _dialogFrames(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('Home toggles formatting marks with the button and shortcut', (
-    tester,
-  ) async {
-    final preferences = StudioRibbonPreferences(persist: false);
-    await tester.binding.setSurfaceSize(const Size(1440, 1000));
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      preferences.dispose();
-      await tester.binding.setSurfaceSize(null);
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        home: TickerMode(
-          enabled: false,
-          child: SuiteWorkspace(ribbonPreferences: preferences),
+  testWidgets(
+    'Home toggles formatting marks with the button and shortcut',
+    (tester) async {
+      final preferences = StudioRibbonPreferences(persist: false);
+      await tester.binding.setSurfaceSize(const Size(1440, 1000));
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        preferences.dispose();
+        await tester.binding.setSurfaceSize(null);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TickerMode(
+            enabled: false,
+            child: SuiteWorkspace(ribbonPreferences: preferences),
+          ),
         ),
-      ),
-    );
-    await _frames(tester);
-    final editor = find.byType(QudsWordEditor);
-    bool marks() =>
-        tester.widget<QudsWordEditor>(editor).config!.showFormattingMarks;
-    final button = find.byTooltip('Show/Hide Formatting Marks');
-    expect(marks(), isFalse);
-    await tester.ensureVisible(button);
-    await tester.tap(button);
-    await _frames(tester);
-    expect(marks(), isTrue);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit8);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await _frames(tester);
-    expect(marks(), isFalse);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+      );
+      await _frames(tester);
+      final editor = find.byType(QudsWordEditor);
+      bool marks() =>
+          tester.widget<QudsWordEditor>(editor).config!.showFormattingMarks;
+      final button = find.byTooltip('Show/Hide Formatting Marks');
+      expect(marks(), isFalse);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await _frames(tester);
+      expect(marks(), isTrue);
+      final mac = defaultTargetPlatform == TargetPlatform.macOS;
+      final modifier = mac
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(modifier);
+      if (!mac) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit8);
+      if (!mac) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(modifier);
+      await _frames(tester);
+      expect(marks(), isFalse);
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.linux,
+      TargetPlatform.macOS,
+    }),
+  );
 
   testWidgets(
     'the trailing Word chrome refresh requests an idle frame and shows the latest heading',
