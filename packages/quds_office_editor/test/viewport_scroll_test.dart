@@ -1,5 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -38,18 +41,32 @@ void main() {
         }
       }
       final viewport = VirtualViewport();
+      final surface = GlobalKey();
       var labels = 0;
       Widget grid() => MaterialApp(
-        home: SheetGrid(
-          sheet: sheet,
-          selection: SelectionMatrix(),
-          viewport: viewport,
-          cellLabel: (cell) {
-            labels++;
-            return cell.asString;
-          },
+        home: RepaintBoundary(
+          key: surface,
+          child: SheetGrid(
+            sheet: sheet,
+            selection: SelectionMatrix(),
+            viewport: viewport,
+            cellLabel: (cell) {
+              labels++;
+              return cell.asString;
+            },
+          ),
         ),
       );
+      Future<ByteData?> pixels() => tester.runAsync(() async {
+        final boundary =
+            surface.currentContext!.findRenderObject() as RenderRepaintBoundary;
+        final image = await boundary.toImage();
+        try {
+          return (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        } finally {
+          image.dispose();
+        }
+      });
       await tester.pumpWidget(grid());
       final initial = labels;
       expect(initial, greaterThan(0));
@@ -58,6 +75,10 @@ void main() {
       await _scroll(tester, target, const Offset(9, 26));
       expect(viewport.origin.dy, 52);
       expect(labels, initial);
+      final cachedPixels = (await pixels())!.buffer.asUint8List();
+      await tester.pumpWidget(grid());
+      final freshPixels = (await pixels())!.buffer.asUint8List();
+      expect(cachedPixels, orderedEquals(freshPixels));
       await _scroll(tester, target, const Offset(0, 450));
       expect(labels, greaterThan(initial));
       final afterPan = labels;
