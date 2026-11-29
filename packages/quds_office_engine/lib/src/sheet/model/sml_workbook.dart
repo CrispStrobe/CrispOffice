@@ -578,6 +578,14 @@ typedef SmlViewSelection = ({
   String? activeRangeIndex,
 });
 
+/// Source XLSX shared formula and its expanded formulas by cell coordinate.
+class SmlSharedFormulaGroup {
+  SmlSharedFormulaGroup(this.range);
+
+  final SmlRange range;
+  final Map<(int, int), String> members = {};
+}
+
 /// Class SmlWorksheet.
 class SmlWorksheet {
   /// SmlWorksheet API.
@@ -742,6 +750,9 @@ class SmlWorksheet {
   /// Native pane and selections in the primary worksheet view.
   String? importedViewActivePane;
   final Map<String, SmlViewSelection> importedPaneSelections = {};
+
+  /// Shared formula groups eligible for reuse on XLSX export.
+  final Map<int, SmlSharedFormulaGroup> importedSharedFormulas = {};
 
   /// Selection of this worksheet tab in the imported workbook view.
   bool? viewTabSelected;

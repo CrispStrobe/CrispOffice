@@ -1080,14 +1080,31 @@ class SheetDeserializer {
         final String? sharedIndex = name == 'f'
             ? reader.getAttribute('si')
             : null;
+        final sharedRange = formulaKind == 'shared'
+            ? reader.getAttribute('ref')
+            : null;
         final String text = _readText(reader);
         if (name == 'f') {
           String? formula = text;
           if (formulaKind == 'shared' && sharedIndex != null) {
             final ({String formula, SmlCellRef anchor})? master =
                 shared[sharedIndex];
+            final groupIndex = int.tryParse(sharedIndex);
             if (text.isNotEmpty) {
               shared[sharedIndex] = (formula: text, anchor: current.ref);
+              if (groupIndex != null &&
+                  groupIndex >= 0 &&
+                  groupIndex <= 0xffffffff) {
+                final range = _sharedFormulaRange(sharedRange, current.ref);
+                if (master == null &&
+                    range != null &&
+                    !sheet.importedSharedFormulas.containsKey(groupIndex)) {
+                  sheet.importedSharedFormulas[groupIndex] =
+                      SmlSharedFormulaGroup(range);
+                } else {
+                  sheet.importedSharedFormulas.remove(groupIndex);
+                }
+              }
             } else if (master != null) {
               formula = FormulaRefShift.shift(
                 master.formula,
@@ -1096,6 +1113,12 @@ class SheetDeserializer {
               );
             } else {
               formula = null;
+            }
+            final group = sheet.importedSharedFormulas[groupIndex];
+            if (group != null &&
+                formula != null &&
+                group.range.containsRef(current.ref)) {
+              group.members[(current.ref.col, current.ref.row)] = formula;
             }
           }
           if (formula != null && formula.isNotEmpty) {
@@ -1160,6 +1183,24 @@ class SheetDeserializer {
     _readSheetExtras(sheet, package, sheetUri);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
+  }
+
+  static SmlRange? _sharedFormulaRange(String? address, SmlCellRef master) {
+    if (address == null || address.length > 32) return null;
+    try {
+      final range = SmlRange.parse(address);
+      return range.start.col == master.col &&
+              range.start.row == master.row &&
+              range.minCol == master.col &&
+              range.minRow == master.row &&
+              range.maxCol < SmlWorksheet.excelColumnCount &&
+              range.maxRow < SmlWorksheet.excelRowCount &&
+              !range.isSingleCell
+          ? range
+          : null;
+    } on FormatException {
+      return null;
+    }
   }
 
   static void _readManualPageBreaks(XmlPullReader reader, SmlWorksheet sheet) {
@@ -2113,6 +2154,7 @@ class SheetSerializer {
       ...sheet.rowOutlineLevels.keys,
     };
     final List<int> rowIdx = rowKeys.toList()..sort();
+    final sharedFormulas = _sharedFormulasForSave(sheet);
     for (final int r in rowIdx) {
       final SmlRow row = sheet.rows[r] ?? SmlRow(r);
       w.writeStartElement('row');
@@ -2156,13 +2198,25 @@ class SheetSerializer {
                       cell.type == SmlCellType.string))) {
             w.writeAttribute('t', cell.type == SmlCellType.error ? 'e' : 'str');
           }
-          w.writeStartElement('f');
-          w.writeText(
-            cell.formula!.startsWith('=')
-                ? cell.formula!.substring(1)
-                : cell.formula!,
-          );
-          w.writeEndElement();
+          final shared = sharedFormulas[(c, r)];
+          if (shared != null && shared.range == null) {
+            w.writeEmptyElement(
+              'f',
+              attributes: {'t': 'shared', 'si': '${shared.index}'},
+            );
+          } else {
+            w.writeStartElement('f');
+            if (shared != null) {
+              w.writeAttribute('t', 'shared');
+              w.writeAttribute('si', '${shared.index}');
+              w.writeAttribute('ref', shared.range!);
+            }
+            final formula = cell.formula!;
+            w.writeText(
+              formula.startsWith('=') ? formula.substring(1) : formula,
+            );
+            w.writeEndElement();
+          }
           final value = cell.value;
           if (value != null) {
             w.writeStartElement('v');
@@ -2625,6 +2679,40 @@ class SheetSerializer {
         ...optionalSettings,
       },
     );
+  }
+
+  static Map<(int, int), ({int index, String? range})> _sharedFormulasForSave(
+    SmlWorksheet sheet,
+  ) {
+    final result = <(int, int), ({int index, String? range})>{};
+    // Keep the source master only while its formula still agrees with the
+    // original. An edited follower can override the shared range on its own.
+    for (final group in sheet.importedSharedFormulas.entries) {
+      final info = group.value;
+      final range = info.range;
+      final anchor = range.start;
+      final anchorKey = (anchor.col, anchor.row);
+      final master = info.members[anchorKey];
+      if (master == null || sheet.cellOrNull(anchor)?.formula != master) {
+        continue;
+      }
+      var hasFollower = false;
+      for (final member in info.members.entries) {
+        final (col, row) = member.key;
+        if (member.key == anchorKey) continue;
+        if (sheet.rows[row]?.cells[col]?.formula == member.value) {
+          result[member.key] = (index: group.key, range: null);
+          hasFollower = true;
+        }
+      }
+      if (hasFollower) {
+        result[anchorKey] = (
+          index: group.key,
+          range: '${range.start.a1}:${range.end.a1}',
+        );
+      }
+    }
+    return result;
   }
 
   static void _writeSheetFormat(

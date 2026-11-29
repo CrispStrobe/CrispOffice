@@ -688,8 +688,8 @@ abstract final class SheetRename {
               }.contains(node.localName)) ||
           (c && node.localName == 'f');
       if (formula) {
-        // Complete shared formulas are expanded by the deserializer into
-        // independent model formulas. Missing masters, array ownership and
+        // Complete shared formulas are expanded into independent model
+        // formulas for editing. Missing masters, array ownership and
         // data-table ownership cannot be reconstructed safely on save.
         final kind = node.getAttribute('t');
         final expandedShared =

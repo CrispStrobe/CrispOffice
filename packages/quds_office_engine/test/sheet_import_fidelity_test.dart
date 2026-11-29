@@ -514,6 +514,50 @@ void main() {
       );
     });
 
+    test('retains shared formulas across save and isolates formula edits', () {
+      final book = _open(
+        '<row r="1"><c r="A1"><v>3</v></c>'
+        '<c r="B1"><f t="shared" ref="B1:B4" si="3">A1*2</f><v>6</v></c></row>'
+        '<row r="2"><c r="B2"><f t="shared" si="3"/><v>0</v></c></row>'
+        '<row r="3"><c r="B3"><f>10+1</f><v>11</v></c></row>'
+        '<row r="4"><c r="B4"><f t="shared" si="3"/><v>0</v></c></row>',
+      );
+      final writer = SheetSerializer();
+      const uri = '/xl/worksheets/sheet1.xml';
+
+      Map<String, XmlElement?> formulas(OpcPackage package) {
+        final sheet = XmlDocument.parse(package.getPart(uri)!.readText()).root!;
+        return {
+          for (final row in sheet.firstChild('sheetData')!.childElements)
+            for (final cell in row.childElements)
+              cell.getAttribute('r')!: cell.firstChild('f'),
+        };
+      }
+
+      final retained = formulas(writer.write(book));
+      expect(retained['B1']!.getAttribute('ref'), 'B1:B4');
+      expect(retained['B1']!.getAttribute('si'), '3');
+      expect(retained['B2']!.getAttribute('si'), '3');
+      expect(retained['B2']!.text, isEmpty);
+      expect(retained['B3']!.getAttribute('si'), isNull);
+      expect(retained['B4']!.getAttribute('si'), '3');
+
+      _cell(book, 'B2').formula = '7+1';
+      final edited = writer.write(book, recalculate: true);
+      final saved = formulas(edited);
+      expect(saved['B2']!.getAttribute('si'), isNull);
+      expect(saved['B4']!.getAttribute('si'), '3');
+      final reopened = SheetDeserializer().read(edited);
+      expect(_cell(reopened, 'B2').value, 8);
+      expect(_cell(reopened, 'B4').formula, 'A4*2');
+
+      _cell(book, 'B1').formula = 'A1*3';
+      final anchored = formulas(writer.write(book));
+      expect(anchored['B1']!.getAttribute('si'), isNull);
+      expect(anchored['B4']!.getAttribute('si'), isNull);
+      expect(anchored['B4']!.text, 'A4*2');
+    });
+
     test('a follower without its master keeps the cached value', () {
       final SmlWorkbook book = _open(
         '<row r="2"><c r="C2"><f t="shared" si="7"/><v>12</v></c></row>',
