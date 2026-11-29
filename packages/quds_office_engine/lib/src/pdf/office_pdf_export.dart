@@ -1499,7 +1499,9 @@ abstract final class OfficePdfExport {
         !wraps(cell, text) &&
         !text.contains('\r') &&
         !text.contains('\u00ad') &&
-        _PageSink._winAnsiOnly(text);
+        text.runes.every(
+          (cp) => _PageSink._isWinAnsi(cp) || (cp >= 0x25a0 && cp <= 0x25ff),
+        );
 
     bool nativeInlineLabel(SmlCell cell, String text) =>
         authoredRows &&
@@ -2752,8 +2754,25 @@ abstract final class OfficePdfExport {
                   shown.color,
                   conditionalColor: conditional.fontRgb,
                 );
+                final styles = book.styles;
+                final trailingSpacer =
+                    authoredRows &&
+                        shown.number != null &&
+                        align == _TextAlign.right
+                    ? styles?.numberFormatTrailingSpacer(
+                        shown.number!,
+                        stored.styleIndex,
+                      )
+                    : null;
+                final reserveTrailingAdvance =
+                    authoredRows &&
+                    align == _TextAlign.right &&
+                    (trailingSpacer != null || shown.text.endsWith(' '));
                 final nativePlain =
-                    rich.isEmpty && nativeInlineLabel(stored, shown.text);
+                    rich.isEmpty &&
+                    (nativeInlineLabel(stored, shown.text) ||
+                        (reserveTrailingAdvance &&
+                            simpleInlineLabel(stored, shown.text)));
                 final nativeNumeric =
                     nativePlain &&
                     shown.number != null &&
@@ -2779,24 +2798,17 @@ abstract final class OfficePdfExport {
                       ? math.max(cellInset, inset * scale)
                       : 3.0;
                   var available = textSpan - padding * 2 - indent;
-                  final styles = book.styles;
-                  if (nativeNumeric) {
-                    final spacer = styles?.numberFormatTrailingSpacer(
-                      shown.number!,
-                      stored.styleIndex,
-                    );
-                    if (spacer != null) {
-                      final run = runs.single;
-                      // The formatted text contains a regular space for this
-                      // placeholder. Reserve the authored glyph's width.
-                      available +=
-                          worksheetGlyphAdvance(run, 0x20, scale) -
-                          worksheetGlyphAdvance(
-                            run,
-                            spacer.runes.single,
-                            scale,
-                          );
-                    }
+                  if (nativeNumeric && trailingSpacer != null) {
+                    final run = runs.single;
+                    // The formatted text contains a regular space for this
+                    // placeholder. Reserve the authored glyph's width.
+                    available +=
+                        worksheetGlyphAdvance(run, 0x20, scale) -
+                        worksheetGlyphAdvance(
+                          run,
+                          trailingSpacer.runes.single,
+                          scale,
+                        );
                   }
                   if (nativeNumeric &&
                       width > available &&

@@ -3057,7 +3057,12 @@ void main() {
     <numFmt numFmtId="170" formatCode="#,##0.00 &quot;€&quot;"/>
     <numFmt numFmtId="171" formatCode="#,##0.00 &quot;€&quot;_-;(#,##0.00 &quot;€&quot;);&quot;-&quot;_)"/>
   </numFmts>
-  <cellXfs count="2"><xf numFmtId="170"/><xf numFmtId="171"/></cellXfs>
+  <cellXfs count="4">
+    <xf numFmtId="170"/>
+    <xf numFmtId="171"/>
+    <xf numFmtId="171" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  </cellXfs>
 </styleSheet>''');
       expect(styles.numberFormatTrailingSpacer(1, 1), '-');
       expect(styles.numberFormatTrailingSpacer(-1, 1), isNull);
@@ -3065,12 +3070,23 @@ void main() {
 
       final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
         ..pageSetup = SmlPageSetup()
-        ..printArea = SmlRange.parse('A1:A2');
+        ..printArea = SmlRange.parse('A1:A5');
       sheet.setColumnWidth(0, 140);
       sheet.cellA1('A1').value = 12345.67;
       sheet.cellA1('A2')
         ..value = 12345.67
         ..styleIndex = 1;
+      sheet.cellA1('A3')
+        ..value = 12345.67
+        ..styleIndex = 2;
+      sheet.cellA1('A4')
+        ..value = 'Label '
+        ..horizontalAlign = SmlHAlign.right
+        ..styleIndex = 3;
+      sheet.cellA1('A5')
+        ..value = 'Label  '
+        ..horizontalAlign = SmlHAlign.right
+        ..styleIndex = 3;
       final book = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(
           SmlWorkbook(sheets: [sheet], styles: styles),
@@ -3089,8 +3105,25 @@ void main() {
       expect(euros.map((run) => run.text.trim()), [
         '12.345,67 €',
         '12.345,67 €',
+        '12.345,67 €',
       ]);
-      expect(euros.first.x - euros.last.x, closeTo(dash.round(), 0.01));
+      expect(euros.first.x - euros[1].x, closeTo(dash.round(), 0.01));
+      expect(euros[2].x, closeTo(euros[1].x, 0.01));
+
+      expect(book.firstSheet.cellA1('A4').value, 'Label ');
+      expect(book.firstSheet.cellA1('A5').value, 'Label  ');
+      expect(book.firstSheet.cellA1('A4').horizontalAlign, SmlHAlign.right);
+      final labels = pdf
+          .displayList(0)
+          .runs
+          .where((run) => run.text.trim() == 'Label')
+          .toList();
+      final space = FontMetrics(
+        font: face,
+        fontSizePoints: 11,
+      ).characterWidth(0x20).round();
+      expect(labels, hasLength(2));
+      expect(labels.first.x - labels.last.x, closeTo(space, 0.01));
     },
   );
 
