@@ -104,6 +104,55 @@ Finder _switcher(String label) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('Word paste options reformat once and expire after ten seconds', (
+    tester,
+  ) async {
+    final word = await _studio(tester);
+    final clipboard = OfficeClipboard.instance;
+    final system = clipboard.useSystem;
+    clipboard.useSystem = false;
+    addTearDown(() {
+      clipboard.clear();
+      clipboard.useSystem = system;
+    });
+    clipboard.writeLocal(
+      OfficeClipboardPayload.fromWordClipboard(
+        html: '<p><strong style="color: red">Pasted once</strong></p>',
+      ),
+    );
+    await _press(tester, LogicalKeyboardKey.keyV, control: true);
+    final plain = find.widgetWithText(TextButton, 'Keep text only');
+    expect(plain, findsOneWidget);
+    expect(word.document.paragraphs.single.text, 'Pasted once');
+    expect(
+      word.document.paragraphs.single.inlines
+          .whereType<WmlRun>()
+          .single
+          .properties
+          .bold,
+      isTrue,
+    );
+    clipboard.writeLocal(
+      OfficeClipboardPayload.fromPlain('Unexpected new text'),
+    );
+    await tester.tap(plain);
+    await tester.pump();
+    expect(word.document.paragraphs.single.text, 'Pasted once');
+    expect(
+      word.document.paragraphs.single.inlines
+          .whereType<WmlRun>()
+          .single
+          .properties
+          .bold,
+      isFalse,
+    );
+    await tester.pump(const Duration(seconds: 9));
+    expect(plain, findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(plain, findsNothing);
+    expect(word.document.paragraphs.single.text, 'Pasted once');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   for (final platform in [TargetPlatform.linux, TargetPlatform.macOS]) {
     testWidgets(
       'the real Word caret retires both bold defaults and dispatches its remap once on $platform',

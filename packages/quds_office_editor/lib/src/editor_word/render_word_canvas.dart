@@ -916,6 +916,7 @@ class RenderWordCanvas extends RenderBox
 
   final _pageProofingPictures = <LaidOutPage, ui.Picture>{};
   final _pageBackdrops = <(Size, Color, Color), ui.Picture>{};
+  final _rulerTicks = WordRulerTickCache();
   final _formattingMarkPainters = <(String, Color, String?), TextPainter>{};
   TextPainter? _scrollTipPainter;
   String? _scrollTipLabel;
@@ -938,6 +939,7 @@ class RenderWordCanvas extends RenderBox
 
   @override
   void dispose() {
+    _rulerTicks.clear();
     _images.dispose();
     for (final picture in _pageProofingPictures.values) {
       picture.dispose();
@@ -955,6 +957,7 @@ class RenderWordCanvas extends RenderBox
 
   @override
   void systemFontsDidChange() {
+    _rulerTicks.clear();
     _scrollTipPainter?.dispose();
     _scrollTipPainter = null;
     markNeedsPaint();
@@ -4042,6 +4045,7 @@ class RenderWordCanvas extends RenderBox
         readout: _rulerReadout,
         contentLeft: ruler.contentLeft,
         contentRight: ruler.contentRight,
+        tickCache: _rulerTicks,
       );
     }
     if (hasFocus) {

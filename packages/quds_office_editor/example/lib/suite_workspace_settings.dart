@@ -49,7 +49,6 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
       StudioSettingKeys.showOutline: _showOutline,
       StudioSettingKeys.showAnimationPane: _showAnimPane,
       StudioSettingKeys.showSheetNavigation: _showSheetNav,
-      StudioSettingKeys.showPasteOptions: _showPasteOptions,
       StudioSettingKeys.pdfNightMode: _pdfNightMode,
       StudioSettingKeys.pdfSwipeHorizontal: _pdfSwipeHorizontal,
       StudioSettingKeys.pdfPageSnap: _pdfPageSnap,
@@ -103,7 +102,6 @@ extension _StudioSettingsPersistence on _SuiteWorkspaceState {
     _showOutline = stored.flag(StudioSettingKeys.showOutline);
     _showAnimPane = stored.flag(StudioSettingKeys.showAnimationPane);
     _showSheetNav = stored.flag(StudioSettingKeys.showSheetNavigation);
-    _showPasteOptions = stored.flag(StudioSettingKeys.showPasteOptions);
     _pdfNightMode = stored.flag(StudioSettingKeys.pdfNightMode);
     _pdfSwipeHorizontal = stored.flag(StudioSettingKeys.pdfSwipeHorizontal);
     _pdfPageSnap = stored.flag(StudioSettingKeys.pdfPageSnap);

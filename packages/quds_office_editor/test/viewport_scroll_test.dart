@@ -24,6 +24,50 @@ Future<void> _scroll(WidgetTester tester, Finder target, Offset delta) async {
 }
 
 void main() {
+  for (final rtl in [false, true]) {
+    testWidgets('Excel reuses moving panes across small pans (RTL: $rtl)', (
+      tester,
+    ) async {
+      final sheet = SmlWorksheet(name: 'Data', sheetId: 1)
+        ..rightToLeft = rtl
+        ..freezeRows = 1
+        ..freezeCols = 1;
+      for (var row = 0; row < 70; row++) {
+        for (var col = 0; col < 20; col++) {
+          sheet.cell(SmlCellRef(col, row)).value = 'cell $col $row';
+        }
+      }
+      final viewport = VirtualViewport();
+      var labels = 0;
+      Widget grid() => MaterialApp(
+        home: SheetGrid(
+          sheet: sheet,
+          selection: SelectionMatrix(),
+          viewport: viewport,
+          cellLabel: (cell) {
+            labels++;
+            return cell.asString;
+          },
+        ),
+      );
+      await tester.pumpWidget(grid());
+      final initial = labels;
+      expect(initial, greaterThan(0));
+      final target = find.byType(SheetGrid);
+      await _scroll(tester, target, const Offset(9, 26));
+      await _scroll(tester, target, const Offset(9, 26));
+      expect(viewport.origin.dy, 52);
+      expect(labels, initial);
+      await _scroll(tester, target, const Offset(0, 450));
+      expect(labels, greaterThan(initial));
+      final afterPan = labels;
+      sheet.cell(SmlCellRef(1, 30)).value = 'updated';
+      await tester.pumpWidget(grid());
+      expect(labels, greaterThan(afterPan));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Excel panning reuses extents until a model update', (
     tester,
   ) async {

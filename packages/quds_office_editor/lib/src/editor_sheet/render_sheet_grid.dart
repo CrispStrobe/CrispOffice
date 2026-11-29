@@ -539,6 +539,7 @@ class RenderSheetGrid extends RenderBox
   );
 
   final _cellTextPainters = <_CellTextLayout, TextPainter>{};
+  final _panePictures = <(bool, bool), _SheetPanePicture>{};
   final _rowHeights = <int, double>{};
   _SheetAxisOffsets? _columnOffsets;
   _SheetAxisOffsets? _rowOffsets;
@@ -558,7 +559,15 @@ class RenderSheetGrid extends RenderBox
     _columnOffsets = null;
     _rowHeights.clear();
     _findHitIndices = null;
+    _clearPanePictures();
     super.markNeedsPaint();
+  }
+
+  void _clearPanePictures() {
+    for (final entry in _panePictures.values) {
+      entry.picture.dispose();
+    }
+    _panePictures.clear();
   }
 
   @override
@@ -570,6 +579,7 @@ class RenderSheetGrid extends RenderBox
 
   @override
   void dispose() {
+    _clearPanePictures();
     _clearCellTextPainters();
     _images.dispose();
     super.dispose();
@@ -666,22 +676,37 @@ class RenderSheetGrid extends RenderBox
   double _columnLeft(int col) {
     final index = col.clamp(0, _excelCols);
     if (sheet.columnWidths.isEmpty) return sheet.columnLeft(index);
-    return (_columnOffsets ??= _SheetAxisOffsets(
-      sheet.columnWidths,
-      sheet.effectiveDefaultColumnWidthPx,
-      _excelCols,
-    )).offset(index);
+    return _columns.offset(index);
   }
+
+  _SheetAxisOffsets get _columns => _columnOffsets ??= _SheetAxisOffsets(
+    sheet.columnWidths,
+    sheet.effectiveDefaultColumnWidthPx,
+    _excelCols,
+  );
 
   double _rowTop(int row) {
     final index = row.clamp(0, _excelRows);
     if (sheet.rowHeights.isEmpty) return sheet.rowTop(index);
-    return (_rowOffsets ??= _SheetAxisOffsets(
-      sheet.rowHeights,
-      sheet.effectiveDefaultRowHeightPx,
-      _excelRows,
-    )).offset(index);
+    return _rows.offset(index);
   }
+
+  _SheetAxisOffsets get _rows => _rowOffsets ??= _SheetAxisOffsets(
+    sheet.rowHeights,
+    sheet.effectiveDefaultRowHeightPx,
+    _excelRows,
+  );
+
+  int _columnAt(double x) => sheet.columnWidths.isEmpty
+      ? sheet.columnAt(x)
+      : _columns.indexAt(x, _excelCols);
+
+  int _rowAt(double y) =>
+      sheet.rowHeights.isEmpty ||
+          sheet.hiddenRows.isNotEmpty ||
+          sheet.autoFilter != null
+      ? sheet.rowAt(y)
+      : _rows.indexAt(y, _excelRows);
 
   int get _fr {
     final int n = frozenRows > 0 ? frozenRows : sheet.freezeRows;
@@ -1074,6 +1099,80 @@ class RenderSheetGrid extends RenderBox
     if (formulaRefs.isNotEmpty) {
       _paintFormulaRefs(canvas, refs: formulaRefs, borders: true);
     }
+  }
+
+  void _paintPane(
+    Canvas canvas, {
+    required Rect clip,
+    required bool frozenRows,
+    required bool frozenCols,
+    required int r0,
+    required int r1,
+    required int c0,
+    required int c1,
+    required List<(FormulaRefSpan, Color)> formulaRefs,
+    required SmlConditionalResolver? conditionalFormats,
+  }) {
+    if (clip.isEmpty || r1 <= r0 || c1 <= c0) return;
+    canvas.save();
+    canvas.clipRect(clip);
+    if (editing || sheet.merges.isNotEmpty || (r1 - r0) * (c1 - c0) > 4096) {
+      _paintCellRange(
+        canvas,
+        r0: r0,
+        r1: r1,
+        c0: c0,
+        c1: c1,
+        formulaRefs: formulaRefs,
+        conditionalFormats: conditionalFormats,
+      );
+    } else {
+      final key = (frozenRows, frozenCols);
+      final pan = Offset(
+        frozenCols ? 0 : (_rtl ? viewport.origin.dx : -viewport.origin.dx),
+        frozenRows ? 0 : -viewport.origin.dy,
+      );
+      var cached = _panePictures[key];
+      if (cached == null ||
+          cached.scale != viewport.scale ||
+          cached.size != size ||
+          r0 < cached.r0 ||
+          r1 > cached.r1 ||
+          c0 < cached.c0 ||
+          c1 > cached.c1) {
+        cached?.picture.dispose();
+        // Record beyond the viewport so a small pan across a row or column
+        // boundary can still translate the existing display list.
+        final firstRow = frozenRows ? r0 : math.max(_fr, r0 - 6);
+        final lastRow = frozenRows ? r1 : math.min(_excelRows, r1 + 6);
+        final firstCol = frozenCols ? c0 : math.max(_fc, c0 - 2);
+        final lastCol = frozenCols ? c1 : math.min(_excelCols, c1 + 2);
+        final recorder = ui.PictureRecorder();
+        _paintCellRange(
+          Canvas(recorder),
+          r0: firstRow,
+          r1: lastRow,
+          c0: firstCol,
+          c1: lastCol,
+          formulaRefs: const [],
+          conditionalFormats: conditionalFormats,
+        );
+        cached = _panePictures[key] = (
+          picture: recorder.endRecording(),
+          r0: firstRow,
+          r1: lastRow,
+          c0: firstCol,
+          c1: lastCol,
+          pan: pan,
+          scale: viewport.scale,
+          size: size,
+        );
+      }
+      final delta = pan - cached.pan;
+      canvas.translate(delta.dx, delta.dy);
+      canvas.drawPicture(cached.picture);
+    }
+    canvas.restore();
   }
 
   Size get _sheetContentSize {
@@ -1748,12 +1847,8 @@ class RenderSheetGrid extends RenderBox
     if (!config.showGridHeaders || !config.allowsMutation) {
       return const <_SheetInsertHit>[];
     }
-    final int firstCol = sheet
-        .columnAt(viewport.origin.dx / viewport.scale)
-        .clamp(0, _excelCols - 1);
-    final int firstRow = sheet
-        .rowAt(viewport.origin.dy / viewport.scale)
-        .clamp(0, _excelRows - 1);
+    final int firstCol = _columnAt(viewport.origin.dx / viewport.scale);
+    final int firstRow = _rowAt(viewport.origin.dy / viewport.scale);
     final int lastCol = _lastVisibleCol(firstCol);
     final int lastRow = _lastVisibleRow(firstRow);
     final List<_SheetInsertHit> hits = <_SheetInsertHit>[];
@@ -2739,8 +2834,8 @@ class RenderSheetGrid extends RenderBox
     if (x < 0 && y < 0) {
       return const SmlCellRef(0, 0);
     }
-    final int col = sheet.columnAt(x / viewport.scale).clamp(0, _excelCols - 1);
-    final int row = sheet.rowAt(y / viewport.scale).clamp(0, _excelRows - 1);
+    final int col = _columnAt(x / viewport.scale);
+    final int row = _rowAt(y / viewport.scale);
     final SmlCellRef hit = SmlCellRef(col, row);
     return sheet.mergeAtRef(hit)?.origin ?? hit;
   }
@@ -2800,10 +2895,11 @@ class RenderSheetGrid extends RenderBox
     final (int selC0, int selC1, int selR0, int selR1) = _selectionBounds();
     canvas.save();
     canvas.clipRect(Rect.fromLTWH(0, _barH, size.width, size.height - _barH));
-    canvas.save();
-    canvas.clipRect(_unfrozenRect);
-    _paintCellRange(
+    _paintPane(
       canvas,
+      clip: _unfrozenRect,
+      frozenRows: false,
+      frozenCols: false,
       r0: scrollRow0,
       r1: lastRow,
       c0: scrollCol0,
@@ -2811,12 +2907,12 @@ class RenderSheetGrid extends RenderBox
       formulaRefs: formulaRefs,
       conditionalFormats: conditionalFormats,
     );
-    canvas.restore();
     if (_fr > 0) {
-      canvas.save();
-      canvas.clipRect(_frozenRowScrollRect);
-      _paintCellRange(
+      _paintPane(
         canvas,
+        clip: _frozenRowScrollRect,
+        frozenRows: true,
+        frozenCols: false,
         r0: 0,
         r1: _fr,
         c0: scrollCol0,
@@ -2824,13 +2920,13 @@ class RenderSheetGrid extends RenderBox
         formulaRefs: formulaRefs,
         conditionalFormats: conditionalFormats,
       );
-      canvas.restore();
     }
     if (_fc > 0) {
-      canvas.save();
-      canvas.clipRect(_frozenColBand);
-      _paintCellRange(
+      _paintPane(
         canvas,
+        clip: _frozenColBand,
+        frozenRows: false,
+        frozenCols: true,
         r0: scrollRow0,
         r1: lastRow,
         c0: 0,
@@ -2838,13 +2934,13 @@ class RenderSheetGrid extends RenderBox
         formulaRefs: formulaRefs,
         conditionalFormats: conditionalFormats,
       );
-      canvas.restore();
     }
     if (_fr > 0 && _fc > 0) {
-      canvas.save();
-      canvas.clipRect(_frozenCornerRect);
-      _paintCellRange(
+      _paintPane(
         canvas,
+        clip: _frozenCornerRect,
+        frozenRows: true,
+        frozenCols: true,
         r0: 0,
         r1: _fr,
         c0: 0,
@@ -2852,7 +2948,6 @@ class RenderSheetGrid extends RenderBox
         formulaRefs: formulaRefs,
         conditionalFormats: conditionalFormats,
       );
-      canvas.restore();
     }
     _paintSheetDrawings(canvas);
     if (config.showGridHeaders) {
@@ -2970,6 +3065,17 @@ typedef _CellTextLayout = ({
 });
 
 /// Prefix sums for the sparse authored size overrides used by the grid.
+typedef _SheetPanePicture = ({
+  ui.Picture picture,
+  int r0,
+  int r1,
+  int c0,
+  int c1,
+  Offset pan,
+  double scale,
+  Size size,
+});
+
 final class _SheetAxisOffsets {
   _SheetAxisOffsets(Map<int, double> sizes, this.defaultSize, int limit)
     : _indices =
@@ -2996,5 +3102,20 @@ final class _SheetAxisOffsets {
       }
     }
     return index * defaultSize + _adjustments[first];
+  }
+
+  int indexAt(double target, int limit) {
+    if (target <= 0) return 0;
+    var start = 0;
+    var end = limit;
+    while (start + 1 < end) {
+      final middle = (start + end) >> 1;
+      if (offset(middle) <= target) {
+        start = middle;
+      } else {
+        end = middle;
+      }
+    }
+    return start;
   }
 }

@@ -3792,6 +3792,71 @@ class WordEditorController extends OfficeController {
   }
 
   var _readingWordClipboard = false;
+  _WordPasteFormatting? _lastPasteFormatting;
+
+  /// Whether the most recent paste can still be formatted in place.
+  bool get canFormatLastPaste {
+    final paste = _lastPasteFormatting;
+    return paste != null &&
+        canPaste &&
+        identical(paste.document, document) &&
+        paste.revision == contentRevision;
+  }
+
+  void discardLastPasteFormatting() => _lastPasteFormatting = null;
+
+  /// Changes the inserted text's formatting without reading the clipboard
+  /// again or changing the current selection.
+  void formatLastPaste(OfficePasteMode mode) {
+    final paste = _lastPasteFormatting;
+    if (paste == null || !canFormatLastPaste || mode == paste.mode) return;
+    _coalescingNotifications(() {
+      commands.beginBatch();
+      try {
+        for (final range in paste.ranges) {
+          final paragraph = range.paragraph;
+          _commitParagraphInlines(paragraph, () {
+            paragraph.inlines
+              ..clear()
+              ..addAll(_cloneInlinesFrom(range.source));
+            if (mode == OfficePasteMode.keepSource) return;
+            WmlRunEdit.splitAt(paragraph, range.end);
+            WmlRunEdit.splitAt(paragraph, range.start);
+            var offset = 0;
+            for (final run in paragraph.inlines.whereType<WmlRun>()) {
+              final end = offset + run.text.length;
+              if (offset >= range.start && end <= range.end && end > offset) {
+                final destination = paste.destination.copy();
+                final source = run.properties;
+                if (mode == OfficePasteMode.mergeFormatting) {
+                  destination
+                    ..bold = destination.bold || source.bold
+                    ..italic = destination.italic || source.italic
+                    ..strike = destination.strike || source.strike;
+                  if (source.underline != WmlUnderline.none) {
+                    destination.underline = source.underline;
+                  }
+                } else {
+                  run.hyperlink = null;
+                }
+                run.properties = destination;
+              }
+              offset = end;
+            }
+            WmlRunEdit.coalesce(paragraph);
+          });
+        }
+      } finally {
+        commands.endBatch();
+      }
+      paste
+        ..mode = mode
+        ..revision = contentRevision;
+      fitPaintMetrics(themeFamily: config.theme.fontFamily);
+      _syncImeSelection();
+      notifyListeners();
+    });
+  }
 
   @override
   /// pasteFromClipboard API.
@@ -3800,12 +3865,16 @@ class WordEditorController extends OfficeController {
   Future<void> pasteFromClipboard({
     OfficePasteMode mode = OfficePasteMode.keepSource,
     bool Function()? isCurrent,
+    bool offerFormatting = false,
   }) async {
     if (_readingWordClipboard || !canPaste || !(isCurrent?.call() ?? true)) {
       return;
     }
     final revision = contentRevision;
+    final sourceDocument = document;
     final destination = _activeParagraph;
+    final selection = caret.normalizedRange;
+    discardLastPasteFormatting();
     final OfficeClipboardPayload payload;
     _readingWordClipboard = true;
     try {
@@ -3817,7 +3886,12 @@ class WordEditorController extends OfficeController {
     } finally {
       _readingWordClipboard = false;
     }
-    if (!(isCurrent?.call() ?? true) || payload.isEmpty) {
+    if (!(isCurrent?.call() ?? true) ||
+        payload.isEmpty ||
+        !identical(sourceDocument, document) ||
+        contentRevision != revision ||
+        !identical(destination, _activeParagraph) ||
+        selection != caret.normalizedRange) {
       return;
     }
     final picture = payload.visual;
@@ -3839,15 +3913,49 @@ class WordEditorController extends OfficeController {
       _pasteWordVisual(payload.visual!);
       return;
     }
-    if (mode == OfficePasteMode.keepSource && payload.hasWordBlocks) {
-      _pasteWordBlocks(payload.wordBlocks, sections: payload.wordSections);
-      return;
+    if (mode == OfficePasteMode.keepSource &&
+        (payload.hasWordBlocks || payload.hasRichText)) {
+      final ranges = <(WmlParagraph, int, int)>[];
+      final target = offerFormatting
+          ? WmlRunEdit.propsAt(
+              _paragraphs[selection.startPara.clamp(0, _paragraphs.length - 1)],
+              selection.startIdx,
+            ).copy()
+          : null;
+      void record(WmlParagraph paragraph, int start, int end) {
+        if (start < end) ranges.add((paragraph, start, end));
+      }
+
+      final recordText = target == null ? null : record;
+      if (payload.hasWordBlocks) {
+        _pasteWordBlocks(
+          payload.wordBlocks,
+          sections: payload.wordSections,
+          recordText:
+              payload.wordBlocks.every(
+                (block) =>
+                    block is WmlParagraph &&
+                    block.inlines.every(
+                      (inline) =>
+                          inline is WmlBreak ||
+                          (inline is WmlRun && !inline.isAtomic),
+                    ),
+              )
+              ? recordText
+              : null,
+        );
+      } else {
+        _pasteWordRich(payload.paragraphs, recordText: recordText);
+      }
+      if (target != null && ranges.isNotEmpty) {
+        _lastPasteFormatting = _WordPasteFormatting(document, target, [
+          for (final (paragraph, start, end) in ranges)
+            _WordPasteRange(paragraph, start, end, _cloneInlines(paragraph)),
+        ], contentRevision);
+      }
+    } else {
+      _pasteWordPlain(payload.plain);
     }
-    if (mode == OfficePasteMode.keepSource && payload.hasRichText) {
-      _pasteWordRich(payload.paragraphs);
-      return;
-    }
-    _pasteWordPlain(payload.plain);
   }
 
   OfficeClipboardPayload _captureWordClipboard() {
@@ -4133,7 +4241,10 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
-  void _pasteWordRich(List<List<OfficeClipboardSpan>> paragraphs) {
+  void _pasteWordRich(
+    List<List<OfficeClipboardSpan>> paragraphs, {
+    _RecordWordPasteText? recordText,
+  }) {
     if (paragraphs.isEmpty) {
       return;
     }
@@ -4148,7 +4259,9 @@ class WordEditorController extends OfficeController {
       if (i > 0) {
         _splitActiveParagraph();
       }
-      _insertSpansAtCaret(paragraphs[i]);
+      _insertInlinesAtCaret([
+        for (final span in paragraphs[i]) span.toRun(),
+      ], recordText: recordText);
     }
     commands.endBatch();
     relayout();
@@ -4157,7 +4270,11 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
-  void _pasteWordBlocks(List<WmlBlock> blocks, {List<WmlSection>? sections}) {
+  void _pasteWordBlocks(
+    List<WmlBlock> blocks, {
+    List<WmlSection>? sections,
+    _RecordWordPasteText? recordText,
+  }) {
     if (blocks.isEmpty) {
       return;
     }
@@ -4217,7 +4334,7 @@ class WordEditorController extends OfficeController {
         }
         final WmlBlock block = clones[i];
         if (block is WmlParagraph) {
-          _insertInlinesAtCaret(block.inlines);
+          _insertInlinesAtCaret(block.inlines, recordText: recordText);
         }
       }
     } else if (_wordBodyIsBlank()) {
@@ -4226,8 +4343,9 @@ class WordEditorController extends OfficeController {
       } else {
         _replaceBodyWith(clones);
       }
+      _recordPastedParagraphs(clones, recordText);
     } else {
-      _insertWordBlocksAtCaret(clones);
+      _insertWordBlocksAtCaret(clones, recordText: recordText);
     }
     commands.endBatch();
     fitPaintMetrics(themeFamily: config.theme.fontFamily);
@@ -4335,7 +4453,10 @@ class WordEditorController extends OfficeController {
     _placeCaretAtEndOf(blocks);
   }
 
-  void _insertWordBlocksAtCaret(List<WmlBlock> blocks) {
+  void _insertWordBlocksAtCaret(
+    List<WmlBlock> blocks, {
+    _RecordWordPasteText? recordText,
+  }) {
     if (blocks.isEmpty) {
       return;
     }
@@ -4344,7 +4465,7 @@ class WordEditorController extends OfficeController {
     final WmlParagraphProps destProps = dest.properties.copy();
     final WmlBlock first = blocks.first;
     if (first is WmlParagraph) {
-      _insertInlinesAtCaret(first.inlines);
+      _insertInlinesAtCaret(first.inlines, recordText: recordText);
       if (destEmpty) {
         commands.commit(
           _CallbackCommand(
@@ -4360,10 +4481,20 @@ class WordEditorController extends OfficeController {
       if (blocks.length == 1) {
         return;
       }
-      _insertBlocksAfterCurrent(blocks.sublist(1));
-      return;
+      blocks = blocks.sublist(1);
     }
     _insertBlocksAfterCurrent(blocks);
+    _recordPastedParagraphs(blocks, recordText);
+  }
+
+  void _recordPastedParagraphs(
+    List<WmlBlock> blocks,
+    _RecordWordPasteText? record,
+  ) {
+    if (record == null) return;
+    for (final paragraph in blocks.whereType<WmlParagraph>()) {
+      record(paragraph, 0, paragraph.text.length);
+    }
   }
 
   void _insertBlocksAfterCurrent(List<WmlBlock> blocks) {
@@ -4413,13 +4544,10 @@ class WordEditorController extends OfficeController {
     caret.collapseSelection();
   }
 
-  void _insertSpansAtCaret(List<OfficeClipboardSpan> spans) {
-    _insertInlinesAtCaret(<WmlInline>[
-      for (final OfficeClipboardSpan span in spans) span.toRun(),
-    ]);
-  }
-
-  void _insertInlinesAtCaret(List<WmlInline> inlines) {
+  void _insertInlinesAtCaret(
+    List<WmlInline> inlines, {
+    _RecordWordPasteText? recordText,
+  }) {
     if (inlines.isEmpty) {
       return;
     }
@@ -4440,6 +4568,7 @@ class WordEditorController extends OfficeController {
     );
     caret.logicalIndex = start + added;
     caret.collapseSelection();
+    recordText?.call(para, start, caret.logicalIndex);
   }
 
   void _splitActiveParagraph({
@@ -17939,6 +18068,33 @@ final class _ZoteroDocumentSnapshot {
 
 class _WordProtectionCommand extends _CallbackCommand {
   _WordProtectionCommand({required super.executeFn, required super.undoFn});
+}
+
+typedef _RecordWordPasteText =
+    void Function(WmlParagraph paragraph, int start, int end);
+
+class _WordPasteRange {
+  _WordPasteRange(this.paragraph, this.start, this.end, this.source);
+
+  final WmlParagraph paragraph;
+  final int start;
+  final int end;
+  final List<WmlInline> source;
+}
+
+class _WordPasteFormatting {
+  _WordPasteFormatting(
+    this.document,
+    this.destination,
+    this.ranges,
+    this.revision,
+  );
+
+  final WmlDocument document;
+  final WmlRunProps destination;
+  final List<_WordPasteRange> ranges;
+  int revision;
+  OfficePasteMode mode = OfficePasteMode.keepSource;
 }
 
 class _CallbackCommand implements OfficeCommand {

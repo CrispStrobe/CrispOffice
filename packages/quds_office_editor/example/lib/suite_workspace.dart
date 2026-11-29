@@ -176,7 +176,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   OfficeLengthUnit _lengthUnit = OfficeLengthUnit.millimeters;
   var _showAnimPane = true;
   var _showSheetNav = true;
-  var _showPasteOptions = false;
+  Timer? _pasteOptionsTimer;
+  bool get _showPasteOptions =>
+      _app == SuiteApp.word &&
+      _canMutate &&
+      _pasteOptionsTimer != null &&
+      _word.canFormatLastPaste;
   final GlobalKey _settingsButtonKey = GlobalKey();
   final GlobalKey _themeScopeKey = GlobalKey();
   final GlobalKey _accountButtonKey = GlobalKey();
@@ -671,6 +676,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   @override
   void dispose() {
+    _pasteOptionsTimer?.cancel();
     _wordViewportPage.dispose();
     for (final access in _recentAccess.values) {
       unawaited(access.close());
@@ -967,6 +973,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (controller is WordEditorController) {
       await controller.pasteFromClipboard(
         mode: mode,
+        offerFormatting: true,
         isCurrent: () =>
             mounted &&
             _wordRouteIsCurrent &&
@@ -977,9 +984,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     } else {
       await controller.pasteFromClipboard(mode: mode);
     }
-    if (mounted && identical(_active, controller) && !_productivityActive) {
-      setState(() => _showPasteOptions = true);
+    if (mounted &&
+        identical(_active, controller) &&
+        !_productivityActive &&
+        controller is WordEditorController &&
+        controller.canFormatLastPaste) {
+      _pasteOptionsTimer?.cancel();
+      setState(() {
+        _pasteOptionsTimer = Timer(const Duration(seconds: 10), () {
+          setState(_clearPasteOptions);
+        });
+      });
     }
+  }
+
+  void _clearPasteOptions() {
+    _pasteOptionsTimer?.cancel();
+    _pasteOptionsTimer = null;
+    _word.discardLastPasteFormatting();
   }
 
   Future<void> _showNativeDialog(Future<void> Function() open) async {
@@ -1988,7 +2010,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       setState(() {
         _closedFiles.add(app);
         _findOpen = false;
-        _showPasteOptions = false;
+        _clearPasteOptions();
       });
       unawaited(StudioWindow.setTitle(_strings.appTitle));
     } finally {
@@ -9038,21 +9060,24 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             ),
             const SizedBox(width: 12),
             TextButton(
-              onPressed: () => _pasteMode(OfficePasteMode.keepSource),
+              onPressed: () =>
+                  _word.formatLastPaste(OfficePasteMode.keepSource),
               child: Text(strings.pasteKeepSource),
             ),
             TextButton(
-              onPressed: () => _pasteMode(OfficePasteMode.mergeFormatting),
+              onPressed: () =>
+                  _word.formatLastPaste(OfficePasteMode.mergeFormatting),
               child: Text(strings.pasteMerge),
             ),
             TextButton(
-              onPressed: () => _pasteMode(OfficePasteMode.keepTextOnly),
+              onPressed: () =>
+                  _word.formatLastPaste(OfficePasteMode.keepTextOnly),
               child: Text(strings.pasteTextOnly),
             ),
             const Spacer(),
             IconButton(
               tooltip: _strings.close,
-              onPressed: () => setState(() => _showPasteOptions = false),
+              onPressed: () => setState(_clearPasteOptions),
               icon: const Icon(Icons.close, size: 16),
             ),
           ],
