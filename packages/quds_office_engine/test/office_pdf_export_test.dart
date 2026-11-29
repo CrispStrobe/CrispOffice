@@ -1222,6 +1222,52 @@ void main() {
     }
   });
 
+  test('centered split merges use font-space advances when painting', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final sheet = SmlWorksheet(
+      name: 'Merged',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(),
+    )..setRowHeight(0, 64);
+    sheet
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 100)
+      ..mergeAndCenter(SmlRange.parse('A1:B1'));
+    sheet.cellA1('A1')
+      ..value = 'eeeeeeeeeeee'
+      ..fontSize = 12
+      ..wrapText = true;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        font: face,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 108, height: 200),
+          marginOverride: 10,
+        ),
+      ),
+    );
+    expect(pdf.pageCount, 2);
+
+    final content = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    final positions = RegExp(r'1 0 0 -1 ([-.0-9]+) [-.0-9]+ Tm')
+        .allMatches(String.fromCharCodes(content))
+        .map((match) => double.parse(match.group(1)!))
+        .toList();
+    expect(positions.length, greaterThan(2));
+    expect(positions.first, positions.first.floorToDouble());
+    // A 7-point advance at 12 points occupies 583 thousandths of an em.
+    expect(positions[1] - positions[0], closeTo(6.996, 0.001));
+  });
+
   test('workbook print respects the authored order of page bands', () {
     final setup = SmlPageSetup(paperWidthIn: 3, paperHeightIn: 3);
     final sheet = SmlWorksheet(

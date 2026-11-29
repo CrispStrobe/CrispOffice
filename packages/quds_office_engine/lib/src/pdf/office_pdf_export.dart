@@ -3321,7 +3321,7 @@ abstract final class OfficePdfExport {
                     maxWidth: textSpan - leftInset - rightInset,
                     nativeScale: native ? scale : null,
                     align: align,
-                    roundCenteredOriginDown: splitMerge,
+                    splitMergeLabel: splitMerge,
                     lineAdvance: wrap ? lineAdvance : null,
                     authoredLineBottom: authoredLineBottom,
                     richRuns: plainUnderline
@@ -5352,7 +5352,7 @@ class _PageSink {
     bool wrapText = true,
     ({double left, double right})? sheetClip,
     ({SmlVAlign alignment, double height, bool wrap})? cellBox,
-    bool roundCenteredOriginDown = false,
+    bool splitMergeLabel = false,
   }) {
     if (text.isEmpty || size <= 0) {
       return;
@@ -5364,6 +5364,16 @@ class _PageSink {
         sheetClip != null ||
         richRuns.isNotEmpty) {
       final styles = _sheetRunStyles(richRuns);
+      final quantizeCenteredMerge =
+          splitMergeLabel && align == _TextAlign.center && nativeScale != null;
+      double paintAdvance(ShapedGlyph glyph, _SheetLabelRun? style) {
+        final glyphSize = style?.size ?? size;
+        if (!quantizeCenteredMerge || glyphSize <= 0) return glyph.advance;
+        // The grid determines the fitting advance in points. Excel then
+        // positions glyphs at the corresponding thousandth of an em.
+        return (glyph.advance * 1000 / glyphSize).round() * glyphSize / 1000;
+      }
+
       final List<BrokenLine> lines = _layoutLines(
         text,
         size,
@@ -5477,9 +5487,7 @@ class _PageSink {
             _TextAlign.right => slack,
           };
         }
-        if (roundCenteredOriginDown &&
-            align == _TextAlign.center &&
-            nativeScale != null) {
+        if (quantizeCenteredMerge) {
           // Center the merged label on the unscaled printer grid before
           // clipping any part that falls beyond this page band.
           cx = (cx / nativeScale + 1e-9).floor() * nativeScale;
@@ -5490,10 +5498,11 @@ class _PageSink {
           for (final glyph in line.glyphs) {
             if (glyph.codePoint < 32) continue;
             final style = styles.isEmpty ? null : styles[glyph.logicalIndex];
+            final advance = paintAdvance(glyph, style);
             if (!_sheetGlyphIntersects(
               glyph.codePoint,
               glyphX + glyph.paintDx,
-              glyph.advance,
+              advance,
               sheetClip,
               size: style?.size ?? size,
               family: style?.family ?? family,
@@ -5502,7 +5511,7 @@ class _PageSink {
             )) {
               (hidden ??= {}).add(glyph);
             }
-            glyphX += glyph.advance;
+            glyphX += advance;
           }
         }
         final logicalText = hidden == null
@@ -5539,6 +5548,7 @@ class _PageSink {
             active = style;
             runStart = cx;
           }
+          final advance = paintAdvance(g, style);
           if (hidden?.contains(g) != true) {
             _emit(
               oldGid: g.glyphId,
@@ -5550,10 +5560,10 @@ class _PageSink {
               bold: style?.bold ?? bold,
               italic: style?.italic ?? italic,
               family: style?.family ?? family,
-              advance: g.advance,
+              advance: advance,
             );
           }
-          cx += g.advance;
+          cx += advance;
         }
         if (active != null) {
           OfficePdfExport._paintSheetRunUnderline(
