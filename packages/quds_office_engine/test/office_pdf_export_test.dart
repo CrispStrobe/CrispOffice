@@ -3127,6 +3127,63 @@ void main() {
     },
   );
 
+  test(
+    'synthetic Franklin bold adds printed advance without shifting alignment',
+    () {
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      const family = 'Franklin Gothic Book';
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="15"/><name val="$family"/></font>
+    <font><b/><sz val="15"/><name val="$family"/></font>
+  </fonts>
+  <cellXfs count="2"><xf fontId="0"/><xf fontId="1" applyFont="1"/></cellXfs>
+</styleSheet>""");
+      final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1:A2');
+      sheet.setColumnWidth(0, 125);
+      for (final (row, bold) in [false, true].indexed) {
+        sheet.setRowHeight(row, 40);
+        sheet.cell(SmlCellRef(0, row))
+          ..styleIndex = row
+          ..value = 1234
+          ..fontSize = 15
+          ..fontBold = bold;
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = OfficePrint.workbook(
+        book,
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(family: family, font: face)],
+        ),
+      );
+      final positions = <double, List<double>>{};
+      final matrices = RegExp(r'1 0 0 -1 ([\d.]+) ([\d.]+) Tm');
+      for (final match in matrices.allMatches(_inflated(pdf).join())) {
+        final x = double.parse(match[1]!);
+        final y = double.parse(match[2]!);
+        (positions[y] ??= []).add(x);
+      }
+      expect(positions.values.map((line) => line.length), [4, 8]);
+      final normal = positions.values.first;
+      final bold = positions.values.last;
+      expect(bold.first, closeTo(normal.first, 0.01));
+      expect(normal[1] - normal.first, closeTo(8, 0.01));
+      expect(bold[2] - bold.first, closeTo(9, 0.01));
+    },
+  );
+
   test('native numeric print inset grows with larger fonts', () {
     final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
       ..pageSetup = SmlPageSetup(scale: 85)
@@ -3328,6 +3385,59 @@ void main() {
       hasLength(3),
     );
   });
+
+  test(
+    'centered XLSX print gives wrapped superscripts room above the line',
+    () {
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <cellXfs count="2">
+    <xf/>
+    <xf applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+  </cellXfs>
+</styleSheet>""");
+      final sheet = SmlWorksheet(name: 'Scripts', sheetId: 1)
+        ..pageSetup = SmlPageSetup(scale: 80)
+        ..printArea = SmlRange.parse('A1:B1');
+      sheet.setColumnWidth(0, 160);
+      sheet.setColumnWidth(1, 160);
+      sheet.setRowHeight(0, 80);
+      final rich = SharedStringTable.parse(
+        '<sst xmlns="${OfficeNamespaces.x}"><si>'
+        '<r><t>Top\nBottom</t></r>'
+        '<r><rPr><vertAlign val="superscript"/></rPr><t>*</t></r>'
+        '</si></sst>',
+      );
+      sheet.cellA1('A1')
+        ..styleIndex = 1
+        ..value = rich[0]
+        ..fontSize = 11
+        ..sourceRichString = rich.richAt(0)
+        ..wrapText = true;
+      sheet.cellA1('B1')
+        ..styleIndex = 1
+        ..value = 'Center'
+        ..fontSize = 11
+        ..wrapText = true;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final bytes = OfficePrint.workbook(book, font: face);
+      final text = PdfFile.open(bytes).displayList(0).runs;
+      final top = text.firstWhere((run) => run.text.startsWith('T')).y;
+      final bottom = text.firstWhere((run) => run.text.startsWith('B')).y;
+      final center = text.firstWhere((run) => run.text.startsWith('C')).y;
+      expect(bottom - top, closeTo(16 * 0.8, 0.01));
+      expect((top + bottom) / 2, closeTo(center, 0.01));
+    },
+  );
 
   test('XLSX rich text prints smaller raised and lowered scripts', () {
     final sheet = SmlWorksheet(name: 'Scripts', sheetId: 1)

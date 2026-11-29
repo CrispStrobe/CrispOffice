@@ -1593,27 +1593,60 @@ abstract final class OfficePdfExport {
       return width;
     }
 
+    bool usesFranklinBoldSpacing(String? family, bool bold) =>
+        authoredRows &&
+        bold &&
+        family?.trim().toLowerCase() == 'franklin gothic book';
+
     double worksheetGlyphAdvance(
       _SheetLabelRun run,
       int codePoint,
-      double scale,
-    ) {
+      double scale, {
+      bool painting = false,
+    }) {
+      final size = authoredRows ? run.size / scale : run.size;
       final width = pack.widthOf(
         codePoint,
-        authoredRows ? run.size / scale : run.size,
+        size,
         family: run.family,
         weight: run.bold ? 700 : 400,
         italic: run.italic,
       );
       // Excel rounds the unscaled glyph advance before applying print zoom.
-      return authoredRows ? width.roundToDouble() * scale : width;
+      if (!authoredRows) return width;
+      final face = painting && usesFranklinBoldSpacing(run.family, run.bold)
+          ? pack.set.resolve(
+              codePoint,
+              family: run.family,
+              weight: 700,
+              italic: run.italic,
+            )
+          : null;
+      final synthesized =
+          face != null &&
+          face.weight < 600 &&
+          face.family.trim().toLowerCase() == 'franklin gothic book';
+      // This family has no bold Book cut in Excel's font catalog. Excel
+      // preserves the regular advance for alignment and expands the
+      // printed glyph advances before rounding them to whole points.
+      return (width + (synthesized ? size * 0.02 + 1e-9 : 0)).roundToDouble() *
+          scale;
     }
 
-    double worksheetRunWidth(_SheetLabelRun run, double scale) {
+    double worksheetRunWidth(
+      _SheetLabelRun run,
+      double scale, {
+      bool painting = false,
+    }) {
       var width = 0.0;
       for (final codePoint in run.text.runes) {
         if (codePoint >= 32) {
-          width += worksheetGlyphAdvance(run, codePoint, scale);
+          width += worksheetGlyphAdvance(
+            run,
+            codePoint,
+            scale,
+            painting: painting,
+          );
         }
       }
       return width;
@@ -2740,10 +2773,10 @@ abstract final class OfficePdfExport {
                   sink.canvas.clipRect(printedLeft, y, printedWidth, spanH);
                 }
                 sink.canvas.save();
-                sink.canvas.clipRect(
+                void clipTo(double right) => sink.canvas.clipRect(
                   cellLeft,
                   y + cellInset,
-                  cellRight - cellLeft,
+                  right - cellLeft,
                   spanH - 2 * cellInset,
                 );
                 final color = conditional.fontRgb ?? shown.color;
@@ -2849,6 +2882,71 @@ abstract final class OfficePdfExport {
                         _TextAlign.center => slack / 2,
                         _ => 0,
                       };
+                  final paintedWidth =
+                      runs.any(
+                        (run) => usesFranklinBoldSpacing(run.family, run.bold),
+                      )
+                      ? runs.fold<double>(
+                          0,
+                          (sum, run) =>
+                              sum +
+                              worksheetRunWidth(run, scale, painting: true),
+                        )
+                      : width;
+                  var inkRight = cellRight;
+                  if (!splitLabel &&
+                      !rtl &&
+                      merge == null &&
+                      align == _TextAlign.right &&
+                      runX + paintedWidth > cellRight &&
+                      paintedWidth > width) {
+                    // Keep the additional ink clear of the next cell's text.
+                    // Estimate the leading blank only for plain numbers.
+                    final next = sheet.rows[r]?.cells[c + 1];
+                    if (c < lastCol &&
+                        sheet.mergeAt(c + 1, r) == null &&
+                        cellFill(c + 1, r, next) == cellFill(c, r, stored)) {
+                      final neighbor = next == null
+                          ? null
+                          : _sheetDisplay(book, sheet, next);
+                      final nextLeft = colX(c + 1);
+                      var freeEnd = neighbor == null || neighbor.text.isEmpty
+                          ? nextLeft + colWAt(c + 1)
+                          : nextLeft;
+                      if (next != null &&
+                          neighbor?.number != null &&
+                          (next.horizontalAlign == SmlHAlign.general ||
+                              next.horizontalAlign == SmlHAlign.right) &&
+                          !wraps(next, neighbor!.text)) {
+                        freeEnd =
+                            nextLeft +
+                            colWAt(c + 1) -
+                            worksheetRunWidth(
+                              plainLabelRun(
+                                next,
+                                neighbor.text,
+                                next.fontSize * scale,
+                                neighbor.color,
+                              ),
+                              scale,
+                              painting: true,
+                            ) -
+                            indentation(next) * scale -
+                            2 * next.fontSize * scale;
+                      }
+                      inkRight = math.max(
+                        cellRight,
+                        math.min(
+                          math.min(freeEnd, runX + paintedWidth + cellInset),
+                          printedLeft + printedWidth,
+                        ),
+                      );
+                    }
+                  }
+                  clipTo(inkRight);
+                  final inkClip = clip == null || inkRight == cellRight
+                      ? clip
+                      : (left: clip.left, right: inkRight);
                   if (authoredRows && merge == null && textSpan > spanW) {
                     // Printed labels hide vertical borders they cross when
                     // spilling into empty cells with the same fill.
@@ -2887,7 +2985,7 @@ abstract final class OfficePdfExport {
                       canPreserveLabel &&
                       !splitLabel &&
                       runX >= cellLeft &&
-                      runX + width <= cellRight;
+                      runX + paintedWidth <= inkRight;
                   if (preserveLabel) {
                     // Keep neighboring runs in reading order even when
                     // synthetic bold draws parts of the label twice.
@@ -2924,15 +3022,16 @@ abstract final class OfficePdfExport {
                         run,
                         codePoint,
                         scale,
+                        painting: true,
                       );
                       final x = runX;
                       runX += advance;
-                      if (clip != null &&
+                      if (inkClip != null &&
                           !sink._sheetGlyphIntersects(
                             codePoint,
                             x,
                             advance,
-                            clip,
+                            inkClip,
                             size: run.size,
                             family: run.family,
                             bold: run.bold,
@@ -2965,6 +3064,7 @@ abstract final class OfficePdfExport {
                   }
                   if (preserveLabel) sink.canvas.endActualText();
                 } else {
+                  clipTo(cellRight);
                   final textVertical =
                       vertical ??
                       (authoredRows && wrap ? SmlVAlign.bottom : null);
@@ -3028,7 +3128,9 @@ abstract final class OfficePdfExport {
 
               // Neighboring fills must be painted before text that spills
               // across them.
-              if (textSpan > spanW) {
+              if (textSpan > spanW ||
+                  (align == _TextAlign.right &&
+                      usesFranklinBoldSpacing(family, stored.fontBold))) {
                 overflowingLabels.add(paintLabel);
               } else {
                 paintLabel();
@@ -5034,7 +5136,7 @@ class _PageSink {
         nativeScale: nativeScale,
         preserveFinalEmptyLine: cellBox?.wrap == true,
       );
-      final advance = lineAdvance ?? size * 1.25;
+      var advance = lineAdvance ?? size * 1.25;
       var cy = y;
       if (authoredLineBottom != null &&
           lines.length == '\n'.allMatches(text).length + 1) {
@@ -5051,6 +5153,15 @@ class _PageSink {
             : FontMetrics(font: font, fontSizePoints: size);
         var ascent = metrics?.typographicAscender ?? size * 0.8;
         var lineHeight = metrics?.typographicLineHeight ?? size;
+        final centerOnMainText =
+            nativeScale != null &&
+            lines.length > 1 &&
+            cellBox.wrap &&
+            cellBox.alignment == SmlVAlign.center &&
+            richRuns.any((run) => run.baselineOffset < 0) &&
+            richRuns.every((run) => run.baselineOffset <= 0);
+        var scriptAscent = 0.0;
+        var scriptLineHeight = 0.0;
         for (final run in richRuns) {
           final face = pack.fontFor(
             0x41,
@@ -5061,16 +5172,31 @@ class _PageSink {
           final runMetrics = face == null
               ? null
               : FontMetrics(font: face, fontSizePoints: run.size);
-          ascent = math.max(
-            ascent,
-            (runMetrics?.typographicAscender ?? run.size * 0.8) -
-                run.baselineOffset,
-          );
-          lineHeight = math.max(
-            lineHeight,
-            (runMetrics?.typographicLineHeight ?? run.size) +
-                run.baselineOffset.abs(),
-          );
+          final runAscent =
+              (runMetrics?.typographicAscender ?? run.size * 0.8) -
+              run.baselineOffset;
+          final runHeight =
+              (runMetrics?.typographicLineHeight ?? run.size) +
+              run.baselineOffset.abs();
+          if (centerOnMainText && run.baselineOffset < 0) {
+            scriptAscent = math.max(scriptAscent, runAscent);
+            scriptLineHeight = math.max(scriptLineHeight, runHeight);
+          } else {
+            ascent = math.max(ascent, runAscent);
+            lineHeight = math.max(lineHeight, runHeight);
+          }
+        }
+        if (centerOnMainText) {
+          // Center the base text and reserve the raised ink between lines.
+          final extraAscent = math.max(0.0, scriptAscent - ascent);
+          final expanded =
+              advance + (extraAscent / nativeScale).ceil() * nativeScale;
+          if (lineHeight + (lines.length - 1) * expanded <= cellBox.height) {
+            advance = expanded;
+          } else {
+            ascent = math.max(ascent, scriptAscent);
+            lineHeight = math.max(lineHeight, scriptLineHeight);
+          }
         }
         final slack = math.max(
           0.0,
