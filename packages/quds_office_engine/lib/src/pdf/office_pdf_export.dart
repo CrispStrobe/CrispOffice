@@ -1470,6 +1470,7 @@ abstract final class OfficePdfExport {
             cell.horizontalAlign == SmlHAlign.left);
 
     final normalFont = book.styles?.normalFont;
+    final normalFontFamily = normalFont?.family.trim().toLowerCase();
     // Each indent level is three whole-point spaces in Excel's Normal font.
     final indentStep =
         3 *
@@ -1713,13 +1714,32 @@ abstract final class OfficePdfExport {
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
       var largestPopulatedFont = 0.0;
+      SmlCell? largestCell;
       SmlCell? largestBlank;
       for (final cell in cells.values) {
+        if (cell.fontSize > (largestCell?.fontSize ?? 0)) largestCell = cell;
         if (cell.hasContent) {
           largestPopulatedFont = math.max(largestPopulatedFont, cell.fontSize);
         } else if (cell.fontSize > (largestBlank?.fontSize ?? 0)) {
           largestBlank = cell;
         }
+      }
+      // This font combination uses a 15-point single-line print row even
+      // when Excel caches 16 points for the worksheet grid.
+      if (normalFontFamily == 'aptos narrow' &&
+          normalFont?.sizePoints == 11 &&
+          largestCell != null &&
+          largestCell.fontSize == 12 &&
+          book.styles?.familyAt(largestCell.styleIndex)?.trim().toLowerCase() ==
+              'franklin gothic book' &&
+          needed == 16 &&
+          !hasThickBorder &&
+          cells.values.every(
+            (cell) =>
+                !cell.hasContent ||
+                (!wraps(cell, cell.asString) && cell.richString == null),
+          )) {
+        return 15;
       }
       if (largestPopulatedFont > 0 &&
           largestBlank != null &&
@@ -1892,7 +1912,6 @@ abstract final class OfficePdfExport {
       15: 19,
       16: 20,
     };
-    final normalFontFamily = normalFont?.family.trim().toLowerCase();
     final normalDefaultRowHeight = switch (normalFontFamily) {
       'aptos narrow' => (normalFont!.sizePoints * 1.25).roundToDouble(),
       'calibri' => calibriRowHeights[normalFont!.sizePoints],

@@ -2313,6 +2313,31 @@ void main() {
       expect(pdf.displayList(0).runs.any((run) => run.text == 'Next'), isTrue);
     });
 
+    test('single-line Franklin Gothic automatic rows fit at 15 points', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Aptos Narrow"/></font>
+    <font><sz val="12"/><name val="Franklin Gothic Book"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+      final sheet = makeSheet(16, 25);
+      sheet.cellA1('A1')
+        ..value = 'Label'
+        ..styleIndex = 1
+        ..fontSize = 12;
+      expect(printSheet(sheet, styles: styles).pageCount, 1);
+
+      sheet.setRowHeight(0, SmlWorksheet.rowHeightFromExcel(16));
+      expect(printSheet(sheet, styles: styles).pageCount, 2);
+    });
+
     test('a larger blank font outside the print area can grow the row', () {
       final sheet = makeSheet(15, 25);
       sheet.cellA1('A1')
