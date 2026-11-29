@@ -957,6 +957,8 @@ class WmlTableProps {
     this.borders = true,
     this.borderColor,
     this.borderWidth = 0.5,
+    this.borderStyle = 'single',
+    this.fillColor,
     this.styleId,
   });
 
@@ -987,6 +989,8 @@ class WmlTableProps {
 
   /// Stroke width in points (Word `w:sz` is eighths of a point).
   double borderWidth;
+  String borderStyle;
+  String? fillColor;
 
   /// `w:tblStyle` id (e.g. TableGrid).
   String? styleId;
@@ -1001,6 +1005,8 @@ class WmlTableProps {
           borders: borders,
           borderColor: borderColor,
           borderWidth: borderWidth,
+          borderStyle: borderStyle,
+          fillColor: fillColor,
           styleId: styleId,
         )
         ..sourcePropertiesXml = sourcePropertiesXml

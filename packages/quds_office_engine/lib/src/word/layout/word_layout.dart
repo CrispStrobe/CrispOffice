@@ -445,6 +445,8 @@ class LaidOutBox {
     this.strokeBottom = true,
     this.strokeLeft = true,
     this.strokeWidth = 0.5,
+    this.cellBorders = const {},
+    this.strokePattern = 'single',
     this.isNoteContent = false,
   });
 
@@ -519,6 +521,62 @@ class LaidOutBox {
 
   /// strokeWidth API.
   double strokeWidth;
+  Map<WmlCellEdge, WmlCellBorder> cellBorders;
+  String strokePattern;
+
+  /// Physical table edges as straight strokes for both canvas and PDF.
+  Iterable<
+    ({double x1, double y1, double x2, double y2, double weight, String color})
+  >
+  tableBorderSegments() sync* {
+    if (strokeColor == '00000000') return;
+    final edges = [
+      if (strokeTop) (WmlCellEdge.top, x, y, width, true),
+      if (strokeBottom) (WmlCellEdge.bottom, x, y + height, width, true),
+      if (strokeLeft) (WmlCellEdge.left, x, y, height, false),
+      if (strokeRight) (WmlCellEdge.right, x + width, y, height, false),
+    ];
+    for (final (edge, left, top, length, horizontal) in edges) {
+      final ink = cellBorders[edge];
+      final color = ink?.color ?? strokeColor;
+      final weight = ink?.width ?? strokeWidth;
+      if (color.isEmpty || !weight.isFinite || weight <= 0 || length <= 0)
+        continue;
+      final style = ink?.style ?? strokePattern;
+      ({
+        double x1,
+        double y1,
+        double x2,
+        double y2,
+        double weight,
+        String color,
+      })
+      segment(double start, double end, {double offset = 0, double? stroke}) =>
+          (
+            x1: left + (horizontal ? start : offset),
+            y1: top + (horizontal ? offset : start),
+            x2: left + (horizontal ? end : offset),
+            y2: top + (horizontal ? offset : end),
+            weight: stroke ?? weight,
+            color: color,
+          );
+      if (style == 'double') {
+        yield segment(0, length, offset: -weight / 3, stroke: weight / 3);
+        yield segment(0, length, offset: weight / 3, stroke: weight / 3);
+      } else if (style == 'dotted' || style == 'dashed') {
+        final dash = math.max(
+          length / 2048,
+          weight * (style == 'dotted' ? 1 : 4),
+        );
+        final gap = math.max(1.0, weight * 2);
+        for (var pos = 0.0; pos < length; pos += dash + gap) {
+          yield segment(pos, math.min(length, pos + dash));
+        }
+      } else if (style != 'nil' && style != 'none') {
+        yield segment(0, length);
+      }
+    }
+  }
 
   /// True for note borders, drawings and separators, outside the body flow.
   final bool isNoteContent;
@@ -2641,6 +2699,7 @@ class WordLayoutEngine {
     _Flow? flow,
     bool allowBreak = true,
     bool measureBody = false,
+    bool wrapText = true,
   }) {
     if (!measureBody && !_breakCacheReadable) {
       // Dirty blocks and full layouts cannot retain breaks from an earlier
@@ -3034,7 +3093,7 @@ class WordLayoutEngine {
     // layout (incremental layout, clean block) are reused when the width
     // environment is the same; shaping dominates layout cost.
     final _BreakCache? cachedBreaks =
-        measureBody || wrapsFrames || !_breakCacheReadable
+        measureBody || wrapsFrames || !wrapText || !_breakCacheReadable
         ? null
         : _breakCache[paragraph];
     final List<BrokenLine>? reusedBreaks =
@@ -3093,8 +3152,8 @@ class WordLayoutEngine {
                 preserveFinalEmptyLine: true,
                 balanceLines: false,
                 hyphenationOffsets: hyphenationOffsets,
-                maxWidth: maxWidth,
-                firstLineWidth: firstLineWidth == maxWidth
+                maxWidth: wrapText ? maxWidth : 1e12,
+                firstLineWidth: !wrapText || firstLineWidth == maxWidth
                     ? null
                     : firstLineWidth,
                 widthOf: (cp) => widthAt(cp, 0),
@@ -3102,7 +3161,7 @@ class WordLayoutEngine {
                 glyphIdAt: glyphIdAt,
                 markAttachOf: markAttach,
                 baseLevel: paragraph.properties.bidiBaseLevel,
-                justify: justify,
+                justify: wrapText && justify,
                 measureLine: measureRun == null && !hasMeasuredTabs
                     ? null
                     : measuredLine,
@@ -3117,7 +3176,8 @@ class WordLayoutEngine {
     if (_recorder != null &&
         !measureBody &&
         !wrapsFrames &&
-        reusedBreaks == null) {
+        reusedBreaks == null &&
+        wrapText) {
       _breakCache[paragraph] = _BreakCache(
         broken,
         maxWidth: maxWidth,
@@ -3996,14 +4056,25 @@ class WordLayoutEngine {
         var gridCol = 0;
         final int rowFrameStart = currentFrames.length;
         final List<LaidOutBox> rowFrames = <LaidOutBox>[];
+        final verticalOffsets =
+            <
+              ({
+                int lineStart,
+                int lineEnd,
+                int frameStart,
+                int frameEnd,
+                double usedBottom,
+                WmlCellVerticalAlignment alignment,
+              })
+            >[];
         var needsContinue = false;
         final capture = identical(table, _captureTallCells?.table)
             ? _captureTallCells
             : null;
 
         for (int c = 0; c < row.cells.length; c++) {
-          final lineStart = capture == null ? 0 : current.length;
-          final frameStart = capture == null ? 0 : currentFrames.length;
+          final lineStart = current.length;
+          final frameStart = currentFrames.length;
           final anchorStart = capture == null
               ? 0
               : _deferredContainedFrames!.length;
@@ -4016,14 +4087,18 @@ class WordLayoutEngine {
           for (int k = 0; k < span; k++) {
             colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
           }
-          final contentWidth = _tableCellContentWidth(colW, insets.horizontal);
+          final cellInsets = _insetsWithinCell(cell, insets, colW);
+          final contentWidth = _tableCellContentWidth(
+            colW,
+            cellInsets.horizontal,
+          );
           if (rtl) {
             x -= colW;
           }
           final int cellParaStart = cellParagraphStarts[c];
           final int cellParagraphCount = blockParagraphOffsets[c].last;
           var cellPara = cellParaStart + blockParagraphOffsets[c][nextBlock[c]];
-          var cellY = rowStartY + insets.top;
+          var cellY = rowStartY + cellInsets.top;
           final firstBlock = nextBlock[c];
           final blocks = rowBlocks[c];
           var bi = firstBlock;
@@ -4036,11 +4111,12 @@ class WordLayoutEngine {
               block,
               section,
               maxWidth: contentWidth,
+              wrapText: cell.noWrap != true,
             );
             if (allowBreak &&
                 canSplitRow &&
                 blockY + blockH > pageBottom &&
-                cellY > rowStartY + insets.top + 0.5) {
+                cellY > rowStartY + cellInsets.top + 0.5) {
               needsContinue = true;
               break;
             }
@@ -4050,7 +4126,7 @@ class WordLayoutEngine {
             if (allowBreak &&
                 canSplitRow &&
                 bi + 1 < blocks.length &&
-                cellY > rowStartY + insets.top + 0.5 &&
+                cellY > rowStartY + cellInsets.top + 0.5 &&
                 blockY + blockH <= pageBottom) {
               final WmlBlock nextBlock = blocks[bi + 1];
               if (_listOrphanPair(block, nextBlock)) {
@@ -4058,6 +4134,7 @@ class WordLayoutEngine {
                   nextBlock,
                   section,
                   maxWidth: contentWidth,
+                  wrapText: cell.noWrap != true,
                 );
                 if (blockY +
                         blockH +
@@ -4079,15 +4156,28 @@ class WordLayoutEngine {
               idx,
               blockY,
               cellPara,
-              originX: x + insets.left,
+              originX: x + cellInsets.left,
               maxWidth: contentWidth,
+              wrapText: cell.noWrap != true,
             );
             cellY = laid.y;
             cellPara = laid.nextParagraphIndex;
             bi++;
           }
           nextBlock[c] = bi;
-          rowBottom = math.max(rowBottom, cellY + insets.bottom);
+          final usedBottom = cellY + cellInsets.bottom;
+          rowBottom = math.max(rowBottom, usedBottom);
+          final alignment = cell.verticalAlignment;
+          if (alignment != null && alignment != WmlCellVerticalAlignment.top) {
+            verticalOffsets.add((
+              lineStart: lineStart,
+              lineEnd: current.length,
+              frameStart: frameStart,
+              frameEnd: currentFrames.length,
+              usedBottom: usedBottom,
+              alignment: alignment,
+            ));
+          }
           if (capture != null) {
             capture.cells.add(
               _TallCellContent(
@@ -4095,7 +4185,7 @@ class WordLayoutEngine {
                 currentFrames.sublist(frameStart),
                 _deferredContainedFrames!.entries.skip(anchorStart).toList(),
                 _deferredContainedVisuals!.entries.skip(visualStart).toList(),
-                cellY + insets.bottom,
+                usedBottom,
               ),
             );
           }
@@ -4112,11 +4202,13 @@ class WordLayoutEngine {
                 height: 0,
                 fillColor: cell.vMerge == WmlVMerge.cont
                     ? null
-                    : cell.fillColor,
+                    : cell.fillColor ?? table.properties.fillColor,
                 strokeColor: cell.vMerge == WmlVMerge.cont
                     ? '00000000'
                     : (table.properties.borderColor ?? '000000'),
                 strokeWidth: table.properties.borderWidth,
+                cellBorders: cell.borders,
+                strokePattern: table.properties.borderStyle,
                 strokeTop: _cellEdge(
                   cell.borderTop,
                   inherit: table.properties.borders && firstSlice,
@@ -4153,6 +4245,29 @@ class WordLayoutEngine {
         final double minH = sliceStart ? (row.height ?? 0) : 0;
         final double height =
             exactHeight ?? math.max(minH, rowBottom - rowStartY);
+        if (sliceStart && !needsContinue) {
+          for (final placement in verticalOffsets) {
+            final extra = rowStartY + height - placement.usedBottom;
+            if (extra <= 0) continue;
+            final dy = placement.alignment == WmlCellVerticalAlignment.center
+                ? extra / 2
+                : extra;
+            for (var i = placement.lineStart; i < placement.lineEnd; i++) {
+              current[i]._y += dy;
+            }
+            for (var i = placement.frameStart; i < placement.frameEnd; i++) {
+              final frame = currentFrames[i];
+              frame.y += dy;
+              if (frame.tableRowGeometry case final row?) {
+                frame.tableRowGeometry = (
+                  row: row.row,
+                  y: row.y + dy,
+                  height: row.height,
+                );
+              }
+            }
+          }
+        }
         for (final LaidOutBox frame in rowFrames) {
           frame.height = height;
           // Close the bottom edge of a mid-row split on both columns so the
@@ -4265,6 +4380,7 @@ class WordLayoutEngine {
     WmlBlock block,
     WmlSection section, {
     required double maxWidth,
+    bool wrapText = true,
   }) {
     _containedMeasureDepth++;
     try {
@@ -4280,6 +4396,7 @@ class WordLayoutEngine {
         0,
         originX: 0,
         maxWidth: maxWidth,
+        wrapText: wrapText,
       ).y;
     } finally {
       _containedMeasureDepth--;
@@ -4303,8 +4420,9 @@ class WordLayoutEngine {
       for (int k = 0; k < span; k++) {
         colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
       }
-      final contentWidth = _tableCellContentWidth(colW, insets.horizontal);
-      var cellY = insets.top;
+      final cellInsets = _insetsWithinCell(cell, insets, colW);
+      final contentWidth = _tableCellContentWidth(colW, cellInsets.horizontal);
+      var cellY = cellInsets.top;
       final blocks = WordTree.visibleBlocks(cell.blocks).toList();
       for (int bi = nextBlock[c]; bi < blocks.length; bi++) {
         final block = blocks[bi];
@@ -4315,9 +4433,10 @@ class WordLayoutEngine {
           block,
           section,
           maxWidth: contentWidth,
+          wrapText: cell.noWrap != true,
         );
       }
-      rowBottom = math.max(rowBottom, cellY + insets.bottom);
+      rowBottom = math.max(rowBottom, cellY + cellInsets.bottom);
       gridCol += span;
     }
     return math.max(row.height ?? 0, rowBottom);
@@ -4333,6 +4452,24 @@ class WordLayoutEngine {
       );
     }
     return innerWidth;
+  }
+
+  static WmlTableCellInsets _insetsWithinCell(
+    WmlTableCell cell,
+    WmlTableCellInsets inherited,
+    double width,
+  ) {
+    final direct = cell.resolveInsets(inherited);
+    if (cell.padding == null || direct.horizontal < width) return direct;
+    // The authored padding remains in the model. Keep the text box usable
+    // when an edited or imported padding exceeds the displayed column width.
+    final scale = width / 2 / direct.horizontal;
+    return WmlTableCellInsets(
+      left: direct.left * scale,
+      top: direct.top,
+      right: direct.right * scale,
+      bottom: direct.bottom,
+    );
   }
 
   List<LaidOutBox> _chromeVisualFrames(
@@ -4546,9 +4683,11 @@ class WordLayoutEngine {
         );
         first
           ..height = bottom - first.y
-          ..fillColor = origin.cell.fillColor
+          ..fillColor = origin.cell.fillColor ?? table.properties.fillColor
           ..strokeColor = table.properties.borderColor ?? '000000'
           ..strokeWidth = table.properties.borderWidth
+          ..cellBorders = origin.cell.borders
+          ..strokePattern = table.properties.borderStyle
           ..strokeTop =
               firstSlice &&
               _cellEdge(

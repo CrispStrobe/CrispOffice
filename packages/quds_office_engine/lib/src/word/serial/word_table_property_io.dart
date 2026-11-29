@@ -13,7 +13,8 @@ abstract final class WordTablePropertyIo {
     'bidiVisual': '${properties.rightToLeft}',
     'jc': '${properties.alignment}',
     'tblBorders':
-        '${properties.borders}|${properties.borderColor}|${properties.borderWidth}',
+        '${properties.borders}|${properties.borderColor}|${properties.borderWidth}|${properties.borderStyle}',
+    'shd': '${properties.fillColor}',
     'tblCellMar': '${properties.cellMargin}',
   };
 
@@ -197,7 +198,7 @@ abstract final class WordTablePropertyIo {
           edge,
           prefix: 'w',
           attributes: <String, String>{
-            'w:val': properties.borders ? 'single' : 'nil',
+            'w:val': properties.borders ? properties.borderStyle : 'nil',
             if (properties.borders) ...<String, String>{
               'w:sz': '${(properties.borderWidth * 8).round()}',
               'w:space': '0',
@@ -207,6 +208,13 @@ abstract final class WordTablePropertyIo {
         );
       }
       writer.writeEndElement();
+    }
+    if (properties.fillColor case final fill?) {
+      writer.writeEmptyElement(
+        'shd',
+        prefix: 'w',
+        attributes: {'w:val': 'clear', 'w:fill': fill},
+      );
     }
     final marginTwips = properties.cellMargin * 20;
     if (!marginTwips.isFinite || marginTwips < 0 || marginTwips > 32767) {

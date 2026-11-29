@@ -1053,6 +1053,12 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         _c.mergeTableCells();
       case 'unmergeTableCells':
         _c.unmergeTableCells();
+      case 'splitTableCell':
+        _c.splitTableCell(
+          table: hit.table,
+          row: hit.tableRow,
+          column: hit.tableCol,
+        );
       case 'insertComment':
         _c.insertComment();
       case 'replyComment':

@@ -151,19 +151,59 @@ void main() {
     await tester.enterText(find.byType(TextFormField).at(0), '140');
     await tester.enterText(find.byType(TextFormField).at(1), '48');
     await tester.tap(find.text('Exact row height'));
+    final background = find.widgetWithText(TextFormField, 'Cell background');
+    await tester.ensureVisible(background);
+    await tester.enterText(background, '#DDEEFF');
+    final wrapping = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Text wrapping',
+    );
+    await tester.ensureVisible(wrapping);
+    await tester.tap(wrapping);
+    await _editorFrames(tester);
+    await tester.tap(find.text('Keep on one line').last);
+    await _editorFrames(tester);
     await tester.tap(find.text('Apply'));
     await _editorFrames(tester);
     expect(table.grid, [96, 140]);
     expect(table.rows[0].height, isNull);
     expect(table.rows[1].exactHeight, 48);
+    expect(table.rows[1].cells[1].fillColor, 'DDEEFF');
+    expect(table.rows[1].cells[1].noWrap, isTrue);
+    expect(table.rows[0].cells[0].fillColor, isNull);
     controller.undo();
     expect(table.grid, [96, 96]);
     expect(table.rows[1].heightIsExact, isFalse);
+    expect(table.rows[1].cells[1].fillColor, isNull);
     controller.redo();
     expect(table.rows[1].exactHeight, 48);
+    expect(table.rows[1].cells[1].noWrap, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
+
+  test(
+    'splitting one cell preserves other rows and round-trips through DOCX',
+    () {
+      final controller = WordEditorController()
+        ..insertTable(rows: 2, columns: 2, focusFirstCell: true);
+      final table = _table(controller);
+      final other = table.rows.last.cells.first;
+      controller.splitTableCell();
+      expect(table.grid, [48, 48, 96]);
+      expect(table.rows.first.cells, hasLength(3));
+      expect(table.rows.last.cells, hasLength(2));
+      expect(other.gridSpan, 2);
+      controller.undo();
+      expect(table.grid, [96, 96]);
+      expect(other.gridSpan, 1);
+      controller.redo();
+      final loaded = WordEditorController()..loadBytes(controller.saveBytes());
+      expect(_table(loaded).rows.last.cells.first.gridSpan, 2);
+      loaded.dispose();
+      controller.dispose();
+    },
+  );
 
   testWidgets('Option+Tab inserts a native DOCX tab and Tab moves cells', (
     tester,

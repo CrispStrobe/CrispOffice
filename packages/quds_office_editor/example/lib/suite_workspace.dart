@@ -19,6 +19,7 @@ import 'package:quds_proofing_spacy/quds_proofing_spacy_grammar.dart';
 import 'sample_library.dart';
 import 'studio_about.dart';
 import 'studio_chrome.dart';
+import 'studio_table_size_picker.dart';
 import 'studio_material_theme.dart';
 import 'studio_page_layout_dialog.dart';
 import 'studio_paragraph_dialog.dart';
@@ -4828,6 +4829,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 : null,
           ),
           _cmd(
+            Icons.splitscreen,
+            _config.strings.splitCellIntoColumns,
+            _canMutate && _word.canSplitTableCell ? _word.splitTableCell : null,
+          ),
+          _cmd(
             Icons.fit_screen,
             _t('Contents', StudioStrings.de('Contents'), 'محتوى'),
             _canMutate
@@ -4883,6 +4889,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 columnIndex: location.col,
               )
             : null,
+      ),
+      _cmd(
+        Icons.view_column_outlined,
+        _t('Distribute columns', 'Spalten verteilen', 'توزيع الأعمدة'),
+        editable ? () => _word.distributeTable(table, columns: true) : null,
+      ),
+      _cmd(
+        Icons.table_rows_outlined,
+        _t('Distribute rows', 'Zeilen verteilen', 'توزيع الصفوف'),
+        editable ? () => _word.distributeTable(table, columns: false) : null,
       ),
     ];
   }
@@ -4967,14 +4983,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     String id,
     IconData icon,
     String label,
-    List<StudioCmd> commands,
-  ) => StudioCommandMenu(
+    List<StudioCmd> commands, {
+    Widget Function(MenuController controller)? menuHeader,
+  }) => StudioCommandMenu(
     key: ValueKey('ribbon-menu-word-insert-$id'),
     icon: icon,
     label: label,
     accent: _accent,
     foreground: _officeTheme.chromeText,
     commands: commands,
+    menuHeader: menuHeader,
   );
 
   List<StudioRibbonGroup> _wordInsert() {
@@ -5063,6 +5081,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 _canMutate ? () => _insertWordTable(4, 4) : null,
               ),
             ],
+            menuHeader: _canMutate
+                ? (menu) => StudioTableSizePicker(
+                    prompt: _t('Table size', 'Tabellengröße', 'حجم الجدول'),
+                    describe: (rows, columns) => _t(
+                      '$columns × $rows',
+                      '$columns × $rows',
+                      '$columns × $rows',
+                    ),
+                    onPick: (rows, columns) {
+                      menu.close();
+                      _word.insertTable(
+                        rows: rows,
+                        columns: columns,
+                        fitPage: true,
+                        focusFirstCell: true,
+                      );
+                    },
+                  )
+                : null,
           ),
           _cmd(
             Icons.image_outlined,

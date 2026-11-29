@@ -331,6 +331,19 @@ abstract final class OfficeContextMenu {
           icon: Icons.call_split,
           enabled: mutate && controller.canUnmergeTableCells,
         ),
+        if (hit.tableRow != null && hit.tableCol != null)
+          OfficeContextAction(
+            id: 'splitTableCell',
+            label: strings.splitCellIntoColumns,
+            icon: Icons.splitscreen,
+            enabled:
+                mutate &&
+                WordTable.canSplitCell(
+                  hit.table!,
+                  hit.tableRow!,
+                  hit.tableCol!,
+                ),
+          ),
         OfficeContextAction(
           id: 'autoFitContents',
           label: strings.autoFitContents,

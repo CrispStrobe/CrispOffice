@@ -865,45 +865,23 @@ abstract final class OfficePdfExport {
         frame.fillColor!,
       );
     }
-    if (frame.strokeColor.isNotEmpty && frame.strokeColor != '00000000') {
-      final bool edges =
-          frame.kind == LaidOutBoxKind.tableCell &&
-          !(frame.strokeTop &&
-              frame.strokeRight &&
-              frame.strokeBottom &&
-              frame.strokeLeft);
-      if (edges || frame.kind == LaidOutBoxKind.tableCell) {
-        sink.canvas.setStrokeColor(frame.strokeColor);
-        sink.canvas.setLineWidth(frame.strokeWidth.clamp(0.25, 2.0));
-        if (frame.strokeTop) {
-          sink.canvas.moveTo(frame.x, frame.y);
-          sink.canvas.lineTo(frame.x + frame.width, frame.y);
-          sink.canvas.stroke();
-        }
-        if (frame.strokeBottom) {
-          sink.canvas.moveTo(frame.x, frame.y + frame.height);
-          sink.canvas.lineTo(frame.x + frame.width, frame.y + frame.height);
-          sink.canvas.stroke();
-        }
-        if (frame.strokeLeft) {
-          sink.canvas.moveTo(frame.x, frame.y);
-          sink.canvas.lineTo(frame.x, frame.y + frame.height);
-          sink.canvas.stroke();
-        }
-        if (frame.strokeRight) {
-          sink.canvas.moveTo(frame.x + frame.width, frame.y);
-          sink.canvas.lineTo(frame.x + frame.width, frame.y + frame.height);
-          sink.canvas.stroke();
-        }
-      } else {
-        sink.canvas.strokeRect(
-          frame.x,
-          frame.y,
-          frame.width,
-          frame.height,
-          frame.strokeColor,
-        );
+    if (frame.kind == LaidOutBoxKind.tableCell) {
+      for (final segment in frame.tableBorderSegments()) {
+        sink.canvas.setStrokeColor(segment.color);
+        sink.canvas.setLineWidth(segment.weight);
+        sink.canvas.moveTo(segment.x1, segment.y1);
+        sink.canvas.lineTo(segment.x2, segment.y2);
+        sink.canvas.stroke();
       }
+    } else if (frame.strokeColor.isNotEmpty &&
+        frame.strokeColor != '00000000') {
+      sink.canvas.strokeRect(
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height,
+        frame.strokeColor,
+      );
     }
     final LaidOutOmml? omml = frame.omml;
     if (omml != null) {

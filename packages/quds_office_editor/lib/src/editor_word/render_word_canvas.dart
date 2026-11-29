@@ -5281,13 +5281,32 @@ class RenderWordCanvas extends RenderBox
       if (config.allowsSelection && _cellSelected(box)) {
         canvas.drawRect(rect, Paint()..color = _textSelectionFill);
       }
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..color = _colorFromHex(box.strokeColor)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = cellBorderWidth,
-      );
+      final border = Paint()..style = PaintingStyle.stroke;
+      if (box.cellBorders.isEmpty &&
+          box.strokePattern == 'single' &&
+          box.strokeTop &&
+          box.strokeRight &&
+          box.strokeBottom &&
+          box.strokeLeft) {
+        canvas.drawRect(
+          rect,
+          border
+            ..color = _colorFromHex(box.strokeColor)
+            ..strokeWidth = box.strokeWidth == 0.5
+                ? cellBorderWidth
+                : box.strokeWidth,
+        );
+        continue;
+      }
+      for (final segment in box.tableBorderSegments()) {
+        canvas.drawLine(
+          Offset(segment.x1, segment.y1),
+          Offset(segment.x2, segment.y2),
+          border
+            ..color = _colorFromHex(segment.color)
+            ..strokeWidth = segment.weight,
+        );
+      }
     }
   }
 

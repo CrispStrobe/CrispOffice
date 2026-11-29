@@ -549,6 +549,7 @@ class OfficeStrings {
     this.tableLayout = 'Table Layout…',
     this.tableCellLayout = 'Cell Layout…',
     this.rulerTabStops = 'Tab Stops and Indents…',
+    this.splitCellIntoColumns = 'Split cell into two columns',
     this.autoFitContents = 'AutoFit contents',
     this.autoFitWindow = 'AutoFit window',
     this.autoFitFixed = 'Fixed column width',
@@ -705,6 +706,7 @@ class OfficeStrings {
   final String tableLayout;
   final String tableCellLayout;
   final String rulerTabStops;
+  final String splitCellIntoColumns;
 
   /// autoFitContents API.
   final String autoFitContents;
@@ -969,6 +971,7 @@ class OfficeStrings {
     tableLayout: 'تخطيط الجدول…',
     tableCellLayout: 'تخطيط الخلية…',
     rulerTabStops: 'علامات الجدولة والمسافات البادئة…',
+    splitCellIntoColumns: 'تقسيم الخلية إلى عمودين',
     insertRowBelow: 'إدراج صف أسفل',
     insertColumnLeft: 'إدراج عمود يسار',
     insertColumnRight: 'إدراج عمود يمين',
@@ -1059,6 +1062,7 @@ class OfficeStrings {
     tableLayout: 'Tabellenlayout…',
     tableCellLayout: 'Zelllayout…',
     rulerTabStops: 'Tabstopps und Einzüge…',
+    splitCellIntoColumns: 'Zelle in zwei Spalten teilen',
     insertRowBelow: 'Zeile unterhalb einfügen',
     insertColumnLeft: 'Spalte links einfügen',
     insertColumnRight: 'Spalte rechts einfügen',

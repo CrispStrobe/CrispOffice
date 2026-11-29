@@ -3161,6 +3161,30 @@ class WordEditorController extends OfficeController {
     );
   }
 
+  bool get canSplitTableCell {
+    final location = tableAtCaret;
+    return location != null &&
+        WordTable.canSplitCell(location.table, location.row, location.col);
+  }
+
+  void splitTableCell({WmlTable? table, int? row, int? column}) {
+    final target = table != null && row != null && column != null
+        ? (table: table, row: row, col: column)
+        : tableAtCaret;
+    if (target == null ||
+        !WordTable.canSplitCell(target.table, target.row, target.col))
+      return;
+    _mutateWordTable(
+      target.table,
+      () => WordTable.splitCell(target.table, target.row, target.col),
+      (table) {
+        _placeCaretInTable(table, target.row, target.col);
+        selectedTable = null;
+        selectedTableBand = null;
+      },
+    );
+  }
+
   WordTableHistoryState? _tableResizeSnap;
 
   /// beginTableResize API.
@@ -3320,6 +3344,13 @@ class WordEditorController extends OfficeController {
     required bool borders,
     required bool rightToLeft,
     double? width,
+    ({
+      String? fill,
+      String? borderColor,
+      String borderStyle,
+      double borderWidth,
+    })?
+    appearance,
   }) {
     if (isDisposed ||
         _parentBlocksOfBlock(table) == null ||
@@ -3334,6 +3365,13 @@ class WordEditorController extends OfficeController {
         ..cellMargin = cellMargin
         ..borders = borders
         ..rightToLeft = rightToLeft;
+      if (appearance case final ink?) {
+        table.properties
+          ..fillColor = ink.fill
+          ..borderColor = ink.borderColor
+          ..borderStyle = ink.borderStyle
+          ..borderWidth = ink.borderWidth;
+      }
       if (width != null) {
         final widths = _tableGridWidths(table);
         final total = widths.fold(0.0, (sum, value) => sum + value);
@@ -3355,6 +3393,7 @@ class WordEditorController extends OfficeController {
     required bool allowRowBreak,
     double? columnWidth,
     WmlJustification? textAlignment,
+    void Function(WmlTableCell cell)? updateAppearance,
   }) {
     if (isDisposed ||
         _parentBlocksOfBlock(table) == null ||
@@ -3385,12 +3424,47 @@ class WordEditorController extends OfficeController {
           for (final paragraph in paragraphs) {
             paragraph.properties.justification = textAlignment!;
           }
+          updateAppearance?.call(cell);
         },
         (_) {},
         alignmentTargets: paragraphs,
       );
       return;
     }
+  }
+
+  /// Makes all columns or all row minimum heights equal in one undo step.
+  void distributeTable(WmlTable table, {required bool columns}) {
+    if (isDisposed || _parentBlocksOfBlock(table) == null) return;
+    _mutateWordTable(table, () {
+      if (columns) {
+        final widths = _tableGridWidths(table);
+        if (widths.isEmpty) return;
+        final width =
+            widths.fold(0.0, (sum, value) => sum + value) / widths.length;
+        _setTableGridWidths(table, List.filled(widths.length, width));
+      } else {
+        var height = table.rows.fold(
+          18.0,
+          (maxHeight, row) => math.max(maxHeight, row.height ?? 0),
+        );
+        for (final page in documentLaidOut.pages) {
+          for (final frame in page.frames) {
+            if (identical(frame.table, table)) {
+              height = math.max(
+                height,
+                frame.tableRowGeometry?.height ?? frame.height,
+              );
+            }
+          }
+        }
+        for (final row in table.rows) {
+          row
+            ..height = height
+            ..heightIsExact = false;
+        }
+      }
+    }, (_) {});
   }
 
   List<double> _tableGridWidths(WmlTable table) {

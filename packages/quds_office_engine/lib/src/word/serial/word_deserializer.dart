@@ -126,8 +126,8 @@ class WordDeserializer {
   final Set<WmlTable> _tablesWithOwnBorderWidths = Set<WmlTable>.identity();
   final Set<WmlTable> _tablesWithOwnCellMargins = Set<WmlTable>.identity();
   final Set<WmlTable> _tablesWithOwnDirection = Set<WmlTable>.identity();
-  final Map<WmlTableCell, Map<String, bool?>> _cellBorderValues =
-      Map<WmlTableCell, Map<String, bool?>>.identity();
+  final Map<WmlTableCell, Map<String, (bool?, WmlCellBorder?)>>
+  _cellBorderValues = Map.identity();
   final Set<WmlRunProps> _notBold = Set<WmlRunProps>.identity();
   final Set<WmlRunProps> _notItalic = Set<WmlRunProps>.identity();
   final Map<WmlTable, _TableLook> _tableLooks =
@@ -2343,14 +2343,18 @@ class WordDeserializer {
         node.prefix == 'w' &&
         node.namespaceUri == OfficeNamespaces.w &&
         node.children.isEmpty &&
-        node.attributes.take(attributeCount).every(
-          (attribute) =>
-              attribute.prefix == 'w' &&
-              attribute.namespaceUri == OfficeNamespaces.w &&
-              const {'fldCharType', 'fldLock', 'dirty'}.contains(
-                attribute.localName,
-              ),
-        )) {
+        node.attributes
+            .take(attributeCount)
+            .every(
+              (attribute) =>
+                  attribute.prefix == 'w' &&
+                  attribute.namespaceUri == OfficeNamespaces.w &&
+                  const {
+                    'fldCharType',
+                    'fldLock',
+                    'dirty',
+                  }.contains(attribute.localName),
+            )) {
       WordPropertyIo.compactScalarWordFragment(node);
     }
     return (
@@ -2720,11 +2724,7 @@ class WordDeserializer {
           ..fieldInstruction = code
           ..fieldLocked = locked
           ..fieldDirty = dirty;
-        (replacements ??= []).add((
-          start: start,
-          end: index + 1,
-          run: cache,
-        ));
+        (replacements ??= []).add((start: start, end: index + 1, run: cache));
       }
     }
     if (replacements == null) return false;
@@ -2837,9 +2837,8 @@ class WordDeserializer {
     return (props: props, change: result.change, sourceXml: result.sourceXml);
   }
 
-  ({WmlRunProps props, XmlElement? change, String sourceXml}) _copyRunProperties(
-    _RunPropertyTemplate template,
-  ) {
+  ({WmlRunProps props, XmlElement? change, String sourceXml})
+  _copyRunProperties(_RunPropertyTemplate template) {
     final copy = template.props.copy();
     if (template.notBold) _notBold.add(copy);
     if (template.notItalic) _notItalic.add(copy);
@@ -3229,6 +3228,16 @@ class WordDeserializer {
         table.properties.alignment = _jc(
           reader.getAttribute('val', namespaceUri: OfficeNamespaces.w),
         );
+      } else if (nativeContainer &&
+          reader.localName == 'shd' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        final fill = reader.getAttribute(
+          'fill',
+          namespaceUri: OfficeNamespaces.w,
+        );
+        if (fill != null && fill.isNotEmpty && fill != 'auto') {
+          table.properties.fillColor = fill;
+        }
       } else if (reader.localName == 'tblCellMar' &&
           nativeContainer &&
           reader.namespaceUri == OfficeNamespaces.w) {
@@ -3263,6 +3272,7 @@ class WordDeserializer {
       if (val == 'nil' || val == 'none') {
         continue;
       }
+      if (val != null) props.borderStyle = val;
       final String? sz = reader.getAttribute(
         'sz',
         namespaceUri: OfficeNamespaces.w,
@@ -3320,6 +3330,15 @@ class WordDeserializer {
       // known; native cells and the renderer store physical left/right sides.
       for (final row in table.rows) {
         for (final cell in row.cells) {
+          final pad = cell.padding;
+          if (pad != null && table.properties.rightToLeft) {
+            cell.padding = (
+              left: pad.right,
+              top: pad.top,
+              right: pad.left,
+              bottom: pad.bottom,
+            );
+          }
           final borders = _cellBorderValues.remove(cell);
           if (borders == null) continue;
           final leading = borders.containsKey('start')
@@ -3328,11 +3347,23 @@ class WordDeserializer {
           final trailing = borders.containsKey('end')
               ? borders['end']
               : borders['right'];
+          final physical = {
+            WmlCellEdge.top: borders['top'],
+            WmlCellEdge.bottom: borders['bottom'],
+            WmlCellEdge.left: table.properties.rightToLeft ? trailing : leading,
+            WmlCellEdge.right: table.properties.rightToLeft
+                ? leading
+                : trailing,
+          };
           cell
-            ..borderTop = borders['top']
-            ..borderBottom = borders['bottom']
-            ..borderLeft = table.properties.rightToLeft ? trailing : leading
-            ..borderRight = table.properties.rightToLeft ? leading : trailing;
+            ..borderTop = physical[WmlCellEdge.top]?.$1
+            ..borderBottom = physical[WmlCellEdge.bottom]?.$1
+            ..borderLeft = physical[WmlCellEdge.left]?.$1
+            ..borderRight = physical[WmlCellEdge.right]?.$1
+            ..borders = {
+              for (final entry in physical.entries)
+                if (entry.value?.$2 case final border?) entry.key: border,
+            };
         }
       }
       if (!_tablesWithOwnCellMargins.contains(table)) {
@@ -3611,7 +3642,63 @@ class WordDeserializer {
           !reader.isEmptyElement) {
         nativePropertiesDepth = reader.depth;
       }
-      if (reader.localName == 'tcW' &&
+      final direct =
+          nativePropertiesDepth != null &&
+          reader.depth == nativePropertiesDepth + 1 &&
+          reader.namespaceUri == OfficeNamespaces.w;
+      if (direct && reader.localName == 'vAlign') {
+        final value = reader.getAttribute(
+          'val',
+          namespaceUri: OfficeNamespaces.w,
+        );
+        cell.verticalAlignment = WmlCellVerticalAlignment.values
+            .where((alignment) => alignment.name == value)
+            .firstOrNull;
+      } else if (direct && reader.localName == 'noWrap') {
+        final value = reader.getAttribute(
+          'val',
+          namespaceUri: OfficeNamespaces.w,
+        );
+        cell.noWrap = !const {'0', 'false', 'off'}.contains(value);
+      } else if (direct && reader.localName == 'tcMar') {
+        final margin = XmlDocument.readElement(reader);
+        double? side(String name) {
+          final child = margin.childElements
+              .where(
+                (child) =>
+                    child.localName == name &&
+                    child.namespaceUri == OfficeNamespaces.w,
+              )
+              .firstOrNull;
+          if (child == null) return null;
+          final type = child.getAttribute(
+            'type',
+            namespaceUri: OfficeNamespaces.w,
+          );
+          final width = int.tryParse(
+            child.getAttribute('w', namespaceUri: OfficeNamespaces.w) ?? '',
+          );
+          if (type == 'nil') return 0;
+          return (type == null || type == 'dxa') && width != null && width >= 0
+              ? twipsToPoints(width)
+              : null;
+        }
+
+        cell.padding = (
+          left: side('start') ?? side('left'),
+          top: side('top'),
+          right: side('end') ?? side('right'),
+          bottom: side('bottom'),
+        );
+      } else if (direct && reader.localName == 'textDirection') {
+        cell.nativeTextDirection = reader.getAttribute(
+          'val',
+          namespaceUri: OfficeNamespaces.w,
+        );
+      } else if (direct && reader.localName == 'tcFitText') {
+        cell.nativeFitText =
+            reader.getAttribute('val', namespaceUri: OfficeNamespaces.w) ?? '1';
+      } else if (reader.localName == 'tcW' &&
           reader.namespaceUri == OfficeNamespaces.w &&
           reader.depth == depth + 2) {
         if (cell.sourceWidthXml != null) {
@@ -3648,17 +3735,20 @@ class WordDeserializer {
           nativePropertiesDepth != null &&
           reader.depth == nativePropertiesDepth + 1) {
         _readTcBorders(reader, cell);
-      } else if (reader.localName == 'shd') {
-        final String? fill = reader.getAttribute(
+      } else if (direct && reader.localName == 'shd') {
+        final shading = XmlDocument.readElement(reader);
+        final fill = shading.getAttribute(
           'fill',
           namespaceUri: OfficeNamespaces.w,
         );
-        if (fill != null &&
-            fill.isNotEmpty &&
-            fill.toLowerCase() != 'auto' &&
-            fill.toUpperCase() != 'FFFFFF') {
+        if (fill != null && fill.isNotEmpty && fill.toLowerCase() != 'auto') {
           cell.fillColor = fill;
         }
+        cell
+          ..sourceFillColor = cell.fillColor
+          ..nativeShadingXml = XmlDocument(
+            root: shading,
+          ).toXmlString(declaration: false);
       } else if (_readMoveBoundary(reader, docUri)) {
         continue;
       } else if (WordBookmarkIo.isMarker(reader)) {
@@ -3689,7 +3779,7 @@ class WordDeserializer {
       throw const FormatException('Duplicate native cell border container.');
     }
     final source = XmlDocument.readElement(reader);
-    final values = <String, bool?>{};
+    final values = <String, (bool?, WmlCellBorder?)>{};
     for (final border in source.childElements) {
       if (border.namespaceUri != OfficeNamespaces.w ||
           !const {
@@ -3712,10 +3802,29 @@ class WordDeserializer {
         'val',
         namespaceUri: OfficeNamespaces.w,
       );
+      final width = int.tryParse(
+        border.getAttribute('sz', namespaceUri: OfficeNamespaces.w) ?? '',
+      );
+      final color = border.getAttribute(
+        'color',
+        namespaceUri: OfficeNamespaces.w,
+      );
       values[border.localName] = switch (value) {
-        'nil' || 'none' => false,
-        null => null,
-        _ => true,
+        'nil' || 'none' => (false, null),
+        null => (null, null),
+        _ => (
+          true,
+          WmlCellBorder(
+            style: value,
+            color: color == 'auto' ? null : color,
+            width: width != null && width > 0 ? width / 8 : null,
+            nativeAttributes: Map.unmodifiable({
+              for (final attribute in border.attributes)
+                if (attribute.namespaceUri == OfficeNamespaces.w)
+                  'w:${attribute.localName}': attribute.value,
+            }),
+          ),
+        ),
       };
     }
     // MS-OI29500 14.4.1/14.4.5: modern start/end win over their legacy

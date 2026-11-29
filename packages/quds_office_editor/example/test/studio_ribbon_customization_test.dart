@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -84,6 +85,42 @@ List<String> _groupIds(WidgetTester tester) => tester
     .toList();
 
 void main() {
+  testWidgets(
+    'hovering the table grid selects a size and inserts empty cells',
+    (tester) async {
+      final word = await _studio(
+        tester,
+        StudioRibbonPreferences(persist: false),
+      );
+      await _selectInsert(tester);
+      await tester.tap(_key('ribbon-menu-word-insert-table'));
+      await _frames(tester);
+      final cell = _key('word-table-size-3-5');
+      expect(cell, findsOneWidget);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final position = tester.getCenter(cell);
+      await mouse.addPointer(location: position);
+      await mouse.moveTo(position + const Offset(1, 0));
+      await _frames(tester);
+      expect(find.text('5 × 3'), findsOneWidget);
+      await tester.tap(cell);
+      await mouse.removePointer();
+      await _frames(tester);
+      final table = word.document.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(table.grid, hasLength(5));
+      expect(table.rows, hasLength(3));
+      expect(
+        WordTree.paragraphs([
+          table,
+        ]).every((paragraph) => paragraph.text.isEmpty),
+        isTrue,
+      );
+      expect(word.tableAtCaret?.col, 0);
+    },
+  );
+
   testWidgets('Documents Table menu and Layout ribbon open table dialogs', (
     tester,
   ) async {

@@ -104,11 +104,35 @@ Future<void> showWordTableLayoutDialog(
     final initialWidth = gridColumn < table.grid.length
         ? table.grid[gridColumn]
         : cell.width;
-    var rowHeight = row.height;
+    var rowHeight = row.height == 0 ? null : row.height;
     var exact = row.heightIsExact;
     var allowBreak = !row.cantSplit;
     double? width;
     WmlJustification? alignment;
+    var vertical = cell.verticalAlignment?.name ?? '';
+    var wrapping = switch (cell.noWrap) {
+      true => 'off',
+      false => 'on',
+      null => '',
+    };
+    var fill = cell.fillColor;
+    String? borderColor;
+    double? borderWidth;
+    var borderStyle = '';
+    var borderTarget = 'visible';
+    final padding = <WmlCellEdge, double?>{
+      WmlCellEdge.top: cell.padding?.top,
+      WmlCellEdge.left: cell.padding?.left,
+      WmlCellEdge.bottom: cell.padding?.bottom,
+      WmlCellEdge.right: cell.padding?.right,
+    };
+    final edges = <WmlCellEdge, bool?>{
+      WmlCellEdge.top: cell.borderTop,
+      WmlCellEdge.left: cell.borderLeft,
+      WmlCellEdge.bottom: cell.borderBottom,
+      WmlCellEdge.right: cell.borderRight,
+    };
+    final edgeNames = _edgeNames(tr);
     final accepted = await _showForm(
       context,
       tr,
@@ -164,6 +188,128 @@ Future<void> showWordTableLayoutDialog(
           null,
           (value) => alignment = value,
         ),
+        _choice(
+          tr(
+            'Vertical alignment',
+            'Vertikale Ausrichtung',
+            'المحاذاة العمودية',
+          ),
+          vertical,
+          {
+            '': tr('Default', 'Standard', 'افتراضي'),
+            'top': tr('Top', 'Oben', 'أعلى'),
+            'center': tr('Middle', 'Mitte', 'وسط'),
+            'bottom': tr('Bottom', 'Unten', 'أسفل'),
+          },
+          (value) => vertical = value,
+        ),
+        _choice(tr('Text wrapping', 'Textumbruch', 'التفاف النص'), wrapping, {
+          '': tr('Default', 'Standard', 'افتراضي'),
+          'on': tr('Wrap text', 'Text umbrechen', 'التفاف النص'),
+          'off': tr('Keep on one line', 'Nicht umbrechen', 'سطر واحد'),
+        }, (value) => wrapping = value),
+        _section(
+          tr(
+            'Cell padding (pt)',
+            'Zellinnenabstand (pt)',
+            'الحشو داخل الخلية (نقطة)',
+          ),
+        ),
+        _fieldPairs([
+          for (final edge in WmlCellEdge.values)
+            _number(
+              tr,
+              edgeNames[edge]!,
+              padding[edge],
+              (n) => padding[edge] = n,
+              min: 0,
+              max: math.max(100, padding[edge] ?? 0),
+              optional: true,
+              hint: tr(
+                'Use table default',
+                'Tabellenstandard',
+                'افتراضي الجدول',
+              ),
+            ),
+        ]),
+        _section(
+          tr(
+            'Borders and background',
+            'Rahmen und Hintergrund',
+            'الحدود والخلفية',
+          ),
+        ),
+        _color(
+          tr,
+          tr('Cell background', 'Zellhintergrund', 'خلفية الخلية'),
+          fill,
+          (color) => fill = color,
+        ),
+        _fieldPairs([
+          for (final edge in WmlCellEdge.values)
+            _choice(
+              edgeNames[edge]!,
+              switch (edges[edge]) {
+                true => 'on',
+                false => 'off',
+                null => '',
+              },
+              {
+                '': tr(
+                  'Use table default',
+                  'Tabellenstandard',
+                  'افتراضي الجدول',
+                ),
+                'on': tr('Show', 'Anzeigen', 'إظهار'),
+                'off': tr('Hide', 'Ausblenden', 'إخفاء'),
+              },
+              (value) => edges[edge] = switch (value) {
+                'on' => true,
+                'off' => false,
+                _ => null,
+              },
+            ),
+        ]),
+        _choice(tr('Border style', 'Rahmenstil', 'نمط الحدود'), borderStyle, {
+          '': tr(
+            'Keep current styles',
+            'Aktuelle Stile beibehalten',
+            'إبقاء الأنماط الحالية',
+          ),
+          ..._borderStyles(tr),
+        }, (value) => borderStyle = value),
+        _choice(
+          tr(
+            'Apply border styling to',
+            'Rahmenstil anwenden auf',
+            'تطبيق نمط الحدود على',
+          ),
+          borderTarget,
+          {
+            'visible': tr(
+              'All visible edges',
+              'Alle sichtbaren Kanten',
+              'كل الحواف المرئية',
+            ),
+            for (final edge in WmlCellEdge.values) edge.name: edgeNames[edge]!,
+          },
+          (value) => borderTarget = value,
+        ),
+        _color(
+          tr,
+          tr('Border color', 'Rahmenfarbe', 'لون الحدود'),
+          null,
+          (color) => borderColor = color,
+        ),
+        _number(
+          tr,
+          tr('Border width (pt)', 'Rahmenbreite (pt)', 'عرض الحدود (نقطة)'),
+          null,
+          (n) => borderWidth = n,
+          min: 0.125,
+          max: 12,
+          optional: true,
+        ),
       ],
     );
     if (accepted) {
@@ -175,6 +321,54 @@ Future<void> showWordTableLayoutDialog(
         allowRowBreak: allowBreak,
         columnWidth: width,
         textAlignment: alignment,
+        updateAppearance: (cell) {
+          final changeInk =
+              borderStyle.isNotEmpty ||
+              borderColor != null ||
+              borderWidth != null;
+          final ink = <WmlCellEdge, WmlCellBorder>{};
+          for (final edge in WmlCellEdge.values) {
+            final previous = cell.borders[edge];
+            if (edges[edge] != false &&
+                (edges[edge] ?? table.properties.borders) &&
+                changeInk &&
+                (borderTarget == 'visible' || borderTarget == edge.name)) {
+              edges[edge] = true;
+              ink[edge] = WmlCellBorder(
+                style: borderStyle.isEmpty
+                    ? previous?.style ?? table.properties.borderStyle
+                    : borderStyle,
+                color: borderColor ?? previous?.color,
+                width: borderWidth ?? previous?.width,
+              );
+            } else if (edges[edge] == true && previous != null) {
+              ink[edge] = previous;
+            }
+          }
+          cell
+            ..verticalAlignment = WmlCellVerticalAlignment.values
+                .where((a) => a.name == vertical)
+                .firstOrNull
+            ..noWrap = switch (wrapping) {
+              'off' => true,
+              'on' => false,
+              _ => null,
+            }
+            ..fillColor = fill
+            ..padding = padding.values.every((value) => value == null)
+                ? null
+                : (
+                    left: padding[WmlCellEdge.left],
+                    top: padding[WmlCellEdge.top],
+                    right: padding[WmlCellEdge.right],
+                    bottom: padding[WmlCellEdge.bottom],
+                  )
+            ..borderTop = edges[WmlCellEdge.top]
+            ..borderLeft = edges[WmlCellEdge.left]
+            ..borderBottom = edges[WmlCellEdge.bottom]
+            ..borderRight = edges[WmlCellEdge.right]
+            ..borders = ink;
+        },
       );
     }
     return;
@@ -185,6 +379,10 @@ Future<void> showWordTableLayoutDialog(
   var margin = properties.cellMargin;
   var borders = properties.borders;
   var rtl = properties.rightToLeft;
+  var fill = properties.fillColor;
+  var borderStyle = properties.borderStyle;
+  var borderWidth = properties.borderWidth;
+  var borderColor = properties.borderColor;
   final initialWidth = WordTable.gridWidth(table);
   double? width;
   final accepted = await _showForm(
@@ -228,6 +426,31 @@ Future<void> showWordTableLayoutDialog(
         borders,
         (value) => borders = value,
       ),
+      _choice(tr('Border style', 'Rahmenstil', 'نمط الحدود'), borderStyle, {
+        if (!_borderStyles(tr).containsKey(borderStyle))
+          borderStyle: borderStyle,
+        ..._borderStyles(tr),
+      }, (value) => borderStyle = value),
+      _color(
+        tr,
+        tr('Border color', 'Rahmenfarbe', 'لون الحدود'),
+        borderColor,
+        (color) => borderColor = color,
+      ),
+      _number(
+        tr,
+        tr('Border width (pt)', 'Rahmenbreite (pt)', 'عرض الحدود (نقطة)'),
+        borderWidth,
+        (n) => borderWidth = n!,
+        min: 0.125,
+        max: math.max(12, borderWidth),
+      ),
+      _color(
+        tr,
+        tr('Table background', 'Tabellenhintergrund', 'خلفية الجدول'),
+        fill,
+        (color) => fill = color,
+      ),
       _check(
         tr(
           'Right-to-left columns',
@@ -247,8 +470,102 @@ Future<void> showWordTableLayoutDialog(
       borders: borders,
       rightToLeft: rtl,
       width: width,
+      appearance: (
+        fill: fill,
+        borderColor: borderColor,
+        borderStyle: borderStyle,
+        borderWidth: borderWidth,
+      ),
     );
   }
+}
+
+Map<WmlCellEdge, String> _edgeNames(_Label tr) => {
+  WmlCellEdge.top: tr('Top', 'Oben', 'أعلى'),
+  WmlCellEdge.left: tr('Left', 'Links', 'يسار'),
+  WmlCellEdge.bottom: tr('Bottom', 'Unten', 'أسفل'),
+  WmlCellEdge.right: tr('Right', 'Rechts', 'يمين'),
+};
+
+Map<String, String> _borderStyles(_Label tr) => {
+  'single': tr('Solid', 'Durchgezogen', 'متصل'),
+  'dotted': tr('Dotted', 'Gepunktet', 'منقط'),
+  'dashed': tr('Dashed', 'Gestrichelt', 'متقطع'),
+  'double': tr('Double', 'Doppelt', 'مزدوج'),
+};
+
+Widget _section(String label) => Align(
+  alignment: AlignmentDirectional.centerStart,
+  child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+);
+
+Widget _fieldPairs(List<Widget> fields) => Column(
+  children: [
+    for (var i = 0; i < fields.length; i += 2)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          children: [
+            Expanded(child: fields[i]),
+            const SizedBox(width: 12),
+            Expanded(child: fields[i + 1]),
+          ],
+        ),
+      ),
+  ],
+);
+
+Widget _choice(
+  String label,
+  String current,
+  Map<String, String> choices,
+  ValueChanged<String> save,
+) => DropdownButtonFormField<String>(
+  initialValue: current,
+  decoration: InputDecoration(labelText: label),
+  isExpanded: true,
+  items: [
+    for (final choice in choices.entries)
+      DropdownMenuItem(
+        value: choice.key,
+        child: Text(choice.value, overflow: TextOverflow.ellipsis),
+      ),
+  ],
+  onChanged: (_) {},
+  onSaved: (value) => save(value ?? current),
+);
+
+Widget _color(
+  _Label tr,
+  String label,
+  String? initial,
+  ValueChanged<String?> save,
+) {
+  final hex = RegExp(r'^#?[0-9a-fA-F]{6}$');
+  return TextFormField(
+    initialValue: initial,
+    decoration: InputDecoration(labelText: label, hintText: '#RRGGBB'),
+    validator: (input) {
+      final value = input?.trim() ?? '';
+      return value.isEmpty || value == initial || hex.hasMatch(value)
+          ? null
+          : tr(
+              'Enter a six-digit hex color',
+              'Sechsstelligen Hex-Farbwert eingeben',
+              'أدخل لونًا سداسيًا من ست خانات',
+            );
+    },
+    onSaved: (input) {
+      final value = input?.trim() ?? '';
+      save(
+        value.isEmpty
+            ? null
+            : value == initial
+            ? initial
+            : value.replaceFirst('#', '').toUpperCase(),
+      );
+    },
+  );
 }
 
 Future<bool> _showForm(
@@ -331,6 +648,7 @@ Widget _number(
     keyboardType: TextInputType.numberWithOptions(decimal: !integer),
     validator: (text) {
       if (optional && (text ?? '').trim().isEmpty) return null;
+      if (text == initialText && initial != null && initial.isFinite) return null;
       final value = parse(text);
       if (value != null &&
           value.isFinite &&
@@ -345,7 +663,7 @@ Widget _number(
         'أدخل رقمًا من $min إلى $max',
       );
     },
-    onSaved: (text) => save(parse(text)),
+    onSaved: (text) => save(text == initialText ? initial : parse(text)),
   );
 }
 

@@ -1853,23 +1853,47 @@ class WordSerializer {
           for (final edge in borders.entries) {
             final enabled = edge.value;
             if (enabled == null) continue;
+            final physical = switch (edge.key) {
+              'top' => WmlCellEdge.top,
+              'bottom' => WmlCellEdge.bottom,
+              'left' =>
+                table.properties.rightToLeft
+                    ? WmlCellEdge.right
+                    : WmlCellEdge.left,
+              _ =>
+                table.properties.rightToLeft
+                    ? WmlCellEdge.left
+                    : WmlCellEdge.right,
+            };
+            final ink = cell.borders[physical];
             w.writeEmptyElement(
               edge.key,
               prefix: 'w',
-              attributes: <String, String>{
-                // Explicit off must survive inherited table-style borders.
-                'w:val': enabled ? 'single' : 'nil',
-                if (enabled) ...<String, String>{
-                  'w:sz': '${(table.properties.borderWidth * 8).round()}',
-                  'w:space': '0',
-                  'w:color': table.properties.borderColor ?? '000000',
-                },
-              },
+              attributes:
+                  (enabled ? ink?.nativeAttributes : null) ??
+                  <String, String>{
+                    // Explicit off must survive inherited table-style borders.
+                    'w:val': enabled
+                        ? ink?.style ?? table.properties.borderStyle
+                        : 'nil',
+                    if (enabled) ...<String, String>{
+                      'w:sz':
+                          '${((ink?.width ?? table.properties.borderWidth) * 8).round()}',
+                      'w:space': '0',
+                      'w:color':
+                          ink?.color ??
+                          table.properties.borderColor ??
+                          '000000',
+                    },
+                  },
             );
           }
           w.writeEndElement();
         }
-        if (cell.fillColor != null && cell.fillColor!.isNotEmpty) {
+        if (cell.nativeShadingXml != null &&
+            cell.fillColor == cell.sourceFillColor) {
+          w.writeRaw(cell.nativeShadingXml!);
+        } else if (cell.fillColor != null && cell.fillColor!.isNotEmpty) {
           w.writeEmptyElement(
             'shd',
             prefix: 'w',
@@ -1877,6 +1901,54 @@ class WordSerializer {
               'w:val': 'clear',
               'w:fill': cell.fillColor!,
             },
+          );
+        }
+        if (cell.noWrap case final value?) {
+          w.writeEmptyElement(
+            'noWrap',
+            prefix: 'w',
+            attributes: {'w:val': value ? '1' : '0'},
+          );
+        }
+        if (cell.padding case final padding?) {
+          final rtl = table.properties.rightToLeft;
+          final margins = {
+            'top': padding.top,
+            'left': rtl ? padding.right : padding.left,
+            'bottom': padding.bottom,
+            'right': rtl ? padding.left : padding.right,
+          };
+          w.writeStartElement('tcMar', prefix: 'w');
+          for (final entry in margins.entries) {
+            if (entry.value case final value?) {
+              w.writeEmptyElement(
+                entry.key,
+                prefix: 'w',
+                attributes: {'w:w': '${pointsToTwips(value)}', 'w:type': 'dxa'},
+              );
+            }
+          }
+          w.writeEndElement();
+        }
+        if (cell.nativeTextDirection case final direction?) {
+          w.writeEmptyElement(
+            'textDirection',
+            prefix: 'w',
+            attributes: {'w:val': direction},
+          );
+        }
+        if (cell.nativeFitText case final fit?) {
+          w.writeEmptyElement(
+            'tcFitText',
+            prefix: 'w',
+            attributes: {'w:val': fit},
+          );
+        }
+        if (cell.verticalAlignment case final alignment?) {
+          w.writeEmptyElement(
+            'vAlign',
+            prefix: 'w',
+            attributes: {'w:val': alignment.name},
           );
         }
         w.writeEndElement();

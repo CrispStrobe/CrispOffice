@@ -530,6 +530,33 @@ class WmlParagraph extends WmlBlock {
 }
 
 /// Class WmlTableCell.
+enum WmlCellVerticalAlignment { top, center, bottom }
+
+enum WmlCellEdge { top, left, bottom, right }
+
+typedef WmlCellPadding = ({
+  double? left,
+  double? top,
+  double? right,
+  double? bottom,
+});
+
+/// Direct WordprocessingML border ink. Native style names can round-trip
+/// even when the renderer approximates them with a solid line.
+class WmlCellBorder {
+  const WmlCellBorder({
+    required this.style,
+    this.color,
+    this.width,
+    this.nativeAttributes,
+  });
+
+  final String style;
+  final String? color;
+  final double? width;
+  final Map<String, String>? nativeAttributes;
+}
+
 class WmlTableCell {
   /// WmlTableCell API.
   WmlTableCell({
@@ -545,6 +572,14 @@ class WmlTableCell {
     this.borderBottom,
     this.borderLeft,
     this.borderRight,
+    this.verticalAlignment,
+    this.noWrap,
+    this.padding,
+    this.borders = const {},
+    this.nativeTextDirection,
+    this.nativeFitText,
+    this.nativeShadingXml,
+    this.sourceFillColor,
   }) : blocks = blocks ?? <WmlBlock>[],
        contentControlWrappers =
            contentControlWrappers ?? <WmlContentControlData>[];
@@ -585,6 +620,28 @@ class WmlTableCell {
 
   /// borderRight API.
   bool? borderRight;
+
+  WmlCellVerticalAlignment? verticalAlignment;
+  bool? noWrap;
+  WmlCellPadding? padding;
+  Map<WmlCellEdge, WmlCellBorder> borders;
+
+  /// Native settings retained for Word when its text flow is unsupported here.
+  String? nativeTextDirection;
+  String? nativeFitText;
+  String? nativeShadingXml;
+  String? sourceFillColor;
+
+  WmlTableCellInsets resolveInsets(WmlTableCellInsets inherited) {
+    final direct = padding;
+    if (direct == null) return inherited;
+    return WmlTableCellInsets(
+      left: direct.left ?? inherited.left,
+      top: direct.top ?? inherited.top,
+      right: direct.right ?? inherited.right,
+      bottom: direct.bottom ?? inherited.bottom,
+    );
+  }
 }
 
 /// Class WmlTableRow.
