@@ -25,6 +25,10 @@ import 'sheet_drawing_io.dart';
 
 part 'sheet_package_fidelity.dart';
 
+// Native files store automatic heights as high as 409.6 points. A
+// points/pixels round trip can move that value by a few floating-point units.
+const _maxImportedRowHeightPoints = 409.6 + 1e-9;
+
 const _printScalingAttributes = ['scale', 'fitToWidth', 'fitToHeight'];
 const _printerPreferences = [
   'usePrinterDefaults',
@@ -971,7 +975,7 @@ class SheetDeserializer {
         if (height != null &&
             height.isFinite &&
             height > 0 &&
-            height <= 409.5) {
+            height <= _maxImportedRowHeightPoints) {
           sheet.importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
             height,
           );
@@ -1025,7 +1029,10 @@ class SheetDeserializer {
         final int r = (int.tryParse(reader.getAttribute('r') ?? '1') ?? 1) - 1;
         if (r >= 0 && r < SmlWorksheet.excelRowCount) {
           final ht = double.tryParse(reader.getAttribute('ht') ?? '');
-          if (ht != null && ht.isFinite && ht >= 0 && ht <= 409.5) {
+          if (ht != null &&
+              ht.isFinite &&
+              ht >= 0 &&
+              ht <= _maxImportedRowHeightPoints) {
             sheet.importRowHeight(
               r,
               SmlWorksheet.rowHeightFromExcel(ht),

@@ -102,6 +102,32 @@ void main() {
     expect(reopened.viewSelection?.a1, 'G140');
   });
 
+  test(
+    'preserves a 409.6-point automatic row height across XLSX saves',
+    () async {
+      const uri = '/xl/worksheets/sheet1.xml';
+      final writer = SheetSerializer();
+      final initial = SmlWorkbook();
+      initial.firstSheet.cellA1('A61').value = 'Wrapped text';
+      final source = writer.write(initial);
+      final part = source.getPart(uri)!;
+      part.writeText(
+        part.readText().replaceFirst('<row r="61"', '<row r="61" ht="409.6"'),
+      );
+      var book = SheetDeserializer().read(source);
+      final height = SmlWorksheet.rowHeightFromExcel(409.6);
+      for (var cycle = 0; cycle < 3; cycle++) {
+        expect(book.firstSheet.rowHeightAt(60), closeTo(height, 1e-9));
+        expect(book.firstSheet.hasImportedAutomaticRowHeight(60), isTrue);
+        book = SheetDeserializer().readBytes(
+          await OfficeIsolateSave.workbook(book),
+        );
+      }
+      expect(book.firstSheet.rowHeightAt(60), closeTo(height, 1e-9));
+      expect(book.firstSheet.hasImportedAutomaticRowHeight(60), isTrue);
+    },
+  );
+
   test('absent, empty and space-only formula caches stay distinct', () {
     final book = SmlWorkbook();
     book.firstSheet.cellA1('A1')
