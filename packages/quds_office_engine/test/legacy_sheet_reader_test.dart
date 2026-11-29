@@ -146,6 +146,22 @@ void main() {
     }
   });
 
+  test('missing BIFF custom paper dimensions keep the A4 fallback in XLSX', () {
+    final book = LegacySheetReader.readBytes(
+      _legacyPrintWorkbook(paperCode: 0),
+    );
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book, recalculate: false),
+    );
+    expect(book.firstSheet.pageSetup!.paperSize, 9);
+    expect(reopened.firstSheet.pageSetup!.paperSize, 9);
+
+    final custom = LegacySheetReader.readBytes(
+      _legacyPrintWorkbook(paperCode: 0, printerSettings: true),
+    );
+    expect(custom.firstSheet.pageSetup!.paperSize, 0);
+  });
+
   test('undefined BIFF printer fields and malformed margins keep defaults', () {
     final setup = LegacySheetReader.readBytes(
       _legacyPrintWorkbook(noPrinterSettings: true),
@@ -207,6 +223,8 @@ Uint8List _legacyPrintWorkbook({
   int? defaultSheetRowTwips,
   String? normalFont,
   int? defaultColumnCharacters,
+  int paperCode = 8,
+  bool printerSettings = false,
 }) {
   List<int> record(int op, List<int> data) => [
     op & 0xff,
@@ -257,7 +275,7 @@ Uint8List _legacyPrintWorkbook({
     Endian.little,
   );
   final setup = ByteData(34)
-    ..setUint16(0, 8, Endian.little)
+    ..setUint16(0, paperCode, Endian.little)
     ..setUint16(2, 72, Endian.little)
     ..setInt16(4, 5, Endian.little)
     ..setUint16(6, 2, Endian.little)
@@ -290,6 +308,7 @@ Uint8List _legacyPrintWorkbook({
         ...margin(0x0027, 0.5),
         ...margin(0x0028, 0.75),
         ...margin(0x0029, 1.25),
+        if (printerSettings) ...record(0x004d, [0, 0, 0]),
         ...record(0x00a1, setup.buffer.asUint8List()),
         ...eof,
       ]))

@@ -451,6 +451,9 @@ class _BiffWorkbookParser {
       return sheet;
     }
     final records = _records(bound.position, bytes.length);
+    final hasPrinterSettings = records.any(
+      (record) => record.id == 0x004d && record.data.length > 2,
+    );
     SmlPageSetup printSetup() => sheet.pageSetup ??= SmlPageSetup(
       marginLeftIn: 0.75,
       marginRightIn: 0.75,
@@ -521,7 +524,11 @@ class _BiffWorkbookParser {
           }
         case 0x00A1: // Setup
           if (reader.remaining >= 34) {
-            _readPrintSetup(reader, printSetup());
+            _readPrintSetup(
+              reader,
+              printSetup(),
+              hasPrinterSettings: hasPrinterSettings,
+            );
           }
         case 0x0200: // DIMENSIONS
           break;
@@ -774,7 +781,11 @@ class _BiffWorkbookParser {
 
   static bool _validPrintMargin(double margin) => margin >= 0 && margin < 49;
 
-  static void _readPrintSetup(_Reader reader, SmlPageSetup setup) {
+  static void _readPrintSetup(
+    _Reader reader,
+    SmlPageSetup setup, {
+    required bool hasPrinterSettings,
+  }) {
     final paper = reader.u16();
     final scale = reader.u16();
     final firstPage = reader.u16().toSigned(16);
@@ -787,7 +798,12 @@ class _BiffWorkbookParser {
 
     // fNoPls marks printer-specific fields as undefined.
     if (flags & 0x0004 == 0) {
-      if (paper <= 118) setup.setExcelPaperSize(paper);
+      // A custom size needs the printer data to identify its dimensions.
+      // When those data are absent, retain the PDF renderer's A4 fallback
+      // in the saved XLSX too.
+      if (paper <= 118 && (paper != 0 || hasPrinterSettings)) {
+        setup.setExcelPaperSize(paper);
+      }
       if (scale >= 10 && scale <= 400) setup.scale = scale;
       setup.orientation = flags & 0x0042 == 0
           ? SmlPageOrientation.landscape
