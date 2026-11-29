@@ -526,8 +526,15 @@ class SheetDeserializer {
           reader.eventType == XmlEventType.startElement &&
           reader.depth == 4 &&
           reader.localName == 'selection' &&
-          reader.getAttribute('pane') == null) {
-        sheet.viewSelection ??= viewCell(reader.getAttribute('activeCell'));
+          reader.getAttribute('pane') == null &&
+          sheet.importedViewSelection == null) {
+        final active = viewCell(reader.getAttribute('activeCell'));
+        sheet.viewSelection = active;
+        sheet.importedViewSelection = (
+          activeCell: active?.a1,
+          rangeReferences: reader.getAttribute('sqref'),
+          activeRangeIndex: reader.getAttribute('activeCellId'),
+        );
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'autoFilter') {
@@ -2615,6 +2622,7 @@ class SheetSerializer {
         sheet.viewZoomPercent == null &&
         sheet.viewTopLeft == null &&
         sheet.viewSelection == null &&
+        sheet.importedViewSelection == null &&
         sheet.viewTabSelected == null &&
         sheet.viewShowGridlines == null &&
         sheet.viewDefaultGridColor == null) {
@@ -2653,13 +2661,21 @@ class SheetSerializer {
       w.writeAttribute('state', 'frozen');
       w.writeEndElement();
     }
-    if (sheet.viewSelection case final selection?) {
+    final active = sheet.viewSelection?.a1;
+    final imported = sheet.importedViewSelection;
+    if (imported != null && imported.activeCell == active) {
       w.writeEmptyElement(
         'selection',
         attributes: <String, String>{
-          'activeCell': selection.a1,
-          'sqref': selection.a1,
+          'activeCell': ?active,
+          'activeCellId': ?imported.activeRangeIndex,
+          'sqref': ?imported.rangeReferences,
         },
+      );
+    } else if (active != null) {
+      w.writeEmptyElement(
+        'selection',
+        attributes: <String, String>{'activeCell': active, 'sqref': active},
       );
     }
     w.writeEndElement();

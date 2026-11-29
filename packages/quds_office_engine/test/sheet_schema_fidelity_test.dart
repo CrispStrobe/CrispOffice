@@ -187,6 +187,50 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(reopened.viewDefaultGridColor, isTrue);
   });
 
+  test(
+    'XLSX keeps the original range selection until its active cell changes',
+    () {
+      const uri = '/xl/worksheets/sheet1.xml';
+      final writer = SheetSerializer();
+      final source = writer.write(SmlWorkbook());
+      final part = source.getPart(uri)!;
+      final xml = part.readText();
+
+      for (final selection in [
+        {'sqref': 'A1:E17'},
+        {'activeCell': 'D5', 'activeCellId': '1', 'sqref': 'A1:B6 D4:F8'},
+      ]) {
+        final view = XmlWriter()
+          ..writeStartElement('sheetViews')
+          ..writeStartElement('sheetView')
+          ..writeAttribute('workbookViewId', '0')
+          ..writeEmptyElement('selection', attributes: selection);
+        part.writeText(
+          xml.replaceFirst('<sheetData', '${view.toXml()}<sheetData'),
+        );
+        final book = SheetDeserializer().read(source);
+
+        XmlElement savedSelection() {
+          final saved = writer.write(book);
+          final root = XmlDocument.parse(saved.getPart(uri)!.readText()).root!;
+          return root
+              .firstChild('sheetViews')!
+              .firstChild('sheetView')!
+              .firstChild('selection')!;
+        }
+
+        expect({
+          for (final a in savedSelection().attributes) a.localName: a.value,
+        }, selection);
+        book.firstSheet.viewSelection = const SmlCellRef(7, 8);
+        final edited = savedSelection();
+        expect(edited.getAttribute('activeCell'), 'H9');
+        expect(edited.getAttribute('sqref'), 'H9');
+        expect(edited.getAttribute('activeCellId'), isNull);
+      }
+    },
+  );
+
   test('preserves a selected worksheet tab without other view preferences', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final source = SheetSerializer().write(SmlWorkbook());

@@ -716,6 +716,10 @@ class SmlWorksheet {
   SmlCellRef? viewTopLeft;
   SmlCellRef? viewSelection;
 
+  /// Original selection references for the primary, unsplit worksheet view.
+  ({String? activeCell, String? rangeReferences, String? activeRangeIndex})?
+  importedViewSelection;
+
   /// Selection of this worksheet tab in the imported workbook view.
   bool? viewTabSelected;
 
