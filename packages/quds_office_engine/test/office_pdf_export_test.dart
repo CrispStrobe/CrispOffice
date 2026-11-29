@@ -2190,6 +2190,47 @@ void main() {
     expect(_pageCount(printSheet()), 1);
   });
 
+  test(
+    'native Arial headers refit stale automatic heights and wrap long words',
+    () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Arial"/></font></fonts>
+  <cellXfs count="1"><xf fontId="0" applyAlignment="1">
+    <alignment vertical="top" wrapText="1"/>
+  </xf></cellXfs>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Headers', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1:B2')
+        ..setColumnWidth(0, 62);
+      const label = 'ABCDEFGHIJKLMNOP';
+      sheet.cellA1('A1').value = label;
+      sheet.cellA1('B2').value = 'Marker';
+      final cached = SmlWorksheet.rowHeightFromExcel(85);
+      List<PdfTextRun> export({required bool automatic}) {
+        sheet.importRowHeight(0, cached, automatic: automatic);
+        final book = SheetDeserializer().readBytes(
+          SheetSerializer().writeBytes(
+            SmlWorkbook(sheets: [sheet], styles: styles),
+          ),
+        );
+        return PdfFile.open(
+          OfficePrint.workbook(book, font: font),
+        ).displayList(0).runs;
+      }
+
+      final automatic = export(automatic: true);
+      final fixed = export(automatic: false);
+      PdfTextRun marker(List<PdfTextRun> runs) =>
+          runs.lastWhere((run) => run.text.startsWith('M'));
+      final header = automatic.take(automatic.indexOf(marker(automatic)));
+      expect(header.map((run) => run.text).join(), label);
+      expect(header.map((run) => run.y).toSet().length, greaterThan(1));
+      expect(marker(fixed).y - marker(automatic).y, greaterThan(20));
+    },
+  );
+
   test('a formatted empty cell raises the native row baseline', () {
     final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
       ..pageSetup = SmlPageSetup()

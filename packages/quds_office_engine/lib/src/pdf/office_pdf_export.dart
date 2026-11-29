@@ -1754,6 +1754,26 @@ abstract final class OfficePdfExport {
         // A taller styled blank can set the row's minimum height.
         needed = math.max(needed, (blankHeight + 2).ceilToDouble());
       }
+      // Excel refits uniform, top-aligned Arial rows at the print widths.
+      // The cached grid height can reflect a narrower, earlier layout.
+      final refitTopAlignedArial =
+          !hasThickBorder &&
+          (largestBlank?.fontSize ?? 0) <= largestPopulatedFont &&
+          cells.values.every(
+            (cell) =>
+                !cell.hasContent ||
+                (cell.fontSize == largestPopulatedFont &&
+                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                        'arial' &&
+                    book.styles?.verticalAlignAt(cell.styleIndex) ==
+                        SmlVAlign.top &&
+                    cell.richString == null &&
+                    cell.ref.col >= minCol &&
+                    cell.ref.col <= maxCol &&
+                    !sheet.isColumnHidden(cell.ref.col) &&
+                    sheet.mergeAtRef(cell.ref) == null),
+          );
+      var refittedHeight = 0.0;
       for (final cell in cells.values) {
         final col = cell.ref.col;
         if (col < minCol || col > maxCol || !cell.hasContent) continue;
@@ -1828,9 +1848,15 @@ abstract final class OfficePdfExport {
             : explicitLines
             ? lineBox + (lines - 1) * nativeLineAdvance(largest)
             : lines * lineBox;
+        if (refitTopAlignedArial) {
+          refittedHeight = math.max(
+            refittedHeight,
+            (native ? lines * nativeLineAdvance(largest) : measured).toDouble(),
+          );
+        }
         needed = math.max(needed, measured.toDouble());
       }
-      return math.min(409.5, needed);
+      return math.min(409.5, refittedHeight > 0 ? refittedHeight : needed);
     }
 
     double? columnDefaultRowHeight() {
@@ -5311,7 +5337,7 @@ class _PageSink {
       // Their measured width must match the advances that are actually drawn.
       justify: anchor ? false : justify,
       balanceLines: runStyles.isEmpty && nativeScale == null,
-      breakLongWords: anchor,
+      breakLongWords: anchor || nativeScale != null,
       preserveFinalEmptyLine: preserveFinalEmptyLine,
       markAttachOf: layoutFont == null
           ? null
