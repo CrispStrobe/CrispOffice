@@ -541,6 +541,11 @@ class RenderSheetGrid extends RenderBox
   );
 
   final _cellTextPainters = <_CellTextLayout, TextPainter>{};
+  final _headerLabels = <(bool, int, double, Color, String?), ui.Paragraph>{};
+  ui.Picture? _formulaBarPicture;
+  double? _formulaBarWidth;
+  Set<(int, int)>? _commentCoordinates;
+  Map<(int, int), SmlSparkline>? _sparklinesByCell;
   final _panePictures = <(bool, bool), _SheetPanePictures>{};
   late final _scrollMotion = ViewportScrollMotion(
     _panViewport,
@@ -568,6 +573,9 @@ class RenderSheetGrid extends RenderBox
     _rowHeights.clear();
     _findHitIndices = null;
     _conditionalResolver = null;
+    _commentCoordinates = null;
+    _sparklinesByCell = null;
+    _clearFormulaBarPicture();
     _clearPanePictures();
     super.markNeedsPaint();
   }
@@ -581,6 +589,7 @@ class RenderSheetGrid extends RenderBox
 
   @override
   void systemFontsDidChange() {
+    _clearHeaderLabels();
     _clearCellTextPainters();
     markNeedsPaint();
     super.systemFontsDidChange();
@@ -590,9 +599,23 @@ class RenderSheetGrid extends RenderBox
   void dispose() {
     _scrollMotion.dispose();
     _clearPanePictures();
+    _clearHeaderLabels();
+    _clearFormulaBarPicture();
     _clearCellTextPainters();
     _images.dispose();
     super.dispose();
+  }
+
+  void _clearHeaderLabels() {
+    for (final paragraph in _headerLabels.values) {
+      paragraph.dispose();
+    }
+    _headerLabels.clear();
+  }
+
+  void _clearFormulaBarPicture() {
+    _formulaBarPicture?.dispose();
+    _formulaBarPicture = null;
   }
 
   /// theme API.
@@ -2344,16 +2367,18 @@ class RenderSheetGrid extends RenderBox
   }
 
   void _paintCellChrome(Canvas canvas, Rect cell, int col, int row) {
-    for (final SmlComment comment in sheet.comments) {
-      if (comment.ref.col == col && comment.ref.row == row) {
-        final Path mark = Path()
-          ..moveTo(cell.right - 8, cell.top)
-          ..lineTo(cell.right, cell.top)
-          ..lineTo(cell.right, cell.top + 8)
-          ..close();
-        canvas.drawPath(mark, Paint()..color = const Color(0xFFE67E22));
-        break;
-      }
+    final key = (col, row);
+    if (sheet.comments.isNotEmpty &&
+        (_commentCoordinates ??= {
+          for (final comment in sheet.comments)
+            (comment.ref.col, comment.ref.row),
+        }).contains(key)) {
+      final Path mark = Path()
+        ..moveTo(cell.right - 8, cell.top)
+        ..lineTo(cell.right, cell.top)
+        ..lineTo(cell.right, cell.top + 8)
+        ..close();
+      canvas.drawPath(mark, Paint()..color = const Color(0xFFE67E22));
     }
     if (_isFilterHeader(col, row)) {
       final Rect arrow = _filterArrowRect(col, row);
@@ -2369,11 +2394,12 @@ class RenderSheetGrid extends RenderBox
           ..strokeWidth = 1.4,
       );
     }
-    for (final SmlSparkline spark in sheet.sparklines) {
-      if (spark.anchor.col == col && spark.anchor.row == row) {
-        _paintSparkline(canvas, cell, spark);
-        break;
-      }
+    if (sheet.sparklines.isNotEmpty) {
+      final byCell = _sparklinesByCell ??= {
+        for (final spark in sheet.sparklines.reversed)
+          (spark.anchor.col, spark.anchor.row): spark,
+      };
+      if (byCell[key] case final spark?) _paintSparkline(canvas, cell, spark);
     }
     if (_listValidationAt(col, row) != null) {
       final Rect arrow = _validationArrowRect(col, row);
@@ -2393,6 +2419,71 @@ class RenderSheetGrid extends RenderBox
         Paint()..color = const Color(0xFF333333),
       );
     }
+  }
+
+  void _paintGridHeader(
+    Canvas canvas,
+    Rect rect,
+    int index, {
+    required bool column,
+    required bool selected,
+  }) {
+    final key = (
+      column,
+      index,
+      rect.width,
+      _theme.headerText,
+      _theme.fontFamily,
+    );
+    var paragraph = _headerLabels[key];
+    if (paragraph == null) {
+      if (_headerLabels.length >= 256) {
+        _headerLabels.remove(_headerLabels.keys.first)!.dispose();
+      }
+      final a1 = column ? SmlCellRef(index, 0).a1 : '';
+      final label = column ? a1.substring(0, a1.length - 1) : '${index + 1}';
+      paragraph = _headerLabels[key] = OfficeChrome.layoutSheetHeaderLabel(
+        label,
+        rect.width,
+        _theme.headerText,
+        _theme.fontFamily,
+      );
+    }
+    OfficeChrome.paintSheetHeader(
+      canvas,
+      rect: rect,
+      label: '',
+      theme: _theme,
+      selected: selected,
+      preparedLabel: paragraph,
+    );
+  }
+
+  void _paintFormulaBar(Canvas canvas, List<(FormulaRefSpan, Color)> refs) {
+    void paintOn(Canvas target) => OfficeChrome.paintFormulaBar(
+      target,
+      size,
+      formulaBar,
+      nameBox: nameBox,
+      theme: _theme,
+      fontFamily: _theme.fontFamily,
+      rtl: _rtl,
+      highlights: [
+        for (final (span, color) in refs) (span.start, span.end, color),
+      ],
+    );
+    if (editing) {
+      paintOn(canvas);
+      return;
+    }
+    if (_formulaBarPicture == null || _formulaBarWidth != size.width) {
+      _clearFormulaBarPicture();
+      final recorder = ui.PictureRecorder();
+      paintOn(Canvas(recorder));
+      _formulaBarPicture = recorder.endRecording();
+      _formulaBarWidth = size.width;
+    }
+    canvas.drawPicture(_formulaBarPicture!);
   }
 
   void _paintSparkline(Canvas canvas, Rect cell, SmlSparkline spark) {
@@ -2963,19 +3054,7 @@ class RenderSheetGrid extends RenderBox
         ? FormulaRefStyle.colored(editText)
         : const <(FormulaRefSpan, Color)>[];
     if (config.showFormulaBar) {
-      OfficeChrome.paintFormulaBar(
-        canvas,
-        size,
-        formulaBar,
-        nameBox: nameBox,
-        theme: _theme,
-        fontFamily: _theme.fontFamily,
-        rtl: _rtl,
-        highlights: <(int, int, Color)>[
-          for (final (FormulaRefSpan span, Color color) in formulaRefs)
-            (span.start, span.end, color),
-        ],
-      );
+      _paintFormulaBar(canvas, formulaRefs);
     }
     final int firstCol = _columnAt(viewport.origin.dx / viewport.scale);
     final int firstRow = _rowAt(viewport.origin.dy / viewport.scale);
@@ -3043,12 +3122,11 @@ class RenderSheetGrid extends RenderBox
     _paintSheetDrawings(canvas);
     if (config.showGridHeaders) {
       void paintColHeader(int c) {
-        OfficeChrome.paintSheetHeader(
+        _paintGridHeader(
           canvas,
-          rect: Rect.fromLTWH(_colLeft(c), _barH, _colWAt(c), _headH),
-          label: SmlCellRef(c, 0).a1.replaceAll(RegExp(r'\d'), ''),
-          theme: _theme,
-          fontFamily: _theme.fontFamily,
+          Rect.fromLTWH(_colLeft(c), _barH, _colWAt(c), _headH),
+          c,
+          column: true,
           selected: config.allowsSelection && c >= selC0 && c <= selC1,
         );
       }
@@ -3057,12 +3135,11 @@ class RenderSheetGrid extends RenderBox
         if (_rowHAt(r) <= 0) {
           return;
         }
-        OfficeChrome.paintSheetHeader(
+        _paintGridHeader(
           canvas,
-          rect: Rect.fromLTWH(_rowHeadLeft, _rowTopY(r), _headW, _rowHAt(r)),
-          label: '${r + 1}',
-          theme: _theme,
-          fontFamily: _theme.fontFamily,
+          Rect.fromLTWH(_rowHeadLeft, _rowTopY(r), _headW, _rowHAt(r)),
+          r,
+          column: false,
           selected: config.allowsSelection && r >= selR0 && r <= selR1,
         );
       }

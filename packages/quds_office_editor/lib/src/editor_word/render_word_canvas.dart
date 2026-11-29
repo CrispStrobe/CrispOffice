@@ -920,6 +920,7 @@ class RenderWordCanvas extends RenderBox
   final _tableGeometry = <LaidOutPage, List<_TableGeom>>{};
 
   final _pageProofingPictures = <LaidOutPage, ui.Picture>{};
+  final _pageDecorationPictures = <LaidOutPage, ui.Picture>{};
   final _pageBackdrops = <(Size, Color, Color), ui.Picture>{};
   final _rulerTicks = WordRulerTickCache();
   late final _scrollMotion = ViewportScrollMotion(
@@ -943,7 +944,15 @@ class RenderWordCanvas extends RenderBox
       picture.dispose();
     }
     _pageProofingPictures.clear();
+    _clearPageDecorations();
     super.markNeedsPaint();
+  }
+
+  void _clearPageDecorations() {
+    for (final picture in _pageDecorationPictures.values) {
+      picture.dispose();
+    }
+    _pageDecorationPictures.clear();
   }
 
   @override
@@ -960,6 +969,7 @@ class RenderWordCanvas extends RenderBox
     for (final picture in _pageBackdrops.values) {
       picture.dispose();
     }
+    _clearPageDecorations();
     _scrollTipPainter?.dispose();
     _clearTextPainters();
     _proofingPaths.clear();
@@ -3905,7 +3915,6 @@ class RenderWordCanvas extends RenderBox
       canvas.translate(pageLeft, top);
       canvas.scale(scale);
       canvas.clipRect(Rect.fromLTWH(0, 0, page.width, page.height));
-      _paintWatermark(canvas, page);
       // Use page-local coordinates and allow for antialiasing at the viewport
       // edge. Cached page text still records the whole page for later scrolls.
       final viewportInk = Rect.fromLTWH(
@@ -3921,7 +3930,7 @@ class RenderWordCanvas extends RenderBox
               viewportInk.bottom >= page.height
           ? null
           : viewportInk;
-      _paintFrames(canvas, page, paintHandles: false, visibleInk: visibleInk);
+      _paintPageDecorations(canvas, page, visibleInk);
       _paintSelectedTables(canvas, page);
       _paintTableBandChrome(canvas, page);
       if (_pageUsesHeaderFooterStory(page)) {
@@ -3956,10 +3965,7 @@ class RenderWordCanvas extends RenderBox
         final searchOnPage = _searchMayPaintOn(page);
         final hasProofing =
             proofingLookup != null || proofingFindings.isNotEmpty;
-        if (hasProofing &&
-            zoteroRanges.isEmpty &&
-            !searchOnPage &&
-            page.frames.isEmpty) {
+        if (hasProofing && zoteroRanges.isEmpty && !searchOnPage) {
           _paintPageProofing(canvas, page);
         } else if (zoteroRanges.isNotEmpty || searchOnPage || hasProofing) {
           final lines = page.lines;
@@ -4223,28 +4229,46 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _paintPageProofing(Canvas canvas, LaidOutPage page) {
-    if (_pageProofingPictures[page] case final picture?) {
+    _paintRecordedPageLayer(canvas, page, _pageProofingPictures, (recording) {
+      late final owners = _frameOwners(page);
+      for (final line in page.lines) {
+        final findings = _proofingFor(line.sourceParagraph);
+        if (findings == null || findings.isEmpty) continue;
+        final clip = page.frames.isEmpty
+            ? null
+            : _overlayCellClip(page, line, owners);
+        if (clip != null) {
+          recording.save();
+          recording.clipRect(clip);
+        }
+        _paintLineProofing(recording, page, line, findings);
+        if (clip != null) recording.restore();
+      }
+    });
+  }
+
+  void _paintRecordedPageLayer(
+    Canvas canvas,
+    LaidOutPage page,
+    Map<LaidOutPage, ui.Picture> cache,
+    void Function(Canvas recording) paint,
+  ) {
+    if (cache[page] case final picture?) {
       canvas.drawPicture(picture);
       return;
     }
     final recorder = ui.PictureRecorder();
-    final recording = Canvas(recorder);
-    for (final line in page.lines) {
-      final findings = _proofingFor(line.sourceParagraph);
-      if (findings != null && findings.isNotEmpty) {
-        _paintLineProofing(recording, page, line, findings);
-      }
-    }
+    paint(Canvas(recorder));
     final picture = recorder.endRecording();
     canvas.drawPicture(picture);
     if (picture.approximateBytesUsed > 1024 * 1024) {
       picture.dispose();
       return;
     }
-    if (_pageProofingPictures.length >= _maxTextPicturePages) {
-      _pageProofingPictures.remove(_pageProofingPictures.keys.first)!.dispose();
+    if (cache.length >= _maxTextPicturePages) {
+      cache.remove(cache.keys.first)!.dispose();
     }
-    _pageProofingPictures[page] = picture;
+    cache[page] = picture;
   }
 
   void _paintLineProofing(
@@ -4941,6 +4965,46 @@ class RenderWordCanvas extends RenderBox
           );
         }
       }
+    }
+  }
+
+  void _paintPageDecorations(
+    Canvas canvas,
+    LaidOutPage page,
+    Rect? visibleInk,
+  ) {
+    if (_pageDecorationPictures[page] case final picture?
+        when caret.isCollapsed &&
+            selectedTable == null &&
+            selectedTableBand == null &&
+            selectedFrame == null &&
+            !_editingHeaderFooter) {
+      canvas.drawPicture(picture);
+      return;
+    }
+    if (page.frames.isEmpty && document.watermark.isEmpty) return;
+    final staticDecorations =
+        caret.isCollapsed &&
+        selectedTable == null &&
+        selectedTableBand == null &&
+        selectedFrame == null &&
+        !_editingHeaderFooter &&
+        page.frames.length <= 512 &&
+        !page.frames.any(
+          (box) =>
+              (box.visual != null && box.kind != LaidOutBoxKind.tableCell) ||
+              box.kind == LaidOutBoxKind.equation,
+        );
+    if (staticDecorations) {
+      _paintRecordedPageLayer(canvas, page, _pageDecorationPictures, (
+        recording,
+      ) {
+        _paintWatermark(recording, page);
+        _paintFrames(recording, page, paintHandles: false);
+      });
+    } else {
+      _paintWatermark(canvas, page);
+      _paintFrames(canvas, page, paintHandles: false, visibleInk: visibleInk);
     }
   }
 

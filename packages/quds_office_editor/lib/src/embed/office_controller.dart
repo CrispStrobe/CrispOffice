@@ -2927,7 +2927,7 @@ class WordEditorController extends OfficeController {
       moveParagraph(delta, extend: extend);
       return;
     }
-    final next = layout.bodyLineAtOffset(current.position, delta);
+    final next = _navigableBodyLineAtOffset(layout, current.position, delta);
     if (next == null) return;
     if (!extend) {
       final WmlVisual? between = _visualBetweenLines(current.line, next);
@@ -8247,7 +8247,7 @@ class WordEditorController extends OfficeController {
     required bool toRight,
     required bool extend,
   }) {
-    final next = layout.bodyLineAtOffset(position, toRight ? 1 : -1);
+    final next = _navigableBodyLineAtOffset(layout, position, toRight ? 1 : -1);
     if (next == null) {
       if (!extend) {
         _selectNeighborVisual(toRight ? 1 : -1, requireEdge: true);
@@ -8274,6 +8274,34 @@ class WordEditorController extends OfficeController {
     selectedVisual = null;
     _syncImeSelection(paragraph: _bodyParagraphOf(next));
     notifyListeners();
+  }
+
+  LaidOutLine? _navigableBodyLineAtOffset(
+    LaidOutDocument layout,
+    WordBodyLinePosition position,
+    int delta,
+  ) {
+    final direction = delta.sign;
+    var remaining = delta.abs();
+    var offset = direction;
+    late final paragraphs = _paragraphs;
+    while (true) {
+      final line = layout.bodyLineAtOffset(position, offset);
+      if (line == null) return null;
+      if (line.glyphs.isEmpty && line.paragraphIndex >= 0) {
+        final paragraph =
+            _bodyParagraphOf(line) ??
+            (line.paragraphIndex < paragraphs.length
+                ? paragraphs[line.paragraphIndex]
+                : null);
+        if (paragraph != null && _isEmptyVerticalContinuation(paragraph)) {
+          offset += direction;
+          continue;
+        }
+      }
+      if (--remaining == 0) return line;
+      offset += direction;
+    }
   }
 
   WmlVisual? _visualBetweenLines(LaidOutLine a, LaidOutLine b) {

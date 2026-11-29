@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -30,6 +31,26 @@ class _CountingDocument extends WmlDocument {
     paragraphScans++;
     return super.paragraphs;
   }
+}
+
+class _CountingComments extends ListBase<SmlComment> {
+  final entries = <SmlComment>[];
+  var reads = 0;
+
+  @override
+  int get length => entries.length;
+
+  @override
+  set length(int value) => entries.length = value;
+
+  @override
+  SmlComment operator [](int index) {
+    reads++;
+    return entries[index];
+  }
+
+  @override
+  void operator []=(int index, SmlComment comment) => entries[index] = comment;
 }
 
 Future<void> _scroll(
@@ -420,4 +441,111 @@ void main() {
       expect(document.paragraphScans, greaterThan(scans));
     },
   );
+
+  testWidgets('Excel indexes comments across newly visible row bands', (
+    tester,
+  ) async {
+    final comments = _CountingComments();
+    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1, comments: comments);
+    for (var row = 0; row < 180; row++) {
+      final ref = SmlCellRef(0, row);
+      sheet.cell(ref).value = 'Row $row';
+      comments.entries.add(SmlComment(ref: ref, text: 'Note'));
+    }
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SheetGrid(
+          sheet: sheet,
+          selection: SelectionMatrix(),
+          viewport: VirtualViewport(),
+        ),
+      ),
+    );
+    final target = find.byType(SheetGrid);
+    expect(comments.reads, comments.length);
+    for (var i = 0; i < 8; i++) {
+      await _scroll(
+        tester,
+        target,
+        const Offset(0, 85),
+        kind: PointerDeviceKind.trackpad,
+      );
+    }
+    expect(comments.reads, comments.length);
+    comments.entries.removeAt(40);
+    tester.renderObject<RenderSheetGrid>(target).markNeedsPaint();
+    await tester.pump();
+    expect(comments.reads, 180 + comments.length);
+  });
+
+  testWidgets('Word reuses clipped proofing ink inside table cells', (
+    tester,
+  ) async {
+    final paragraph = WmlParagraph(inlines: [WmlRun(text: 'Revieew')]);
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlTable(
+              grid: [120],
+              rows: [
+                WmlTableRow(
+                  cells: [
+                    WmlTableCell(blocks: [paragraph]),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final layout = WordLayoutEngine(font: null).layout(document);
+    expect(layout.pages.first.frames, isNotEmpty);
+    final finding = OfficeProofingFinding(
+      documentId: 'doc',
+      blockId: 'cell',
+      revision: 1,
+      providerId: 'test',
+      start: 0,
+      end: 7,
+      originalText: 'Revieew',
+      ruleId: 'spell',
+      message: 'Review',
+      category: OfficeProofingCategory.spelling,
+    );
+    var lookups = 0;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: WordCanvas(
+          document: document,
+          laidOut: layout,
+          caret: CaretEngine(),
+          viewport: VirtualViewport(),
+          onViewportChanged: () {},
+          proofingLookup: (_) {
+            lookups++;
+            return [finding];
+          },
+        ),
+      ),
+    );
+    final target = find.byType(WordCanvas);
+    final initial = lookups;
+    expect(initial, greaterThan(0));
+    for (var i = 0; i < 4; i++) {
+      await _scroll(
+        tester,
+        target,
+        const Offset(0, 30),
+        kind: PointerDeviceKind.trackpad,
+      );
+    }
+    expect(lookups, initial);
+    tester.renderObject<RenderWordCanvas>(target).markNeedsPaint();
+    await tester.pump();
+    expect(lookups, greaterThan(initial));
+  });
 }
