@@ -3001,6 +3001,34 @@ void main() {
     );
   });
 
+  test('XLSX PDF extracts a single-line mixed-weight label as one string', () {
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 200);
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t xml:space="preserve">Adjustment (</t></r>'
+      '<r><rPr><b/></rPr><t>25%</t></r>'
+      '<r><t>)</t></r>'
+      '</si></sst>',
+    );
+    sheet.cellA1('A1')
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0);
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final page = PdfFile.open(
+      OfficePrint.workbook(book, font: font),
+    ).displayList(0);
+    expect(page.runs.map((run) => run.text), ['Adjustment (25%)']);
+    expect(
+      page.ops.whereType<PdfDrawText>().map((op) => op.text),
+      contains('%'),
+    );
+  });
+
   test('wrapped XLSX PDF text retains and measures each rich run', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
       ..pageSetup = SmlPageSetup()

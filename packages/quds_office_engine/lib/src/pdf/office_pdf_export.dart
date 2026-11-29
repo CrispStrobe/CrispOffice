@@ -2789,15 +2789,23 @@ abstract final class OfficePdfExport {
                       };
                   // Use the full source label only when it fits inside this
                   // cell and page. A clipped label exports its visible fragment.
+                  final sameBaselineRichLabel =
+                      authoredRows &&
+                      rich.isNotEmpty &&
+                      rich.every(
+                        (run) => run.size == largest && run.baselineOffset == 0,
+                      );
                   final preserveLabel =
-                      nativePlain &&
+                      (nativePlain || sameBaselineRichLabel) &&
                       !splitLabel &&
                       runX >= cellLeft &&
                       runX + width <= cellRight;
                   if (preserveLabel) {
-                    // Preserve the displayed number as a unit when individual
-                    // rounded glyph advances would break PDF text extraction.
-                    sink.canvas.beginActualText(runs.single.text);
+                    // Keep neighboring runs in reading order even when
+                    // synthetic bold draws parts of the label twice.
+                    sink.canvas.beginActualText(
+                      nativePlain ? runs.single.text : shown.text,
+                    );
                   }
                   for (final run in runs) {
                     final start = runX;
