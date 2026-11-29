@@ -23,6 +23,9 @@ import 'sheet_scroll_extent.dart';
 
 enum _HeaderDrag { none, rows, columns }
 
+typedef _DrawingPane = (bool frozenRows, bool frozenCols);
+typedef _DrawingSpan = ({int index, double top, double bottom});
+
 /// Class SheetGrid.
 class SheetGrid extends LeafRenderObjectWidget {
   /// SheetGrid API.
@@ -547,6 +550,7 @@ class RenderSheetGrid extends RenderBox
   Set<(int, int)>? _commentCoordinates;
   Map<(int, int), SmlSparkline>? _sparklinesByCell;
   final _panePictures = <(bool, bool), _SheetPanePictures>{};
+  Map<_DrawingPane, _SheetDrawingIndex>? _drawingIndices;
   late final _scrollMotion = ViewportScrollMotion(
     _panViewport,
     () => viewport.origin,
@@ -575,6 +579,7 @@ class RenderSheetGrid extends RenderBox
     _conditionalResolver = null;
     _commentCoordinates = null;
     _sparklinesByCell = null;
+    _drawingIndices = null;
     _clearFormulaBarPicture();
     _clearPanePictures();
     super.markNeedsPaint();
@@ -2743,20 +2748,68 @@ class RenderSheetGrid extends RenderBox
     );
   }
 
+  _DrawingPane _drawingPane(SmlDrawing drawing) =>
+      (drawing.row < _fr, drawing.col < _fc);
+
+  Map<_DrawingPane, _SheetDrawingIndex> _indexSheetDrawings() {
+    final panes = <_DrawingPane, _SheetDrawingIndex>{};
+    for (var i = 0; i < sheet.drawings.length; i++) {
+      final drawing = sheet.drawings[i];
+      final pane = panes.putIfAbsent(
+        _drawingPane(drawing),
+        _SheetDrawingIndex.new,
+      );
+      final top = _rowTop(drawing.row) + drawing.offsetY;
+      final bottom = top + drawing.visual.height;
+      if (top.isFinite &&
+          bottom.isFinite &&
+          bottom > top &&
+          PaintOfficeVisual.hasBoundedPicturePaint(drawing.visual)) {
+        pane.pictures.add((index: i, top: top, bottom: bottom));
+      } else {
+        pane.otherDrawings.add(i);
+      }
+    }
+    for (final pane in panes.values) {
+      pane.prepare();
+    }
+    return panes;
+  }
+
   void _paintSheetDrawings(Canvas canvas) {
-    void paintPane(Rect clip, bool Function(SmlDrawing drawing) include) {
-      if (clip.width <= 0 || clip.height <= 0) {
+    if (sheet.drawings.isEmpty) return;
+    final panes = _drawingIndices ??= _indexSheetDrawings();
+    final selectedIndex = config.allowsSelection ? selectedDrawingIndex : null;
+    final selectedPane =
+        selectedIndex != null &&
+            selectedIndex >= 0 &&
+            selectedIndex < sheet.drawings.length
+        ? _drawingPane(sheet.drawings[selectedIndex])
+        : null;
+    void paintPane(Rect clip, _DrawingPane key) {
+      final pane = panes[key];
+      if (pane == null || clip.width <= 0 || clip.height <= 0) {
         return;
       }
+      final scrollY = key.$1 ? 0.0 : viewport.origin.dy;
+      final shift = scrollY - _barH - _headH;
+      const overscan = PaintOfficeVisual.pictureOverscan;
+      final indices = pane.visible(
+        (clip.top + shift - overscan) / viewport.scale,
+        (clip.bottom + shift + overscan) / viewport.scale,
+      );
+      if (selectedPane == key && !indices.contains(selectedIndex)) {
+        indices.add(selectedIndex!);
+      }
+      if (indices.isEmpty) return;
+      // Worksheet order determines which drawing appears on top.
+      indices.sort();
       canvas.save();
       canvas.clipRect(clip);
-      for (int i = 0; i < sheet.drawings.length; i++) {
+      for (final i in indices) {
         final SmlDrawing drawing = sheet.drawings[i];
-        if (!include(drawing)) {
-          continue;
-        }
         final Rect box = _drawingRect(drawing);
-        final selected = config.allowsSelection && selectedDrawingIndex == i;
+        final selected = selectedIndex == i;
         if (!selected &&
             PaintOfficeVisual.pictureOutsideViewport(
               drawing.visual,
@@ -2785,27 +2838,15 @@ class RenderSheetGrid extends RenderBox
       canvas.restore();
     }
 
-    paintPane(
-      _unfrozenRect,
-      (SmlDrawing drawing) => drawing.col >= _fc && drawing.row >= _fr,
-    );
+    paintPane(_unfrozenRect, (false, false));
     if (_fr > 0) {
-      paintPane(
-        _frozenRowScrollRect,
-        (SmlDrawing drawing) => drawing.row < _fr && drawing.col >= _fc,
-      );
+      paintPane(_frozenRowScrollRect, (true, false));
     }
     if (_fc > 0) {
-      paintPane(
-        _frozenColBand,
-        (SmlDrawing drawing) => drawing.col < _fc && drawing.row >= _fr,
-      );
+      paintPane(_frozenColBand, (false, true));
     }
     if (_fr > 0 && _fc > 0) {
-      paintPane(
-        _frozenCornerRect,
-        (SmlDrawing drawing) => drawing.col < _fc && drawing.row < _fr,
-      );
+      paintPane(_frozenCornerRect, (true, true));
     }
   }
 
@@ -3241,7 +3282,42 @@ typedef _CellTextLayout = ({
   double maxWidth,
 });
 
-/// Prefix sums for the sparse authored size overrides used by the grid.
+/// Vertical picture bounds in worksheet coordinates, grouped by frozen pane.
+final class _SheetDrawingIndex {
+  final pictures = <_DrawingSpan>[];
+  final otherDrawings = <int>[];
+  final _prefixBottoms = <double>[];
+
+  void prepare() {
+    pictures.sort((a, b) => a.top.compareTo(b.top));
+    var bottom = double.negativeInfinity;
+    for (final picture in pictures) {
+      bottom = math.max(bottom, picture.bottom);
+      _prefixBottoms.add(bottom);
+    }
+  }
+
+  List<int> visible(double top, double bottom) {
+    // Find the first picture that could reach the viewport, even if its
+    // anchor is several rows above it.
+    var low = 0;
+    var high = pictures.length;
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+      if (_prefixBottoms[middle] < top) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return [
+      ...otherDrawings,
+      for (var i = low; i < pictures.length && pictures[i].top <= bottom; i++)
+        if (pictures[i].bottom >= top) pictures[i].index,
+    ];
+  }
+}
+
 final class _SheetPanePictures {
   _SheetPanePictures({
     required this.firstColumn,
@@ -3277,6 +3353,7 @@ final class _SheetBandPictures {
   }
 }
 
+/// Prefix sums for the sparse authored size overrides used by the grid.
 final class _SheetAxisOffsets {
   _SheetAxisOffsets(Map<int, double> sizes, this.defaultSize, int limit)
     : _indices =

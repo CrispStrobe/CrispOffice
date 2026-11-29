@@ -33,8 +33,8 @@ class _CountingDocument extends WmlDocument {
   }
 }
 
-class _CountingComments extends ListBase<SmlComment> {
-  final entries = <SmlComment>[];
+class _CountingList<T> extends ListBase<T> {
+  final entries = <T>[];
   var reads = 0;
 
   @override
@@ -44,18 +44,18 @@ class _CountingComments extends ListBase<SmlComment> {
   set length(int value) => entries.length = value;
 
   @override
-  SmlComment operator [](int index) {
+  T operator [](int index) {
     reads++;
     return entries[index];
   }
 
   @override
-  void operator []=(int index, SmlComment comment) => entries[index] = comment;
+  void operator []=(int index, T value) => entries[index] = value;
 }
 
 class _TrackedPicture extends OfficeVisual {
-  _TrackedPicture()
-    : super(kind: OfficeVisualKind.picture, width: 120, height: 64);
+  _TrackedPicture({double height = 64})
+    : super(kind: OfficeVisualKind.picture, width: 120, height: height);
 
   var reads = 0;
 
@@ -138,6 +138,108 @@ void main() {
       expect(offscreen.reads, greaterThan(0));
     });
   }
+
+  testWidgets('Excel only visits pictures near each scrolling pane', (
+    tester,
+  ) async {
+    final drawings = _CountingList<SmlDrawing>();
+    final sheet = SmlWorksheet(
+      name: 'Pictures',
+      sheetId: 1,
+      freezeRows: 2,
+      freezeCols: 2,
+      drawings: drawings,
+    );
+    final tall = _TrackedPicture(height: 1400);
+    final frozen = _TrackedPicture();
+    final moving = _TrackedPicture();
+    drawings.entries.addAll([
+      for (var row = 3200; row >= 200; row -= 2)
+        SmlDrawing(visual: _TrackedPicture(), col: row % 4, row: row),
+      SmlDrawing(visual: tall, col: 3, row: 2),
+      SmlDrawing(visual: frozen, col: 0, row: 0),
+      SmlDrawing(visual: moving, col: 1, row: 80),
+    ]);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SheetGrid(
+          sheet: sheet,
+          selection: SelectionMatrix(),
+          viewport: VirtualViewport(),
+        ),
+      ),
+    );
+    final target = find.byType(SheetGrid);
+    drawings.reads = 0;
+    frozen.reads = 0;
+    tall.reads = 0;
+    for (var i = 0; i < 8; i++) {
+      await _scroll(
+        tester,
+        target,
+        const Offset(0, 170),
+        kind: PointerDeviceKind.trackpad,
+      );
+    }
+    expect(drawings.reads, lessThan(100));
+    expect(tall.reads, greaterThan(0));
+    expect(frozen.reads, greaterThan(0));
+    expect(moving.reads, greaterThan(0));
+
+    final inserted = _TrackedPicture();
+    drawings.entries.add(SmlDrawing(visual: inserted, col: 2, row: 80));
+    tester.renderObject<RenderSheetGrid>(target).markNeedsPaint();
+    await tester.pump();
+    expect(inserted.reads, greaterThan(0));
+  });
+
+  testWidgets('Word reuses Find highlights while panning a selection', (
+    tester,
+  ) async {
+    final document = WmlDocument.empty(text: 'Match in a selected paragraph');
+    final viewport = VirtualViewport();
+    final hits = _CountingList<OfficeFindHit>();
+    hits.entries.addAll([
+      for (var paragraph = 0; paragraph < 2000; paragraph++)
+        OfficeFindHit(
+          kind: OpcPackageKindHint.word,
+          preview: 'Match',
+          paragraphIndex: paragraph,
+          end: 5,
+        ),
+    ]);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: WordCanvas(
+          document: document,
+          laidOut: WordLayoutEngine(font: null).layout(document),
+          caret: CaretEngine()
+            ..selectParagraph('Match in a selected paragraph'),
+          viewport: viewport,
+          onViewportChanged: () {},
+          findHits: hits,
+        ),
+      ),
+    );
+    final target = find.byType(WordCanvas);
+    expect(hits.reads, 2000);
+    for (var i = 0; i < 6; i++) {
+      await _scroll(
+        tester,
+        target,
+        const Offset(0, 8),
+        kind: PointerDeviceKind.trackpad,
+      );
+    }
+    expect(viewport.origin.dy, greaterThan(0));
+    expect(hits.reads, 2000);
+    hits.entries.removeAt(0);
+    tester.renderObject<RenderWordCanvas>(target).markNeedsPaint();
+    await tester.pump();
+    expect(hits.reads, 3999);
+  });
 
   for (final word in [true, false]) {
     testWidgets(
@@ -514,7 +616,7 @@ void main() {
   testWidgets('Excel indexes comments across newly visible row bands', (
     tester,
   ) async {
-    final comments = _CountingComments();
+    final comments = _CountingList<SmlComment>();
     final sheet = SmlWorksheet(name: 'Notes', sheetId: 1, comments: comments);
     for (var row = 0; row < 180; row++) {
       final ref = SmlCellRef(0, row);

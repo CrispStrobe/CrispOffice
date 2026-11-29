@@ -930,6 +930,8 @@ class RenderWordCanvas extends RenderBox
   final _formattingMarkPainters = <(String, Color, String?), TextPainter>{};
   TextPainter? _scrollTipPainter;
   String? _scrollTipLabel;
+  (int, int)? _findHitParagraphRange;
+  Map<int, List<(int, OfficeFindHit)>>? _findHitsByParagraph;
 
   /// Caret visibility changes do not invalidate page content.
   void repaintCaret() => super.markNeedsPaint();
@@ -939,6 +941,7 @@ class RenderWordCanvas extends RenderBox
     _bodyParagraphsSnapshot = null;
     _bodyRevisionPaintIndex = null;
     _zoteroPaintIndex = null;
+    _findHitsByParagraph = null;
     // A model or proofing update may mutate findings behind the lookup.
     for (final picture in _pageProofingPictures.values) {
       picture.dispose();
@@ -4543,6 +4546,9 @@ class RenderWordCanvas extends RenderBox
 
   Map<int, List<(int, OfficeFindHit)>> _findHitsInSelection() {
     final selection = caret.normalizedRange;
+    final range = (selection.startPara, selection.endPara);
+    final cached = _findHitsByParagraph;
+    if (cached != null && _findHitParagraphRange == range) return cached;
     final hits = <int, List<(int, OfficeFindHit)>>{};
     for (var index = 0; index < findHits.length; index++) {
       final hit = findHits[index];
@@ -4553,7 +4559,8 @@ class RenderWordCanvas extends RenderBox
         hits.putIfAbsent(paragraph, () => []).add((index, hit));
       }
     }
-    return hits;
+    _findHitParagraphRange = range;
+    return _findHitsByParagraph = hits;
   }
 
   void _paintFindHits(

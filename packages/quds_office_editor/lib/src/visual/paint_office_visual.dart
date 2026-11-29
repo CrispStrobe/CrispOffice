@@ -244,17 +244,22 @@ class VisualImageCache {
 
 /// Class PaintOfficeVisual.
 abstract final class PaintOfficeVisual {
-  /// Whether a picture and its border are wholly outside the visible area.
+  static const double pictureOverscan = 24;
+
   /// Rotated pictures and shadows can reach beyond the authored rectangle.
+  static bool hasBoundedPicturePaint(OfficeVisual visual) =>
+      visual.isPicture &&
+      !visual.picture.shadow &&
+      visual.picture.rotationDeg.abs() <= 0.05;
+
+  /// Whether a picture and its border are wholly outside the visible area.
   static bool pictureOutsideViewport(
     OfficeVisual visual,
     Rect picture,
     Rect viewport,
   ) =>
-      visual.isPicture &&
-      !visual.picture.shadow &&
-      visual.picture.rotationDeg.abs() <= 0.05 &&
-      !viewport.inflate(24).overlaps(picture);
+      hasBoundedPicturePaint(visual) &&
+      !viewport.inflate(pictureOverscan).overlaps(picture);
 
   /// paint API.
   static void paint(
