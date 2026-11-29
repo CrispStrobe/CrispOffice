@@ -2616,11 +2616,20 @@ class RenderWordCanvas extends RenderBox
     final (pageIndex, local) = _hitPage(globalToLocal(globalPosition));
     if (pageIndex < 0 || pageIndex >= laidOut.pages.length) return null;
     final page = laidOut.pages[pageIndex];
-    if (page.headerBand.contains(local.dx, local.dy) ||
+    if (local.dx < 0 ||
+        local.dx > page.width ||
+        local.dy < 0 ||
+        local.dy > page.height ||
+        page.headerBand.contains(local.dx, local.dy) ||
         page.footerBand.contains(local.dx, local.dy)) {
       return null;
     }
-    return _lineAt(page, local)?.sourceParagraph;
+    final paragraph = _lineAt(page, local)?.sourceParagraph;
+    if (paragraph != null) return paragraph;
+    // Blank paragraphs occupy vertical space but have no painted line.
+    return document.sections[page.sectionIndex].blocks
+        .whereType<WmlParagraph>()
+        .firstOrNull;
   }
 
   LaidOutLine? _lineAt(LaidOutPage page, Offset local) {

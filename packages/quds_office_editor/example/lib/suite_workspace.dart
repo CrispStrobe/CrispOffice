@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:desktop_drop/desktop_drop.dart' as desktop;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -375,6 +376,31 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _rebuild();
   }
 
+  final _wordViewportPage = ValueNotifier<int>(0);
+  late final _wordStatusChanges = Listenable.merge([_word, _wordViewportPage]);
+  double _wordPointerScale = 1;
+
+  void _wordViewportChanged() {
+    final page = _word.visiblePageIndex;
+    final previousPage = _wordViewportPage.value;
+    _wordViewportPage.value = page;
+    final scale = _word.viewport.scale;
+    if (_wordPointerScale != scale) {
+      _wordPointerScale = scale;
+      _word.refreshView();
+      return;
+    }
+    // Only the View ribbon's page navigation buttons depend on whether
+    // scrolling reached the first or last page.
+    final lastPage = _word.pageCount - 1;
+    if (_app == SuiteApp.word &&
+        _tab == _RibbonTab.view &&
+        ((previousPage == 0) != (page == 0) ||
+            (previousPage == lastPage) != (page == lastPage))) {
+      setState(() {});
+    }
+  }
+
   static const Duration _wordChromeSettle = Duration(milliseconds: 400);
   Timer? _wordChromeTimer;
   List<Object?>? _lastWordChromeKey;
@@ -408,7 +434,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       w.canRedo,
       w.isDirty,
       w.pageCount,
-      w.visiblePageIndex,
+      w.viewport.scale,
       at,
       w.documentCaret.isCollapsed,
       w.isEditingComment,
@@ -479,7 +505,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   void _rebuild() {
-    if (_app == SuiteApp.word) _lastWordChromeKey = _wordChromeKey();
+    if (_app == SuiteApp.word) {
+      _lastWordChromeKey = _wordChromeKey();
+      _wordPointerScale = _word.viewport.scale;
+      _wordViewportPage.value = _word.visiblePageIndex;
+    }
     _commentReviewTimer?.cancel();
     if (_commentContextMenu != null &&
         !(_commentContextIsCurrent?.call() ?? false)) {
@@ -638,6 +668,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   @override
   void dispose() {
+    _wordViewportPage.dispose();
     for (final access in _recentAccess.values) {
       unawaited(access.close());
     }
@@ -11385,6 +11416,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                         !_opening &&
                         (kIsWeb ||
                             !Platform.environment.containsKey('FLUTTER_TEST')),
+                    fileDropBuilder: !kIsWeb && Platform.isMacOS
+                        ? _wordDesktopDropTarget
+                        : null,
+                    onViewportChanged: _wordViewportChanged,
                     onImageDropRejected: () => _toast(
                       _t(
                         'Some images could not be imported. Use a supported image up to 12 MB.',
@@ -11487,6 +11522,50 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ),
       ),
     );
+  }
+
+  Widget _wordDesktopDropTarget(
+    Widget canvas,
+    Future<void> Function(Offset, List<WordDroppedFile>) importFiles,
+  ) {
+    // desktop_drop owns the macOS view registered for Finder file drags.
+    return desktop.DropTarget(
+      onDragDone: (event) => unawaited(
+        importFiles(event.globalPosition, [
+          for (final file in event.files.whereType<desktop.DropItemFile>())
+            (read) => _readWordDropFile(file, read),
+        ]),
+      ),
+      child: canvas,
+    );
+  }
+
+  Future<Uint8List?> _readWordDropFile(
+    desktop.DropItemFile file,
+    Future<Uint8List?> Function(String) read,
+  ) async {
+    final bookmark = file.extraAppleBookmark;
+    if (bookmark == null || bookmark.isEmpty) return read(file.path);
+    final drop = desktop.DesktopDrop.instance;
+    var accessed = false;
+    try {
+      try {
+        accessed = await drop.startAccessingSecurityScopedResource(
+          bookmark: bookmark,
+        );
+      } on PlatformException {
+        // Finder may also have granted direct access to this path.
+      }
+      return await read(file.path);
+    } finally {
+      if (accessed) {
+        try {
+          await drop.stopAccessingSecurityScopedResource(bookmark: bookmark);
+        } on PlatformException {
+          // A native bookmark failure must not discard an otherwise valid file.
+        }
+      }
+    }
   }
 
   Widget _wordPrintPreviewBanner() {
@@ -13612,7 +13691,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       // Caret paragraph and page change while typing without
                       // a workspace rebuild (see _rebuildWord).
                       child: _ThrottledStatusText(
-                        listenable: _word,
+                        listenable: _wordStatusChanges,
                         label: () => _opening
                             ? _openStatusLabel
                             : (_isSaving

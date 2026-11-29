@@ -201,6 +201,12 @@ class _WordContextIntent extends Intent {
   const _WordContextIntent();
 }
 
+/// A dropped file whose host may need to authorize access before reading.
+typedef WordDroppedFile =
+    Future<Uint8List?> Function(
+      Future<Uint8List?> Function(String path) readLocalPath,
+    );
+
 /// Embeddable Word surface with focus, IME, shortcuts, and chrome slots.
 class QudsWordEditor extends StatefulWidget {
   /// QudsWordEditor API.
@@ -215,6 +221,8 @@ class QudsWordEditor extends StatefulWidget {
     this.navigationBuilder,
     this.notesPaneBuilder,
     this.enableImageDrop = false,
+    this.fileDropBuilder,
+    this.onViewportChanged,
     this.onImageDropRejected,
     this.onSelectionChanged,
     this.onCommentContextMenuRequested,
@@ -266,6 +274,18 @@ class QudsWordEditor extends StatefulWidget {
 
   /// Allows importing images dragged onto the editable document canvas.
   final bool enableImageDrop;
+
+  /// Wraps the canvas with a host file-drop target. The host must keep any
+  /// needed file access available until the import callback completes.
+  final Widget Function(
+    Widget canvas,
+    Future<void> Function(Offset position, List<WordDroppedFile> files)
+    importFiles,
+  )?
+  fileDropBuilder;
+
+  /// Handles pointer-driven page and zoom changes independently of edits.
+  final VoidCallback? onViewportChanged;
 
   /// Called when a drop contains an image the editor cannot embed.
   final VoidCallback? onImageDropRejected;
@@ -325,6 +345,14 @@ class _QudsWordEditorState extends State<QudsWordEditor>
 
   Widget _withImageDrop(Widget canvas) {
     if (!widget.enableImageDrop || !_c.config.allowsMutation) return canvas;
+    if (widget.fileDropBuilder case final buildTarget?) {
+      return buildTarget(
+        canvas,
+        (position, files) => _receiveImageDrop(position, [
+          for (final file in files) () => file(WordImageImport.readLocalPath),
+        ]),
+      );
+    }
     return DropRegion(
       formats: const [Formats.fileUri, ...WordImageImport.formats],
       onDropOver: (event) {
@@ -343,42 +371,55 @@ class _QudsWordEditorState extends State<QudsWordEditor>
             : DropOperation.none;
       },
       onPerformDrop: (event) async {
-        // Request the items during the callback, then let the native drag
-        // finish while their bytes and pixels are processed asynchronously.
-        unawaited(_receiveImageDrop(event));
+        if (event.acceptedOperation != DropOperation.copy) return;
+        // Begin the reads during the native callback. Decoding can finish
+        // after the drag session has ended.
+        unawaited(
+          _receiveImageDrop(event.position.global, [
+            for (final item in event.session.items)
+              () async {
+                final reader = item.dataReader;
+                return reader == null
+                    ? null
+                    : WordImageImport.readBytes(reader, localFiles: true);
+              },
+          ]),
+        );
       },
       child: canvas,
     );
   }
 
-  Future<void> _receiveImageDrop(PerformDropEvent event) async {
-    if (_readingImageDrop ||
+  Future<void> _receiveImageDrop(
+    Offset position,
+    List<Future<Uint8List?> Function()> readers,
+  ) async {
+    if (!mounted ||
+        _readingImageDrop ||
+        !(_inputRoute?.isCurrent ?? true) ||
         !_c.canImportPictures ||
-        event.acceptedOperation != DropOperation.copy ||
-        event.session.items.length > WordImageImport.maxDropItems) {
+        readers.isEmpty ||
+        readers.length > WordImageImport.maxDropItems) {
       return;
     }
-    final items = List<DropItem>.of(event.session.items);
     final controller = _c;
+    final document = controller.document;
     final revision = controller.contentRevision;
     final render = _canvasKey.currentContext?.findRenderObject();
     final paragraph = render is RenderWordCanvas
-        ? render.bodyParagraphAt(event.position.global)
+        ? render.bodyParagraphAt(position)
         : null;
     if (paragraph == null) return;
     bool current() =>
         mounted &&
         identical(controller, _c) &&
+        identical(document, controller.document) &&
         (_inputRoute?.isCurrent ?? true) &&
         controller.canImportPictures &&
         controller.contentRevision == revision;
     _readingImageDrop = true;
     try {
-      final batches = await Future.wait([
-        for (final item in items)
-          if (item.dataReader case final reader?)
-            WordImageImport.readBytes(reader, localFiles: true),
-      ]);
+      final batches = await Future.wait([for (final read in readers) read()]);
       if (!current()) return;
       final pictures = <OfficeVisual>[];
       var size = 0;
@@ -403,7 +444,7 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         return;
       }
       _focus.requestFocus();
-      if (pictures.length != items.length) {
+      if (pictures.length != readers.length) {
         widget.onImageDropRejected?.call();
       }
     } finally {
@@ -1569,7 +1610,9 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                                   onBeginRulerEdit: _c.beginRulerEdit,
                                   onPreviewRulerEdit: _c.previewRulerEdit,
                                   onCommitRulerEdit: _c.commitRulerEdit,
-                                  onViewportChanged: _c.refreshView,
+                                  onViewportChanged:
+                                      widget.onViewportChanged ??
+                                      _c.refreshView,
                                   onChanged: () {
                                     _c.clearNoteEditingTarget();
                                     _focus.requestFocus();
