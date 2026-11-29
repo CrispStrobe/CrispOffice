@@ -2147,7 +2147,10 @@ abstract final class OfficePdfExport {
         // label spanning two rows in this grid.
         return 25;
       }
-      return (points + 1e-9).floorToDouble();
+      // Excel can store a fixed row one twip below a whole point
+      // and still lay it out at that whole point in print.
+      final snap = explicitHeight ? 0.05 : 0.0;
+      return (points + snap + 1e-9).floorToDouble();
     }
 
     double packedRowHeight(int row) {
@@ -3301,6 +3304,10 @@ abstract final class OfficePdfExport {
                           ? (align == _TextAlign.right ? 3 : 2) * scale
                           : 3 * cellInset) +
                       trailingIndent;
+                  final plainUnderline =
+                      rich.isEmpty &&
+                      (styles?.underlineAt(stored.styleIndex) ?? 'none') !=
+                          'none';
                   sink.drawText(
                     shown.text,
                     x + leftInset,
@@ -3314,9 +3321,12 @@ abstract final class OfficePdfExport {
                     maxWidth: textSpan - leftInset - rightInset,
                     nativeScale: native ? scale : null,
                     align: align,
+                    roundCenteredOriginDown: splitMerge,
                     lineAdvance: wrap ? lineAdvance : null,
                     authoredLineBottom: authoredLineBottom,
-                    richRuns: rich,
+                    richRuns: plainUnderline
+                        ? [plainLabelRun(stored, shown.text, size, color)]
+                        : rich,
                     sheetClip: clip,
                     wrapText: !authoredRows || wrap,
                     bold: stored.fontBold,
@@ -3526,6 +3536,7 @@ abstract final class OfficePdfExport {
       _ => 0,
     };
     if (lines == 0 || to <= from) return;
+    sink.canvas.endText();
     sink.canvas.setStrokeColor(run.color);
     sink.canvas.setLineWidth(math.max(0.3, run.size / 18));
     final offset = math.max(0.65, run.size / 8);
@@ -5341,6 +5352,7 @@ class _PageSink {
     bool wrapText = true,
     ({double left, double right})? sheetClip,
     ({SmlVAlign alignment, double height, bool wrap})? cellBox,
+    bool roundCenteredOriginDown = false,
   }) {
     if (text.isEmpty || size <= 0) {
       return;
@@ -5464,6 +5476,13 @@ class _PageSink {
             _TextAlign.center => slack / 2,
             _TextAlign.right => slack,
           };
+        }
+        if (roundCenteredOriginDown &&
+            align == _TextAlign.center &&
+            nativeScale != null) {
+          // Center the merged label on the unscaled printer grid before
+          // clipping any part that falls beyond this page band.
+          cx = (cx / nativeScale + 1e-9).floor() * nativeScale;
         }
         Set<ShapedGlyph>? hidden;
         if (sheetClip != null) {

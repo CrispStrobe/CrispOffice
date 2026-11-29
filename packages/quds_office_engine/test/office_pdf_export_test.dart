@@ -1862,29 +1862,31 @@ void main() {
   });
 
   test('print quantizes imported row heights before packing a page', () {
-    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
-      ..printArea = SmlRange.parse('A1:A3')
-      ..pageSetup = SmlPageSetup();
-    for (var row = 0; row < 3; row++) {
-      sheet.rowHeights[row] = SmlWorksheet.rowHeightFromExcel(20.75);
-      sheet.cell(SmlCellRef(0, row)).value = row;
+    for (final (height, expectedPages) in [(20.75, 1), (20.95, 2)]) {
+      final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+        ..printArea = SmlRange.parse('A1:A3')
+        ..pageSetup = SmlPageSetup();
+      for (var row = 0; row < 3; row++) {
+        sheet.rowHeights[row] = SmlWorksheet.rowHeightFromExcel(height);
+        sheet.cell(SmlCellRef(0, row)).value = row;
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+      final pdf = OfficePrint.workbook(
+        book,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 55, height: 81),
+          marginOverride: 10,
+        ),
+      );
+      expect(_pageCount(pdf), expectedPages);
+      expect(
+        SmlWorksheet.rowHeightToExcel(book.firstSheet.rowHeightAt(0)),
+        closeTo(height, 0.001),
+      );
     }
-    final book = SheetDeserializer().readBytes(
-      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
-    );
-    final pdf = OfficePrint.workbook(
-      book,
-      options: const PdfSheetPrintOptions(
-        useWorksheetPageSetup: true,
-        paperOverride: (width: 55, height: 81),
-        marginOverride: 10,
-      ),
-    );
-    expect(_pageCount(pdf), 1);
-    expect(
-      SmlWorksheet.rowHeightToExcel(book.firstSheet.rowHeightAt(0)),
-      closeTo(20.75, 0.001),
-    );
   });
 
   test(
@@ -3559,7 +3561,7 @@ void main() {
     expect(text.map((run) => run.text).join(), 'Heading');
   });
 
-  test('native single-line worksheet headings keep their underline', () {
+  test('native worksheet underlines follow wrapped and unwrapped labels', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="2"><font/><font><u/><sz val="11"/><name val="Arial"/></font></fonts>
@@ -3567,20 +3569,22 @@ void main() {
 </styleSheet>''');
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
       ..pageSetup = SmlPageSetup()
-      ..printArea = SmlRange.parse('A1');
-    sheet.cellA1('A1')
-      ..value = 'Heading'
-      ..styleIndex = 1;
-    final book = SheetDeserializer().readBytes(
-      SheetSerializer().writeBytes(
-        SmlWorkbook(sheets: [sheet], styles: styles),
-      ),
-    );
-    final bytes = OfficePrint.workbook(book);
-    expect(
-      _inflated(bytes).join(),
-      matches(RegExp(r' m\s+[-.\d]+ [-.\d]+ l\s+S')),
-    );
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 160)
+      ..setRowHeight(0, 64);
+    for (final (label, lines) in [('Heading', 1), ('Heading\nContinued', 2)]) {
+      sheet.cellA1('A1')
+        ..value = label
+        ..styleIndex = 1;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final bytes = OfficePrint.workbook(book);
+      final strokes = RegExp(r' m\s+[-.\d]+ [-.\d]+ l\s+S');
+      expect(strokes.allMatches(_inflated(bytes).join()), hasLength(lines));
+    }
   });
 
   test('XLSX PDF uses the size and underline of each rich text run', () {
