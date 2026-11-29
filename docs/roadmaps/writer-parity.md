@@ -79,7 +79,10 @@ downgrades explicitly.
   first cell's paragraph formatting.
 - Verified with 27 engine tests and 11 editor tests. LibreOffice Writer
   26.8.2.2 opened both exported DOCX files and preserved the table grid and
-  values in one file and native tab-separated paragraphs in the other.
+  values in one file and native tab-separated paragraphs in the other. It
+  preserved the bold test run in both. A live Studio integration test on
+  macOS 26.2 exercised both Documents ribbon conversion commands and Enter
+  to apply.
 
 Run engine tests from `packages/quds_office_engine` with
 `dart test test/word_table_conversion_test.dart`. The editor tests can also
