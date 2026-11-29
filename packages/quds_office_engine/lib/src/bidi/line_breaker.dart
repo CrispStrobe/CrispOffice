@@ -263,12 +263,13 @@ abstract final class LineBreaker {
           ),
         );
       } else if (hard || (atEnd && (lines.isEmpty || preserveFinalEmptyLine))) {
+        final offset = atEnd ? text.length : logical[i].logicalIndex;
         lines.add(
           BrokenLine(
             glyphs: const <ShapedGlyph>[],
             width: 0,
-            logicalStart: 0,
-            logicalEnd: 0,
+            logicalStart: offset,
+            logicalEnd: offset,
             justificationRatio: 0,
           ),
         );

@@ -916,6 +916,7 @@ class RenderWordCanvas extends RenderBox
 
   final _pageProofingPictures = <LaidOutPage, ui.Picture>{};
   final _pageBackdrops = <(Size, Color, Color), ui.Picture>{};
+  final _formattingMarkPainters = <(String, Color, String?), TextPainter>{};
   TextPainter? _scrollTipPainter;
   String? _scrollTipLabel;
 
@@ -972,6 +973,10 @@ class RenderWordCanvas extends RenderBox
     }
     _newTextPainters.clear();
     _reusedTextPainters.clear();
+    for (final painter in _formattingMarkPainters.values) {
+      painter.dispose();
+    }
+    _formattingMarkPainters.clear();
   }
 
   void _clearTextPictures() {
@@ -3794,6 +3799,9 @@ class RenderWordCanvas extends RenderBox
             pageWidth: laidOut.pages.first.width,
             marginRight: _marginRightOf(laidOut.pages.first),
           );
+          if (config.showFormattingMarks) {
+            _paintFormattingMarks(canvas, laidOut.pages.first, line);
+          }
           if (config.showsCaret &&
               hasFocus &&
               caret.visible &&
@@ -4220,6 +4228,79 @@ class RenderWordCanvas extends RenderBox
       marginRight: _marginRightOf(page),
     );
     _paintProofingOverlay(canvas, line, painter, x, findings: findings);
+  }
+
+  void _paintFormattingMarks(
+    Canvas canvas,
+    LaidOutPage page,
+    LaidOutLine line,
+  ) {
+    final paragraph = line.sourceParagraph;
+    if (paragraph == null) return;
+    final rtl = _paragraphRtl(
+      line.paragraphIndex,
+      line: line,
+      sourceParagraph: paragraph,
+    );
+    final text = line.sourceText ?? paragraph.text;
+    final ink = _theme.resolveDocumentColor(_theme.focusRing);
+    TextPainter marker(String symbol) {
+      final key = (symbol, ink, _theme.fontFamily);
+      if (_formattingMarkPainters.length >= 24 &&
+          !_formattingMarkPainters.containsKey(key)) {
+        final oldest = _formattingMarkPainters.keys.first;
+        _formattingMarkPainters.remove(oldest)!.dispose();
+      }
+      return _formattingMarkPainters.putIfAbsent(
+        key,
+        () => PaintRunText.plain(
+          text: symbol,
+          fontSize: 10,
+          color: ink,
+          themeFamily: _theme.fontFamily,
+        )..layout(),
+      );
+    }
+
+    void paintAt(String symbol, double x, {bool centered = false}) {
+      final painter = marker(symbol);
+      final left = centered
+          ? x - painter.width / 2
+          : rtl
+          ? x - painter.width
+          : x;
+      painter.paint(
+        canvas,
+        Offset(left, line.y + (line.height - painter.height) / 2),
+      );
+    }
+
+    for (final glyph in line.glyphs) {
+      final symbol = switch (glyph.glyph.codePoint) {
+        0x20 => '·',
+        0x09 => rtl ? '←' : '→',
+        0x0A => '↵',
+        _ => null,
+      };
+      if (symbol != null && glyph.advance > 0) {
+        paintAt(symbol, glyph.x + glyph.advance / 2, centered: true);
+      }
+    }
+    final lastLine = _isLastParagraphLine(page, line);
+    final span = CaretEngine.logicalSpan(line);
+    final hardBreak =
+        span.max < text.length && text.codeUnitAt(span.max) == 0x0A;
+    if (!lastLine && !hardBreak) return;
+    final x = line.glyphs.isEmpty
+        ? line.x
+        : PaintRunText.caretXOnLine(
+            line,
+            lastLine ? text.length : span.max,
+            paragraph: text,
+            themeFamily: _theme.fontFamily,
+            paragraphRtl: rtl,
+          );
+    paintAt(lastLine ? '¶' : '↵', x);
   }
 
   void _paintProofing(
@@ -5375,6 +5456,7 @@ class RenderWordCanvas extends RenderBox
         marginRight: _marginRightOf(page),
         paintProofing: false,
       );
+      if (config.showFormattingMarks) _paintFormattingMarks(canvas, page, line);
       if (cell != null) canvas.restore();
     }
     final pictures = _CachedPageText(

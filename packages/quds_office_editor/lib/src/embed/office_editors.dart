@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
@@ -1182,20 +1183,50 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       }
     }
     if (_c.config.allowsSelection) {
-      if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-        _c.moveCaretVisual(toRight: false, extend: shift);
+      final keyboard = HardwareKeyboard.instance;
+      final mac = defaultTargetPlatform == TargetPlatform.macOS;
+      final byWord = mac
+          ? keyboard.isAltPressed &&
+                !keyboard.isMetaPressed &&
+                !keyboard.isControlPressed
+          : keyboard.isControlPressed &&
+                !keyboard.isAltPressed &&
+                !keyboard.isMetaPressed;
+      final command =
+          mac &&
+          keyboard.isMetaPressed &&
+          !keyboard.isAltPressed &&
+          !keyboard.isControlPressed;
+      final key = event.logicalKey;
+      if (key == LogicalKeyboardKey.arrowLeft ||
+          key == LogicalKeyboardKey.arrowRight) {
+        final right = key == LogicalKeyboardKey.arrowRight;
+        if (byWord) {
+          _c.moveCaretWord(forward: right, visual: true, extend: shift);
+        } else if (command) {
+          _c.moveCaretToBoundary(end: right, line: true, extend: shift);
+        } else {
+          _c.moveCaretVisual(toRight: right, extend: shift);
+        }
         return KeyEventResult.handled;
       }
-      if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-        _c.moveCaretVisual(toRight: true, extend: shift);
+      if (key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown) {
+        final down = key == LogicalKeyboardKey.arrowDown;
+        if (command || byWord) {
+          _c.moveCaretToBoundary(end: down, document: command, extend: shift);
+        } else {
+          _c.moveCaretLine(down ? 1 : -1, extend: shift);
+        }
         return KeyEventResult.handled;
       }
-      if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-        _c.moveCaretLine(-1, extend: shift);
-        return KeyEventResult.handled;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
-        _c.moveCaretLine(1, extend: shift);
+      if (key == LogicalKeyboardKey.home || key == LogicalKeyboardKey.end) {
+        _c.moveCaretToBoundary(
+          end: key == LogicalKeyboardKey.end,
+          line: !keyboard.isControlPressed,
+          document: keyboard.isControlPressed,
+          extend: shift,
+        );
         return KeyEventResult.handled;
       }
     }
@@ -1264,7 +1295,11 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       if (ctrl || HardwareKeyboard.instance.isAltPressed) {
         return KeyEventResult.ignored;
       }
-      _c.insertParagraphBreak();
+      if (shift) {
+        _c.insertLineBreak();
+      } else {
+        _c.insertParagraphBreak();
+      }
       return KeyEventResult.handled;
     }
     // Fallback when IME is detached (e.g. after ribbon / language click).

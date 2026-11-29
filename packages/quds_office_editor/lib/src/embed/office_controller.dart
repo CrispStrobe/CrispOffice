@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' show Intl;
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -2541,6 +2542,30 @@ class WordEditorController extends OfficeController {
     viewport.origin = Offset(viewport.origin.dx, nextY < 0 ? 0 : nextY);
   }
 
+  void _keepBodyCaretInView() {
+    if (isEditingHeaderFooter ||
+        isEditingComment ||
+        viewport.extent.height <= 0) {
+      return;
+    }
+    final layout = documentLaidOut;
+    final current = _contentLineOfCaret(layout);
+    if (current == null) return;
+    final scale = viewport.scale * (96 / 72);
+    final top =
+        layout.pageStackTop(current.position.page, scale) +
+        current.line.y * scale;
+    final bottom = top + current.line.height * scale;
+    final origin = viewport.origin;
+    final margin = config.showRulers ? WordRuler.size + 8 : 8.0;
+    final screenBottom = origin.dy + viewport.extent.height;
+    if (top < origin.dy + margin) {
+      viewport.origin = Offset(origin.dx, math.max(0.0, top - margin));
+    } else if (bottom > screenBottom - 8) {
+      viewport.origin = Offset(origin.dx, bottom - viewport.extent.height + 8);
+    }
+  }
+
   /// Re-lays out then applies the same Flutter metrics used on screen.
   void fitPaintMetrics({String? themeFamily}) {
     relayout();
@@ -2702,6 +2727,117 @@ class WordEditorController extends OfficeController {
     selectedVisual = null;
     _stickyCaretX = null;
     _syncImeSelection();
+    notifyListeners();
+  }
+
+  /// Moves by a Unicode word boundary in the current text story.
+  void moveCaretWord({
+    required bool forward,
+    bool visual = false,
+    bool extend = false,
+  }) {
+    if (!config.allowsSelection) return;
+    final paras = _paragraphs;
+    if (paras.isEmpty) return;
+    final index = caret.paragraphIndex.clamp(0, paras.length - 1);
+    final paragraph = paras[index];
+    final text = paragraph.text;
+    final position = caret.logicalIndex.clamp(0, text.length);
+    final rtl =
+        paragraph.properties.rightToLeft ??
+        (paragraph.properties.bidiBaseLevel == 1 ||
+            OfficeTypeface.isRtlText(text));
+    if (visual && rtl) forward = !forward;
+    if (forward ? position == text.length : position == 0) {
+      final next = _nextNavigationParagraph(paras, index, forward ? 1 : -1);
+      if (next != null) {
+        _moveTextCaret(
+          paras,
+          next,
+          forward ? 0 : paras[next].text.length,
+          extend,
+        );
+      }
+      return;
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: text),
+      textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+    )..layout();
+    try {
+      final boundary = painter.wordBoundaries.moveByWordBoundary;
+      final target = forward
+          ? boundary.getTrailingTextBoundaryAt(position) ?? text.length
+          : boundary.getLeadingTextBoundaryAt(position - 1) ?? 0;
+      _moveTextCaret(paras, index, target, extend);
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  /// Moves to the beginning or end of a text line, paragraph, or story.
+  void moveCaretToBoundary({
+    required bool end,
+    bool line = false,
+    bool document = false,
+    bool extend = false,
+  }) {
+    if (!config.allowsSelection) return;
+    final paras = _paragraphs;
+    if (paras.isEmpty) return;
+    final index = caret.paragraphIndex.clamp(0, paras.length - 1);
+    if (document) {
+      final target = end ? paras.length - 1 : 0;
+      _moveTextCaret(
+        paras,
+        target,
+        end ? paras[target].text.length : 0,
+        extend,
+      );
+      return;
+    }
+    if (line && !isEditingHeaderFooter && !isEditingComment) {
+      final current = _contentLineOfCaret(laidOut);
+      if (current != null) {
+        final stops = CaretEngine.visualStops(current.line);
+        if (stops.isNotEmpty) {
+          _moveTextCaret(
+            paras,
+            index,
+            end ? stops.last.index : stops.first.index,
+            extend,
+          );
+          return;
+        }
+      }
+    }
+    final boundary = end ? paras[index].text.length : 0;
+    if (!line && caret.logicalIndex == boundary) {
+      final next = _nextNavigationParagraph(paras, index, end ? 1 : -1);
+      if (next != null) {
+        _moveTextCaret(paras, next, end ? paras[next].text.length : 0, extend);
+        return;
+      }
+    }
+    _moveTextCaret(paras, index, boundary, extend);
+  }
+
+  void _moveTextCaret(
+    List<WmlParagraph> paragraphs,
+    int paragraphIndex,
+    int logicalIndex,
+    bool extend,
+  ) {
+    final paragraph = paragraphs[paragraphIndex];
+    caret
+      ..paragraphIndex = paragraphIndex
+      ..logicalIndex = logicalIndex.clamp(0, paragraph.text.length)
+      ..resetBlink();
+    if (!extend) caret.collapseSelection();
+    selectedVisual = null;
+    _stickyCaretX = null;
+    _keepBodyCaretInView();
+    _syncImeSelection(paragraph: paragraph);
     notifyListeners();
   }
 
@@ -5385,6 +5521,32 @@ class WordEditorController extends OfficeController {
     }
   }
 
+  /// Inserts a soft line break, keeping both lines in the same paragraph.
+  void insertLineBreak() {
+    if (!config.allowsMutation ||
+        selectedVisual != null ||
+        selectedEquation != null)
+      return;
+    _coalescingNotifications(() {
+      _assertSelectionCanChange();
+      final text = _activeParagraph.text;
+      commands.beginBatch();
+      try {
+        if (!caret.isCollapsed) _deleteNormalizedSelection();
+        _insertInlinesAtCaret([
+          WmlRun(text: '\n', properties: activeRunProps.copy()),
+        ]);
+      } finally {
+        commands.endBatch();
+      }
+      relayout(localEdit: true);
+      _keepBodyCaretInView();
+      _markLocalEdit(previousText: text);
+      attachInput();
+      notifyListeners();
+    });
+  }
+
   /// insertParagraphBreak API.
   void insertParagraphBreak() =>
       _coalescingNotifications(() => _insertParagraphBreak());
@@ -5416,6 +5578,7 @@ class WordEditorController extends OfficeController {
     );
     commands.endBatch();
     relayout(localEdit: !pageBreakBefore && !columnBreakBefore);
+    _keepBodyCaretInView();
     _markLocalEdit(previousText: text);
     attachInput();
     notifyListeners();
@@ -5451,17 +5614,44 @@ class WordEditorController extends OfficeController {
       case 'moveDownAndModifySelection':
         moveCaretLine(1, extend: true);
       case 'moveWordLeft':
-      case 'moveWordBackward':
-        moveCaret(-1);
+      case 'moveWordLeftAndModifySelection':
       case 'moveWordRight':
+      case 'moveWordRightAndModifySelection':
+        moveCaretWord(
+          forward: name.startsWith('moveWordRight'),
+          visual: true,
+          extend: extend || name.endsWith('AndModifySelection'),
+        );
+      case 'moveWordBackward':
+      case 'moveWordBackwardAndModifySelection':
       case 'moveWordForward':
-        moveCaret(1);
+      case 'moveWordForwardAndModifySelection':
+        moveCaretWord(
+          forward: name.startsWith('moveWordForward'),
+          extend: extend || name.endsWith('AndModifySelection'),
+        );
       case 'moveToLeftEndOfLine':
       case 'moveToBeginningOfLine':
-        moveCaretVisual(toRight: false);
+      case 'moveToLeftEndOfLineAndModifySelection':
+      case 'moveToBeginningOfLineAndModifySelection':
       case 'moveToRightEndOfLine':
       case 'moveToEndOfLine':
-        moveCaretVisual(toRight: true);
+      case 'moveToRightEndOfLineAndModifySelection':
+      case 'moveToEndOfLineAndModifySelection':
+        moveCaretToBoundary(
+          end: name.startsWith('moveToRight') || name.startsWith('moveToEnd'),
+          line: true,
+          extend: extend || name.endsWith('AndModifySelection'),
+        );
+      case 'moveToBeginningOfDocument':
+      case 'moveToBeginningOfDocumentAndModifySelection':
+      case 'moveToEndOfDocument':
+      case 'moveToEndOfDocumentAndModifySelection':
+        moveCaretToBoundary(
+          end: name.startsWith('moveToEnd'),
+          document: true,
+          extend: extend || name.endsWith('AndModifySelection'),
+        );
       case 'selectAll':
         selectAll();
       default:
@@ -5476,7 +5666,13 @@ class WordEditorController extends OfficeController {
       case 'deleteForward':
         deleteSelectionOr(backward: false);
       case 'insertNewline':
-        insertParagraphBreak();
+        if (extend) {
+          insertLineBreak();
+        } else {
+          insertParagraphBreak();
+        }
+      case 'insertLineBreak':
+        insertLineBreak();
       case 'undo':
         undo();
       case 'redo':

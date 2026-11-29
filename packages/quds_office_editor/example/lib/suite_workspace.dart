@@ -159,6 +159,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     StudioLanguage.ar => ar,
   };
   var _wordRulers = true;
+  var _showWordFormattingMarks = false;
   var _sheetGridlines = true;
   var _sheetHeaders = true;
   var _slideHandles = true;
@@ -630,6 +631,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _mode,
       _language,
       _wordRulers,
+      _showWordFormattingMarks,
       _sheetGridlines,
       _sheetHeaders,
       _slideHandles,
@@ -644,6 +646,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       mode: _mode,
       theme: _officeTheme,
       showRulers: _app == SuiteApp.word && _wordRulers,
+      showFormattingMarks: _app == SuiteApp.word && _showWordFormattingMarks,
       showFormulaBar: true,
       showGridHeaders: _sheetHeaders,
       showGridlines: _sheetGridlines,
@@ -999,6 +1002,15 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _fileShortcut(LogicalKeyboardKey.keyN): _newActiveFile,
       _fileShortcut(LogicalKeyboardKey.keyO): _openFile,
       _fileShortcut(LogicalKeyboardKey.keyW): _closeActiveFile,
+    },
+    if (_app == SuiteApp.word) ...{
+      const SingleActivator(LogicalKeyboardKey.digit8, meta: true):
+          _toggleWordFormattingMarks,
+      const SingleActivator(
+        LogicalKeyboardKey.digit8,
+        control: true,
+        shift: true,
+      ): _toggleWordFormattingMarks,
     },
     const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
         _saveFileAs,
@@ -1569,6 +1581,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (!_hasActiveFile) return false;
     if (id.startsWith('file.')) return _fileActionsAvailable;
     final textInput = _focusedTextInput != null;
+    if (id == 'view.formattingMarks') {
+      return _app == SuiteApp.word && !_printPreview && !textInput;
+    }
     final commentFormatting =
         id == 'format.bold' ||
         id == 'format.italic' ||
@@ -1653,6 +1668,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     'review.thesaurus': _word.requestThesaurus,
     'navigate.find': _openFind,
     'navigate.replace': _openReplace,
+    'view.formattingMarks': _toggleWordFormattingMarks,
     'view.zoomIn': _shortcutZoomIn,
     'view.zoomOut': _shortcutZoomOut,
     'view.zoomReset': _shortcutZoomReset,
@@ -4585,6 +4601,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         id: 'paragraph',
         title: _t('Paragraph', StudioStrings.de('Paragraph'), 'فقرة'),
         children: <Widget>[
+          IconButton(
+            tooltip: _t(
+              'Show/Hide Formatting Marks',
+              'Formatierungszeichen ein-/ausblenden',
+              'إظهار/إخفاء علامات التنسيق',
+            ),
+            isSelected: _showWordFormattingMarks,
+            onPressed: _toggleWordFormattingMarks,
+            icon: const Text('¶', style: TextStyle(fontSize: 20)),
+          ),
           _icon(
             Icons.straighten,
             _t(
@@ -11117,6 +11143,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _sheet.commitCellEdit();
   }
 
+  void _toggleWordFormattingMarks() {
+    setState(() => _showWordFormattingMarks = !_showWordFormattingMarks);
+    _wordFocus.requestFocus();
+  }
+
   void _newWord() {
     _wordPath = null;
     _wordName = 'Document1.docx';
@@ -11124,6 +11155,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       text: _t('New document', StudioStrings.de('New document'), 'مستند جديد'),
       rtl: _arabic,
     );
+    _word.document.paragraphs.single.properties
+      ..spacingAfter = 0
+      ..explicitSpacingAfter = true;
     _word.documentCaret.paragraphIndex = 0;
     _word.documentCaret.logicalIndex = 0;
     _word.documentCaret.collapseSelection();
@@ -11429,7 +11463,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     ),
                     onCommentContextMenuRequested: _showCommentCaretContext,
                     config: _printPreview
-                        ? _config.copyWith(mode: OfficeInteractionMode.viewing)
+                        ? _config.copyWith(
+                            mode: OfficeInteractionMode.viewing,
+                            showFormattingMarks: false,
+                          )
                         : _config,
                   ),
                   if (_printPreview) _wordPrintPreviewBanner(),
