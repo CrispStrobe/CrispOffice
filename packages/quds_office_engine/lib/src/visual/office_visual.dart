@@ -621,6 +621,90 @@ class OfficePieLayout {
       }
       start += sweep;
     }
+    _placeDataLabels(chart, width, height, measure, bestFit: nativeBottom);
+  }
+
+  void _placeDataLabels(
+    ChartDisplay chart,
+    double width,
+    double height,
+    ChartTextMeasure? measure, {
+    required bool bestFit,
+  }) {
+    final size = chart.dataLabelSize ?? 9;
+    final exterior = <(int, double)>[];
+    final occupied = <({String text, double x, double y, double width})>[];
+    for (final slice in slices) {
+      if (slice.label.isEmpty) continue;
+      final angle = slice.start + slice.sweep / 2;
+      final outside = bestFit
+          ? slice.sweep * radius < size * 2
+          : slice.sweep < .22;
+      final distance = bestFit
+          ? outside
+                ? radius + size
+                : radius * .79
+          : radius * (outside ? 1.10 : .73);
+      final label = (
+        text: slice.label,
+        x: cx + distance * math.cos(angle),
+        y: cy + distance * math.sin(angle),
+        width: chart.dataLabelSize != null || chart.dataLabelFamily != null
+            ? measure?.call(slice.label, size, false, chart.dataLabelFamily) ??
+                  slice.label.length * size * .5
+            : slice.label.length * 4.0,
+      );
+      if (bestFit && outside) {
+        exterior.add((dataLabels.length, angle));
+      } else if (bestFit) {
+        occupied.add(label);
+      }
+      dataLabels.add(label);
+    }
+    // Dense charts keep their radial anchors. Searching for empty positions
+    // is useful only when the frame can accommodate the labels.
+    if (exterior.isEmpty || dataLabels.length > 32) return;
+    final top = titleSize * titleLines.length + 8;
+    final bottom = legend.firstOrNull?.y ?? height - 6;
+    final middle = (exterior.length - 1) / 2;
+    final order = List<int>.generate(exterior.length, (index) => index)
+      ..sort((a, b) {
+        final centerFirst = (a - middle).abs().compareTo((b - middle).abs());
+        return centerFirst == 0 ? a.compareTo(b) : centerFirst;
+      });
+    for (final i in order) {
+      final (index, angle) = exterior[i];
+      final label = dataLabels[index];
+      var best = label;
+      var cost = double.infinity;
+      final sin = math.sin(angle);
+      final cos = math.cos(angle);
+      for (var radial = 0; radial <= 10; radial++) {
+        for (var tangent = -8; tangent <= 8; tangent++) {
+          final score = radial * radial + 1.45 * tangent * tangent;
+          if (score >= cost) continue;
+          final step = size * .3;
+          final x = label.x + step * (radial * cos - tangent * sin);
+          final y = label.y + step * (radial * sin + tangent * cos);
+          if (x - label.width / 2 < 4 ||
+              x + label.width / 2 > width - 4 ||
+              y - size / 2 < top ||
+              y + size / 2 > bottom ||
+              occupied.any(
+                (other) =>
+                    (other.x - x).abs() <
+                        (other.width + label.width) / 2 + size * .25 &&
+                    (other.y - y).abs() < size * 1.3,
+              )) {
+            continue;
+          }
+          best = (text: label.text, x: x, y: y, width: label.width);
+          cost = score;
+        }
+      }
+      dataLabels[index] = best;
+      occupied.add(best);
+    }
   }
 
   static List<int> _wholePercentages(List<double> shares) {
@@ -645,6 +729,9 @@ class OfficePieLayout {
   /// Drawn slices and labels, in source order.
   final slices =
       <({ChartPoint point, double start, double sweep, String label})>[];
+
+  /// Label centers and measured advances in chart coordinates, in slice order.
+  final dataLabels = <({String text, double x, double y, double width})>[];
 
   /// Legend entries with local bounds.
   final legend = <({ChartPoint point, double x, double y, double width})>[];

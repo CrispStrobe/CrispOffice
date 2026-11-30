@@ -283,7 +283,7 @@ abstract final class OfficePdfVisuals {
   ) {
     final layout = OfficePieLayout(visual, w, h, measure: measure);
     canvas.fillRect(x, y, w, h, 'FFFFFF');
-    canvas.strokeRect(x, y, w, h, 'D0D0D0');
+    _chartBorder(canvas, x, y, w, h, inset: visual.chart.spreadsheetPieLayout);
     final chartText =
         styled ??
         (
@@ -344,24 +344,16 @@ abstract final class OfficePdfVisuals {
       canvas.closePath();
       canvas.fill();
     }
-    for (final slice in layout.slices) {
-      if (slice.label.isEmpty) continue;
-      final angle = slice.start + slice.sweep / 2;
-      final distance = radius * (slice.sweep < .22 ? 1.10 : .73);
+    for (final label in layout.dataLabels) {
       final size = visual.chart.dataLabelSize ?? 9;
-      final family = visual.chart.dataLabelFamily;
-      final advance = family != null || visual.chart.dataLabelSize != null
-          ? (measure?.call(slice.label, size, false, family) ??
-                slice.label.length * size * .5)
-          : slice.label.length * 4.0;
       chartText(
-        slice.label,
-        cx + distance * math.cos(angle) - advance / 2,
-        cy + distance * math.sin(angle) + size / 3,
+        label.text,
+        x + label.x - label.width / 2,
+        y + label.y + size / 3,
         size,
         '222222',
         false,
-        family,
+        visual.chart.dataLabelFamily,
       );
     }
     for (final entry in layout.legend) {
@@ -387,6 +379,26 @@ abstract final class OfficePdfVisuals {
       );
       canvas.restore();
     }
+  }
+
+  static void _chartBorder(
+    PdfCanvas canvas,
+    double x,
+    double y,
+    double width,
+    double height, {
+    required bool inset,
+  }) {
+    if (!inset || width <= 1 || height <= 1) {
+      canvas.strokeRect(x, y, width, height, 'D0D0D0');
+      return;
+    }
+    // Worksheet drawing anchors clip at the frame edge. Keep the full
+    // one-point border within that clip when the page is scaled down.
+    canvas.save();
+    canvas.setLineWidth(1);
+    canvas.strokeRect(x + .5, y + .5, width - 1, height - 1, 'D9D9D9');
+    canvas.restore();
   }
 
   static void _line(
@@ -455,7 +467,14 @@ abstract final class OfficePdfVisuals {
     PdfChartText? styled,
   ) {
     canvas.fillRect(x, y, w, h, 'FFFFFF');
-    canvas.strokeRect(x, y, w, h, 'D0D0D0');
+    _chartBorder(
+      canvas,
+      x,
+      y,
+      w,
+      h,
+      inset: chart.usesWorksheetLayout(visual.chart),
+    );
     final chartText =
         styled ??
         (

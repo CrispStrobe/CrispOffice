@@ -580,21 +580,15 @@ abstract final class PaintOfficeVisual {
         Paint()..color = _hex(slice.point.color),
       );
     }
-    for (final slice in layout.slices) {
-      if (slice.label.isEmpty) continue;
-      final angle = slice.start + slice.sweep / 2;
-      final distance = layout.radius * (slice.sweep < .22 ? 1.10 : .73);
+    for (final label in layout.dataLabels) {
       _label(
         canvas,
         Rect.fromCenter(
-          center: Offset(
-            cx + distance * math.cos(angle),
-            cy + distance * math.sin(angle),
-          ),
+          center: Offset(rect.left + label.x, rect.top + label.y),
           width: 48,
           height: 12,
         ),
-        slice.label,
+        label.text,
         fontSize: visual.chart.dataLabelSize ?? 9,
         fontFamily: visual.chart.dataLabelFamily ?? fontFamily,
       );

@@ -401,6 +401,45 @@ void main() {
     );
   });
 
+  test('automatic pie labels separate nearby small slices and retain zero', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.chartPie,
+      title: 'Categories',
+      chart: ChartDisplay(
+        spreadsheetPieLayout: true,
+        showPercent: true,
+        titleSize: 18,
+        legendSize: 10,
+        dataLabelSize: 10,
+      ),
+      points: [
+        for (final (index, number) in [75.0, 11.9, 2.4, .2, 3.5, 7.0].indexed)
+          ChartPoint(label: 'Category ${index + 1}', value: number),
+      ],
+    );
+    final layout = OfficePieLayout(
+      visual,
+      390,
+      264,
+      measure: (value, size, _, _) => value.length * size * .5,
+    );
+    expect(
+      layout.dataLabels.map((label) => label.text),
+      layout.slices.map((slice) => slice.label),
+    );
+    expect(layout.dataLabels.map((label) => label.text), contains('0%'));
+    final small = layout.dataLabels.sublist(2, 5);
+    for (final (i, a) in small.indexed) {
+      for (final b in small.skip(i + 1)) {
+        expect(
+          (a.x - b.x).abs() >= (a.width + b.width) / 2 ||
+              (a.y - b.y).abs() >= 10,
+          isTrue,
+        );
+      }
+    }
+  });
+
   group('headers and footers', () {
     test('font codes stay inside their section', () {
       final SmlWorkbook book = SheetDeserializer().read(
