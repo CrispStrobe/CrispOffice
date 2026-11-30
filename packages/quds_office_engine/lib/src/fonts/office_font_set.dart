@@ -166,22 +166,28 @@ class OfficeFontSet {
       return best;
     }
 
+    OfficeFontFace? chooseFamily(String normalized) {
+      // Exact installed families outrank compatibility aliases. This keeps a
+      // local Calibri/Arial/Times face authoritative over Carlito/Liberation.
+      return choose(
+            faces.where(
+              (face) => face.family.trim().toLowerCase() == normalized,
+            ),
+          ) ??
+          choose(faces.where((face) => face.matches(normalized)));
+    }
+
     OfficeFontFace? selected;
     if (family != null && family.length <= 256) {
       final requested = family.trim().toLowerCase();
-      // Exact installed families outrank compatibility aliases. This keeps a
-      // local Calibri/Arial/Times face authoritative over Carlito/Liberation.
-      selected = choose(
-        faces.where((face) => face.family.trim().toLowerCase() == requested),
-      );
-      selected ??= choose(faces.where((face) => face.matches(family)));
+      selected = chooseFamily(requested);
+      if (selected == null && requested == '-webkit-standard') {
+        // Excel prints this browser placeholder in Times New Roman.
+        selected = chooseFamily('times new roman');
+      }
     }
     if (selected == null && defaultFamily != null) {
-      final fallback = defaultFamily!.trim().toLowerCase();
-      selected = choose(
-        faces.where((face) => face.family.trim().toLowerCase() == fallback),
-      );
-      selected ??= choose(faces.where((face) => face.matches(defaultFamily!)));
+      selected = chooseFamily(defaultFamily!.trim().toLowerCase());
     }
     if (selected == null) {
       for (final font in <SfntFont>[?primary, ...fallbacks]) {

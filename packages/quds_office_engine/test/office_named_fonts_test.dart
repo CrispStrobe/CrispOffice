@@ -66,6 +66,24 @@ void main() {
       same(serif),
     );
   });
+  test('the browser default typeface resolves through Times New Roman', () {
+    final fonts = set();
+    expect(fonts.faceFor(0x57, family: '-webkit-standard'), same(serif));
+    expect(
+      fonts.faceFor(0x57, family: '-webkit-standard', italic: true),
+      same(serifItalic),
+    );
+    final withNativeSerif = OfficeFontSet(
+      faces: [
+        ...fonts.faces,
+        OfficeFontFace(font: bold, family: 'Times New Roman'),
+      ],
+    );
+    expect(
+      withNativeSerif.faceFor(0x57, family: '-webkit-standard'),
+      same(bold),
+    );
+  });
   test('Hebrew and Arabic use covering faces; absent Unicode is explicit', () {
     final fonts = set();
     expect(fonts.faceFor(0x05D0, family: 'Arial'), same(sans));
