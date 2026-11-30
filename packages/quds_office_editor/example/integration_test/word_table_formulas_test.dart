@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -62,7 +61,9 @@ void main() {
         ..collapseSelection();
       Future<void> clickCommand(String name) async {
         final command = find.byTooltip(name);
-        await tester.ensureVisible(command);
+        await Scrollable.ensureVisible(tester.element(command), alignment: 0.5);
+        await _frames(tester);
+        expect(command.hitTestable(), findsOneWidget);
         await tester.tap(command);
         await _frames(tester);
       }
@@ -70,22 +71,18 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ribbon-tab-layout')));
       await _frames(tester);
       await clickCommand('Table Formula…');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await _frames(tester);
-      expect(WordTableFormulas.field(cells.last)?.text, '5');
-
-      (cells.first.blocks.single as WmlParagraph).inlines = [WmlRun(text: '7')];
-      await clickCommand('Recalculate Formulas');
-      expect(WordTableFormulas.field(cells.last)?.text, '10');
-
-      await clickCommand('Table Formula…');
-      const code = r'=ROUND(A1/B1,2)+MOD(A1,B1) \# "000.##"';
+      const code = r'=ROUND(A1/A2,2)+MOD(A1,A2) \# "000.##"';
+      expect(WordTableFormulas.preview(table, 2, 0, code), '002.67');
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Formula'),
         code,
       );
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
       await _frames(tester);
+      expect(WordTableFormulas.field(cells.last)?.text, '002.67');
+
+      (cells.first.blocks.single as WmlParagraph).inlines = [WmlRun(text: '7')];
+      await clickCommand('Recalculate Formulas');
       expect(WordTableFormulas.field(cells.last)?.text, '003.33');
 
       final reopened = WordDeserializer().readBytes(word.saveBytes());

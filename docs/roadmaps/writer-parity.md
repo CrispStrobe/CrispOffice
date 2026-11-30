@@ -572,8 +572,9 @@ python3 -B tool/office-validation/test_writer_scalar_functions_live.py \
   [LibreOffice Writer arithmetic operators](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
 - Passed 594 engine tests, including reopening the LibreOffice-saved fields
   and recalculating them from another edit, and 28 editor tests. The live
-  macOS ribbon test entered a combined ROUND and MOD field and verified
-  its numeric picture and instruction after DOCX reopen.
+  macOS ribbon test entered a combined ROUND and MOD field, recalculated it
+  after a source-cell change, and verified the picture and instruction
+  after DOCX reopen.
 
 ```sh
 fixture_dir=$(mktemp -d)
