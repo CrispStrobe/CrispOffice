@@ -1092,6 +1092,11 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
+    sheet.pageSetup!.footerMarginIn = 0.25;
+    sheet.headerFooter = SmlHeaderFooter(
+      footerCenter: '&"Helvetica Neue,Regular"&12&P',
+      scaleWithDocument: true,
+    );
     final fittedHelvetica = OfficePrint.workbook(
       SmlWorkbook(sheets: [sheet], styles: styles),
       font: font,
@@ -1100,6 +1105,7 @@ void main() {
       _inflated(fittedHelvetica).join(),
       matches(RegExp(r'^56\.900 356\.300 [\d.]+ [\d.]+ re$', multiLine: true)),
     );
+    expect(_inflated(fittedHelvetica).join(), contains('305.600 773.500 Tm'));
   });
 
   test('XLSX PDF links only visible cells with web targets', () {
@@ -4946,6 +4952,41 @@ void main() {
       expect(book.firstSheet.cellA1('A2').value, 123456789012345);
     },
   );
+
+  test('General print uses six significant digits for long integers', () {
+    final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:A4');
+    sheet.setColumnWidth(0, 180);
+    sheet.cellA1('A1').value = 12345678901;
+    sheet.cellA1('A2').value = 123456789012345;
+    sheet.cellA1('A3').value = -123450000000;
+    sheet.cellA1('A4')
+      ..styleIndex = 1
+      ..value = 123456789012345;
+    final styles = SmlStyleSheet.parse(
+      '<styleSheet xmlns="${OfficeNamespaces.x}"><cellXfs count="2">'
+      '<xf numFmtId="0"/>'
+      '<xf numFmtId="1" applyNumberFormat="1"/></cellXfs></styleSheet>',
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    )..formulaLocale = 'de_DE';
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final rows = <double, StringBuffer>{};
+    for (final run in pdf.displayList(0).runs) {
+      rows.putIfAbsent(run.y, StringBuffer.new).write(run.text);
+    }
+    expect(rows.values.map((row) => row.toString()), [
+      '12345678901',
+      '1,23457E+14',
+      '-1,2345E+11',
+      '123456789012345',
+    ]);
+    expect(book.firstSheet.cellA1('A2').value, 123456789012345);
+  });
 
   test(
     'native Accounting print reserves the width of a trailing format glyph',

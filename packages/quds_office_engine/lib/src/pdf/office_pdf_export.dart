@@ -3111,8 +3111,20 @@ abstract final class OfficePdfExport {
                 !footer &&
                 slot == 2 &&
                 usesArial10;
+            final minimumFitCenteredFooter =
+                smallHelveticaGrid &&
+                footer &&
+                slot == 1 &&
+                hf?.scaleWithDocument == true &&
+                lines.length == 1 &&
+                lines.single.every(
+                  (run) =>
+                      run.style.size == 12 &&
+                      run.style.family?.toLowerCase() == 'helvetica neue',
+                );
             final nativeScale =
-                fittedRightHeader ||
+                minimumFitCenteredFooter ||
+                    fittedRightHeader ||
                     nativeArialPageBands ||
                     scaledRightFooter ||
                     scaledLeftHeader ||
@@ -3159,7 +3171,10 @@ abstract final class OfficePdfExport {
               final totalWidth = widths.fold(0.0, (sum, width) => sum + width);
               // The scaled right footer aligns the rounded glyph advances
               // to a grid edge. Trailing empty lines still reserve baselines.
-              var x = independentFooter
+              var x = minimumFitCenteredFooter
+                  ? ((pageW - totalWidth) / (2 * textScale) + 1e-9).floor() *
+                        textScale
+                  : independentFooter
                   ? switch (slot) {
                       1 =>
                         ((pageW - totalWidth) / (2 * textScale)).floor() *
@@ -3202,7 +3217,11 @@ abstract final class OfficePdfExport {
                 sink.drawText(
                   run.text,
                   x,
-                  scaledRightFooter || independentFooter
+                  minimumFitCenteredFooter
+                      // The 12-point footer leaves five native printer
+                      // points below the baseline before fit scaling.
+                      ? ((edge / textScale + 1e-9).floor() - 5) * textScale
+                      : scaledRightFooter || independentFooter
                       ? ((edge / textScale).floor() -
                                 (lines.length - index - 1) * 13 -
                                 2) *
@@ -3850,30 +3869,47 @@ abstract final class OfficePdfExport {
                         );
                   }
                   if (nativeNumeric &&
-                      width > available &&
+                      (width > available || shown.number!.abs() >= 1e11) &&
                       styles != null &&
                       styles.numberFormatCodeAt(stored.styleIndex) ==
                           'General') {
-                    // A whole number can use the last point of the usual
-                    // right inset before General switches to an exponent.
-                    if (_sheetGeneralInteger.hasMatch(shown.text) &&
-                        width <= available + scale + 1e-9) {
-                      available += scale;
-                    } else {
-                      final decimalExample = styles.format(
-                        0.5,
-                        stored.styleIndex,
-                        locale: book.formulaLocale,
+                    final whole = _sheetGeneralInteger.hasMatch(shown.text);
+                    final decimalExample = styles.format(
+                      0.5,
+                      stored.styleIndex,
+                      locale: book.formulaLocale,
+                    );
+                    final separator = decimalExample.substring(
+                      1,
+                      decimalExample.length - 1,
+                    );
+                    var fitted = shown.text;
+                    if (width > available) {
+                      // A whole number can use the last point of the usual
+                      // right inset before General switches to an exponent.
+                      if (whole && width <= available + scale + 1e-9) {
+                        available += scale;
+                      } else {
+                        fitted = _fitSheetGeneralNumber(
+                          shown.text,
+                          separator,
+                          available,
+                          (candidate) => worksheetRunWidth(
+                            plainLabelRun(stored, candidate, size, color),
+                            scale,
+                          ),
+                        );
+                      }
+                    } else if (whole && shown.number!.abs() >= 1e11) {
+                      // When width permits the full integer, General still
+                      // prints twelve or more digits in scientific notation.
+                      fitted = _sheetScientificNumber(
+                        shown.number!,
+                        separator,
+                        5,
                       );
-                      final fitted = _fitSheetGeneralNumber(
-                        shown.text,
-                        decimalExample.substring(1, decimalExample.length - 1),
-                        available,
-                        (candidate) => worksheetRunWidth(
-                          plainLabelRun(stored, candidate, size, color),
-                          scale,
-                        ),
-                      );
+                    }
+                    if (fitted != shown.text) {
                       runs = [plainLabelRun(stored, fitted, size, color)];
                       width = worksheetRunWidth(runs.single, scale);
                     }
@@ -4736,18 +4772,25 @@ abstract final class OfficePdfExport {
     // Integers that are too wide, or decimals that would round to zero,
     // can use General's narrower scientific notation.
     for (var digits = 14; digits >= 0; digits--) {
-      final parts = value.toStringAsExponential(digits).split('e');
-      final coefficient = digits == 0
-          ? parts.first
-          : parts.first.replaceFirst(_sheetFractionZeros, '');
-      final exponent = int.parse(parts.last);
-      final sign = exponent < 0 ? '-' : '+';
-      final magnitude = exponent.abs().toString().padLeft(2, '0');
-      final candidate =
-          '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
+      final candidate = _sheetScientificNumber(value, separator, digits);
       if (measure(candidate) <= available + 1e-9) return candidate;
     }
     return text;
+  }
+
+  static String _sheetScientificNumber(
+    num value,
+    String separator,
+    int fractionDigits,
+  ) {
+    final parts = value.toStringAsExponential(fractionDigits).split('e');
+    final coefficient = fractionDigits == 0
+        ? parts.first
+        : parts.first.replaceFirst(_sheetFractionZeros, '');
+    final exponent = int.parse(parts.last);
+    final sign = exponent < 0 ? '-' : '+';
+    final magnitude = exponent.abs().toString().padLeft(2, '0');
+    return '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
   }
 
   static final _trailingLineBreaks = RegExp(r'(?:\r?\n)+$');
