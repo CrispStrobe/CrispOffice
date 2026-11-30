@@ -1538,7 +1538,7 @@ abstract final class OfficePdfExport {
     }
 
     bool nativeWesternLabel(String text) =>
-        authoredRows && _PageSink._winAnsiOnly(text);
+        authoredRows && _PageSink._winAnsiOnly(text, allowTabs: true);
 
     bool simpleInlineLabel(SmlCell cell, String text) =>
         !wraps(cell, text) &&
@@ -1600,7 +1600,7 @@ abstract final class OfficePdfExport {
       if (rich == null ||
           rich.runs.isEmpty ||
           (wraps(cell, text)
-              ? !_PageSink._winAnsiOnly(text)
+              ? !_PageSink._winAnsiOnly(text, allowTabs: true)
               : !simpleInlineLabel(cell, text)) ||
           rich.runs.map((run) => run.text).join() != text) {
         return const [];
@@ -3817,8 +3817,23 @@ abstract final class OfficePdfExport {
                       : vertical == SmlVAlign.center &&
                             family == 'aptos' &&
                             nativeWesternLabel(shown.text);
+                  final centeredMixedArial =
+                      nativeScaledArialRows &&
+                      native &&
+                      wrap &&
+                      textVertical == SmlVAlign.center &&
+                      rich.isNotEmpty &&
+                      rich.every(
+                        (run) =>
+                            run.family?.toLowerCase() == 'arial' &&
+                            run.baselineOffset == 0,
+                      ) &&
+                      rich.any((run) => run.size != rich.first.size);
                   final leftInset =
-                      (native ? 2 * scale : 3 * cellInset) + leadingIndent;
+                      (native
+                          ? (centeredMixedArial ? 3 : 2) * scale
+                          : 3 * cellInset) +
+                      leadingIndent;
                   final fitTrailingSpaces =
                       native &&
                       wrap &&
@@ -3860,7 +3875,9 @@ abstract final class OfficePdfExport {
                   sink.drawText(
                     shown.text,
                     x + leftInset,
-                    textVertical != null
+                    centeredMixedArial
+                        ? y
+                        : textVertical != null
                         ? y + cellInset
                         : wrap
                         ? y + size
@@ -3874,6 +3891,7 @@ abstract final class OfficePdfExport {
                     lineAdvance: wrap ? lineAdvance : null,
                     authoredLineBottom: authoredLineBottom,
                     anchorWrappedBottom: scaledArialBottom,
+                    centeredMixedWorksheetMetrics: centeredMixedArial,
                     richRuns: plainUnderline
                         ? [plainLabelRun(stored, shown.text, size, color)]
                         : rich,
@@ -3887,7 +3905,9 @@ abstract final class OfficePdfExport {
                         ? null
                         : (
                             alignment: textVertical,
-                            height: spanH - 2 * cellInset,
+                            height: centeredMixedArial
+                                ? spanH
+                                : spanH - 2 * cellInset,
                             wrap: wrap,
                           ),
                   );
@@ -5963,6 +5983,7 @@ class _PageSink {
     double? lineAdvance,
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
+    bool centeredMixedWorksheetMetrics = false,
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
     bool wrapText = true,
@@ -6007,11 +6028,23 @@ class _PageSink {
       );
       var advance = lineAdvance ?? size * 1.25;
       var cy = y;
-      if (authoredLineBottom != null &&
+      final mixedBaselines =
+          centeredMixedWorksheetMetrics &&
+              cellBox != null &&
+              nativeScale != null
+          ? _centeredWorksheetBaselines(
+              lines,
+              styles,
+              cellBox.height,
+              nativeScale,
+            )
+          : null;
+      if (mixedBaselines == null &&
+          authoredLineBottom != null &&
           (anchorWrappedBottom ||
               lines.length == '\n'.allMatches(text).length + 1)) {
         cy = authoredLineBottom - (lines.length - 1) * advance;
-      } else if (cellBox != null) {
+      } else if (mixedBaselines == null && cellBox != null) {
         final font = pack.fontFor(
           0x41,
           family: family,
@@ -6097,6 +6130,7 @@ class _PageSink {
       }
       for (int i = 0; i < lines.length; i++) {
         final BrokenLine line = lines[i];
+        if (mixedBaselines != null) cy = y + mixedBaselines[i];
         if (line.glyphs.isEmpty) {
           cy += advance;
           continue;
@@ -6318,9 +6352,9 @@ class _PageSink {
 
   static bool _isWinAnsi(int cp) => PdfStd14.winAnsiByte(cp) != null;
 
-  static bool _winAnsiOnly(String text) {
+  static bool _winAnsiOnly(String text, {bool allowTabs = false}) {
     for (final int cp in text.runes) {
-      if (cp == 0x0A || cp == 0x0D) {
+      if (cp == 0x0A || cp == 0x0D || (allowTabs && cp == 0x09)) {
         continue;
       }
       if (!_isWinAnsi(cp)) {
@@ -6334,6 +6368,65 @@ class _PageSink {
 
   static bool _needsAuthoredLtr(String text, int? baseLevel) =>
       baseLevel == 0 && !_letters.hasMatch(text);
+
+  List<double> _centeredWorksheetBaselines(
+    List<BrokenLine> lines,
+    List<_SheetLabelRun> styles,
+    double height,
+    double scale,
+  ) {
+    final metrics = <_SheetLabelRun, ({int ascent, int descent, int gap})>{};
+    ({int ascent, int descent, int gap}) measure(_SheetLabelRun style) {
+      final face = pack.fontFor(
+        0x41,
+        family: style.family,
+        weight: style.bold ? 700 : 400,
+        italic: style.italic,
+      );
+      final size = style.size / scale;
+      return (
+        ascent: (face?.unitsToPoints(face.ascender, size) ?? size * .8).ceil(),
+        descent: (face?.unitsToPoints(-face.descender, size) ?? size * .2)
+            .ceil(),
+        gap: math.max(0, face?.unitsToPoints(face.lineGap, size).ceil() ?? 1),
+      );
+    }
+
+    // Each wrapped line contributes its own font metrics. Quantize those
+    // components in worksheet points before the page's zoom is applied.
+    ({int ascent, int descent, int gap}) measureLine(BrokenLine line) {
+      final lineStyles = {
+        for (final glyph in line.glyphs)
+          if (glyph.codePoint >= 32) styles[glyph.logicalIndex],
+      };
+      if (lineStyles.isEmpty) {
+        lineStyles.add(styles[math.min(line.logicalStart, styles.length - 1)]);
+      }
+      var ascent = 0;
+      var descent = 0;
+      var gap = 0;
+      for (final style in lineStyles) {
+        final value = metrics.putIfAbsent(style, () => measure(style));
+        ascent = math.max(ascent, value.ascent);
+        descent = math.max(descent, value.descent);
+        gap = math.max(gap, value.gap);
+      }
+      return (ascent: ascent, descent: descent, gap: gap);
+    }
+
+    final lineMetrics = lines.map(measureLine).toList(growable: false);
+    final offsets = <int>[lineMetrics.first.ascent];
+    for (var i = 1; i < lineMetrics.length; i++) {
+      final previous = lineMetrics[i - 1];
+      final current = lineMetrics[i];
+      offsets.add(
+        offsets.last + previous.descent + current.gap + current.ascent,
+      );
+    }
+    final blockHeight = offsets.last + lineMetrics.last.descent;
+    final top = ((height / scale - blockHeight) / 2 + 1e-9).floor();
+    return [for (final baseline in offsets) (top + baseline) * scale];
+  }
 
   // The line breaker reports authored UTF-16 offsets after wrapping.
   static List<_SheetLabelRun> _sheetRunStyles(List<_SheetLabelRun> runs) => [
@@ -6377,6 +6470,8 @@ class _PageSink {
       bool bold,
       bool italic,
     ) {
+      // Worksheet print text does not paint or advance a tab character.
+      if (cp == 0x09 && nativeScale != null) return 0;
       final width = pack.widthOf(
         cp,
         size / (nativeScale ?? 1),
@@ -6393,12 +6488,14 @@ class _PageSink {
       baseLevel: baseLevel,
       maxWidth: maxWidth,
       widthOf: (cp) => advance(cp, size, family, bold, italic),
-      glyphIdOf: (int cp) => pack.glyphIdOf(
-        cp,
-        family: family,
-        weight: bold ? 700 : 400,
-        italic: italic,
-      ),
+      glyphIdOf: (int cp) => cp == 0x09 && nativeScale != null
+          ? 0
+          : pack.glyphIdOf(
+              cp,
+              family: family,
+              weight: bold ? 700 : 400,
+              italic: italic,
+            ),
       widthAt: runStyles.isEmpty
           ? null
           : (cp, offset) {

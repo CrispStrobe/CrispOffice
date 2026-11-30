@@ -2109,7 +2109,7 @@ void main() {
 </styleSheet>""");
     final strings = SharedStringTable.parse("""
 <sst xmlns="${OfficeNamespaces.x}"><si>
-  <r><t>B</t></r><r><rPr><rFont val="Arial"/><sz val="10"/></rPr><t>N</t></r>
+  <r><t xml:space="preserve">B&#9;</t></r><r><rPr><rFont val="Arial"/><sz val="10"/></rPr><t>N</t></r>
 </si></sst>""");
     final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
       ..pageSetup = SmlPageSetup();
@@ -2117,7 +2117,8 @@ void main() {
       ..value = strings[0]
       ..sourceRichString = strings.richAt(0)
       ..fontSize = 10
-      ..fontBold = true;
+      ..fontBold = true
+      ..wrapText = true;
     SfntFont liberation(String style) => SfntFont.parse(
       File(
         '../quds_office_editor/fonts/LiberationSans-$style.ttf',
@@ -2144,6 +2145,68 @@ void main() {
     expect(labels['B'], isNotNull);
     expect(labels['N'], isNotNull);
     expect(labels['B'], isNot(equals(labels['N'])));
+  });
+
+  test('mixed-size centered worksheet rich text uses each line metrics', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="16"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final strings = SharedStringTable.parse("""
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><t xml:space="preserve">H&#10;</t></r>
+  <r><rPr><rFont val="Arial"/><sz val="11"/></rPr><t>M&#10;L</t></r>
+</si></sst>""");
+    final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        scale: 70,
+        marginTopIn: 30 / 25.4,
+      )
+      ..printArea = SmlRange.parse('A1');
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(52),
+      automatic: true,
+    );
+    sheet.cellA1('A1')
+      ..value = strings[0]
+      ..sourceRichString = strings.richAt(0)
+      ..styleIndex = 1
+      ..fontSize = 16
+      ..wrapText = true;
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final baselines = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark.y + mark.size,
+    };
+    expect(baselines['H'], closeTo(96.6, .01));
+    expect(baselines['M'], closeTo(107.1, .01));
+    expect(baselines['L'], closeTo(116.9, .01));
   });
 
   test('an XLSX double border prints two parallel colored strokes', () {
