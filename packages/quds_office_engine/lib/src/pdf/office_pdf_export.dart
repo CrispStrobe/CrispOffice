@@ -1504,7 +1504,10 @@ abstract final class OfficePdfExport {
         !text.contains('\r') &&
         !text.contains('\u00ad') &&
         text.runes.every(
-          (cp) => _PageSink._isWinAnsi(cp) || (cp >= 0x25a0 && cp <= 0x25ff),
+          (cp) =>
+              _PageSink._isWinAnsi(cp) ||
+              cp == 0x202f || // Narrow nonbreaking space.
+              (cp >= 0x25a0 && cp <= 0x25ff),
         );
 
     bool isFranklinGothicBook(String? family) =>
@@ -1513,12 +1516,18 @@ abstract final class OfficePdfExport {
     bool nativeInlineLabel(SmlCell cell, String text) {
       if (!authoredRows || !simpleInlineLabel(cell, text)) return false;
       final vertical = book.styles?.verticalAlignAt(cell.styleIndex);
-      // A centered Franklin label uses the same rounded advances as an
-      // unaligned one, including the separate faux-bold paint metrics.
+      final family = book.styles
+          ?.familyAt(cell.styleIndex)
+          ?.trim()
+          .toLowerCase();
+      // Arial labels keep the same print advances when vertically centered.
+      // For horizontally centered Franklin labels, retain the separate
+      // alignment and faux-bold paint advances.
       return vertical == null ||
           (vertical == SmlVAlign.center &&
-              cell.horizontalAlign == SmlHAlign.center &&
-              isFranklinGothicBook(book.styles?.familyAt(cell.styleIndex)));
+              (family == 'arial' ||
+                  (cell.horizontalAlign == SmlHAlign.center &&
+                      isFranklinGothicBook(family))));
     }
 
     _SheetLabelRun plainLabelRun(
@@ -1871,21 +1880,33 @@ abstract final class OfficePdfExport {
           )) {
         return 15;
       }
-      if (largestPopulatedFont > 0 &&
+      // Rows with a 14-point font from a browser paste can include a grid
+      // point in the stored automatic height, plus one for a thick border.
+      // Excel prints the 17-point line and paints the border separately.
+      final webPasteGridAllowance =
+          largestCell != null &&
+          largestCell.fontSize == 14 &&
+          book.styles?.familyAt(largestCell.styleIndex)?.trim().toLowerCase() ==
+              '-webkit-standard' &&
+          stored == (hasThickBorder ? 19 : 18);
+      if (webPasteGridAllowance) {
+        needed = 17;
+      } else if (largestPopulatedFont > 0 &&
           largestBlank != null &&
           largestBlank.fontSize > largestPopulatedFont) {
         final style = largestBlank.styleIndex;
         final family = book.styles?.familyAt(style);
+        final normalizedFamily = family?.trim().toLowerCase();
         // Excel's 23-point screen cache for an empty 18-point Helvetica
         // Neue cell allows 21 points in print alongside smaller content.
         if (!hasThickBorder &&
             stored == 23 &&
             largestBlank.fontSize == 18 &&
-            family?.trim().toLowerCase() == 'helvetica neue') {
+            normalizedFamily == 'helvetica neue') {
           needed = 21;
         } else if (!(cachedGridAllowance &&
             largestBlank.fontSize == normalFont?.sizePoints &&
-            family?.trim().toLowerCase() == normalFontFamily)) {
+            normalizedFamily == normalFontFamily)) {
           final blankHeight = rowMeasure.lineHeight(
             largestBlank.fontSize,
             family: family,
@@ -2121,6 +2142,19 @@ abstract final class OfficePdfExport {
         return styledDefaultRowHeight ??
             normalDefaultRowHeight ??
             points.roundToDouble();
+      }
+      if (explicitHeight &&
+          normalFontFamily == 'aptos narrow' &&
+          normalFont?.sizePoints == 12 &&
+          !fit &&
+          fixedPrintPercent == 100 &&
+          points >= 17 &&
+          points <= 28 &&
+          (points - points.round()).abs() < 1e-8) {
+        // The native 12-point Aptos Narrow grid prints these fixed rows
+        // one point shorter through 18 points and two points shorter above.
+        // Apply the print dimensions without rewriting the worksheet grid.
+        return points.roundToDouble() - (points < 19 ? 1 : 2);
       }
       if (calibri11Grid &&
           roundedCalibriGrid &&
@@ -2786,7 +2820,7 @@ abstract final class OfficePdfExport {
             if (h <= 0) {
               continue;
             }
-            final double y = yCursor;
+            final double rowY = yCursor;
             yCursor += h;
             // Excel reserves a bottom inset for the tallest font in the row.
             // Formatting on empty cells and cells on other page bands counts.
@@ -2799,14 +2833,20 @@ abstract final class OfficePdfExport {
                 : 0;
             final double rowBottomInset = rowFontSize * scale / 4;
             if (showHeadings) {
-              sink.canvas.fillRect(rowGutterX, y, gutter, h, 'F2F2F2');
+              sink.canvas.fillRect(rowGutterX, rowY, gutter, h, 'F2F2F2');
               if (showGridlines) {
-                sink.canvas.strokeRect(rowGutterX, y, gutter, h, gridlineColor);
+                sink.canvas.strokeRect(
+                  rowGutterX,
+                  rowY,
+                  gutter,
+                  h,
+                  gridlineColor,
+                );
               }
               sink.drawText(
                 '${r + 1}',
                 rowGutterX + 4,
-                y + h * 0.75,
+                rowY + h * 0.75,
                 8,
                 '595959',
               );
@@ -2832,12 +2872,15 @@ abstract final class OfficePdfExport {
             ]) {
               final SmlMerge? merge = sheet.mergeAt(c, r);
               final anchor = merge?.c0 ?? c;
+              final anchorRow = merge?.r0 ?? r;
               if (merge != null &&
-                  (merge.r0 != r ||
+                  ((anchorRow != r && rowY != originY) ||
+                      anchorRow < minRow ||
                       anchor < minCol ||
                       c != math.max(anchor, firstCol))) {
                 continue;
               }
+              var y = rowY;
               var spanW = colWAt(anchor);
               var spanH = h;
               if (merge != null) {
@@ -2845,23 +2888,40 @@ abstract final class OfficePdfExport {
                 spanW = columnOffsets[end] - columnOffsets[anchor - minCol];
                 spanH = 0;
                 final endRow = math.min(merge.r1, maxRow);
-                for (var mr = r; mr <= endRow; mr++) {
-                  spanH += rowPts[mr - minRow];
+                for (var mr = anchorRow; mr <= endRow; mr++) {
+                  final height = rowPts[mr - minRow];
+                  spanH += height;
+                  if (mr < r) y -= height;
                 }
               }
               if (spanW <= 0) continue;
               final x = rtl
                   ? colX(anchor) + colWAt(anchor) - spanW
                   : colX(anchor);
-              final SmlCell? stored = sheet.rows[r]?.cells[anchor];
+              final SmlCell? stored = sheet.rows[anchorRow]?.cells[anchor];
               final conditional = conditionalFormats.resolve(
-                SmlCellRef(anchor, r),
+                SmlCellRef(anchor, anchorRow),
               );
               final splitMerge =
                   merge != null && (anchor < firstCol || merge.c1 > lastCol);
-              if (splitMerge) {
+              // The anchor is projected into each row band. Keep the original
+              // alignment while clipping the part outside the current band.
+              final splitMergeRows =
+                  merge != null && (anchorRow < r0 || merge.r1 > r1);
+              final clipTop = splitMergeRows ? math.max(y, originY) : y;
+              final clipBottom = splitMergeRows
+                  ? math.min(y + spanH, rangeBottom)
+                  : y + spanH;
+              if (clipBottom <= clipTop) continue;
+              void clipToBand() => sink.canvas.clipRect(
+                printedLeft,
+                clipTop,
+                printedWidth,
+                clipBottom - clipTop,
+              );
+              if (splitMerge || splitMergeRows) {
                 sink.canvas.save();
-                sink.canvas.clipRect(printedLeft, y, printedWidth, spanH);
+                clipToBand();
               }
               if (c >= firstCol) {
                 paintCellFrame(
@@ -2877,7 +2937,7 @@ abstract final class OfficePdfExport {
                   ),
                 );
               }
-              if (splitMerge) sink.canvas.restore();
+              if (splitMerge || splitMergeRows) sink.canvas.restore();
               final shown = stored == null
                   ? null
                   : _sheetDisplay(book, sheet, stored);
@@ -2934,14 +2994,15 @@ abstract final class OfficePdfExport {
                   x + spanW,
                   printedLeft + printedWidth,
                 );
+                final linkTop = math.max(y, originY);
                 final linkBottom = math.min(y + spanH, rangeBottom);
-                if (linkRight > linkLeft && linkBottom > y) {
+                if (linkRight > linkLeft && linkBottom > linkTop) {
                   sink.links.add(
                     PdfLinkAnnot(
                       x: linkLeft,
-                      y: y,
+                      y: linkTop,
                       width: linkRight - linkLeft,
-                      height: linkBottom - y,
+                      height: linkBottom - linkTop,
                       uri: target,
                     ),
                   );
@@ -2949,6 +3010,7 @@ abstract final class OfficePdfExport {
               }
               final splitLabel =
                   splitMerge ||
+                  splitMergeRows ||
                   (end != null && (anchor < firstCol || end > lastCol));
               final rawInset = size * 0.28;
               final family = book.styles
@@ -2984,7 +3046,7 @@ abstract final class OfficePdfExport {
               void paintLabel() {
                 if (splitLabel) {
                   sink.canvas.save();
-                  sink.canvas.clipRect(printedLeft, y, printedWidth, spanH);
+                  clipToBand();
                 }
                 sink.canvas.save();
                 void clipTo(double right) => sink.canvas.clipRect(
@@ -3040,6 +3102,11 @@ abstract final class OfficePdfExport {
                   // print zoom. Normal-sized amounts keep the existing inset.
                   final inset = nativeNumeric
                       ? math.max(3, (stored.fontSize / 6 + 0.5).ceil())
+                      : authoredRows &&
+                            family == 'arial' &&
+                            vertical == SmlVAlign.center &&
+                            stored.fontSize < 10
+                      ? 1
                       : 2;
                   final padding = authoredRows
                       ? math.max(cellInset, inset * scale)

@@ -1268,6 +1268,94 @@ void main() {
     expect(positions[1] - positions[0], closeTo(6.996, 0.001));
   });
 
+  test(
+    'a vertical merge keeps its centered label on the continuation page',
+    () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <cellXfs count="1">
+    <xf applyAlignment="1"><alignment vertical="center"/></xf>
+  </cellXfs>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(name: 'Merge', sheetId: 1, pageSetup: SmlPageSetup())
+            ..setColumnWidth(0, 80)
+            ..importManualPageBreak(1, rows: true)
+            ..mergeAndCenter(SmlRange.parse('A1:A3'));
+      for (var row = 0; row < 3; row++) {
+        sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(20));
+      }
+      sheet.cellA1('A1')
+        ..styleIndex = 0
+        ..value = 'Talk';
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          options: const PdfSheetPrintOptions(
+            useWorksheetPageSetup: true,
+            paperOverride: (width: 90, height: 100),
+            marginOverride: 10,
+          ),
+        ),
+      );
+      expect(pdf.pageCount, 2);
+      final firstContent = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+      expect(
+        String.fromCharCodes(firstContent),
+        contains('10 10 60 20 re\nW n'),
+      );
+      final continuation = pdf.displayList(1);
+      expect(continuation.plainText, contains('Talk'));
+      expect(continuation.runs.first.y, inExclusiveRange(10, 50));
+    },
+  );
+
+  test('native small Arial rich labels keep narrow nonbreaking spaces', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="8"/><name val="Arial"/></font></fonts>
+  <cellXfs count="1"><xf fontId="0" applyAlignment="1">
+    <alignment vertical="center"/>
+  </xf></cellXfs>
+</styleSheet>""");
+    final strings = SharedStringTable.parse("""
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><t>W</t></r><r><t xml:space="preserve">&#8239;</t></r><r><t>i</t></r>
+</si></sst>""");
+    final sheet = SmlWorksheet(
+      name: 'Labels',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(),
+    )..setColumnWidth(0, 100);
+    sheet.cellA1('A1')
+      ..value = strings[0]
+      ..sourceRichString = strings.richAt(0)
+      ..fontSize = 8;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        font: face,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          marginOverride: 10,
+        ),
+      ),
+    );
+    expect(pdf.displayList(0).plainText, 'W\u202fi');
+    final content = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    expect(String.fromCharCodes(content), contains('1 0 0 -1 11 '));
+  });
+
   test('workbook print respects the authored order of page bands', () {
     final setup = SmlPageSetup(paperWidthIn: 3, paperHeightIn: 3);
     final sheet = SmlWorksheet(
@@ -2720,6 +2808,90 @@ void main() {
       expect(printSheet(sheet).pageCount, 1);
       sheet.cellA1('B1').fontSize = 12;
       expect(printSheet(sheet).pageCount, 2);
+    });
+
+    test('web-pasted cells use the automatic print row height', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="14"/><name val="-webkit-standard"/></font>
+  </fonts>
+  <cellXfs count="2">
+    <xf fontId="0"/>
+    <xf fontId="1" applyFont="1"/>
+  </cellXfs>
+</styleSheet>""");
+      for (final (thickBottom, value) in [(false, null), (true, 2)]) {
+        final screenHeight = thickBottom ? 19.0 : 18.0;
+        final sheet = makeSheet(screenHeight, 23);
+        sheet.cellA1('A1')
+          ..value = 'Label'
+          ..fontSize = 10;
+        sheet.cellA1('B1')
+          ..styleIndex = 1
+          ..fontSize = 14
+          ..value = value;
+        sheet.row(0).nativeLayout = (
+          styleIndex: null,
+          customFormat: false,
+          thickTop: false,
+          thickBottom: thickBottom,
+        );
+        expect(printSheet(sheet, styles: styles).pageCount, 1);
+
+        sheet.setRowHeight(0, SmlWorksheet.rowHeightFromExcel(screenHeight));
+        expect(printSheet(sheet, styles: styles).pageCount, 2);
+      }
+    });
+
+    test('the native Aptos Narrow grid adjusts fixed print rows', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Aptos Narrow"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+      final heights = [17.0, 18.0, 19.0, 21.0, 24.0, 28.0, 30.0];
+      final sheet = SmlWorksheet(
+        name: 'Rows',
+        sheetId: 1,
+        pageSetup: SmlPageSetup(),
+      )..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(16);
+      for (final (row, height) in heights.indexed) {
+        sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(height));
+        sheet.cell(SmlCellRef(0, row))
+          ..value = 'X'
+          ..fontSize = 12;
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          book,
+          font: printFont,
+          options: const PdfSheetPrintOptions(
+            useWorksheetPageSetup: true,
+            paperOverride: (width: 120, height: 300),
+            marginOverride: 12,
+          ),
+        ),
+      );
+      expect(pdf.pageCount, 1);
+      final content = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+      final baselines = RegExp(r'1 0 0 -1 [-.0-9]+ ([-.0-9]+) Tm')
+          .allMatches(String.fromCharCodes(content))
+          .map((match) => double.parse(match[1]!))
+          .toList();
+      expect(baselines.first, closeTo(25, 0.01));
+      expect([
+        for (var i = 1; i < baselines.length; i++)
+          baselines[i] - baselines[i - 1],
+      ], [17, 17, 19, 22, 26, 30].map((height) => closeTo(height, 0.01)));
     });
   });
 
