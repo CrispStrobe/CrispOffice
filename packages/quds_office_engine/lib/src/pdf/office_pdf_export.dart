@@ -2770,6 +2770,16 @@ abstract final class OfficePdfExport {
         : right;
     final nativeArialPageBands =
         useGridOrigin && arial12Grid && hf?.alignWithMargins == false;
+    final scaledArialPageBands =
+        useGridOrigin &&
+        normalFontFamily == 'arial' &&
+        normalFont?.sizePoints == 10 &&
+        setup.paperSize == 9 &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null &&
+        hf?.scaleWithDocument == true &&
+        scale < 1;
     final placedPictures =
         <
           ({
@@ -2919,6 +2929,8 @@ abstract final class OfficePdfExport {
           final available = pageW - headerLeft - headerRight;
           for (final (slot, template) in sections.indexed) {
             if (template.isEmpty) continue;
+            final useScaledBand =
+                scaledArialPageBands && (footer ? slot == 2 : slot == 0);
             final lines = _sheetPrintLines(
               template,
               initial,
@@ -2926,14 +2938,11 @@ abstract final class OfficePdfExport {
               fileName: workbookFileName,
               page: pageNo,
               pageCount: totalPages,
-              nativeStyleNames: nativeArialPageBands,
+              nativeStyleNames: nativeArialPageBands || useScaledBand,
             );
             final scaledRightFooter =
-                nativeScaledArialRows &&
-                pageW < pageH &&
+                useScaledBand &&
                 footer &&
-                slot == 2 &&
-                hf?.scaleWithDocument == true &&
                 lines
                     .expand((line) => line)
                     .every(
@@ -2941,7 +2950,9 @@ abstract final class OfficePdfExport {
                           run.style.size == 10 &&
                           run.style.family?.toLowerCase() == 'arial',
                     );
-            final nativeScale = nativeArialPageBands || scaledRightFooter
+            final scaledLeftHeader = useScaledBand && !footer;
+            final nativeScale =
+                nativeArialPageBands || scaledRightFooter || scaledLeftHeader
                 ? textScale
                 : null;
             final heights = [
@@ -2959,6 +2970,9 @@ abstract final class OfficePdfExport {
                         (sum, height) => sum + height * lineStep,
                       )
                 : bandEdge;
+            if (scaledLeftHeader) {
+              y = (edge / textScale).floor() * textScale + heights.first;
+            }
             for (final (index, line) in lines.indexed) {
               final widths = [
                 for (final run in line)
@@ -2979,6 +2993,8 @@ abstract final class OfficePdfExport {
                                 (headerRight / textScale).floor()) *
                             textScale -
                         totalWidth
+                  : scaledLeftHeader
+                  ? (headerLeft / textScale).floor() * textScale
                   : nativeArialPageBands
                   ? textScale *
                         switch (slot) {
@@ -3004,6 +3020,8 @@ abstract final class OfficePdfExport {
                                 (lines.length - index - 1) * 13 -
                                 2) *
                             textScale
+                      : scaledLeftHeader
+                      ? y
                       : y + heights[index],
                   run.style.size * textScale,
                   run.style.color,
@@ -3014,7 +3032,9 @@ abstract final class OfficePdfExport {
                 );
                 x += widths[indexOfRun];
               }
-              y += heights[index] * lineStep;
+              y += scaledLeftHeader
+                  ? nativeLineAdvance(heights[index] / textScale) * textScale
+                  : heights[index] * lineStep;
             }
           }
         }
@@ -3585,10 +3605,19 @@ abstract final class OfficePdfExport {
                     ? [plainLabelRun(stored, shown.text, size, color)]
                     : rich;
                 if (!wrap && runs.isNotEmpty) {
-                  var width = runs.fold<double>(
-                    0,
-                    (sum, run) => sum + worksheetRunWidth(run, scale),
-                  );
+                  final blankDigits = nativeNumeric && shown.number == 0
+                      ? styles?.zeroDigitSpacingAt(stored.styleIndex)
+                      : null;
+                  final digitSpacing = blankDigits == null
+                      ? 0.0
+                      : blankDigits.count *
+                            worksheetGlyphAdvance(runs.single, 0x30, scale);
+                  var width =
+                      runs.fold<double>(
+                        0,
+                        (sum, run) => sum + worksheetRunWidth(run, scale),
+                      ) +
+                      digitSpacing;
                   final largest = runs.fold<double>(
                     0,
                     (size, run) => math.max(size, run.size),
@@ -3792,7 +3821,12 @@ abstract final class OfficePdfExport {
                       );
                     }
 
+                    var sourceOffset = 0;
                     for (final codePoint in run.text.runes) {
+                      if (sourceOffset == blankDigits?.offset) {
+                        runX += digitSpacing;
+                      }
+                      sourceOffset += codePoint > 0xffff ? 2 : 1;
                       if (codePoint < 32) continue;
                       final advance = worksheetGlyphAdvance(
                         run,

@@ -2297,6 +2297,49 @@ void main() {
     expect(dateLabel.y + dateLabel.size, closeTo(808.5, .01));
   });
 
+  test('scaled Arial landscape header uses the unscaled baseline pitch', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.landscape,
+        scale: 89,
+        marginLeftIn: 18 / 25.4,
+        headerMarginIn: 8 / 25.4,
+      )
+      ..headerFooter = SmlHeaderFooter(
+        headerLeft: '&"Arial,Fett"&11H\n&"Arial,Standard"&10L',
+      );
+    sheet.cellA1('A1').value = 'X';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final first = marks.singleWhere((mark) => mark.text == 'H');
+    final next = marks.singleWhere((mark) => mark.text == 'L');
+    expect(first.x, closeTo(50.73, .01));
+    expect(next.x, first.x);
+    expect(first.y + first.size, closeTo(32.04, .01));
+    expect(next.y + next.size, closeTo(44.5, .01));
+  });
+
   test('an XLSX double border prints two parallel colored strokes', () {
     final sheet = SmlWorksheet(name: 'Data', sheetId: 1)
       ..pageSetup = SmlPageSetup(scale: 80)
@@ -4362,6 +4405,51 @@ void main() {
       closeTo(metrics.characterWidth(0x2d).round(), 0.01),
     );
     expect(book.firstSheet.cellA1('A2').value, 'Padded');
+  });
+
+  test('accounting zero reserves digit widths before the currency symbol', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="3">
+    <numFmt numFmtId="164" formatCode="0;0;&quot;-&quot;??&quot; €&quot;"/>
+    <numFmt numFmtId="165" formatCode="0;0;&quot;- €&quot;"/>
+    <numFmt numFmtId="166" formatCode="0;0;&quot;-?? €&quot;"/>
+  </numFmts>
+  <cellXfs count="3">
+    <xf numFmtId="164" applyNumberFormat="1"/>
+    <xf numFmtId="165" applyNumberFormat="1"/>
+    <xf numFmtId="166" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>''');
+    expect(styles.zeroDigitSpacingAt(0), (offset: 1, count: 2));
+    expect(styles.zeroDigitSpacingAt(2), isNull);
+    expect(styles.format(0, 0), '- €');
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup(scale: 70)
+      ..setColumnWidth(0, 120);
+    for (var row = 0; row < 2; row++) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = 0
+        ..styleIndex = row;
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: face));
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final dashes = marks.where((mark) => mark.text == '-').toList();
+    final euros = marks.where((mark) => mark.text == '€').toList();
+    expect(dashes, hasLength(2));
+    expect(euros, hasLength(2));
+    expect(dashes[1].x - dashes[0].x, closeTo(8.4, .01));
+    expect(euros[0].x, closeTo(euros[1].x, .01));
   });
 
   test('native indent uses three Normal font spaces per level', () {

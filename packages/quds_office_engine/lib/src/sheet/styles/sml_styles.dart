@@ -515,6 +515,26 @@ class SmlStyleSheet {
     return null;
   }
 
+  /// Blank digit positions within the formatted zero value, if specified.
+  ({int offset, int count})? zeroDigitSpacingAt(int styleIndex) {
+    final code = numberFormatCodeAt(styleIndex);
+    if (!code.contains('?')) return null;
+    final sections = _numberFormatSections(code);
+    final section = sections[_numberFormatSectionIndex(sections, 0)];
+    ({int offset, int count})? spacing;
+    _formatNumberSection(
+      0,
+      section.replaceAll('[Red]', ''),
+      '.',
+      ',',
+      '.',
+      ',',
+      onBlankDigits: (offset, count) =>
+          spacing = (offset: offset, count: count),
+    );
+    return spacing;
+  }
+
   static final _textSpacerSection = RegExp(
     r'^((?:_.)*)@((?:_.)*)$',
     unicode: true,
@@ -1818,8 +1838,9 @@ String _formatNumberSection(
   String decimalSeparator,
   String groupSeparator,
   String displayDecimalSeparator,
-  String displayGroupSeparator,
-) {
+  String displayGroupSeparator, {
+  void Function(int offset, int count)? onBlankDigits,
+}) {
   final StringBuffer literal = StringBuffer();
   final StringBuffer pattern = StringBuffer();
   var prefix = '';
@@ -1920,6 +1941,12 @@ String _formatNumberSection(
       : '$displayDecimalSeparator${text.substring(point + 1)}';
   if (whole == '0' && minInteger == 0) {
     whole = '';
+  }
+  if (onBlankDigits != null &&
+      n == 0 &&
+      whole.isEmpty &&
+      digits.codeUnits.every((ch) => ch == 0x3f)) {
+    onBlankDigits(prefix.length, digits.length);
   }
   whole = whole.padLeft(minInteger, '0');
   if (group && whole.length > 3) {
