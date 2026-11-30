@@ -18,6 +18,8 @@ List<List<_SheetPrintRun>> _sheetPrintLines(
   required String fileName,
   required int page,
   required int pageCount,
+  required DateTime printTime,
+  required String locale,
   bool nativeStyleNames = false,
 }) {
   final lines = <List<_SheetPrintRun>>[<_SheetPrintRun>[]];
@@ -73,11 +75,9 @@ List<List<_SheetPrintRun>> _sheetPrintLines(
       case 'N':
         text.write(pageCount);
       case 'D':
-        final now = DateTime.now();
-        text.write('${now.year}-${_two(now.month)}-${_two(now.day)}');
+        text.write(formatSpreadsheetShortDate(printTime, locale));
       case 'T':
-        final now = DateTime.now();
-        text.write('${_two(now.hour)}:${_two(now.minute)}');
+        text.write('${_two(printTime.hour)}:${_two(printTime.minute)}');
       case '"':
         final end = template.indexOf('"', index);
         if (end < 0) {

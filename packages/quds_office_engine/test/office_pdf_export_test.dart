@@ -1980,6 +1980,27 @@ void main() {
     expect(actual.height, closeTo(filename.height * 2, .01));
   });
 
+  test('worksheet print fields share the job time and workbook locale', () {
+    final book = SmlWorkbook()..formulaLocale = 'de_DE';
+    final sheet = book.firstSheet
+      ..pageSetup = SmlPageSetup()
+      ..headerFooter = SmlHeaderFooter(
+        headerLeft: '&D &T',
+        footerRight: '&D &T',
+      );
+    sheet.cellA1('A1').value = 'Body';
+    String dateOnPage() {
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(book, printTime: DateTime(2026, 11, 27, 18, 20)),
+      );
+      return pdf.displayList(0).runs.map((run) => run.text).join('\n');
+    }
+
+    expect('27.11.26 18:20'.allMatches(dateOnPage()), hasLength(2));
+    book.formulaLocale = 'en_US';
+    expect('11/27/26 18:20'.allMatches(dateOnPage()), hasLength(2));
+  });
+
   test('XLSX headers and footers can use independent horizontal margins', () {
     final book = SmlWorkbook();
     final sheet = book.firstSheet
@@ -2253,6 +2274,28 @@ void main() {
     final secondWords = marks.where((mark) => mark.text == 'B').toList();
     expect(secondWords[0].y - firstLetters.first.y, closeTo(9.1, .01));
     expect(secondWords[1].y, closeTo(firstLetters.last.y, .01));
+  });
+
+  test('native print keeps implicit row heights under wrapped merges', () {
+    final sheet = SmlWorksheet(name: 'Merge', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:B3');
+    sheet.merges.add(SmlMerge(c0: 0, c1: 0, r0: 0, r1: 1));
+    sheet.cellA1('A1').wrapText = true;
+    sheet.cellA1('A3').value = 'Next';
+    final workbook = SmlWorkbook(sheets: [sheet]);
+    double nextTop(String value) {
+      sheet.cellA1('A1').value = value;
+      final reopened = SheetDeserializer().read(
+        SheetSerializer().write(workbook),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(reopened));
+      return pdf.displayList(0).runs.singleWhere((run) => run.text == 'Next').y;
+    }
+
+    expect(nextTop('One\nTwo\nThree'), closeTo(nextTop('One'), .01));
+    sheet.merges.clear();
+    expect(nextTop('One\nTwo\nThree'), greaterThan(nextTop('One')));
   });
 
   test('native scaled right footer uses rounded advances and baselines', () {

@@ -64,6 +64,7 @@ abstract final class OfficePrint {
     OfficeFontSet? fonts,
     PdfSheetPrintOptions? options,
     String? workbookFileName,
+    DateTime? printTime,
   }) {
     PdfSheetPrintOptions sheetOptions =
         options ??
@@ -85,6 +86,7 @@ abstract final class OfficePrint {
       title: settings.title.isEmpty ? 'Workbook' : settings.title,
       options: sheetOptions,
       workbookFileName: workbookFileName,
+      printTime: printTime,
       sheetFrom: settings.pageFrom,
       sheetTo: settings.pageTo,
     );

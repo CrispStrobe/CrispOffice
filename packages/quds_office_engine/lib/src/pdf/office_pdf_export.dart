@@ -231,7 +231,8 @@ abstract final class OfficePdfExport {
   }
 
   /// Print a workbook. [workbookFileName] supplies the basename for &F in
-  /// worksheet headers and footers.
+  /// worksheet headers and footers. [printTime] supplies the date and time
+  /// for the whole job. It defaults to the current local time.
   static Uint8List workbook(
     SmlWorkbook book, {
     SfntFont? font,
@@ -239,11 +240,13 @@ abstract final class OfficePdfExport {
     PdfSaveOptions saveOptions = const PdfSaveOptions(),
     String title = 'CrispOffice',
     String? workbookFileName,
+    DateTime? printTime,
     PdfSheetPrintOptions options = const PdfSheetPrintOptions(),
     int sheetFrom = 1,
     int? sheetTo,
   }) {
     final OfficeFontSet set = fonts ?? OfficeFontSet.single(font);
+    final jobPrintTime = printTime ?? DateTime.now();
     final baseFileName = workbookFileName?.split(RegExp(r'[\\/]')).last ?? '';
     final Set<int> cps = <int>{0x2b, 0x2d, 0x2e, 0x2c};
     for (final SmlWorksheet sheet in book.sheets) {
@@ -325,6 +328,7 @@ abstract final class OfficePdfExport {
         digitWidth,
         normalDigitPoints?.round(),
         baseFileName,
+        jobPrintTime,
         jobPaper,
       );
       plans.add((sheet.name, plan));
@@ -1311,6 +1315,7 @@ abstract final class OfficePdfExport {
     int? digitWidth,
     int? digitPoints,
     String workbookFileName,
+    DateTime printTime,
     (double, double)? jobPaper,
   ) {
     final conditionalFormats = SmlConditionalResolver(
@@ -2357,11 +2362,12 @@ abstract final class OfficePdfExport {
           (sheet.rows[row]?.cells.values.every((cell) {
                 final value = cell.value;
                 return value is! String ||
+                    sheet.mergeAtRef(cell.ref) != null ||
                     !_printLabel(book.styles, cell, value).contains('\n');
               }) ??
               false)) {
-        // An unwrapped terminal line break can add a line to the editable
-        // grid even though it occupies no additional row height in print.
+        // Grid height estimates count newlines in merged cells and trailing
+        // newlines in unwrapped cells. Neither grows a native print row.
         pixels = defaultPixels;
       }
       // This grid stores dimensions in a screen cache. Excel drops the
@@ -2770,7 +2776,7 @@ abstract final class OfficePdfExport {
         : right;
     final nativeArialPageBands =
         useGridOrigin && arial12Grid && hf?.alignWithMargins == false;
-    final scaledArialPageBands =
+    final usesArialPageGrid =
         useGridOrigin &&
         normalFontFamily == 'arial' &&
         normalFont?.sizePoints == 10 &&
@@ -2779,7 +2785,7 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null &&
         hf?.scaleWithDocument == true &&
-        scale < 1;
+        scale <= 1;
     final placedPictures =
         <
           ({
@@ -2930,7 +2936,7 @@ abstract final class OfficePdfExport {
           for (final (slot, template) in sections.indexed) {
             if (template.isEmpty) continue;
             final useScaledBand =
-                scaledArialPageBands && (footer ? slot == 2 : slot == 0);
+                usesArialPageGrid && (footer ? slot == 2 : slot == 0);
             final lines = _sheetPrintLines(
               template,
               initial,
@@ -2938,6 +2944,8 @@ abstract final class OfficePdfExport {
               fileName: workbookFileName,
               page: pageNo,
               pageCount: totalPages,
+              printTime: printTime,
+              locale: book.formulaLocale ?? 'en_US',
               nativeStyleNames: nativeArialPageBands || useScaledBand,
             );
             final scaledRightFooter =
@@ -2971,7 +2979,11 @@ abstract final class OfficePdfExport {
                       )
                 : bandEdge;
             if (scaledLeftHeader) {
-              y = (edge / textScale).floor() * textScale + heights.first;
+              // The unscaled header begins one point inside its margins.
+              final inset = textScale == 1 ? 1 : 0;
+              y =
+                  ((edge / textScale).floor() + inset) * textScale +
+                  heights.first;
             }
             for (final (index, line) in lines.indexed) {
               final widths = [
@@ -2994,7 +3006,9 @@ abstract final class OfficePdfExport {
                             textScale -
                         totalWidth
                   : scaledLeftHeader
-                  ? (headerLeft / textScale).floor() * textScale
+                  ? ((headerLeft / textScale).floor() +
+                            (textScale == 1 ? 1 : 0)) *
+                        textScale
                   : nativeArialPageBands
                   ? textScale *
                         switch (slot) {

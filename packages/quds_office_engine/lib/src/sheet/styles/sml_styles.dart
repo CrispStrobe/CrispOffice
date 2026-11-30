@@ -1665,10 +1665,19 @@ DateFormat _regionalShortDate(String locale) =>
         // Bundled Intl date data installs synchronously.
         unawaited(initializeDateFormatting());
       }
-      final regional = DateFormat(null, locale);
+      final verified = Intl.verifiedLocale(
+        locale,
+        DateFormat.localeExists,
+        onFailure: (_) => 'en_US',
+      );
+      final regional = DateFormat(null, verified);
       // CLDR's short style includes regional padding as well as field order.
       return DateFormat(regional.dateSymbols.DATEFORMATS.last, regional.locale);
     });
+
+/// Formats a civil date using the same regional short pattern as a worksheet.
+String formatSpreadsheetShortDate(DateTime date, String locale) =>
+    _regionalShortDate(locale).format(date);
 
 String _formatRegionalShortDate(
   double serial,
