@@ -2822,6 +2822,9 @@ abstract final class OfficePdfExport {
           bytes: raster.jpegBytes ?? raster.rgb,
           jpeg: raster.isJpeg,
           maskBytes: raster.alpha,
+          colorProfile: raster.jpegBytes == null
+              ? null
+              : PdfImageCodec.jpegPrintColorProfile(raster.jpegBytes!),
         ),
         x: x,
         y: y,
@@ -3103,6 +3106,8 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
+          } else if (nativeScaledArialRows) {
+            printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (snapScaledChartGrid ||
               (fit && arial12Grid && options.fitOverride == null)) {
             printLeft = (left / scale).ceil() * scale;
@@ -3609,6 +3614,10 @@ abstract final class OfficePdfExport {
                 final nativePlain =
                     rich.isEmpty &&
                     (nativeInlineLabel(stored, shown.text) ||
+                        (nativeScaledArialRows &&
+                            family == 'arial' &&
+                            vertical == SmlVAlign.top &&
+                            simpleInlineLabel(stored, shown.text)) ||
                         (reserveTrailingAdvance &&
                             simpleInlineLabel(stored, shown.text)));
                 final nativeNumeric =
@@ -3780,6 +3789,18 @@ abstract final class OfficePdfExport {
                       }
                     }
                   }
+                  final bottomRule = styles
+                      ?.bordersAt(stored.styleIndex)
+                      ?.bottom;
+                  // A medium bottom rule reserves whole printer points
+                  // below these plain labels on the scaled grid.
+                  final borderClearance =
+                      nativeScaledArialRows &&
+                          ((nativeNumeric && family == 'calibri') ||
+                              (merge != null && family == 'arial')) &&
+                          (bottomRule?.widthPoints ?? 0) >= 1.5
+                      ? bottomRule!.widthPoints.ceil() * scale
+                      : 0.0;
                   final baseline =
                       y +
                       switch (vertical) {
@@ -3788,7 +3809,7 @@ abstract final class OfficePdfExport {
                         _ =>
                           spanH -
                               (nativePlain
-                                  ? bottomInset
+                                  ? bottomInset + borderClearance
                                   : math.max(2 * cellInset, largest * 0.28)),
                       };
                   // Use the full source label only when it fits inside this

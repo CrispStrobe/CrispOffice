@@ -5,6 +5,9 @@ import 'package:image/image.dart' as img;
 import '../opc/zip/deflate_codec.dart';
 import '../visual/office_emf_bitmap.dart';
 
+import 'pdf_print_color_profile_stub.dart'
+    if (dart.library.io) 'pdf_print_color_profile_io.dart';
+
 /// Decoded raster ready for a PDF image XObject.
 class PdfRaster {
   /// PdfRaster API.
@@ -116,6 +119,74 @@ abstract final class PdfImageCodec {
       i = next;
     }
     return null;
+  }
+
+  static final _platformCmykPrintProfile = loadPlatformCmykPrintProfile()
+      ?.asUnmodifiableView();
+
+  /// Selects the authored JPEG profile. For untagged CMYK print images,
+  /// macOS supplies its installed generic ColorSync profile.
+  static Uint8List? jpegPrintColorProfile(Uint8List jpeg) {
+    final components = jpegFrame(jpeg)?.components;
+    if (components == null) return null;
+    final embedded = _embeddedJpegProfile(jpeg);
+    if (embedded != null && iccComponents(embedded) == components) {
+      return embedded;
+    }
+    return components == 4 ? _platformCmykPrintProfile : null;
+  }
+
+  /// Number of source color channels declared in a bounded ICC profile.
+  static int? iccComponents(Uint8List bytes) {
+    if (bytes.length < 132 || bytes.length > 4 * 1024 * 1024) return null;
+    final header = ByteData.sublistView(bytes);
+    if (header.getUint32(0) != bytes.length ||
+        header.getUint32(36) != 0x61637370) {
+      return null;
+    }
+    return switch (header.getUint32(16)) {
+      0x47524159 => 1, // GRAY
+      0x52474220 => 3, // RGB
+      0x434d594b => 4, // CMYK
+      _ => null,
+    };
+  }
+
+  static Uint8List? _embeddedJpegProfile(Uint8List jpeg) {
+    const signature = 'ICC_PROFILE\u0000';
+    var at = 2;
+    List<Uint8List?>? pieces;
+    var byteCount = 0;
+    while (at + 3 < jpeg.length && jpeg[at] == 0xff) {
+      final marker = jpeg[at + 1];
+      if (marker == 0xff) {
+        at++;
+        continue;
+      }
+      if (marker == 0xda || marker == 0xd9) break;
+      final length = jpeg[at + 2] * 256 + jpeg[at + 3];
+      final next = at + 2 + length;
+      if (length < 2 || next > jpeg.length) return null;
+      if (marker == 0xe2 &&
+          length > 16 &&
+          String.fromCharCodes(jpeg, at + 4, at + 16) == signature) {
+        final index = jpeg[at + 16];
+        final count = jpeg[at + 17];
+        if (index < 1 || index > count) return null;
+        final parts = pieces ??= List<Uint8List?>.filled(count, null);
+        if (count != parts.length || parts[index - 1] != null) return null;
+        byteCount += next - (at + 18);
+        if (byteCount > 4 * 1024 * 1024) return null;
+        parts[index - 1] = Uint8List.sublistView(jpeg, at + 18, next);
+      }
+      at = next;
+    }
+    if (pieces == null || pieces.any((piece) => piece == null)) return null;
+    final result = BytesBuilder(copy: false);
+    for (final piece in pieces) {
+      result.add(piece!);
+    }
+    return result.takeBytes();
   }
 
   /// decodePng API.

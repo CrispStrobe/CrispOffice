@@ -328,6 +328,7 @@ class PdfDocument {
         );
       }
     }
+    final profileIds = Map<Uint8List, int>.identity();
     for (int i = 0; i < pages.length; i++) {
       final PdfPage page = pages[i];
       for (int j = 0; j < page.images.length; j++) {
@@ -355,6 +356,24 @@ class PdfDocument {
             4 => 'DeviceCMYK',
             _ => 'DeviceRGB',
           };
+          var space = '/$colorSpace';
+          final profile = img.colorProfile;
+          if (profile != null &&
+              frame != null &&
+              PdfImageCodec.iccComponents(profile) == frame.components) {
+            final profileId = profileIds.putIfAbsent(profile, () {
+              final id = alloc();
+              objects.add(
+                _PdfObj.stream(
+                  id,
+                  profile,
+                  extra: '/N ${frame.components}/Alternate /$colorSpace',
+                ),
+              );
+              return id;
+            });
+            space = '[/ICCBased $profileId 0 R]';
+          }
           // Adobe stores the four inks with reversed polarity, including
           // JPEGs encoded as YCCK. Declare that mapping in the image stream.
           final decode = frame?.components == 4 && frame?.adobe == true
@@ -366,7 +385,7 @@ class PdfDocument {
               img.bytes,
               extra:
                   '/Type /XObject/Subtype /Image/Width ${img.width}'
-                  '/Height ${img.height}/ColorSpace /$colorSpace'
+                  '/Height ${img.height}/ColorSpace $space'
                   '/BitsPerComponent 8/Filter /DCTDecode$smask$interpolation$decode',
             ),
           );
@@ -782,6 +801,7 @@ class PdfEmbeddedImage {
     this.jpeg = false,
     this.maskBytes,
     this.interpolate = false,
+    this.colorProfile,
   });
 
   /// name API.
@@ -804,6 +824,9 @@ class PdfEmbeddedImage {
 
   /// Smoothly sample the image and its mask when scaling.
   final bool interpolate;
+
+  /// Source ICC profile for a JPEG image, if available.
+  final Uint8List? colorProfile;
 }
 
 /// Bookmark entry for the PDF document outline tree.
