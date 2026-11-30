@@ -183,6 +183,7 @@ class LaidOutLine {
     this.boxX = 0,
     this.boxWidth = 0,
     this.isRepeatedTableHeader = false,
+    this.horizontalScale = 1,
     // A named parameter cannot be private; y moves only in layout.
     // ignore: prefer_initializing_formals
   }) : _y = y;
@@ -192,6 +193,9 @@ class LaidOutLine {
 
   /// A visual copy of a source row on a continuation page.
   final bool isRepeatedTableHeader;
+
+  /// Horizontal scale of text outlines, already reflected in glyph positions.
+  final double horizontalScale;
 
   /// Source insertion point for a blank paragraph or an empty soft-break line.
   final int? emptyCaretOffset;
@@ -2720,7 +2724,9 @@ class WordLayoutEngine {
     bool allowBreak = true,
     bool measureBody = false,
     bool wrapText = true,
+    bool fitText = false,
   }) {
+    wrapText = wrapText && !fitText;
     if (!measureBody && !_breakCacheReadable) {
       // Dirty blocks and full layouts cannot retain breaks from an earlier
       // version of this paragraph. Clear before any empty or frame-wrapping
@@ -2769,13 +2775,14 @@ class WordLayoutEngine {
     // [maxWidthOverride] is the content box (e.g. cell inner width). Indents
     // still consume that box ? otherwise wrapped text overflows the right edge.
     final double contentBox = maxWidthOverride ?? section.contentWidth;
+    final minimumWidth = fitText ? math.min(0.05, contentBox) : 12.0;
     final double maxWidth =
         (contentBox - textLeft - paragraph.properties.indent.right).clamp(
-          12.0,
+          minimumWidth,
           section.pageSize.width,
         );
     final double firstLineWidth = (maxWidth - firstLineShift).clamp(
-      12.0,
+      minimumWidth,
       section.pageSize.width,
     );
     // Empty paragraphs are a full blank line in Word. A tab is content.
@@ -3506,11 +3513,15 @@ class WordLayoutEngine {
       final double x0 = wrapBreaker == null
           ? lineOrigin + textLeft + (lineNumber == 0 ? firstLineShift : 0)
           : lineLeft;
+      final scale = fitText && line.width > lineWidth
+          ? lineWidth / line.width
+          : 1.0;
+      final fittedWidth = line.width * scale;
       double x = x0;
       if (paragraph.properties.justification == WmlJustification.center) {
-        x += (lineWidth - line.width) / 2;
+        x += (lineWidth - fittedWidth) / 2;
       } else if (paragraph.properties.justification == WmlJustification.right) {
-        x += lineWidth - line.width;
+        x += lineWidth - fittedWidth;
       }
       var gx = x;
       final double pictureAscent =
@@ -3556,7 +3567,7 @@ class WordLayoutEngine {
                 : display != null && !display.note
                 ? text.substring(g.logicalIndex, display.end)
                 : null,
-            x: gx + g.paintDx,
+            x: gx + g.paintDx * scale,
             y:
                 cursorY +
                 baselineLeading +
@@ -3585,8 +3596,8 @@ class WordLayoutEngine {
             commentIds: comments == null || comments.isEmpty
                 ? null
                 : List<int>.of(comments),
-            advance: g.advance,
-            paintDx: g.paintDx,
+            advance: g.advance * scale,
+            paintDx: g.paintDx * scale,
             paintDy: g.paintDy,
           ).._baselineShift = props.baselineShift,
         );
@@ -3595,7 +3606,7 @@ class WordLayoutEngine {
               (displayOffsets[g.logicalIndex] ?? 0) +
               (g.codePoint > 0xffff ? 2 : 1);
         }
-        gx += g.advance;
+        gx += g.advance * scale;
       }
       final bool paraRtl =
           paragraph.properties.rightToLeft == true ||
@@ -3607,7 +3618,8 @@ class WordLayoutEngine {
         glyphs: glyphs,
         x: x,
         y: cursorY,
-        width: line.width,
+        width: fittedWidth,
+        horizontalScale: scale,
         height: lineH,
         pageIndex: idx,
         justification: paragraph.properties.justification,
@@ -4234,6 +4246,7 @@ class WordLayoutEngine {
           var cellY = rowStartY + cellInsets.top;
           final firstBlock = nextBlock[c];
           final blocks = rowBlocks[c];
+          final fittedParagraph = _fittedCellParagraph(cell, blocks);
           var bi = firstBlock;
           while (bi < blocks.length) {
             final WmlBlock block = blocks[bi];
@@ -4245,6 +4258,7 @@ class WordLayoutEngine {
               section,
               maxWidth: contentWidth,
               wrapText: cell.noWrap != true,
+              fitText: identical(block, fittedParagraph),
             );
             if (allowBreak &&
                 canSplitRow &&
@@ -4268,6 +4282,7 @@ class WordLayoutEngine {
                   section,
                   maxWidth: contentWidth,
                   wrapText: cell.noWrap != true,
+                  fitText: identical(nextBlock, fittedParagraph),
                 );
                 if (blockY +
                         blockH +
@@ -4292,6 +4307,7 @@ class WordLayoutEngine {
               originX: x + cellInsets.left,
               maxWidth: contentWidth,
               wrapText: cell.noWrap != true,
+              fitText: identical(block, fittedParagraph),
             );
             cellY = laid.y;
             cellPara = laid.nextParagraphIndex;
@@ -4509,11 +4525,28 @@ class WordLayoutEngine {
         )
       : 0;
 
+  static WmlParagraph? _fittedCellParagraph(
+    WmlTableCell cell,
+    List<WmlBlock> blocks,
+  ) {
+    if (!cell.fitsText) return null;
+    // Word fits the first paragraph. Keep inline pictures at their own size.
+    final paragraph = blocks.whereType<WmlParagraph>().firstOrNull;
+    if (paragraph == null ||
+        paragraph.inlines.whereType<WmlRun>().any(
+          (run) => run.inlineVisual != null,
+        )) {
+      return null;
+    }
+    return paragraph;
+  }
+
   double _estimateCellBlockHeight(
     WmlBlock block,
     WmlSection section, {
     required double maxWidth,
     bool wrapText = true,
+    bool fitText = false,
   }) {
     _containedMeasureDepth++;
     try {
@@ -4530,6 +4563,7 @@ class WordLayoutEngine {
         originX: 0,
         maxWidth: maxWidth,
         wrapText: wrapText,
+        fitText: fitText,
       ).y;
     } finally {
       _containedMeasureDepth--;
@@ -4558,6 +4592,7 @@ class WordLayoutEngine {
       final contentWidth = _tableCellContentWidth(colW, cellInsets.horizontal);
       var cellY = cellInsets.top;
       final blocks = WordTree.visibleBlocks(cell.blocks).toList();
+      final fittedParagraph = _fittedCellParagraph(cell, blocks);
       final end = firstBlockOnly
           ? math.min(blocks.length, nextBlock[c] + 1)
           : blocks.length;
@@ -4571,6 +4606,7 @@ class WordLayoutEngine {
           section,
           maxWidth: contentWidth,
           wrapText: cell.noWrap != true,
+          fitText: identical(block, fittedParagraph),
         );
       }
       rowBottom = math.max(rowBottom, cellY + cellInsets.bottom);

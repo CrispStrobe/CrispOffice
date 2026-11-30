@@ -416,6 +416,7 @@ LaidOutLine _noteLine(
   x: line.x + dx,
   y: line.y + dy,
   width: line.width,
+  horizontalScale: line.horizontalScale,
   height: line.height,
   pageIndex: page,
   paragraphIndex: paragraphIndex,

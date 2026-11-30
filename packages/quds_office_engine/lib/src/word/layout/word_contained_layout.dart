@@ -17,6 +17,7 @@ part of 'word_layout.dart';
   required double originX,
   required double maxWidth,
   bool wrapText = true,
+  bool fitText = false,
 }) {
   if (owner._containedTableDepth > 64 || owner._containedMeasureDepth > 128) {
     throw const FormatException(
@@ -41,6 +42,7 @@ part of 'word_layout.dart';
             maxWidthOverride: maxWidth,
             allowBreak: false,
             wrapText: wrapText,
+            fitText: fitText,
           )
           .y;
       nextParagraph++;

@@ -628,7 +628,11 @@ class WmlTableCell {
 
   /// Native settings retained for Word when its text flow is unsupported here.
   String? nativeTextDirection;
+
+  /// Direct DOCX fit setting. Null leaves the setting unspecified.
   String? nativeFitText;
+
+  bool get fitsText => const {'1', 'true', 'on'}.contains(nativeFitText);
   String? nativeShadingXml;
   String? sourceFillColor;
 

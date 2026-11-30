@@ -1257,7 +1257,11 @@ class RenderWordCanvas extends RenderBox
       }
       for (int i = 1; i <= table.colCount; i++) {
         final double x = table.colBoundary(i);
-        if ((local.dx - x).abs() <= slop) {
+        final distance = (local.dx - x).abs();
+        if (distance <= slop) {
+          // Fitted text can reach the resize margin in a normally padded cell.
+          // Keep the border itself draggable and let clicks on the text edit it.
+          if (distance > 2 && _fittedTextAt(page, local)) continue;
           final int col = i - 1;
           final double width = col < table.table.grid.length
               ? table.table.grid[col]
@@ -1278,6 +1282,16 @@ class RenderWordCanvas extends RenderBox
       }
     }
     return null;
+  }
+
+  bool _fittedTextAt(LaidOutPage page, Offset local) {
+    final line = _lineAt(page, local);
+    return line != null &&
+        line.horizontalScale != 1 &&
+        local.dy >= line.y &&
+        local.dy <= line.y + line.height &&
+        local.dx >= line.x &&
+        local.dx <= line.x + line.width;
   }
 
   bool _tryTableResize(Offset window) {
@@ -5899,6 +5913,7 @@ class RenderWordCanvas extends RenderBox
       painter,
       text,
       paragraph,
+      horizontalScale: line.horizontalScale,
     );
     // Layout already positions the baseline, including mixed-size runs,
     // inline pictures and superscripts. TextPainter's top is not that
@@ -5907,11 +5922,18 @@ class RenderWordCanvas extends RenderBox
     final top =
         first.y -
         painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+    final scaled = line.horizontalScale != 1;
+    if (scaled) {
+      canvas.save();
+      canvas.translate(paintX, top);
+      canvas.scale(line.horizontalScale, 1);
+    }
+    final offset = scaled ? Offset.zero : Offset(paintX, top);
     if (first.underline == WmlUnderline.single ||
         first.underline == WmlUnderline.thick) {
       PaintRunText.paintUnderlined(
         canvas,
-        Offset(paintX, top),
+        offset,
         decorated: painter,
         text: text,
         first: first,
@@ -5919,8 +5941,9 @@ class RenderWordCanvas extends RenderBox
         color: ink,
       );
     } else {
-      painter.paint(canvas, Offset(paintX, top));
+      painter.paint(canvas, offset);
     }
+    if (scaled) canvas.restore();
   }
 
   TextPainter _runPainterFor({

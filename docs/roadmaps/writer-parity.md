@@ -27,8 +27,8 @@ implementation and its evidence land.
   worklists.
 - Build 55 added the Insert > Table picker, detailed table and cell dialogs,
   row/column distribution and basic cell splitting. DOCX can retain native
-  rotated-text, fit-to-cell and decorative borders beyond the current editor
-  rendering or editing coverage.
+  rotated text and decorative borders beyond the current editor coverage.
+  Fit-to-cell authoring and rendering are covered under T3 below.
 - The Documents ribbon exposes table of figures, index terms, compare and
   mail-merge preview workflows. Those entries provide a starting point for the
   detailed capability checks in R1, R2 and D2.
@@ -39,7 +39,7 @@ implementation and its evidence land.
 | --- | --- | --- |
 | T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, subdivision of vertically merged targets, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
-| T3 Table appearance and data | Cell text orientation and fit, theme and conditional table styles, banding, spacing between cells, border precedence and ornate borders, wrapping around floating tables, native column/row size rules, formulas and numeric sorting | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
+| T3 Table appearance and data | First-paragraph fit-to-cell is implemented for DOCX. Add cell text orientation, theme and conditional table styles, banding, spacing between cells, border precedence and ornate borders, wrapping around floating tables, native column/row size rules, formulas and numeric sorting | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
 | L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
 | L3 Objects and media | Audit graphic sizing, anchors, crop and image corrections, text wrapping and layering, drawing and shapes, charts, text boxes, equations, embedded objects, SVG/vector, SmartArt and video behavior | Gallery of inline and floating objects with overlaps, captions and accessibility labels |
@@ -231,9 +231,43 @@ python3 tool/office-validation/test_writer_cell_split_live.py \
   "$fixture_dir/split.docx"
 ```
 
+### T3 fitting text to a table cell
+
+- **Implemented**. Open Cell Layout from the Layout ribbon or a cell’s context
+  menu and choose Fit text to cell. Oversized text in the first paragraph
+  compresses horizontally. Authored line breaks, point sizes and text in later
+  paragraphs are retained. Editing, caret placement, undo/redo, DOCX saves and
+  PDF exports use the fitted layout.
+- Paragraphs with inline pictures use ordinary layout. ODT fit mapping and
+  rotation are still open. The first-paragraph rule and horizontal compression
+  follow Word’s behavior. [Word implementation notes for `tcFitText`](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/1839bb55-e06a-4fd1-b181-3d89018a0151)
+- LibreOffice Writer 26.8.2.2 opened the generated DOCX and wrapped the text
+  across three lines. It removed the fit setting on DOCX re-export. Poppler
+  extracted the same text on one line from the CrispOffice PDF, inside the
+  cell’s padded bounds.
+- Verified with 59 engine tests, 43 editor tests, and a live macOS Studio
+  integration test that applies the setting via the Documents ribbon and
+  reopens the saved DOCX.
+
+Run these commands from the repository root to generate and inspect the DOCX
+and CrispOffice PDF.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_FIT_TEXT_FIXTURE_DIR="$fixture_dir" \
+    dart run test test/word_table_fit_text_test.dart)
+soffice "-env:UserInstallation=file://$fixture_dir/profile" --headless \
+  --convert-to pdf --outdir "$fixture_dir" "$fixture_dir/fit.docx"
+pdftotext -layout "$fixture_dir/fit.pdf" -
+pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
+(cd packages/quds_office_editor/example &&
+  flutter test -d macos integration_test/word_table_fit_text_test.dart)
+```
+
 ### Next table milestones
 
-1. Appearance and calculation. Cover rotation and text fit, table styles with
+1. Appearance and calculation. Cover cell text rotation, table styles with
    first/last row and banding rules, then sizing and border conflict resolution
    against generated vendor fixtures. Add table formulas with update on edits,
    explicit recalculate and matching saved results.

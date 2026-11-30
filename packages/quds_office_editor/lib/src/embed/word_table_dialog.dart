@@ -423,6 +423,9 @@ Future<void> showWordTableLayoutDialog(
       false => 'on',
       null => '',
     };
+    final initialFit = cell.nativeFitText;
+    var fit = initialFit == null ? '' : (cell.fitsText ? '1' : '0');
+    final initialFitChoice = fit;
     var fill = cell.fillColor;
     String? borderColor;
     double? borderWidth;
@@ -516,6 +519,24 @@ Future<void> showWordTableLayoutDialog(
           'on': tr('Wrap text', 'Text umbrechen', 'التفاف النص'),
           'off': tr('Keep on one line', 'Nicht umbrechen', 'سطر واحد'),
         }, (value) => wrapping = value),
+        _choice(
+          tr(
+            'Fit text to cell',
+            'Text an Zelle anpassen',
+            'احتواء النص في الخلية',
+          ),
+          fit,
+          {
+            '': tr('Default', 'Standard', 'افتراضي'),
+            '1': tr('Fit text', 'Text anpassen', 'احتواء النص'),
+            '0': tr(
+              'Do not fit text',
+              'Text nicht anpassen',
+              'عدم احتواء النص',
+            ),
+          },
+          (value) => fit = value,
+        ),
         _section(
           tr(
             'Cell padding (pt)',
@@ -662,6 +683,9 @@ Future<void> showWordTableLayoutDialog(
               'on' => false,
               _ => null,
             }
+            ..nativeFitText = fit == initialFitChoice
+                ? initialFit
+                : (fit.isEmpty ? null : fit)
             ..fillColor = fill
             ..padding = padding.values.every((value) => value == null)
                 ? null

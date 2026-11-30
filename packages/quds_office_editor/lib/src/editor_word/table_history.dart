@@ -79,6 +79,7 @@ class _CellState {
       _padding = cell.padding,
       _vertical = cell.verticalAlignment,
       _noWrap = cell.noWrap,
+      _fitText = cell.nativeFitText,
       _borders = Map.of(cell.borders),
       _top = cell.borderTop,
       _bottom = cell.borderBottom,
@@ -96,6 +97,7 @@ class _CellState {
   final WmlCellPadding? _padding;
   final WmlCellVerticalAlignment? _vertical;
   final bool? _noWrap;
+  final String? _fitText;
   final Map<WmlCellEdge, WmlCellBorder> _borders;
   final bool? _top;
   final bool? _bottom;
@@ -113,6 +115,7 @@ class _CellState {
       ..padding = _padding
       ..verticalAlignment = _vertical
       ..noWrap = _noWrap
+      ..nativeFitText = _fitText
       ..borders = Map.of(_borders)
       ..borderTop = _top
       ..borderBottom = _bottom

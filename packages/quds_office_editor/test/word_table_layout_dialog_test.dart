@@ -318,9 +318,17 @@ void main() {
   testWidgets('right-click cell layout edits its physical row and column', (
     tester,
   ) async {
-    final controller = WordEditorController(
-      config: const OfficeSurfaceConfig(showRulers: false),
-    )..insertTable(rows: 2, columns: 2, focusFirstCell: true);
+    const text = 'This text is wider than the cell and needs to be fitted';
+    final controller =
+        WordEditorController(
+          config: const OfficeSurfaceConfig(showRulers: false),
+        )..insertTable(
+          rows: 2,
+          columns: 2,
+          focusFirstCell: true,
+          cellText: (row, col) => row == 1 && col == 1 ? text : '',
+        );
+    addTearDown(controller.dispose);
     final table = _table(controller);
     await tester.pumpWidget(
       MaterialApp(
@@ -367,6 +375,15 @@ void main() {
     await _editorFrames(tester);
     await tester.tap(find.text('Keep on one line').last);
     await _editorFrames(tester);
+    final fit = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Fit text to cell',
+    );
+    await tester.ensureVisible(fit);
+    await tester.tap(fit);
+    await _editorFrames(tester);
+    await tester.tap(find.text('Fit text').last);
+    await _editorFrames(tester);
     await tester.tap(find.text('Apply'));
     await _editorFrames(tester);
     expect(table.grid, [96, 140]);
@@ -375,15 +392,40 @@ void main() {
     expect(table.rows[1].cells[1].fillColor, 'DDEEFF');
     expect(table.rows[1].cells[1].noWrap, isTrue);
     expect(table.rows[0].cells[0].fillColor, isNull);
+    final fittedCell = table.rows[1].cells[1];
+    expect(fittedCell.fitsText, isTrue);
     controller.undo();
+    expect(fittedCell.nativeFitText, isNull);
     expect(table.grid, [96, 96]);
     expect(table.rows[1].heightIsExact, isFalse);
     expect(table.rows[1].cells[1].fillColor, isNull);
     controller.redo();
     expect(table.rows[1].exactHeight, 48);
     expect(table.rows[1].cells[1].noWrap, isTrue);
+    expect(fittedCell.fitsText, isTrue);
+    await _editorFrames(tester);
+    final line = controller.documentLaidOut.pages.first.lines.singleWhere(
+      (line) => identical(line.sourceParagraph, fittedCell.blocks.single),
+    );
+    expect(line.horizontalScale, lessThan(1));
+    final lastGlyph = line.glyphs.last;
+    await tester.tapAt(
+      canvas.localToGlobal(
+        canvas.windowForPagePoint(
+          0,
+          Offset(
+            lastGlyph.x + lastGlyph.advance * 0.95,
+            line.y + line.height / 2,
+          ),
+        ),
+      ),
+    );
+    await _editorFrames(tester);
+    expect(controller.caret.logicalIndex, text.length);
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    expect(saved.rows[1].cells[1].fitsText, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
   });
 
   testWidgets('selected paragraphs convert with a validated custom delimiter', (

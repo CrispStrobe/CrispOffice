@@ -1089,7 +1089,10 @@ abstract final class OfficePdfExport {
         sink.canvas.beginActualText(actualText);
       }
       for (var index = i; index < end; index++) {
-        sink.drawGlyph(line.glyphs[index]);
+        sink.drawGlyph(
+          line.glyphs[index],
+          horizontalScale: line.horizontalScale,
+        );
         _paintGlyphChrome(sink, line.glyphs[index]);
       }
       if (actualText != null) sink.canvas.endActualText();
@@ -4855,7 +4858,7 @@ class _PageSink {
   }
 
   /// drawGlyph API.
-  void drawGlyph(LaidOutGlyph g) {
+  void drawGlyph(LaidOutGlyph g, {double horizontalScale = 1}) {
     _emit(
       oldGid: g.glyph.glyphId,
       codePoint: g.glyph.codePoint,
@@ -4867,6 +4870,7 @@ class _PageSink {
       bold: g.bold,
       family: g.fontFamily,
       advance: g.advance,
+      horizontalScale: horizontalScale,
     );
   }
 
@@ -5107,6 +5111,7 @@ class _PageSink {
     bool bold = false,
     String? family,
     double? advance,
+    double horizontalScale = 1,
   }) {
     // Controls and lam-alef's zero-width shaping placeholder are not missing
     // printable characters.
@@ -5152,6 +5157,7 @@ class _PageSink {
           italic: italic && !selected.face.italic,
           bold: bold && selected.face.weight < 600,
           fontName: face.resourceName,
+          horizontalScale: horizontalScale,
         );
         return;
       }
@@ -5164,6 +5170,7 @@ class _PageSink {
         fontSize: size,
         text: String.fromCharCode(codePoint),
         color: color,
+        horizontalScale: horizontalScale,
       );
       return;
     }
@@ -5171,7 +5178,10 @@ class _PageSink {
     // Keep the layout advance and make missing coverage visible even when no
     // fallback font can draw U+FFFD. The host can localize a coverage warning
     // from the bounded diagnostics without parsing a PDF.
-    final boxWidth = math.max(size * 0.25, (advance ?? size * 0.5) * 0.8);
+    final boxWidth = math.max(
+      size * 0.25 * horizontalScale,
+      (advance ?? size * 0.5 * horizontalScale) * 0.8,
+    );
     canvas.save();
     canvas.setLineWidth(math.max(0.35, size * 0.04));
     canvas.strokeRect(x, y - size * 0.75, boxWidth, size * 0.75, color);
