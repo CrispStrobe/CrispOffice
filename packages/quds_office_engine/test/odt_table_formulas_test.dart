@@ -280,7 +280,7 @@ void main() {
         WmlTableRow(
           cells: [
             _cell('4'),
-            _cell('0', code: '=A1^2'),
+            _cell('0', code: '=R1C1^2'),
             _cell('0', code: '=A1*50%'),
             _cell('0', code: '=-A1^2'),
           ],
@@ -340,6 +340,30 @@ void main() {
       );
     }
   });
+
+  test(
+    'ODT converts explicit row and column references to native addresses',
+    () async {
+      final document = _fixture();
+      final table = _table(document);
+      _run(table, 0, 2).fieldInstruction = '=PRODUCT(R1C1:B1)';
+      _run(table, 0, 3).fieldInstruction = '=R1C3+R1C2';
+      expect(WordTableFormulas.refresh(document), isTrue);
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(document),
+      );
+      final result = _table(reopened);
+      expect(_run(result, 0, 2).fieldInstruction, '=PRODUCT(A1:B1)');
+      expect(
+        _run(result, 0, 3).fieldInstruction?.replaceAll(' ', ''),
+        '=C1+B1',
+      );
+      _run(result, 0, 0).text = '8';
+      expect(WordTableFormulas.refresh(reopened), isTrue);
+      expect(_run(result, 0, 2).text, '24');
+      expect(_run(result, 0, 3).text, '27');
+    },
+  );
 
   test('custom numeric pictures export their visible cached results', () {
     final document = _fixture();

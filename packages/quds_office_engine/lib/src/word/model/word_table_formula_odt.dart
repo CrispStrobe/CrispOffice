@@ -12,7 +12,9 @@ abstract final class WordTableOdtFormulas {
   static final _reference = RegExp(
     r'<([A-Z]+[1-9][0-9]*(?::[A-Z]+[1-9][0-9]*)?)>',
   );
-  static final _range = RegExp(r'[A-Z]+[1-9][0-9]*\s*:\s*[A-Z]+[1-9][0-9]*');
+  static final _range = RegExp(
+    r'(?:R[1-9][0-9]*C[1-9][0-9]*|[A-Z]+[1-9][0-9]*)\s*:\s*(?:R[1-9][0-9]*C[1-9][0-9]*|[A-Z]+[1-9][0-9]*)',
+  );
   static final _odtToken = RegExp(
     r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+|[-+*/^%()|])',
   );
@@ -89,7 +91,11 @@ abstract final class WordTableOdtFormulas {
       final start = source.indexOf(_nonSpace, offset);
       if (start < 0) break;
       if (_range.matchAsPrefix(source, start) case final range?) {
-        result.add('<${range[0]!.replaceAll(_whiteSpace, '')}>');
+        final endpoints = range[0]!.replaceAll(_whiteSpace, '').split(':');
+        final first = calculation._cell(endpoints.first);
+        final last = calculation._cell(endpoints.last);
+        if (first == null || last == null) return null;
+        result.add('<${_address(first)}:${_address(last)}>');
         offset = range.end;
         continue;
       }
@@ -97,8 +103,8 @@ abstract final class WordTableOdtFormulas {
       if (match == null) return null;
       final token = syntax.normalizeToken(match[0]!);
       offset = match.end;
-      if (calculation._cell(token) != null) {
-        result.add('<$token>');
+      if (calculation._cell(token) case final coordinate?) {
+        result.add('<${_address(coordinate)}>');
       } else if (_FormulaExpression._directions.contains(token)) {
         final range = switch (token) {
           'ABOVE' when row > 0 => ((0, column), (row - 1, column)),

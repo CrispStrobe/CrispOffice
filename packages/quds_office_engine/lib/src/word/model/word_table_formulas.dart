@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../properties/wml_properties.dart';
 import 'wml_document.dart';
+import 'word_bookmarks.dart';
 import 'word_table.dart';
 import 'word_tree.dart';
 
@@ -14,6 +15,7 @@ part 'word_table_formula_odt.dart';
 abstract final class WordTableFormulas {
   static final _known = Expando<bool>();
   static final _address = RegExp(r'^([A-Z]{1,5})([1-9][0-9]{0,8})$');
+  static final _rowColumn = RegExp(r'^R([1-9][0-9]{0,8})C([1-9][0-9]{0,8})$');
 
   /// The native field in a cell with a single result run.
   static WmlRun? field(WmlTableCell cell) {
@@ -76,13 +78,18 @@ abstract final class WordTableFormulas {
     int column,
     String instruction, {
     WmlFieldNumberSeparators? separators,
+    WmlDocument? document,
   }) {
+    separators ??= document?.fieldNumberSeparators;
     if (!canEdit(table, row, column)) return null;
     final position = (row, column);
     final value = _Calculation(
       table,
       replacement: (position, instruction),
       separators: separators,
+      bookmarkText: document == null
+          ? null
+          : () => WordBookmarks.plainFormulaText(document),
     ).value(position);
     return _display(value, _FormulaInstruction.parse(instruction), separators);
   }
@@ -101,6 +108,7 @@ abstract final class WordTableFormulas {
       for (final note in [...document.footnotes, ...document.endnotes])
         note.blocks,
     ];
+    late final bookmarks = WordBookmarks.plainFormulaText(document);
     for (final story in stories) {
       for (final table in WordTree.descendants(story).whereType<WmlTable>()) {
         final fields = [
@@ -121,7 +129,11 @@ abstract final class WordTableFormulas {
         }
         found = true;
         final separators = document.fieldNumberSeparators;
-        final calculation = _Calculation(table, separators: separators);
+        final calculation = _Calculation(
+          table,
+          separators: separators,
+          bookmarkText: () => bookmarks,
+        );
         final results = [
           for (final (position, run, code) in fields)
             (
@@ -197,11 +209,18 @@ abstract final class WordTableFormulas {
 // Non-numeric cells are null. NaN distinguishes errors in evaluated
 // dependencies from labels and blanks that an aggregate can skip.
 class _Calculation {
-  _Calculation(this.table, {this.replacement, this.separators});
+  _Calculation(
+    this.table, {
+    this.replacement,
+    this.separators,
+    this.bookmarkText,
+  });
 
   final WmlTable table;
   final ((int, int), String)? replacement;
   final WmlFieldNumberSeparators? separators;
+  final Map<String, String> Function()? bookmarkText;
+  late final _bookmarks = bookmarkText?.call();
   final _values = <(int, int), double?>{};
   final _visiting = <(int, int)>{};
   var _remainingReferences = 100000;
@@ -237,7 +256,16 @@ class _Calculation {
   double? _plainValue(WmlTableCell cell) {
     final paragraph = cell.blocks.singleOrNull;
     if (paragraph is! WmlParagraph) return null;
-    final text = paragraph.text.trim();
+    return _readNumber(paragraph.text);
+  }
+
+  double? bookmarkValue(String name) {
+    final text = _bookmarks?[name];
+    return text == null ? null : _readNumber(text);
+  }
+
+  double? _readNumber(String source) {
+    final text = source.trim();
     if (separators?.decimal != ',' || separators?.list == ',') {
       return _number(text);
     }
@@ -333,6 +361,11 @@ class _Calculation {
   }
 
   (int, int)? _cell(String text) {
+    if (WordTableFormulas._rowColumn.firstMatch(text) case final match?) {
+      final row = int.parse(match[1]!) - 1;
+      final column = int.parse(match[2]!) - 1;
+      return row < rows && column < columns ? (row, column) : null;
+    }
     final match = WordTableFormulas._address.firstMatch(text);
     if (match == null) return null;
     final row = int.parse(match[2]!) - 1;

@@ -9578,7 +9578,7 @@ class WordEditorController extends OfficeController {
       row,
       column,
       instruction,
-      separators: document.fieldNumberSeparators,
+      document: document,
     );
     if (result == null) return false;
     final props = WmlRunEdit.propsAt(paragraph, 0).copy();

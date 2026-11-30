@@ -47,7 +47,7 @@ class _FormulaSyntax {
   final String? list;
 
   static final _commaNumber = RegExp(r'(?:[0-9],|,[0-9])');
-  static final _functionCall = RegExp(r'[A-Z]+[0-9]*\s*\(');
+  static final _functionCall = RegExp(r'[A-Z_][A-Z0-9_]*\s*\(');
 
   factory _FormulaSyntax.forExpression(
     String source,
@@ -75,7 +75,7 @@ class _FormulaSyntax {
     final number = '(?:[0-9]+(?:$point[0-9]*)?|$point[0-9]+)';
     final separators = list ?? ',;';
     return RegExp(
-      '\\s*(?:$number(?:E[+-]?[0-9]+)?|[A-Z]+[0-9]*|<=|>=|<>|[-+*/^%=<>():$separators])',
+      '\\s*(?:$number(?:E[+-]?[0-9]+)?|[A-Z_][A-Z0-9_]*|<=|>=|<>|[-+*/^%=<>():$separators])',
     );
   });
 
@@ -112,6 +112,8 @@ class _FormulaExpression {
     'OR': 2,
     'NOT': 1,
   };
+
+  static final _name = RegExp(r'^[A-Z_][A-Z0-9_]{0,39}$');
 
   static const _comparisons = {'=', '<>', '<', '<=', '>', '>='};
 
@@ -231,6 +233,7 @@ class _FormulaExpression {
         return token == 'TRUE' ? 1 : 0;
       }
       if (token == 'IF') return _conditional();
+      if (token == 'DEFINED') return _defined();
       if (_scalarArity[token] case final arity?) return _scalar(token, arity);
       if (_functions.contains(token)) return _aggregate(token);
       final coordinate = calculation._cell(token);
@@ -238,6 +241,12 @@ class _FormulaExpression {
         return _evaluating
             ? calculation.referenceValue(coordinate) ?? double.nan
             : 0;
+      }
+      if (_name.hasMatch(token) &&
+          !WordTableFormulas._address.hasMatch(token) &&
+          !WordTableFormulas._rowColumn.hasMatch(token)) {
+        if (!_evaluating && calculation.bookmarkText != null) return 0;
+        if (calculation.bookmarkValue(token) case final value?) return value;
       }
       throw const FormatException('Unsupported formula value');
     } finally {
@@ -289,6 +298,28 @@ class _FormulaExpression {
     return double.parse(
       '${value.isNegative ? '-' : ''}${rounded}e${-precision}',
     );
+  }
+
+  double _defined() {
+    _expect('(');
+    final name = _current;
+    if (_next == ')' &&
+        _name.hasMatch(name) &&
+        name != 'TRUE' &&
+        name != 'FALSE') {
+      _index += 2;
+      if (!_evaluating) return 0;
+      if (calculation._cell(name) case final coordinate?) {
+        return calculation.referenceValue(coordinate)?.isFinite == true ? 1 : 0;
+      }
+      if (WordTableFormulas._address.hasMatch(name) ||
+          WordTableFormulas._rowColumn.hasMatch(name))
+        return 0;
+      return calculation.bookmarkValue(name) != null ? 1 : 0;
+    }
+    final value = _comparison();
+    _expect(')');
+    return value.isFinite ? 1 : value;
   }
 
   double _conditional() {

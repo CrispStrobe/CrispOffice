@@ -1039,7 +1039,7 @@ Future<void> showWordTableFormulaDialog(
               row,
               column,
               code,
-              separators: document.fieldNumberSeparators,
+              document: document,
             ) ==
             null
         ? tr(

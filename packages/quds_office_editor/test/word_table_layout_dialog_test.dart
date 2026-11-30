@@ -216,6 +216,61 @@ void main() {
     },
   );
 
+  testWidgets('formula dialog resolves named bookmark and RnCn inputs', (
+    tester,
+  ) async {
+    final rate = WmlRun(text: '3');
+    final source = WmlParagraph(
+      inlines: [
+        WmlRun(text: 'Rate '),
+        WmlBookmarkBoundary(id: '1', isStart: true, name: 'Tax_Rate'),
+        rate,
+        WmlBookmarkBoundary(id: '1', isStart: false),
+      ],
+    );
+    final first = WmlParagraph(inlines: [WmlRun(text: '6')]);
+    final result = WmlParagraph(inlines: [WmlRun()]);
+    final table = WmlTable(
+      grid: [75, 75],
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(blocks: [first]),
+            WmlTableCell(blocks: [result]),
+          ],
+        ),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [source, table]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await _show(
+      tester,
+      (context) => showWordTableFormulaDialog(context, controller, table, 0, 1),
+    );
+    const code = '=IF(DEFINED(tax_rate),R1C1*Tax_Rate,0)';
+    await tester.enterText(find.widgetWithText(TextFormField, 'Formula'), code);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(result.text, '18');
+    rate.text = '4';
+    controller.recalculateTableFormulas();
+    expect(result.text, '24');
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    expect(
+      WordTableFormulas.field(saved.rows.single.cells.last)?.fieldInstruction,
+      code,
+    );
+    expect(WordTableFormulas.field(saved.rows.single.cells.last)?.text, '24');
+  });
+
   testWidgets(
     'table formula edits and recalculates through typing, history and save',
     (tester) async {

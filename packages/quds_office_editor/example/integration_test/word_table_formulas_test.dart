@@ -29,6 +29,12 @@ void main() {
             ],
           ),
       ];
+      final rate = cells[1].blocks.single as WmlParagraph;
+      rate.inlines.insert(
+        0,
+        WmlBookmarkBoundary(id: '1', isStart: true, name: 'Tax_Rate'),
+      );
+      rate.inlines.add(WmlBookmarkBoundary(id: '1', isStart: false));
       final table = WmlTable(
         grid: [80],
         rows: [
@@ -71,8 +77,11 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ribbon-tab-layout')));
       await _frames(tester);
       await clickCommand('Table Formula…');
-      const code = r'=ROUND(A1/A2,2)+MOD(A1,A2) \# "000.##"';
-      expect(WordTableFormulas.preview(table, 2, 0, code), '002.67');
+      const code = r'=ROUND(R1C1/tax_rate,2)+MOD(R1C1,Tax_Rate) \# "000.##"';
+      expect(
+        WordTableFormulas.preview(table, 2, 0, code, document: doc),
+        '002.67',
+      );
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Formula'),
         code,

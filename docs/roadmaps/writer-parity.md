@@ -589,6 +589,27 @@ python3 -B tool/office-validation/test_writer_operators_live.py \
     dart run test test/odt_table_formulas_test.dart)
 ```
 
+### Bookmark values and explicit row and column addresses
+
+- Table formulas can read a numeric bookmark by name, regardless of case.
+  A native bookmark can select a number inside a longer paragraph. Generated
+  paragraph bookmarks also work. Ambiguous names and bookmarks in paragraphs
+  containing fields are excluded. The original field code and endpoints survive
+  DOCX save and reopen.
+- `DEFINED(name)` returns 1 for a usable numeric bookmark and 0 for a missing
+  or unusable name. `IF(DEFINED(rate),rate,0)` can guard missing values.
+  Calculation errors such as division by zero propagate. Microsoft Word for
+  macOS confirmed numeric bookmark arithmetic, case-insensitive lookup,
+  missing-name guards, and error propagation.
+- Explicit `RnCn` addresses, such as `R1C2`, work as scalar inputs and range
+  endpoints, including mixed ranges such as `A1:R2C3`. Editable ODT exchange
+  writes local cell addresses in Writer's native syntax. Bookmark-dependent
+  formulas export their displayed result.
+  [Word bookmark and cell references](https://support.microsoft.com/en-gb/word/use-a-formula-in-a-word-table)
+- Passed 672 engine tests, 29 editor tests, and the live macOS ribbon test.
+  LibreOffice recalculated the exported operator formulas after a source edit,
+  and CrispOffice reopened the resaved ODT and recalculated the active fields.
+
 The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
@@ -601,6 +622,7 @@ the suite.
    partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
-3. Advanced table formulas. Add defined-name and bookmark evaluation and more
-   numeric pictures. Extend editable ODT exchange to more functions,
-   localized number styles, and merged grids.
+3. Advanced table formulas. Add bookmark-qualified references to other
+   tables, whole-row and whole-column references, and more numeric pictures.
+   Extend editable ODT exchange to more functions, localized number styles,
+   and merged grids.

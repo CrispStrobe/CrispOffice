@@ -505,6 +505,75 @@ abstract final class WordBookmarks {
     return result;
   }
 
+  static final _formulaBookmarkName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,39}$');
+
+  /// Indexes plain, single-paragraph bookmark text for formula references.
+  /// Names are case-insensitive. Ambiguous names and bookmarks containing
+  /// fields are excluded so a formula cannot read a stale field result.
+  static Map<String, String> plainFormulaText(WmlDocument document) {
+    final values = <String, String>{};
+    final seen = <String>{};
+    final ambiguous = <String>{};
+    String? normalize(String? name) =>
+        name != null && _formulaBookmarkName.hasMatch(name)
+        ? name.toUpperCase()
+        : null;
+    void reserve(String name) {
+      if (!seen.add(name)) ambiguous.add(name);
+    }
+
+    for (final story in _stories(document)) {
+      final ends = pairedEndsForStories([story]);
+      for (final paragraph in story) {
+        final generated = normalize(generatedName(paragraph));
+        if (generated != null) reserve(generated);
+        final inlines = paragraph.inlines;
+        if (generated == null &&
+            !inlines.any((inline) => inline is WmlBookmarkBoundary)) {
+          continue;
+        }
+        late final text = paragraph.text;
+        final plain =
+            paragraph.properties.fieldInstruction == null &&
+            inlines.every(
+              (inline) =>
+                  inline is WmlBookmarkBoundary ||
+                  (inline is WmlRun &&
+                      inline.fieldInstruction == null &&
+                      inline.inlineVisual == null &&
+                      inline.noteRefId == null),
+            );
+        if (generated != null && plain && text.length <= 256) {
+          values[generated] = text;
+        }
+        final starts = <WmlBookmarkBoundary, int>{};
+        var offset = 0;
+        for (final inline in inlines) {
+          if (inline is WmlRun) {
+            offset += inline.text.length;
+          } else if (inline is WmlBookmarkBoundary) {
+            if (inline.isStart) {
+              if (normalize(inline.name) case final name?) {
+                reserve(name);
+                if (plain) starts[inline] = offset;
+              }
+            } else if (ends[inline] case final start?) {
+              final begin = starts[start];
+              if (begin != null && offset - begin <= 256) {
+                values[start.name!.toUpperCase()] = text.substring(
+                  begin,
+                  offset,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+    values.removeWhere((name, _) => ambiguous.contains(name));
+    return values;
+  }
+
   static Set<String> nativeNames(WmlDocument document) => {
     ...ranges(document).map((range) => range.name),
     for (final marker in _opaqueMarkers(document))

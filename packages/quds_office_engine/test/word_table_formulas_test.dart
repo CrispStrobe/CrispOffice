@@ -27,6 +27,143 @@ WmlTable _table(WmlDocument doc) =>
     doc.sections.single.blocks.whereType<WmlTable>().single;
 
 void main() {
+  test(
+    'numeric bookmark slices and RnCn references recalculate after reopen',
+    () async {
+      final source = WmlRun(text: '2,5');
+      final paragraph = WmlParagraph(
+        inlines: [
+          WmlRun(text: 'Rate: '),
+          WmlBookmarkBoundary(id: '1', isStart: true, name: 'Tax_Rate'),
+          source,
+          WmlBookmarkBoundary(id: '1', isStart: false),
+          WmlRun(text: ' net'),
+        ],
+      );
+      const code = '=ROUND(tax_rate*R1C1;1)';
+      final table = WmlTable(
+        grid: [80, 80, 80],
+        rows: [
+          WmlTableRow(
+            cells: [
+              _cell('4'),
+              _cell('0', code: code),
+              _cell('0', code: '=SUM(A1:R1C2)'),
+            ],
+          ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(blocks: [paragraph, table]),
+        ],
+      )..fieldNumberSeparators = (decimal: ',', list: ';');
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(table.rows.single.cells.map((cell) => _paragraph(cell).text), [
+        '4',
+        '10',
+        '14',
+      ]);
+      source.text = '3,5';
+      expect(WordTableFormulas.refresh(doc, onlyKnown: true), isTrue);
+      final reopened = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(doc),
+      );
+      final saved = _table(reopened);
+      expect(_paragraph(saved.rows.single.cells[1]).text, '14');
+      expect(
+        WordTableFormulas.field(saved.rows.single.cells[1])?.fieldInstruction,
+        code,
+      );
+      final caseInsensitive = WordTableFormulas.preview(
+        saved,
+        0,
+        1,
+        '=TAX_RATE+R1C1',
+        document: reopened,
+      );
+      expect(caseInsensitive, '7,5');
+      final odt = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(_document(saved)),
+      );
+      final exported = _table(odt).rows.single.cells[1];
+      expect(WordTableFormulas.field(exported), isNull);
+      expect(_paragraph(exported).text, '14');
+    },
+  );
+
+  test(
+    'DEFINED guards numeric bookmarks without borrowing ambiguous or field text',
+    () {
+      WmlParagraph marked(String id, String name, List<WmlInline> contents) =>
+          WmlParagraph(
+            inlines: [
+              WmlBookmarkBoundary(id: id, isStart: true, name: name),
+              ...contents,
+              WmlBookmarkBoundary(id: id, isStart: false),
+            ],
+          );
+      final table = WmlTable(
+        grid: [70, 70],
+        rows: [
+          WmlTableRow(cells: [_cell('4'), _cell('')]),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              marked('1', 'Other_Rate', [WmlRun(text: '7')]),
+              marked('2', 'duplicate', [WmlRun(text: '6')]),
+              marked('3', 'Duplicate', [WmlRun(text: '8')]),
+              marked('4', 'stale', [
+                WmlRun(text: '5', fieldInstruction: '=1+1'),
+              ]),
+              marked('5', 'label_only', [WmlRun(text: 'abc')]),
+              WmlParagraph(
+                properties: WmlParagraphProps(bookmarkName: 'generated_rate'),
+                inlines: [WmlRun(text: '12')],
+              ),
+              WmlParagraph(
+                inlines: [
+                  WmlBookmarkBoundary(id: '6', isStart: true, name: 'orphan'),
+                ],
+              ),
+              table,
+            ],
+          ),
+        ],
+      );
+      String? preview(String code) =>
+          WordTableFormulas.preview(table, 0, 1, code, document: doc);
+      for (final (code, expected) in [
+        ('=DEFINED(Other_Rate)', '1'),
+        ('=defined(missing_name)', '0'),
+        ('=DEFINED(label_only)', '0'),
+        ('=DEFINED(DUPLICATE)', '0'),
+        ('=DEFINED(stale)', '0'),
+        ('=DEFINED(orphan)', '0'),
+        ('=DEFINED(R1C1)', '1'),
+        ('=DEFINED(R9C9)', '0'),
+        ('=DEFINED(1)', '1'),
+        ('=IF(DEFINED(missing_name),missing_name,9)', '9'),
+        ('=GENERATED_RATE+R1C1', '16'),
+      ]) {
+        expect(preview(code), expected, reason: code);
+      }
+      for (final code in [
+        '=orphan+1',
+        '=duplicate',
+        '=DEFINED(1/0)',
+        '=DEFINED(Other_Rate,1)',
+        '=R99999C99999',
+        '=R1C2',
+      ]) {
+        expect(preview(code), isNull, reason: code);
+      }
+    },
+  );
+
   test('directions, A1 ranges and dependencies follow source cells', () {
     final table = WmlTable(
       grid: [100, 100, 100],
