@@ -1044,6 +1044,31 @@ against that directory. Replay the LibreOffice ODT resave with
 `CRISP_WRITER_DOUBLE_BORDER_RESAVED`. All 238 focused engine tests, three
 macOS canvas tests, and the headless PDF comparison passed.
 
+### Cell padding and ODT table defaults
+
+- Ordinary and editable ODT now preserve the effective padding on all four
+  sides, including explicit zero values and cells with different padding in
+  the same table. Uniform padding remains one native table setting. Mixed
+  padding maps to local cell margins and survives a DOCX save and reopen.
+- ODT import uses the cell's explicit style before the row or column
+  default. For an unstyled cell, the row default takes precedence over the
+  column default. The existing merged-cell guard still rejects contrasting
+  covered-position padding.
+  [ODF table cell style defaults, §19.619](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- LibreOffice Writer 26.8.2.2 matched the relative horizontal and vertical
+  text offsets from ODT. Its ODT resave reopened with all four padding
+  values. In the DOCX fixture it applied the horizontal padding and aligned
+  text to a common height within each row. When a row and a column both
+  specified a default, it used the column's default in the live fixture.
+
+Generate the fixtures with `test/odt_table_padding_test.dart` using
+`CRISP_WRITER_LOCAL_PADDING_DIR`. Run
+`tool/office-validation/test_writer_shared_borders_live.py --odt-padding`
+against that directory and replay the LibreOffice ODT resave with
+`CRISP_WRITER_LOCAL_PADDING_RESAVED`. All 359 focused engine tests and the
+live PDF comparison passed. The macOS ribbon test entered asymmetric padding
+in Cell Layout and verified it after a DOCX save and ODT reopen.
+
 ### Editable ODT formulas beside vertical merges
 
 - Formulas in unmerged cells of a fixed-column table remain editable when

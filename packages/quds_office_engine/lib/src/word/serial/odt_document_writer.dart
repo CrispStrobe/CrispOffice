@@ -1543,21 +1543,9 @@ abstract final class OdtDocumentWriter {
       );
     }
     final cells = _OdtTableCells(table);
-    final cellPadding = layout.zotero == null
-        ? null
-        : table.properties.cellMargin;
-    if (cellPadding != null &&
-        (!cellPadding.isFinite ||
-            cellPadding < 0 ||
-            cellPadding * 20 > 32767)) {
-      throw ArgumentError.value(
-        cellPadding,
-        'cellMargin',
-        'Editable Zotero ODT needs finite, nonnegative native cell margins.',
-      );
-    }
-    if (cellPadding != null) {
-      _validateEditableTablePadding(table, cells, cellPadding);
+    final inheritedInsets = table.properties.cellInsets;
+    if (layout.zotero != null) {
+      _validateEditableTablePadding(table, cells, inheritedInsets);
     }
     final borders = _OdtTableBorderStyles(
       table,
@@ -1673,9 +1661,17 @@ abstract final class OdtDocumentWriter {
           columns,
         );
         gridColumn += WordTable.spanOf(cell);
+        final insets = (placement.owner?.cell ?? cell).resolveInsets(
+          inheritedInsets,
+        );
         if (layout.cellStyle(
               fillColor: fill,
-              padding: cellPadding,
+              padding:
+                  layout.zotero != null ||
+                      (_validCellInsets(insets) &&
+                          (insets.horizontal + insets.vertical > 0))
+                  ? insets
+                  : null,
               borders: borders.styles[cell] ?? const [],
               numberStyle: formula?.numberStyle,
               verticalAlignment: placement.covered
@@ -1737,15 +1733,14 @@ abstract final class OdtDocumentWriter {
   static void _validateEditableTablePadding(
     WmlTable table,
     _OdtTableCells cells,
-    double padding,
+    WmlTableCellInsets inherited,
   ) {
     // Check the geometry a reader receives, including two-decimal rounding.
     // A small positive native content width must not become zero on export.
     // Integer hundredths also avoid cancellation when subtracting cumulative
     // offsets, e.g. (240.02 - 240) must equal twice a 0.01 pt margin exactly.
-    final emittedPadding = BigInt.parse(
-      padding.toStringAsFixed(2).replaceFirst('.', ''),
-    );
+    BigInt hundredths(double points) =>
+        BigInt.parse(points.toStringAsFixed(2).replaceFirst('.', ''));
     final offsets = <BigInt>[BigInt.zero];
     for (final width in table.grid) {
       final emitted = BigInt.tryParse(
@@ -1770,10 +1765,18 @@ abstract final class OdtDocumentWriter {
       for (final placement in cells.rows[rowIndex]) {
         final end = column + BigInt.from(placement.columns);
         if (!placement.covered) {
+          final padding = placement.cell.resolveInsets(inherited);
+          if (!_validCellInsets(padding)) {
+            throw ArgumentError(
+              'Editable Zotero ODT needs finite, nonnegative native cell margins.',
+            );
+          }
+          final horizontal =
+              hundredths(padding.left) + hundredths(padding.right);
           final width = offset(end) - offset(column);
-          if (emittedPadding + emittedPadding >= width) {
+          if (horizontal >= width) {
             throw ArgumentError.value(
-              padding,
+              padding.horizontal,
               'cellMargin',
               'Editable Zotero ODT padding must leave positive serialized '
                   'content width in every visible cell.',
@@ -1784,6 +1787,13 @@ abstract final class OdtDocumentWriter {
       }
     }
   }
+
+  static bool _validCellInsets(WmlTableCellInsets insets) => [
+    insets.top,
+    insets.right,
+    insets.bottom,
+    insets.left,
+  ].every((side) => side.isFinite && side >= 0 && side * 20 <= 32767);
 
   static bool _emptyCoveredCell(WmlTableCell cell) => cell.blocks.every(
     (block) =>
@@ -3165,7 +3175,7 @@ class _OdtLayout {
   String? cellStyle({
     required String? fillColor,
     required List<_OdtBorderAttribute?> borders,
-    double? padding,
+    WmlTableCellInsets? padding,
     OdtFormulaNumberStyle? numberStyle,
     WmlCellVerticalAlignment? verticalAlignment,
   }) {
@@ -3179,7 +3189,12 @@ class _OdtLayout {
     }
     final paddingText = padding == null
         ? null
-        : _paragraphDecimal(padding == 0 ? 0 : padding);
+        : [
+            padding.top,
+            padding.right,
+            padding.bottom,
+            padding.left,
+          ].map((side) => _paragraphDecimal(side == 0 ? 0 : side)!).toList();
     final format = numberStyle == null ? null : _numberStyle(numberStyle);
     final alignment = switch (verticalAlignment) {
       WmlCellVerticalAlignment.center => 'middle',
@@ -3204,7 +3219,15 @@ class _OdtLayout {
         buffer.write(' fo:background-color="#$fill"');
       }
       if (paddingText != null) {
-        buffer.write(' fo:padding="${paddingText}pt"');
+        final first = paddingText.first;
+        if (paddingText.every((side) => side == first)) {
+          buffer.write(' fo:padding="${first}pt"');
+        } else {
+          const sides = ['top', 'right', 'bottom', 'left'];
+          for (final (index, side) in sides.indexed) {
+            buffer.write(' fo:padding-$side="${paddingText[index]}pt"');
+          }
+        }
       }
       if (alignment != null) {
         buffer.write(' style:vertical-align="$alignment"');

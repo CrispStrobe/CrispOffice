@@ -1,10 +1,11 @@
-"""Compare shared DOCX stroke rendering in CrispOffice and LibreOffice Writer."""
+"""Compare Writer table rendering in CrispOffice and LibreOffice."""
 
 import argparse
 from pathlib import Path
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+import zipfile
 
 
 def raster(pdf, dpi):
@@ -79,6 +80,59 @@ def check_double_borders_and_alignment(fixtures, output):
         if pdf.name != "odt-double-docx.pdf":
             assert all(3 <= len(band) <= 5 for band in bands), (pdf, bands)
         print(f"{pdf.name} cell text y {y} and double border pixel rows {bands}")
+
+
+def padding_defaults_fixture(source, target):
+    table_ns = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+    style = table_ns + "style-name"
+    default_style = table_ns + "default-cell-style-name"
+    with zipfile.ZipFile(source) as original, zipfile.ZipFile(target, "w") as fixture:
+        content = ET.fromstring(original.read("content.xml"))
+        table = content.find(f".//{table_ns}table")
+        first_column, second_column = table.findall(table_ns + "table-column")
+        first_row, second_row = table.findall(table_ns + "table-row")
+        first_cell, second_cell = first_row.findall(table_ns + "table-cell")
+        third_cell = second_row.find(table_ns + "table-cell")
+        first_cell.attrib.pop(style)
+        first_column.set(default_style, second_cell.attrib[style])
+        second_column.set(default_style, third_cell.attrib[style])
+        second_row.set(default_style, third_cell.attrib.pop(style))
+        for entry in original.infolist():
+            fixture.writestr(
+                entry,
+                ET.tostring(content) if entry.filename == "content.xml" else original.read(entry),
+            )
+
+
+def check_local_padding(fixtures, output):
+    for pdf in [
+        fixtures / "crisp-local-padding.pdf",
+        output / "local-padding.pdf",
+        output / "local-padding-docx.pdf",
+        output / "local-padding-defaults.pdf",
+    ]:
+        words = ET.fromstring(subprocess.check_output(
+            ["pdftotext", "-bbox", pdf, "-"],
+        )).findall(".//{*}word")
+        positions = {
+            word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+            for word in words
+        }
+        assert set(positions) == {"A", "B", "C", "D"}, (pdf, positions)
+        a, b, c, d = (positions[label] for label in "ABCD")
+        if pdf.name == "local-padding-defaults.pdf":
+            # Writer can prefer the column default even when the row has one.
+            assert abs(b[0] - a[0] - 110) < 1, (pdf, positions)
+            assert any(abs(c[0] - a[0] - expected) < 1
+                       for expected in [0, 16]), (pdf, positions)
+            assert abs(d[0] - b[0]) < 1, (pdf, positions)
+            print(f"{pdf.name} cell style defaults positions {positions}")
+            continue
+        assert abs(c[0] - a[0] - 20) < 1, (pdf, positions)
+        assert abs(d[0] - b[0]) < 1, (pdf, positions)
+        if pdf.name != "local-padding-docx.pdf":
+            assert abs((c[1] - a[1]) - (d[1] - b[1]) - 12) < 1, (pdf, positions)
+        print(f"{pdf.name} padded cell text positions {positions}")
 
 
 def stroke_extents(pdf, vertical):
@@ -251,6 +305,7 @@ def main():
     group.add_argument("--odt-compound", action="store_true")
     group.add_argument("--odt-patterned", action="store_true")
     group.add_argument("--odt-double", action="store_true")
+    group.add_argument("--odt-padding", action="store_true")
     group.add_argument("--style-regions", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
@@ -267,6 +322,8 @@ def main():
             names = ["odt-patterned.odt", "odt-patterned-docx.docx"]
         elif args.odt_double:
             names = ["odt-double.odt", "odt-double-docx.docx"]
+        elif args.odt_padding:
+            names = ["local-padding.odt", "local-padding-docx.docx"]
         elif args.odt_mixed:
             names = ["odt-mixed.odt", "odt-mixed-docx.docx"]
         elif args.continuations:
@@ -275,10 +332,15 @@ def main():
             names = ["spanning-border.docx", "merged-border.docx"]
         else:
             names = ["shared-border.docx", "conditional.docx"]
+        inputs = [fixtures / name for name in names]
+        if args.odt_padding:
+            defaults = output / "local-padding-defaults.odt"
+            padding_defaults_fixture(inputs[0], defaults)
+            inputs.append(defaults)
         subprocess.run([
             args.soffice, f"-env:UserInstallation={(output / 'profile').as_uri()}",
             "--headless", "--convert-to", "pdf", "--outdir", str(output),
-            *(str(fixtures / name) for name in names),
+            *(str(path) for path in inputs),
         ], check=True, timeout=120)
         if args.partial:
             check_partial_borders(fixtures, output, args.word_pdf_dir)
@@ -297,6 +359,9 @@ def main():
             return
         if args.odt_double:
             check_double_borders_and_alignment(fixtures, output)
+            return
+        if args.odt_padding:
+            check_local_padding(fixtures, output)
             return
         if args.style_regions:
             check_style_region_borders(fixtures, output, args.word_pdf_dir)

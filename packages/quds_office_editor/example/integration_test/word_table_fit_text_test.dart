@@ -17,7 +17,7 @@ Future<void> _frames(WidgetTester tester) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Studio fits table cell text through the Documents ribbon', (
+  testWidgets('Studio fits and pads table cell text through the ribbon', (
     tester,
   ) async {
     final preferences = StudioRibbonPreferences(persist: false);
@@ -71,15 +71,36 @@ void main() {
     await _frames(tester);
     await tester.tap(find.text('Fit text').last);
     await _frames(tester);
+    for (final (label, text) in [('Left', '14'), ('Top', '7')]) {
+      final padding = find.widgetWithText(TextFormField, label);
+      await tester.ensureVisible(padding);
+      await tester.enterText(padding, text);
+    }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await _frames(tester);
 
     expect(cell.fitsText, isTrue);
+    expect(cell.padding?.left, 14);
+    expect(cell.padding?.top, 7);
     expect(textLines().single.horizontalScale, inExclusiveRange(0, 1));
     final reopened = WordDeserializer().readBytes(word.saveBytes());
     final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
     expect(saved.rows.single.cells.single.fitsText, isTrue);
     expect(reopened.paragraphs.single.text, text);
+    final odt = OdtDocumentWriter.writeBytes(reopened);
+    final fromOdt = (await tester.runAsync(
+      () => OdtDocumentReader.readBytes(odt),
+    ))!;
+    final tableFromOdt = fromOdt.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    final insets = tableFromOdt.rows.single.cells.single.resolveInsets(
+      tableFromOdt.properties.cellInsets,
+    );
+    expect(
+      (insets.left, insets.top, insets.right, insets.bottom),
+      (14, 7, 4, 4),
+    );
 
     await tester.pumpWidget(const SizedBox.shrink());
     await _frames(tester);

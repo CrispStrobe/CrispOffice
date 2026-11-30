@@ -316,6 +316,23 @@ void main() {
     },
   );
 
+  test(
+    'borderless separating tables retain asymmetric merged padding',
+    () async {
+      final document = await OdtDocumentReader.readBytes(
+        _independentOdt(
+          borderModel: 'separating',
+          cellProperties: 'fo:padding-left="2pt"',
+        ),
+      );
+      final table = document.sections.single.blocks.single as WmlTable;
+      expect(table.properties.borders, isFalse);
+      final cell = table.rows.single.cells.single;
+      expect(cell.gridSpan, 2);
+      expect(cell.padding, (left: 2, top: 0, right: 0, bottom: 0));
+    },
+  );
+
   final activeStyles = <String, Uint8List Function()>{
     'inherited cell border': () =>
         _independentOdt(defaultCellProperties: 'fo:border="1pt solid #000000"'),
@@ -324,8 +341,6 @@ void main() {
     'covered cell border': () => _independentOdt(
       coveredCellProperties: 'fo:border-left="1pt solid #000000"',
     ),
-    'asymmetric cell padding': () =>
-        _independentOdt(cellProperties: 'fo:padding-left="2pt"'),
     'covered cell padding': () =>
         _independentOdt(coveredCellProperties: 'fo:padding="2pt"'),
     'table border': () =>
