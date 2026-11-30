@@ -19,6 +19,7 @@ abstract final class WordTablePropertyIo {
         '${properties.borders}|${properties.borderColor}|${properties.borderWidth}|${properties.borderStyle}',
     'shd': '${properties.fillColor}',
     'tblCellMar': '${properties.cellMargin}',
+    'tblInd': '${properties.leadingIndent}',
   };
 
   static double? percentWidth(String? type, String? raw) {
@@ -211,6 +212,13 @@ abstract final class WordTablePropertyIo {
         },
       },
     );
+    if (properties.leadingIndent case final indent?) {
+      writer.writeEmptyElement(
+        'tblInd',
+        prefix: 'w',
+        attributes: {'w:type': 'dxa', 'w:w': '${pointsToTwips(indent)}'},
+      );
+    }
     // An explicit off edit must override inherited table-style borders. Merely
     // deleting tblBorders would allow those inherited borders to reappear.
     if (properties.borders ||

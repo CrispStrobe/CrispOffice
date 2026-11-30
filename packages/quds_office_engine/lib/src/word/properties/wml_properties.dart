@@ -980,6 +980,7 @@ class WmlTableProps {
     this.fillColor,
     this.styleId,
     this.preferredWidthPercent,
+    this.leadingIndent,
     this.title,
     this.description,
   });
@@ -1024,6 +1025,9 @@ class WmlTableProps {
   /// Preferred width measured as percentage of the available story width.
   double? preferredWidthPercent;
 
+  /// Direct DOCX indent from the table's leading margin, in points.
+  double? leadingIndent;
+
   /// Native DOCX table title and alternative description.
   String? title;
   String? description;
@@ -1045,6 +1049,7 @@ class WmlTableProps {
           fillColor: fillColor,
           styleId: styleId,
           preferredWidthPercent: preferredWidthPercent,
+          leadingIndent: leadingIndent,
           title: title,
           description: description,
         )

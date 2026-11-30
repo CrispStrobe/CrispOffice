@@ -163,6 +163,7 @@ void main() {
       );
       for (final (label, value) in [
         ('Relative width (%)', '55,5'),
+        ('Leading indent (pt)', '15,5'),
         ('Table title', 'Sales & service'),
         ('Table description', 'Monthly quantities'),
       ]) {
@@ -174,6 +175,7 @@ void main() {
       await _editorFrames(tester);
 
       expect(table.properties.preferredWidthPercent, 55.5);
+      expect(table.properties.leadingIndent, 15.5);
       expect(table.properties.title, 'Sales & service');
       expect(table.properties.description, 'Monthly quantities');
       controller.selectTable(table);
@@ -184,6 +186,7 @@ void main() {
       controller.undo();
       expect(table.properties.title, isNull);
       expect(table.properties.preferredWidthPercent, isNull);
+      expect(table.properties.leadingIndent, isNull);
       controller.redo();
       final reopened = WordDeserializer().readBytes(controller.saveBytes());
       final saved = reopened.sections.single.blocks
@@ -192,6 +195,7 @@ void main() {
       expect(saved.properties.title, 'Sales & service');
       expect(saved.properties.description, 'Monthly quantities');
       expect(saved.properties.preferredWidthPercent, 55.5);
+      expect(saved.properties.leadingIndent, 15.5);
 
       final widths = controller.displayedTableGridWidths(table);
       controller.beginTableResize(table);
@@ -253,6 +257,33 @@ void main() {
           .whereType<WmlTable>()
           .single;
       expect(WordTableFormulas.field(saved.rows.last.cells.single)?.text, '23');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: QudsWordEditor(controller: controller)),
+        ),
+      );
+      await _editorFrames(tester);
+      final canvas = tester.renderObject<RenderWordCanvas>(
+        find.byType(WordCanvas),
+      );
+      final firstLine = controller.documentLaidOut.pages.first.lines.firstWhere(
+        (line) => identical(line.sourceParagraph, value),
+      );
+      await tester.tapAt(
+        canvas.localToGlobal(
+          canvas.windowForPagePoint(
+            0,
+            Offset(firstLine.x + 3, firstLine.y + firstLine.height / 2),
+          ),
+        ),
+      );
+      await _editorFrames(tester);
+      value.inlines = [WmlRun(text: '40')];
+      await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+      await _editorFrames(tester);
+      expect(result.text, '43');
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

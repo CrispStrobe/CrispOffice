@@ -3221,6 +3221,24 @@ class WordDeserializer {
             );
       } else if (nativeContainer &&
           reader.namespaceUri == OfficeNamespaces.w &&
+          reader.localName == 'tblInd') {
+        final type = reader.getAttribute(
+          'type',
+          namespaceUri: OfficeNamespaces.w,
+        );
+        final width = reader.getAttribute(
+          'w',
+          namespaceUri: OfficeNamespaces.w,
+        );
+        final twips = int.tryParse(width ?? '');
+        if (type == 'dxa' &&
+            twips != null &&
+            twips >= -32768 &&
+            twips <= 32767) {
+          table.properties.leadingIndent = twipsToPoints(twips);
+        }
+      } else if (nativeContainer &&
+          reader.namespaceUri == OfficeNamespaces.w &&
           reader.localName == 'tblCaption') {
         table.properties.title = reader.getAttribute(
           'val',

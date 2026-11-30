@@ -320,8 +320,8 @@ python3 tool/office-validation/test_writer_table_appearance_live.py \
   **Recalculate Formulas**, and before DOCX saves. CrispOffice writes native
   field instructions and matching result caches. Locked, cyclic, and
   unsupported fields retain their cached text. Current calculation covers
-  rectangular unmerged tables and single-run result caches. Formula arithmetic,
-  number pictures, and native ODT formula round trips remain open.
+  rectangular tables and single-run result caches. The continuation below
+  adds arithmetic, number pictures, and merged-cell references.
 - Cell Layout and Table Layout also offer triple, short-dash, dash-dot, and
   dash-dot-dot borders. DOCX retains the native styles. The editor and PDF
   share the stroke geometry. [Word cell border styles](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)
@@ -347,6 +347,41 @@ python3 tool/office-validation/test_writer_table_formulas_live.py \
   flutter test -d macos integration_test/word_table_formulas_test.dart)
 ```
 
+### T3 formula arithmetic, merged references, and table indent
+
+- Formulas accept addition, subtraction, multiplication, division, signed
+  numbers, parentheses, and nested aggregates. A1 references use full numeric
+  results when another formula displays a rounded value.
+- DOCX numeric pictures such as `0.00`, `#,##0.00`, and `0.0%` format the
+  cached result and retain the native instruction. The supported pictures use
+  decimal points and comma grouping. Unsupported formats retain their caches.
+  [Word numeric fields](https://support.microsoft.com/en-au/word/format-field-results)
+- A1 references resolve merged cells to their owner. A range or direction
+  counts each merged cell once, while repeated references in separate arguments
+  still count separately. F9 inside a table recalculates supported formulas.
+- Table Layout edits a signed leading indent for left-aligned tables. The
+  DOCX property survives save and reopen, including RTL placement and rows
+  continued across pages. [DOCX table indentation](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableindentation?view=openxml-3.0.1)
+- LibreOffice printed the same arithmetic values and omitted the grouping comma
+  in its display. It moved text by 15 points in the zero-padding indent fixture
+  and by 11.25 points with four-point cell padding. CrispOffice moves the cell
+  boxes by the authored value. Padded text-anchor parity remains open.
+- Verified with 105 engine tests, 46 editor tests, and the installed LibreOffice
+  and Poppler fixture check.
+
+Generate the fixtures and compare them with installed Writer.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_ARITHMETIC_FIXTURE="$fixture_dir/arithmetic.docx" \
+  CRISP_WRITER_INDENT_FIXTURE="$fixture_dir/indent.docx" \
+    dart run test test/word_table_formulas_test.dart test/word_table_appearance_test.dart)
+python3 tool/office-validation/test_writer_table_geometry_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/arithmetic.docx" "$fixture_dir/indent.docx"
+```
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -354,5 +389,5 @@ python3 tool/office-validation/test_writer_table_formulas_live.py \
 2. Table styles and geometry. Add style selection and condition toggles, then
    resolve conditional borders, cell spacing, and remaining native sizing rules
    with cross-application fixtures.
-3. Advanced table formulas. Add arithmetic, number pictures, merged-cell
-   references, and native ODT formula exchange.
+3. Advanced table formulas. Add further arithmetic operators, localized and
+   custom number pictures, and native ODT formula exchange.

@@ -304,6 +304,7 @@ abstract final class OfficeContextMenu {
           id: 'recalculateTableFormulas',
           label: strings.recalculateTableFormulas,
           icon: Icons.calculate_outlined,
+          shortcut: 'F9',
           enabled: mutate,
         ),
         OfficeContextAction(

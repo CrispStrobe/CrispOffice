@@ -1181,6 +1181,16 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     if (officeHandleDocumentShortcut(_c, event)) {
       return KeyEventResult.handled;
     }
+    if (event.logicalKey == LogicalKeyboardKey.f9 &&
+        !HardwareKeyboard.instance.isShiftPressed &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isMetaPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        _c.config.allowsMutation &&
+        _c.tableAtCaret != null) {
+      if (event is KeyDownEvent) _c.recalculateTableFormulas();
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey == LogicalKeyboardKey.escape && _c.reviewPaneVisible) {
       _c.closeReviewPane();
       return KeyEventResult.handled;

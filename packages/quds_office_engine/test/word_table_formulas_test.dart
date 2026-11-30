@@ -84,7 +84,7 @@ void main() {
     () {
       final first = _cell('01.50', code: '=B1');
       final second = _cell('2', code: '=A1');
-      final unsupported = _cell('003.00', code: r'=SUM(A1:B1) \# "0.00"');
+      final unsupported = _cell('003.00', code: r'=SUM(A1:B1) \# "$0.00"');
       final locked = _cell('04.00', code: '=62', locked: true);
       final empty = _cell('');
       final table = WmlTable(
@@ -134,4 +134,110 @@ void main() {
     final saved = _table(reopened).rows.last.cells.single;
     expect(_paragraph(saved).text, '6');
   });
+  test(
+    'arithmetic respects precedence and composes with native aggregates',
+    () {
+      final table = WmlTable(
+        rows: [
+          WmlTableRow(cells: [_cell('2'), _cell('3'), _cell('')]),
+        ],
+      );
+      String? preview(String code) =>
+          WordTableFormulas.preview(table, 0, 2, code);
+      expect(preview('=A1+B1*4'), '14');
+      expect(preview('=(A1+B1)*4'), '20');
+      expect(preview('=-SUM(LEFT,-2.5)/2+1E-3'), '-1.249');
+      expect(preview('=SUM(1+PRODUCT(A1:B1),MAX(2,3))'), '10');
+      expect(preview('=A1/(B1-3)'), isNull);
+      expect(preview('=A1+B1 wonky'), isNull);
+      expect(preview('=A1+(B1'), isNull);
+      expect(preview('=${'(' * 80}1${')' * 80}'), isNull);
+    },
+  );
+
+  test('numeric pictures survive DOCX while references use full precision', () {
+    final formatted = _cell('0', code: r'=A1/3 \# "#,##0.00" \* MERGEFORMAT');
+    final dependent = _cell('0', code: '=B1*3');
+    final table = WmlTable(
+      grid: [90, 90, 90],
+      rows: [
+        WmlTableRow(cells: [_cell('4000'), formatted, dependent]),
+      ],
+    );
+    final document = _document(table);
+    expect(WordTableFormulas.refresh(document), isTrue);
+    expect(_paragraph(formatted).text, '1,333.33');
+    expect(_paragraph(dependent).text, '4000');
+    final bytes = WordSerializer().writeBytes(document);
+    final reopened = WordDeserializer().readBytes(bytes);
+    if (Platform.environment['CRISP_WRITER_ARITHMETIC_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+    }
+    final stored = _table(reopened).rows.single.cells;
+    expect(
+      WordTableFormulas.field(stored[1])?.fieldInstruction,
+      r'=A1/3 \# "#,##0.00" \* MERGEFORMAT',
+    );
+    expect(_paragraph(stored[1]).text, '1,333.33');
+    expect(_paragraph(stored[2]).text, '4000');
+    final output = _cell('');
+    final percent = WmlTable(
+      rows: [
+        WmlTableRow(cells: [output]),
+      ],
+    );
+    expect(
+      WordTableFormulas.preview(percent, 0, 0, r'=1/4 \# "0.0%"'),
+      '25.0%',
+    );
+    expect(WordTableFormulas.preview(percent, 0, 0, r'=1 \# "$0.00"'), isNull);
+  });
+
+  test(
+    'logical references resolve horizontal and vertical merges once per range',
+    () {
+      final master = _cell('3')
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.restart;
+      final continuation = _cell('99')
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.cont;
+      final range = _cell('0', code: '=SUM(A1:B2)');
+      final table = WmlTable(
+        grid: [80, 80, 80],
+        rows: [
+          WmlTableRow(cells: [master, _cell('4')]),
+          WmlTableRow(cells: [continuation, range]),
+          WmlTableRow(cells: [_cell(''), _cell(''), _cell('')]),
+        ],
+      );
+      final doc = _document(table);
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_paragraph(range).text, '3');
+      expect(WordTableFormulas.preview(table, 2, 0, '=B2'), '3');
+      expect(WordTableFormulas.preview(table, 2, 1, '=SUM(ABOVE)'), '3');
+      expect(WordTableFormulas.preview(table, 2, 2, '=SUM(A1,B1,ABOVE)'), '13');
+      expect(WordTableFormulas.canEdit(table, 1, 0), isFalse);
+      final mergedFormula = _cell('')
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.restart;
+      final covered = _cell('')
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.cont;
+      final relative = WmlTable(
+        grid: [50, 50, 50],
+        rows: [
+          WmlTableRow(cells: [mergedFormula, _cell('8')]),
+          WmlTableRow(cells: [covered, _cell('9')]),
+          WmlTableRow(cells: [_cell('2'), _cell('1'), _cell('3')]),
+        ],
+      );
+      expect(
+        WordTableFormulas.preview(relative, 0, 0, '=SUM(RIGHT,BELOW)'),
+        '10',
+      );
+      expect(WordTableFormulas.preview(relative, 0, 0, '=SUM(B2)'), isNull);
+    },
+  );
 }

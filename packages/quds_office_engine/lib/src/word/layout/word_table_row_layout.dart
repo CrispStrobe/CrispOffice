@@ -62,9 +62,15 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   final rowTable = WmlTable(
     grid: columns,
     rows: [table.rows[rowIndex]],
-    properties: table.properties.preferredWidthPercent == null
+    // The outer table has already resolved its physical position and width.
+    properties:
+        table.properties.preferredWidthPercent == null &&
+            table.properties.leadingIndent == null
         ? table.properties
-        : (table.properties.copy()..preferredWidthPercent = 100),
+        : (table.properties.copy()
+            ..leadingIndent = null
+            ..preferredWidthPercent =
+                table.properties.preferredWidthPercent == null ? null : 100),
   );
   final storyDocument = WmlDocument(
     proofingLanguage: owner._layoutDoc?.proofingLanguage,

@@ -1,15 +1,17 @@
 import 'dart:math' as math;
 
+import 'package:intl/intl.dart';
+
 import '../properties/wml_properties.dart';
 import 'wml_document.dart';
+import 'word_table.dart';
 import 'word_tree.dart';
+
+part 'word_table_formula_expression.dart';
 
 /// Native Word table aggregates with cached numeric results.
 abstract final class WordTableFormulas {
   static final _known = Expando<bool>();
-  static final _function = RegExp(
-    r'^(SUM|AVERAGE|MIN|MAX|COUNT|PRODUCT)\s*\(([^()]*)\)$',
-  );
   static final _address = RegExp(r'^([A-Z]{1,5})([1-9][0-9]{0,8})$');
 
   /// The native field in a cell with a single result run.
@@ -35,30 +37,35 @@ abstract final class WordTableFormulas {
 
   /// Refuses grids with ambiguous coordinates and cells that contain content.
   static bool canEdit(WmlTable table, int row, int column) {
-    if (!_isRectangular(table) ||
-        row < 0 ||
+    if (row < 0 ||
         row >= table.rows.length ||
         column < 0 ||
         column >= table.rows[row].cells.length) {
       return false;
     }
     final cell = table.rows[row].cells[column];
-    if (cell.contentControlWrappers.isNotEmpty) return false;
+    if (cell.vMerge == WmlVMerge.cont ||
+        cell.contentControlWrappers.isNotEmpty) {
+      return false;
+    }
     final paragraph = cell.blocks.singleOrNull;
     if (paragraph is! WmlParagraph ||
         paragraph.contentControlWrappers.isNotEmpty ||
         paragraph.properties.fieldInstruction != null) {
       return false;
     }
-    if (field(cell) case final run?) return !run.fieldLocked;
+    if (field(cell) case final run?) {
+      return !run.fieldLocked && WordTable.supportsGridAddressing(table);
+    }
     return paragraph.inlines.every(
-      (inline) =>
-          inline is WmlRun &&
-          inline.text.isEmpty &&
-          inline.inlineVisual == null &&
-          inline.fieldInstruction == null &&
-          inline.noteRefId == null,
-    );
+          (inline) =>
+              inline is WmlRun &&
+              inline.text.isEmpty &&
+              inline.inlineVisual == null &&
+              inline.fieldInstruction == null &&
+              inline.noteRefId == null,
+        ) &&
+        WordTable.supportsGridAddressing(table);
   }
 
   /// Evaluates a proposed instruction without changing any model fields.
@@ -74,7 +81,7 @@ abstract final class WordTableFormulas {
       table,
       replacement: (position, instruction),
     ).value(position);
-    return _display(value);
+    return _display(value, _FormulaInstruction.parse(instruction)?.picture);
   }
 
   /// Refreshes supported fields before publishing layout or saving. Local
@@ -98,6 +105,7 @@ abstract final class WordTableFormulas {
             for (final (column, cell) in record.cells.indexed)
               if (field(cell) case final run?
                   when !run.fieldLocked &&
+                      cell.vMerge != WmlVMerge.cont &&
                       !revised.contains(cell.blocks.single))
                 (
                   (row, column),
@@ -105,12 +113,20 @@ abstract final class WordTableFormulas {
                   _code(cell.blocks.single as WmlParagraph, run)!,
                 ),
         ];
-        if (fields.isEmpty || !_isRectangular(table)) continue;
+        if (fields.isEmpty || !WordTable.supportsGridAddressing(table)) {
+          continue;
+        }
         found = true;
         final calculation = _Calculation(table);
         final results = [
           for (final (position, run, code) in fields)
-            (run, _display(calculation.result(position, code))),
+            (
+              run,
+              _display(
+                calculation.result(position, code),
+                _FormulaInstruction.parse(code)?.picture,
+              ),
+            ),
         ];
         for (final (run, result) in results) {
           if (result == null || result == run.text) continue;
@@ -123,22 +139,9 @@ abstract final class WordTableFormulas {
     return changed;
   }
 
-  static bool _isRectangular(WmlTable table) {
-    final width = table.rows.firstOrNull?.cells.length ?? 0;
-    return width > 0 &&
-        table.rows.every(
-          (row) =>
-              row.gridBefore == 0 &&
-              row.gridAfter == 0 &&
-              row.cells.length == width &&
-              row.cells.every(
-                (cell) => cell.gridSpan == 1 && cell.vMerge == WmlVMerge.none,
-              ),
-        );
-  }
-
-  static String? _display(double? value) {
+  static String? _display(double? value, String? picture) {
     if (value == null || !value.isFinite) return null;
+    if (picture != null) return NumberFormat(picture, 'en_US').format(value);
     if (value == 0) return '0';
     final result = double.parse(value.toStringAsPrecision(15)).toString();
     return result.endsWith('.0')
@@ -157,9 +160,12 @@ class _Calculation {
   final _values = <(int, int), double?>{};
   final _visiting = <(int, int)>{};
   var _remainingReferences = 100000;
+  var _expressionDepth = 0;
+
+  late final _grid = _FormulaGrid(table);
 
   int get rows => table.rows.length;
-  int get columns => table.rows.first.cells.length;
+  int get columns => _grid.columns;
 
   double? value((int, int) position) {
     if (_values.containsKey(position)) return _values[position];
@@ -193,73 +199,65 @@ class _Calculation {
     return number != null && number.isFinite ? number : null;
   }
 
-  double? result((int, int) position, String instruction) {
-    // Unsupported instructions own their native cache, even if it parses as
-    // a number when another supported formula refers to the cell.
-    final expression = instruction.trim().toUpperCase();
-    if (!expression.startsWith('=') || expression.contains('\\')) return null;
-    return _evaluate(instruction, position);
-  }
+  double? result((int, int) position, String instruction) =>
+      _evaluate(instruction, position);
 
   double? _evaluate(String instruction, (int, int) position) {
-    final normalized = instruction.trim().toUpperCase();
-    if (!normalized.startsWith('=') || normalized.length > 2048) return null;
-    final expression = normalized.substring(1).trim();
-    if (_number(expression) case final number?) return number;
-    if (_cell(expression) case final address?) {
-      return value(address) ?? double.nan;
+    final parsed = _FormulaInstruction.parse(instruction);
+    if (parsed == null) return null;
+    try {
+      return _FormulaExpression(this, position, parsed.expression).parse();
+    } on FormatException {
+      return null;
     }
-    final match = WordTableFormulas._function.firstMatch(expression);
-    if (match == null) return null;
-    final numbers = <double>[];
-    for (final argument in match[2]!.split(',')) {
-      final token = argument.trim();
-      if (_number(token) case final number?) {
-        numbers.add(number);
-        continue;
-      }
-      final cells = _cells(token, position);
-      if (cells == null) return double.nan;
-      for (final coordinate in cells) {
-        if (_remainingReferences-- <= 0) return double.nan;
-        if (value(coordinate) case final number?) {
-          if (!number.isFinite) return double.nan;
-          numbers.add(number);
-        }
-      }
-    }
-    final total = numbers.fold(0.0, (sum, value) => sum + value);
-    return switch (match[1]!) {
-      'SUM' => total,
-      'COUNT' => numbers.length.toDouble(),
-      'AVERAGE' => numbers.isEmpty ? double.nan : total / numbers.length,
-      'MIN' => numbers.isEmpty ? double.nan : numbers.reduce(math.min),
-      'MAX' => numbers.isEmpty ? double.nan : numbers.reduce(math.max),
-      'PRODUCT' =>
-        numbers.isEmpty
-            ? double.nan
-            : numbers.fold<double>(1.0, (a, b) => a * b),
-      _ => double.nan,
-    };
+  }
+
+  double? referenceValue((int, int) coordinate) {
+    if (_remainingReferences-- <= 0) return double.nan;
+    return value(_grid.owner(coordinate));
   }
 
   Iterable<(int, int)>? _cells(String token, (int, int) position) {
     final (row, col) = position;
-    switch (token) {
-      case 'ABOVE':
-        return Iterable.generate(row, (r) => (r, col));
-      case 'BELOW':
-        return Iterable.generate(rows - row - 1, (r) => (r + row + 1, col));
-      case 'LEFT':
-        return Iterable.generate(col, (c) => (row, c));
-      case 'RIGHT':
-        return Iterable.generate(columns - col - 1, (c) => (row, c + col + 1));
+    final span = _grid.bands[row][col];
+    final direction = switch (token) {
+      'ABOVE' => Iterable.generate(row, (r) => (r, span.start)),
+      'BELOW' => Iterable.generate(
+        rows - row - 1,
+        (r) => (r + row + 1, span.start),
+      ),
+      'LEFT' => Iterable.generate(span.start, (c) => (row, c)),
+      'RIGHT' => Iterable.generate(
+        columns - span.end,
+        (c) => (row, span.end + c),
+      ),
+      _ => null,
+    };
+    if (direction != null) {
+      return _distinctOwners(direction, skip: position);
     }
     final parts = token.split(':');
     if (parts.length > 2) return null;
     final first = _cell(parts.first.trim());
     final last = _cell(parts.last.trim());
-    return first == null || last == null ? null : _rectangle(first, last);
+    return first == null || last == null
+        ? null
+        : _distinctOwners(_rectangle(first, last));
+  }
+
+  Iterable<(int, int)> _distinctOwners(
+    Iterable<(int, int)> coordinates, {
+    (int, int)? skip,
+  }) sync* {
+    final seen = <(int, int)>{};
+    for (final coordinate in coordinates) {
+      if (_remainingReferences-- <= 0) {
+        // Keep traversal bounded even when a large merged range has few owners.
+        throw const FormatException('Table reference budget exhausted');
+      }
+      final owner = _grid.owner(coordinate);
+      if (owner != skip && seen.add(owner)) yield owner;
+    }
   }
 
   Iterable<(int, int)> _rectangle((int, int) a, (int, int) b) sync* {
@@ -277,5 +275,48 @@ class _Calculation {
     final col =
         match[1]!.codeUnits.fold(0, (value, ch) => value * 26 + ch - 64) - 1;
     return row < rows && col < columns ? (row, col) : null;
+  }
+}
+
+/// A validated logical grid. Stores one band per physical cell, even when
+/// its merged region covers many logical slots.
+class _FormulaGrid {
+  _FormulaGrid(WmlTable table) : columns = WordTable.columnCount(table) {
+    var previous = <int, (int, int)>{};
+    for (final (row, record) in table.rows.indexed) {
+      final current = <int, (int, int)>{};
+      final rowBands = <({int start, int end, (int, int) owner})>[];
+      var start = 0;
+      for (final (column, cell) in record.cells.indexed) {
+        final end = start + cell.gridSpan;
+        final owner = cell.vMerge == WmlVMerge.cont
+            ? previous[start]!
+            : (row, column);
+        rowBands.add((start: start, end: end, owner: owner));
+        current[start] = owner;
+        start = end;
+      }
+      bands.add(rowBands);
+      previous = current;
+    }
+  }
+
+  final int columns;
+  final bands = <List<({int start, int end, (int, int) owner})>>[];
+
+  (int, int) owner((int, int) coordinate) {
+    final (row, column) = coordinate;
+    final rowBands = bands[row];
+    var low = 0;
+    var high = rowBands.length;
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+      if (rowBands[middle].end <= column) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return rowBands[low].owner;
   }
 }

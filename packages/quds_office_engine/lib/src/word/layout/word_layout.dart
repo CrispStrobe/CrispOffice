@@ -3933,8 +3933,15 @@ class WordLayoutEngine {
       WmlJustification.right => extraWidth,
       _ => 0.0,
     };
-    final tableX = (originX ?? section.margins.left) + alignmentOffset;
     final bool rtl = table.properties.rightToLeft;
+    final indent = table.properties.leadingIndent;
+    final offset =
+        table.properties.alignment == WmlJustification.left &&
+            indent != null &&
+            indent.isFinite
+        ? (rtl ? extraWidth - indent : indent)
+        : alignmentOffset;
+    final tableX = (originX ?? section.margins.left) + offset;
     final bool adaptPadding = table.properties.preferredWidthPercent != null;
 
     final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;

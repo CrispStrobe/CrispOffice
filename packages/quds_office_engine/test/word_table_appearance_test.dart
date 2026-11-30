@@ -265,4 +265,42 @@ void main() {
       if (fixture != null) File('$fixture/row-rules.odt').writeAsBytesSync(odt);
     },
   );
+  test(
+    'leading indent survives DOCX and stays stable through tall-row pagination',
+    () {
+      final document = _relativeDocument();
+      final table = _table(document);
+      table.properties
+        ..alignment = WmlJustification.left
+        ..leadingIndent = 15;
+      final bytes = WordSerializer().writeBytes(document);
+      final reopened = WordDeserializer().readBytes(bytes);
+      final authored = _table(reopened);
+      expect(authored.properties.leadingIndent, 15);
+      expect(_cells(reopened).first.x, 55);
+      expect(_cells(reopened).first.width, 80);
+      authored.properties.rightToLeft = true;
+      final right = _cells(reopened).first;
+      expect(right.x + right.width, 425);
+      authored.properties
+        ..rightToLeft = false
+        ..leadingIndent = -5;
+      expect(_cells(reopened).first.x, 35);
+      authored.properties.leadingIndent = 15;
+      reopened.sections.single.pageSize = const WmlPageSize(
+        width: 480,
+        height: 140,
+      );
+      final first =
+          authored.rows.single.cells.first.blocks.single as WmlParagraph;
+      first.inlines = [WmlRun(text: List.filled(24, 'Tall row').join('\n'))];
+      final continued = _cells(reopened).where((box) => box.tableCol == 0);
+      expect(continued.length, greaterThan(1));
+      expect(continued.map((box) => box.x), everyElement(55));
+      if (Platform.environment['CRISP_WRITER_INDENT_FIXTURE']
+          case final path?) {
+        File(path).writeAsBytesSync(bytes);
+      }
+    },
+  );
 }

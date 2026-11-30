@@ -712,6 +712,7 @@ Future<void> showWordTableLayoutDialog(
   final properties = table.properties;
   var alignment = properties.alignment;
   var margin = properties.cellMargin;
+  var indent = properties.leadingIndent;
   var borders = properties.borders;
   var rtl = properties.rightToLeft;
   var fill = properties.fillColor;
@@ -753,6 +754,19 @@ Future<void> showWordTableLayoutDialog(
         (value) {
           if (value != null) alignment = value;
         },
+      ),
+      _number(
+        tr,
+        tr(
+          'Leading indent (pt)',
+          'Einzug am Tabellenanfang (pt)',
+          'المسافة البادئة للجدول (نقطة)',
+        ),
+        indent,
+        (value) => indent = value,
+        min: -1638.4,
+        max: 1638.35,
+        optional: true,
       ),
       _number(
         tr,
@@ -863,6 +877,9 @@ Future<void> showWordTableLayoutDialog(
       rightToLeft: rtl,
       width: width,
       headerRows: headerRows,
+      leadingIndent: indent == properties.leadingIndent
+          ? null
+          : (points: indent),
       relativeWidth: percent == initialPercent ? null : (percent: percent),
       metadata: (title: title, description: description),
       appearance: (
@@ -905,6 +922,7 @@ Future<void> showWordTableFormulaDialog(
         initialValue: code,
         decoration: InputDecoration(
           labelText: tr('Formula', 'Formel', 'الصيغة'),
+          hintText: r'=A1*B1 \# "0.00"',
         ),
         onSaved: (text) => code = text ?? '',
       ),

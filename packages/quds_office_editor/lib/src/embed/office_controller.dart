@@ -3693,6 +3693,7 @@ class WordEditorController extends OfficeController {
     required bool rightToLeft,
     double? width,
     int? headerRows,
+    ({double? points})? leadingIndent,
     ({double? percent})? relativeWidth,
     ({String? title, String? description})? metadata,
     ({
@@ -3704,10 +3705,13 @@ class WordEditorController extends OfficeController {
     appearance,
   }) {
     final percent = relativeWidth?.percent;
+    final indent = leadingIndent?.points;
     if (isDisposed ||
         _parentBlocksOfBlock(table) == null ||
         (percent != null &&
             (!percent.isFinite || percent < 0.02 || percent > 100)) ||
+        (indent != null &&
+            (!indent.isFinite || indent < -1638.4 || indent > 1638.35)) ||
         !cellMargin.isFinite ||
         cellMargin < 0 ||
         (headerRows != null &&
@@ -3731,6 +3735,11 @@ class WordEditorController extends OfficeController {
         table.properties
           ..title = info.title
           ..description = info.description;
+      }
+      if (leadingIndent != null) {
+        table.properties.leadingIndent = indent == null
+            ? null
+            : twipsToPoints(pointsToTwips(indent));
       }
       if (headerRows != null) {
         for (final (index, row) in table.rows.indexed) {
