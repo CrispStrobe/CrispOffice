@@ -11,6 +11,7 @@ import '../fonts/office_font_set.dart';
 import '../fonts/office_typeface.dart';
 import '../fonts/sfnt_parser.dart';
 import '../opc/opc_archive.dart';
+import '../opc/relationships.dart';
 import '../opc/repair/office_repair.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_conditional_format.dart';
@@ -32,6 +33,8 @@ import '../word/model/word_toc.dart';
 import '../word/model/word_tree.dart';
 import '../word/properties/wml_properties.dart';
 import '../word/serial/word_deserializer.dart';
+import '../xml/namespaces.dart';
+import '../xml/xml_node.dart';
 import 'file/text/pdf_std14.dart';
 import 'office_pdf_visuals.dart';
 import 'pdf_canvas.dart';
@@ -1359,6 +1362,10 @@ abstract final class OfficePdfExport {
     // An inferred native print range starts at A1, including empty leading
     // rows and columns. An explicit print area supplies its own origin.
     final useGridOrigin = authoredRows && setup != null;
+    final lightTables = _lightTablePrintRanges(
+      book.package,
+      sheet.sourcePartUri,
+    );
     final area = sheet.printArea;
     final fixedCols =
         area != null &&
@@ -1416,6 +1423,9 @@ abstract final class OfficePdfExport {
               ? drawing.row + 8
               : math.max(drawing.row, end.row - (end.rowEmu == 0 ? 1 : 0)),
         );
+      }
+      for (final table in lightTables) {
+        include(table.minCol, table.minRow, table.maxCol, table.maxRow);
       }
       for (final merge in sheet.merges) {
         // A merge across an entire axis paints within the occupied extent.
@@ -2177,6 +2187,7 @@ abstract final class OfficePdfExport {
     final normalDefaultRowHeight = switch (normalFontFamily) {
       'aptos narrow' => (normalFont!.sizePoints * 1.25).roundToDouble(),
       'calibri' => calibriRowHeights[normalFont!.sizePoints],
+      'carlito' when normalFont?.sizePoints == 11 => calibriRowHeights[11],
       'arial' when normalFont?.sizePoints == 10 => 13.0,
       _ => null,
     };
@@ -2602,6 +2613,9 @@ abstract final class OfficePdfExport {
         final anchor = sheet.cellOrNull(merge.origin);
         if (anchor != null && hasInk(anchor)) mark(merge.c1, merge.r1);
       }
+      for (final table in lightTables) {
+        mark(table.maxCol, table.maxRow);
+      }
       for (final row in labelOverflow.entries) {
         for (final end in row.value.values) {
           mark(end, row.key);
@@ -2891,6 +2905,38 @@ abstract final class OfficePdfExport {
         }
 
         final overflowBoundaries = <int, Set<int>>{};
+
+        void paintTableRules(int firstRow, int lastRow, double originY) {
+          for (final table in lightTables) {
+            final leftColumn = math.max(firstCol, table.minCol);
+            final rightColumn = math.min(lastCol, table.maxCol);
+            if (leftColumn > rightColumn) continue;
+            final x = math.max(
+              printedLeft,
+              colX(rtl ? rightColumn : leftColumn),
+            );
+            final endX = math.min(
+              printedLeft + printedWidth,
+              colX(rtl ? leftColumn : rightColumn) +
+                  colWAt(rtl ? leftColumn : rightColumn),
+            );
+            if (x >= endX) continue;
+            for (final (row, below) in [
+              (table.minRow, false),
+              (table.maxRow, true),
+            ]) {
+              if (row < firstRow || row > lastRow || rowHAt(row) <= 0) continue;
+              var y = originY;
+              for (var r = firstRow; r < row; r++) {
+                y += rowHAt(r);
+              }
+              if (below) y += rowHAt(row);
+              if (y < pageH - bottom) {
+                sink.canvas.fillRect(x, y, endX - x, scale, '000000');
+              }
+            }
+          }
+        }
 
         void paintNativeBorders(int r0, int r1, double originY) {
           final styles = book.styles;
@@ -3620,8 +3666,10 @@ abstract final class OfficePdfExport {
             : dataMinRow + rb.end;
         paintRowRange(bandStartAbs, bandEndAbs, bodyY);
         if (hasTitleRows) {
+          paintTableRules(titleR0, titleR1, gridY + headingH);
           paintNativeBorders(titleR0, titleR1, gridY + headingH);
         }
+        paintTableRules(bandStartAbs, bandEndAbs, bodyY);
         paintNativeBorders(bandStartAbs, bandEndAbs, bodyY);
 
         for (final SmlDrawing drawing in sheet.drawings) {
@@ -3734,6 +3782,42 @@ abstract final class OfficePdfExport {
   }
 
   static final _invalidSheetUrlCharacter = RegExp(r'[\x00-\x20\x7f\\]');
+
+  static List<SmlRange> _lightTablePrintRanges(
+    OpcPackage? package,
+    String? sheetUri,
+  ) {
+    if (package == null || sheetUri == null) return const [];
+    final relationships = package.relationshipsFor(sheetUri);
+    final ranges = <SmlRange>[];
+    for (final link in relationships.byType('${OfficeNamespaces.r}/table')) {
+      if (link.targetMode != RelationshipTargetMode.internal) continue;
+      final part = package.getPart(relationships.resolve(link));
+      if (part == null || part.length > 1024 * 1024) continue;
+      final table = XmlDocument.parse(part.readText()).root;
+      final style = table?.firstChild(
+        'tableStyleInfo',
+        namespaceUri: OfficeNamespaces.x,
+      );
+      final reference = table?.getAttribute('ref');
+      if (reference == null ||
+          style?.getAttribute('name') != 'TableStyleLight1') {
+        continue;
+      }
+      try {
+        final range = SmlRange.parse(reference);
+        if (range.minCol >= 0 &&
+            range.minRow >= 0 &&
+            range.maxCol < SmlWorksheet.excelColumnCount &&
+            range.maxRow < SmlWorksheet.excelRowCount) {
+          ranges.add(range);
+        }
+      } on FormatException {
+        // Ignore the rule of an optional table with an invalid range.
+      }
+    }
+    return ranges;
+  }
 
   static String? _worksheetWebLink(String? target) {
     if (target == null || _invalidSheetUrlCharacter.hasMatch(target)) {

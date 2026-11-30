@@ -2119,6 +2119,34 @@ void main() {
     expect(_pageCount(pdf), 2);
   });
 
+  test('11-point Carlito uses a 14-point automatic print row', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Carlito"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..printArea = SmlRange.parse('A1:A4')
+      ..pageSetup = SmlPageSetup()
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setRowHeight(2, SmlWorksheet.rowHeightFromExcel(20));
+    for (final (row, text) in ['W', 'X', 'Y', 'Z'].indexed) {
+      sheet.cell(SmlCellRef(0, row)).value = text;
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final runs = PdfFile.open(OfficePrint.workbook(book)).displayList(0).runs;
+    expect(runs.map((run) => run.text), ['W', 'X', 'Y', 'Z']);
+    expect(runs[1].y - runs[0].y, closeTo(14, 0.01));
+    expect(runs[3].y - runs[2].y, closeTo(14, 0.01));
+    expect(runs[2].y - runs[1].y, closeTo(20, 0.01));
+  });
+
   test('inferred native print areas retain the leading worksheet space', () {
     final sheet = SmlWorksheet(name: 'Leading space', sheetId: 1)
       ..pageSetup = SmlPageSetup()
@@ -3317,6 +3345,42 @@ void main() {
 
     sheet.printArea = SmlRange.parse('A1:B3');
     expect(_pageCount(OfficePrint.workbook(book, options: options)), 6);
+  });
+
+  test('the native Light 1 table prints top and bottom rules', () {
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('A2').value = 'Data';
+    final package = OpcPackage.openBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final table = package.createPart(
+      '/xl/tables/table1.xml',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml',
+    );
+    table.writeText('''
+<table xmlns="${OfficeNamespaces.x}" id="1" name="Table1" displayName="Table1" ref="A1:B2">
+  <tableColumns count="2"><tableColumn id="1" name="Header"/><tableColumn id="2" name="Other"/></tableColumns>
+  <tableStyleInfo name="TableStyleLight1"/>
+</table>''');
+    final link = package
+        .relationshipsFor(sheetUri)
+        .add(
+          type: '${OfficeNamespaces.r}/table',
+          target: '../tables/table1.xml',
+        );
+    final worksheet = package.getPart(sheetUri)!;
+    worksheet.writeText(
+      worksheet.readText().replaceFirst('</worksheet>', '''
+<tableParts count="1"><tablePart xmlns:r="${OfficeNamespaces.r}" r:id="${link.id}"/></tableParts>
+</worksheet>'''),
+    );
+    final book = SheetDeserializer().readBytes(package.save());
+    final commands = _inflated(OfficePrint.workbook(book)).join();
+    final rules = RegExp(r'^[\d.]+ [\d.]+ [\d.]+ 1 re\nf$', multiLine: true);
+    expect(rules.allMatches(commands), hasLength(2));
   });
 
   test(
