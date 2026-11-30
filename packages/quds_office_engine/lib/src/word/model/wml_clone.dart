@@ -118,6 +118,7 @@ abstract final class WmlClone {
         for (final WmlTableRow row in source.rows)
           WmlTableRow(
             cantSplit: row.cantSplit,
+            repeatHeader: row.repeatHeader,
             height: row.height,
             heightIsExact: row.heightIsExact,
             gridBefore: row.gridBefore,

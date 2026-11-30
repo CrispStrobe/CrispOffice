@@ -3344,6 +3344,7 @@ class WordEditorController extends OfficeController {
     required bool borders,
     required bool rightToLeft,
     double? width,
+    int? headerRows,
     ({
       String? fill,
       String? borderColor,
@@ -3356,6 +3357,8 @@ class WordEditorController extends OfficeController {
         _parentBlocksOfBlock(table) == null ||
         !cellMargin.isFinite ||
         cellMargin < 0 ||
+        (headerRows != null &&
+            (headerRows < 0 || headerRows > table.rows.length)) ||
         (width != null && (!width.isFinite || width <= 0))) {
       return;
     }
@@ -3365,6 +3368,11 @@ class WordEditorController extends OfficeController {
         ..cellMargin = cellMargin
         ..borders = borders
         ..rightToLeft = rightToLeft;
+      if (headerRows != null) {
+        for (final (index, row) in table.rows.indexed) {
+          row.repeatHeader = index < headerRows;
+        }
+      }
       if (appearance case final ink?) {
         table.properties
           ..fillColor = ink.fill
@@ -3598,9 +3606,7 @@ class WordEditorController extends OfficeController {
       if (last && range.end < length) {
         suffix = WmlClone.slicedParagraph(paragraph, range.end, length);
       }
-      selected.add(
-        WmlClone.slicedParagraph(paragraph, range.start, range.end),
-      );
+      selected.add(WmlClone.slicedParagraph(paragraph, range.start, range.end));
     }
     final table = WordTable.fromText(
       selected,
@@ -8660,6 +8666,10 @@ class WordEditorController extends OfficeController {
     while (true) {
       final line = layout.bodyLineAtOffset(position, offset);
       if (line == null) return null;
+      if (line.isRepeatedTableHeader) {
+        offset += direction;
+        continue;
+      }
       if (line.glyphs.isEmpty && line.paragraphIndex >= 0) {
         final paragraph =
             _bodyParagraphOf(line) ??

@@ -38,6 +38,117 @@ Future<void> _editorFrames(WidgetTester tester) async {
 void main() {
   setUpAll(OfficeHostFonts.ensureRegistered);
 
+  testWidgets('Table Layout repeats source rows and edits through a copy', (
+    tester,
+  ) async {
+    final header = WmlParagraph(inlines: [WmlRun(text: 'Heading')]);
+    final table = WmlTable(
+      grid: [150],
+      rows: [
+        WmlTableRow(
+          height: 30,
+          cells: [
+            WmlTableCell(blocks: [header]),
+          ],
+        ),
+        for (var i = 0; i < 8; i++)
+          WmlTableRow(
+            height: 30,
+            cantSplit: true,
+            cells: [
+              WmlTableCell(
+                blocks: [
+                  WmlParagraph(inlines: [WmlRun(text: 'Item $i')]),
+                ],
+              ),
+            ],
+          ),
+      ],
+    );
+    final controller = WordEditorController(
+      config: const OfficeSurfaceConfig(showRulers: false),
+      document: WmlDocument(
+        sections: [
+          WmlSection(
+            pageSize: const WmlPageSize(width: 240, height: 144),
+            margins: const WmlPageMargins(
+              top: 12,
+              bottom: 12,
+              left: 24,
+              right: 24,
+            ),
+            blocks: [table],
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    await _show(
+      tester,
+      (context) => showWordTableLayoutDialog(context, controller, table),
+    );
+    final rows = find.widgetWithText(TextFormField, 'Repeating header rows');
+    await tester.enterText(rows, '1');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(WordTable.headerRowCount(table), 1);
+    controller.undo();
+    expect(WordTable.headerRowCount(table), 0);
+    controller.redo();
+    expect(WordTable.headerRowCount(table), 1);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QudsWordEditor(
+            controller: controller,
+            enableLiveProofing: false,
+          ),
+        ),
+      ),
+    );
+    await _editorFrames(tester);
+    final canvas = tester.renderObject<RenderWordCanvas>(
+      find.byType(WordCanvas),
+    );
+    final copy = controller.documentLaidOut.pages[1].lines.first;
+    expect(copy.isRepeatedTableHeader, isTrue);
+    await tester.tapAt(
+      canvas.localToGlobal(
+        canvas.windowForPagePoint(
+          1,
+          Offset(copy.x + 5, copy.y + copy.height / 2),
+        ),
+      ),
+    );
+    await _editorFrames(tester);
+    expect(controller.tableAtCaret?.row, 0);
+    controller.insertText('X');
+    expect(header.text, contains('X'));
+    expect(controller.documentLaidOut.pages[1].lines.first.text, header.text);
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    expect(WordTable.headerRowCount(saved), 1);
+    expect(
+      (saved.rows.first.cells.first.blocks.single as WmlParagraph).text,
+      header.text,
+    );
+    final pages = controller.documentLaidOut.pages;
+    final before = pages.first.lines.last.paragraphIndex;
+    final after = pages[1].lines
+        .firstWhere((line) => !line.isRepeatedTableHeader)
+        .paragraphIndex;
+    controller.caret
+      ..paragraphIndex = before
+      ..logicalIndex = 0
+      ..collapseSelection();
+    controller.moveCaretLine(1);
+    expect(controller.caret.paragraphIndex, after);
+    controller.moveCaretLine(-1);
+    expect(controller.caret.paragraphIndex, before);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Insert Table validates dimensions and creates empty cells', (
     tester,
   ) async {

@@ -3540,9 +3540,15 @@ class WordDeserializer {
       return row;
     }
     final int depth = reader.depth;
+    var inRowProperties = false;
     while (reader.next() && reader.depth >= depth) {
       if (reader.eventType != XmlEventType.startElement) {
         continue;
+      }
+      if (reader.depth == depth + 1) {
+        inRowProperties =
+            reader.localName == 'trPr' &&
+            reader.namespaceUri == OfficeNamespaces.w;
       }
       if ((reader.localName == 'gridBefore' ||
               reader.localName == 'gridAfter') &&
@@ -3559,6 +3565,13 @@ class WordDeserializer {
         } else {
           row.gridAfter = value;
         }
+      } else if (inRowProperties &&
+          reader.depth == depth + 2 &&
+          reader.localName == 'tblHeader' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        row.repeatHeader = _onOff(
+          reader.getAttribute('val', namespaceUri: OfficeNamespaces.w),
+        );
       } else if (reader.localName == 'cantSplit') {
         row.cantSplit = true;
       } else if (reader.localName == 'trHeight') {

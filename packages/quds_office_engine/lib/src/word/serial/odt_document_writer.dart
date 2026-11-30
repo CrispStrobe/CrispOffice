@@ -14,6 +14,7 @@ import '../model/wml_document.dart';
 import '../model/word_bookmarks.dart';
 import '../model/word_fields.dart';
 import '../model/word_notes.dart';
+import '../model/word_table.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_table_borders.dart';
@@ -1599,6 +1600,10 @@ abstract final class OdtDocumentWriter {
       _writeOmittedCells(w, cells.columnCount);
       w.writeEndElement();
     }
+    final headers = WordTable.headerRowCount(table);
+    if (headers > 0) {
+      w.writeStartElement('table-header-rows', prefix: 'table');
+    }
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
       w.writeStartElement('table-row', prefix: 'table');
@@ -1678,6 +1683,7 @@ abstract final class OdtDocumentWriter {
             cells.rowWidths[rowIndex],
       );
       w.writeEndElement();
+      if (rowIndex + 1 == headers) w.writeEndElement();
     }
     w.writeEndElement();
   }

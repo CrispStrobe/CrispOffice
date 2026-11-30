@@ -55,8 +55,10 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   int paragraphIndex,
   double x,
   double width,
-  int sectionIndex,
-) {
+  int sectionIndex, {
+  required double Function(int page, double top, double bodyHeight)
+  repeatHeader,
+}) {
   final rowTable = WmlTable(
     grid: columns,
     rows: [table.rows[rowIndex]],
@@ -127,6 +129,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   var starts = [top];
   var cursor = y;
   var page = pageIndex;
+  var repeated = false;
   final emittedFrames = <WmlFrame>{};
   final emittedVisuals = <WmlVisual>{};
 
@@ -229,7 +232,9 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
     current.clear();
     currentFrames.clear();
     page++;
-    cursor = owner._tablePageTop(section);
+    final top = owner._tablePageTop(section);
+    cursor = repeatHeader(page, top, 12);
+    repeated = cursor > top;
   }
 
   bool hasRemaining() => Iterable<int>.generate(
@@ -250,6 +255,13 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
     }
 
     if (height <= 0.01) {
+      if (repeated) {
+        current.clear();
+        currentFrames.clear();
+        cursor = owner._tablePageTop(section);
+        repeated = false;
+        continue;
+      }
       if (current.isEmpty &&
           currentFrames.isEmpty &&
           owner._noteReserve(page) == 0 &&

@@ -38,7 +38,7 @@ implementation and its evidence land.
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
 | T1 Table operations | Broaden conversion. Add table sort, split and join tables, multi-row and multi-column split, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
-| T2 Table pagination | Repeat leading header rows, keep whole table together, handle row splitting edge cases and merged cell continuation, and verify page-aware selection and hit testing | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
+| T2 Table pagination | Leading header rows implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | Cell text orientation and fit, theme and conditional table styles, banding, spacing between cells, border precedence and ornate borders, wrapping around floating tables, native column/row size rules, formulas and numeric sorting | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
 | L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
@@ -101,18 +101,49 @@ python3 tool/office-validation/test_writer_table_conversion_live.py \
   flutter test -d macos integration_test/word_table_conversion_test.dart)
 ```
 
+### T2 repeating table headers
+
+- **Implemented**. Set **Repeating header rows** in Table Layout to select
+  how many leading rows repeat. The header copies in the editor and PDF use
+  the original rows. An edit from a copy updates the source, and vertically
+  navigating through the body skips the copies.
+- DOCX uses `w:tblHeader` and ODT uses `table:table-header-rows`.
+  A page that needs all its room for a body row omits the repeat. A vertical
+  merge crossing the boundary between the header and body keeps its layout
+  and suppresses repetition for the table. Merges fully inside the header
+  repeat with their borders.
+  [DOCX header row](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableheader)
+  · [ODF header rows, section 9.1.7](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- LibreOffice Writer 26.8.2.2 repeated both header rows and kept all nine
+  source items in order when rendering both saved formats. The CrispOffice
+  PDF and the LibreOffice ODT rendered in five pages. LibreOffice rendered
+  the DOCX in nine pages.
+- 54 engine tests and 12 editor tests passed. The editor test exercised
+  Enter to apply, editing a copy, arrow navigation across the page boundary,
+  undo and redo, and DOCX reopen.
+- Generate the fixtures from the repository root, then run the installed
+  LibreOffice Writer check on the DOCX and ODT. The same check reads the
+  CrispOffice PDF.
+
+```bash
+fixture_dir="$(mktemp -d)"
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_HEADER_FIXTURE="$fixture_dir/invoice" \
+    dart test test/word_repeated_table_headers_test.dart)
+python3 tool/office-validation/test_writer_table_headers_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/invoice"
+(cd packages/quds_office_editor &&
+  flutter test test/word_table_layout_dialog_test.dart)
+```
+
 ### Next table milestones
 
-1. Repeating header rows. Add a leading-row designation in Table Layout,
-   read and write the native DOCX and ODT markings, and use the same repetition
-   in the editor and PDF. Verify continuation pages, a header block with no
-   room for a body row, tall rows and vertical merges. Pointer and keyboard
-   edits should target the original row.
-2. Table and row operations. Add undoable split and join, then stable row sorting
+1. Table and row operations. Add undoable split and join, then stable row sorting
    with an optional header, text and numeric keys, and a clear behavior for
    empty cells or mixed types. Verify source cells, widths, bookmarks and
    revisions survive safe operations.
-3. Appearance and calculation. Cover rotation and text fit, table styles with
+2. Appearance and calculation. Cover rotation and text fit, table styles with
    first/last row and banding rules, then sizing and border conflict resolution
    against generated vendor fixtures. Add table formulas with update on edits,
    explicit recalculate and matching saved results.

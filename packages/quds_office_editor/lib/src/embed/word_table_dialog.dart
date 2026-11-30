@@ -482,12 +482,29 @@ Future<void> showWordTableLayoutDialog(
   var borderWidth = properties.borderWidth;
   var borderColor = properties.borderColor;
   final initialWidth = WordTable.gridWidth(table);
+  final initialHeaderRows = WordTable.headerRowCount(table);
+  int? headerRows;
   double? width;
   final accepted = await _showForm(
     context,
     tr,
     title: controller.config.strings.tableLayout,
     fields: [
+      _number(
+        tr,
+        tr(
+          'Repeating header rows',
+          'Wiederholte Kopfzeilen',
+          'صفوف الرأس المتكررة',
+        ),
+        initialHeaderRows.toDouble(),
+        (count) {
+          if (count != initialHeaderRows) headerRows = count!.toInt();
+        },
+        min: 0,
+        max: table.rows.length.toDouble(),
+        integer: true,
+      ),
       _alignment(
         tr,
         tr('Table alignment', 'Tabellenausrichtung', 'محاذاة الجدول'),
@@ -568,6 +585,7 @@ Future<void> showWordTableLayoutDialog(
       borders: borders,
       rightToLeft: rtl,
       width: width,
+      headerRows: headerRows,
       appearance: (
         fill: fill,
         borderColor: borderColor,

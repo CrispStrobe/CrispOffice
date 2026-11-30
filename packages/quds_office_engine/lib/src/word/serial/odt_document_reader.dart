@@ -828,7 +828,30 @@ final class _OdtReader {
         }
       }
     }
-    final sourceRows = <({XmlElement source, List<XmlElement> cells})>[];
+    final sourceRows =
+        <({XmlElement source, List<XmlElement> cells, bool header})>[];
+    void addRow(XmlElement row, {required bool header}) {
+      if (_is(row, odfTextNamespace, 'soft-page-break')) {
+        _attributes(row, {});
+        _empty(row);
+        return;
+      }
+      if (!_is(row, odfTableNamespace, 'table-row')) _unsupported(row);
+      _structuralText(row);
+      if (sourceRows.length >= 256) {
+        throw const OdfZoteroLimitException('table rows');
+      }
+      _attributes(row, {
+        odfTableNamespace: {'style-name'},
+      });
+      final cells = row.childElements.toList();
+      if (cells.isEmpty) _unsupported(row);
+      if (cells.length > 32) {
+        throw const OdfZoteroLimitException('table cells');
+      }
+      sourceRows.add((source: row, cells: cells, header: header));
+    }
+
     for (final child in element.childElements) {
       if (_is(child, odfTableNamespace, 'table-column') && sourceRows.isEmpty) {
         _attributes(child, {
@@ -865,20 +888,17 @@ final class _OdtReader {
         if (width <= 0 || width > 4000) _unsupported(child);
         table.grid.addAll(List<double>.filled(count, width));
         explicitWidths.addAll(List<bool>.filled(count, explicitWidth));
-      } else if (_is(child, odfTableNamespace, 'table-row')) {
+      } else if (_is(child, odfTableNamespace, 'table-header-rows') &&
+          sourceRows.isEmpty) {
         _structuralText(child);
-        if (sourceRows.length >= 256) {
-          throw const OdfZoteroLimitException('table rows');
+        _attributes(child, {});
+        if (child.childElements.isEmpty) _unsupported(child);
+        for (final row in child.childElements) {
+          addRow(row, header: true);
         }
-        _attributes(child, {
-          odfTableNamespace: {'style-name'},
-        });
-        final cells = child.childElements.toList();
-        if (cells.isEmpty) _unsupported(child);
-        if (cells.length > 32) {
-          throw const OdfZoteroLimitException('table cells');
-        }
-        sourceRows.add((source: child, cells: cells));
+      } else if (_is(child, odfTableNamespace, 'table-row') ||
+          _is(child, odfTextNamespace, 'soft-page-break')) {
+        addRow(child, header: false);
       } else {
         _unsupported(child);
       }
@@ -1055,7 +1075,8 @@ final class _OdtReader {
         ..borderWidth = border.width;
     }
     for (var rowIndex = 0; rowIndex < sourceRows.length; rowIndex++) {
-      final row = _tableRow(sourceRows[rowIndex].source);
+      final source = sourceRows[rowIndex];
+      final row = _tableRow(source.source)..repeatHeader = source.header;
       var column = 0;
       while (column < columns) {
         final owner = coverage[rowIndex][column]!;

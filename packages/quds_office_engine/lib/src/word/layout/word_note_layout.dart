@@ -376,11 +376,12 @@ LaidOutLine _noteLine(
   double dx,
   double dy,
   int page,
-  String source, {
+  String? source, {
   int paragraphIndex = -1,
   WmlParagraph? sourceParagraph,
   List<int?>? proofingOffsets,
   bool reuseGlyphs = false,
+  bool isRepeatedTableHeader = false,
 }) => LaidOutLine(
   glyphs: reuseGlyphs && dx == 0 && dy == 0
       ? line.glyphs
@@ -427,6 +428,7 @@ LaidOutLine _noteLine(
   overlayColor: line.overlayColor,
   overlaySize: line.overlaySize,
   overlayBold: line.overlayBold,
+  overlayBaseline: line.overlayBaseline,
   tocTargetParagraph: line.tocTargetParagraph,
   tocLeader: line.tocLeader,
   hyperlink: line.hyperlink,
@@ -437,6 +439,7 @@ LaidOutLine _noteLine(
   boxX: line.boxX + dx,
   boxWidth: line.boxWidth,
   justificationRatio: line.justificationRatio,
+  isRepeatedTableHeader: isRepeatedTableHeader,
 );
 
 bool _noteBoxOverlaps(LaidOutBox box, double start, double end) {
@@ -456,6 +459,7 @@ LaidOutBox _noteBox(
   double start,
   double end, {
   bool isNoteContent = true,
+  bool isRepeatedTableHeader = false,
 }) {
   final double top = math.max(start, b.y);
   final double bottom = math.min(end, b.y + b.height);
@@ -498,5 +502,6 @@ LaidOutBox _noteBox(
     paragraphIndex: b.paragraphIndex,
     paragraphEnd: b.paragraphEnd,
     isNoteContent: isNoteContent,
+    isRepeatedTableHeader: isRepeatedTableHeader,
   );
 }

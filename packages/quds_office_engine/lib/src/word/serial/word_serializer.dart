@@ -1767,6 +1767,7 @@ class WordSerializer {
     for (final WmlTableRow row in table.rows) {
       w.writeStartElement('tr', prefix: 'w');
       if (row.cantSplit ||
+          row.repeatHeader ||
           row.height != null ||
           row.gridBefore != 0 ||
           row.gridAfter != 0) {
@@ -1797,6 +1798,9 @@ class WordSerializer {
               'w:hRule': row.heightIsExact ? 'exact' : 'atLeast',
             },
           );
+        }
+        if (row.repeatHeader) {
+          w.writeEmptyElement('tblHeader', prefix: 'w');
         }
         w.writeEndElement();
       }

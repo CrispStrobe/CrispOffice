@@ -182,12 +182,16 @@ class LaidOutLine {
     this.justificationRatio = 0,
     this.boxX = 0,
     this.boxWidth = 0,
+    this.isRepeatedTableHeader = false,
     // A named parameter cannot be private; y moves only in layout.
     // ignore: prefer_initializing_formals
   }) : _y = y;
 
   /// Exact model paragraph for this layout story, independent of body indexes.
   final WmlParagraph? sourceParagraph;
+
+  /// A visual copy of a source row on a continuation page.
+  final bool isRepeatedTableHeader;
 
   /// Source insertion point for a blank paragraph or an empty soft-break line.
   final int? emptyCaretOffset;
@@ -448,6 +452,7 @@ class LaidOutBox {
     this.cellBorders = const {},
     this.strokePattern = 'single',
     this.isNoteContent = false,
+    this.isRepeatedTableHeader = false,
   });
 
   /// x API.
@@ -580,6 +585,9 @@ class LaidOutBox {
 
   /// True for note borders, drawings and separators, outside the body flow.
   final bool isNoteContent;
+
+  /// Whether this box belongs to a repeated header on a continuation page.
+  final bool isRepeatedTableHeader;
 }
 
 /// Class LaidOutBand.
@@ -717,6 +725,7 @@ class LaidOutDocument {
     for (var ordinal = 0; ordinal < pages.length; ordinal++) {
       final page = pages[ordinal];
       for (final (lineOffset, line) in page.lines.indexed) {
+        if (line.isRepeatedTableHeader) continue;
         final group = index[line.paragraphIndex];
         if (group == null) {
           index[line.paragraphIndex] = _BodyParagraphLines(
@@ -769,7 +778,10 @@ class LaidOutDocument {
           : lines.length;
       for (var offset = first; offset < end; offset++) {
         final line = lines[offset];
-        if (line.paragraphIndex != paragraphIndex) continue;
+        if (line.paragraphIndex != paragraphIndex ||
+            line.isRepeatedTableHeader) {
+          continue;
+        }
         yield (
           position: (page: page, line: offset),
           line: line,
@@ -806,6 +818,14 @@ class LaidOutDocument {
   /// Whether a body line of this paragraph follows [line] on this or a
   /// later page. Lines at the same vertical position may share a boundary.
   bool hasBodyLineAfter(LaidOutPage page, LaidOutLine line) {
+    if (line.isRepeatedTableHeader) {
+      return page.lines.any(
+        (other) =>
+            other.isRepeatedTableHeader &&
+            other.paragraphIndex == line.paragraphIndex &&
+            other.y > line.y + 0.01,
+      );
+    }
     final group = _bodyLinesAt(line.paragraphIndex);
     if (group == null) return false;
     final latest = group.pageWithMaxY;
@@ -3878,8 +3898,104 @@ class WordLayoutEngine {
     final tableX = (originX ?? section.margins.left) + alignmentOffset;
     final bool rtl = table.properties.rightToLeft;
 
-    for (final WmlTableRow row in table.rows) {
-      final int rowIndex = table.rows.indexOf(row);
+    final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;
+    final hasBody = headerCount > 0 && headerCount < table.rows.length;
+    var headerTop = cursorY;
+    var headerPage = idx;
+    var headerLineStart = current.length;
+    var headerFrameStart = currentFrames.length;
+    double headerHeight = 0;
+    List<LaidOutLine> headerLines = const [];
+    List<LaidOutBox> headerFrames = const [];
+
+    double rowHeight(WmlTableRow row, {bool firstBlockOnly = false}) =>
+        _measureTableRowHeightFrom(
+          row,
+          cols,
+          section,
+          nextBlock: List<int>.filled(row.cells.length, 0),
+          insets: insets,
+          firstBlockOnly: firstBlockOnly,
+        );
+
+    if (hasBody) {
+      final firstBody = table.rows[headerCount];
+      final requiredHeight =
+          table.rows
+              .take(headerCount)
+              .fold<double>(0, (height, row) => height + rowHeight(row)) +
+          rowHeight(firstBody, firstBlockOnly: !firstBody.cantSplit);
+      final top = _tablePageTop(section);
+      if (cursorY + requiredHeight > _bodyBottom(section, idx) &&
+          top + requiredHeight <= _bodyBottom(section, idx + 1) &&
+          (current.isNotEmpty ||
+              currentFrames.isNotEmpty ||
+              _noteReserve(idx) > 0)) {
+        pages.add(
+          _makePage(
+            section,
+            idx,
+            current,
+            currentFrames,
+            sectionIndex: flow?.sectionIndex ?? 0,
+            firstInSection: false,
+          ),
+        );
+        current.clear();
+        currentFrames.clear();
+        idx++;
+        cursorY = top;
+      }
+    }
+
+    double repeatHeader(int page, double top, double bodyHeight) {
+      if (headerHeight <= 0 ||
+          page <= headerPage ||
+          current.isNotEmpty ||
+          currentFrames.isNotEmpty ||
+          top + headerHeight + bodyHeight > _bodyBottom(section, page)) {
+        return top;
+      }
+      final dy = top - headerTop;
+      for (final line in headerLines) {
+        current.add(
+          _noteLine(
+            line,
+            0,
+            dy,
+            page,
+            line.sourceText,
+            paragraphIndex: line.paragraphIndex,
+            isRepeatedTableHeader: true,
+          ),
+        );
+      }
+      for (final frame in headerFrames) {
+        currentFrames.add(
+          _noteBox(
+            frame,
+            0,
+            dy,
+            double.negativeInfinity,
+            double.infinity,
+            isNoteContent: false,
+            isRepeatedTableHeader: true,
+          ),
+        );
+      }
+      return top + headerHeight;
+    }
+
+    for (final (rowIndex, row) in table.rows.indexed) {
+      if (hasBody &&
+          rowIndex == headerCount &&
+          idx == headerPage &&
+          // A merge crossing the boundary cannot repeat only its top half.
+          !row.cells.any((cell) => cell.vMerge == WmlVMerge.cont)) {
+        headerHeight = cursorY - headerTop;
+        headerLines = current.sublist(headerLineStart);
+        headerFrames = currentFrames.sublist(headerFrameStart);
+      }
       final rowBlocks = [
         for (final cell in row.cells)
           WordTree.visibleBlocks(cell.blocks).toList(),
@@ -3897,13 +4013,7 @@ class WordLayoutEngine {
         }
         blockParagraphOffsets.add(offsets);
       }
-      final double fullRowHeight = _measureTableRowHeightFrom(
-        row,
-        cols,
-        section,
-        nextBlock: List<int>.filled(row.cells.length, 0),
-        insets: insets,
-      );
+      final double fullRowHeight = rowHeight(row);
       final exactHeight = row.exactHeight;
       final canSplitRow = !row.cantSplit && exactHeight == null;
       if (allowBreak &&
@@ -3924,6 +4034,7 @@ class WordLayoutEngine {
           tableX,
           tableWidth,
           flow?.sectionIndex ?? 0,
+          repeatHeader: repeatHeader,
         );
         cursorY = laid.y;
         idx = laid.pageIndex;
@@ -4050,6 +4161,28 @@ class WordLayoutEngine {
           }
         }
 
+        if (hasBody && rowIndex == 0 && sliceStart) {
+          headerTop = cursorY;
+          headerPage = idx;
+          headerLineStart = current.length;
+          headerFrameStart = currentFrames.length;
+        }
+        if (headerHeight > 0 &&
+            idx > headerPage &&
+            current.isEmpty &&
+            currentFrames.isEmpty) {
+          final minimum = canSplitRow
+              ? _measureTableRowHeightFrom(
+                  row,
+                  cols,
+                  section,
+                  nextBlock: nextBlock,
+                  insets: insets,
+                  firstBlockOnly: true,
+                )
+              : fullRowHeight;
+          cursorY = repeatHeader(idx, cursorY, minimum);
+        }
         final double rowStartY = cursorY;
         var rowBottom = rowStartY;
         var x = rtl ? tableX + tableWidth : tableX;
@@ -4409,6 +4542,7 @@ class WordLayoutEngine {
     WmlSection section, {
     required List<int> nextBlock,
     required WmlTableCellInsets insets,
+    bool firstBlockOnly = false,
   }) {
     if (row.exactHeight case final height?) return height;
     var rowBottom = 0.0;
@@ -4424,7 +4558,10 @@ class WordLayoutEngine {
       final contentWidth = _tableCellContentWidth(colW, cellInsets.horizontal);
       var cellY = cellInsets.top;
       final blocks = WordTree.visibleBlocks(cell.blocks).toList();
-      for (int bi = nextBlock[c]; bi < blocks.length; bi++) {
+      final end = firstBlockOnly
+          ? math.min(blocks.length, nextBlock[c] + 1)
+          : blocks.length;
+      for (int bi = nextBlock[c]; bi < end; bi++) {
         final block = blocks[bi];
         if (bi > nextBlock[c]) {
           cellY -= _cellParagraphOverlap(blocks[bi - 1], block);
@@ -4633,6 +4770,7 @@ class WordLayoutEngine {
     final lastSlices = <(int, int), LaidOutBox>{};
     for (final frames in pages) {
       for (final box in frames) {
+        if (box.isRepeatedTableHeader) continue;
         final origin = origins[(box.tableRow, box.tableCol)];
         if (origin != null) {
           final position = (box.tableRow!, box.tableCol!);
@@ -4673,14 +4811,12 @@ class WordLayoutEngine {
         // Border style and physical slicing are separate. A continuation may
         // inherit a different style from its master, while a tall cell's
         // interior page cuts must remain open even with explicit true borders.
-        final firstSlice = identical(
-          firstSlices[(first.tableRow, first.tableCol)],
-          first,
-        );
-        final lastSlice = identical(
-          lastSlices[(last.tableRow, last.tableCol)],
-          last,
-        );
+        final firstSlice =
+            first.isRepeatedTableHeader ||
+            identical(firstSlices[(first.tableRow, first.tableCol)], first);
+        final lastSlice =
+            last.isRepeatedTableHeader ||
+            identical(lastSlices[(last.tableRow, last.tableCol)], last);
         first
           ..height = bottom - first.y
           ..fillColor = origin.cell.fillColor ?? table.properties.fillColor

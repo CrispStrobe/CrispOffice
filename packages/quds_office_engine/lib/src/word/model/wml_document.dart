@@ -650,6 +650,7 @@ class WmlTableRow {
   WmlTableRow({
     List<WmlTableCell>? cells,
     this.cantSplit = false,
+    this.repeatHeader = false,
     this.height,
     this.heightIsExact = false,
     this.gridBefore = 0,
@@ -661,6 +662,10 @@ class WmlTableRow {
 
   /// cantSplit API.
   bool cantSplit;
+
+  /// Whether the row is designated as a table header. Only the leading
+  /// contiguous designated rows repeat on continuation pages.
+  bool repeatHeader;
 
   /// height API.
   double? height;

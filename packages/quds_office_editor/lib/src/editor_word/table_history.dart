@@ -36,6 +36,7 @@ class _RowState {
     : _height = row.height,
       _heightIsExact = row.heightIsExact,
       _cantSplit = row.cantSplit,
+      _repeatHeader = row.repeatHeader,
       _gridBefore = row.gridBefore,
       _gridAfter = row.gridAfter,
       _cells = [for (final cell in row.cells) _CellState(cell)];
@@ -44,6 +45,7 @@ class _RowState {
   final double? _height;
   final bool _heightIsExact;
   final bool _cantSplit;
+  final bool _repeatHeader;
   final int _gridBefore;
   final int _gridAfter;
   final List<_CellState> _cells;
@@ -53,6 +55,7 @@ class _RowState {
       ..height = _height
       ..heightIsExact = _heightIsExact
       ..cantSplit = _cantSplit
+      ..repeatHeader = _repeatHeader
       ..gridBefore = _gridBefore
       ..gridAfter = _gridAfter;
     row.cells

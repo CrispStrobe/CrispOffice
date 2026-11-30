@@ -8,6 +8,10 @@ enum WordTableAutoFit { contents, window, fixed }
 
 /// Locate and mutate Word tables (insert / delete rows and columns).
 abstract final class WordTable {
+  /// Only the contiguous header rows at the start of a table repeat.
+  static int headerRowCount(WmlTable table) =>
+      table.rows.takeWhile((row) => row.repeatHeader).length;
+
   /// Whether this table has one independent paragraph per cell.
   static bool canConvertToText(WmlTable table) =>
       table.rows.isNotEmpty &&
@@ -694,6 +698,7 @@ abstract final class WordTable {
       at,
       WmlTableRow(
         cantSplit: like?.cantSplit ?? false,
+        repeatHeader: at < headerRowCount(table),
         cells: <WmlTableCell>[
           for (int c = 0; c < width; c++)
             emptyCellLike(
