@@ -3759,6 +3759,76 @@ void main() {
     expect(_pageCount(OfficePrint.workbook(book, options: options)), 6);
   });
 
+  test('worksheet PDF prints static form checkboxes in the print area', () {
+    final sheet = SmlWorksheet(name: 'Checklist', sheetId: 1)
+      ..pageSetup = SmlPageSetup(scale: 80)
+      ..printArea = SmlRange.parse('A1:B3');
+    final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    const excelVml = 'urn:schemas-microsoft-com:office:excel';
+    final drawing = package.createPart(
+      '/xl/drawings/checklist.vml',
+      'application/vnd.openxmlformats-officedocument.vmlDrawing',
+    );
+    String shape(int id, String label, String flags) =>
+        '''
+<v:shape id="_x0000_s$id">
+  <v:textbox><div><font face="Arial" size="160">$label</font></div></v:textbox>
+  <e:ClientData ObjectType="Checkbox">$flags</e:ClientData>
+</v:shape>''';
+    drawing.writeText('''
+<xml xmlns:v="${OfficeNamespaces.v}" xmlns:e="$excelVml">
+  ${shape(1025, 'Accepted', '<e:Checked>1</e:Checked>')}
+  ${shape(1026, 'Outstanding', '')}
+  ${shape(1027, 'Hidden from print', '<e:PrintObject>False</e:PrintObject>')}
+  ${shape(1028, 'Outside the print area', '')}
+</xml>''');
+    final link = package
+        .relationshipsFor(sheetUri)
+        .add(
+          type: '${OfficeNamespaces.r}/vmlDrawing',
+          target: '../drawings/checklist.vml',
+        );
+    String control(int id, int row) =>
+        '''
+<mc:AlternateContent><mc:Choice Requires="x14">
+  <control shapeId="$id"><controlPr><anchor>
+    <from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>$row</xdr:row><xdr:rowOff>0</xdr:rowOff></from>
+    <to><xdr:col>1</xdr:col><xdr:colOff>127000</xdr:colOff><xdr:row>${row + 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></to>
+  </anchor></controlPr></control>
+</mc:Choice></mc:AlternateContent>''';
+    final worksheet = package.getPart(sheetUri)!;
+    worksheet.writeText(
+      worksheet.readText().replaceFirst('</worksheet>', '''
+<legacyDrawing xmlns:r="${OfficeNamespaces.r}" r:id="${link.id}"/>
+<mc:AlternateContent xmlns:mc="${OfficeNamespaces.mc}" xmlns:xdr="${OfficeNamespaces.xdr}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">
+  <mc:Choice Requires="x14"><controls>
+    ${control(1025, 0)}${control(1026, 1)}${control(1027, 2)}${control(1028, 4)}
+  </controls></mc:Choice>
+</mc:AlternateContent>
+</worksheet>'''),
+    );
+    final book = SheetDeserializer().readBytes(package.save());
+    final output = OfficePrint.workbook(book);
+    final pdf = PdfFile.open(output);
+    expect(pdf.pageCount, 1);
+    final page = pdf.displayList(0);
+    final text = page.runs.map((run) => run.text).join(' ');
+    expect(text, contains('Accepted'));
+    expect(text, contains('Outstanding'));
+    expect(text, isNot(contains('Hidden from print')));
+    expect(text, isNot(contains('Outside the print area')));
+    final commands = _inflated(output).join();
+    expect(
+      RegExp(r'5\.500 [\d.]+ 12 12 re\nS').allMatches(commands),
+      hasLength(2),
+    );
+    expect(
+      RegExp(r'9\.500 [\d.]+ m\n10\.500 [\d.]+ l').allMatches(commands),
+      hasLength(1),
+    );
+  });
+
   test('the native Light 1 table prints top and bottom rules', () {
     final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
       ..pageSetup = SmlPageSetup();

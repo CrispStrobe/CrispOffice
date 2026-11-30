@@ -16,6 +16,7 @@ import '../opc/repair/office_repair.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_conditional_format.dart';
 import '../sheet/model/sml_workbook.dart';
+import '../sheet/serial/sheet_print_checkboxes.dart';
 import '../sheet/serial/sheet_print_pictures.dart';
 import '../sheet/serial/sheet_serial.dart';
 import '../sheet/shared_strings.dart';
@@ -1380,6 +1381,10 @@ abstract final class OfficePdfExport {
       book.package,
       sheet.sourcePartUri,
     );
+    final printCheckboxes = SheetPrintCheckbox.read(
+      book.package,
+      sheet.sourcePartUri,
+    );
     final area = sheet.printArea;
     final fixedCols =
         area != null &&
@@ -1436,6 +1441,20 @@ abstract final class OfficePdfExport {
           end == null
               ? drawing.row + 8
               : math.max(drawing.row, end.row - (end.rowEmu == 0 ? 1 : 0)),
+        );
+      }
+      for (final checkbox in printCheckboxes) {
+        include(
+          checkbox.start.col,
+          checkbox.start.row,
+          math.max(
+            checkbox.start.col,
+            checkbox.end.col - (checkbox.end.colEmu == 0 ? 1 : 0),
+          ),
+          math.max(
+            checkbox.start.row,
+            checkbox.end.row - (checkbox.end.rowEmu == 0 ? 1 : 0),
+          ),
         );
       }
       for (final (table, _) in lightTables) {
@@ -2555,7 +2574,8 @@ abstract final class OfficePdfExport {
     }
 
     final rowOffsets = <double>[0];
-    if (sheet.drawings.any((drawing) => drawing.twoCellEnd != null)) {
+    if (printCheckboxes.isNotEmpty ||
+        sheet.drawings.any((drawing) => drawing.twoCellEnd != null)) {
       for (final height in rowPts) {
         rowOffsets.add(rowOffsets.last + height);
       }
@@ -2569,25 +2589,61 @@ abstract final class OfficePdfExport {
       return offset - (offset / 15).round();
     }
 
+    // Project markers outside a custom print area from its nearest edge.
+    double markerPosition(
+      int cell,
+      int first,
+      List<double> offsets,
+      double Function(int) gridPosition,
+    ) {
+      final index = cell - first;
+      final edge = index.clamp(0, offsets.length - 1);
+      return offsets[edge] +
+          _sheetPxToPt(gridPosition(cell) - gridPosition(first + edge)) * scale;
+    }
+
+    final checkboxFrames = [
+      for (final checkbox in printCheckboxes)
+        (
+          checkbox: checkbox,
+          left:
+              markerPosition(
+                checkbox.start.col,
+                minCol,
+                columnOffsets,
+                sheet.columnLeft,
+              ) +
+              DrawingmlVisualIo.emuToPoints(checkbox.start.colEmu) * scale,
+          right:
+              markerPosition(
+                checkbox.end.col,
+                minCol,
+                columnOffsets,
+                sheet.columnLeft,
+              ) +
+              DrawingmlVisualIo.emuToPoints(checkbox.end.colEmu) * scale,
+          top:
+              markerPosition(
+                checkbox.start.row,
+                minRow,
+                rowOffsets,
+                sheet.rowTop,
+              ) +
+              DrawingmlVisualIo.emuToPoints(checkbox.start.rowEmu) * scale,
+          bottom:
+              markerPosition(
+                checkbox.end.row,
+                minRow,
+                rowOffsets,
+                sheet.rowTop,
+              ) +
+              DrawingmlVisualIo.emuToPoints(checkbox.end.rowEmu) * scale,
+        ),
+    ];
     for (final drawing in sheet.drawings) {
       final end = drawing.twoCellEnd;
       if (end == null) continue;
       final projectChart = projectScaledChartAnchors && drawing.visual.isChart;
-      // A custom print area may omit the starting or ending cell. Project
-      // out-of-area markers from the nearest edge so the visible slice prints.
-      double markerPosition(
-        int cell,
-        int first,
-        List<double> offsets,
-        double Function(int) gridPosition,
-      ) {
-        final index = cell - first;
-        final edge = index.clamp(0, offsets.length - 1);
-        return offsets[edge] +
-            _sheetPxToPt(gridPosition(cell) - gridPosition(first + edge)) *
-                scale;
-      }
-
       final x =
           markerPosition(drawing.col, minCol, columnOffsets, sheet.columnLeft) +
           _sheetPxToPt(drawing.offsetX) * scale;
@@ -2771,6 +2827,7 @@ abstract final class OfficePdfExport {
         sheet.importedRowPageBreaks.isEmpty &&
         sheet.importedColumnPageBreaks.isEmpty &&
         sheet.drawings.isEmpty &&
+        checkboxFrames.isEmpty &&
         pageCount > 1) {
       var lastMarkedPage = 0;
       void mark(int col, int row) {
@@ -4103,6 +4160,47 @@ abstract final class OfficePdfExport {
           );
           sink.canvas.restore();
         }
+        void paintCheckboxes(int firstRow, int lastRow, double yOffset) {
+          if (checkboxFrames.isEmpty) return;
+          final nativeAnchor =
+              useGridOrigin && options.marginOverride == null && !rtl;
+          // Excel aligns form-control frames to its whole-point print grid.
+          final checkboxOrigin = nativeAnchor
+              ? (gridLeft / scale + 1e-9).floor() * scale
+              : gridLeft;
+          final firstOffset = rowOffsets[firstRow - minRow];
+          final endY = math.min(
+            pageH - bottom,
+            yOffset + rowOffsets[lastRow - minRow + 1] - firstOffset,
+          );
+          final topInset = nativeAnchor ? scale : 0.0;
+          for (final frame in checkboxFrames) {
+            final width = frame.right - frame.left;
+            final height = frame.bottom - frame.top + topInset;
+            final x = rtl
+                ? gridRight + bandOffset - frame.right
+                : checkboxOrigin + frame.left - bandOffset;
+            final y = yOffset + frame.top - firstOffset - topInset;
+            final clipLeft = math.max(x, printedLeft);
+            final clipTop = math.max(y, yOffset);
+            final clipRight = math.min(x + width, printedLeft + printedWidth);
+            final clipBottom = math.min(y + height, endY);
+            if (clipRight <= clipLeft || clipBottom <= clipTop) continue;
+            sink.canvas.save();
+            sink.canvas.clipRect(
+              clipLeft,
+              clipTop,
+              clipRight - clipLeft,
+              clipBottom - clipTop,
+            );
+            sink.canvas.translateScale(x, y, scale);
+            _paintSheetCheckbox(sink, frame.checkbox, height / scale);
+            sink.canvas.restore();
+          }
+        }
+
+        if (repeatsTitles) paintCheckboxes(titleR0, titleR1, gridY + headingH);
+        paintCheckboxes(bandStartAbs, bandEndAbs, bodyY);
         if (options.pageBorder) {
           final x = math.max(6.0, left);
           final y = math.max(6.0, top);
@@ -4124,6 +4222,38 @@ abstract final class OfficePdfExport {
           ? setup?.firstPageNumber
           : null,
       draw: draw,
+    );
+  }
+
+  static void _paintSheetCheckbox(
+    _PageSink sink,
+    SheetPrintCheckbox checkbox,
+    double height,
+  ) {
+    final canvas = sink.canvas;
+    const left = 5.5;
+    const boxSize = 12.0;
+    final top = ((height - boxSize) / 2 + 1e-9).floorToDouble() + 0.5;
+    canvas.fillRect(left, top, boxSize, boxSize, 'FFFFFF');
+    canvas.setLineWidth(1);
+    canvas.strokeRect(left, top, boxSize, boxSize, '000000');
+    if (checkbox.state == 1) {
+      canvas.moveTo(left + 4, top + 7);
+      canvas.lineTo(left + 5, top + 8);
+      canvas.moveTo(left + 6, top + 9);
+      canvas.lineTo(left + 8, top + 5);
+      canvas.stroke();
+    } else if (checkbox.state == 2) {
+      canvas.fillRect(left + 3, top + 5, 6, 2, '000000');
+    }
+    sink.drawText(
+      checkbox.label,
+      20.44,
+      top + 6 + checkbox.size * 0.3125,
+      checkbox.size,
+      checkbox.color,
+      family: checkbox.family,
+      wrapText: false,
     );
   }
 
