@@ -634,6 +634,55 @@ void main() {
     expect(saved.properties.styleLook.bandedColumns, isTrue);
   });
 
+  testWidgets(
+    'Table Styles applies native shading and follows structural history',
+    (tester) async {
+      final controller = WordEditorController()
+        ..insertTable(
+          rows: 4,
+          columns: 2,
+          focusFirstCell: true,
+          cellText: (row, column) => 'Cell ${row + 1}.${column + 1}',
+        );
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      final first = table.rows.first.cells.first;
+      final direct = table.rows[1].cells.last..directFillColor = 'DDBBDD';
+      await _show(
+        tester,
+        (context) => showWordTableStyleGallery(context, controller, table),
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Ocean'));
+      await tester.pumpAndSettle();
+      expect(table.properties.styleId, WordTableStylePreset.ocean.id);
+      expect(first.fillColor, 'BCDDF1');
+      expect(table.rows[1].cells.first.fillColor, 'ECF6FC');
+      expect(table.rows[2].cells.first.fillColor, isNull);
+      expect(direct.fillColor, 'DDBBDD');
+      controller.insertTableRowAt(table, 0);
+      expect(table.rows.first.cells.first.fillColor, 'BCDDF1');
+      expect(first.fillColor, 'ECF6FC');
+      controller.undo();
+      expect(first.fillColor, 'BCDDF1');
+      controller.undo();
+      expect(table.properties.styleId, isNull);
+      expect(first.fillColor, isNull);
+      controller.redo();
+      expect(first.fillColor, 'BCDDF1');
+      final reopened = WordDeserializer().readBytes(controller.saveBytes());
+      final saved = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(saved.properties.styleId, WordTableStylePreset.ocean.id);
+      expect(saved.rows.first.cells.first.fillColor, 'BCDDF1');
+      expect(saved.rows[1].cells.last.directFillColor, 'DDBBDD');
+      expect(
+        WordDeserializer().availableTableStylePresets(reopened),
+        contains(WordTableStylePreset.ocean),
+      );
+    },
+  );
+
   testWidgets('Cell Layout preserves native none borders when applied', (
     tester,
   ) async {
@@ -935,6 +984,7 @@ void main() {
     await gesture.up();
     await _editorFrames(tester);
     expect(find.text('Table Layout…'), findsOneWidget);
+    expect(find.text('Table Styles…'), findsOneWidget);
     await tester.tap(find.text('Cell Layout…'));
     await _editorFrames(tester);
     await tester.enterText(find.byType(TextFormField).at(0), '140');

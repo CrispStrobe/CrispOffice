@@ -20,6 +20,7 @@ import '../model/word_revision.dart';
 import '../model/word_styles.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
+import '../model/word_table_style_preset.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
 import '../properties/wml_properties.dart';
@@ -2758,6 +2759,21 @@ class WordSerializer {
     final PackagePart? original = package.getPart(uri);
     final bool importedWithoutStyles =
         document.package != null && original == null;
+    final styleIds = {
+      for (final section in document.sections)
+        for (final table in WordTree.descendants(
+          section.blocks,
+        ).whereType<WmlTable>())
+          table.properties.styleId,
+      for (final note in [...document.footnotes, ...document.endnotes])
+        for (final table in WordTree.descendants(
+          note.blocks,
+        ).whereType<WmlTable>())
+          table.properties.styleId,
+    };
+    final presets = WordTableStylePreset.values.where(
+      (preset) => styleIds.contains(preset.id),
+    );
     final Map<String, WmlStyle> current = _stylesForExport(
       document,
       includeDefaultStyles: document.package == null,
@@ -2810,6 +2826,7 @@ class WordSerializer {
     }
 
     if (importedWithoutStyles &&
+        presets.isEmpty &&
         current.isEmpty &&
         document.proofingLanguage == null) {
       return;
@@ -3017,6 +3034,20 @@ class WordSerializer {
     }
     final languageDocument = XmlDocument.parse(xml);
     final styleRoot = languageDocument.root!;
+    final existingIds = {
+      for (final style in styleRoot.childrenNamed(
+        'style',
+        namespaceUri: OfficeNamespaces.w,
+      ))
+        style.getAttribute('styleId', namespaceUri: OfficeNamespaces.w),
+    };
+    var appendedPreset = false;
+    for (final preset in presets) {
+      if (!existingIds.contains(preset.id)) {
+        styleRoot.addChild(preset.definition());
+        appendedPreset = true;
+      }
+    }
     var defaults = styleRoot.firstChild(
       'docDefaults',
       namespaceUri: OfficeNamespaces.w,
@@ -3052,6 +3083,8 @@ class WordSerializer {
         runDefaults.addChild(runProperties);
       }
       WordPropertyIo.mergeLanguage(runProperties, document.proofingLanguage);
+    }
+    if (appendedPreset || previousLanguage != document.proofingLanguage) {
       xml = languageDocument.toXmlString();
     }
     _putPart(

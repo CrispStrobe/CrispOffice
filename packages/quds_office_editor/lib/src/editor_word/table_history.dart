@@ -82,6 +82,7 @@ class _CellState {
       _sourceWidthXml = cell.sourceWidthXml,
       _sourceWidthPoints = cell.sourceWidthPoints,
       _fill = cell.directFillColor,
+      _styleFill = cell.importedStyleFill,
       _padding = cell.padding,
       _vertical = cell.verticalAlignment,
       _noWrap = cell.noWrap,
@@ -100,6 +101,7 @@ class _CellState {
   final String? _sourceWidthXml;
   final double? _sourceWidthPoints;
   final String? _fill;
+  final String? _styleFill;
   final WmlCellPadding? _padding;
   final WmlCellVerticalAlignment? _vertical;
   final bool? _noWrap;
@@ -118,6 +120,7 @@ class _CellState {
       ..sourceWidthXml = _sourceWidthXml
       ..sourceWidthPoints = _sourceWidthPoints
       ..directFillColor = _fill
+      ..importedStyleFill = _styleFill
       ..padding = _padding
       ..verticalAlignment = _vertical
       ..noWrap = _noWrap

@@ -4873,6 +4873,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             : null,
       ),
       _cmd(
+        Icons.palette_outlined,
+        _config.strings.tableStyles,
+        editable
+            ? () => showWordTableStyleGallery(_themedContext, _word, table)
+            : null,
+      ),
+      _cmd(
         Icons.format_align_left,
         _config.strings.convertTableToText,
         table != null && _word.canConvertTableToText(table)

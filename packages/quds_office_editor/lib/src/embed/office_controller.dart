@@ -3697,6 +3697,23 @@ class WordEditorController extends OfficeController {
     }, (_) {});
   }
 
+  /// Applies a named shading preset to the table as one history entry.
+  void applyTableStylePreset(WmlTable table, WordTableStylePreset preset) {
+    final deserializer = WordDeserializer();
+    if (isDisposed ||
+        _parentBlocksOfBlock(table) == null ||
+        table.properties.styleId == preset.id ||
+        !deserializer.availableTableStylePresets(document).contains(preset)) {
+      return;
+    }
+    _mutateWordTable(
+      table,
+      () => deserializer.setTableStylePreset(table, preset),
+      (_) {},
+      stylePreset: preset,
+    );
+  }
+
   /// Applies whole-table layout in a single undoable edit.
   void applyTableLayout(
     WmlTable table, {
@@ -4435,6 +4452,7 @@ class WordEditorController extends OfficeController {
     List<WmlParagraph> alignmentTargets = const [],
     bool refreshStyleLook = false,
     bool changesStructure = false,
+    WordTableStylePreset? stylePreset,
   }) {
     if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
       return;
@@ -4448,9 +4466,16 @@ class WordEditorController extends OfficeController {
     final beforeDirection = table.properties.rightToLeft;
     WordTableHistoryState? after;
     void update(void Function() edit) {
-      if (changesStructure && table.properties.styleId != null) {
+      if (stylePreset != null ||
+          (changesStructure && table.properties.styleId != null)) {
         final tables = [table];
-        WordDeserializer().editTableStructure(document, tables, tables, edit);
+        WordDeserializer().editTableStructure(
+          document,
+          tables,
+          tables,
+          edit,
+          preset: stylePreset,
+        );
       } else {
         edit();
       }

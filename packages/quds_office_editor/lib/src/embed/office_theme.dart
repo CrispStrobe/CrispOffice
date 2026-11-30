@@ -547,6 +547,7 @@ class OfficeStrings {
     this.deleteColumn = 'Delete column',
     this.deleteTable = 'Delete table',
     this.tableLayout = 'Table Layout…',
+    this.tableStyles = 'Table Styles…',
     this.splitTable = 'Split Table',
     this.sortTableRows = 'Sort Table Rows…',
     this.joinPreviousTable = 'Join with Previous Table',
@@ -713,6 +714,7 @@ class OfficeStrings {
   /// deleteTable API.
   final String deleteTable;
   final String tableLayout;
+  final String tableStyles;
   final String splitTable;
   final String sortTableRows;
   final String joinPreviousTable;
@@ -987,6 +989,7 @@ class OfficeStrings {
     deleteComment: 'حذف التعليق',
     insertRowAbove: 'إدراج صف أعلى',
     tableLayout: 'تخطيط الجدول…',
+    tableStyles: 'أنماط الجدول…',
     splitTable: 'تقسيم الجدول',
     sortTableRows: 'فرز صفوف الجدول…',
     joinPreviousTable: 'دمج مع الجدول السابق',
@@ -1087,6 +1090,7 @@ class OfficeStrings {
     deleteComment: 'Kommentar löschen',
     insertRowAbove: 'Zeile oberhalb einfügen',
     tableLayout: 'Tabellenlayout…',
+    tableStyles: 'Tabellenformatvorlagen…',
     splitTable: 'Tabelle teilen',
     sortTableRows: 'Tabellenzeilen sortieren…',
     joinPreviousTable: 'Mit vorheriger Tabelle verbinden',

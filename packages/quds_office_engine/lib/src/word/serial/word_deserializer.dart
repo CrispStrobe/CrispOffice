@@ -25,6 +25,7 @@ import '../model/word_proofing_language.dart';
 import '../model/word_revision.dart';
 import '../model/word_styles.dart';
 import '../model/word_table.dart';
+import '../model/word_table_style_preset.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
 import '../model/word_zotero.dart';
@@ -5101,7 +5102,10 @@ class WordDeserializer {
     required bool previousRightToLeft,
   }) {
     final cascade = _StyleCascade(this, document);
-    if (!cascade._load() || cascade._missingStyles) return;
+    if (!cascade._load() || cascade.chain(table.properties.styleId).isEmpty) {
+      WordTable.refreshCellStyleFills(table);
+      return;
+    }
     cascade.refreshTableLook(table, previousLook, previousRightToLeft);
   }
 
@@ -5112,18 +5116,72 @@ class WordDeserializer {
     WmlDocument document,
     List<WmlTable> before,
     List<WmlTable> after,
-    void Function() edit,
-  ) {
-    if (!after.any((table) => table.properties.styleId != null)) {
+    void Function() edit, {
+    WordTableStylePreset? preset,
+  }) {
+    if (preset == null &&
+        !after.any((table) => table.properties.styleId != null)) {
       edit();
       return;
     }
     final cascade = _StyleCascade(this, document);
-    if (!cascade._load() || cascade._missingStyles) {
+    if (!cascade._load()) {
       edit();
+      for (final table in after) {
+        WordTable.refreshCellStyleFills(table);
+      }
       return;
     }
+    final currentIds = {
+      ...before,
+      ...after,
+    }.map((table) => table.properties.styleId).toSet();
+    for (final style in WordTableStylePreset.values) {
+      if (style == preset || currentIds.contains(style.id)) {
+        cascade.styles.putIfAbsent(style.id, style.definition);
+      }
+    }
     cascade.editTableStructure(before, after, edit);
+  }
+
+  /// Omits reserved IDs already owned by a different native definition.
+  List<WordTableStylePreset> availableTableStylePresets(WmlDocument document) {
+    final cascade = _StyleCascade(this, document).._load(includeTheme: false);
+    return [
+      for (final preset in WordTableStylePreset.values)
+        if (cascade.styles[preset.id] == null ||
+            preset.matches(cascade.styles[preset.id]!))
+          preset,
+    ];
+  }
+
+  /// Changes the style while retaining the table's resolved geometry.
+  void setTableStylePreset(WmlTable table, WordTableStylePreset preset) {
+    final props = table.properties;
+    final source = props.sourcePropertiesXml;
+    final direct = source == null
+        ? null
+        : WordPropertyIo.parse(source, 'tblPr');
+    bool hasDirect(String name) =>
+        direct?.firstChild(name, namespaceUri: OfficeNamespaces.w) != null;
+    if (props.styleId != null) {
+      // These values were inherited from the old style. Author their
+      // effective values so changing the style keeps the table's geometry.
+      for (final key in ['tblCellMar', 'tblBorders', 'bidiVisual']) {
+        if (!hasDirect(key)) props.importedValues?.remove(key);
+      }
+    } else if (!hasDirect('tblLook')) {
+      props.styleLook = const WmlTableStyleLook();
+    }
+    if (!hasDirect('tblLook')) props.importedValues?.remove('tblLook');
+    props
+      ..styleId = preset.id
+      ..styleFills = preset.fills
+      ..cellSpacingTwips ??= props.styleCellSpacingTwips
+      ..styleCellSpacingTwips = null;
+    if (!hasDirect('tblStyleRowBandSize')) props.styleRowBandSize = null;
+    if (!hasDirect('tblStyleColBandSize')) props.styleColumnBandSize = null;
+    WordTable.refreshCellStyleFills(table);
   }
 
   /// Refresh the native list labels after an editor changes a paragraph style.

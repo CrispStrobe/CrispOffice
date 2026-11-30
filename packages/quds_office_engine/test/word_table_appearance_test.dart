@@ -106,6 +106,66 @@ WmlDocument _relativeDocument() => WmlDocument(
 );
 
 void main() {
+  test(
+    'gallery replaces inherited shading and text with reusable native style',
+    () async {
+      final doc = _styledDocument(look: '<w:tblLook w:val="0420"/>');
+      final table = _table(doc);
+      final first = table.rows.first.cells.first;
+      final run =
+          (first.blocks.single as WmlParagraph).inlines.single as WmlRun;
+      const preset = WordTableStylePreset.ocean;
+      final reader = WordDeserializer();
+      expect(run.properties.bold, isTrue);
+      expect(table.properties.styleRowBandSize, 2);
+      final geometry = (table.properties.cellMargin, table.properties.borders);
+      reader.editTableStructure(
+        doc,
+        [table],
+        [table],
+        () => reader.setTableStylePreset(table, preset),
+        preset: preset,
+      );
+      expect(run.properties.bold, isFalse);
+      expect(first.fillColor, preset.heading);
+      expect(table.properties.styleRowBandSize, isNull);
+      expect(table.rows[1].cells.first.fillColor, preset.band);
+      expect(table.rows[2].cells.first.fillColor, isNull);
+      final docx = WordSerializer().writeBytes(doc);
+      final reopened = reader.readBytes(docx);
+      final saved = _table(reopened);
+      expect((saved.properties.cellMargin, saved.properties.borders), geometry);
+      expect(saved.properties.styleId, preset.id);
+      expect(saved.rows.first.cells.first.fillColor, preset.heading);
+      expect(saved.rows.last.cells.last.directFillColor, '010203');
+      final odt = OdtDocumentWriter.writeBytes(reopened);
+      final odtTable = _table(await OdtDocumentReader.readBytes(odt));
+      expect(odtTable.rows.first.cells.first.fillColor, preset.heading);
+      expect(odtTable.rows[1].cells.first.fillColor, preset.band);
+      expect(odtTable.rows.last.cells.last.fillColor, '010203');
+      if (Platform.environment['CRISP_WRITER_GALLERY_DIR']
+          case final directory?) {
+        File('$directory/gallery.docx').writeAsBytesSync(docx);
+        File('$directory/gallery.odt').writeAsBytesSync(odt);
+      }
+    },
+  );
+
+  test('gallery avoids collisions with imported style IDs', () {
+    final doc = _styledDocument();
+    final part = doc.package!.getPart('/word/styles.xml')!;
+    part.writeText(
+      part.readText().replaceFirst(
+        '</w:styles>',
+        '<w:style w:type="table" w:styleId="CrispOfficeOcean">'
+            '<w:name w:val="Document-owned style"/></w:style></w:styles>',
+      ),
+    );
+    final presets = WordDeserializer().availableTableStylePresets(doc);
+    expect(presets, isNot(contains(WordTableStylePreset.ocean)));
+    expect(presets, contains(WordTableStylePreset.slate));
+  });
+
   for (final rtl in [false, true]) {
     test(
       'native bands, edge regions, corners and sparse DOCX save, RTL=$rtl',

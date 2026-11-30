@@ -278,6 +278,12 @@ abstract final class OfficeContextMenu {
           enabled: editable,
           separatorBefore: true,
         ),
+        OfficeContextAction(
+          id: 'tableStyles',
+          label: strings.tableStyles,
+          icon: Icons.palette_outlined,
+          enabled: editable,
+        ),
         if (hit.tableRow != null && hit.tableCol != null)
           OfficeContextAction(
             id: 'tableCellLayout',

@@ -1003,6 +1003,156 @@ Map<WmlCellEdge, String> _edgeNames(_Label tr) => {
   WmlCellEdge.right: tr('Right', 'Rechts', 'يمين'),
 };
 
+/// Chooses a reusable shading style for a Writer table.
+Future<void> showWordTableStyleGallery(
+  BuildContext context,
+  WordEditorController controller,
+  WmlTable table,
+) async {
+  if (!controller.config.allowsMutation || WordTable.hasRowOmissions(table)) {
+    return;
+  }
+  final document = controller.document;
+  final tr = _labels(controller);
+  final presets = WordDeserializer().availableTableStylePresets(document);
+  final selected = await showDialog<WordTableStylePreset>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(controller.config.strings.tableStyles),
+      scrollable: true,
+      content: SizedBox(
+        width: 424,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (presets.isEmpty)
+              Text(
+                tr(
+                  'This document uses all of the preset style names.',
+                  'Dieses Dokument verwendet alle Namen der Formatvorlagen.',
+                  'يستخدم هذا المستند جميع أسماء الأنماط الجاهزة.',
+                ),
+              ),
+            for (final preset in presets)
+              Semantics(
+                selected: table.properties.styleId == preset.id,
+                child: OutlinedButton(
+                  style: table.properties.styleId == preset.id
+                      ? OutlinedButton.styleFrom(
+                          side: BorderSide(
+                            color: Theme.of(context).colorScheme.primary,
+                            width: 2,
+                          ),
+                        )
+                      : null,
+                  onPressed: () => Navigator.pop(context, preset),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _TableStylePreview(preset, table.properties.styleLook),
+                        const SizedBox(height: 4),
+                        Text(switch (preset) {
+                          WordTableStylePreset.plain => tr(
+                            'Plain',
+                            'Schlicht',
+                            'بسيط',
+                          ),
+                          WordTableStylePreset.slate => tr(
+                            'Slate',
+                            'Schiefer',
+                            'أردوازي',
+                          ),
+                          WordTableStylePreset.ocean => tr(
+                            'Ocean',
+                            'Ozean',
+                            'محيط',
+                          ),
+                          WordTableStylePreset.meadow => tr(
+                            'Meadow',
+                            'Wiese',
+                            'مرج',
+                          ),
+                          WordTableStylePreset.sand => tr(
+                            'Sand',
+                            'Sand',
+                            'رملي',
+                          ),
+                        }),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('Cancel', 'Abbrechen', 'إلغاء')),
+        ),
+      ],
+    ),
+  );
+  if (selected != null && identical(document, controller.document)) {
+    controller.applyTableStylePreset(table, selected);
+  }
+}
+
+class _TableStylePreview extends StatelessWidget {
+  const _TableStylePreview(this.preset, this.look);
+
+  final WordTableStylePreset preset;
+  final WmlTableStyleLook look;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).colorScheme;
+    Color fill(String? rgb) => rgb == null
+        ? theme.surface
+        : Color(0xff000000 | int.parse(rgb, radix: 16));
+    final sample = WmlTable(
+      grid: [20, 20, 20],
+      properties: WmlTableProps()
+        ..styleLook = look
+        ..styleFills = preset.fills,
+      rows: [
+        for (var row = 0; row < 4; row++)
+          WmlTableRow(cells: List.generate(3, (_) => WmlTableCell())),
+      ],
+    );
+    return ColoredBox(
+      color: theme.outline,
+      child: Padding(
+        padding: const EdgeInsets.all(1),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var row = 0; row < sample.rows.length; row++)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var column = 0; column < 3; column++)
+                    Container(
+                      width: 20,
+                      height: 7,
+                      margin: const EdgeInsets.all(0.5),
+                      color: fill(
+                        WordTable.conditionalFill(sample, row, column, 1, 3),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Edits a formula in the addressed cell without overwriting other content.
 Future<void> showWordTableFormulaDialog(
   BuildContext context,

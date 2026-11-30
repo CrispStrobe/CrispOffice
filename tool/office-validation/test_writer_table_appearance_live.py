@@ -28,18 +28,18 @@ def check_width(path):
     assert 79 < starts["Right"] - starts["Left"] < 81, starts
 
 
-def check_colors(path):
+def check_colors(path, palette=("AA1100", "AA2200", "778899", "010203")):
     rendered = subprocess.check_output(["pdftoppm", "-r", "36", "-singlefile", path])
     pixels = rendered.split(b"\n", 3)[3]
     rgb = set(zip(pixels[0::3], pixels[1::3], pixels[2::3]))
-    return {color for color in ("AA1100", "AA2200", "778899", "010203")
-            if tuple(bytes.fromhex(color)) in rgb}
+    return {color for color in palette if tuple(bytes.fromhex(color)) in rgb}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("--soffice", default="soffice")
+    parser.add_argument("--gallery", action="store_true")
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
 
@@ -56,6 +56,17 @@ def main():
 
         docx_pdf = work / "docx-pdf"
         odt_pdf = work / "odt-pdf"
+        if args.gallery:
+            convert(docx_pdf, "pdf", "gallery.docx")
+            convert(odt_pdf, "pdf", "gallery.odt")
+            colors = {"BCDDF1", "ECF6FC", "010203"}
+            table_text = {f"R{row}C{col}" for row in range(6) for col in range(5)}
+            for folder in (docx_pdf, odt_pdf):
+                pdf = folder / "gallery.pdf"
+                assert {word.text for word in pdf_words(pdf)} == table_text
+                assert check_colors(pdf, colors) == colors
+            print("LibreOffice rendered the preset shading and direct fill in DOCX and ODT.")
+            return
         resaved_docx = work / "docx"
         resaved_odt = work / "odt"
         convert(

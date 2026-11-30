@@ -1029,6 +1029,10 @@ class _QudsWordEditorState extends State<QudsWordEditor>
             ),
           );
         }
+      case 'tableStyles':
+        if (hit.table case final table?) {
+          unawaited(showWordTableStyleGallery(context, _c, table));
+        }
       case 'tableFormula':
         if ((hit.table, hit.tableRow, hit.tableCol) case (
           final table?,

@@ -305,7 +305,7 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
 - Structural styling passed the table and automation engine suites, 44 editor
   tests, and a live macOS test that inserted and undid a new first row before
   verifying the saved table settings.
-- Remaining style work includes a style gallery, theme-driven fills, and
+- Remaining style work includes theme-driven fills and
   conditional border conflict resolution.
 - LibreOffice Writer 26.8.2.2 preserved the 50% width in both formats and
   preserved the ODT row rules on re-save. CrispOffice reopened that ODT with
@@ -778,12 +778,41 @@ The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
 
+### Table Styles gallery
+
+- **Table Styles** is available from the Documents Layout ribbon and the
+  table context menu. It offers Plain, Slate, Ocean, Meadow, and Sand
+  with previews that reflect the table's active first-row and band options.
+- A preset saves as a reusable named DOCX table style. It follows changes
+  to row and column positions, preserves direct cell shading, and supports
+  undo and redo. Switching from an imported style updates inherited text
+  formatting and keeps the table's effective spacing and geometry.
+  Definitions with conflicting IDs stay in the document.
+  [DOCX conditional table cell properties](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellproperties?view=openxml-3.0.1)
+- ODT carries the resolved cell colors. LibreOffice rendered the Ocean
+  header, alternating row fills, and directly shaded cell in both generated
+  DOCX and ODT documents.
+- Passed 777 engine tests and 32 editor tests. The native macOS ribbon test
+  applied Ocean to an imported table, reopened the saved DOCX, and undid
+  the style change.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_GALLERY_DIR="$fixture_dir" \
+    dart run test test/word_table_appearance_test.dart)
+python3 -B tool/office-validation/test_writer_table_appearance_live.py \
+  --gallery --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir"
+```
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add a style gallery. Resolve borders across
-   partially overlapping edges and merged cells.
+2. Table styles and geometry. Add document-defined gallery styles and
+   theme-driven fills. Resolve borders across partially overlapping edges
+   and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table

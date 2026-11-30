@@ -121,6 +121,27 @@ void main() {
     expect(props.title, 'Regional totals');
     expect(props.description, 'Units by region');
 
+    final gallery = find.byTooltip('Table Styles…');
+    await Scrollable.ensureVisible(tester.element(gallery), alignment: 0.5);
+    await _frames(tester);
+    expect(gallery.hitTestable(), findsOneWidget);
+    await tester.tap(gallery);
+    await _frames(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Ocean'));
+    await _frames(tester);
+    expect(table.properties.styleId, WordTableStylePreset.ocean.id);
+    expect(table.properties.preferredWidthPercent, 50);
+    // The existing look has First row disabled and starts a band at row one.
+    expect(cell.fillColor, 'ECF6FC');
+    final styled = WordDeserializer().readBytes(word.saveBytes());
+    final styledTable = styled.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(styledTable.rows.single.cells.first.fillColor, 'ECF6FC');
+    word.undo();
+    expect(table.properties.styleId, 'RegionalTotals');
+    expect(cell.fillColor, isNull);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await _frames(tester);
   });

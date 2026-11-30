@@ -98,6 +98,24 @@ abstract final class WordTable {
       conditionalFill(table, row, gridColumn, spanOf(cell), columns) ??
       table.properties.fillColor;
 
+  static void refreshCellStyleFills(WmlTable table) {
+    final columns = columnCount(table);
+    for (final (row, record) in table.rows.indexed) {
+      var column = record.gridBefore;
+      for (final cell in record.cells) {
+        final span = spanOf(cell);
+        cell.importedStyleFill = conditionalFill(
+          table,
+          row,
+          column,
+          span,
+          columns,
+        );
+        column += span;
+      }
+    }
+  }
+
   /// The movable groups in their new order. A null result means the keys,
   /// header boundary or table geometry make this sort unavailable.
   static List<List<WmlTableRow>>? sortedRowGroups(
