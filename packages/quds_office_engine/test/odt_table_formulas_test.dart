@@ -413,7 +413,29 @@ void main() {
     );
     if (Platform.environment['CRISP_WRITER_BAND_FIXTURES']
         case final directory?) {
-      File('$directory/bands.odt').writeAsBytesSync(bytes);
+      final row = WordTableFormulas.numberedBandArgument(
+        table,
+        1,
+        1,
+        byRow: true,
+        index: 2,
+      );
+      final column = WordTableFormulas.numberedBandArgument(
+        table,
+        1,
+        1,
+        byRow: false,
+        index: 2,
+      );
+      expect(row, 'R2C1,R2C3');
+      expect(column, 'R1C2,R3C2');
+      _run(table, 1, 1).fieldInstruction = '=SUM($row,$column)';
+      File(
+        '$directory/bands.odt',
+      ).writeAsBytesSync(OdtDocumentWriter.writeBytes(doc));
+      File(
+        '$directory/bands.docx',
+      ).writeAsBytesSync(WordSerializer().writeBytes(doc));
       _run(table, 1, 0).text = '9';
       File(
         '$directory/bands-changed.odt',

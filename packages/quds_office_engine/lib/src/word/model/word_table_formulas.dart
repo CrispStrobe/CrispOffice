@@ -16,6 +16,54 @@ abstract final class WordTableFormulas {
   static final _known = Expando<bool>();
   static final _address = RegExp(r'^([A-Z]{1,5})([1-9][0-9]{0,8})$');
   static final _rowColumn = RegExp(r'^R([1-9][0-9]{0,8})C([1-9][0-9]{0,8})$');
+  static final _numberedBand = RegExp(r'^([RC])([1-9][0-9]{0,8})$');
+
+  /// Address one numbered row or column of a logical grid. Split around
+  /// every slot owned by the formula cell to avoid a self-reference.
+  /// [index] is one-based, while [row] and [column] index the physical cell.
+  static String? numberedBandArgument(
+    WmlTable table,
+    int row,
+    int column, {
+    required bool byRow,
+    required int index,
+    String separator = ',',
+  }) {
+    if (!canEdit(table, row, column) || index < 1) return null;
+    final grid = _FormulaGrid(table);
+    final line = index - 1;
+    if (line >= (byRow ? table.rows.length : grid.columns)) return null;
+    final end = byRow ? grid.columns : table.rows.length;
+    String address(int offset) {
+      final (r, c) = byRow ? (line, offset) : (offset, line);
+      return 'R${r + 1}C${c + 1}';
+    }
+
+    String range(int first, int after) => first + 1 == after
+        ? address(first)
+        : '${address(first)}:${address(after - 1)}';
+
+    final span = grid.bands[row][column];
+    if (byRow && grid.owner((line, span.start)) == (row, column)) {
+      final parts = [
+        if (span.start > 0) range(0, span.start),
+        if (span.end < end) range(span.end, end),
+      ];
+      return parts.isEmpty ? null : parts.join(separator);
+    }
+    if (!byRow && line >= span.start && line < span.end) {
+      var after = row + 1;
+      while (after < end && grid.owner((after, line)) == (row, column)) {
+        after++;
+      }
+      final parts = [
+        if (row > 0) range(0, row),
+        if (after < end) range(after, end),
+      ];
+      return parts.isEmpty ? null : parts.join(separator);
+    }
+    return range(0, end);
+  }
 
   /// The native field in a cell with a single result run.
   static WmlRun? field(WmlTableCell cell) {
@@ -431,6 +479,27 @@ class _Calculation {
     return first == null || last == null
         ? null
         : _distinctOwners(_rectangle(first, last));
+  }
+
+  Iterable<(int, int)>? _qualifiedRange(
+    String start,
+    String end, {
+    (int, int)? skip,
+  }) {
+    final first = WordTableFormulas._numberedBand.firstMatch(start);
+    if (first == null) return _range(start, end);
+    final last = WordTableFormulas._numberedBand.firstMatch(end);
+    if (last == null || first[1] != last[1]) return null;
+    final a = int.parse(first[2]!) - 1;
+    final b = int.parse(last[2]!) - 1;
+    final byRow = first[1] == 'R';
+    if (math.max(a, b) >= (byRow ? rows : columns)) return null;
+    return _distinctOwners(
+      byRow
+          ? _rectangle((a, 0), (b, columns - 1))
+          : _rectangle((0, a), (rows - 1, b)),
+      skip: skip,
+    );
   }
 
   _Calculation? bookmarkedTable(String name) =>

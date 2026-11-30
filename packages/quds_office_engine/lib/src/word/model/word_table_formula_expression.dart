@@ -406,18 +406,28 @@ class _FormulaExpression {
     do {
       final token = _current;
       final qualified =
-          _qualified(token, _next) &&
+          (_qualified(token, _next) ||
+              (_name.hasMatch(token) &&
+                  WordTableFormulas._numberedBand.hasMatch(_next))) &&
           (_lookAhead(2) == ':' || _endsArgument(_lookAhead(2)));
       if (qualified) {
         _index++;
         final first = _currentAndAdvance();
         final last = _take(':') ? _currentAndAdvance() : first;
-        if (!WordTableFormulas._rowColumn.hasMatch(last)) {
+        final band = WordTableFormulas._numberedBand.firstMatch(first);
+        final validEnd = band == null
+            ? WordTableFormulas._rowColumn.hasMatch(last)
+            : WordTableFormulas._numberedBand.firstMatch(last)?[1] == band[1];
+        if (!validEnd) {
           throw const FormatException('Invalid bookmarked table range');
         }
         if (!_evaluating) continue;
         final target = calculation.bookmarkedTable(token);
-        final cells = target?._range(first, last);
+        final cells = target?._qualifiedRange(
+          first,
+          last,
+          skip: identical(target, calculation) ? position : null,
+        );
         if (cells == null) {
           values.add(double.nan);
         } else {

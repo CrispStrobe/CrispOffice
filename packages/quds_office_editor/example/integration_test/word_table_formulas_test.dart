@@ -126,6 +126,20 @@ void main() {
       final field = WordTableFormulas.field(saved.rows.last.cells.single);
       expect(field?.text, r'$021.00');
       expect(field?.fieldInstruction, code);
+
+      await clickCommand('Table Formula…');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Row or column'),
+        '1',
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Sum column'));
+      await _frames(tester);
+      const localCode = r'=SUM(R1C1:R2C1) \# "$000.00"';
+      expect(find.text(localCode), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await _frames(tester);
+      expect(WordTableFormulas.field(cells.last)?.text, r'$005.00');
+      expect(WordTableFormulas.field(cells.last)?.fieldInstruction, localCode);
       await tester.pumpWidget(const SizedBox.shrink());
       await _frames(tester);
     },

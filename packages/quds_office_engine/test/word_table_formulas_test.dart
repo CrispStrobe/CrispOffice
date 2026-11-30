@@ -36,6 +36,126 @@ void _bookmarkTable(WmlTable table, String id, String name) {
 }
 
 void main() {
+  test('numbered qualified bands preserve local A1 cells and DOCX codes', () {
+    final source = WmlTable(
+      grid: [50, 50, 50],
+      rows: [
+        WmlTableRow(cells: [_cell('1'), _cell('2'), _cell('3')]),
+        WmlTableRow(cells: [_cell('4'), _cell('5'), _cell('6')]),
+      ],
+    );
+    _bookmarkTable(source, '44', 'Rates');
+    const code = '=SUM(Rates R2,Rates C2:C1,C2)';
+    final results = WmlTable(
+      grid: [50, 50, 50],
+      rows: [
+        WmlTableRow(
+          cells: [
+            _cell('0', code: code),
+            _cell('2'),
+            _cell('3'),
+          ],
+        ),
+        WmlTableRow(cells: [_cell('4'), _cell('5'), _cell('10')]),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [results, source]),
+      ],
+    );
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    expect(_paragraph(results.rows.first.cells.first).text, '37');
+    String? preview(String code) =>
+        WordTableFormulas.preview(results, 0, 0, code, document: doc);
+    expect(preview('=SUM(C2)+C2'), '20');
+    expect(preview('=SUM(Rates C9)'), isNull);
+    expect(preview('=SUM(Rates C1:R2)'), isNull);
+    expect(preview('=IF(0,SUM(Rates C9),7)'), '7');
+
+    final reopened = WordDeserializer().readBytes(
+      WordSerializer().writeBytes(doc),
+    );
+    final tables = reopened.sections.single.blocks
+        .whereType<WmlTable>()
+        .toList();
+    final field = WordTableFormulas.field(tables.first.rows.first.cells.first)!;
+    expect(field.fieldInstruction, code);
+    (_paragraph(
+      tables.last.rows.first.cells.first,
+    ).inlines.whereType<WmlRun>().single).text = '8';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(field.text, '44');
+  });
+
+  test('numbered band arguments skip all slots owned by the formula', () {
+    final table = WmlTable(
+      grid: [50, 50, 50, 50],
+      rows: [
+        WmlTableRow(
+          cells: [
+            _cell('3'),
+            _cell('0', code: '=1')
+              ..gridSpan = 2
+              ..vMerge = WmlVMerge.restart,
+            _cell('4'),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            _cell('5'),
+            _cell('')
+              ..gridSpan = 2
+              ..vMerge = WmlVMerge.cont,
+            _cell('6'),
+          ],
+        ),
+        WmlTableRow(cells: [_cell('7'), _cell('8'), _cell('9'), _cell('10')]),
+      ],
+    );
+    String? band(bool byRow, int index) =>
+        WordTableFormulas.numberedBandArgument(
+          table,
+          0,
+          1,
+          byRow: byRow,
+          index: index,
+          separator: ';',
+        );
+    expect(band(true, 1), 'R1C1;R1C4');
+    expect(band(true, 2), 'R2C1;R2C4');
+    expect(band(false, 3), 'R3C3');
+    expect(band(false, 1), 'R1C1:R3C1');
+    expect(band(false, 5), isNull);
+    expect(
+      WordTableFormulas.preview(table, 0, 1, '=SUM(${band(true, 2)})'),
+      '11',
+    );
+
+    _bookmarkTable(table, '47', 'Merged');
+    final document = _document(table);
+    expect(
+      WordTableFormulas.preview(
+        table,
+        0,
+        1,
+        '=SUM(Merged C2:C3)',
+        document: document,
+      ),
+      '17',
+    );
+    expect(
+      WordTableFormulas.preview(
+        table,
+        0,
+        1,
+        '=SUM(Merged R1:R2)',
+        document: document,
+      ),
+      '18',
+    );
+  });
+
   test(
     'bookmarked table formulas use current results before DOCX reopen',
     () async {

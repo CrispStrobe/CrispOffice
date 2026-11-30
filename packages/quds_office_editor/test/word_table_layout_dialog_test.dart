@@ -289,6 +289,53 @@ void main() {
     );
   });
 
+  testWidgets('formula dialog builds numbered row and column totals', (
+    tester,
+  ) async {
+    final controller = WordEditorController()
+      ..insertTable(
+        rows: 3,
+        columns: 3,
+        cellText: (row, column) => [
+          ['1', '2', '3'],
+          ['4', '', '6'],
+          ['7', '8', '9'],
+        ][row][column],
+      );
+    addTearDown(controller.dispose);
+    controller.document.fieldNumberSeparators = (decimal: ',', list: ';');
+    final table = _table(controller);
+    await _show(
+      tester,
+      (context) => showWordTableFormulaDialog(context, controller, table, 1, 1),
+    );
+    final input = find.widgetWithText(TextFormField, 'Formula');
+    final index = find.widgetWithText(TextField, 'Row or column');
+    await tester.enterText(input, r'=0 \# "0,00"');
+    await tester.enterText(index, '4');
+    await tester.tap(find.text('Sum row'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Choose a row or column with at least one other cell.'),
+      findsOneWidget,
+    );
+    await tester.enterText(index, '2');
+    await tester.tap(find.text('Sum column'));
+    await tester.pumpAndSettle();
+    expect(find.text(r'=SUM(R1C2;R3C2) \# "0,00"'), findsOneWidget);
+    await tester.tap(find.text('Sum row'));
+    await tester.pumpAndSettle();
+    const code = r'=SUM(R2C1;R2C3) \# "0,00"';
+    expect(find.text(code), findsOneWidget);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    final field = WordTableFormulas.field(saved.rows[1].cells[1]);
+    expect(field?.fieldInstruction, code);
+    expect(field?.text, '10,00');
+  });
+
   testWidgets('formula dialog resolves named bookmark and RnCn inputs', (
     tester,
   ) async {

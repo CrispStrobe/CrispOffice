@@ -677,6 +677,32 @@ numeric bookmark with a qualified reference in the same formula. Its
 widget-runner replay passed. The macOS build succeeded, and the native runner
 stalled after the test started.
 
+### Numbered rows and columns in table formulas
+
+- The Formula dialog can sum a numbered row or column. It generates an
+  explicit reference in the document's list syntax, keeps the field's
+  existing number picture, and omits every slot owned by the formula cell.
+  A row crossing the formula's merged region is split into ranges on either
+  side of it. The generated formula remains editable before applying.
+- Aggregate arguments can select a numbered row or column in a bookmarked
+  table with `Rates R2` or `Rates C2`. Same-axis ranges such as
+  `Rates R2:R4` select several contiguous bands, and each merged owner
+  contributes once per argument. Bare `C2` and `R2` keep their A1 cell
+  meanings. DOCX retains the field code. ODT exports the calculated text
+  for bookmark-dependent formulas.
+- Word for Mac and LibreOffice both recalculated the explicit local ranges
+  from 38 to 40 after a source edit. LibreOffice resaved the result as an
+  active field, and CrispOffice reopened it and recalculated it again. Word
+  for Mac returned zero for qualified numbered-band probes, including with
+  a whole-table bookmark created in Word.
+  [Word row and column notation](https://support.microsoft.com/en-us/word/use-a-formula-in-a-word-table)
+
+The existing whole-band fixture commands also generate `bands.docx` and
+exercise explicit numbered ranges in the LibreOffice round trip.
+Passed 683 engine tests, 31 editor tests, and the native macOS ribbon test.
+The ribbon test applied a generated column formula and checked that it kept
+the existing currency picture.
+
 The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
@@ -689,7 +715,6 @@ the suite.
    partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
-3. Advanced table formulas. Add numbered row and column selectors that
-   preserve A1 addressing and more numeric pictures. Extend editable ODT
-   exchange to cross-table references, more functions, localized number
+3. Advanced table formulas. Extend numeric pictures and editable ODT
+   exchange for cross-table references, more functions, localized number
    styles, and merged grids.

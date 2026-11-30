@@ -1021,16 +1021,14 @@ Future<void> showWordTableFormulaDialog(
     tr,
     title: controller.config.strings.tableFormula,
     fields: [
-      TextFormField(
-        autofocus: true,
-        initialValue: code,
-        decoration: InputDecoration(
-          labelText: tr('Formula', 'Formel', 'الصيغة'),
-          hintText: document.fieldNumberSeparators?.decimal == ','
-              ? r'=A1*B1 \# "0,00"'
-              : r'=A1*B1 \# "0.00"',
-        ),
-        onSaved: (text) => code = text ?? '',
+      _FormulaFields(
+        tr: tr,
+        table: table,
+        row: row,
+        column: column,
+        initialCode: code,
+        separators: document.fieldNumberSeparators,
+        save: (text) => code = text,
       ),
     ],
     validateSaved: () =>
@@ -1056,6 +1054,136 @@ Future<void> showWordTableFormulaDialog(
       column < table.rows[row].cells.length &&
       identical(table.rows[row].cells[column], cell)) {
     controller.setTableFormula(table, row, column, code);
+  }
+}
+
+class _FormulaFields extends StatefulWidget {
+  const _FormulaFields({
+    required this.tr,
+    required this.table,
+    required this.row,
+    required this.column,
+    required this.initialCode,
+    required this.separators,
+    required this.save,
+  });
+
+  final _Label tr;
+  final WmlTable table;
+  final int row;
+  final int column;
+  final String initialCode;
+  final WmlFieldNumberSeparators? separators;
+  final ValueChanged<String> save;
+
+  @override
+  State<_FormulaFields> createState() => _FormulaFieldsState();
+}
+
+class _FormulaFieldsState extends State<_FormulaFields> {
+  late final _formula = TextEditingController(text: widget.initialCode);
+  late final _index = TextEditingController(text: '${widget.row + 1}');
+  String? _error;
+
+  @override
+  void dispose() {
+    _index.dispose();
+    _formula.dispose();
+    super.dispose();
+  }
+
+  void _sumBand({required bool byRow}) {
+    final index = int.tryParse(_index.text.trim());
+    final settings = widget.separators;
+    final useSemicolon =
+        settings?.list == ';' ||
+        (settings?.decimal == ',' && settings?.list != ',');
+    final arguments = index == null
+        ? null
+        : WordTableFormulas.numberedBandArgument(
+            widget.table,
+            widget.row,
+            widget.column,
+            byRow: byRow,
+            index: index,
+            separator: useSemicolon ? ';' : ',',
+          );
+    if (arguments == null) {
+      setState(() {
+        _error = widget.tr(
+          'Choose a row or column with at least one other cell.',
+          'Wähle eine Zeile oder Spalte mit mindestens einer anderen Zelle.',
+          'اختر صفًا أو عمودًا يضم خلية أخرى على الأقل.',
+        );
+      });
+      return;
+    }
+    setState(() => _error = null);
+    final current = _formula.text;
+    final switchStart = current.indexOf(r'\');
+    final suffix = switchStart < 0 ? '' : ' ${current.substring(switchStart)}';
+    final code = '=SUM($arguments)$suffix';
+    _formula.value = TextEditingValue(
+      text: code,
+      selection: TextSelection.collapsed(offset: code.length),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tr = widget.tr;
+    return Column(
+      children: [
+        TextFormField(
+          autofocus: true,
+          controller: _formula,
+          decoration: InputDecoration(
+            labelText: tr('Formula', 'Formel', 'الصيغة'),
+            hintText: widget.separators?.decimal == ','
+                ? r'=A1*B1 \# "0,00"'
+                : r'=A1*B1 \# "0.00"',
+          ),
+          onSaved: (text) => widget.save(text ?? ''),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: 128,
+              child: TextField(
+                controller: _index,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: tr(
+                    'Row or column',
+                    'Zeile oder Spalte',
+                    'صف أو عمود',
+                  ),
+                ),
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+              ),
+            ),
+            TextButton(
+              onPressed: () => _sumBand(byRow: true),
+              child: Text(tr('Sum row', 'Zeilensumme', 'مجموع الصف')),
+            ),
+            TextButton(
+              onPressed: () => _sumBand(byRow: false),
+              child: Text(tr('Sum column', 'Spaltensumme', 'مجموع العمود')),
+            ),
+          ],
+        ),
+        if (_error case final message?)
+          Text(
+            message,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    );
   }
 }
 
