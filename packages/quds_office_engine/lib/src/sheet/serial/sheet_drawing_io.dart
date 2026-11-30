@@ -626,6 +626,14 @@ abstract final class SheetDrawingIo {
     final labels = <int, String>{};
     final series = <ChartSeries>[];
     final labelFormats = <String?>[];
+    final labelStyles = <LinePointLabelStyle>[];
+    XmlElement? labelProperties(XmlElement? node) => node
+        ?.firstChild('txPr')
+        ?.firstChild('p')
+        ?.firstChild('pPr')
+        ?.firstChild('defRPr');
+    final sharedSettings = line.firstChild('dLbls');
+    final sharedProperties = labelProperties(sharedSettings);
     final lineWidths = <double?>[];
     final markerSizes = <double?>[];
     var categoryCount = 0;
@@ -704,7 +712,33 @@ abstract final class SheetDrawingIo {
             : null,
       );
       final labelSettings = item.firstChild('dLbls');
-      final sharedSettings = line.firstChild('dLbls');
+      final properties = labelProperties(labelSettings);
+      final labelSize = int.tryParse(
+        properties?.getAttribute('sz') ??
+            sharedProperties?.getAttribute('sz') ??
+            '',
+      );
+      final bold =
+          properties?.getAttribute('b') ?? sharedProperties?.getAttribute('b');
+      String? textColor(XmlElement? style) => style
+          ?.firstChild('solidFill')
+          ?.firstChild('srgbClr')
+          ?.getAttribute('val');
+      final colorValue = textColor(properties) ?? textColor(sharedProperties);
+      labelStyles.add((
+        size: labelSize != null && labelSize >= 100 && labelSize <= 7200
+            ? labelSize / 100
+            : 7,
+        family:
+            properties?.firstChild('latin')?.getAttribute('typeface') ??
+            sharedProperties?.firstChild('latin')?.getAttribute('typeface'),
+        color:
+            colorValue != null &&
+                RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(colorValue)
+            ? colorValue.toUpperCase()
+            : '222222',
+        bold: bold == '1' || bold == 'true',
+      ));
       final show =
           labelSettings?.firstChild('showVal')?.getAttribute('val') ??
           sharedSettings?.firstChild('showVal')?.getAttribute('val');
@@ -758,6 +792,7 @@ abstract final class SheetDrawingIo {
         ],
         series: series,
         labelFormats: labelFormats,
+        labelStyles: labelStyles,
         lineWidths: lineWidths,
         markerSizes: markerSizes,
         spreadsheetAxis: axis != null,

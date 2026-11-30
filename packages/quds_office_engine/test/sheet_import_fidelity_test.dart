@@ -138,9 +138,13 @@ void main() {
 <c:marker><c:symbol val="circle"/><c:size val="7"/></c:marker>
 <c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>April</c:v></c:pt><c:pt idx="1"><c:v>May</c:v></c:pt><c:pt idx="2"><c:v>June</c:v></c:pt></c:strLit></c:cat>
 <c:val><c:numLit><c:ptCount val="3"/><c:pt idx="2"><c:v>20</c:v></c:pt><c:pt idx="0"><c:v>-10</c:v></c:pt></c:numLit></c:val></c:ser>
-<c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Services</c:v></c:tx><c:dLbls><c:showVal val="1"/></c:dLbls>
+<c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Services</c:v></c:tx><c:dLbls><c:txPr><a:p><a:pPr><a:defRPr sz="900" b="1">
+<a:solidFill><a:srgbClr val="112233"/></a:solidFill>
+</a:defRPr></a:pPr></a:p></c:txPr><c:showVal val="1"/></c:dLbls>
 <c:spPr><a:ln><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></c:spPr>
 <c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>12</c:v></c:pt><c:pt idx="2"><c:v>7</c:v></c:pt></c:numLit></c:val></c:ser>
+<c:dLbls><c:txPr><a:p><a:pPr><a:defRPr sz="800">
+<a:latin typeface="Arial"/></a:defRPr></a:pPr></a:p></c:txPr></c:dLbls>
 </c:lineChart><c:catAx><c:title><c:tx><c:rich><a:p><a:r><a:t>Month</a:t></a:r></a:p></c:rich></c:tx></c:title></c:catAx>
 <c:valAx><c:scaling><c:max val="24"/><c:min val="-12"/></c:scaling>
 <c:majorGridlines/><c:numFmt formatCode="0.0" sourceLinked="0"/>
@@ -162,6 +166,12 @@ void main() {
         expect(line.categoryFraction(2), closeTo(5 / 6, 1e-9));
         expect(line.pointLabel(0, 1234), isEmpty);
         expect(line.pointLabel(1, 1234), '1.234');
+        expect(line.pointLabelStyle(1), (
+          size: 9.0,
+          family: 'Arial',
+          color: '112233',
+          bold: true,
+        ));
         expect(line.axisTicks, [-12, -6, 0, 6, 12, 18, 24]);
         expect(line.axisLabel(6), '6,0');
         expect(line.axisLabelFamily, 'Calibri');
@@ -217,6 +227,12 @@ void main() {
       final updated = drawing.visual.importedLineChart!;
       expect(updated.axisTicks, [-12, -6, 0, 6, 12, 18, 24]);
       expect(updated.markerSize(0), 7);
+      expect(updated.pointLabelStyle(1), (
+        size: 9.0,
+        family: 'Arial',
+        color: '112233',
+        bold: true,
+      ));
       expect(updated.lineWidth(0, 1.5), 2);
       expect(updated.series.first.points.map((point) => point.x), [0, 2]);
       expect(updated.series.first.points.map((point) => point.value), [

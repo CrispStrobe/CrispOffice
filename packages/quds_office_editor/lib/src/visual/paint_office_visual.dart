@@ -873,18 +873,27 @@ abstract final class PaintOfficeVisual {
           final label = chart.pointLabel(index, point.value);
           if (label.isEmpty) continue;
           final px = category(point.x!.toInt());
+          final style = chart.pointLabelStyle(index);
+          final width = math.max(
+            56.0,
+            label.runes.length * style.size.toDouble(),
+          );
+          final height = style.size + 4;
           _label(
             canvas,
             Rect.fromLTWH(
-              px - 28,
+              px - width / 2,
               ordinate(point.value) -
-                  (insets == null ? 14 : chart.markerSize(index) / 2 + 16),
-              56,
-              11,
+                  (insets == null ? 3 : chart.markerSize(index) / 2 + 5) -
+                  height,
+              width,
+              height,
             ),
             label,
-            fontFamily: fontFamily,
-            fontSize: 7,
+            fontFamily: style.family ?? fontFamily,
+            fontSize: style.size,
+            color: _hex(style.color),
+            bold: style.bold,
           );
         }
       }

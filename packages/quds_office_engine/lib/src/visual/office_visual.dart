@@ -632,6 +632,11 @@ class OfficePieLayout {
     required bool bestFit,
   }) {
     final size = chart.dataLabelSize ?? 9;
+    // The labels on evenly divided pies sit closer to the outer arc
+    // because their wedges leave enough space for the full text there.
+    final innerRadius =
+        radius *
+        (slices.every((slice) => slice.sweep >= math.pi / 2) ? .83 : .79);
     final exterior = <(int, double)>[];
     final occupied = <({String text, double x, double y, double width})>[];
     for (final slice in slices) {
@@ -644,7 +649,6 @@ class OfficePieLayout {
           ? measure?.call(slice.label, size, false, chart.dataLabelFamily) ??
                 slice.label.length * size * .5
           : slice.label.length * 4.0;
-      final innerRadius = radius * .79;
       final outside = bestFit
           ? slice.sweep * innerRadius < advance + size * .35
           : slice.sweep < .22;
@@ -915,6 +919,14 @@ class OfficeLineLegendLayout {
   double get textInset => worksheet ? size * 2.12 : 17;
 }
 
+/// DrawingML text properties for the value labels of a line chart series.
+typedef LinePointLabelStyle = ({
+  double size,
+  String? family,
+  String color,
+  bool bold,
+});
+
 /// Read-only line-chart data projected from an imported DrawingML cache.
 class OfficeLineChart {
   /// Creates a chart whose point X values are zero-based category indices.
@@ -923,6 +935,7 @@ class OfficeLineChart {
     required List<ChartSeries> series,
     required this.connectGaps,
     List<String?> labelFormats = const [],
+    List<LinePointLabelStyle> labelStyles = const [],
     this.locale = 'en_US',
     this.betweenCategories = false,
     this.labelsAtZero = false,
@@ -938,6 +951,7 @@ class OfficeLineChart {
   }) : categories = List.unmodifiable(categories),
        series = List.unmodifiable(series),
        labelFormats = List.unmodifiable(labelFormats),
+       labelStyles = List.unmodifiable(labelStyles),
        lineWidths = List.unmodifiable(lineWidths),
        markerSizes = List.unmodifiable(markerSizes);
 
@@ -952,6 +966,13 @@ class OfficeLineChart {
 
   /// Source format for each enabled series' point labels.
   final List<String?> labelFormats;
+
+  /// Text styles parallel to [series], with default values for omitted properties.
+  final List<LinePointLabelStyle> labelStyles;
+
+  LinePointLabelStyle pointLabelStyle(int seriesIndex) =>
+      labelStyles.elementAtOrNull(seriesIndex) ??
+      (size: 7, family: null, color: '222222', bold: false);
 
   /// Language used by the native chart's labels.
   final String locale;
@@ -989,6 +1010,7 @@ class OfficeLineChart {
     series: series,
     connectGaps: connectGaps,
     labelFormats: labelFormats,
+    labelStyles: labelStyles,
     locale: locale,
     betweenCategories: betweenCategories,
     labelsAtZero: labelsAtZero,

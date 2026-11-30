@@ -687,13 +687,19 @@ abstract final class OfficePdfVisuals {
           final label = chart.pointLabel(index, point.value);
           if (label.isEmpty) continue;
           final px = category(point.x!.toInt());
-          drawText(
+          final style = chart.pointLabelStyle(index);
+          final advance =
+              measure?.call(label, style.size, style.bold, style.family) ??
+              label.runes.length * style.size * .515;
+          chartText(
             label,
-            px - label.runes.length * 1.8,
+            px - advance / 2,
             ordinate(point.value) -
                 (insets == null ? 4 : chart.markerSize(index) / 2 + 6),
-            7,
-            '222222',
+            style.size,
+            style.color,
+            style.bold,
+            style.family,
           );
         }
       }
