@@ -6,12 +6,17 @@ import subprocess
 import tempfile
 
 
-def check_border(pdf):
-    ppm = subprocess.check_output(["pdftoppm", "-r", "144", "-singlefile", pdf])
+def raster(pdf, dpi):
+    ppm = subprocess.check_output(["pdftoppm", "-r", str(dpi), "-singlefile", pdf])
     magic, size, depth, pixels = ppm.split(b"\n", 3)
     width, height = map(int, size.split())
     assert magic == b"P6" and depth == b"255"
     assert len(pixels) == width * height * 3
+    return width, height, pixels
+
+
+def check_border(pdf):
+    width, height, pixels = raster(pdf, 144)
     red_columns = set()
     red_rows = set()
     for row in range(height):
@@ -33,19 +38,71 @@ def pdf_text(pdf):
     )
 
 
+def stroke_extents(pdf, vertical):
+    width, _, pixels = raster(pdf, 72)
+    colors = {tuple(bytes.fromhex(value)): label for label, value in {
+        "red": "FF0000", "blue": "0000FF", "green": "006600",
+    }.items()}
+    seen = {}
+    for index, rgb in enumerate(zip(pixels[::3], pixels[1::3], pixels[2::3])):
+        if rgb not in colors:
+            continue
+        x, y = index % width, index // width
+        along, across = (y, x) if vertical else (x, y)
+        name = colors[rgb]
+        lo, hi, cross_lo, cross_hi = seen.get(name, (along, along, across, across))
+        seen[name] = (
+            min(lo, along), max(hi, along),
+            min(cross_lo, across), max(cross_hi, across),
+        )
+    return seen
+
+
+def check_partial_borders(fixtures, output, word_pdf_dir):
+    for name, vertical, color, expected_text in [
+        ("spanning-border", False, "blue", ["Strong", "Blocked", "Neutral", "Total"]),
+        ("merged-border", True, "green", ["Merged", "Strong", "Blocked", "Weak"]),
+    ]:
+        crisp_pdf = fixtures / f"crisp-{name}.pdf"
+        writer_pdf = output / f"{name}.pdf"
+        assert "".join(pdf_text(crisp_pdf).split()) == "".join(expected_text)
+        assert pdf_text(writer_pdf).split() == expected_text
+        crisp = stroke_extents(crisp_pdf, vertical)
+        assert set(crisp) == {"red", color}, crisp
+        upper = crisp["red"]
+        lower = crisp[color]
+        assert lower[0] - upper[1] > 4, crisp
+        assert max(upper[2], lower[2]) <= min(upper[3], lower[3]), crisp
+        print(f"{name} CrispOffice extents {crisp}")
+        print(f"{name} LibreOffice extents {stroke_extents(writer_pdf, vertical)}")
+        if word_pdf_dir is not None:
+            word_pdf = word_pdf_dir / f"word-{name}.pdf"
+            assert pdf_text(word_pdf).split() == expected_text
+            print(f"{name} Microsoft Word extents {stroke_extents(word_pdf, vertical)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("--soffice", default="soffice")
+    parser.add_argument("--partial", action="store_true")
+    parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-shared-borders-") as folder:
         output = Path(folder)
+        names = (
+            ["spanning-border.docx", "merged-border.docx"]
+            if args.partial else ["shared-border.docx", "conditional.docx"]
+        )
         subprocess.run([
             args.soffice, f"-env:UserInstallation={(output / 'profile').as_uri()}",
             "--headless", "--convert-to", "pdf", "--outdir", str(output),
-            str(fixtures / "shared-border.docx"), str(fixtures / "conditional.docx"),
+            *(str(fixtures / name) for name in names),
         ], check=True, timeout=120)
+        if args.partial:
+            check_partial_borders(fixtures, output, args.word_pdf_dir)
+            return
         check_border(fixtures / "crisp-shared-border.pdf")
         check_border(output / "shared-border.pdf")
         assert pdf_text(fixtures / "conditional.docx.pdf") == "4 3 1"

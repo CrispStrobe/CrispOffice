@@ -542,6 +542,7 @@ class LaidOutBox {
   double strokeWidth;
   Map<WmlCellEdge, WmlCellBorder> cellBorders;
   String strokePattern;
+  List<_CellBorderSpan>? _partialCellBorders;
 
   /// Physical table edges as straight strokes for both canvas and PDF.
   Iterable<
@@ -549,19 +550,54 @@ class LaidOutBox {
   >
   tableBorderSegments() sync* {
     if (strokeColor == '00000000') return;
-    final edges = [
-      if (strokeTop) (WmlCellEdge.top, x, y, width, true),
-      if (strokeBottom) (WmlCellEdge.bottom, x, y + height, width, true),
-      if (strokeLeft) (WmlCellEdge.left, x, y, height, false),
-      if (strokeRight) (WmlCellEdge.right, x + width, y, height, false),
+    final edges = <(WmlCellEdge, double, double, double, bool, _VisibleInk?)>[
+      if (strokeTop) (WmlCellEdge.top, x, y, width, true, null),
+      if (strokeBottom) (WmlCellEdge.bottom, x, y + height, width, true, null),
+      if (strokeLeft) (WmlCellEdge.left, x, y, height, false, null),
+      if (strokeRight) (WmlCellEdge.right, x + width, y, height, false, null),
+      for (final span in _partialCellBorders ?? const <_CellBorderSpan>[])
+        switch (span.side) {
+          WmlCellEdge.top => (
+            span.side,
+            x + span.start,
+            y,
+            span.end - span.start,
+            true,
+            span.ink,
+          ),
+          WmlCellEdge.bottom => (
+            span.side,
+            x + span.start,
+            y + height,
+            span.end - span.start,
+            true,
+            span.ink,
+          ),
+          WmlCellEdge.left => (
+            span.side,
+            x,
+            y + span.start,
+            span.end - span.start,
+            false,
+            span.ink,
+          ),
+          WmlCellEdge.right => (
+            span.side,
+            x + width,
+            y + span.start,
+            span.end - span.start,
+            false,
+            span.ink,
+          ),
+        },
     ];
-    for (final (edge, left, top, length, horizontal) in edges) {
+    for (final (edge, left, top, length, horizontal, resolved) in edges) {
       final ink = cellBorders[edge];
-      final color = ink?.color ?? strokeColor;
-      final weight = ink?.width ?? strokeWidth;
+      final color = resolved?.color ?? ink?.color ?? strokeColor;
+      final weight = resolved?.width ?? ink?.width ?? strokeWidth;
       if (color.isEmpty || !weight.isFinite || weight <= 0 || length <= 0)
         continue;
-      final style = ink?.style ?? strokePattern;
+      final style = resolved?.style ?? ink?.style ?? strokePattern;
       ({
         double x1,
         double y1,

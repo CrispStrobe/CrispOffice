@@ -467,7 +467,7 @@ LaidOutBox _noteBox(
   final row = b.tableRowGeometry;
   final rowTop = row == null ? 0.0 : math.max(start, row.y);
   final rowBottom = row == null ? 0.0 : math.min(end, row.y + row.height);
-  return LaidOutBox(
+  final copy = LaidOutBox(
     x: b.x + dx,
     y: top + dy,
     width: b.width,
@@ -507,4 +507,28 @@ LaidOutBox _noteBox(
     isNoteContent: isNoteContent,
     isRepeatedTableHeader: isRepeatedTableHeader,
   );
+  if (b._partialCellBorders case final spans?) {
+    final clipped = <_CellBorderSpan>[];
+    for (final span in spans) {
+      switch (span.side) {
+        case WmlCellEdge.top:
+          if (b.y >= start) clipped.add(span);
+        case WmlCellEdge.bottom:
+          if (b.y + b.height <= end) clipped.add(span);
+        case WmlCellEdge.left || WmlCellEdge.right:
+          final spanTop = math.max(top, b.y + span.start);
+          final spanBottom = math.min(bottom, b.y + span.end);
+          if (spanBottom > spanTop) {
+            clipped.add((
+              side: span.side,
+              start: spanTop - top,
+              end: spanBottom - top,
+              ink: span.ink,
+            ));
+          }
+      }
+    }
+    if (clipped.isNotEmpty) copy._partialCellBorders = clipped;
+  }
+  return copy;
 }

@@ -66,10 +66,188 @@ List<_Segment> _segments(WmlDocument doc) => WordLayoutEngine(font: null)
     .layout(doc)
     .pages
     .expand((page) => page.frames)
+    .where((box) => box.kind == LaidOutBoxKind.tableCell)
     .expand((box) => box.tableBorderSegments())
     .toList();
 
 void main() {
+  test(
+    'a spanning edge resolves each neighbor and keeps the uncovered ink',
+    () {
+      final wide = _cell('Total', WmlCellEdge.top, 'single', '0000FF', 1)
+        ..gridSpan = 3;
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              WmlTable(
+                properties: WmlTableProps(borders: false),
+                grid: [80, 80, 80],
+                rows: [
+                  WmlTableRow(
+                    cells: [
+                      _cell(
+                        'Strong',
+                        WmlCellEdge.bottom,
+                        'single',
+                        'FF0000',
+                        2,
+                      ),
+                      _cell('Blocked', WmlCellEdge.bottom, 'nil', '000000', 1),
+                      _cell('Neutral', WmlCellEdge.bottom, 'none', '000000', 1),
+                    ],
+                  ),
+                  WmlTableRow(cells: [wide]),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final docx = WordSerializer().writeBytes(doc);
+      final reopened = WordDeserializer().readBytes(docx);
+      final noteDocument =
+          WmlDocument(
+              sections: [
+                WmlSection(
+                  blocks: [
+                    WmlParagraph(
+                      inlines: [
+                        WmlRun(text: 'See note'),
+                        WmlRun(text: '1', noteRefId: 1, noteRefEndnote: true),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            )
+            ..endnotes.add(
+              WmlNote(
+                id: 1,
+                endnote: true,
+                blocks: [WmlClone.table(_table(doc))],
+              ),
+            );
+      for (final document in [doc, reopened, noteDocument]) {
+        final segments = _segments(document)
+          ..sort((a, b) => a.x1.compareTo(b.x1));
+        expect(segments.map((line) => line.color), ['FF0000', '0000FF']);
+        expect(segments.map((line) => line.weight), [2, 1]);
+        expect(
+          segments.every(
+            (line) => line.y1 == segments.first.y1 && line.y2 == line.y1,
+          ),
+          isTrue,
+        );
+        expect(segments.first.x2 - segments.first.x1, closeTo(80, 0.0001));
+        expect(segments.last.x1 - segments.first.x2, closeTo(80, 0.0001));
+        expect(segments.last.x2 - segments.last.x1, closeTo(80, 0.0001));
+      }
+      if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+          case final dir?) {
+        File('$dir/spanning-border.docx').writeAsBytesSync(docx);
+        File(
+          '$dir/crisp-spanning-border.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(doc));
+      }
+    },
+  );
+
+  test('staggered row spans resolve across both edge partitions', () {
+    final doc = _document(
+      _cell('One', WmlCellEdge.bottom, 'single', 'FF0000', 2),
+      _cell('Three', WmlCellEdge.top, 'single', '0000FF', 1)..gridSpan = 2,
+      horizontalBoundary: true,
+    );
+    final table = _table(doc);
+    table.grid
+      ..clear()
+      ..addAll([80, 80, 80]);
+    table.rows.first.cells.add(
+      _cell('Two', WmlCellEdge.bottom, 'single', '006600', 3)..gridSpan = 2,
+    );
+    table.rows.last.cells.add(
+      _cell('Four', WmlCellEdge.top, 'single', '0000FF', 1),
+    );
+    final segments = _segments(doc)..sort((a, b) => a.x1.compareTo(b.x1));
+    expect(segments.map((line) => line.color), ['FF0000', '006600', '006600']);
+    expect(segments.map((line) => (line.x2 - line.x1).round()), [80, 80, 80]);
+    expect(segments[1].x1, closeTo(segments[0].x2, 0.0001));
+    expect(segments[2].x1, closeTo(segments[1].x2, 0.0001));
+  });
+
+  for (final rtl in [false, true]) {
+    test(
+      'a vertical merge resolves opposing strokes in each row, RTL=$rtl',
+      () {
+        final facing = rtl ? WmlCellEdge.left : WmlCellEdge.right;
+        final opposite = rtl ? WmlCellEdge.right : WmlCellEdge.left;
+        final doc = _document(
+          _cell('Merged', facing, 'single', '006600', 1)
+            ..vMerge = WmlVMerge.restart,
+          _cell('Strong', opposite, 'single', 'FF0000', 2),
+          rtl: rtl,
+        );
+        final table = _table(doc);
+        table.rows.addAll([
+          WmlTableRow(
+            cells: [
+              WmlTableCell(vMerge: WmlVMerge.cont),
+              _cell('Blocked', opposite, 'nil', '000000', 1),
+            ],
+          ),
+          WmlTableRow(
+            cells: [
+              WmlTableCell(vMerge: WmlVMerge.cont),
+              _cell('Weak', opposite, 'single', '0000FF', 0.5),
+            ],
+          ),
+        ]);
+        final docx = WordSerializer().writeBytes(doc);
+        final reopened = WordDeserializer().readBytes(docx);
+        final segments = _segments(reopened)
+          ..sort((a, b) => a.y1.compareTo(b.y1));
+        expect(segments.map((line) => line.color), ['FF0000', '006600']);
+        expect(segments.map((line) => line.x1).toSet(), hasLength(1));
+        expect(segments.last.y1, greaterThan(segments.first.y2));
+        expect(
+          _table(reopened).rows.first.cells.first.borders[facing]?.color,
+          '006600',
+        );
+        if ((rtl
+                ? null
+                : Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR'])
+            case final dir?) {
+          File('$dir/merged-border.docx').writeAsBytesSync(docx);
+          File(
+            '$dir/crisp-merged-border.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(reopened));
+        }
+      },
+    );
+  }
+
+  test('mixed row spacing leaves opposing span borders independent', () {
+    final doc = _document(
+      _cell('Wide', WmlCellEdge.bottom, 'single', 'FF0000', 2)..gridSpan = 2,
+      _cell('Lower', WmlCellEdge.top, 'single', '0000FF', 1),
+      horizontalBoundary: true,
+    );
+    final table = _table(doc)..grid.add(120);
+    table.rows.last.cells.add(
+      _cell('Right', WmlCellEdge.top, 'single', '0000FF', 1),
+    );
+    table.rows.last.cellSpacingTwips = 40;
+    final segments = _segments(
+      WordDeserializer().readBytes(WordSerializer().writeBytes(doc)),
+    );
+    expect(segments.where((line) => line.color == 'FF0000'), hasLength(1));
+    final lower = segments.where((line) => line.color == '0000FF').toList();
+    expect(lower, hasLength(2));
+    expect(lower.first.y1, greaterThan(segments.first.y1));
+    expect(lower.last.x1, greaterThan(lower.first.x2));
+  });
+
   test('stronger shared border paints once above both cell fills', () {
     final a = _cell('Alpha', WmlCellEdge.right, 'single', 'FF0000', 2);
     final b = _cell('Beta', WmlCellEdge.left, 'single', '0000FF', 0.5);

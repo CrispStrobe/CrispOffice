@@ -830,14 +830,46 @@ Generate the fixtures as above and run the live rendering check with
 `--theme`. Supply `--word-theme-pdf` with a PDF exported from
 `theme.docx` in Microsoft Word to verify both renderers.
 
+### Shared borders across merged and staggered cells
+
+- The editor and PDF export resolve each overlapping section of a shared
+  edge independently. A smaller neighbor can supply the winning stroke
+  for its section, and `nil` suppresses only its section. The remaining
+  parts keep their own ink. This covers staggered column spans and vertical
+  merges in left-to-right and right-to-left tables.
+- Rows with cell spacing keep separate borders. Partial strokes also
+  survive clipping and repositioning in note and table fragments. DOCX
+  retains the authored cell borders, and reopening it recomputes the
+  displayed segments.
+  [Word shared cell border rules](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)
+- Microsoft Word and LibreOffice both drew through the `nil` section in
+  the horizontal fixture. Both retained the gap beside the vertical
+  merge and chose a different stroke on the final continuation row.
+- Passed 783 engine tests and 33 editor tests. A native macOS canvas
+  capture verified both colors and the visible gap after DOCX reopen.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_SHARED_BORDER_DIR="$fixture_dir" \
+    dart run test test/word_shared_table_border_test.dart)
+python3 -B tool/office-validation/test_writer_shared_borders_live.py \
+  --partial --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir"
+```
+
+For the optional `--word-pdf-dir` comparison, keep Word's fixture copies and
+PDF output under `~/Library/Containers/com.microsoft.Word/Data/Documents`.
+The comparison reads `word-spanning-border.pdf` and `word-merged-border.pdf`.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Add theme-aware preset palettes. Resolve
-   borders across partially overlapping edges and merged cells.
-   Match AutoFit and mixed-spacing geometry in native tables and validate
-   the remaining sizing rules with cross-application fixtures.
+   conditional border contributions and differing border declarations on
+   vertical-merge continuations. Match AutoFit and mixed-spacing geometry
+   in native tables and validate the remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, and merged grids.

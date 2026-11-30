@@ -1,8 +1,34 @@
 part of 'word_layout.dart';
 
-/// Adjacent edges share a physical line only when both extents coincide.
-typedef _CellBoundary = (bool horizontal, int at, int start, int end);
-typedef _CellEdge = ({LaidOutBox box, WmlCellEdge side, bool? direct});
+const _cellBorderUnits = 100000;
+
+typedef _CellBorderSpan = ({
+  WmlCellEdge side,
+  double start,
+  double end,
+  _VisibleInk ink,
+});
+
+typedef _BorderReplacement = ({int start, int end, _VisibleInk? ink});
+
+class _CellEdge {
+  _CellEdge(this.box, this.side, this.direct, this.start, this.end, this.order);
+
+  final LaidOutBox box;
+  final WmlCellEdge side;
+  final bool? direct;
+  final int start;
+  final int end;
+  final int order;
+  List<_BorderReplacement>? replacements;
+
+  bool get blocksOpposingStroke =>
+      direct == false && box.cellBorders[side]?.style != 'none';
+
+  void replace(int start, int end, _VisibleInk? ink) {
+    (replacements ??= []).add((start: start, end: end, ink: ink));
+  }
+}
 
 void _resolveSharedCellBorders(
   WmlTable table,
@@ -10,10 +36,9 @@ void _resolveSharedCellBorders(
 ) {
   var hasDirectEdges = false;
   for (final row in table.rows) {
+    // Omitted grid positions are not yet placed by the table renderer.
     if (row.gridBefore != 0 || row.gridAfter != 0) return;
     for (final cell in row.cells) {
-      // A merged owner can encounter several different opposing strokes.
-      if (cell.vMerge != WmlVMerge.none) return;
       hasDirectEdges |=
           cell.borderTop != null ||
           cell.borderRight != null ||
@@ -23,14 +48,18 @@ void _resolveSharedCellBorders(
   }
   if (!hasDirectEdges) return;
 
-  // Adjacent cells can reach the same grid position in a different order.
-  int key(double coordinate) => (coordinate * 100000).round();
+  // Quantize shared coordinates to absorb floating-point layout differences
+  // between the two cells meeting at a boundary.
+  int key(double coordinate) => (coordinate * _cellBorderUnits).round();
   for (final frames in pageFrames) {
-    final edges = <_CellBoundary, _CellEdge>{};
+    final lines = <(bool, int), (List<_CellEdge>, List<_CellEdge>)>{};
+    var order = 0;
     for (final box in frames) {
       if (!identical(box.table, table) ||
           box.kind != LaidOutBoxKind.tableCell ||
+          box.strokeColor == '00000000' ||
           box.tableCellInsetLeft > 0 ||
+          box.tableCellInsetRight > 0 ||
           box.width <= 0 ||
           box.height <= 0) {
         continue;
@@ -41,55 +70,147 @@ void _resolveSharedCellBorders(
       final top = key(box.y);
       final bottom = key(box.y + box.height);
       if (right <= left || bottom <= top) continue;
-      void visit(_CellBoundary boundary, WmlCellEdge side, bool? direct) {
-        final edge = (box: box, side: side, direct: direct);
-        final previous = edges.remove(boundary);
-        if (previous == null || previous.side == side) {
-          edges[boundary] = edge;
-        } else if (previous.direct != null || direct != null) {
-          _paintSharedEdge(previous, edge);
-        }
+      order++;
+      void visit(
+        bool horizontal,
+        int at,
+        int start,
+        int end,
+        WmlCellEdge side,
+        bool? direct,
+        bool leading,
+      ) {
+        final line = lines.putIfAbsent((horizontal, at), () => ([], []));
+        (leading ? line.$1 : line.$2).add(
+          _CellEdge(box, side, direct, start, end, order),
+        );
       }
 
-      visit((true, top, left, right), WmlCellEdge.top, cell.borderTop);
-      visit((true, bottom, left, right), WmlCellEdge.bottom, cell.borderBottom);
-      visit((false, left, top, bottom), WmlCellEdge.left, cell.borderLeft);
-      visit((false, right, top, bottom), WmlCellEdge.right, cell.borderRight);
+      visit(true, top, left, right, WmlCellEdge.top, cell.borderTop, true);
+      visit(
+        true,
+        bottom,
+        left,
+        right,
+        WmlCellEdge.bottom,
+        cell.borderBottom,
+        false,
+      );
+      visit(false, left, top, bottom, WmlCellEdge.left, cell.borderLeft, true);
+      visit(
+        false,
+        right,
+        top,
+        bottom,
+        WmlCellEdge.right,
+        cell.borderRight,
+        false,
+      );
+    }
+    for (final (leading, trailing) in lines.values) {
+      _resolveBorderLine(leading, trailing);
     }
   }
 }
 
-void _paintSharedEdge(_CellEdge first, _CellEdge second) {
-  bool isNil(_CellEdge edge) =>
-      edge.direct == false && edge.box.cellBorders[edge.side]?.style != 'none';
+void _resolveBorderLine(List<_CellEdge> a, List<_CellEdge> b) {
+  if (a.isEmpty || b.isEmpty) return;
+  int byStart(_CellEdge first, _CellEdge second) =>
+      first.start.compareTo(second.start);
+  a.sort(byStart);
+  b.sort(byStart);
+  var i = 0;
+  var j = 0;
+  while (i < a.length && j < b.length) {
+    final lhs = a[i];
+    final rhs = b[j];
+    final start = math.max(lhs.start, rhs.start);
+    final end = math.min(lhs.end, rhs.end);
+    if (start < end && (lhs.direct != null || rhs.direct != null)) {
+      // The later cell paints both sides of the shared stroke above its fill.
+      final earlier = lhs.order < rhs.order ? lhs : rhs;
+      final later = identical(earlier, lhs) ? rhs : lhs;
+      earlier.replace(start, end, null);
+      later.replace(start, end, _winningEdgeInk(earlier, later));
+    }
+    if (lhs.end <= rhs.end) i++;
+    if (rhs.end <= lhs.end) j++;
+  }
+  for (final edge in a) {
+    _applyBorderReplacements(edge);
+  }
+  for (final edge in b) {
+    _applyBorderReplacements(edge);
+  }
+}
 
+_VisibleInk? _winningEdgeInk(_CellEdge first, _CellEdge second) {
+  if (first.blocksOpposingStroke || second.blocksOpposingStroke) return null;
   final firstInk = _visibleEdge(first);
   final secondInk = _visibleEdge(second);
-  final winner = isNil(first) || isNil(second)
-      ? null
-      : firstInk == null
-      ? secondInk
-      : secondInk == null || _compareEdgeInk(firstInk, secondInk) >= 0
-      ? firstInk
-      : secondInk;
+  if (firstInk == null) return secondInk;
+  if (secondInk == null || _compareEdgeInk(firstInk, secondInk) >= 0) {
+    return firstInk;
+  }
+  return secondInk;
+}
 
-  if (firstInk != null) _setEdgeStroke(first, false);
-  if (winner == null) {
-    if (secondInk != null) _setEdgeStroke(second, false);
+void _applyBorderReplacements(_CellEdge edge) {
+  final replacements = edge.replacements;
+  if (replacements == null) return;
+  final original = _visibleEdge(edge);
+  final runs = <_BorderReplacement>[];
+  void add(int start, int end, _VisibleInk? ink) {
+    if (start >= end || ink == null) return;
+    if (runs.isNotEmpty && runs.last.end == start && runs.last.ink == ink) {
+      runs.last = (start: runs.last.start, end: end, ink: ink);
+    } else {
+      runs.add((start: start, end: end, ink: ink));
+    }
+  }
+
+  var cursor = edge.start;
+  for (final patch in replacements) {
+    add(cursor, patch.start, original);
+    add(patch.start, patch.end, patch.ink);
+    cursor = patch.end;
+  }
+  add(cursor, edge.end, original);
+
+  if (runs.length == 1 &&
+      runs.single.start == edge.start &&
+      runs.single.end == edge.end) {
+    final ink = runs.single.ink!;
+    _setEdgeStroke(edge, true);
+    if (ink != original) {
+      edge.box.cellBorders = {
+        ...edge.box.cellBorders,
+        edge.side: WmlCellBorder(
+          style: ink.style,
+          color: ink.color,
+          width: ink.width,
+        ),
+      };
+    }
     return;
   }
-  if (winner == secondInk) return;
-
-  // Draw from the later cell so its fill cannot cover half the shared stroke.
-  _setEdgeStroke(second, true);
-  second.box.cellBorders = {
-    ...second.box.cellBorders,
-    second.side: WmlCellBorder(
-      style: winner.style,
-      color: winner.color,
-      width: winner.width,
-    ),
-  };
+  _setEdgeStroke(edge, false);
+  if (runs.isEmpty) return;
+  final horizontal =
+      edge.side == WmlCellEdge.top || edge.side == WmlCellEdge.bottom;
+  final length = horizontal ? edge.box.width : edge.box.height;
+  double offset(int position) => position == edge.end
+      ? length
+      : ((position - edge.start) / _cellBorderUnits).clamp(0, length);
+  (edge.box._partialCellBorders ??= []).addAll([
+    for (final run in runs)
+      (
+        side: edge.side,
+        start: offset(run.start),
+        end: offset(run.end),
+        ink: run.ink!,
+      ),
+  ]);
 }
 
 typedef _VisibleInk = ({String style, String color, double width});

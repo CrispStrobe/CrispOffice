@@ -367,7 +367,7 @@ void main() {
   }
 
   test(
-    'native layout retains independent nested stroke colors and side masks',
+    'native layout retains nested ink and paints the merged edge once',
     () async {
       final original = _document();
       final document = await OdtDocumentReader.readBytes(
@@ -392,8 +392,25 @@ void main() {
           outer.strokeBottom,
           outer.strokeLeft,
         ],
-        [false, true, true, false],
+        [false, true, false, false],
       );
+      final sharedY = outer.y + outer.height;
+      final shared =
+          frames
+              .where((frame) => identical(frame.table, tables.first))
+              .expand((frame) => frame.tableBorderSegments())
+              .where(
+                (line) =>
+                    (line.y1 - sharedY).abs() < 0.00001 &&
+                    (line.y2 - sharedY).abs() < 0.00001,
+              )
+              .toList()
+            ..sort((a, b) => a.x1.compareTo(b.x1));
+      expect(shared, hasLength(2));
+      expect(shared.map((line) => line.color), everyElement('123456'));
+      expect(shared.first.x1, outer.x);
+      expect(shared.first.x2, shared.last.x1);
+      expect(shared.last.x2, outer.x + outer.width);
       final inner = frames.singleWhere(
         (frame) => identical(frame.table, tables.last),
       );
