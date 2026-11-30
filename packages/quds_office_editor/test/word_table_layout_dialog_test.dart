@@ -381,6 +381,84 @@ void main() {
     },
   );
 
+  testWidgets('Table Layout changes styled regions with undo and redo', (
+    tester,
+  ) async {
+    final package = OpcPackage.create(OpcPackageKind.word);
+    package
+        .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+        .writeText(
+          '<w:styles xmlns:w="${OfficeNamespaces.w}">'
+          '<w:style w:type="table" w:styleId="Custom">'
+          '<w:name w:val="Custom"/><w:tblStylePr w:type="firstRow">'
+          '<w:rPr><w:b/></w:rPr>'
+          '<w:tcPr><w:shd w:val="clear" w:fill="228844"/></w:tcPr>'
+          '</w:tblStylePr></w:style></w:styles>',
+        );
+    package
+        .relationshipsFor('/word/document.xml')
+        .add(type: RelationshipTypes.styles, target: 'styles.xml');
+    package
+        .getPart('/word/document.xml')!
+        .writeText(
+          '<w:document xmlns:w="${OfficeNamespaces.w}"><w:body><w:tbl>'
+          '<w:tblPr><w:tblStyle w:val="Custom"/><w:tblLook w:val="0420"/></w:tblPr>'
+          '<w:tblGrid><w:gridCol w:w="1500"/></w:tblGrid>'
+          '<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc>'
+          '<w:p><w:r><w:t>Heading</w:t></w:r></w:p>'
+          '</w:tc></w:tr></w:tbl></w:body></w:document>',
+        );
+    final controller = WordEditorController(
+      document: WordDeserializer().read(package),
+    );
+    addTearDown(controller.dispose);
+    final table = _table(controller);
+    final cell = table.rows.single.cells.single;
+    final paragraph = cell.blocks.single as WmlParagraph;
+    final run = paragraph.inlines.single as WmlRun;
+    expect(run.properties.bold, isTrue);
+    expect(cell.fillColor, '228844');
+
+    await _show(
+      tester,
+      (context) => showWordTableLayoutDialog(context, controller, table),
+    );
+    final firstRow = find.widgetWithText(CheckboxListTile, 'First row');
+    final bandedColumns = find.widgetWithText(
+      CheckboxListTile,
+      'Banded columns',
+    );
+    expect(tester.widget<CheckboxListTile>(firstRow).value, isTrue);
+    expect(tester.widget<CheckboxListTile>(bandedColumns).value, isFalse);
+    await tester.ensureVisible(firstRow);
+    await tester.pumpAndSettle();
+    await tester.tap(firstRow);
+    await tester.ensureVisible(bandedColumns);
+    await tester.pumpAndSettle();
+    await tester.tap(bandedColumns);
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(table.properties.styleLook.firstRow, isFalse);
+    expect(table.properties.styleLook.bandedColumns, isTrue);
+    expect(WordTable.headerRowCount(table), 1);
+    expect(paragraph.inlines.single, same(run));
+    expect(run.properties.bold, isFalse);
+    expect(cell.fillColor, isNull);
+    controller.undo();
+    expect(table.properties.styleLook.firstRow, isTrue);
+    expect(table.properties.styleLook.bandedColumns, isFalse);
+    expect(run.properties.bold, isTrue);
+    expect(cell.fillColor, '228844');
+    controller.redo();
+    expect(run.properties.bold, isFalse);
+    expect(cell.fillColor, isNull);
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    expect(saved.properties.styleLook.firstRow, isFalse);
+    expect(saved.properties.styleLook.bandedColumns, isTrue);
+  });
+
   testWidgets('Cell Layout preserves native none borders when applied', (
     tester,
   ) async {

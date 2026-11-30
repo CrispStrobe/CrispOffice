@@ -10,6 +10,7 @@ abstract final class WordTablePropertyIo {
     WmlTableProps properties,
   ) => <String, String>{
     'tblStyle': '${properties.styleId}',
+    'tblLook': '${properties.styleLook.nativeMask}',
     'tblW': '${properties.preferredWidthPercent}',
     'tblCaption': '${properties.title}',
     'tblDescription': '${properties.description}',
@@ -133,6 +134,13 @@ abstract final class WordTablePropertyIo {
     final Map<String, String> current = values(properties);
     for (final String key in current.keys) {
       if (current[key] == imported[key]) continue;
+      if (key == 'tblLook') {
+        final look = result.firstChild(key, namespaceUri: OfficeNamespaces.w);
+        if (look != null) {
+          _writeLook(look, properties.styleLook);
+          continue;
+        }
+      }
       result.children.removeWhere(
         (XmlNode node) =>
             node is XmlElement &&
@@ -150,6 +158,8 @@ abstract final class WordTablePropertyIo {
       'tblpPr',
       'tblOverlap',
       'bidiVisual',
+      'tblStyleRowBandSize',
+      'tblStyleColBandSize',
       'tblW',
       'jc',
       'tblCellSpacing',
@@ -170,6 +180,69 @@ abstract final class WordTablePropertyIo {
 
     result.children.sort((XmlNode a, XmlNode b) => rank(a).compareTo(rank(b)));
     result.writeTo(writer);
+  }
+
+  static void _writeLook(XmlElement element, WmlTableStyleLook look) {
+    const word = OfficeNamespaces.w;
+    var prefix = element.prefix;
+    if (prefix.isEmpty) {
+      // A default namespace cannot qualify an attribute. Prefer a native
+      // alias already in use, otherwise introduce an unused local alias.
+      prefix =
+          element.attributes
+              .where((a) => a.namespaceUri == word && a.prefix.isNotEmpty)
+              .firstOrNull
+              ?.prefix ??
+          '';
+      if (prefix.isEmpty) {
+        final used = <String>{};
+        for (XmlElement? scope = element; scope != null; scope = scope.parent) {
+          for (final attribute in scope.attributes) {
+            if (attribute.prefix == 'xmlns') used.add(attribute.localName);
+          }
+        }
+        prefix = 'tblLookW';
+        while (used.contains(prefix)) {
+          prefix += '_';
+        }
+        element.setAttribute(
+          prefix,
+          word,
+          prefix: 'xmlns',
+          namespaceUri: 'http://www.w3.org/2000/xmlns/',
+        );
+      }
+    }
+    final previous =
+        int.tryParse(
+          element.getAttribute('val', namespaceUri: word) ?? '',
+          radix: 16,
+        ) ??
+        0;
+    final mask =
+        (previous & 0xFFFF & ~WmlTableStyleLook.nativeRegionBits) |
+        look.nativeMask;
+    element.setAttribute(
+      'val',
+      mask.toRadixString(16).padLeft(4, '0').toUpperCase(),
+      prefix: prefix,
+      namespaceUri: word,
+    );
+    for (final (name, enabled) in [
+      ('firstRow', look.firstRow),
+      ('lastRow', look.lastRow),
+      ('firstColumn', look.firstColumn),
+      ('lastColumn', look.lastColumn),
+      ('noHBand', !look.bandedRows),
+      ('noVBand', !look.bandedColumns),
+    ]) {
+      element.setAttribute(
+        name,
+        enabled ? '1' : '0',
+        prefix: prefix,
+        namespaceUri: word,
+      );
+    }
   }
 
   static XmlElement _generated(WmlTableProps properties) {
@@ -287,6 +360,19 @@ abstract final class WordTablePropertyIo {
       );
     }
     writer.writeEndElement();
+    final lookMask = properties.styleLook.nativeMask;
+    final previousLook = properties.importedValues?['tblLook'];
+    if (properties.styleId != null ||
+        lookMask != const WmlTableStyleLook().nativeMask ||
+        (previousLook != null && previousLook != '$lookMask')) {
+      final look = XmlElement(
+        localName: 'tblLook',
+        prefix: 'w',
+        namespaceUri: OfficeNamespaces.w,
+      );
+      _writeLook(look, properties.styleLook);
+      look.writeTo(writer);
+    }
     for (final (name, value) in [
       ('tblCaption', properties.title),
       ('tblDescription', properties.description),

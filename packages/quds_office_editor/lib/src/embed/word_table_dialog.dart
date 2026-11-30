@@ -738,6 +738,13 @@ Future<void> showWordTableLayoutDialog(
   }
 
   final properties = table.properties;
+  final initialLook = properties.styleLook;
+  var firstRow = initialLook.firstRow;
+  var lastRow = initialLook.lastRow;
+  var firstColumn = initialLook.firstColumn;
+  var lastColumn = initialLook.lastColumn;
+  var bandedRows = initialLook.bandedRows;
+  var bandedColumns = initialLook.bandedColumns;
   var alignment = properties.alignment;
   var margin = properties.cellMargin;
   var indent = properties.leadingIndent;
@@ -905,6 +912,46 @@ Future<void> showWordTableLayoutDialog(
         ),
         onSaved: (value) => description = value == '' ? null : value,
       ),
+      if (properties.styleId != null) ...[
+        const Divider(),
+        Text(
+          tr(
+            'Table style options',
+            'Tabellenstiloptionen',
+            'خيارات نمط الجدول',
+          ),
+        ),
+        _check(
+          tr('First row', 'Erste Zeile', 'الصف الأول'),
+          firstRow,
+          (value) => firstRow = value,
+        ),
+        _check(
+          tr('Last row', 'Letzte Zeile', 'الصف الأخير'),
+          lastRow,
+          (value) => lastRow = value,
+        ),
+        _check(
+          tr('First column', 'Erste Spalte', 'العمود الأول'),
+          firstColumn,
+          (value) => firstColumn = value,
+        ),
+        _check(
+          tr('Last column', 'Letzte Spalte', 'العمود الأخير'),
+          lastColumn,
+          (value) => lastColumn = value,
+        ),
+        _check(
+          tr('Banded rows', 'Gebänderte Zeilen', 'صفوف متناوبة'),
+          bandedRows,
+          (value) => bandedRows = value,
+        ),
+        _check(
+          tr('Banded columns', 'Gebänderte Spalten', 'أعمدة متناوبة'),
+          bandedColumns,
+          (value) => bandedColumns = value,
+        ),
+      ],
     ],
     validateSaved: () => width != null && percent != null
         ? tr(
@@ -928,6 +975,16 @@ Future<void> showWordTableLayoutDialog(
           : (points: indent),
       cellSpacing: spacing == initialSpacing ? null : (points: spacing),
       relativeWidth: percent == initialPercent ? null : (percent: percent),
+      styleLook: properties.styleId == null
+          ? null
+          : WmlTableStyleLook(
+              firstRow: firstRow,
+              lastRow: lastRow,
+              firstColumn: firstColumn,
+              lastColumn: lastColumn,
+              bandedRows: bandedRows,
+              bandedColumns: bandedColumns,
+            ),
       metadata: (title: title, description: description),
       appearance: (
         fill: fill,

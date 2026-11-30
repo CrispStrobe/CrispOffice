@@ -611,7 +611,7 @@ class WmlTableCell {
   /// Direct, authored cell fill. A table style is exported separately.
   String? directFillColor;
 
-  /// Initial projection for callers inspecting an imported cell in isolation.
+  /// Style projection for callers inspecting an imported cell in isolation.
   /// Layout resolves conditional styles against the current row and column.
   String? importedStyleFill;
 

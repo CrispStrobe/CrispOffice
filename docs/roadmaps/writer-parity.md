@@ -39,7 +39,7 @@ implementation and its evidence land.
 | --- | --- | --- |
 | T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, subdivision of vertically merged targets, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
-| T3 Table appearance and data | DOCX fit-to-cell, conditional shading and text regions, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
+| T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
 | L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
 | L3 Objects and media | Audit graphic sizing, anchors, crop and image corrections, text wrapping and layering, drawing and shapes, charts, text boxes, equations, embedded objects, SVG/vector, SmartArt and video behavior | Gallery of inline and floating objects with overlaps, captions and accessibility labels |
@@ -273,6 +273,14 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
   take precedence. Fills recalculate when rows move in CrispOffice. DOCX saves retain the
   style rules, and ODT exports carry the resolved cell colors.
   [Word conditional table precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/2ac331d4-cf1e-4fa0-8bca-6da74411e284)
+- For a table with an assigned DOCX style, Table Layout edits the first and
+  last row and column treatments and row and column banding independently.
+  Changes immediately resolve inherited text and cell shading against the
+  selected regions. Direct paragraph, run, and cell formatting takes
+  precedence, and undo and redo restore the previous appearance. DOCX
+  retains the style definition and writes native look flags. ODT carries the
+  effective formatting. Repeated page headers remain a separate setting.
+  [Word table look flags](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablelook?view=openxml-3.0.1)
 - Table Layout accepts relative widths and preserves column proportions. DOCX
   and ODT retain the setting. An explicit point-width edit adopts the displayed
   grid in points, and AutoFit to Window sets a responsive 100% width.
@@ -290,10 +298,14 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
   preserved the ODT row rules on re-save. CrispOffice reopened that ODT with
   the 2:3 column ratio and all three row rules intact. LibreOffice rendered
   the resolved ODT colors, applied part of the native DOCX style, and dropped
-  the DOCX table title and description when it re-saved the file.
+  the DOCX table title and description when it re-saved the file. In both
+  formats, disabling all six regions removed the conditional colors and
+  preserved the directly shaded cell in the rendered PDF.
 - Verified with 329 engine tests, 48 editor tests, and a live macOS ribbon
   test that applied the relative width and accessibility fields and reopened
   the saved DOCX.
+- The conditional style controls passed 588 engine tests across Writer table
+  layout and DOCX/ODT interchange, and 28 editor tests including undo and redo.
 
 Generate the interchange fixtures and test them with installed Writer and
 Poppler using these commands.
@@ -528,8 +540,9 @@ python3 -B tool/office-validation/test_writer_scalar_functions_live.py \
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add style selection and condition toggles.
-   Resolve borders across partially overlapping edges and merged cells.
+2. Table styles and geometry. Add a style gallery and refresh inherited text
+   after row and column structure changes. Resolve borders across partially
+   overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
 3. Advanced table formulas. Add the remaining numeric functions and richer

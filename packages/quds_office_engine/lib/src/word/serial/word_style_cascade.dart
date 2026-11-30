@@ -642,7 +642,11 @@ class _StyleCascade {
     return properties..setAttribute('w', OfficeNamespaces.w, prefix: 'xmlns');
   }
 
-  List<List<XmlElement>> Function(int row) _tableLayers(WmlTable table) {
+  List<List<XmlElement>> Function(int row) _tableLayers(
+    WmlTable table, {
+    WmlTableStyleLook? look,
+    bool? rightToLeft,
+  }) {
     final layers = chain(table.properties.styleId);
     final conditional = <String, List<XmlElement>>{};
     for (final style in layers) {
@@ -676,6 +680,8 @@ class _StyleCascade {
             grid,
             span,
             columns,
+            styleLook: look,
+            rightToLeft: rightToLeft,
           ))
             ...?conditional[region],
         ]);
@@ -683,6 +689,68 @@ class _StyleCascade {
       }
       return result;
     };
+  }
+
+  void refreshTableLook(
+    WmlTable table,
+    WmlTableStyleLook previousLook,
+    bool previousRightToLeft,
+  ) {
+    if (chain(table.properties.styleId).isEmpty) return;
+    final oldLayers = _tableLayers(
+      table,
+      look: previousLook,
+      rightToLeft: previousRightToLeft,
+    );
+    final newLayers = _tableLayers(table);
+    final columns = WordTable.columnCount(table);
+    for (final (rowIndex, row) in table.rows.indexed) {
+      final before = oldLayers(rowIndex);
+      final after = newLayers(rowIndex);
+      var grid = row.gridBefore;
+      for (final (col, cell) in row.cells.indexed) {
+        final span = WordTable.spanOf(cell);
+        cell.importedStyleFill = WordTable.conditionalFill(
+          table,
+          rowIndex,
+          grid,
+          span,
+          columns,
+        );
+        grid += span;
+        if (before[col].length == after[col].length &&
+            before[col].indexed.every(
+              (layer) => layer.$2 == after[col][layer.$1],
+            )) {
+          continue;
+        }
+        _refreshTableCellText(cell.blocks, after[col]);
+      }
+    }
+  }
+
+  void _refreshTableCellText(
+    Iterable<WmlBlock> blocks,
+    List<XmlElement> layers,
+  ) {
+    for (final block in blocks) {
+      switch (block) {
+        case WmlParagraph():
+          paragraph(
+            block,
+            layers,
+            preserveTableSpacing: false,
+            preserveAuthoredFormatting: true,
+          );
+        case WmlContentControlBlock():
+          _refreshTableCellText(block.blocks, layers);
+        case WmlFrame():
+          _refreshTableCellText(block.blocks, layers);
+        default:
+          // Nested tables resolve their own independent conditional regions.
+          break;
+      }
+    }
   }
 
   List<XmlElement> chain(String? id) {
@@ -1070,6 +1138,7 @@ class _StyleCascade {
     WmlParagraph p,
     List<XmlElement> tableLayers, {
     bool preserveTableSpacing = true,
+    bool preserveAuthoredFormatting = false,
   }) {
     final bool previouslyImported = p.properties.importedValues != null;
     // A fresh import can already contain native numId=0. Its source XML owns
@@ -1078,7 +1147,10 @@ class _StyleCascade {
     final authoredSuppression =
         p.properties.numberingSuppressed &&
         (p.properties.sourcePropertiesXml?.isEmpty ?? true);
-    if (previouslyImported || authoredSuppression) {
+    if (previouslyImported ||
+        authoredSuppression ||
+        (preserveAuthoredFormatting &&
+            p.properties.sourcePropertiesXml == null)) {
       p.properties.sourcePropertiesXml = WordSerializer()
           .paragraphPropertiesXml(p.properties);
     }
@@ -1204,7 +1276,8 @@ class _StyleCascade {
         _ => null,
       };
       if (props == null) continue;
-      if (props.hasImportedValues) {
+      if (props.hasImportedValues ||
+          (preserveAuthoredFormatting && props.sourcePropertiesXml == null)) {
         final xml = WordSerializer().runPropertiesXml(props);
         // A run imported without rPr keeps none: never invent <w:rPr/>.
         if (xml != '<w:rPr/>' ||

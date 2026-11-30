@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
@@ -8,9 +9,15 @@ const _w = OfficeNamespaces.w;
 WmlTable _table(WmlDocument document) =>
     document.sections.single.blocks.whereType<WmlTable>().single;
 
-WmlDocument _styledDocument({bool rtl = false}) {
+const _allRegions =
+    '<a:tblLook xmlns:a="$_w" xmlns:x="urn:table-extension" '
+    'x:val="retain" a:val="81E0" a:firstRow="1" a:lastRow="1" '
+    'a:firstColumn="1" a:lastColumn="1" a:noHBand="0" a:noVBand="0"/>';
+
+WmlDocument _styledDocument({bool rtl = false, String look = _allRegions}) {
   String region(String name, String fill, {bool bold = false}) =>
       '<w:tblStylePr w:type="$name">'
+      '${name == 'firstRow' ? '<w:pPr><w:spacing w:after="160"/></w:pPr>' : ''}'
       '${bold ? '<w:rPr><w:b/></w:rPr>' : ''}'
       '<w:tcPr><w:shd w:val="clear" w:fill="$fill"/></w:tcPr></w:tblStylePr>';
   final package = OpcPackage.create(OpcPackageKind.word);
@@ -51,7 +58,7 @@ WmlDocument _styledDocument({bool rtl = false}) {
         '<w:document xmlns:w="$_w"><w:body>'
         '<w:tbl><w:tblPr><w:tblStyle w:val="Child"/>'
         '${rtl ? '<w:bidiVisual w:val="on"/>' : ''}'
-        '<w:tblLook w:val="01E0" w:firstRow="1" w:lastRow="1" w:firstColumn="1" w:lastColumn="1" w:noHBand="0" w:noVBand="0"/></w:tblPr>'
+        '$look</w:tblPr>'
         '<w:tblGrid>${List.filled(5, '<w:gridCol w:w="1100"/>').join()}</w:tblGrid>'
         '$rows</w:tbl></w:body></w:document>',
       );
@@ -161,6 +168,124 @@ void main() {
         }
       },
     );
+  }
+
+  test(
+    'changing native table regions refreshes inherited ink and exports sparsely',
+    () {
+      final document = _styledDocument();
+      final table = _table(document);
+      final previous = table.properties.styleLook;
+      const disabled = WmlTableStyleLook(firstRow: false, bandedRows: false);
+      final paragraph = table.rows.first.cells[2].blocks.single as WmlParagraph;
+      final run = paragraph.inlines.whereType<WmlRun>().single;
+      final unchanged = table.rows[3].cells[2].blocks.single as WmlParagraph;
+      expect(run.properties.bold, isTrue);
+      expect(paragraph.properties.spacingAfter, 8);
+      run.properties.italic = true;
+      final inserted = WmlRun(
+        text: ' edited',
+        properties: WmlRunProps(color: '345678'),
+      );
+      paragraph.inlines.add(inserted);
+      paragraph.properties.spacingBefore = 5;
+
+      table.properties.styleLook = disabled;
+      WordDeserializer().refreshTableLook(
+        document,
+        table,
+        previous,
+        previousRightToLeft: false,
+      );
+      expect(paragraph.inlines.first, same(run));
+      expect(run.properties.bold, isFalse);
+      expect(run.properties.italic, isTrue);
+      expect(inserted.properties.color, '345678');
+      expect(paragraph.properties.spacingBefore, 5);
+      expect(paragraph.properties.spacingAfter, 0);
+      expect(
+        unchanged.inlines.whereType<WmlRun>().single.properties.bold,
+        isFalse,
+      );
+      expect(table.rows.first.cells[2].fillColor, 'EFEFEF');
+      expect(table.rows.last.cells.last.directFillColor, '010203');
+
+      XmlElement lookIn(Uint8List bytes) =>
+          XmlDocument.parse(
+                OpcPackage.openBytes(
+                  bytes,
+                ).getPart('/word/document.xml')!.readText(),
+              ).root!
+              .firstChild('body')!
+              .firstChild('tbl')!
+              .firstChild('tblPr')!
+              .firstChild('tblLook', namespaceUri: _w)!;
+
+      final docx = WordSerializer().writeBytes(document);
+      final look = lookIn(docx);
+      expect(look.getAttribute('val', namespaceUri: _w), '8600');
+      expect(
+        look.getAttribute('val', namespaceUri: 'urn:table-extension'),
+        'retain',
+      );
+      for (final name in ['firstRow', 'lastRow', 'firstColumn', 'lastColumn']) {
+        expect(look.getAttribute(name, namespaceUri: _w), '0');
+      }
+      for (final name in ['noHBand', 'noVBand']) {
+        expect(look.getAttribute(name, namespaceUri: _w), '1');
+      }
+      final reopened = _table(WordDeserializer().readBytes(docx));
+      final reopenedParagraph =
+          reopened.rows.first.cells[2].blocks.single as WmlParagraph;
+      final reopenedRun = reopenedParagraph.inlines.whereType<WmlRun>().first;
+      expect(reopened.properties.styleLook.nativeMask, disabled.nativeMask);
+      expect(reopenedRun.properties.bold, isFalse);
+      expect(reopenedRun.properties.italic, isTrue);
+      expect(reopenedParagraph.properties.spacingBefore, 5);
+      expect(reopenedParagraph.properties.spacingAfter, 0);
+
+      if (Platform.environment['CRISP_WRITER_TABLE_FIXTURES']
+          case final path?) {
+        File('$path/conditional-disabled.docx').writeAsBytesSync(docx);
+        File(
+          '$path/conditional-disabled.odt',
+        ).writeAsBytesSync(OdtDocumentWriter.writeBytes(document));
+      }
+
+      table.properties.styleLook = previous;
+      WordDeserializer().refreshTableLook(
+        document,
+        table,
+        disabled,
+        previousRightToLeft: false,
+      );
+      expect(run.properties.bold, isTrue);
+      expect(run.properties.italic, isTrue);
+      expect(paragraph.properties.spacingAfter, 8);
+      expect(
+        lookIn(
+          WordSerializer().writeBytes(document),
+        ).getAttribute('val', namespaceUri: _w),
+        '81E0',
+      );
+    },
+  );
+
+  for (final source in ['', '<tblLook xmlns="$_w"/>']) {
+    test('native table flags can be written over source "$source"', () {
+      final document = _styledDocument(look: source);
+      final table = _table(document);
+      const look = WmlTableStyleLook(
+        firstRow: false,
+        lastColumn: true,
+        bandedColumns: true,
+      );
+      table.properties.styleLook = look;
+      final reopened = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(document),
+      );
+      expect(_table(reopened).properties.styleLook.nativeMask, look.nativeMask);
+    });
   }
 
   test('relative layout scales the grid and DOCX preserves table metadata', () {

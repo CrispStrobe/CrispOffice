@@ -3696,6 +3696,7 @@ class WordEditorController extends OfficeController {
     ({double? points})? leadingIndent,
     ({double? points})? cellSpacing,
     ({double? percent})? relativeWidth,
+    WmlTableStyleLook? styleLook,
     ({String? title, String? description})? metadata,
     ({
       String? fill,
@@ -3721,55 +3722,65 @@ class WordEditorController extends OfficeController {
         (width != null && (!width.isFinite || width <= 0))) {
       return;
     }
-    _mutateWordTable(table, () {
-      table.properties
-        ..alignment = alignment
-        ..cellMargin = cellMargin
-        ..borders = borders
-        ..rightToLeft = rightToLeft;
-      if (relativeWidth != null || width != null) {
-        table.properties.preferredWidthPercent =
-            width == null && percent != null
-            ? (percent * 50).round() / 50
-            : null;
-      }
-      if (metadata case final info?) {
+    final refreshLook =
+        table.properties.styleId != null &&
+        (table.properties.rightToLeft != rightToLeft ||
+            (styleLook != null &&
+                styleLook.nativeMask != table.properties.styleLook.nativeMask));
+    _mutateWordTable(
+      table,
+      () {
         table.properties
-          ..title = info.title
-          ..description = info.description;
-      }
-      if (leadingIndent != null) {
-        table.properties.leadingIndent = indent == null
-            ? null
-            : twipsToPoints(pointsToTwips(indent));
-      }
-      if (cellSpacing case (points: final spacing)) {
-        table.properties.cellSpacingTwips = WordTable.pointsToCellSpacingTwips(
-          spacing,
-        );
-      }
-      if (headerRows != null) {
-        for (final (index, row) in table.rows.indexed) {
-          row.repeatHeader = index < headerRows;
+          ..alignment = alignment
+          ..cellMargin = cellMargin
+          ..borders = borders
+          ..rightToLeft = rightToLeft;
+        if (styleLook != null) table.properties.styleLook = styleLook;
+        if (relativeWidth != null || width != null) {
+          table.properties.preferredWidthPercent =
+              width == null && percent != null
+              ? (percent * 50).round() / 50
+              : null;
         }
-      }
-      if (appearance case final ink?) {
-        table.properties
-          ..fillColor = ink.fill
-          ..borderColor = ink.borderColor
-          ..borderStyle = ink.borderStyle
-          ..borderWidth = ink.borderWidth;
-      }
-      if (width != null) {
-        final widths = _tableGridWidths(table);
-        final total = widths.fold(0.0, (sum, value) => sum + value);
-        if (total > 0) {
-          _setTableGridWidths(table, [
-            for (final value in widths) value / total * width,
-          ]);
+        if (metadata case final info?) {
+          table.properties
+            ..title = info.title
+            ..description = info.description;
         }
-      }
-    }, (_) {});
+        if (leadingIndent != null) {
+          table.properties.leadingIndent = indent == null
+              ? null
+              : twipsToPoints(pointsToTwips(indent));
+        }
+        if (cellSpacing case (points: final spacing)) {
+          table.properties.cellSpacingTwips =
+              WordTable.pointsToCellSpacingTwips(spacing);
+        }
+        if (headerRows != null) {
+          for (final (index, row) in table.rows.indexed) {
+            row.repeatHeader = index < headerRows;
+          }
+        }
+        if (appearance case final ink?) {
+          table.properties
+            ..fillColor = ink.fill
+            ..borderColor = ink.borderColor
+            ..borderStyle = ink.borderStyle
+            ..borderWidth = ink.borderWidth;
+        }
+        if (width != null) {
+          final widths = _tableGridWidths(table);
+          final total = widths.fold(0.0, (sum, value) => sum + value);
+          if (total > 0) {
+            _setTableGridWidths(table, [
+              for (final value in widths) value / total * width,
+            ]);
+          }
+        }
+      },
+      (_) {},
+      refreshStyleLook: refreshLook,
+    );
   }
 
   /// Edits the clicked cell's text alignment and its shared row/column geometry.
@@ -4406,6 +4417,7 @@ class WordEditorController extends OfficeController {
     void Function() mutate,
     void Function(WmlTable table) place, {
     List<WmlParagraph> alignmentTargets = const [],
+    bool refreshStyleLook = false,
   }) {
     if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
       return;
@@ -4415,6 +4427,8 @@ class WordEditorController extends OfficeController {
       for (final paragraph in alignmentTargets)
         paragraph.properties.justification,
     ];
+    final beforeLook = table.properties.styleLook;
+    final beforeDirection = table.properties.rightToLeft;
     WordTableHistoryState? after;
     commands.commit(
       _CallbackCommand(
@@ -4425,10 +4439,28 @@ class WordEditorController extends OfficeController {
           } else {
             after!.restore();
           }
+          if (refreshStyleLook) {
+            WordDeserializer().refreshTableLook(
+              document,
+              table,
+              beforeLook,
+              previousRightToLeft: beforeDirection,
+            );
+          }
           place(table);
         },
         undoFn: () {
+          final afterLook = table.properties.styleLook;
+          final afterDirection = table.properties.rightToLeft;
           before.restore();
+          if (refreshStyleLook) {
+            WordDeserializer().refreshTableLook(
+              document,
+              table,
+              afterLook,
+              previousRightToLeft: afterDirection,
+            );
+          }
           for (var i = 0; i < alignmentTargets.length; i++) {
             alignmentTargets[i].properties.justification = alignments[i];
           }

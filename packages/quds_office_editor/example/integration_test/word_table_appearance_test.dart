@@ -16,34 +16,47 @@ Future<void> _frames(WidgetTester tester) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('Studio applies relative width and accessible table metadata', (
+  testWidgets('Studio edits table width, metadata, and conditional styling', (
     tester,
   ) async {
     final preferences = StudioRibbonPreferences(persist: false);
     addTearDown(preferences.dispose);
-    final table = WmlTable(
-      grid: [72, 108],
-      rows: [
-        WmlTableRow(
-          cells: [
-            for (final text in ['Region', 'Units'])
-              WmlTableCell(
-                blocks: [
-                  WmlParagraph(inlines: [WmlRun(text: text)]),
-                ],
-              ),
-          ],
-        ),
-      ],
-    );
-    final section = WmlSection(blocks: [table]);
+    final package = OpcPackage.create(OpcPackageKind.word);
+    package
+        .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+        .writeText(
+          '<w:styles xmlns:w="${OfficeNamespaces.w}">'
+          '<w:style w:type="table" w:styleId="RegionalTotals">'
+          '<w:name w:val="Regional Totals"/><w:tblStylePr w:type="firstRow">'
+          '<w:rPr><w:b/></w:rPr>'
+          '<w:tcPr><w:shd w:val="clear" w:fill="228844"/></w:tcPr>'
+          '</w:tblStylePr></w:style></w:styles>',
+        );
+    package
+        .relationshipsFor('/word/document.xml')
+        .add(type: RelationshipTypes.styles, target: 'styles.xml');
+    package
+        .getPart('/word/document.xml')!
+        .writeText(
+          '<w:document xmlns:w="${OfficeNamespaces.w}"><w:body><w:tbl>'
+          '<w:tblPr><w:tblStyle w:val="RegionalTotals"/>'
+          '<w:tblLook w:val="0420"/></w:tblPr>'
+          '<w:tblGrid><w:gridCol w:w="1440"/><w:gridCol w:w="2160"/></w:tblGrid>'
+          '<w:tr>${['Region', 'Units'].map((text) => '<w:tc><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:tc>').join()}'
+          '</w:tr></w:tbl></w:body></w:document>',
+        );
+    final document = WordDeserializer().read(package);
+    final section = document.sections.single;
+    final table = section.blocks.whereType<WmlTable>().single;
+    final cell = table.rows.single.cells.first;
+    final heading =
+        (cell.blocks.single as WmlParagraph).inlines.single as WmlRun;
+    expect(heading.properties.bold, isTrue);
+    expect(cell.fillColor, '228844');
     await tester.pumpWidget(
       QudsOfficeStudioApp(
         home: SuiteWorkspace(
-          initialWord: (
-            name: 'Table properties',
-            document: WmlDocument(sections: [section]),
-          ),
+          initialWord: (name: 'Table properties', document: document),
           ribbonPreferences: preferences,
           settingsStore: StudioSettingsStore(
             backend: MemoryStudioSettingsBackend(),
@@ -71,8 +84,14 @@ void main() {
       await tester.ensureVisible(field);
       await tester.enterText(field, text);
     }
+    final firstRow = find.widgetWithText(CheckboxListTile, 'First row');
+    await tester.ensureVisible(firstRow);
+    await _frames(tester);
+    await tester.tap(firstRow);
     await tester.tap(find.text('Apply'));
     await _frames(tester);
+    expect(heading.properties.bold, isFalse);
+    expect(cell.fillColor, isNull);
     final widths = word.displayedTableGridWidths(table);
     expect(widths[0] + widths[1], closeTo(section.contentWidth / 2, 0.01));
     expect(widths[0] / widths[1], closeTo(2 / 3, 0.001));
@@ -81,6 +100,7 @@ void main() {
         .whereType<WmlTable>()
         .single
         .properties;
+    expect(props.styleLook.firstRow, isFalse);
     expect(props.preferredWidthPercent, 50);
     expect(props.title, 'Regional totals');
     expect(props.description, 'Units by region');

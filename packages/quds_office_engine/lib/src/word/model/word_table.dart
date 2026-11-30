@@ -37,10 +37,12 @@ abstract final class WordTable {
     int row,
     int gridColumn,
     int span,
-    int columns,
-  ) sync* {
+    int columns, {
+    WmlTableStyleLook? styleLook,
+    bool? rightToLeft,
+  }) sync* {
     final props = table.properties;
-    final look = props.styleLook;
+    final look = styleLook ?? props.styleLook;
     final firstRow = row == 0 && look.firstRow;
     final lastRow = row == table.rows.length - 1 && look.lastRow;
     final firstColumn = gridColumn == 0 && look.firstColumn;
@@ -60,8 +62,9 @@ abstract final class WordTable {
     if (lastColumn) yield 'lastCol';
     if (firstRow) yield 'firstRow';
     if (lastRow) yield 'lastRow';
-    final left = props.rightToLeft ? lastColumn : firstColumn;
-    final right = props.rightToLeft ? firstColumn : lastColumn;
+    final rtl = rightToLeft ?? props.rightToLeft;
+    final left = rtl ? lastColumn : firstColumn;
+    final right = rtl ? firstColumn : lastColumn;
     if (firstRow && left) yield 'nwCell';
     if (firstRow && right) yield 'neCell';
     if (lastRow && left) yield 'swCell';

@@ -956,6 +956,17 @@ class WmlTableStyleLook {
   final bool lastColumn;
   final bool bandedRows;
   final bool bandedColumns;
+
+  /// The legacy DOCX mask uses inverted bits for row and column banding.
+  int get nativeMask =>
+      (firstRow ? 0x0020 : 0) |
+      (lastRow ? 0x0040 : 0) |
+      (firstColumn ? 0x0080 : 0) |
+      (lastColumn ? 0x0100 : 0) |
+      (bandedRows ? 0 : 0x0200) |
+      (bandedColumns ? 0 : 0x0400);
+
+  static const nativeRegionBits = 0x07E0;
 }
 
 /// Class WmlTableProps.

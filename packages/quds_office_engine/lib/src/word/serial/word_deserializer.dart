@@ -5091,6 +5091,20 @@ class WordDeserializer {
     _applyDocumentStyles(document, styles: styles);
   }
 
+  /// Recompute the affected cells after a document editor changes a table look.
+  /// Direct text edits are merged into their sparse source before resolving
+  /// inherited properties against the new regions.
+  void refreshTableLook(
+    WmlDocument document,
+    WmlTable table,
+    WmlTableStyleLook previousLook, {
+    required bool previousRightToLeft,
+  }) {
+    final cascade = _StyleCascade(this, document);
+    if (!cascade._load() || cascade._missingStyles) return;
+    cascade.refreshTableLook(table, previousLook, previousRightToLeft);
+  }
+
   /// Refresh the native list labels after an editor changes a paragraph style.
   void refreshNumbering(WmlDocument document) {
     final package = document.package;

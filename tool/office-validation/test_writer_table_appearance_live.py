@@ -58,17 +58,26 @@ def main():
         odt_pdf = work / "odt-pdf"
         resaved_docx = work / "docx"
         resaved_odt = work / "odt"
-        convert(docx_pdf, "pdf", "conditional.docx", "relative.docx")
-        convert(odt_pdf, "pdf", "conditional.odt", "relative.odt", "row-rules.odt")
+        convert(
+            docx_pdf, "pdf", "conditional.docx", "conditional-disabled.docx", "relative.docx",
+        )
+        convert(
+            odt_pdf, "pdf", "conditional.odt", "conditional-disabled.odt",
+            "relative.odt", "row-rules.odt",
+        )
         for folder in (docx_pdf, odt_pdf):
             words = {word.text for word in pdf_words(folder / "conditional.pdf")}
             assert {f"R{row}C{col}" for row in range(6) for col in range(5)} == words
+            disabled = folder / "conditional-disabled.pdf"
+            assert {word.text for word in pdf_words(disabled)} == words | {"edited"}
+            assert check_colors(disabled) == {"010203"}
             check_width(folder / "relative.pdf")
             print(f"{folder.name} rendered colors: {', '.join(sorted(check_colors(folder / 'conditional.pdf')))}")
         assert check_colors(odt_pdf / "conditional.pdf") == {
             "AA1100", "AA2200", "778899", "010203",
         }
         check_width(odt_pdf / "row-rules.pdf")
+        print("LibreOffice retained the direct fill after disabling conditional regions in DOCX and ODT.")
 
         convert(resaved_docx, "docx:Office Open XML Text", "relative.docx")
         convert(resaved_odt, "odt", "row-rules.odt")
