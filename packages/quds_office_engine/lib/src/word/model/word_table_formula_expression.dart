@@ -4,36 +4,60 @@ class _FormulaInstruction {
   const _FormulaInstruction(this.expression, this.picture);
 
   final String expression;
-  final String? picture;
+  final _FormulaPicture? picture;
 
   static final _instruction = RegExp(
     r'^=([^\\]+?)(?:\s*\\#\s*(?:"([^"]+)"|(\S+)))?(?:\s*\\\*\s+MERGEFORMAT)?$',
     caseSensitive: false,
   );
-  static final _picture = RegExp(
-    r'^(?:0{1,8}|#,##0)(?:\.(?:0{1,8}#{0,8}|#{1,8}))?%?$',
-  );
-
-  static final _commaPicture = RegExp(
-    r'^(?:0{1,8}|#\.##0)(?:,(?:0{1,8}#{0,8}|#{1,8}))?$',
-  );
-
-  static bool commaPicture(String picture) =>
-      (picture.contains(',') || picture.contains('.')) &&
-      !_picture.hasMatch(picture) &&
-      _commaPicture.hasMatch(picture);
 
   static _FormulaInstruction? parse(String source) {
     if (source.length > 2048) return null;
     final match = _instruction.firstMatch(source.trim());
     if (match == null) return null;
-    final picture = match[2] ?? match[3];
-    if (picture != null &&
-        !_picture.hasMatch(picture) &&
-        !commaPicture(picture)) {
+    final raw = match[2] ?? match[3];
+    final picture = raw == null ? null : _FormulaPicture.parse(raw);
+    if (raw != null && picture == null) return null;
+    return _FormulaInstruction(match[1]!.trim().toUpperCase(), picture);
+  }
+}
+
+class _FormulaPicture {
+  const _FormulaPicture(this.pattern, this.comma, this.prefix, this.suffix);
+
+  final String pattern;
+  final bool comma;
+  final String prefix;
+  final String suffix;
+
+  static final _parts = RegExp(r'^([$€£¥] ?)?([#0.,%]+)( ?[$€£¥])?$');
+  static final _dot = RegExp(
+    r'^(?:0{1,8}|#,##0)(?:\.(?:0{1,8}#{0,8}|#{1,8}))?%?$',
+  );
+  static final _comma = RegExp(
+    r'^(?:0{1,8}|#\.##0)(?:,(?:0{1,8}#{0,8}|#{1,8}))?$',
+  );
+  static final _separators = RegExp(r'[.,]');
+
+  static _FormulaPicture? parse(String source) {
+    final match = _parts.firstMatch(source);
+    if (match == null) return null;
+    final prefix = match[1] ?? '';
+    final core = match[2]!;
+    final suffix = match[3] ?? '';
+    if (prefix.isNotEmpty && suffix.isNotEmpty) return null;
+    if ((prefix.isNotEmpty || suffix.isNotEmpty) && core.endsWith('%')) {
       return null;
     }
-    return _FormulaInstruction(match[1]!.trim().toUpperCase(), picture);
+    if (_dot.hasMatch(core)) {
+      return _FormulaPicture(core, false, prefix, suffix);
+    }
+    if (!_comma.hasMatch(core)) return null;
+    final pattern = core.replaceAllMapped(
+      _separators,
+      (match) => match[0] == ',' ? '.' : ',',
+    );
+    return _FormulaPicture(pattern, true, prefix, suffix);
   }
 }
 
@@ -93,6 +117,7 @@ class _FormulaExpression {
   final String source;
   final _FormulaSyntax syntax;
   static const _directions = {'ABOVE', 'BELOW', 'LEFT', 'RIGHT'};
+  static const _wholeBands = {'R', 'C'};
   static const _functions = {
     'SUM',
     'COUNT',
@@ -354,10 +379,12 @@ class _FormulaExpression {
     final values = <double>[];
     do {
       final token = _current;
+      final standalone = _next == ',' || _next == ';' || _next == ')';
       if (_directions.contains(token) ||
           _next == ':' ||
-          (calculation._cell(token) != null &&
-              (_next == ',' || _next == ';' || _next == ')'))) {
+          (standalone &&
+              (_wholeBands.contains(token) ||
+                  calculation._cell(token) != null))) {
         _index++;
         final argument = _take(':') ? '$token:${_currentAndAdvance()}' : token;
         final cells = calculation._cells(argument, position);

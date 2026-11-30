@@ -221,7 +221,7 @@ void main() {
     () {
       final first = _cell('01.50', code: '=B1');
       final second = _cell('2', code: '=A1');
-      final unsupported = _cell('003.00', code: r'=SUM(A1:B1) \# "$0.00"');
+      final unsupported = _cell('003.00', code: r'=SUM(A1:B1) \# "0.00x"');
       final locked = _cell('04.00', code: '=62', locked: true);
       final empty = _cell('');
       final table = WmlTable(
@@ -548,6 +548,66 @@ void main() {
     expect(saved.text, '004.67');
   });
 
+  test(
+    'currency pictures preserve signed rendering and numeric dependencies',
+    () {
+      const code = r'=A1 \# "$#,##0.00"';
+      final rows = [
+        WmlTableRow(
+          cells: [
+            _cell('-1234.5'),
+            _cell('0', code: code),
+            _cell('0', code: '=B1*2'),
+            _cell(''),
+          ],
+        ),
+      ];
+      final table = WmlTable(grid: [90, 90, 90, 90], rows: rows);
+      final doc = _document(table);
+      String? preview(String code) =>
+          WordTableFormulas.preview(table, 0, 3, code);
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_paragraph(rows.single.cells[1]).text, r'$-1,234.50');
+      expect(_paragraph(rows.single.cells[2]).text, '-2469');
+      expect(preview(r'=1234.5 \# "#.##0,00 €"'), '1.234,50 €');
+      expect(preview(r'=-1.2 \# "£000,##"'), '£-001,2 ');
+      expect(preview(r'=2 \# "¥000"'), '¥002');
+      expect(preview(r'=2 \# "$0.00¥"'), isNull);
+      expect(preview(r'=2 \# "$0.0%"'), isNull);
+      final opened = _table(
+        WordDeserializer().readBytes(WordSerializer().writeBytes(doc)),
+      );
+      expect(
+        WordTableFormulas.field(opened.rows.single.cells[1])?.fieldInstruction,
+        code,
+      );
+      expect(_paragraph(opened.rows.single.cells[1]).text, r'$-1,234.50');
+    },
+  );
+
+  test(
+    'whole row and column operands skip the result and preserve A1 addresses',
+    () {
+      final table = WmlTable(
+        grid: [80, 80, 80],
+        rows: [
+          WmlTableRow(cells: [_cell('2'), _cell('3'), _cell('5')]),
+          WmlTableRow(cells: [_cell('7'), _cell(''), _cell('11')]),
+          WmlTableRow(cells: [_cell('13'), _cell('17'), _cell('19')]),
+        ],
+      );
+      String? preview(String code) =>
+          WordTableFormulas.preview(table, 1, 1, code);
+      expect(preview('=SUM(R)'), '18');
+      expect(preview('=SUM(C)'), '20');
+      expect(preview('=SUM(R,C)'), '38');
+      expect(preview('=COUNT(C)'), '2');
+      expect(preview('=SUM(C1)'), '5');
+      expect(preview('=SUM(R1C1:R1C3)'), '10');
+      expect(preview('=SUM(C2)'), '11');
+    },
+  );
+
   test('numeric pictures survive DOCX while references use full precision', () {
     final formatted = _cell('0', code: r'=A1/3 \# "#,##0.00" \* MERGEFORMAT');
     final dependent = _cell('0', code: '=B1*3');
@@ -584,7 +644,7 @@ void main() {
       WordTableFormulas.preview(percent, 0, 0, r'=1/4 \# "0.0%"'),
       '25.0%',
     );
-    expect(WordTableFormulas.preview(percent, 0, 0, r'=1 \# "$0.00"'), isNull);
+    expect(WordTableFormulas.preview(percent, 0, 0, r'=1 \# "0.00x"'), isNull);
   });
 
   test(
@@ -631,6 +691,9 @@ void main() {
         '10',
       );
       expect(WordTableFormulas.preview(relative, 0, 0, '=SUM(B2)'), isNull);
+      expect(WordTableFormulas.preview(relative, 0, 0, '=SUM(C)'), '2');
+      expect(WordTableFormulas.preview(relative, 0, 0, '=SUM(R)'), '8');
+      expect(WordTableFormulas.preview(table, 1, 1, '=SUM(R)'), '3');
     },
   );
 }

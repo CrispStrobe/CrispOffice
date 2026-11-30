@@ -610,6 +610,47 @@ python3 -B tool/office-validation/test_writer_operators_live.py \
   LibreOffice recalculated the exported operator formulas after a source edit,
   and CrispOffice reopened the resaved ODT and recalculated the active fields.
 
+### Current-row and current-column formulas and currency pictures
+
+- A standalone `R` or `C` aggregate argument selects the formula's current
+  row or column. The formula cell is skipped and a merged cell contributes
+  once to each argument. For a horizontally merged formula cell, `C` uses
+  its leading grid column. Existing A1 references such as `C1` keep their
+  meaning. Microsoft documents the `R` and `C` notation, and the installed
+  Word for macOS returned syntax errors for these two forms in the live
+  probe. DOCX retains the authored instruction and the cached result.
+  [Word table references](https://support.microsoft.com/en-gb/word/use-a-formula-in-a-word-table)
+- In rectangular ODT tables, eligible bands export as local ranges split
+  around the formula cell. Writer can recalculate them as editable fields.
+  A formula that depends on a field exported as text also exports its cached
+  result, including transitive dependencies. Independent formulas stay
+  editable.
+- Numeric pictures accept a single dollar, euro, pound, or yen symbol before
+  or after the digits, with an optional intervening space. The numeric value
+  remains available to dependent formulas at full precision. Word for macOS
+  confirmed the sign placement, decimal grouping, and optional digit
+  padding in currency examples. ODT preserves the formatted text.
+  [Word field format switches](https://support.microsoft.com/en-au/word/format-field-results)
+- Passed 600 engine tests, 29 editor tests, and the live macOS ribbon test.
+  LibreOffice recalculated the edited band formula from 38 to 40. CrispOffice
+  reopened the resaved ODT as an editable field and recalculated it again.
+
+Generate the whole-band fixtures, verify the live calculation, and reopen the
+result with these commands.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_BAND_FIXTURES="$fixture_dir" \
+    dart run test test/odt_table_formulas_test.dart)
+python3 -B tool/office-validation/test_writer_band_formula_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir" "$fixture_dir/resaved"
+(cd packages/quds_office_engine &&
+  CRISP_LIBREOFFICE_ODT_BAND_RESULT="$fixture_dir/resaved/bands-changed.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+```
+
 The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
@@ -623,6 +664,6 @@ the suite.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
 3. Advanced table formulas. Add bookmark-qualified references to other
-   tables, whole-row and whole-column references, and more numeric pictures.
-   Extend editable ODT exchange to more functions, localized number styles,
-   and merged grids.
+   tables, numbered row and column selectors that preserve A1 addressing,
+   and more numeric pictures. Extend editable ODT exchange to more functions,
+   localized number styles, and merged grids.

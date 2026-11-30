@@ -77,10 +77,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ribbon-tab-layout')));
       await _frames(tester);
       await clickCommand('Table Formula…');
-      const code = r'=ROUND(R1C1/tax_rate,2)+MOD(R1C1,Tax_Rate) \# "000.##"';
+      const code = r'=SUM(C)+Tax_Rate \# "$000.00"';
       expect(
         WordTableFormulas.preview(table, 2, 0, code, document: doc),
-        '002.67',
+        r'$008.00',
       );
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Formula'),
@@ -88,18 +88,18 @@ void main() {
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
       await _frames(tester);
-      expect(WordTableFormulas.field(cells.last)?.text, '002.67');
+      expect(WordTableFormulas.field(cells.last)?.text, r'$008.00');
 
       (cells.first.blocks.single as WmlParagraph).inlines = [WmlRun(text: '7')];
       await clickCommand('Recalculate Formulas');
-      expect(WordTableFormulas.field(cells.last)?.text, '003.33');
+      expect(WordTableFormulas.field(cells.last)?.text, r'$013.00');
 
       final reopened = WordDeserializer().readBytes(word.saveBytes());
       final saved = reopened.sections.single.blocks
           .whereType<WmlTable>()
           .single;
       final field = WordTableFormulas.field(saved.rows.last.cells.single);
-      expect(field?.text, '003.33');
+      expect(field?.text, r'$013.00');
       expect(field?.fieldInstruction, code);
       await tester.pumpWidget(const SizedBox.shrink());
       await _frames(tester);

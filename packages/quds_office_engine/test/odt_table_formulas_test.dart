@@ -365,6 +365,88 @@ void main() {
     },
   );
 
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_BAND_RESULT']
+      case final path?) {
+    test(
+      'LibreOffice whole-band export remains editable after re-save',
+      () async {
+        final doc = await OdtDocumentReader.readBytes(
+          File(path).readAsBytesSync(),
+        );
+        final table = _table(doc);
+        expect(_run(table, 1, 1).text, '40');
+        expect(_run(table, 1, 1).fieldInstruction, '=SUM(A2,C2,B1,B3)');
+        _run(table, 1, 0).text = '12';
+        expect(WordTableFormulas.refresh(doc), isTrue);
+        expect(_run(table, 1, 1).text, '43');
+      },
+    );
+  }
+
+  test('ODT whole bands split around the formula cell', () async {
+    final table = WmlTable(
+      grid: [75, 75, 75],
+      rows: [
+        WmlTableRow(cells: [_cell('2'), _cell('3'), _cell('5')]),
+        WmlTableRow(
+          cells: [
+            _cell('7'),
+            _cell('0', code: '=SUM(R,C)'),
+            _cell('11'),
+          ],
+        ),
+        WmlTableRow(cells: [_cell('13'), _cell('17'), _cell('19')]),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final bytes = OdtDocumentWriter.writeBytes(doc);
+    expect(
+      _content(bytes),
+      contains(
+        'ooow:SUM ( &lt;A2&gt; | &lt;C2&gt; | &lt;B1&gt; | &lt;B3&gt; )',
+      ),
+    );
+    if (Platform.environment['CRISP_WRITER_BAND_FIXTURES']
+        case final directory?) {
+      File('$directory/bands.odt').writeAsBytesSync(bytes);
+      _run(table, 1, 0).text = '9';
+      File(
+        '$directory/bands-changed.odt',
+      ).writeAsBytesSync(OdtDocumentWriter.writeBytes(doc));
+    }
+    final reopened = await OdtDocumentReader.readBytes(bytes);
+    final saved = _table(reopened);
+    expect(_run(saved, 1, 1).fieldInstruction, '=SUM(A2,C2,B1,B3)');
+    expect(_run(saved, 1, 1).text, '38');
+    _run(saved, 1, 0).text = '9';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(_run(saved, 1, 1).text, '40');
+  });
+
+  test('currency pictures retain their displayed number in ODT', () async {
+    final doc = _fixture();
+    final table = _table(doc);
+    _run(table, 0, 2).fieldInstruction = r'=PRODUCT(LEFT) \# "$000.00"';
+    _run(table, 1, 2).fieldInstruction = '=D1*2';
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final opened = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(doc),
+    );
+    final saved = _table(opened);
+    expect(_run(saved, 0, 2).text, r'$012.00');
+    expect(_run(saved, 0, 2).fieldInstruction, isNull);
+    expect(_run(saved, 0, 3).text, '21');
+    expect(_run(saved, 0, 3).fieldInstruction, isNull);
+    expect(_run(saved, 1, 2).text, '42');
+    expect(_run(saved, 1, 2).fieldInstruction, isNull);
+    expect(_run(saved, 1, 1).fieldInstruction, '=AVERAGE(A1:B1)');
+  });
+
   test('custom numeric pictures export their visible cached results', () {
     final document = _fixture();
     final run = _run(_table(document), 0, 2);

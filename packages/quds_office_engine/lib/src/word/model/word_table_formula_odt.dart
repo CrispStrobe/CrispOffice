@@ -43,14 +43,16 @@ abstract final class WordTableOdtFormulas {
     // ODT has no matching document-wide separator settings. Preserve the
     // cached result when source-cell values are interpreted as decimal comma.
     if (separators?.decimal == ',' || !_rectangular(table)) return const {};
-    final result = <WmlTableCell, ({String expression, double cache})>{};
+    final candidates =
+        <(int, int), ({String expression, double cache, String code})>{};
     final calculation = _Calculation(table, separators: separators);
+    var unlockedFields = 0;
     for (final (row, record) in table.rows.indexed) {
       for (final (column, cell) in record.cells.indexed) {
         final run = WordTableFormulas.field(cell);
-        if (run == null ||
-            run.fieldLocked ||
-            run.hyperlink != null ||
+        if (run == null || run.fieldLocked) continue;
+        unlockedFields++;
+        if (run.hyperlink != null ||
             run.inlineVisual != null ||
             run.noteRefId != null ||
             run.commentIds.isNotEmpty) {
@@ -71,10 +73,32 @@ abstract final class WordTableOdtFormulas {
             calculation.result((row, column), code)?.isFinite != true) {
           continue;
         }
-        result[cell] = (expression: expression, cache: cache);
+        candidates[(row, column)] = (
+          expression: expression,
+          cache: cache,
+          code: code,
+        );
       }
     }
-    return result;
+    // Recheck dependencies against the set eligible for active exchange.
+    // An omitted field poisons its dependents, even through other formulas.
+    final exchange = candidates.length < unlockedFields
+        ? _Calculation(
+            table,
+            separators: separators,
+            editableFields: candidates.keys.toSet(),
+          )
+        : null;
+    return {
+      for (final MapEntry(key: (row, column), value: candidate)
+          in candidates.entries)
+        if (exchange == null ||
+            exchange.result((row, column), candidate.code)?.isFinite == true)
+          table.rows[row].cells[column]: (
+            expression: candidate.expression,
+            cache: candidate.cache,
+          ),
+    };
   }
 
   static String? _toOdt(
@@ -105,6 +129,22 @@ abstract final class WordTableOdtFormulas {
       offset = match.end;
       if (calculation._cell(token) case final coordinate?) {
         result.add('<${_address(coordinate)}>');
+      } else if (_FormulaExpression._wholeBands.contains(token)) {
+        // Writer ranges include the current field cell. Split the range on
+        // either side of it to keep the ODT calculation free of self-reference.
+        final ranges = token == 'R'
+            ? [
+                if (column > 0) ((row, 0), (row, column - 1)),
+                if (column + 1 < calculation.columns)
+                  ((row, column + 1), (row, calculation.columns - 1)),
+              ]
+            : [
+                if (row > 0) ((0, column), (row - 1, column)),
+                if (row + 1 < calculation.rows)
+                  ((row + 1, column), (calculation.rows - 1, column)),
+              ];
+        if (ranges.isEmpty) return null;
+        result.add(ranges.map(_rangeAddress).join(' | '));
       } else if (_FormulaExpression._directions.contains(token)) {
         final range = switch (token) {
           'ABOVE' when row > 0 => ((0, column), (row - 1, column)),
@@ -120,9 +160,7 @@ abstract final class WordTableOdtFormulas {
           _ => null,
         };
         if (range == null) return null;
-        final first = _address(range.$1);
-        final last = _address(range.$2);
-        result.add(first == last ? '<$first>' : '<$first:$last>');
+        result.add(_rangeAddress(range));
       } else if (_sharedAggregates.contains(token)) {
         result.add(token == 'AVERAGE' ? 'MEAN' : token);
       } else if (_sharedScalars.contains(token)) {
@@ -240,6 +278,12 @@ abstract final class WordTableOdtFormulas {
       )!;
       return calculation.result(position, code) != null;
     });
+  }
+
+  static String _rangeAddress(((int, int), (int, int)) range) {
+    final first = _address(range.$1);
+    final last = _address(range.$2);
+    return first == last ? '<$first>' : '<$first:$last>';
   }
 
   static String _address((int, int) position) {

@@ -175,34 +175,31 @@ abstract final class WordTableFormulas {
     return syntax.decimal == ',' ? result.replaceFirst('.', ',') : result;
   }
 
-  static String _renderPicture(double value, String picture) {
-    final comma = _FormulaInstruction.commaPicture(picture);
-    final pattern = comma
-        ? picture.replaceAllMapped(
-            RegExp(r'[.,]'),
-            (match) => match[0] == ',' ? '.' : ',',
-          )
-        : picture;
+  static String _renderPicture(double value, _FormulaPicture picture) {
+    final pattern = picture.pattern;
     final formatted = NumberFormat(
       pattern,
-      comma ? 'de_DE' : 'en_US',
+      picture.comma ? 'de_DE' : 'en_US',
     ).format(value);
     final point = pattern.indexOf('.');
-    if (point < 0 || !pattern.contains('#', point)) return formatted;
+    if (point < 0 || !pattern.contains('#', point)) {
+      return '${picture.prefix}$formatted${picture.suffix}';
+    }
 
     // In a Word numeric picture, unused # positions are spaces. The picture
     // keeps its decimal mark even if every fractional position is unused.
-    final suffix = pattern.endsWith('%') ? '%' : '';
-    final end = formatted.length - suffix.length;
+    final percent = pattern.endsWith('%') ? '%' : '';
+    final end = formatted.length - percent.length;
     final number = formatted.substring(0, end);
-    final decimal = comma ? ',' : '.';
+    final decimal = picture.comma ? ',' : '.';
     final visiblePoint = number.lastIndexOf(decimal);
     final visiblePlaces = visiblePoint < 0
         ? 0
         : number.length - visiblePoint - 1;
-    final slots = pattern.length - point - 1 - suffix.length;
+    final slots = pattern.length - point - 1 - percent.length;
     final padding = ' ' * math.max(0, slots - visiblePlaces);
-    return '${visiblePoint < 0 ? '$number$decimal' : number}$padding$suffix';
+    final digits = visiblePoint < 0 ? '$number$decimal' : number;
+    return '${picture.prefix}$digits$padding$percent${picture.suffix}';
   }
 }
 
@@ -214,12 +211,14 @@ class _Calculation {
     this.replacement,
     this.separators,
     this.bookmarkText,
+    this.editableFields,
   });
 
   final WmlTable table;
   final ((int, int), String)? replacement;
   final WmlFieldNumberSeparators? separators;
   final Map<String, String> Function()? bookmarkText;
+  final Set<(int, int)>? editableFields;
   late final _bookmarks = bookmarkText?.call();
   final _values = <(int, int), double?>{};
   final _visiting = <(int, int)>{};
@@ -237,6 +236,12 @@ class _Calculation {
     final (row, column) = position;
     final cell = table.rows[row].cells[column];
     final run = WordTableFormulas.field(cell);
+    if (editableFields case final editable?
+        when run != null && !run.fieldLocked && !editable.contains(position)) {
+      // An editable ODT dependency cannot follow a field exported as text.
+      _visiting.remove(position);
+      return _values[position] = double.nan;
+    }
     final instruction = replacement?.$1 == position
         ? replacement!.$2
         : (run == null || run.fieldLocked
@@ -327,6 +332,12 @@ class _Calculation {
     };
     if (direction != null) {
       return _distinctOwners(direction, skip: position);
+    }
+    if (token == 'R' || token == 'C') {
+      final band = token == 'R'
+          ? ((row, 0), (row, columns - 1))
+          : ((0, span.start), (rows - 1, span.start));
+      return _distinctOwners(_rectangle(band.$1, band.$2), skip: position);
     }
     final parts = token.split(':');
     if (parts.length > 2) return null;
