@@ -56,42 +56,66 @@ abstract final class PdfImageCodec {
 
   /// decodeJpeg API.
   static PdfRaster? decodeJpeg(Uint8List bytes) {
+    final frame = jpegFrame(bytes);
+    if (frame == null ||
+        frame.width <= 0 ||
+        frame.height <= 0 ||
+        frame.width * frame.height > maxPixels) {
+      return null;
+    }
+    return PdfRaster(
+      width: frame.width,
+      height: frame.height,
+      rgb: Uint8List(0),
+      jpegBytes: bytes,
+    );
+  }
+
+  /// Reads the component count and Adobe polarity without decoding JPEG pixels.
+  static ({int width, int height, int components, bool adobe})? jpegFrame(
+    Uint8List bytes,
+  ) {
     if (bytes.length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) {
       return null;
     }
     var i = 2;
-    var width = 0;
-    var height = 0;
-    while (i + 9 < bytes.length) {
-      if (bytes[i] != 0xFF) {
+    var adobe = false;
+    while (i + 3 < bytes.length && bytes[i] == 0xFF) {
+      final marker = bytes[i + 1];
+      if (marker == 0xFF) {
         i++;
         continue;
       }
-      final int marker = bytes[i + 1];
+      if (marker == 0xDA || marker == 0xD9) return null;
+      final length = (bytes[i + 2] << 8) | bytes[i + 3];
+      final next = i + 2 + length;
+      if (length < 2 || next > bytes.length) return null;
+      if (marker == 0xEE &&
+          length >= 14 &&
+          bytes[i + 4] == 0x41 &&
+          bytes[i + 5] == 0x64 &&
+          bytes[i + 6] == 0x6F &&
+          bytes[i + 7] == 0x62 &&
+          bytes[i + 8] == 0x65) {
+        adobe = true;
+      }
       if (marker == 0xC0 || marker == 0xC1 || marker == 0xC2) {
-        height = (bytes[i + 5] << 8) | bytes[i + 6];
-        width = (bytes[i + 7] << 8) | bytes[i + 8];
-        break;
+        if (length < 8 || bytes[i + 4] != 8) return null;
+        final components = bytes[i + 9];
+        if ((components != 1 && components != 3 && components != 4) ||
+            length < 8 + components * 3) {
+          return null;
+        }
+        return (
+          width: (bytes[i + 7] << 8) | bytes[i + 8],
+          height: (bytes[i + 5] << 8) | bytes[i + 6],
+          components: components,
+          adobe: adobe,
+        );
       }
-      if (i + 3 >= bytes.length) {
-        break;
-      }
-      final int len = (bytes[i + 2] << 8) | bytes[i + 3];
-      i += 2 + len;
+      i = next;
     }
-    if (width <= 0 ||
-        height <= 0 ||
-        width > 65535 ||
-        height > 65535 ||
-        width * height > maxPixels) {
-      return null;
-    }
-    return PdfRaster(
-      width: width,
-      height: height,
-      rgb: Uint8List(0),
-      jpegBytes: bytes,
-    );
+    return null;
   }
 
   /// decodePng API.

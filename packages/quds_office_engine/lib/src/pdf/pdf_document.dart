@@ -11,6 +11,7 @@ import '../word/model/wml_document.dart';
 import 'file/io/pdf_appearance.dart';
 import 'office_pdf_export.dart';
 import 'pdf_font.dart';
+import 'pdf_image.dart';
 import 'pdf_save_options.dart';
 import 'pdf_stream.dart';
 
@@ -348,14 +349,25 @@ class PdfDocument {
         }
         final String smask = maskId == null ? '' : '/SMask $maskId 0 R';
         if (img.jpeg) {
+          final frame = PdfImageCodec.jpegFrame(img.bytes);
+          final colorSpace = switch (frame?.components) {
+            1 => 'DeviceGray',
+            4 => 'DeviceCMYK',
+            _ => 'DeviceRGB',
+          };
+          // Adobe stores the four inks with reversed polarity, including
+          // JPEGs encoded as YCCK. Declare that mapping in the image stream.
+          final decode = frame?.components == 4 && frame?.adobe == true
+              ? '/Decode [1 0 1 0 1 0 1 0]'
+              : '';
           objects.add(
             _PdfObj.rawStream(
               id,
               img.bytes,
               extra:
                   '/Type /XObject/Subtype /Image/Width ${img.width}'
-                  '/Height ${img.height}/ColorSpace /DeviceRGB'
-                  '/BitsPerComponent 8/Filter /DCTDecode$smask$interpolation',
+                  '/Height ${img.height}/ColorSpace /$colorSpace'
+                  '/BitsPerComponent 8/Filter /DCTDecode$smask$interpolation$decode',
             ),
           );
         } else {

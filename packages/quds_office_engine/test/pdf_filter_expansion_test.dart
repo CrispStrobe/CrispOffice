@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:jbig2/jbig2.dart' as jb;
 import 'package:quds_office_engine/pdf_file.dart';
 import 'package:quds_office_engine/src/pdf/file/decode/pdf_filters.dart';
+import 'package:quds_office_engine/src/pdf/pdf_document.dart';
+import 'package:quds_office_engine/src/pdf/pdf_image.dart';
 import 'package:quds_office_engine/src/pdf/pdf_stream.dart';
 import 'package:test/test.dart';
 
@@ -360,6 +362,47 @@ void main() {
             expect(pixels[offset + i], closeTo(expected[i], 2));
           }
         }
+      }
+    }
+  });
+
+  test('PDF writer preserves the component layout of embedded JPEGs', () {
+    for (final (encoded, expected) in [
+      (_grayJpeg, [64, 64, 64]),
+      (_cmykJpeg, [207, 180, 152]),
+    ]) {
+      final raster = PdfImageCodec.decodeJpeg(base64Decode(encoded))!;
+      final document = PdfDocument()
+        ..addPage(
+          PdfPage(
+            width: 20,
+            height: 20,
+            content: Uint8List.fromList(ascii.encode('q 8 0 0 8 0 0 cm /Im1 Do Q')),
+            images: [
+              PdfEmbeddedImage(
+                name: 'Im1',
+                width: raster.width,
+                height: raster.height,
+                bytes: raster.jpegBytes!,
+                jpeg: true,
+              ),
+            ],
+          ),
+        );
+      final pdf = PdfFile.open(document.save());
+      final op = pdf.displayList(0).ops.whereType<PdfDrawImage>().single;
+      expect(op.placeholder, isFalse);
+      if (op.jpeg) {
+        _expectSolid(
+          PdfFilters.decodeResult(
+            op.bytes,
+            _dct('DeviceGray'),
+            decodeDct: true,
+          ).bytes,
+          expected,
+        );
+      } else {
+        _expectSolid(op.bytes, expected);
       }
     }
   });
