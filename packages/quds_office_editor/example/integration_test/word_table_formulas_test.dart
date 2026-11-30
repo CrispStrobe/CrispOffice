@@ -173,4 +173,91 @@ void main() {
       await _frames(tester);
     },
   );
+
+  testWidgets('a comparison beside a merge stays editable after ODT reopen', (
+    tester,
+  ) async {
+    WmlTableCell cell(String text, {WmlVMerge merge = WmlVMerge.none}) =>
+        WmlTableCell(
+          vMerge: merge,
+          blocks: [
+            WmlParagraph(inlines: [WmlRun(text: text)]),
+          ],
+        );
+    final formula = cell('');
+    final table = WmlTable(
+      grid: [110, 110],
+      rows: [
+        WmlTableRow(
+          cells: [
+            cell('Merged', merge: WmlVMerge.restart),
+            cell('4'),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            cell('', merge: WmlVMerge.cont),
+            formula,
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    final preferences = StudioRibbonPreferences(persist: false);
+    addTearDown(preferences.dispose);
+    await tester.pumpWidget(
+      QudsOfficeStudioApp(
+        home: SuiteWorkspace(
+          initialWord: (name: 'Merged formula comparison', document: doc),
+          ribbonPreferences: preferences,
+          settingsStore: StudioSettingsStore(
+            backend: MemoryStudioSettingsBackend(),
+          ),
+        ),
+      ),
+    );
+    await _frames(tester);
+    final word = tester.widget<QudsWordEditor>(find.byType(QudsWordEditor));
+    word.controller.caret
+      ..paragraphIndex = doc.paragraphs.toList().indexOf(
+        formula.blocks.single as WmlParagraph,
+      )
+      ..logicalIndex = 0
+      ..collapseSelection();
+    await tester.tap(find.byKey(const ValueKey('ribbon-tab-layout')));
+    await _frames(tester);
+    final command = find.byTooltip('Table Formula…');
+    await Scrollable.ensureVisible(tester.element(command), alignment: 0.5);
+    await _frames(tester);
+    await tester.tap(command);
+    await _frames(tester);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Formula'),
+      '=B1+2<3*3',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await _frames(tester);
+    expect(WordTableFormulas.field(formula)?.text, '1');
+
+    final odt = OdtDocumentWriter.writeBytes(doc);
+    final reopened = (await tester.runAsync(
+      () => OdtDocumentReader.readBytes(odt),
+    ))!;
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    expect(saved.rows.last.cells.first.vMerge, WmlVMerge.cont);
+    expect(
+      WordTableFormulas.field(saved.rows.last.cells.last)?.fieldInstruction,
+      '=(B1 + 2)<(3 * 3)',
+    );
+    final source = saved.rows.first.cells.last.blocks.single as WmlParagraph;
+    (source.inlines.single as WmlRun).text = '12';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(WordTableFormulas.field(saved.rows.last.cells.last)?.text, '0');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _frames(tester);
+  });
 }

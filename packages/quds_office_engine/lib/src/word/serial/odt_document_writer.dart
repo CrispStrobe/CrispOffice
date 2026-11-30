@@ -1683,9 +1683,7 @@ abstract final class OdtDocumentWriter {
           layout.commentsAllowed = false;
         }
         try {
-          if (placement.covered &&
-              layout.zotero != null &&
-              _emptyCoveredCell(cell)) {
+          if (placement.covered && _emptyCoveredCell(cell)) {
             // Word requires empty continuation paragraphs. ODF represents the
             // same empty position with an empty covered-cell element. Keep any
             // genuinely stored content rather than silently discarding it.

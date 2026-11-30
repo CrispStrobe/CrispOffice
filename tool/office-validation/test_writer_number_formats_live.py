@@ -1,4 +1,4 @@
-"""Verify editable number formats and ROUND in LibreOffice Writer."""
+"""Verify Writer table formulas and number formats through LibreOffice."""
 
 import argparse
 from pathlib import Path
@@ -14,13 +14,33 @@ def main():
     parser.add_argument("fixture", type=Path)
     parser.add_argument("resaved", type=Path)
     parser.add_argument("--soffice", default="soffice")
-    parser.add_argument("--affixes", action="store_true",
-                        help="Verify the currency and percentage fixture")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--affixes", action="store_true",
+                       help="Verify the currency and percentage fixture")
+    group.add_argument("--formula-case", choices=("vertical", "sqrt", "compare"))
     args = parser.parse_args()
     source = args.fixture.resolve(strict=True)
     output = args.resaved.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    if args.affixes:
+    if args.formula_case == "vertical":
+        filename = "vertical-changed.odt"
+        before, after = b">5</text:span>", b">8</text:span>"
+        original_text = "12 4 9 24 25 5 10 21 19"
+        changed_text = "12 4 12 24 25 8 16 21 28"
+        field_count = 3
+    elif args.formula_case == "sqrt":
+        filename = "sqrt-changed.odt"
+        before, after = b">4</text:span>", b">25</text:span>"
+        original_text = "4 3 2 11 14 3.5 2 77"
+        changed_text = "25 3 5 35 56 14 5 77"
+        field_count = 5
+    elif args.formula_case == "compare":
+        filename = "compare-changed.odt"
+        before, after = b">4</text:span>", b">10</text:span>"
+        original_text = "4 3 1 10 14 3.5 1 77"
+        changed_text = "10 3 0 15 26 6.5 0 77"
+        field_count = 5
+    elif args.affixes:
         filename = "affixes-changed.odt"
         before, after = b">8</text:span>", b">14</text:span>"
         original_text = "8 -000,25 € -12,50 % -1"
@@ -40,8 +60,12 @@ def main():
                 data = package.read(part)
                 if part.filename == "content.xml":
                     # Keep the old numeric and display caches until Writer recalculates.
-                    assert data.count(before) == 1
-                    data = data.replace(before, after)
+                    if args.formula_case == "sqrt":
+                        # The stale square-root cache also contains 4.
+                        assert 0 <= data.find(before) < data.find(b"table:formula")
+                    else:
+                        assert data.count(before) == 1
+                    data = data.replace(before, after, 1)
                 edited.writestr(part, data)
         convert(args.soffice, work, "pdf", work, source, changed)
         verify_text(work / f"{source.stem}.pdf", original_text)

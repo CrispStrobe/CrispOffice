@@ -51,12 +51,35 @@ abstract final class WordTableOdtFormulas {
     r'(?:R[1-9][0-9]*C[1-9][0-9]*|[A-Z]+[1-9][0-9]*)\s*:\s*(?:R[1-9][0-9]*C[1-9][0-9]*|[A-Z]+[1-9][0-9]*)',
   );
   static final _odtToken = RegExp(
-    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+|[-+*/^%()|])',
+    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+|==|!=|<=|>=|[-+*/^%()|<>])',
   );
+  static const _writerComparison = {
+    '=': 'EQ',
+    '<>': 'NEQ',
+    '<': 'L',
+    '<=': 'LEQ',
+    '>': 'G',
+    '>=': 'GEQ',
+  };
+  static const _wordComparison = {
+    'EQ': '=',
+    '==': '=',
+    'NEQ': '<>',
+    '!=': '<>',
+    'L': '<',
+    '<': '<',
+    'LEQ': '<=',
+    '<=': '<=',
+    'G': '>',
+    '>': '>',
+    'GEQ': '>=',
+    '>=': '>=',
+  };
   static final _wordRound = RegExp(
     r'^ROUND\s*\((.+)[,;]\s*([+-]?\s*[0-9]{1,2})\s*\)$',
   );
   static final _writerRound = RegExp(r'\bROUND\s+([+-]?\s*[0-9]{1,2})$');
+  static final _writerSquareRoot = RegExp(r'^SQRT(?=\s|\()\s*(.+)$');
   static final _parenthesis = RegExp(r'[()]');
 
   static int? _roundPlaces(String number) {
@@ -126,21 +149,32 @@ abstract final class WordTableOdtFormulas {
     return '$code \\# "$raw"';
   }
 
-  static bool _rectangular(WmlTable table) {
+  static bool _addressable(WmlTable table) {
     if (table.rows.isEmpty) return false;
     final columns = table.rows.first.cells.length;
-    return columns > 0 &&
-        WordTable.columnCount(table) == columns &&
-        table.rows.every(
-          (row) =>
-              row.gridBefore == 0 &&
-              row.gridAfter == 0 &&
-              row.cells.length == columns &&
-              row.cells.every(
-                (cell) => cell.gridSpan == 1 && cell.vMerge == WmlVMerge.none,
-              ),
-        );
+    if (columns == 0 || WordTable.columnCount(table) != columns) return false;
+    for (final (index, row) in table.rows.indexed) {
+      if (row.gridBefore != 0 ||
+          row.gridAfter != 0 ||
+          row.cells.length != columns) {
+        return false;
+      }
+      for (final (column, cell) in row.cells.indexed) {
+        if (cell.gridSpan != 1 ||
+            (cell.vMerge == WmlVMerge.cont &&
+                (index == 0 ||
+                    table.rows[index - 1].cells[column].vMerge ==
+                        WmlVMerge.none))) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
+
+  static bool _hasVerticalMerges(WmlTable table) => table.rows.any(
+    (row) => row.cells.any((cell) => cell.vMerge != WmlVMerge.none),
+  );
 
   /// Translates editable fields with numeric caches, keyed by their cell.
   static Map<
@@ -150,7 +184,8 @@ abstract final class WordTableOdtFormulas {
   export(WmlTable table, {WmlFieldNumberSeparators? separators}) {
     // ODT has no matching document-wide separator settings. Preserve the
     // cached result when source-cell values are interpreted as decimal comma.
-    if (separators?.decimal == ',' || !_rectangular(table)) return const {};
+    if (separators?.decimal == ',' || !_addressable(table)) return const {};
+    final allowRanges = !_hasVerticalMerges(table);
     final candidates =
         <
           (int, int),
@@ -161,14 +196,19 @@ abstract final class WordTableOdtFormulas {
             OdtFormulaNumberStyle? numberStyle,
           })
         >{};
-    final calculation = _Calculation(table, separators: separators);
+    final calculation = _Calculation(
+      table,
+      separators: separators,
+      unmergedReferencesOnly: true,
+    );
     var unlockedFields = 0;
     for (final (row, record) in table.rows.indexed) {
       for (final (column, cell) in record.cells.indexed) {
         final run = WordTableFormulas.field(cell);
         if (run == null || run.fieldLocked) continue;
         unlockedFields++;
-        if (run.hyperlink != null ||
+        if (cell.vMerge != WmlVMerge.none ||
+            run.hyperlink != null ||
             run.inlineVisual != null ||
             run.noteRefId != null ||
             run.commentIds.isNotEmpty) {
@@ -182,7 +222,13 @@ abstract final class WordTableOdtFormulas {
         final picture = parsed.picture;
         final style = picture == null ? null : _numberStyle(picture);
         if (picture != null && style == null) continue;
-        final expression = _toOdt(parsed.expression, calculation, row, column);
+        final expression = _toOdt(
+          parsed.expression,
+          calculation,
+          row,
+          column,
+          allowRanges: allowRanges,
+        );
         if (expression == null) continue;
         final value = calculation.result((row, column), code);
         if (value == null || !value.isFinite) continue;
@@ -207,6 +253,7 @@ abstract final class WordTableOdtFormulas {
             table,
             separators: separators,
             editableFields: candidates.keys.toSet(),
+            unmergedReferencesOnly: true,
           )
         : null;
     return {
@@ -228,6 +275,7 @@ abstract final class WordTableOdtFormulas {
     int row,
     int column, {
     bool allowRound = true,
+    bool allowRanges = true,
   }) {
     final round = allowRound ? _wordRound.firstMatch(source) : null;
     if (round != null) {
@@ -239,17 +287,21 @@ abstract final class WordTableOdtFormulas {
         row,
         column,
         allowRound: false,
+        allowRanges: allowRanges,
       );
       return argument == null ? null : '( $argument ) ROUND $places';
     }
     final syntax = _FormulaSyntax.forExpression(source, calculation.separators);
     final lexer = syntax.lexer;
     final result = <String>[];
+    var depth = 0;
+    int? comparison;
     var offset = 0;
     while (offset < source.length) {
       final start = source.indexOf(_nonSpace, offset);
       if (start < 0) break;
       if (_range.matchAsPrefix(source, start) case final range?) {
+        if (!allowRanges) return null;
         final endpoints = range[0]!.replaceAll(_whiteSpace, '').split(':');
         final first = calculation._cell(endpoints.first);
         final last = calculation._cell(endpoints.last);
@@ -262,9 +314,12 @@ abstract final class WordTableOdtFormulas {
       if (match == null) return null;
       final token = syntax.normalizeToken(match[0]!);
       offset = match.end;
+      if (token == '(') depth++;
+      if (token == ')') depth--;
       if (calculation._cell(token) case final coordinate?) {
         result.add('<${_address(coordinate)}>');
       } else if (_FormulaExpression._wholeBands.contains(token)) {
+        if (!allowRanges) return null;
         // Writer ranges include the current field cell. Split the range on
         // either side of it to keep the ODT calculation free of self-reference.
         final ranges = token == 'R'
@@ -281,6 +336,7 @@ abstract final class WordTableOdtFormulas {
         if (ranges.isEmpty) return null;
         result.add(ranges.map(_rangeAddress).join(' | '));
       } else if (_FormulaExpression._directions.contains(token)) {
+        if (!allowRanges) return null;
         final range = switch (token) {
           'ABOVE' when row > 0 => ((0, column), (row - 1, column)),
           'BELOW' when row + 1 < calculation.rows => (
@@ -300,11 +356,27 @@ abstract final class WordTableOdtFormulas {
         result.add(token == 'AVERAGE' ? 'MEAN' : token);
       } else if (_sharedScalars.contains(token)) {
         result.add(token);
+      } else if (_writerComparison[token] case final operator?) {
+        if (depth != 0 || comparison != null || !allowRound) return null;
+        comparison = result.length;
+        result.add(operator);
       } else if (token == ',' || token == ';') {
         result.add('|');
       } else if (!_appendArithmetic(result, token)) {
         return null;
       }
+    }
+    if (comparison != null) {
+      // Writer compares at multiplication precedence. Group each Word
+      // operand so arithmetic completes before the comparison in Writer.
+      String grouped(Iterable<String> tokens) {
+        final operand = tokens.join(' ');
+        return _singleGroup(operand) ? operand : '( $operand )';
+      }
+
+      final left = grouped(result.take(comparison));
+      final right = grouped(result.skip(comparison + 1));
+      return '$left ${result[comparison]} $right';
     }
     return result.join(' ');
   }
@@ -312,10 +384,27 @@ abstract final class WordTableOdtFormulas {
   /// Decodes the local, numeric subset of Writer's formula dialect.
   static String? importExpression(String expression) {
     if (expression.length > 4096) return null;
-    final body = _fromOdt(expression.trim().toUpperCase());
+    final source = expression.trim().toUpperCase();
+    final root = _writerSquareRoot.firstMatch(source);
+    final body = root == null ? _fromOdt(source) : _squareRoot(root[1]!);
     if (body == null) return null;
     final code = '=$body';
     return _FormulaInstruction.parse(code) == null ? null : code;
+  }
+
+  static String? _squareRoot(String source) {
+    final String argument;
+    if (_singleGroup(source)) {
+      argument = source.substring(1, source.length - 1);
+    } else if (_Calculation._number(source) != null ||
+        (_reference.stringMatch(source) == source && !source.contains(':'))) {
+      argument = source;
+    } else {
+      return null;
+    }
+    final translated = _fromOdt(argument, allowRound: false);
+    // Word fields express square roots with a fractional power.
+    return translated == null ? null : '($translated)^0.5';
   }
 
   static String? _fromOdt(String source, {bool allowRound = true}) {
@@ -348,6 +437,8 @@ abstract final class WordTableOdtFormulas {
       source = '${shorthand[1]}(${shorthand[2]})';
     }
     final result = <String>[];
+    var depth = 0;
+    int? comparison;
     var offset = 0;
     while (offset < source.length) {
       final start = source.indexOf(_nonSpace, offset);
@@ -361,6 +452,8 @@ abstract final class WordTableOdtFormulas {
       if (match == null) return null;
       offset = match.end;
       final token = match[0]!.trim();
+      if (token == '(') depth++;
+      if (token == ')') depth--;
       if (token == 'MEAN') {
         result.add('AVERAGE');
       } else if (token == '|') {
@@ -368,13 +461,31 @@ abstract final class WordTableOdtFormulas {
       } else if (_sharedAggregates.contains(token) ||
           _sharedScalars.contains(token)) {
         result.add(token);
+      } else if (_wordComparison[token] case final operator?) {
+        if (depth != 0 || comparison != null || !allowRound) return null;
+        comparison = result.length;
+        result.add(operator);
       } else if (!_appendArithmetic(result, _nativeOperators[token] ?? token)) {
         return null;
       }
     }
+    if (comparison != null &&
+        (!_comparisonOperand(result.take(comparison)) ||
+            !_comparisonOperand(result.skip(comparison + 1)))) {
+      return null;
+    }
     return result
         .join(' ')
         .replaceAllMapped(RegExp(r'\s*([(),])\s*'), (match) => match[1]!);
+  }
+
+  static bool _comparisonOperand(Iterable<String> tokens) {
+    if (tokens.length == 1) {
+      final token = tokens.single;
+      return WordTableFormulas._address.hasMatch(token) ||
+          _Calculation._number(token) != null;
+    }
+    return _singleGroup(tokens.join(' '));
   }
 
   static const _nativeOperators = {
@@ -423,17 +534,35 @@ abstract final class WordTableOdtFormulas {
   /// Rejects unsupported or malformed active formulas at the import boundary.
   static bool validate(WmlTable table, Iterable<(int, int)> fields) {
     if (fields.isEmpty) return true;
-    if (!_rectangular(table)) return false;
-    final calculation = _Calculation(table);
+    if (!_addressable(table)) return false;
+    final hasVerticalMerges = _hasVerticalMerges(table);
+    final calculation = _Calculation(table, unmergedReferencesOnly: true);
     return fields.every((position) {
       final (row, column) = position;
       final cell = table.rows[row].cells[column];
+      if (cell.vMerge != WmlVMerge.none) return false;
       final run = WordTableFormulas.field(cell);
       if (run == null) return false;
       final code = WordTableFormulas._code(
         cell.blocks.single as WmlParagraph,
         run,
       )!;
+      // Writer can recalculate a range correctly on open and then save a
+      // different cached result when the table contains covered positions.
+      if (hasVerticalMerges) {
+        final parsed = _FormulaInstruction.parse(code);
+        if (parsed == null ||
+            _toOdt(
+                  parsed.expression,
+                  calculation,
+                  row,
+                  column,
+                  allowRanges: false,
+                ) ==
+                null) {
+          return false;
+        }
+      }
       return calculation.result(position, code) != null;
     });
   }

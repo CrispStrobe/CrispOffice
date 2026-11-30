@@ -71,6 +71,191 @@ Uint8List _change(Uint8List original, String Function(String) transform) {
 }
 
 void main() {
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_VERT_FORMULA_RESULT']
+      case final path?) {
+    test('Writer resaves editable formulas beside a vertical merge', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(table.rows[1].cells.first.vMerge, WmlVMerge.cont);
+      expect(_run(table, 0, 2).text, '12');
+      expect(_run(table, 1, 2).text, '16');
+      expect(_run(table, 1, 4).text, '28');
+      _run(table, 1, 1).text = '6';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_run(table, 1, 4).text, '22');
+    });
+  }
+
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_SQRT_RESULT']
+      case final path?) {
+    test('Writer resaves editable square roots', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(_run(table, 0, 2).text, '5');
+      expect(_run(table, 0, 2).fieldInstruction, '=(A1)^0.5');
+      _run(table, 0, 0).text = '49';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_run(table, 0, 2).text, '7');
+    });
+  }
+
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_COMPARE_RESULT']
+      case final path?) {
+    test('Writer resaves editable comparisons', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(_run(table, 0, 2).text, '0');
+      expect(_run(table, 0, 2).fieldInstruction, '=(A1 + 2)<(B1 * 3)');
+      _run(table, 0, 0).text = '2';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_run(table, 0, 2).text, '1');
+      expect(_run(table, 0, 3).text, '8');
+    });
+  }
+
+  test('numeric comparisons preserve precedence and remain editable', () async {
+    final doc = _fixture();
+    final table = _table(doc);
+    final cases = [
+      ('=A1+2<B1*3', 'L', '1', '0'),
+      ('=A1+2<=B1*3', 'LEQ', '1', '0'),
+      ('=A1+2>B1*3', 'G', '0', '1'),
+      ('=A1+2>=B1*3', 'GEQ', '0', '1'),
+      ('=A1+2=B1*2', 'EQ', '1', '0'),
+      ('=A1+2<>B1*2', 'NEQ', '0', '1'),
+    ];
+    for (final (code, operator, before, after) in cases) {
+      _run(table, 0, 2).fieldInstruction = code;
+      WordTableFormulas.refresh(doc);
+      final bytes = OdtDocumentWriter.writeBytes(doc);
+      expect(_content(bytes), contains(' ) $operator ( '));
+      final opened = await OdtDocumentReader.readBytes(bytes);
+      final saved = _table(opened);
+      expect(_run(saved, 0, 2).fieldInstruction, isNotNull);
+      expect(_run(saved, 0, 2).text, before);
+      _run(saved, 0, 0).text = '10';
+      expect(WordTableFormulas.refresh(opened), isTrue);
+      expect(_run(saved, 0, 2).text, after);
+      if (Platform.environment['CRISP_WRITER_ODT_COMPARE_FIXTURE']
+          case final path? when operator == 'L') {
+        File(path).writeAsBytesSync(bytes);
+      }
+    }
+  });
+
+  test('unmerged addresses stay editable beside vertical merges', () async {
+    final table = WmlTable(
+      grid: [80, 80, 80, 80, 80],
+      rows: [
+        WmlTableRow(
+          cells: [
+            _cell('12')..vMerge = WmlVMerge.restart,
+            _cell('4'),
+            _cell('0', code: '=B1+B2'),
+            _cell('0', code: '=A2*2'),
+            _cell('0', code: '=D1+1'),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            _cell('')..vMerge = WmlVMerge.cont,
+            _cell('5'),
+            _cell('0', code: '=B2*2'),
+            _cell('0', code: '=SUM(A1:B2)'),
+            _cell('0', code: '=C1+C2'),
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final bytes = OdtDocumentWriter.writeBytes(doc);
+    final xml = _content(bytes);
+    expect('table:formula='.allMatches(xml), hasLength(3));
+    expect(xml, contains('table:number-rows-spanned="2"'));
+    if (Platform.environment['CRISP_WRITER_ODT_VERT_FORMULA_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+    }
+
+    final reopened = await OdtDocumentReader.readBytes(bytes);
+    final saved = _table(reopened);
+    expect(saved.rows[0].cells.first.vMerge, WmlVMerge.restart);
+    expect(saved.rows[1].cells.first.vMerge, WmlVMerge.cont);
+    expect(_run(saved, 0, 3).fieldInstruction, isNull);
+    expect(_run(saved, 0, 4).fieldInstruction, isNull);
+    expect(_run(saved, 1, 3).fieldInstruction, isNull);
+    expect(_run(saved, 1, 3).text, '21');
+    _run(saved, 1, 1).text = '8';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(_run(saved, 0, 2).text, '12');
+    expect(_run(saved, 1, 2).text, '16');
+    expect(_run(saved, 1, 4).text, '28');
+    for (final reference in ['&lt;A2&gt; * 2', 'SUM ( &lt;B1:B2&gt; )']) {
+      await expectLater(
+        OdtDocumentReader.readBytes(
+          _change(
+            bytes,
+            (xml) => xml.replaceFirst('&lt;B2&gt; * 2', reference),
+          ),
+        ),
+        throwsUnsupportedError,
+      );
+    }
+  });
+
+  test('Writer square-root syntax imports as a native power field', () async {
+    final doc = _fixture();
+    final table = _table(doc);
+    _run(table, 0, 2).fieldInstruction = '=B1+1';
+    WordTableFormulas.refresh(doc);
+    final bytes = OdtDocumentWriter.writeBytes(doc);
+    const powerSource = '&lt;B1&gt; + 1';
+    expect(_content(bytes), contains(powerSource));
+    for (final (source, expected) in [
+      ('SQRT 16', '=(16)^0.5'),
+      ('SQRT &lt;A1&gt;', '=(A1)^0.5'),
+      ('SQRT ( &lt;A1&gt; + &lt;B1&gt; + 9 )', '=(A1 + B1 + 9)^0.5'),
+    ]) {
+      final changed = _change(
+        bytes,
+        (xml) => xml.replaceFirst(powerSource, source),
+      );
+      final opened = await OdtDocumentReader.readBytes(changed);
+      final candidate = _run(_table(opened), 0, 2);
+      expect(candidate.fieldInstruction, expected);
+      _run(_table(opened), 0, 0).text = '25';
+      expect(WordTableFormulas.refresh(opened), isTrue);
+      expect(candidate.text, switch (source) {
+        'SQRT 16' => '4',
+        'SQRT &lt;A1&gt;' => '5',
+        _ => '6.08276253029822',
+      });
+      final saved = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(opened),
+      );
+      expect(_run(_table(saved), 0, 2).fieldInstruction, expected);
+    }
+    if (Platform.environment['CRISP_WRITER_ODT_SQRT_FIXTURE']
+        case final path?) {
+      final changed = _change(
+        bytes,
+        (xml) => xml.replaceFirst(powerSource, 'SQRT &lt;A1&gt;'),
+      );
+      File(path).writeAsBytesSync(changed);
+    }
+  });
+
   if (Platform.environment['CRISP_LIBREOFFICE_ODT_FORMULA_RESULT']
       case final path?) {
     test(

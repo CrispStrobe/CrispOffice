@@ -862,6 +862,40 @@ For the optional `--word-pdf-dir` comparison, keep Word's fixture copies and
 PDF output under `~/Library/Containers/com.microsoft.Word/Data/Documents`.
 The comparison reads `word-spanning-border.pdf` and `word-merged-border.pdf`.
 
+### Editable ODT formulas beside vertical merges
+
+- Formulas in unmerged cells of a fixed-column table remain editable when
+  they reference individual unmerged cells, including dependencies on
+  other editable formulas. Ranges, references to merged cells, and their
+  dependents keep their displayed results on export. In the merged-table
+  range probe, LibreOffice displayed the expected sum on open and saved
+  a different numeric result even with numeric source cells.
+  Horizontal spans and formulas in merged cells still need address translation.
+- Native ODT uses an empty covered cell for an empty continuation paragraph.
+  A continuation with stored content still retains that content on export.
+- Writer's standalone `SQRT` imports as a native DOCX fractional power.
+  The six numeric comparisons exchange as active fields. CrispOffice groups
+  each operand on export to preserve arithmetic order under Writer's
+  precedence rules. Import supports a single comparison with simple or
+  grouped operands.
+  [LibreOffice Writer formula operators](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
+- LibreOffice Writer 26.8 rendered and recalculated the merged-table,
+  square-root, and comparison fixtures after changes to their inputs.
+  CrispOffice reopened all three resaves and recalculated each after a
+  second edit. The native macOS ribbon test authored a comparison beside a
+  merge and verified it after ODT reopen. All 136 focused tests passed.
+
+Generate `vertical.odt`, `sqrt.odt`, and `compare.odt` with
+`test/odt_table_formulas_test.dart` using
+`CRISP_WRITER_ODT_VERT_FORMULA_FIXTURE`, `CRISP_WRITER_ODT_SQRT_FIXTURE`, and
+`CRISP_WRITER_ODT_COMPARE_FIXTURE`. Run
+`tool/office-validation/test_writer_number_formats_live.py` with
+`--formula-case vertical`, `sqrt`, or `compare` and the corresponding fixture.
+The test can reopen the resulting ODTs through the matching
+`CRISP_LIBREOFFICE_ODT_VERT_FORMULA_RESULT`,
+`CRISP_LIBREOFFICE_ODT_SQRT_RESULT`, and
+`CRISP_LIBREOFFICE_ODT_COMPARE_RESULT` variables.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -872,4 +906,4 @@ The comparison reads `word-spanning-border.pdf` and `word-merged-border.pdf`.
    in native tables and validate the remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
-   localized formula separators, and merged grids.
+   localized formula separators, and references into merged ranges.

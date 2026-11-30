@@ -321,6 +321,10 @@ class _FormulaLimit implements Exception {
   const _FormulaLimit();
 }
 
+class _OdtMergedReference implements Exception {
+  const _OdtMergedReference();
+}
+
 // Non-numeric cells are null. NaN distinguishes errors in evaluated
 // dependencies from labels and blanks that an aggregate can skip.
 class _Calculation {
@@ -330,6 +334,7 @@ class _Calculation {
     this.separators,
     this.documentContext,
     this.editableFields,
+    this.unmergedReferencesOnly = false,
   });
 
   final WmlTable table;
@@ -337,6 +342,7 @@ class _Calculation {
   final WmlFieldNumberSeparators? separators;
   final _DocumentFormulaContext? documentContext;
   final Set<(int, int)>? editableFields;
+  final bool unmergedReferencesOnly;
   late final _depth = documentContext?.depth ?? _FormulaDepth();
   final _values = <(int, int), double?>{};
   final _visiting = <(int, int)>{};
@@ -415,6 +421,8 @@ class _Calculation {
   double? result((int, int) position, String instruction) {
     try {
       return _evaluate(instruction, position);
+    } on _OdtMergedReference {
+      return null;
     } on _FormulaLimit {
       return double.nan;
     }
@@ -441,7 +449,16 @@ class _Calculation {
 
   double? referenceValue((int, int) coordinate) {
     if (_remainingReferences-- <= 0) throw const _FormulaLimit();
-    return value(_grid.owner(coordinate));
+    return value(_referenceOwner(coordinate));
+  }
+
+  (int, int) _referenceOwner((int, int) coordinate) {
+    final owner = _grid.owner(coordinate);
+    if (unmergedReferencesOnly &&
+        table.rows[owner.$1].cells[owner.$2].vMerge != WmlVMerge.none) {
+      throw const _OdtMergedReference();
+    }
+    return owner;
   }
 
   Iterable<(int, int)>? _cells(String token, (int, int) position) {
@@ -515,7 +532,7 @@ class _Calculation {
         // Keep traversal bounded even when a large merged range has few owners.
         throw const _FormulaLimit();
       }
-      final owner = _grid.owner(coordinate);
+      final owner = _referenceOwner(coordinate);
       if (owner != skip && seen.add(owner)) yield owner;
     }
   }
