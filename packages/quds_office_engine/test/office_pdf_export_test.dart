@@ -2002,6 +2002,59 @@ void main() {
     expect(actual.height, closeTo(filename.height * 2, .01));
   });
 
+  test('worksheet print directories are supplied explicitly', () {
+    final book = SmlWorkbook();
+    book.firstSheet
+      ..pageSetup = SmlPageSetup()
+      ..headerFooter = SmlHeaderFooter(footerLeft: '&Z&F');
+    book.firstSheet.cellA1('A1').value = 'Body';
+
+    String render({String? directory}) => PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        workbookFileName: r'C:\private\budget.xlsx',
+        workbookDirectory: directory,
+      ),
+    ).displayList(0).runs.map((run) => run.text).join();
+
+    expect(render(), contains('budget.xlsx'));
+    expect(render(), isNot(contains('private')));
+    expect(
+      render(directory: '/exports/finance'),
+      contains('/exports/finance/budget.xlsx'),
+    );
+    expect(
+      render(directory: r'C:\exports'),
+      contains(r'C:\exports\budget.xlsx'),
+    );
+  });
+
+  test('PDF prints the red number format and keeps literal RED prefixes', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="0;[Red]-0"/></numFmts>
+  <cellXfs count="2"><xf/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1);
+    sheet.cellA1('A1')
+      ..value = -42
+      ..styleIndex = 1;
+    sheet.cellA1('A2').value = 'RED: note';
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    );
+    final display = pdf.displayList(0);
+    final marks = display.ops.whereType<PdfDrawText>();
+    expect(
+      marks
+          .where((mark) => mark.color == 0xFFFF0000)
+          .map((mark) => mark.text)
+          .join(),
+      '-42',
+    );
+    expect(display.runs.map((run) => run.text).join(), contains('RED: note'));
+  });
+
   test('worksheet print fields share the job time and workbook locale', () {
     final book = SmlWorkbook()..formulaLocale = 'de_DE';
     final sheet = book.firstSheet
@@ -4225,6 +4278,69 @@ void main() {
     book.firstSheet.cellA1('A1').value = 'Short';
     expect(borderColors(), {0xFFFF0000, 0xFF0000FF});
   });
+
+  test(
+    'a narrow centered print label clears the separator to an empty cell',
+    () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <borders count="2">
+    <border/>
+    <border>
+      <left style="thin"><color rgb="FFFF0000"/></left>
+      <right style="thin"><color rgb="FF0000FF"/></right>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0"/>
+    <xf fontId="0" borderId="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, scale: 53)
+        ..printArea = SmlRange.parse('A1:C1');
+      sheet.setColumnWidth(1, 36);
+      sheet.cellA1('B1')
+        ..value = 'Centered title'
+        ..horizontalAlign = SmlHAlign.center
+        ..styleIndex = 1;
+      sheet.cellA1('C1').value = 'Occupied';
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      Set<int> borders() =>
+          PdfFile.open(
+                OfficePrint.workbook(
+                  book,
+                  fonts: OfficeFontSet(
+                    primary: face,
+                    faces: [OfficeFontFace(font: face, family: 'Arial')],
+                  ),
+                ),
+              )
+              .displayList(0)
+              .ops
+              .whereType<PdfStrokePath>()
+              .map((stroke) => stroke.color)
+              .toSet();
+
+      expect(borders(), {0xFF0000FF});
+      book.firstSheet.cellA1('A1').value = 'Occupied';
+      expect(borders(), {0xFFFF0000, 0xFF0000FF});
+    },
+  );
 
   test('fixed-scale XLSX print carries overflow onto continuation pages', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)

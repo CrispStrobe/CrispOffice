@@ -231,7 +231,8 @@ abstract final class OfficePdfExport {
   }
 
   /// Print a workbook. [workbookFileName] supplies the basename for &F in
-  /// worksheet headers and footers. [printTime] supplies the date and time
+  /// worksheet headers and footers. [workbookDirectory] explicitly supplies
+  /// the directory printed by &Z. [printTime] supplies the date and time
   /// for the whole job. It defaults to the current local time.
   static Uint8List workbook(
     SmlWorkbook book, {
@@ -240,6 +241,7 @@ abstract final class OfficePdfExport {
     PdfSaveOptions saveOptions = const PdfSaveOptions(),
     String title = 'CrispOffice',
     String? workbookFileName,
+    String? workbookDirectory,
     DateTime? printTime,
     PdfSheetPrintOptions options = const PdfSheetPrintOptions(),
     int sheetFrom = 1,
@@ -328,6 +330,7 @@ abstract final class OfficePdfExport {
         digitWidth,
         normalDigitPoints?.round(),
         baseFileName,
+        _sheetPrintDirectory(workbookDirectory),
         jobPrintTime,
         jobPaper,
       );
@@ -1315,6 +1318,7 @@ abstract final class OfficePdfExport {
     int? digitWidth,
     int? digitPoints,
     String workbookFileName,
+    String workbookDirectory,
     DateTime printTime,
     (double, double)? jobPaper,
   ) {
@@ -1853,27 +1857,23 @@ abstract final class OfficePdfExport {
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
     final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
-    final nativeScaledArialRows =
-        useGridOrigin &&
-        !fit &&
-        fixedPrintPercent == 70 &&
-        normalFontFamily == 'arial' &&
-        normalFont?.sizePoints == 10 &&
-        setup.paperSize == 9 &&
-        options.marginOverride == null &&
-        options.paperOverride == null &&
-        options.scalePercentOverride == null;
-    final scaledLegacyArialRows =
+    final scaledArial10Grid =
         useGridOrigin &&
         !fit &&
         fixedPrintPercent < 100 &&
         normalFontFamily == 'arial' &&
         normalFont?.sizePoints == 10 &&
-        (gridDefault - 12.8).abs() < 1e-8 &&
         setup.paperSize == 9 &&
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.scalePercentOverride == null;
+    final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
+    final scaledLegacyArialRows =
+        scaledArial10Grid && (gridDefault - 12.8).abs() < 1e-8;
+    final scaledCustomArialRows =
+        scaledArial10Grid && sheet.importedDefaultRowHeightIsCustom;
+    final snapScaledArialOrigin =
+        nativeScaledArialRows || scaledLegacyArialRows || scaledCustomArialRows;
     final fractionalCalibriGrid = (gridDefault - 14.4).abs() < 1e-8;
     final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
     final calibri11Grid =
@@ -2977,32 +2977,44 @@ abstract final class OfficePdfExport {
             if (template.isEmpty) continue;
             final useScaledBand =
                 usesArialPageGrid && (footer ? slot == 2 : slot == 0);
-            final lines = _sheetPrintLines(
+            var lines = _sheetPrintLines(
               template,
               initial,
               sheetName: sheet.name,
               fileName: workbookFileName,
+              directory: workbookDirectory,
               page: pageNo,
               pageCount: totalPages,
               printTime: printTime,
               locale: book.formulaLocale ?? 'en_US',
               nativeStyleNames: nativeArialPageBands || useScaledBand,
             );
-            final scaledRightFooter =
-                useScaledBand &&
+            final usesArial10 = lines
+                .expand((line) => line)
+                .every(
+                  (run) =>
+                      run.style.size == 10 &&
+                      run.style.family?.toLowerCase() == 'arial',
+                );
+            final independentFooter =
+                usesArialPageGrid &&
+                (scaledLegacyArialRows || scaledCustomArialRows) &&
                 footer &&
-                lines
-                    .expand((line) => line)
-                    .every(
-                      (run) =>
-                          run.style.size == 10 &&
-                          run.style.family?.toLowerCase() == 'arial',
-                    );
+                hf?.alignWithMargins == false &&
+                usesArial10 &&
+                textScale < 1;
+            final scaledRightFooter = useScaledBand && footer && usesArial10;
             final scaledLeftHeader = useScaledBand && !footer;
             final nativeScale =
-                nativeArialPageBands || scaledRightFooter || scaledLeftHeader
+                nativeArialPageBands ||
+                    scaledRightFooter ||
+                    scaledLeftHeader ||
+                    independentFooter
                 ? textScale
                 : null;
+            if (independentFooter && available > 0) {
+              lines = _wrapSheetPrintLines(sink, lines, available, textScale);
+            }
             final heights = [
               for (final line in lines)
                 line.fold<double>(
@@ -3040,7 +3052,18 @@ abstract final class OfficePdfExport {
               final totalWidth = widths.fold(0.0, (sum, width) => sum + width);
               // The scaled right footer aligns the rounded glyph advances
               // to a grid edge. Trailing empty lines still reserve baselines.
-              var x = scaledRightFooter
+              var x = independentFooter
+                  ? switch (slot) {
+                      1 =>
+                        ((pageW - totalWidth) / (2 * textScale)).floor() *
+                            textScale,
+                      2 =>
+                        ((pageW - headerRight) / textScale).floor() *
+                                textScale -
+                            totalWidth,
+                      _ => (headerLeft / textScale).round() * textScale,
+                    }
+                  : scaledRightFooter
                   ? ((pageW / textScale).floor() -
                                 (headerRight / textScale).floor()) *
                             textScale -
@@ -3069,7 +3092,7 @@ abstract final class OfficePdfExport {
                 sink.drawText(
                   run.text,
                   x,
-                  scaledRightFooter
+                  scaledRightFooter || independentFooter
                       ? ((edge / textScale).floor() -
                                 (lines.length - index - 1) * 13 -
                                 2) *
@@ -3143,7 +3166,7 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
-          } else if (nativeScaledArialRows) {
+          } else if (snapScaledArialOrigin) {
             printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (snapScaledChartGrid ||
               (fit && arial12Grid && options.fitOverride == null)) {
@@ -3826,6 +3849,27 @@ abstract final class OfficePdfExport {
                       if (colX(next) > runX) {
                         (overflowBoundaries[r] ??= {}).add(next);
                       }
+                    }
+                  }
+                  if (authoredRows &&
+                      !rtl &&
+                      merge == null &&
+                      !splitLabel &&
+                      align == _TextAlign.center &&
+                      shown.number == null &&
+                      width > available) {
+                    // Centered text that does not fit clears its separator
+                    // against an adjacent empty cell of the same fill.
+                    final fill = cellFill(c, r, stored);
+                    if (c > firstCol &&
+                        colWAt(c - 1) > 0 &&
+                        !blocksOverflow(c - 1, r, fill)) {
+                      (overflowBoundaries[r] ??= {}).add(c);
+                    }
+                    if (c < lastCol &&
+                        colWAt(c + 1) > 0 &&
+                        !blocksOverflow(c + 1, r, fill)) {
+                      (overflowBoundaries[r] ??= {}).add(c + 1);
                     }
                   }
                   final bottomRule = styles
@@ -4586,8 +4630,8 @@ abstract final class OfficePdfExport {
         locale: book.formulaLocale,
         uses1904Dates: book.uses1904Dates,
       );
-      if (formatted.startsWith('RED:')) {
-        return (text: formatted.substring(4), color: 'C00000', number: number);
+      if (number != null && formatted.startsWith('RED:')) {
+        return (text: formatted.substring(4), color: 'FF0000', number: number);
       }
       return (
         text: _printLabel(book.styles, cell, formatted),

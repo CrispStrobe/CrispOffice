@@ -56,7 +56,8 @@ abstract final class OfficePrint {
     );
   }
 
-  /// workbook API.
+  /// Prints a workbook, with an explicit [workbookDirectory] for the worksheet
+  /// path field when the caller wants that field in the output.
   static Uint8List workbook(
     SmlWorkbook workbook, {
     OfficePrintSettings settings = const OfficePrintSettings(),
@@ -64,6 +65,7 @@ abstract final class OfficePrint {
     OfficeFontSet? fonts,
     PdfSheetPrintOptions? options,
     String? workbookFileName,
+    String? workbookDirectory,
     DateTime? printTime,
   }) {
     PdfSheetPrintOptions sheetOptions =
@@ -86,6 +88,7 @@ abstract final class OfficePrint {
       title: settings.title.isEmpty ? 'Workbook' : settings.title,
       options: sheetOptions,
       workbookFileName: workbookFileName,
+      workbookDirectory: workbookDirectory,
       printTime: printTime,
       sheetFrom: settings.pageFrom,
       sheetTo: settings.pageTo,
