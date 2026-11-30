@@ -10,13 +10,7 @@ void _resolveSharedCellBorders(
 ) {
   var hasDirectEdges = false;
   for (final row in table.rows) {
-    final spacing =
-        row.cellSpacingTwips ??
-        row.tableSpacingExceptionTwips ??
-        table.properties.cellSpacingTwips ??
-        table.properties.styleCellSpacingTwips ??
-        0;
-    if (spacing > 0 || row.gridBefore != 0 || row.gridAfter != 0) return;
+    if (row.gridBefore != 0 || row.gridAfter != 0) return;
     for (final cell in row.cells) {
       // A merged owner can encounter several different opposing strokes.
       if (cell.vMerge != WmlVMerge.none) return;
@@ -36,6 +30,7 @@ void _resolveSharedCellBorders(
     for (final box in frames) {
       if (!identical(box.table, table) ||
           box.kind != LaidOutBoxKind.tableCell ||
+          box.tableCellInsetLeft > 0 ||
           box.width <= 0 ||
           box.height <= 0) {
         continue;

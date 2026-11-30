@@ -164,6 +164,7 @@ void main() {
       for (final (label, value) in [
         ('Relative width (%)', '55,5'),
         ('Leading indent (pt)', '15,5'),
+        ('Cell spacing (pt)', '12,5'),
         ('Table title', 'Sales & service'),
         ('Table description', 'Monthly quantities'),
       ]) {
@@ -176,6 +177,7 @@ void main() {
 
       expect(table.properties.preferredWidthPercent, 55.5);
       expect(table.properties.leadingIndent, 15.5);
+      expect(table.properties.cellSpacingTwips, 125);
       expect(table.properties.title, 'Sales & service');
       expect(table.properties.description, 'Monthly quantities');
       controller.selectTable(table);
@@ -187,17 +189,23 @@ void main() {
       expect(table.properties.title, isNull);
       expect(table.properties.preferredWidthPercent, isNull);
       expect(table.properties.leadingIndent, isNull);
+      expect(table.properties.cellSpacingTwips, isNull);
       controller.redo();
       final reopened = WordDeserializer().readBytes(controller.saveBytes());
       final saved = reopened.sections.single.blocks
           .whereType<WmlTable>()
           .single;
       expect(saved.properties.title, 'Sales & service');
+      expect(saved.properties.cellSpacingTwips, 125);
       expect(saved.properties.description, 'Monthly quantities');
       expect(saved.properties.preferredWidthPercent, 55.5);
       expect(saved.properties.leadingIndent, 15.5);
 
       final widths = controller.displayedTableGridWidths(table);
+      expect(
+        widths.reduce((a, b) => a + b),
+        closeTo(controller.sectionAtCaret.columnWidth * 0.555, 0.01),
+      );
       controller.beginTableResize(table);
       controller.previewTableColumnWidth(table, 0, widths[0] - 10);
       controller.commitTableResize(table);
@@ -355,6 +363,65 @@ void main() {
       'none',
     );
   });
+
+  testWidgets(
+    'Cell Layout distinguishes inherited spacing from explicit zero',
+    (tester) async {
+      final controller = WordEditorController()
+        ..insertTable(rows: 2, columns: 2, focusFirstCell: true);
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      final row = table.rows.first;
+      controller.applyTableLayout(
+        table,
+        alignment: WmlJustification.left,
+        cellMargin: 4,
+        borders: true,
+        rightToLeft: false,
+        cellSpacing: (points: 10),
+      );
+
+      Future<void> setSpacing(String value) async {
+        await _show(
+          tester,
+          (context) => showWordTableLayoutDialog(
+            context,
+            controller,
+            table,
+            rowIndex: 0,
+            columnIndex: 0,
+          ),
+        );
+        final field = find.widgetWithText(
+          TextFormField,
+          'Row cell spacing (pt)',
+        );
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+
+      await setSpacing('0');
+      expect(row.cellSpacingTwips, 0);
+      expect(WordTable.cellSpacingTwips(table, row: row), 0);
+      expect(WordTable.cellSpacingTwips(table, row: table.rows.last), 100);
+      final saved = WordDeserializer().readBytes(controller.saveBytes());
+      final savedTable = saved.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(savedTable.rows.first.cellSpacingTwips, 0);
+      expect(savedTable.rows.last.cellSpacingTwips, isNull);
+
+      await setSpacing('');
+      expect(row.cellSpacingTwips, isNull);
+      expect(WordTable.cellSpacingTwips(table, row: row), 100);
+      controller.undo();
+      expect(row.cellSpacingTwips, 0);
+      controller.redo();
+      expect(row.cellSpacingTwips, isNull);
+    },
+  );
 
   testWidgets('Insert Table validates dimensions and creates empty cells', (
     tester,

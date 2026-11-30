@@ -3694,6 +3694,7 @@ class WordEditorController extends OfficeController {
     double? width,
     int? headerRows,
     ({double? points})? leadingIndent,
+    ({double? points})? cellSpacing,
     ({double? percent})? relativeWidth,
     ({String? title, String? description})? metadata,
     ({
@@ -3712,6 +3713,7 @@ class WordEditorController extends OfficeController {
             (!percent.isFinite || percent < 0.02 || percent > 100)) ||
         (indent != null &&
             (!indent.isFinite || indent < -1638.4 || indent > 1638.35)) ||
+        !_validTableSpacing(cellSpacing?.points) ||
         !cellMargin.isFinite ||
         cellMargin < 0 ||
         (headerRows != null &&
@@ -3740,6 +3742,11 @@ class WordEditorController extends OfficeController {
         table.properties.leadingIndent = indent == null
             ? null
             : twipsToPoints(pointsToTwips(indent));
+      }
+      if (cellSpacing case (points: final spacing)) {
+        table.properties.cellSpacingTwips = WordTable.pointsToCellSpacingTwips(
+          spacing,
+        );
       }
       if (headerRows != null) {
         for (final (index, row) in table.rows.indexed) {
@@ -3772,12 +3779,14 @@ class WordEditorController extends OfficeController {
     required double? rowHeight,
     required bool exactHeight,
     required bool allowRowBreak,
+    ({double? points})? cellSpacing,
     double? columnWidth,
     WmlJustification? textAlignment,
     void Function(WmlTableCell cell)? updateAppearance,
   }) {
     if (isDisposed ||
         _parentBlocksOfBlock(table) == null ||
+        !_validTableSpacing(cellSpacing?.points) ||
         (rowHeight != null && (!rowHeight.isFinite || rowHeight <= 0)) ||
         (columnWidth != null && (!columnWidth.isFinite || columnWidth <= 0))) {
       return;
@@ -3797,6 +3806,9 @@ class WordEditorController extends OfficeController {
             ..height = rowHeight
             ..heightIsExact = rowHeight != null && exactHeight
             ..cantSplit = !allowRowBreak;
+          if (cellSpacing case (points: final spacing)) {
+            row.cellSpacingTwips = WordTable.pointsToCellSpacingTwips(spacing);
+          }
           if (columnWidth != null && WordTable.spanOf(cell) == 1) {
             final widths = displayedTableGridWidths(table);
             widths[WordTable.gridStart(row, index)] = columnWidth;
@@ -3814,6 +3826,12 @@ class WordEditorController extends OfficeController {
       return;
     }
   }
+
+  static bool _validTableSpacing(double? points) =>
+      points == null ||
+      (points.isFinite &&
+          points >= 0 &&
+          points <= WordTable.maxCellSpacingPoints);
 
   /// Makes all columns or all row minimum heights equal in one undo step.
   void distributeTable(WmlTable table, {required bool columns}) {
@@ -3873,8 +3891,8 @@ class WordEditorController extends OfficeController {
       var right = double.negativeInfinity;
       for (final frame in page.frames) {
         if (!identical(frame.table, table)) continue;
-        left = math.min(left, frame.x);
-        right = math.max(right, frame.x + frame.width);
+        left = math.min(left, frame.tableGridLeft);
+        right = math.max(right, frame.tableGridRight);
       }
       if (right <= left) continue;
       final total = widths.fold(0.0, (sum, width) => sum + width);

@@ -448,6 +448,8 @@ class LaidOutBox {
     this.tableCol,
     this.tableGridCol,
     this.tableRowGeometry,
+    this.tableCellInsetLeft = 0,
+    this.tableCellInsetRight = 0,
     this.frame,
     this.strokeTop = true,
     this.strokeRight = true,
@@ -513,6 +515,13 @@ class LaidOutBox {
   /// Visible [tableRow] and paragraph ownership resolve to the merge origin;
   /// row selection and insertion still need the actual row on this page.
   ({int row, double y, double height})? tableRowGeometry;
+
+  /// Horizontal inset of the painted cell from its logical grid slot.
+  final double tableCellInsetLeft;
+  final double tableCellInsetRight;
+
+  double get tableGridLeft => x - tableCellInsetLeft;
+  double get tableGridRight => x + width + tableCellInsetRight;
 
   /// frame API.
   WmlFrame? frame;
@@ -1180,7 +1189,8 @@ class WordLayoutEngine {
   Map<WmlFrame, ({double y, int paragraphIndex})>? _deferredContainedFrames;
   int _containedMeasureDepth = 0;
   Map<WmlVisual, double>? _deferredContainedVisuals;
-  ({WmlTable table, List<_TallCellContent> cells})? _captureTallCells;
+  ({WmlTable table, List<_TallCellContent> cells, _TableSpacing spacing})?
+  _captureTallCells;
   WmlSection? _containedPhysicalSection;
   int _containedTableDepth = 0;
   // Sum of one-sided margins of all enclosing table cells. Nested tables may
@@ -3944,6 +3954,35 @@ class WordLayoutEngine {
         : alignmentOffset;
     final tableX = (originX ?? section.margins.left) + offset;
     final bool adaptPadding = table.properties.preferredWidthPercent != null;
+    // Bound unusually large imported values to the available grid and page.
+    // Keep at least one fifth of the narrowest column available for content.
+    final maxHalfSpacing = math.max(
+      0.0,
+      math.min(
+        cols.reduce(math.min) / 5,
+        (_containedPhysicalSection ?? section).contentHeight / 10,
+      ),
+    );
+    final capture = identical(table, _captureTallCells?.table)
+        ? _captureTallCells
+        : null;
+    _TableSpacing spacingOf(int index) {
+      if (capture != null) return capture.spacing;
+      final half = math.min(
+        twipsToPoints(
+          WordTable.cellSpacingTwips(
+            table,
+            row: table.rows[index],
+          ).clamp(0, 32767),
+        ),
+        maxHalfSpacing,
+      );
+      return _TableSpacing(
+        half: half,
+        top: index == 0 ? half * 2 : half,
+        bottom: index == table.rows.length - 1 ? half * 2 : half,
+      );
+    }
 
     final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;
     final hasBody = headerCount > 0 && headerCount < table.rows.length;
@@ -3955,24 +3994,28 @@ class WordLayoutEngine {
     List<LaidOutLine> headerLines = const [];
     List<LaidOutBox> headerFrames = const [];
 
-    double rowHeight(WmlTableRow row, {bool firstBlockOnly = false}) =>
-        _measureTableRowHeightFrom(
-          row,
-          cols,
-          section,
-          nextBlock: List<int>.filled(row.cells.length, 0),
-          insets: insets,
-          adaptPadding: adaptPadding,
-          firstBlockOnly: firstBlockOnly,
-        );
+    double rowHeight(int index, {bool firstBlockOnly = false}) {
+      final row = table.rows[index];
+      return _measureTableRowHeightFrom(
+        row,
+        cols,
+        section,
+        nextBlock: List<int>.filled(row.cells.length, 0),
+        insets: insets,
+        adaptPadding: adaptPadding,
+        spacing: spacingOf(index),
+        firstBlockOnly: firstBlockOnly,
+      );
+    }
 
     if (hasBody) {
-      final firstBody = table.rows[headerCount];
-      final requiredHeight =
-          table.rows
-              .take(headerCount)
-              .fold<double>(0, (height, row) => height + rowHeight(row)) +
-          rowHeight(firstBody, firstBlockOnly: !firstBody.cantSplit);
+      var requiredHeight = rowHeight(
+        headerCount,
+        firstBlockOnly: !table.rows[headerCount].cantSplit,
+      );
+      for (var index = 0; index < headerCount; index++) {
+        requiredHeight += rowHeight(index);
+      }
       final top = _tablePageTop(section);
       if (cursorY + requiredHeight > _bodyBottom(section, idx) &&
           top + requiredHeight <= _bodyBottom(section, idx + 1) &&
@@ -4061,7 +4104,9 @@ class WordLayoutEngine {
         }
         blockParagraphOffsets.add(offsets);
       }
-      final double fullRowHeight = rowHeight(row);
+      final spacing = spacingOf(rowIndex);
+      final rowSpacing = spacing.vertical;
+      final double fullRowHeight = rowHeight(rowIndex);
       final exactHeight = row.exactHeight;
       final canSplitRow = !row.cantSplit && exactHeight == null;
       if (allowBreak &&
@@ -4082,6 +4127,7 @@ class WordLayoutEngine {
           tableX,
           tableWidth,
           flow?.sectionIndex ?? 0,
+          spacing: spacing,
           repeatHeader: repeatHeader,
         );
         cursorY = laid.y;
@@ -4119,6 +4165,7 @@ class WordLayoutEngine {
             nextBlock: nextBlock,
             insets: insets,
             adaptPadding: adaptPadding,
+            spacing: spacing,
           );
           while (cursorY + rowHeight + _minimumNotes(rowNotes, section, idx) >
                   _bodyBottom(section, idx) &&
@@ -4159,7 +4206,8 @@ class WordLayoutEngine {
             (current.isNotEmpty ||
                 currentFrames.isNotEmpty ||
                 _noteReserve(idx) > 0) &&
-            cursorY + (exactHeight ?? insets.top + 12) > pageBottom) {
+            cursorY + (exactHeight ?? insets.top + 12) + rowSpacing >
+                pageBottom) {
           pages.add(
             _makePage(
               section,
@@ -4191,6 +4239,7 @@ class WordLayoutEngine {
             nextBlock: nextBlock,
             insets: insets,
             adaptPadding: adaptPadding,
+            spacing: spacing,
           );
           if (cursorY + estimated > pageBottom) {
             pages.add(
@@ -4229,13 +4278,14 @@ class WordLayoutEngine {
                   nextBlock: nextBlock,
                   insets: insets,
                   adaptPadding: adaptPadding,
+                  spacing: spacing,
                   firstBlockOnly: true,
                 )
               : fullRowHeight;
           cursorY = repeatHeader(idx, cursorY, minimum);
         }
         final double rowStartY = cursorY;
-        var rowBottom = rowStartY;
+        var rowBottom = rowStartY + rowSpacing;
         var x = rtl ? tableX + tableWidth : tableX;
         var gridCol = 0;
         final int rowFrameStart = currentFrames.length;
@@ -4252,10 +4302,6 @@ class WordLayoutEngine {
               })
             >[];
         var needsContinue = false;
-        final capture = identical(table, _captureTallCells?.table)
-            ? _captureTallCells
-            : null;
-
         for (int c = 0; c < row.cells.length; c++) {
           final lineStart = current.length;
           final frameStart = currentFrames.length;
@@ -4271,14 +4317,18 @@ class WordLayoutEngine {
           for (int k = 0; k < span; k++) {
             colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
           }
+          final (leading, trailing) = spacing.horizontal(c, row.cells.length);
+          final leftSpacing = rtl ? trailing : leading;
+          final rightSpacing = rtl ? leading : trailing;
+          final frameWidth = colW - leading - trailing;
           final cellInsets = _insetsWithinCell(
             cell,
             insets,
-            colW,
-            adaptPadding: adaptPadding,
+            frameWidth,
+            adaptPadding: adaptPadding || spacing.half > 0,
           );
           final contentWidth = _tableCellContentWidth(
-            colW,
+            frameWidth,
             cellInsets.horizontal,
           );
           if (rtl) {
@@ -4287,7 +4337,8 @@ class WordLayoutEngine {
           final int cellParaStart = cellParagraphStarts[c];
           final int cellParagraphCount = blockParagraphOffsets[c].last;
           var cellPara = cellParaStart + blockParagraphOffsets[c][nextBlock[c]];
-          var cellY = rowStartY + cellInsets.top;
+          final cellTop = rowStartY + spacing.top + cellInsets.top;
+          var cellY = cellTop;
           final firstBlock = nextBlock[c];
           final blocks = rowBlocks[c];
           final fittedParagraph = _fittedCellParagraph(cell, blocks);
@@ -4307,7 +4358,7 @@ class WordLayoutEngine {
             if (allowBreak &&
                 canSplitRow &&
                 blockY + blockH > pageBottom &&
-                cellY > rowStartY + cellInsets.top + 0.5) {
+                cellY > cellTop + 0.5) {
               needsContinue = true;
               break;
             }
@@ -4317,7 +4368,7 @@ class WordLayoutEngine {
             if (allowBreak &&
                 canSplitRow &&
                 bi + 1 < blocks.length &&
-                cellY > rowStartY + cellInsets.top + 0.5 &&
+                cellY > cellTop + 0.5 &&
                 blockY + blockH <= pageBottom) {
               final WmlBlock nextBlock = blocks[bi + 1];
               if (_listOrphanPair(block, nextBlock)) {
@@ -4348,7 +4399,7 @@ class WordLayoutEngine {
               idx,
               blockY,
               cellPara,
-              originX: x + cellInsets.left,
+              originX: x + leftSpacing + cellInsets.left,
               maxWidth: contentWidth,
               wrapText: cell.noWrap != true,
               fitText: identical(block, fittedParagraph),
@@ -4358,7 +4409,7 @@ class WordLayoutEngine {
             bi++;
           }
           nextBlock[c] = bi;
-          final usedBottom = cellY + cellInsets.bottom;
+          final usedBottom = cellY + cellInsets.bottom + spacing.bottom;
           rowBottom = math.max(rowBottom, usedBottom);
           final alignment = cell.verticalAlignment;
           if (alignment != null && alignment != WmlCellVerticalAlignment.top) {
@@ -4389,10 +4440,12 @@ class WordLayoutEngine {
           {
             rowFrames.add(
               LaidOutBox(
-                x: x,
-                y: rowStartY,
-                width: colW,
+                x: x + leftSpacing,
+                y: rowStartY + spacing.top,
+                width: frameWidth,
                 height: 0,
+                tableCellInsetLeft: leftSpacing,
+                tableCellInsetRight: rightSpacing,
                 fillColor: cell.vMerge == WmlVMerge.cont
                     ? null
                     : WordTable.cellFill(
@@ -4442,8 +4495,9 @@ class WordLayoutEngine {
         }
 
         final double minH = sliceStart ? (row.height ?? 0) : 0;
-        final double height =
-            exactHeight ?? math.max(minH, rowBottom - rowStartY);
+        final double height = exactHeight == null
+            ? math.max(minH + rowSpacing, rowBottom - rowStartY)
+            : exactHeight + rowSpacing;
         if (sliceStart && !needsContinue) {
           for (final placement in verticalOffsets) {
             final extra = rowStartY + height - placement.usedBottom;
@@ -4468,7 +4522,14 @@ class WordLayoutEngine {
           }
         }
         for (final LaidOutBox frame in rowFrames) {
-          frame.height = height;
+          frame.height = height - rowSpacing;
+          if (spacing.half > 0) {
+            frame.tableRowGeometry = (
+              row: rowIndex,
+              y: rowStartY,
+              height: height,
+            );
+          }
           // Close the bottom edge of a mid-row split on both columns so the
           // page break matches Word's continuous table grid.
           if (needsContinue && frame.strokeBottom == false) {
@@ -4631,9 +4692,11 @@ class WordLayoutEngine {
     required List<int> nextBlock,
     required WmlTableCellInsets insets,
     required bool adaptPadding,
+    required _TableSpacing spacing,
     bool firstBlockOnly = false,
   }) {
-    if (row.exactHeight case final height?) return height;
+    final rowSpacing = spacing.vertical;
+    if (row.exactHeight case final height?) return height + rowSpacing;
     var rowBottom = 0.0;
     var gridCol = 0;
     for (int c = 0; c < row.cells.length; c++) {
@@ -4643,13 +4706,18 @@ class WordLayoutEngine {
       for (int k = 0; k < span; k++) {
         colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
       }
+      final (leading, trailing) = spacing.horizontal(c, row.cells.length);
+      final frameWidth = colW - leading - trailing;
       final cellInsets = _insetsWithinCell(
         cell,
         insets,
-        colW,
-        adaptPadding: adaptPadding,
+        frameWidth,
+        adaptPadding: adaptPadding || spacing.half > 0,
       );
-      final contentWidth = _tableCellContentWidth(colW, cellInsets.horizontal);
+      final contentWidth = _tableCellContentWidth(
+        frameWidth,
+        cellInsets.horizontal,
+      );
       var cellY = cellInsets.top;
       final blocks = WordTree.visibleBlocks(cell.blocks).toList();
       final fittedParagraph = _fittedCellParagraph(cell, blocks);
@@ -4672,7 +4740,7 @@ class WordLayoutEngine {
       rowBottom = math.max(rowBottom, cellY + cellInsets.bottom);
       gridCol += span;
     }
-    return math.max(row.height ?? 0, rowBottom);
+    return math.max(row.height ?? 0, rowBottom) + rowSpacing;
   }
 
   static double _tableCellContentWidth(double width, double margin) {

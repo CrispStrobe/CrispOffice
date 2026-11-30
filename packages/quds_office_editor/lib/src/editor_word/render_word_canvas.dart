@@ -6453,9 +6453,17 @@ class _TableGeom {
 
   /// add API.
   void add(LaidOutBox box) {
-    final Rect rect = Rect.fromLTWH(box.x, box.y, box.width, box.height);
-    bounds = bounds == Rect.zero ? rect : bounds.expandToInclude(rect);
     final geometry = box.tableRowGeometry;
+    final Rect rect = Rect.fromLTRB(
+      box.tableGridLeft,
+      math.min(box.y, geometry?.y ?? box.y),
+      box.tableGridRight,
+      math.max(
+        box.y + box.height,
+        geometry == null ? box.y + box.height : geometry.y + geometry.height,
+      ),
+    );
+    bounds = bounds == Rect.zero ? rect : bounds.expandToInclude(rect);
     final int row = geometry?.row ?? box.tableRow ?? 0;
     final int col = box.tableGridCol ?? box.tableCol ?? 0;
     final rowTop = geometry?.y ?? rect.top;

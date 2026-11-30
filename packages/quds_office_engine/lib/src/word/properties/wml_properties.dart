@@ -995,7 +995,7 @@ class WmlTableProps {
   /// cellMargin API.
   double cellMargin;
 
-  /// Direct DOCX spacing between adjacent cells, in twentieths of a point.
+  /// Direct DOCX spacing inset per side, in twentieths of a point.
   int? cellSpacingTwips;
 
   /// Spacing inherited from the active native table style.

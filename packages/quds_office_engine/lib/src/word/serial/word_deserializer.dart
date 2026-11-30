@@ -5871,6 +5871,7 @@ class _NativeMoveRange {
 
 int? _readCellSpacingTwips(XmlPullReader reader) {
   final type = reader.getAttribute('type', namespaceUri: OfficeNamespaces.w);
+  if (type == 'nil' || type == 'auto' || type == 'pct') return 0;
   final width = int.tryParse(
     reader.getAttribute('w', namespaceUri: OfficeNamespaces.w) ?? '',
   );

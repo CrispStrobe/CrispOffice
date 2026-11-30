@@ -1,5 +1,22 @@
 part of 'word_layout.dart';
 
+class _TableSpacing {
+  const _TableSpacing({
+    required this.half,
+    required this.top,
+    required this.bottom,
+  });
+
+  final double half;
+  final double top;
+  final double bottom;
+
+  double get vertical => top + bottom;
+
+  (double, double) horizontal(int cell, int count) =>
+      (cell == 0 ? 2 * half : half, cell == count - 1 ? 2 * half : half);
+}
+
 class _TallCellContent {
   _TallCellContent(
     this.lines,
@@ -56,6 +73,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   double x,
   double width,
   int sectionIndex, {
+  required _TableSpacing spacing,
   required double Function(int page, double top, double bodyHeight)
   repeatHeader,
 }) {
@@ -106,7 +124,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
         )
         .._deferredContainedFrames = deferredFrames
         .._deferredContainedVisuals = deferredVisuals
-        .._captureTallCells = (table: rowTable, cells: cells)
+        .._captureTallCells = (table: rowTable, cells: cells, spacing: spacing)
         .._inheritedNoteNumbering = owner._noteNumbering
         .._containedPhysicalSection = owner._containedPhysicalSection ?? section
         .._containedTableDepth = math.max(0, owner._containedTableDepth - 1)
@@ -119,8 +137,9 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   final paragraphs = storyDocument.paragraphs.toList();
   final lines = laid.pages.single.lines;
   final frames = laid.pages.single.frames;
-  final top = frames.map((f) => f.y).reduce(math.min);
-  final bottom = frames.map((f) => f.y + f.height).reduce(math.max);
+  final top = frames.map((f) => f.y).reduce(math.min) - spacing.top;
+  final bottom =
+      frames.map((f) => f.y + f.height).reduce(math.max) + spacing.bottom;
   final story = _NoteStory(lines, frames, bottom);
   final wholeRow = _TallCellContent(
     lines,
@@ -330,7 +349,10 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
           bottom,
           isNoteContent: false,
         );
-        copy.height = height;
+        final topGap = first ? spacing.top : 0.0;
+        final bottomGap = last ? spacing.bottom : 0.0;
+        copy.y = cursor + topGap;
+        copy.height = math.max(0, height - topGap - bottomGap);
         copy.strokeTop = copy.strokeTop && first;
         copy.strokeBottom = copy.strokeBottom && last;
         if (copy.tableRowGeometry case final geometry?) {

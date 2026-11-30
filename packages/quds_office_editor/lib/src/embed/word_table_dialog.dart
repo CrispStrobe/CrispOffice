@@ -416,6 +416,8 @@ Future<void> showWordTableLayoutDialog(
         ? widths[gridColumn]
         : cell.width;
     var rowHeight = row.height == 0 ? null : row.height;
+    final initialSpacing = WordTable.cellSpacingPoints(row.cellSpacingTwips);
+    var spacing = initialSpacing;
     var exact = row.heightIsExact;
     var allowBreak = !row.cantSplit;
     double? width;
@@ -477,6 +479,24 @@ Future<void> showWordTableLayoutDialog(
             'Blank sizes to content',
             'Leer passt an den Inhalt an',
             'اتركه فارغًا لملاءمة المحتوى',
+          ),
+        ),
+        _number(
+          tr,
+          tr(
+            'Row cell spacing (pt)',
+            'Zellabstand der Zeile (pt)',
+            'تباعد خلايا الصف (نقطة)',
+          ),
+          spacing,
+          (n) => spacing = n,
+          min: 0,
+          max: WordTable.maxCellSpacingPoints,
+          optional: true,
+          hint: tr(
+            'Use inherited spacing',
+            'Geerbten Zellabstand verwenden',
+            'استخدام التباعد الموروث',
           ),
         ),
         _check(
@@ -652,6 +672,7 @@ Future<void> showWordTableLayoutDialog(
         rowHeight: rowHeight,
         exactHeight: exact,
         allowRowBreak: allowBreak,
+        cellSpacing: spacing == initialSpacing ? null : (points: spacing),
         columnWidth: width,
         textAlignment: alignment,
         updateAppearance: (cell) {
@@ -720,6 +741,10 @@ Future<void> showWordTableLayoutDialog(
   var alignment = properties.alignment;
   var margin = properties.cellMargin;
   var indent = properties.leadingIndent;
+  final initialSpacing = WordTable.cellSpacingPoints(
+    properties.cellSpacingTwips,
+  );
+  var spacing = initialSpacing;
   var borders = properties.borders;
   var rtl = properties.rightToLeft;
   var fill = properties.fillColor;
@@ -807,6 +832,20 @@ Future<void> showWordTableLayoutDialog(
         min: 0,
         max: math.max(100, margin),
       ),
+      _number(
+        tr,
+        tr('Cell spacing (pt)', 'Zellabstand (pt)', 'تباعد الخلايا (نقطة)'),
+        spacing,
+        (n) => spacing = n,
+        min: 0,
+        max: WordTable.maxCellSpacingPoints,
+        optional: true,
+        hint: tr(
+          'Use table style',
+          'Tabellenstil verwenden',
+          'استخدام نمط الجدول',
+        ),
+      ),
       _check(
         tr('Show borders', 'Rahmen anzeigen', 'إظهار الحدود'),
         borders,
@@ -887,6 +926,7 @@ Future<void> showWordTableLayoutDialog(
       leadingIndent: indent == properties.leadingIndent
           ? null
           : (points: indent),
+      cellSpacing: spacing == initialSpacing ? null : (points: spacing),
       relativeWidth: percent == initialPercent ? null : (percent: percent),
       metadata: (title: title, description: description),
       appearance: (

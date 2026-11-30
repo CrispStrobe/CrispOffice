@@ -435,7 +435,6 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
 - DOCX round-trips direct table and row spacing and row-specific table
   exceptions. Inherited style spacing, row exceptions, and explicit zero
   overrides participate in deciding whether to resolve a border conflict.
-  Visible gaps and a spacing control remain open.
   [Word cell spacing](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellspacing?view=openxml-3.0.1)
 - DOCX table formulas support six numeric comparisons, TRUE, FALSE, and
   three-argument IF. CrispOffice validates both branches and evaluates
@@ -457,14 +456,48 @@ python3 tool/office-validation/test_writer_shared_borders_live.py \
   --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice "$fixture_dir"
 ```
 
+### Visible table spacing and layout controls
+
+- Table Layout edits the default gap between cells. Cell Layout can set a
+  row override, including explicit zero. A blank field restores inheritance.
+  Both controls display the full gap in points. WordprocessingML stores one
+  side of the gap in twentieths of a point.
+  [Word table spacing](https://learn.microsoft.com/en-us/office/vba/api/word.table.spacing)
+- The editor and PDF share cell gap geometry. Inner gaps sit between adjacent
+  cells and the first and last cells have the full gap on the outside. Text
+  wraps in the remaining cell width. Logical grid widths still drive relative
+  sizing and resize handles. Repeated headers, tall row fragments, and vertical
+  merges with uniform spacing retain their boundaries.
+- In tables with mixed spacing, a zero-gap row still resolves its own shared
+  borders. Native `nil`, `auto`, and `pct` spacing declarations override
+  inherited nonzero gaps with zero.
+  [Word row spacing compatibility rules](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/6258617e-410c-4d38-898e-b9cda572b9fa)
+- Microsoft Word 16.111.1 reported a 24-point gap for a native value of 240.
+  Poppler measured the 24-point inner and outer gaps in rendered Word and
+  CrispOffice PDFs. AutoFit expansion, matching distinct row overrides inside
+  existing text margins, and independent outer table borders remain open.
+
+The engine test writes `crisp-baseline.pdf` and `crisp-spacing.pdf` when
+`CRISP_WRITER_SPACING_DIR` is set. The live comparison also takes a
+`word-baseline.pdf` and `word-spaced.pdf` exported by Microsoft Word from
+two identical two-row, two-column tables with a solid `#EEEEEE` fill and
+spacing values of 0 and 24 points.
+
+```sh
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_SPACING_DIR="$fixture_dir" \
+    dart run test test/word_table_spacing_layout_test.dart)
+python3 tool/office-validation/test_writer_table_spacing_live.py "$fixture_dir"
+```
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Add style selection and condition toggles.
-   Resolve borders across partially overlapping edges and merged cells,
-   implement visible cell spacing, and validate the remaining native sizing
-   rules with cross-application fixtures.
+   Resolve borders across partially overlapping edges and merged cells.
+   Match AutoFit and mixed-spacing geometry in native tables and validate
+   the remaining sizing rules with cross-application fixtures.
 3. Advanced table formulas. Extend logical functions and localized number
    parsing and formatting. Expand ODT formula exchange to cover additional
    operators, number styles, and merged grids.

@@ -13,6 +13,24 @@ enum WordTableAutoFit { contents, window, fixed }
 
 /// Locate and mutate Word tables (insert / delete rows and columns).
 abstract final class WordTable {
+  /// Effective native spacing after applying the row, table and style settings.
+  static int cellSpacingTwips(WmlTable table, {WmlTableRow? row}) =>
+      row?.cellSpacingTwips ??
+      row?.tableSpacingExceptionTwips ??
+      table.properties.cellSpacingTwips ??
+      table.properties.styleCellSpacingTwips ??
+      0;
+
+  /// Word stores the inset on one side of a cell. The spacing control
+  /// presents the distance across two adjoining insets.
+  static double? cellSpacingPoints(int? twips) =>
+      twips == null ? null : twipsToPoints(twips) * 2;
+
+  static int? pointsToCellSpacingTwips(double? points) =>
+      points == null ? null : pointsToTwips(points / 2);
+
+  static const maxCellSpacingPoints = 3276.7;
+
   /// Applicable regions, from lowest to highest Word style precedence.
   static Iterable<String> styleRegions(
     WmlTable table,

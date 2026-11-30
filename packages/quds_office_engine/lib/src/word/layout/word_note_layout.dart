@@ -485,6 +485,8 @@ LaidOutBox _noteBox(
     tableRow: b.tableRow,
     tableCol: b.tableCol,
     tableGridCol: b.tableGridCol,
+    tableCellInsetLeft: b.tableCellInsetLeft,
+    tableCellInsetRight: b.tableCellInsetRight,
     // Keep a zero-height record when this visible merge fragment has no
     // physical origin row in the slice. Falling back to its master tableRow
     // would invent that earlier row on a later note or tall-row page.
