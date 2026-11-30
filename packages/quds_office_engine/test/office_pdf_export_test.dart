@@ -1147,6 +1147,28 @@ void main() {
     },
   );
 
+  test('an oversized print column does not widen later pages', () {
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..printArea = SmlRange.parse('A1:C1')
+      ..setColumnWidth(0, 800)
+      ..setColumnWidth(1, 360)
+      ..setColumnWidth(2, 360);
+    for (final (col, label) in ['Wide', 'Second', 'Third'].indexed) {
+      sheet.cell(SmlCellRef(col, 0)).value = label;
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet])),
+    );
+    expect(pdf.pageCount, 3);
+    for (final (page, label) in ['Wide', 'Second', 'Third'].indexed) {
+      expect(
+        pdf.displayList(page).runs.map((run) => run.text),
+        contains(label),
+      );
+    }
+  });
+
   test('XLSX print uses the Normal digit rounded in points', () {
     final source = OpcPackage.openBytes(
       File(

@@ -1863,6 +1863,17 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.scalePercentOverride == null;
+    final scaledLegacyArialRows =
+        useGridOrigin &&
+        !fit &&
+        fixedPrintPercent < 100 &&
+        normalFontFamily == 'arial' &&
+        normalFont?.sizePoints == 10 &&
+        (gridDefault - 12.8).abs() < 1e-8 &&
+        setup.paperSize == 9 &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null;
     final fractionalCalibriGrid = (gridDefault - 14.4).abs() < 1e-8;
     final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
     final calibri11Grid =
@@ -1957,11 +1968,15 @@ abstract final class OfficePdfExport {
           normalFontFamily == 'calibri' &&
           normalFont?.sizePoints == 12 &&
           stored == stored.roundToDouble();
-      var needed = cachedGridAllowance
-          ? stored - 1
-          : hasThickBorder
-          ? (stored - 1e-9).ceilToDouble()
-          : stored.roundToDouble();
+      final thickAllowance =
+          scaledLegacyArialRows && hasThickBorder && stored == 16 ? 1 : 0;
+      var needed =
+          (cachedGridAllowance
+              ? stored - 1
+              : hasThickBorder
+              ? (stored - 1e-9).ceilToDouble()
+              : stored.roundToDouble()) +
+          thickAllowance;
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
       bool canRefitText(SmlCell cell) =>
@@ -2003,6 +2018,28 @@ abstract final class OfficePdfExport {
           largestPopulatedFont = math.max(largestPopulatedFont, cell.fontSize);
         } else if (cell.fontSize > (largestBlank?.fontSize ?? 0)) {
           largestBlank = cell;
+        }
+      }
+      if (scaledLegacyArialRows &&
+          largestCell?.fontSize == 12 &&
+          book.styles?.familyAt(largestCell!.styleIndex)?.toLowerCase() ==
+              'arial') {
+        // This cache stores 12-point Arial wrapped lines at 15.475 points
+        // per line. The printable line uses a whole-point pitch.
+        const cachedPitch = 15.475;
+        final cachedLines = (stored / cachedPitch).round();
+        if (cachedLines > 1 &&
+            (stored - cachedLines * cachedPitch).abs() < 1e-8 &&
+            cells.values.any(
+              (cell) =>
+                  cell.hasContent &&
+                  cell.fontSize == 12 &&
+                  wraps(cell, cell.asString),
+            )) {
+          needed = math.max(
+            needed,
+            (cachedLines * (nativeLineAdvance(12) + 2)).toDouble(),
+          );
         }
       }
       if (!hasThickBorder &&
@@ -2254,7 +2291,7 @@ abstract final class OfficePdfExport {
                 .toDouble(),
           );
         }
-        needed = math.max(needed, measured.toDouble());
+        needed = math.max(needed, (measured + thickAllowance).toDouble());
       }
       return math.min(409.5, refittedHeight > 0 ? refittedHeight : needed);
     }
@@ -3130,6 +3167,8 @@ abstract final class OfficePdfExport {
           null when snapScaledChartGrid && setup?.centerVertically == false =>
             ((top + 1e-9).floor() / scale - 1e-9).ceil() * scale,
           null when nativeScaledArialRows => scaledRowTop * scale,
+          null when scaledLegacyArialRows =>
+            (top.floor() / scale - 1e-9).ceil() * scale,
           null when useGridOrigin && arial12Grid =>
             (top / scale + 1e-9).floor() * scale,
           _ => top,
@@ -4016,6 +4055,12 @@ abstract final class OfficePdfExport {
                       (align == _TextAlign.auto || align == _TextAlign.left);
                   final nativeRightInset = switch (align) {
                     _TextAlign.right => 3,
+                    _TextAlign.center
+                        when scaledLegacyArialRows &&
+                            wrap &&
+                            family == 'arial' &&
+                            stored.fontSize == 12 =>
+                      3,
                     _TextAlign.auto || _TextAlign.left
                         when fitTrailingSpaces || scaledRichWrap =>
                       3,
@@ -4435,9 +4480,12 @@ abstract final class OfficePdfExport {
         bands.add((start: start, end: i - 1));
         start = i;
         used = 0;
-        if (repeatAfter != null && i > repeatAfter.lastRow) {
-          limit = math.max(next, budget - repeatAfter.height);
-        }
+        final titleReserve = repeatAfter != null && i > repeatAfter.lastRow
+            ? repeatAfter.height
+            : 0.0;
+        // An oversized row or column gets its own band. Recalculate the
+        // limit so its expanded budget does not carry into the next page.
+        limit = math.max(next, budget - titleReserve);
       }
       used += next;
     }
