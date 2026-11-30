@@ -1825,6 +1825,36 @@ abstract final class OfficePdfExport {
     final calibri11Grid =
         normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
     final calibri1495Grid = calibri11Grid && (gridDefault - 14.95).abs() < 1e-8;
+    final authoredFit =
+        authoredRows && setup?.fitToPage == true && options.fitOverride == null;
+    final fitHeight = options.fitWidthOnly
+        ? 0
+        : options.fitOverride == true
+        ? 1
+        : setup?.fitToHeight ?? 1;
+    final snapWidthFitOrigin =
+        fit && authoredFit && calibri1495Grid && fitWidth > 0 && fitHeight == 0;
+    final snapScaledChartGrid =
+        snapWidthFitOrigin ||
+        (useGridOrigin &&
+            calibri1495Grid &&
+            !fit &&
+            fixedPrintPercent >= 10 &&
+            fixedPrintPercent < 100 &&
+            options.scalePercentOverride == null &&
+            options.paperOverride == null &&
+            sheet.drawings.any(
+              (drawing) => drawing.twoCellEnd != null && drawing.visual.isChart,
+            ));
+    final projectScaledChartAnchors =
+        snapScaledChartGrid &&
+        area == null &&
+        !rtl &&
+        !showHeadings &&
+        setup?.centerHorizontally == false &&
+        setup?.centerVertically == false &&
+        options.marginOverride == null &&
+        options.paperOverride == null;
     final rowMeasure = _PageSink(0, 0, pack, images);
     int nativeLineAdvance(double size) => (size * 1.25 - 1e-9).ceil();
     bool nativeBottomLines(SmlCell cell, String text) =>
@@ -2247,9 +2277,8 @@ abstract final class OfficePdfExport {
         useGridOrigin &&
         calibri1495Grid &&
         !sheet.importedDefaultRowHeightIsCustom &&
-        setup.paperSize == 9 &&
-        !fit &&
-        fixedPrintPercent == 100 &&
+        (snapScaledChartGrid ||
+            (setup.paperSize == 9 && !fit && fixedPrintPercent == 100)) &&
         options.paperOverride == null;
     double printRowHeight(int row) {
       final defaultPixels = sheet.effectiveDefaultRowHeightPx;
@@ -2271,13 +2300,15 @@ abstract final class OfficePdfExport {
       // This grid stores dimensions in a screen cache. Excel drops the
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
-      final projectCachedHeight = projectCachedCalibriRows && explicitHeight;
+      final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      final projectCachedHeight =
+          projectCachedCalibriRows &&
+          explicitHeight &&
+          (!snapScaledChartGrid || automaticHeight);
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
-      if (authoredRows &&
-          pixels > 0 &&
-          sheet.hasImportedAutomaticRowHeight(row)) {
+      if (authoredRows && pixels > 0 && automaticHeight) {
         return automaticRowHeight(row, points);
       }
       if (projectCachedHeight) return points;
@@ -2380,12 +2411,7 @@ abstract final class OfficePdfExport {
     final double usableH =
         pageH - top - bottom - band - (setup == null ? 16 : 0);
     var scale = fixedPrintPercent.clamp(10, 400) / 100;
-    var snapWidthFitOrigin = false;
     if (fit) {
-      final authoredFit =
-          authoredRows &&
-          setup?.fitToPage == true &&
-          options.fitOverride == null;
       var repeatedWidth = 0.0;
       if (sheet.printTitleCols case final titles? when authoredFit) {
         for (var col = titles.minCol; col <= titles.maxCol; col++) {
@@ -2396,13 +2422,6 @@ abstract final class OfficePdfExport {
       final needW =
           colPts.fold<double>(0, (a, b) => a + b) + repeatedWidth * fitWidth;
       final needH = rowPts.fold<double>(0, (a, b) => a + b);
-      final fitHeight = options.fitWidthOnly
-          ? 0
-          : options.fitOverride == true
-          ? 1
-          : setup?.fitToHeight ?? 1;
-      snapWidthFitOrigin =
-          authoredFit && calibri1495Grid && fitWidth > 0 && fitHeight == 0;
       scale = 1;
       if (fitWidth > 0 && needW > 0) {
         // Excel allows a two-point horizontal clearance on each authored
@@ -2489,9 +2508,17 @@ abstract final class OfficePdfExport {
     }
     final nativeDrawings =
         <SmlDrawing, ({double x, double y, double right, double bottom})>{};
+    double chartRowOffset(double offset) {
+      // Within a row the printer retains the fractional marker position.
+      // It takes one point off per 15 points of vertical screen offset,
+      // rounding the correction independently of the marker.
+      return offset - (offset / 15).round();
+    }
+
     for (final drawing in sheet.drawings) {
       final end = drawing.twoCellEnd;
       if (end == null) continue;
+      final projectChart = projectScaledChartAnchors && drawing.visual.isChart;
       // A custom print area may omit the starting or ending cell. Project
       // out-of-area markers from the nearest edge so the visible slice prints.
       double markerPosition(
@@ -2510,15 +2537,18 @@ abstract final class OfficePdfExport {
       final x =
           markerPosition(drawing.col, minCol, columnOffsets, sheet.columnLeft) +
           _sheetPxToPt(drawing.offsetX) * scale;
+      final startRowOffset = _sheetPxToPt(drawing.offsetY);
+      final endRowOffset = DrawingmlVisualIo.emuToPoints(end.rowEmu);
       final y =
           markerPosition(drawing.row, minRow, rowOffsets, sheet.rowTop) +
-          _sheetPxToPt(drawing.offsetY) * scale;
+          (projectChart ? chartRowOffset(startRowOffset) : startRowOffset) *
+              scale;
       final right =
           markerPosition(end.col, minCol, columnOffsets, sheet.columnLeft) +
           DrawingmlVisualIo.emuToPoints(end.colEmu) * scale;
       final bottom =
           markerPosition(end.row, minRow, rowOffsets, sheet.rowTop) +
-          DrawingmlVisualIo.emuToPoints(end.rowEmu) * scale;
+          (projectChart ? chartRowOffset(endRowOffset) : endRowOffset) * scale;
       if (right > x && bottom > y) {
         nativeDrawings[drawing] = (x: x, y: y, right: right, bottom: bottom);
       }
@@ -2886,7 +2916,7 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
-          } else if (snapWidthFitOrigin ||
+          } else if (snapScaledChartGrid ||
               (fit && arial12Grid && options.fitOverride == null)) {
             printLeft = (left / scale).ceil() * scale;
           } else if (!fit && options.scalePercentOverride == null) {
@@ -2905,8 +2935,8 @@ abstract final class OfficePdfExport {
         final gridRight =
             (rtl ? pageW - right - gutter : pageW - right) - horizontalInset;
         final gridTop = switch (options.marginOverride) {
-          null when snapWidthFitOrigin && setup?.centerVertically == false =>
-            (top / scale - 1e-9).ceil() * scale,
+          null when snapScaledChartGrid && setup?.centerVertically == false =>
+            ((top + 1e-9).floor() / scale - 1e-9).ceil() * scale,
           null when useGridOrigin && arial12Grid =>
             (top / scale + 1e-9).floor() * scale,
           _ => top,
@@ -3844,14 +3874,22 @@ abstract final class OfficePdfExport {
         for (final SmlDrawing drawing in sheet.drawings) {
           final native = nativeDrawings[drawing];
           if (native != null) {
-            final x = rtl
-                ? gridRight + bandOffset - native.right
-                : gridLeft + native.x - bandOffset;
-            final y = bodyY + native.y - rowOffsets[bandStartAbs - minRow];
+            // Fitted chart frames start one unscaled point before the
+            // printed cell grid. Extend the drawing clip to that edge.
+            final inset = projectScaledChartAnchors && drawing.visual.isChart
+                ? scale
+                : 0.0;
+            final x =
+                (rtl
+                    ? gridRight + bandOffset - native.right
+                    : gridLeft + native.x - bandOffset) -
+                inset;
+            final y =
+                bodyY + native.y - rowOffsets[bandStartAbs - minRow] - inset;
             final width = native.right - native.x;
             final height = native.bottom - native.y;
-            final clipLeft = math.max(x, printedLeft);
-            final clipTop = math.max(y, bodyY);
+            final clipLeft = math.max(x, printedLeft - inset);
+            final clipTop = math.max(y, bodyY - inset);
             final clipRight = math.min(x + width, printedLeft + printedWidth);
             final clipBottom = math.min(
               y + height,

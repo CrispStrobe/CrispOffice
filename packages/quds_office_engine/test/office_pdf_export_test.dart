@@ -2213,6 +2213,71 @@ void main() {
     }
   });
 
+  test('width-fitted chart anchors use the projected Calibri print grid', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Drawing', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        fitToPage: true,
+        fitToHeight: 0,
+        marginTopIn: .97,
+        marginLeftIn: .75,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95)
+      ..setColumnWidth(0, 960)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(16.55),
+        automatic: true,
+      );
+    sheet.cellA1('A1').value = 'Title';
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 0,
+        row: 1,
+        offsetY: 10,
+        importedEndMarker: (col: 0, row: 6, colEmu: 2540000, rowEmu: 0),
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.chartPie,
+          title: 'Chart',
+          points: [ChartPoint(label: 'A', value: 1)],
+        ),
+      ),
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final anchor = RegExp(
+      r'([\d.]+) 0 0 \1 ([\d.]+) ([\d.]+) cm\s+1 1 1 rg\s+0 0 [\d.]+ [\d.]+ re',
+    );
+    RegExpMatch chartOrigin() =>
+        anchor.firstMatch(_inflated(OfficePrint.workbook(book)).join())!;
+    final origin = chartOrigin();
+    final scale = double.parse(origin[1]!);
+    expect(scale, lessThan(1));
+    expect(
+      double.parse(origin[2]!),
+      closeTo(((54 / scale).ceil() - 1) * scale, .005),
+    );
+    // The first printed row is 15 points, the 7.5-point marker projects
+    // to 6.5 points, and drawings start one point before the grid.
+    expect(
+      double.parse(origin[3]!),
+      closeTo(((69 / scale).ceil() + 15 + 6.5 - 1) * scale, .005),
+    );
+    book.firstSheet.pageSetup!
+      ..fitToPage = false
+      ..scale = (scale * 100).round();
+    expect(chartOrigin().groups([1, 2, 3]), origin.groups([1, 2, 3]));
+  });
+
   test('11-point Carlito uses a 14-point automatic print row', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
