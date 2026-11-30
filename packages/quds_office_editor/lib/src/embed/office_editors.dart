@@ -1029,6 +1029,18 @@ class _QudsWordEditorState extends State<QudsWordEditor>
             ),
           );
         }
+      case 'tableFormula':
+        if ((hit.table, hit.tableRow, hit.tableCol) case (
+          final table?,
+          final row?,
+          final column?,
+        )) {
+          unawaited(
+            showWordTableFormulaDialog(context, _c, table, row, column),
+          );
+        }
+      case 'recalculateTableFormulas':
+        _c.recalculateTableFormulas();
       case 'insertRowAbove':
         _c.insertTableRow(after: false, table: hit.table, row: hit.tableRow);
       case 'convertTableToText':

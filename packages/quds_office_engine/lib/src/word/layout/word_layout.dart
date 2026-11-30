@@ -569,17 +569,40 @@ class LaidOutBox {
             weight: stroke ?? weight,
             color: color,
           );
-      if (style == 'double') {
-        yield segment(0, length, offset: -weight / 3, stroke: weight / 3);
-        yield segment(0, length, offset: weight / 3, stroke: weight / 3);
-      } else if (style == 'dotted' || style == 'dashed') {
-        final dash = math.max(
-          length / 2048,
-          weight * (style == 'dotted' ? 1 : 4),
-        );
-        final gap = math.max(1.0, weight * 2);
-        for (var pos = 0.0; pos < length; pos += dash + gap) {
-          yield segment(pos, math.min(length, pos + dash));
+      if (style == 'double' || style == 'triple') {
+        final count = style == 'double' ? 2 : 3;
+        final unit = weight / (count * 2 - 1);
+        for (var line = 0; line < count; line++) {
+          yield segment(
+            0,
+            length,
+            offset: (2 * line - count + 1) * unit,
+            stroke: unit,
+          );
+        }
+      } else if (const {
+        'dotted',
+        'dashed',
+        'dashSmallGap',
+        'dotDash',
+        'dotDotDash',
+      }.contains(style)) {
+        final pattern = switch (style) {
+          'dotted' => const [1, 2],
+          'dashSmallGap' => const [2, 1],
+          'dotDash' => const [4, 2, 1, 2],
+          'dotDotDash' => const [4, 2, 1, 2, 1, 2],
+          _ => const [4, 2],
+        };
+        final unit = math.max(weight, length / 2048);
+        final minimumGap = style == 'dotted' || style == 'dashed' ? 1.0 : 0.0;
+        var position = 0.0;
+        while (position < length) {
+          for (var i = 0; i < pattern.length && position < length; i += 2) {
+            final end = position + unit * pattern[i];
+            yield segment(position, math.min(length, end));
+            position = end + math.max(minimumGap, unit * pattern[i + 1]);
+          }
         }
       } else if (style != 'nil' && style != 'none') {
         yield segment(0, length);

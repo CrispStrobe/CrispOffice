@@ -882,11 +882,61 @@ Map<WmlCellEdge, String> _edgeNames(_Label tr) => {
   WmlCellEdge.right: tr('Right', 'Rechts', 'يمين'),
 };
 
+/// Edits a formula in the addressed cell without overwriting other content.
+Future<void> showWordTableFormulaDialog(
+  BuildContext context,
+  WordEditorController controller,
+  WmlTable table,
+  int row,
+  int column,
+) async {
+  if (!controller.canSetTableFormula(table, row, column)) return;
+  final tr = _labels(controller);
+  final document = controller.document;
+  final cell = table.rows[row].cells[column];
+  var code = WordTableFormulas.field(cell)?.fieldInstruction ?? '=SUM(ABOVE)';
+  final accepted = await _showForm(
+    context,
+    tr,
+    title: controller.config.strings.tableFormula,
+    fields: [
+      TextFormField(
+        autofocus: true,
+        initialValue: code,
+        decoration: InputDecoration(
+          labelText: tr('Formula', 'Formel', 'الصيغة'),
+        ),
+        onSaved: (text) => code = text ?? '',
+      ),
+    ],
+    validateSaved: () =>
+        WordTableFormulas.preview(table, row, column, code) == null
+        ? tr(
+            'Enter a number, cell reference, or a supported aggregate.',
+            'Gib eine Zahl, einen Zellbezug oder eine unterstützte Funktion ein.',
+            'أدخل رقماً أو مرجع خلية أو دالة تجميع مدعومة.',
+          )
+        : null,
+  );
+  if (accepted &&
+      !controller.isDisposed &&
+      identical(document, controller.document) &&
+      row < table.rows.length &&
+      column < table.rows[row].cells.length &&
+      identical(table.rows[row].cells[column], cell)) {
+    controller.setTableFormula(table, row, column, code);
+  }
+}
+
 Map<String, String> _borderStyles(_Label tr) => {
   'single': tr('Solid', 'Durchgezogen', 'متصل'),
   'dotted': tr('Dotted', 'Gepunktet', 'منقط'),
   'dashed': tr('Dashed', 'Gestrichelt', 'متقطع'),
   'double': tr('Double', 'Doppelt', 'مزدوج'),
+  'triple': tr('Triple', 'Dreifach', 'ثلاثي'),
+  'dashSmallGap': tr('Short dashes', 'Kurze Striche', 'شرطات قصيرة'),
+  'dotDash': tr('Dash-dot', 'Strichpunkt', 'شرطة ونقطة'),
+  'dotDotDash': tr('Dash-dot-dot', 'Strichpunktpunkt', 'شرطة ونقطتان'),
 };
 
 Widget _section(String label) => Align(

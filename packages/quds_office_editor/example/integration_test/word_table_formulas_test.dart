@@ -1,0 +1,90 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/main.dart';
+import 'package:quds_office_studio/studio_ribbon_preferences.dart';
+import 'package:quds_office_studio/studio_settings.dart';
+import 'package:quds_office_studio/suite_workspace.dart';
+
+Future<void> _frames(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump();
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'Studio edits and recalculates table formulas from the Layout ribbon',
+    (tester) async {
+      final preferences = StudioRibbonPreferences(persist: false);
+      addTearDown(preferences.dispose);
+      final cells = [
+        for (final text in ['2', '3', ''])
+          WmlTableCell(
+            blocks: [
+              WmlParagraph(inlines: [WmlRun(text: text)]),
+            ],
+          ),
+      ];
+      final table = WmlTable(
+        grid: [80],
+        rows: [
+          for (final cell in cells) WmlTableRow(cells: [cell]),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      await tester.pumpWidget(
+        QudsOfficeStudioApp(
+          home: SuiteWorkspace(
+            initialWord: (name: 'Table formulas', document: doc),
+            ribbonPreferences: preferences,
+            settingsStore: StudioSettingsStore(
+              backend: MemoryStudioSettingsBackend(),
+            ),
+          ),
+        ),
+      );
+      await _frames(tester);
+      final word = tester
+          .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+          .controller;
+      word.caret
+        ..paragraphIndex = 2
+        ..logicalIndex = 0
+        ..collapseSelection();
+      Future<void> clickCommand(String name) async {
+        final command = find.byTooltip(name);
+        await tester.ensureVisible(command);
+        await tester.tap(command);
+        await _frames(tester);
+      }
+
+      await tester.tap(find.byKey(const ValueKey('ribbon-tab-layout')));
+      await _frames(tester);
+      await clickCommand('Table Formula…');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+      expect(WordTableFormulas.field(cells.last)?.text, '5');
+
+      (cells.first.blocks.single as WmlParagraph).inlines = [WmlRun(text: '7')];
+      await clickCommand('Recalculate Formulas');
+      expect(WordTableFormulas.field(cells.last)?.text, '10');
+
+      final reopened = WordDeserializer().readBytes(word.saveBytes());
+      final saved = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(WordTableFormulas.field(saved.rows.last.cells.single)?.text, '10');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _frames(tester);
+    },
+  );
+}

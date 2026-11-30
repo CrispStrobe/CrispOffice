@@ -39,7 +39,7 @@ implementation and its evidence land.
 | --- | --- | --- |
 | T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, subdivision of vertically merged targets, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
-| T3 Table appearance and data | DOCX fit-to-cell, conditional shading and text regions, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
+| T3 Table appearance and data | DOCX fit-to-cell, conditional shading and text regions, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
 | L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
 | L3 Objects and media | Audit graphic sizing, anchors, crop and image corrections, text wrapping and layering, drawing and shapes, charts, text boxes, equations, embedded objects, SVG/vector, SmartArt and video behavior | Gallery of inline and floating objects with overlaps, captions and accessibility labels |
@@ -309,6 +309,44 @@ python3 tool/office-validation/test_writer_table_appearance_live.py \
   flutter test -d macos integration_test/word_table_appearance_test.dart)
 ```
 
+### T3 table formulas and native border patterns
+
+- **Table Formula** is available in the Layout ribbon and the cell context
+  menu. Empty cells and existing editable single-run formulas accept numeric
+  constants, A1 references and ranges, `ABOVE`, `BELOW`, `LEFT`, and `RIGHT`.
+  Supported aggregates are `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, and
+  `PRODUCT`. [Word table formulas](https://support.microsoft.com/en-us/word/sum-a-column-or-row-of-numbers-in-a-table-in-word)
+- Results recalculate when input changes, through undo and redo, on explicit
+  **Recalculate Formulas**, and before DOCX saves. CrispOffice writes native
+  field instructions and matching result caches. Locked, cyclic, and
+  unsupported fields retain their cached text. Current calculation covers
+  rectangular unmerged tables and single-run result caches. Formula arithmetic,
+  number pictures, and native ODT formula round trips remain open.
+- Cell Layout and Table Layout also offer triple, short-dash, dash-dot, and
+  dash-dot-dot borders. DOCX retains the native styles. The editor and PDF
+  share the stroke geometry. [Word cell border styles](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)
+- LibreOffice Writer 26.8.2.2 displayed the fixture's row totals of 20 and 12
+  and its grand total of 32. Its ODT conversion retained all three formulas
+  and wrote zero-valued result caches.
+- Verified with 75 engine tests and 46 editor tests. The macOS debug build
+  launched and exercised formula insertion and recalculation through the
+  ribbon. The combined native test stalled on the ribbon workflow. The editor
+  widget test independently verified the triple-border picker and DOCX reopen.
+
+Run these commands to verify the native DOCX fixture and macOS ribbon path.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_TABLE_FORMULA_FIXTURE="$fixture_dir/formulas.docx" \
+    dart run test test/word_table_formulas_test.dart)
+python3 tool/office-validation/test_writer_table_formulas_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/formulas.docx"
+(cd packages/quds_office_editor/example &&
+  flutter test -d macos integration_test/word_table_formulas_test.dart)
+```
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -316,5 +354,5 @@ python3 tool/office-validation/test_writer_table_appearance_live.py \
 2. Table styles and geometry. Add style selection and condition toggles, then
    resolve conditional borders, cell spacing, and remaining native sizing rules
    with cross-application fixtures.
-3. Table formulas. Update values on edits and explicit recalculate, and preserve
-   matching saved results.
+3. Advanced table formulas. Add arithmetic, number pictures, merged-cell
+   references, and native ODT formula exchange.

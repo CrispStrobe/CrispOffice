@@ -554,6 +554,8 @@ class OfficeStrings {
     this.convertTableToText = 'Convert Table to Text…',
     this.convertTextToTable = 'Convert Text to Table…',
     this.tableCellLayout = 'Cell Layout…',
+    this.tableFormula = 'Table Formula…',
+    this.recalculateTableFormulas = 'Recalculate Formulas',
     this.rulerTabStops = 'Tab Stops and Indents…',
     this.splitCellIntoColumns = 'Split cell into two columns',
     this.splitCell = 'Split Cell…',
@@ -718,6 +720,8 @@ class OfficeStrings {
   final String convertTableToText;
   final String convertTextToTable;
   final String tableCellLayout;
+  final String tableFormula;
+  final String recalculateTableFormulas;
   final String rulerTabStops;
   final String splitCellIntoColumns;
   final String splitCell;
@@ -990,6 +994,8 @@ class OfficeStrings {
     convertTableToText: 'تحويل الجدول إلى نص…',
     convertTextToTable: 'تحويل النص إلى جدول…',
     tableCellLayout: 'تخطيط الخلية…',
+    tableFormula: 'صيغة الجدول…',
+    recalculateTableFormulas: 'إعادة حساب الصيغ',
     rulerTabStops: 'علامات الجدولة والمسافات البادئة…',
     splitCellIntoColumns: 'تقسيم الخلية إلى عمودين',
     splitCell: 'تقسيم الخلية…',
@@ -1088,6 +1094,8 @@ class OfficeStrings {
     convertTableToText: 'Tabelle in Text umwandeln…',
     convertTextToTable: 'Text in Tabelle umwandeln…',
     tableCellLayout: 'Zelllayout…',
+    tableFormula: 'Tabellenformel…',
+    recalculateTableFormulas: 'Formeln neu berechnen',
     rulerTabStops: 'Tabstopps und Einzüge…',
     splitCellIntoColumns: 'Zelle in zwei Spalten teilen',
     splitCell: 'Zelle teilen…',

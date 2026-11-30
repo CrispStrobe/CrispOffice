@@ -1709,6 +1709,7 @@ class WordEditorController extends OfficeController {
   /// saveBytes API.
   Uint8List saveBytes({String? password}) {
     commitPendingEdits();
+    WordTableFormulas.refresh(document);
     final Uint8List bytes = WordSerializer().writeBytes(
       document,
       password: password,
@@ -1721,6 +1722,7 @@ class WordEditorController extends OfficeController {
   /// saveBytesAsync API.
   Future<Uint8List> saveBytesAsync({String? password}) {
     commitPendingEdits();
+    WordTableFormulas.refresh(document);
     return OfficeIsolateSave.word(document, password: password);
   }
 
@@ -1788,8 +1790,13 @@ class WordEditorController extends OfficeController {
     // header band. Force a full layout while editing a header or footer.
     // Renumbered list labels live in reused lines and pages, so any label
     // change also has to reach a fresh layout.
+    final bool formulasChanged =
+        localEdit && WordTableFormulas.refresh(document, onlyKnown: true);
     final bool incremental =
-        localEdit && !isEditingHeaderFooter && _listLabelDirty.isEmpty;
+        localEdit &&
+        !formulasChanged &&
+        !isEditingHeaderFooter &&
+        _listLabelDirty.isEmpty;
     _listLabelDirty.clear();
     if (!incremental) {
       _publishDocumentLayout(_layoutWordDocument(document));
@@ -9456,6 +9463,56 @@ class WordEditorController extends OfficeController {
     );
     relayout();
     notifyListeners();
+  }
+
+  bool canSetTableFormula(WmlTable table, int row, int column) =>
+      !isDisposed &&
+      config.allowsMutation &&
+      !document.trackRevisions &&
+      WordTableFormulas.canEdit(table, row, column);
+
+  /// Adds or edits a native table formula as a single undoable command.
+  bool setTableFormula(
+    WmlTable table,
+    int row,
+    int column,
+    String instruction,
+  ) {
+    if (!canSetTableFormula(table, row, column) ||
+        _parentBlocksOfBlock(table) == null)
+      return false;
+    final cell = table.rows[row].cells[column];
+    final paragraph = cell.blocks.single as WmlParagraph;
+    if (document.revisions.any(
+      (revision) => identical(revision.targetParagraph, paragraph),
+    ))
+      return false;
+    final result = WordTableFormulas.preview(table, row, column, instruction);
+    if (result == null) return false;
+    final props = WmlRunEdit.propsAt(paragraph, 0).copy();
+    _commitParagraphInlines(paragraph, () {
+      paragraph.inlines = [
+        WmlRun(
+          text: result,
+          properties: props.copy(),
+          fieldInstruction: instruction.trim(),
+        ),
+      ];
+    });
+    relayout();
+    _syncImeSelection();
+    notifyListeners();
+    return true;
+  }
+
+  /// Recalculates every supported table formula in the document.
+  void recalculateTableFormulas() {
+    if (!config.allowsMutation) return;
+    if (WordTableFormulas.refresh(document)) {
+      relayout();
+      _syncImeSelection();
+      notifyListeners();
+    }
   }
 
   /// insertField API.

@@ -293,6 +293,19 @@ abstract final class OfficeContextMenu {
             enabled:
                 mutate && WordTable.canConfigureCellSplit(table, row, column),
           ),
+        if ((hit.tableRow, hit.tableCol) case (final row?, final column?))
+          OfficeContextAction(
+            id: 'tableFormula',
+            label: strings.tableFormula,
+            icon: Icons.functions,
+            enabled: controller.canSetTableFormula(table, row, column),
+          ),
+        OfficeContextAction(
+          id: 'recalculateTableFormulas',
+          label: strings.recalculateTableFormulas,
+          icon: Icons.calculate_outlined,
+          enabled: mutate,
+        ),
         OfficeContextAction(
           id: 'convertTableToText',
           label: strings.convertTableToText,

@@ -138,6 +138,7 @@ export 'src/word/model/word_revision.dart';
 export 'src/word/model/word_small_caps.dart';
 export 'src/word/model/word_styles.dart';
 export 'src/word/model/word_table.dart';
+export 'src/word/model/word_table_formulas.dart';
 export 'src/word/model/word_toc.dart';
 export 'src/word/model/word_tree.dart';
 export 'src/word/model/word_zotero.dart';

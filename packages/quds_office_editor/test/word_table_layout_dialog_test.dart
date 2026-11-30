@@ -204,6 +204,91 @@ void main() {
     },
   );
 
+  testWidgets(
+    'table formula edits and recalculates through typing, history and save',
+    (tester) async {
+      final controller =
+          WordEditorController(
+            config: const OfficeSurfaceConfig(showRulers: false),
+          )..insertTable(
+            rows: 3,
+            columns: 1,
+            focusFirstCell: true,
+            cellText: (row, col) => ['2', '3', ''][row],
+          );
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      await _show(
+        tester,
+        (context) =>
+            showWordTableFormulaDialog(context, controller, table, 2, 0),
+      );
+      final input = find.widgetWithText(TextFormField, 'Formula');
+      await tester.enterText(input, '=SUM(A1:A3)');
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('supported aggregate'), findsOneWidget);
+      await tester.enterText(input, '=SUM(A1:A2)');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final result = table.rows.last.cells.single.blocks.single as WmlParagraph;
+      expect(result.text, '5');
+
+      final value = table.rows.first.cells.single.blocks.single as WmlParagraph;
+      controller.caret
+        ..paragraphIndex = controller.document.paragraphs.toList().indexOf(
+          value,
+        )
+        ..logicalIndex = 1
+        ..collapseSelection();
+      controller.insertText('0');
+      expect(value.text, '20');
+      expect(result.text, '23');
+      controller.undo();
+      expect(result.text, '5');
+      controller.redo();
+      expect(result.text, '23');
+      final reopened = WordDeserializer().readBytes(controller.saveBytes());
+      final saved = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(WordTableFormulas.field(saved.rows.last.cells.single)?.text, '23');
+    },
+  );
+
+  testWidgets(
+    'Table Layout applies a triple border and saves native DOCX ink',
+    (tester) async {
+      final controller = WordEditorController()
+        ..insertTable(rows: 2, columns: 2, focusFirstCell: true);
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      await _show(
+        tester,
+        (context) => showWordTableLayoutDialog(context, controller, table),
+      );
+      final borderStyle = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        'Border style',
+      );
+      await tester.ensureVisible(borderStyle);
+      await tester.pumpAndSettle();
+      await tester.tap(borderStyle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Triple').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+
+      expect(table.properties.borderStyle, 'triple');
+      final reopened = WordDeserializer().readBytes(controller.saveBytes());
+      final saved = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(saved.properties.borderStyle, 'triple');
+    },
+  );
+
   testWidgets('Insert Table validates dimensions and creates empty cells', (
     tester,
   ) async {

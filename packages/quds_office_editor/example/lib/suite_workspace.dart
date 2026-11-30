@@ -4893,6 +4893,30 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             : null,
       ),
       _cmd(
+        Icons.functions,
+        _config.strings.tableFormula,
+        location != null &&
+                identical(location.table, table) &&
+                _word.canSetTableFormula(
+                  location.table,
+                  location.row,
+                  location.col,
+                )
+            ? () => showWordTableFormulaDialog(
+                _themedContext,
+                _word,
+                location.table,
+                location.row,
+                location.col,
+              )
+            : null,
+      ),
+      _cmd(
+        Icons.calculate_outlined,
+        _config.strings.recalculateTableFormulas,
+        editable ? _word.recalculateTableFormulas : null,
+      ),
+      _cmd(
         Icons.view_column_outlined,
         _t('Distribute columns', 'Spalten verteilen', 'توزيع الأعمدة'),
         editable ? () => _word.distributeTable(table, columns: true) : null,
