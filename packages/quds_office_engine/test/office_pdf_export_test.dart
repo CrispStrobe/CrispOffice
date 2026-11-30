@@ -2119,6 +2119,44 @@ void main() {
     expect(_pageCount(pdf), 2);
   });
 
+  test('Calibri screen row heights are projected to whole print points', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..printArea = SmlRange.parse('A1:A8')
+      ..pageSetup = SmlPageSetup()
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95);
+    const rows = [16.55, 16.0, 17.0, 30.0, 31.0, 64.55, 71.5];
+    for (final (row, height) in rows.indexed) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: row == 0,
+      );
+    }
+    for (var row = 0; row <= rows.length; row++) {
+      sheet.cell(SmlCellRef(0, row)).value = 'X';
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final runs = PdfFile.open(OfficePrint.workbook(book)).displayList(0).runs;
+    expect(runs, hasLength(rows.length + 1));
+    const expected = [15, 15, 15, 28, 29, 60, 66];
+    for (final (row, height) in expected.indexed) {
+      expect(runs[row + 1].y - runs[row].y, closeTo(height, 0.01));
+    }
+  });
+
   test('11-point Carlito uses a 14-point automatic print row', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -4134,23 +4172,35 @@ void main() {
   test('native unwrapped print labels use the worksheet text inset', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
       ..pageSetup = SmlPageSetup()
-      ..printArea = SmlRange.parse('A1');
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 140);
     sheet.cellA1('A1').value = 'Heading';
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
     );
-    final bytes = OfficePrint.workbook(
-      book,
-      options: const PdfSheetPrintOptions(
-        useWorksheetPageSetup: true,
-        paperOverride: (width: 200, height: 300),
-        marginOverride: 10,
-      ),
+    final unicodeFont = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
     );
-    final pdf = PdfFile.open(bytes);
-    final text = pdf.displayList(0).runs;
-    expect(text.first.x, closeTo(12, 0.02));
-    expect(text.map((run) => run.text).join(), 'Heading');
+    for (final (label, face) in [
+      ('Heading', null),
+      ('Δ Value − Loss', unicodeFont),
+    ]) {
+      book.firstSheet.cellA1('A1').value = label;
+      final bytes = OfficePrint.workbook(
+        book,
+        font: face,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 200, height: 300),
+          marginOverride: 10,
+        ),
+      );
+      final text = PdfFile.open(bytes).displayList(0).runs;
+      expect(text.first.x, closeTo(12, 0.02));
+      expect(text.map((run) => run.text).join(), label);
+    }
   });
 
   test('native worksheet underlines follow wrapped and unwrapped labels', () {

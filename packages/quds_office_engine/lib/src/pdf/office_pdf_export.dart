@@ -1534,6 +1534,8 @@ abstract final class OfficePdfExport {
           (cp) =>
               _PageSink._isWinAnsi(cp) ||
               cp == 0x202f || // Narrow nonbreaking space.
+              cp == 0x0394 || // Greek capital delta.
+              cp == 0x2212 || // Mathematical minus.
               (cp >= 0x25a0 && cp <= 0x25ff),
         );
 
@@ -2226,6 +2228,15 @@ abstract final class OfficePdfExport {
       'arial' when normalFont?.sizePoints == 10 => 13.0,
       _ => null,
     };
+    final projectCachedCalibriRows =
+        useGridOrigin &&
+        calibri11Grid &&
+        (gridDefault - 14.95).abs() < 1e-8 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        setup.paperSize == 9 &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        options.paperOverride == null;
     double printRowHeight(int row) {
       final defaultPixels = sheet.effectiveDefaultRowHeightPx;
       var pixels = sheet.rowHeightAt(row);
@@ -2243,12 +2254,19 @@ abstract final class OfficePdfExport {
         // grid even though it occupies no additional row height in print.
         pixels = defaultPixels;
       }
-      final points = _sheetPxToPt(pixels);
+      // This grid stores dimensions in a screen cache. Excel drops the
+      // fractional screen pixel, then rounds its 0.7-point print advance
+      // to a whole point, with half points rounding down.
+      final projectCachedHeight = projectCachedCalibriRows && explicitHeight;
+      final points = projectCachedHeight
+          ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
+          : _sheetPxToPt(pixels);
       if (authoredRows &&
           pixels > 0 &&
           sheet.hasImportedAutomaticRowHeight(row)) {
         return automaticRowHeight(row, points);
       }
+      if (projectCachedHeight) return points;
       final usesSheetDefault =
           (pixels - sheet.effectiveDefaultRowHeightPx).abs() < 1e-8;
       // A worksheet-wide custom row height is an authored dimension.
