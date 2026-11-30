@@ -1,0 +1,208 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:test/test.dart';
+
+WmlTableCell _cell(String text, {String? code, bool locked = false}) =>
+    WmlTableCell(
+      blocks: [
+        WmlParagraph(
+          inlines: [
+            WmlRun(text: text, fieldInstruction: code, fieldLocked: locked),
+          ],
+        ),
+      ],
+    );
+
+WmlRun _run(WmlTable table, int row, int column) =>
+    (table.rows[row].cells[column].blocks.single as WmlParagraph).inlines.single
+        as WmlRun;
+
+WmlTable _table(WmlDocument document) =>
+    document.sections.single.blocks.whereType<WmlTable>().single;
+
+WmlDocument _fixture() => WmlDocument(
+  sections: [
+    WmlSection(
+      blocks: [
+        WmlTable(
+          grid: [100, 100, 100, 100],
+          rows: [
+            WmlTableRow(
+              cells: [
+                _cell('4'),
+                _cell('3'),
+                _cell('0', code: '=PRODUCT(LEFT)'),
+                _cell('0', code: '=SUM(A1:C1,2)'),
+              ],
+            ),
+            WmlTableRow(
+              cells: [
+                _cell('0', code: '=(A1+B1)*2'),
+                _cell('0', code: '=AVERAGE(A1:B1)'),
+                _cell('0', code: '=SUM(ABOVE)'),
+                _cell('77', code: '=99', locked: true),
+              ],
+            ),
+          ],
+        ),
+      ],
+    ),
+  ],
+);
+
+String _content(Uint8List bytes) =>
+    utf8.decode(ZipReader.fromBytes(bytes).read('content.xml'));
+
+Uint8List _change(Uint8List original, String Function(String) transform) {
+  final before = ZipReader.fromBytes(original);
+  final after = ZipWriter();
+  for (final name in before.fileNames) {
+    final data = before.read(name);
+    after.addFile(
+      name,
+      name == 'content.xml' ? utf8.encode(transform(utf8.decode(data))) : data,
+      store: name == 'mimetype',
+    );
+  }
+  return after.close();
+}
+
+void main() {
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_FORMULA_RESULT']
+      case final path?) {
+    test(
+      'LibreOffice-resaved table remains editable after ODT import',
+      () async {
+        final document = await OdtDocumentReader.readBytes(
+          File(path).readAsBytesSync(),
+        );
+        final table = _table(document);
+        expect(_run(table, 0, 2).fieldInstruction, '=PRODUCT(A1:B1)');
+        expect(_run(table, 0, 2).text, '24');
+        _run(table, 0, 0).text = '4';
+        expect(WordTableFormulas.refresh(document), isTrue);
+        expect(_run(table, 0, 2).text, '12');
+        expect(_run(table, 0, 3).text, '21');
+      },
+    );
+  }
+
+  test(
+    'native ODT cells retain editable formulas through DOCX conversion',
+    () async {
+      final document = _fixture();
+      expect(WordTableFormulas.refresh(document), isTrue);
+      final ordinary = OdtDocumentWriter.writeBytes(document);
+      final xml = _content(ordinary);
+      expect('table:formula='.allMatches(xml), hasLength(5));
+      expect(xml, contains('table:formula="ooow:PRODUCT ( &lt;A1:B1&gt; )"'));
+      if (Platform.environment['CRISP_WRITER_ODT_FORMULA_FIXTURE']
+          case final path?) {
+        File(path).writeAsBytesSync(ordinary);
+      }
+
+      for (final bytes in [
+        ordinary,
+        OdtDocumentWriter.writeEditableZoteroBytes(document),
+      ]) {
+        final reopened = await OdtDocumentReader.readBytes(bytes);
+        final migrated = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(reopened),
+        );
+        final table = _table(migrated);
+        expect(_run(table, 0, 2).fieldInstruction, '=PRODUCT(A1:B1)');
+        expect(_run(table, 0, 3).fieldInstruction, '=SUM(A1:C1,2)');
+        expect(_run(table, 1, 0).text, '14');
+        expect(_run(table, 1, 1).fieldInstruction, '=AVERAGE(A1:B1)');
+        expect(_run(table, 1, 2).fieldInstruction, '=SUM(C1)');
+        expect(_run(table, 1, 3).fieldInstruction, isNull);
+        expect(_run(table, 1, 3).text, '77');
+        _run(table, 0, 0).text = '8';
+        expect(WordTableFormulas.refresh(migrated), isTrue);
+        expect(
+          [
+            for (final c in [2, 3]) _run(table, 0, c).text,
+          ],
+          ['24', '37'],
+        );
+        expect(
+          [
+            for (final c in [0, 1, 2]) _run(table, 1, c).text,
+          ],
+          ['22', '5.5', '24'],
+        );
+      }
+    },
+  );
+
+  test('namespace aliases and legacy inline formula caches are accepted', () async {
+    final document = _fixture();
+    WordTableFormulas.refresh(document);
+    final inline = _change(OdtDocumentWriter.writeEditableZoteroBytes(document), (
+      xml,
+    ) {
+      final field = RegExp(
+        r' table:formula="(ooow:PRODUCT[^"]+)" office:value-type="float" office:value="[^"]+"([^>]*>(?:<[^>]*>)*)12',
+      );
+      expect(field.allMatches(xml), hasLength(1));
+      return xml
+          .replaceFirstMapped(
+            field,
+            (match) =>
+                '${match[2]}<text:table-formula text:formula="ooow:PRODUCT &lt;A1:B1&gt;">12</text:table-formula>',
+          )
+          .replaceAll('xmlns:ooow=', 'xmlns:writer=')
+          .replaceAll('ooow:', 'writer:');
+    });
+    final reopened = _table(await OdtDocumentReader.readBytes(inline));
+    expect(_run(reopened, 0, 2).text, '12');
+    expect(_run(reopened, 0, 2).fieldInstruction, '=PRODUCT(A1:B1)');
+  });
+
+  test(
+    'foreign, out-of-range and malformed formula expressions refuse import',
+    () async {
+      final document = _fixture();
+      WordTableFormulas.refresh(document);
+      final source = OdtDocumentWriter.writeEditableZoteroBytes(document);
+      for (final expression in [
+        'foreign:&lt;A1&gt;',
+        'ooow:&lt;Other.A1&gt;',
+        'ooow:&lt;Z99&gt;',
+        'ooow:2 3',
+        'ooow:COUNT(&lt;A1:B1&gt;)',
+      ]) {
+        final bytes = _change(
+          source,
+          (xml) => xml.replaceFirst(
+            RegExp(r'table:formula="[^"]+"'),
+            'table:formula="$expression"',
+          ),
+        );
+        await expectLater(
+          OdtDocumentReader.readBytes(bytes),
+          throwsUnsupportedError,
+        );
+      }
+    },
+  );
+
+  test('custom numeric pictures export their visible cached results', () {
+    final document = _fixture();
+    final run = _run(_table(document), 0, 2);
+    run.fieldInstruction = r'=PRODUCT(LEFT) \# "0.00"';
+    WordTableFormulas.refresh(document);
+    final xml = _content(OdtDocumentWriter.writeBytes(document));
+    expect(xml, contains('12.00'));
+    expect(xml, isNot(contains('ooow:PRODUCT')));
+    run.fieldInstruction = '=COUNT(LEFT)';
+    WordTableFormulas.refresh(document);
+    expect(
+      _content(OdtDocumentWriter.writeBytes(document)),
+      isNot(contains('ooow:COUNT')),
+    );
+  });
+}

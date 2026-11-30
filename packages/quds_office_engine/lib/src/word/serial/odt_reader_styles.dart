@@ -12,6 +12,7 @@ const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _svg = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
 const _xml = 'http://www.w3.org/XML/1998/namespace';
 const _draw = 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0';
+const _number = 'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0';
 const _loext =
     'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0';
 
@@ -50,6 +51,8 @@ final class OdtReaderStyles {
   final _fonts = <String, String>{};
   final _unsupportedFonts = <String>{};
   final _lists = <String, XmlElement>{};
+  final _numbers = <String, XmlElement>{};
+  final _ambiguousNumbers = <String>{};
   final _masters = <String, XmlElement>{};
   final _layouts = <String, XmlElement>{};
   final _noteConfigurations = <XmlElement>[];
@@ -63,6 +66,30 @@ final class OdtReaderStyles {
   bool hasParagraphStyle(String name) => _styles.containsKey('paragraph/$name');
 
   bool hasTextStyle(String name) => _styles.containsKey('text/$name');
+
+  /// Writer attaches this general number format to recalculated table cells.
+  void validateGeneralNumberStyle(String? name) {
+    if (name == null) return;
+    final definition = _numbers[name];
+    final number = definition?.childElements.singleOrNull;
+    if (definition == null ||
+        _ambiguousNumbers.contains(name) ||
+        definition.localName != 'number-style' ||
+        number == null ||
+        number.namespaceUri != _number ||
+        number.localName != 'number' ||
+        number.childElements.isNotEmpty ||
+        number.text.trim().isNotEmpty ||
+        _attr(number, _number, 'min-integer-digits') != '1') {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+    _checkAttributes(definition, {
+      _style: {'name'},
+    });
+    _checkAttributes(number, {
+      _number: {'min-integer-digits'},
+    });
+  }
 
   /// Returns default and named ancestor definitions, in inheritance order.
   /// The immutable list refers to the caller's already bounded input DOM.
@@ -1011,6 +1038,9 @@ final class OdtReaderStyles {
             throw const FormatException('ODT default style has no family.');
           }
           _insert(_defaults, family, definition);
+        } else if (definition.namespaceUri == _number && name != null) {
+          if (_numbers.containsKey(name)) _ambiguousNumbers.add(name);
+          _numbers[name] = definition;
         } else if (definition.namespaceUri == odfTextNamespace &&
             definition.localName == 'list-style') {
           if (name == null) {
@@ -1063,6 +1093,7 @@ final class OdtReaderStyles {
         'parent-style-name',
         'class',
         'auto-update',
+        if (family == 'table-cell') 'data-style-name',
         if (family == 'paragraph') ...{
           'next-style-name',
           'default-outline-level',

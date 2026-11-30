@@ -8,6 +8,7 @@ import 'word_table.dart';
 import 'word_tree.dart';
 
 part 'word_table_formula_expression.dart';
+part 'word_table_formula_odt.dart';
 
 /// Native Word table aggregates with cached numeric results.
 abstract final class WordTableFormulas {

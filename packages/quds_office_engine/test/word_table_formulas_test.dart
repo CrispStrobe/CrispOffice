@@ -155,6 +155,45 @@ void main() {
     },
   );
 
+  test(
+    'powers, percentages and semicolon lists calculate and survive DOCX',
+    () {
+      final table = WmlTable(
+        grid: [90, 90, 90],
+        rows: [
+          WmlTableRow(cells: [_cell('2'), _cell('200'), _cell('')]),
+        ],
+      );
+      String? preview(String code) =>
+          WordTableFormulas.preview(table, 0, 2, code);
+      expect(preview('=A1^3+10%*B1'), '28');
+      expect(preview('=SUM(A1;B1;50%)'), '202.5');
+      expect(preview('=2^3^2'), '512');
+      expect(preview('=2^-2'), '0.25');
+      expect(preview('=(-2)^2'), '4');
+      expect(preview('=9^(1/2)'), '3');
+      expect(preview('=(-2)^0.5'), isNull);
+      expect(preview('=SUM(A1;B1;)'), isNull);
+      expect(preview('=${'1^' * 100}1'), isNull);
+
+      final run =
+          _paragraph(table.rows.single.cells.last).inlines.single as WmlRun;
+      run.fieldInstruction = '=A1^3+10%*B1';
+      final original = _document(table);
+      expect(WordTableFormulas.refresh(original), isTrue);
+      final bytes = WordSerializer().writeBytes(original);
+      final reopened = WordDeserializer().readBytes(bytes);
+      final result = WordTableFormulas.field(
+        _table(reopened).rows.single.cells.last,
+      );
+      expect(result?.fieldInstruction, '=A1^3+10%*B1');
+      expect(result?.text, '28');
+      if (Platform.environment['CRISP_WRITER_POWER_FIXTURE'] case final path?) {
+        File(path).writeAsBytesSync(bytes);
+      }
+    },
+  );
+
   test('numeric pictures survive DOCX while references use full precision', () {
     final formatted = _cell('0', code: r'=A1/3 \# "#,##0.00" \* MERGEFORMAT');
     final dependent = _cell('0', code: '=B1*3');

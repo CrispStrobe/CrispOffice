@@ -267,6 +267,19 @@ void main() {
     );
   }
 
+  test(
+    'relative column widths preserve their ratio and merged cell width',
+    () async {
+      final document = await OdtDocumentReader.readBytes(
+        _independentOdt(relativeColumns: true),
+      );
+      final table = document.sections.single.blocks.single as WmlTable;
+      expect(table.grid, [closeTo(72, 0.001), closeTo(108, 0.001)]);
+      expect(table.rows.single.cells.single.width, closeTo(180, 0.001));
+      expect(table.properties.borders, isFalse);
+    },
+  );
+
   final activeStyles = <String, Uint8List Function()>{
     'inherited cell border': () =>
         _independentOdt(defaultCellProperties: 'fo:border="1pt solid #000000"'),
@@ -284,7 +297,6 @@ void main() {
     'row border': () =>
         _independentOdt(rowProperties: 'fo:border="1pt solid #000000"'),
     'unknown border model': () => _independentOdt(borderModel: 'custom'),
-    'relative column widths': () => _independentOdt(relativeColumns: true),
   };
   for (final entry in activeStyles.entries) {
     test('border-model compatibility does not flatten ${entry.key}', () async {

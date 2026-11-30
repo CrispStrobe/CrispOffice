@@ -232,11 +232,11 @@ void main() {
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
       expect(find.textContaining('supported aggregate'), findsOneWidget);
-      await tester.enterText(input, '=SUM(A1:A2)');
+      await tester.enterText(input, '=A1^2+A2*50%');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       final result = table.rows.last.cells.single.blocks.single as WmlParagraph;
-      expect(result.text, '5');
+      expect(result.text, '5.5');
 
       final value = table.rows.first.cells.single.blocks.single as WmlParagraph;
       controller.caret
@@ -247,16 +247,19 @@ void main() {
         ..collapseSelection();
       controller.insertText('0');
       expect(value.text, '20');
-      expect(result.text, '23');
+      expect(result.text, '401.5');
       controller.undo();
-      expect(result.text, '5');
+      expect(result.text, '5.5');
       controller.redo();
-      expect(result.text, '23');
+      expect(result.text, '401.5');
       final reopened = WordDeserializer().readBytes(controller.saveBytes());
       final saved = reopened.sections.single.blocks
           .whereType<WmlTable>()
           .single;
-      expect(WordTableFormulas.field(saved.rows.last.cells.single)?.text, '23');
+      expect(
+        WordTableFormulas.field(saved.rows.last.cells.single)?.text,
+        '401.5',
+      );
 
       await tester.pumpWidget(
         MaterialApp(
@@ -282,7 +285,7 @@ void main() {
       value.inlines = [WmlRun(text: '40')];
       await tester.sendKeyEvent(LogicalKeyboardKey.f9);
       await _editorFrames(tester);
-      expect(result.text, '43');
+      expect(result.text, '1601.5');
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

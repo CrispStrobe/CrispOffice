@@ -13,6 +13,7 @@ import '../model/wml_document.dart';
 import '../model/word_lists.dart';
 import '../model/word_notes.dart';
 import '../model/word_table.dart';
+import '../model/word_table_formulas.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
 import '../properties/wml_properties.dart';
@@ -446,7 +447,7 @@ final class _OdtReader {
       }
       if (node is! XmlElement) continue;
       if (isOdfParagraph(node)) {
-        result.add(_paragraph(node, inNote: inNote));
+        result.add(_paragraph(node, inNote: inNote, inTable: tableDepth > 0));
       } else if (_is(node, odfTableNamespace, 'table')) {
         result.add(_table(node, inNote: inNote, depth: tableDepth + 1));
       } else if (_is(node, odfTextNamespace, 'list')) {
@@ -529,7 +530,11 @@ final class _OdtReader {
     return result;
   }
 
-  WmlParagraph _paragraph(XmlElement element, {required bool inNote}) {
+  WmlParagraph _paragraph(
+    XmlElement element, {
+    required bool inNote,
+    required bool inTable,
+  }) {
     if (paragraphs.length + _generatedParagraphs >= limits.maxParagraphs) {
       throw const OdfZoteroLimitException('paragraphs');
     }
@@ -552,7 +557,14 @@ final class _OdtReader {
     final paragraph = WmlParagraph(properties: properties);
     paragraphs[paths[element]!] = paragraph;
     final buffer = _RichText(paragraph, textBudget, runBudget);
-    _inlines(element, buffer, runProperties, null, inNote: inNote);
+    _inlines(
+      element,
+      buffer,
+      runProperties,
+      null,
+      inNote: inNote,
+      inTable: inTable,
+    );
     buffer.finish();
     styles.validateParagraphContent(styleName, paragraph);
     return paragraph;
@@ -564,6 +576,7 @@ final class _OdtReader {
     WmlRunProps properties,
     WmlHyperlink? hyperlink, {
     required bool inNote,
+    required bool inTable,
   }) {
     for (final node in parent.children) {
       if (node is XmlText || node is XmlCdata) {
@@ -606,7 +619,14 @@ final class _OdtReader {
             _attr(node, 'style-name', odfTextNamespace),
             inherited: properties,
           );
-          _inlines(node, buffer, resolved, hyperlink, inNote: inNote);
+          _inlines(
+            node,
+            buffer,
+            resolved,
+            hyperlink,
+            inNote: inNote,
+            inTable: inTable,
+          );
         case 'a':
           if (hyperlink != null) _unsupported(node);
           _attributes(node, {
@@ -658,7 +678,31 @@ final class _OdtReader {
               }
             }
           }
-          _inlines(node, buffer, resolved, link, inNote: inNote);
+          _inlines(
+            node,
+            buffer,
+            resolved,
+            link,
+            inNote: inNote,
+            inTable: inTable,
+          );
+        case 'table-formula':
+          if (!inTable || hyperlink != null) _unsupported(node);
+          _attributes(node, {
+            odfTextNamespace: {'formula'},
+            _style: {'data-style-name'},
+          });
+          styles.validateGeneralNumberStyle(
+            _attr(node, 'data-style-name', _style),
+          );
+          if (node.children.any((child) => child is XmlElement)) {
+            _unsupported(node);
+          }
+          buffer.formula(
+            _tableFormula(node, odfTextNamespace),
+            node.text,
+            properties,
+          );
         case 's':
           _attributes(node, {
             odfTextNamespace: {'c'},
@@ -981,11 +1025,19 @@ final class _OdtReader {
             'style-name',
             'number-columns-spanned',
             'number-rows-spanned',
+            'formula',
           },
-          odfOfficeNamespace: {'value-type'},
+          odfOfficeNamespace: {'value-type', 'value'},
         });
         final valueType = _attr(sourceCell, 'value-type', odfOfficeNamespace);
-        if (valueType != null && valueType != 'string') {
+        final rawValue = _attr(sourceCell, 'value', odfOfficeNamespace);
+        final number = double.tryParse(rawValue ?? '');
+        final formula = _attr(sourceCell, 'formula', odfTableNamespace);
+        if ((valueType == 'float'
+                ? number == null || !number.isFinite
+                : (valueType != null && valueType != 'string') ||
+                      rawValue != null) ||
+            (formula != null && valueType != 'float')) {
           _unsupported(sourceCell);
         }
         final columnSpan = _tableSpan(sourceCell, 'number-columns-spanned', 32);
@@ -1114,6 +1166,7 @@ final class _OdtReader {
         ..borderColor = border.color
         ..borderWidth = border.width;
     }
+    final formulas = <(int, int)>[];
     for (var rowIndex = 0; rowIndex < sourceRows.length; rowIndex++) {
       final source = sourceRows[rowIndex];
       final row = _tableRow(source.source)..repeatHeader = source.header;
@@ -1129,6 +1182,38 @@ final class _OdtReader {
             throw const OdfZoteroLimitException('native paragraphs');
           }
           blocks.add(WmlParagraph());
+        }
+        final paragraph = blocks.singleOrNull;
+        final run = paragraph is WmlParagraph
+            ? paragraph.inlines.singleOrNull
+            : null;
+        if (owner.row == rowIndex &&
+            _attr(owner.source, 'value-type', odfOfficeNamespace) == 'float') {
+          final cache = _attr(owner.source, 'value', odfOfficeNamespace)!;
+          if (run is! WmlRun ||
+              run.fieldInstruction != null ||
+              run.hyperlink != null ||
+              run.inlineVisual != null ||
+              run.noteRefId != null ||
+              double.tryParse(run.text) != double.parse(cache)) {
+            _unsupported(owner.source);
+          }
+          if (_attr(owner.source, 'formula', odfTableNamespace) != null) {
+            run.fieldInstruction = _tableFormula(
+              owner.source,
+              odfTableNamespace,
+            );
+            formulas.add((rowIndex, row.cells.length));
+          }
+        } else if (blocks.whereType<WmlParagraph>().any(
+          (paragraph) => paragraph.inlines.whereType<WmlRun>().any(
+            (run) => run.fieldInstruction != null,
+          ),
+        )) {
+          if (run is! WmlRun || run.fieldInstruction == null) {
+            _unsupported(owner.source);
+          }
+          formulas.add((rowIndex, row.cells.length));
         }
         var width = 0.0;
         for (var offset = 0; offset < owner.columnSpan; offset++) {
@@ -1160,6 +1245,7 @@ final class _OdtReader {
       }
       table.rows.add(row);
     }
+    if (!WordTableOdtFormulas.validate(table, formulas)) _unsupported(element);
     return table;
   }
 
@@ -1210,6 +1296,13 @@ final class _OdtReader {
       'table-cell',
       _attr(element, 'style-name', odfTableNamespace),
     )) {
+      final numberStyle = _attr(style, 'data-style-name', _style);
+      if (numberStyle != null) {
+        if (_attr(element, 'value-type', odfOfficeNamespace) != 'float') {
+          _unsupported(element);
+        }
+        styles.validateGeneralNumberStyle(numberStyle);
+      }
       for (final props in style.childElements) {
         if (!_is(props, _style, 'table-cell-properties')) _unsupported(props);
         _attributes(props, {
@@ -1786,6 +1879,25 @@ final class _RichText {
     _started = true;
   }
 
+  void formula(String code, String cache, WmlRunProps props) {
+    final text = cache.trim().replaceAll(RegExp(r'[ \t\r\n]+'), ' ');
+    if (text.isEmpty) {
+      throw UnsupportedError('An ODT table formula needs a visible result.');
+    }
+    budget.consume(utf8.encode(text).length);
+    runBudget.consume();
+    inline(
+      WmlRun(
+        text: text,
+        properties: props is OdtReaderTextStyle
+            ? props.nativeProperties()
+            : props.copy(),
+        fieldInstruction: code,
+      ),
+    );
+    length += text.length;
+  }
+
   void picture(WmlRun value) {
     inline(value);
     // Unlike the temporary zero-width note reference, a native inline picture
@@ -1901,6 +2013,31 @@ void _structuralText(XmlElement element) {
         : '';
     if (text.trim().isNotEmpty) _unsupported(element);
   }
+}
+
+String _tableFormula(XmlElement element, String attributeNamespace) {
+  final formula = _attr(element, 'formula', attributeNamespace) ?? '';
+  final separator = formula.indexOf(':');
+  if (separator > 0) {
+    final prefix = formula.substring(0, separator);
+    for (XmlElement? owner = element; owner != null; owner = owner.parent) {
+      final declaration = owner.attributes
+          .where(
+            (attribute) =>
+                attribute.prefix == 'xmlns' && attribute.localName == prefix,
+          )
+          .firstOrNull;
+      if (declaration == null) continue;
+      if (declaration.value == WordTableOdtFormulas.namespace) {
+        final code = WordTableOdtFormulas.importExpression(
+          formula.substring(separator + 1),
+        );
+        if (code != null) return code;
+      }
+      break;
+    }
+  }
+  _unsupported(element);
 }
 
 void _attributes(XmlElement element, Map<String, Set<String>> allowed) {

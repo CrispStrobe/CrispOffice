@@ -31,7 +31,7 @@ class _FormulaExpression {
   final (int, int) position;
   final String source;
   static final _token = RegExp(
-    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+[0-9]*|[-+*/():,])',
+    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+[0-9]*|[-+*/^%():,;])',
   );
   static const _directions = {'ABOVE', 'BELOW', 'LEFT', 'RIGHT'};
   static const _functions = {
@@ -98,7 +98,25 @@ class _FormulaExpression {
       if (_current == '-') sign = -sign;
       _index++;
     }
-    return sign * _primary();
+    return sign * _power();
+  }
+
+  double _power() {
+    var base = _primary();
+    if (_take('%')) base /= 100;
+    if (!_take('^')) return base;
+    if (calculation._expressionDepth >= 64) {
+      throw const FormatException('Formula is too deeply nested');
+    }
+    calculation._expressionDepth++;
+    try {
+      final exponent = _unary();
+      return base.isFinite && exponent.isFinite
+          ? math.pow(base, exponent).toDouble()
+          : double.nan;
+    } finally {
+      calculation._expressionDepth--;
+    }
   }
 
   double _primary() {
@@ -135,7 +153,7 @@ class _FormulaExpression {
       if (_directions.contains(token) ||
           _next == ':' ||
           (calculation._cell(token) != null &&
-              (_next == ',' || _next == ')'))) {
+              (_next == ',' || _next == ';' || _next == ')'))) {
         _index++;
         final argument = _take(':') ? '$token:${_currentAndAdvance()}' : token;
         final cells = calculation._cells(argument, position);
@@ -151,7 +169,7 @@ class _FormulaExpression {
       } else {
         values.add(_sum());
       }
-    } while (_take(','));
+    } while (_take(',') || _take(';'));
     _expect(')');
     if (values.any((value) => !value.isFinite)) return double.nan;
     final total = values.fold(0.0, (sum, value) => sum + value);

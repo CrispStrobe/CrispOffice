@@ -140,6 +140,44 @@ void main() {
     },
   );
 
+  test('native ODT load publishes editable table formulas', () async {
+    WmlTable tableOf(WmlDocument document) =>
+        document.sections.single.blocks.whereType<WmlTable>().single;
+
+    final source = _controller()
+      ..insertTable(
+        rows: 1,
+        columns: 3,
+        cellText: (row, column) => ['4', '3', ''][column],
+      );
+    source.setTableFormula(tableOf(source.document), 0, 2, '=PRODUCT(LEFT)');
+    final bytes = OdtDocumentWriter.writeBytes(source.document);
+
+    final controller = _controller();
+    await controller.loadBytesAsync(bytes);
+    final row = tableOf(controller.document).rows.single;
+    final result = WordTableFormulas.field(row.cells.last)!;
+    expect(result.fieldInstruction, '=PRODUCT(A1:B1)');
+    expect(result.text, '12');
+    expect(controller.isDirty, isFalse);
+
+    final first = row.cells.first.blocks.single as WmlParagraph;
+    controller.caret
+      ..paragraphIndex = controller.document.paragraphs.toList().indexOf(first)
+      ..logicalIndex = 1
+      ..collapseSelection();
+    controller.insertText('0');
+    expect(result.text, '120');
+
+    final reopened = _controller();
+    await reopened.loadBytesAsync(controller.saveBytes());
+    final saved = WordTableFormulas.field(
+      tableOf(reopened.document).rows.single.cells.last,
+    );
+    expect(saved?.fieldInstruction, '=PRODUCT(A1:B1)');
+    expect(saved?.text, '120');
+  });
+
   test(
     'failed ODT import retains document, selection, undo and dirty state',
     () async {

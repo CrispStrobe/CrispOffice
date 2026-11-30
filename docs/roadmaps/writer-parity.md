@@ -382,6 +382,48 @@ python3 tool/office-validation/test_writer_table_geometry_live.py \
   "$fixture_dir/arithmetic.docx" "$fixture_dir/indent.docx"
 ```
 
+### Power, percentage, and ODT formula exchange
+
+- Ordinary ODT again writes the established `100%` default table width.
+  Relative 2:3 column widths retain their ratio and total width through an
+  imported merged cell.
+
+- Writer table fields now calculate powers and roots with `^`, postfix
+  percentages, and aggregate lists separated by commas or semicolons. DOCX
+  preserves the entered expression. The table dialog, source-cell edits, F9,
+  undo, and redo exercise the same calculator.
+  [Microsoft Word formula field reference](https://support.microsoft.com/en-gb/word/field-codes-formula-field)
+- Rectangular tables exchange editable local formulas with LibreOffice Writer
+  through native ODT cell formulas. Scalar arithmetic, A1 references and
+  ranges, and SUM, MEAN/AVERAGE, MIN, MAX, and PRODUCT are supported. Export
+  converts relative directions to explicit ranges. Import also accepts supported
+  legacy inline formula fields and Writer's general numeric cell style.
+  [LibreOffice Writer formula syntax](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
+- ODT formulas with custom numeric pictures, powers, percentages, merged cells,
+  or unsupported syntax export as visible cached results. Cross-table and
+  foreign-dialect formulas, custom ODT number styles, and formula ownership in
+  merged grids remain outside the bounded ODT import. COUNT remains separate
+  because the applications count different kinds of values.
+- LibreOffice Writer recalculated five active ODT fields after a source cell
+  changed with stale formula caches still in the file. It preserved the five
+  fields on save, and CrispOffice imported and recalculated them again. Writer
+  also displayed the expected result `28` for the DOCX power and percentage
+  fixture.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_ODT_FORMULA_FIXTURE="$fixture_dir/formulas.odt" \
+  CRISP_WRITER_POWER_FIXTURE="$fixture_dir/power.docx" \
+    dart run test test/odt_table_formulas_test.dart test/word_table_formulas_test.dart)
+python3 tool/office-validation/test_writer_formula_exchange_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/formulas.odt" "$fixture_dir/power.docx" "$fixture_dir/resaved"
+(cd packages/quds_office_engine &&
+  CRISP_LIBREOFFICE_ODT_FORMULA_RESULT="$fixture_dir/resaved/changed.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+```
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -389,5 +431,6 @@ python3 tool/office-validation/test_writer_table_geometry_live.py \
 2. Table styles and geometry. Add style selection and condition toggles, then
    resolve conditional borders, cell spacing, and remaining native sizing rules
    with cross-application fixtures.
-3. Advanced table formulas. Add further arithmetic operators, localized and
-   custom number pictures, and native ODT formula exchange.
+3. Advanced table formulas. Add comparisons and conditional functions,
+   localized decimal separators and number pictures, and expand ODT formula
+   exchange to cover more operators, number styles, and merged grids.

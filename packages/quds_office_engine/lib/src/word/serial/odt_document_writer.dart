@@ -15,6 +15,7 @@ import '../model/word_bookmarks.dart';
 import '../model/word_fields.dart';
 import '../model/word_notes.dart';
 import '../model/word_table.dart';
+import '../model/word_table_formulas.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_table_borders.dart';
@@ -26,7 +27,8 @@ import 'odt_writer_zotero.dart';
 /// tables, pictures, frames, page geometry and basic headers/footers. It does
 /// not claim to preserve arbitrary imported ODF XML or every Word feature.
 /// Simple paragraph PAGE fields and bounded inline PAGE/NUMPAGES fields use
-/// native ODF fields. Other Word and Zotero fields export their visible cached
+/// native ODF fields, as do supported local table formulas. Other Word and
+/// Zotero fields export their visible cached
 /// results; their native instructions and editable metadata are not exported.
 abstract final class OdtDocumentWriter {
   /// Serializes [document] as a new ODT package.
@@ -596,6 +598,7 @@ abstract final class OdtDocumentWriter {
     w.writeNamespace('xlink', 'http://www.w3.org/1999/xlink');
     w.writeNamespace('dc', 'http://purl.org/dc/elements/1.1/');
     w.writeNamespace('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0');
+    w.writeNamespace('ooow', WordTableOdtFormulas.namespace);
   }
 
   static void _writeBlocks(
@@ -1610,6 +1613,7 @@ abstract final class OdtDocumentWriter {
       w.writeStartElement('table-header-rows', prefix: 'table');
     }
     final columns = WordTable.columnCount(table);
+    final formulas = WordTableOdtFormulas.export(table);
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
       w.writeStartElement('table-row', prefix: 'table');
@@ -1629,6 +1633,11 @@ abstract final class OdtDocumentWriter {
           prefix: 'table',
         );
         if (!placement.covered) {
+          if (formulas[cell] case final formula?) {
+            w.writeAttribute('table:formula', 'ooow:${formula.expression}');
+            w.writeAttribute('office:value-type', 'float');
+            w.writeAttribute('office:value', formula.cache.toString());
+          }
           if (placement.columns > 1) {
             w.writeAttribute(
               'table:number-columns-spanned',
@@ -2719,9 +2728,9 @@ class _OdtLayout {
         buffer.write(' style:width="${absoluteWidth}pt"');
       }
       if (relativeWidth != null || absoluteWidth == null) {
-        final percent = _paragraphDecimal(
-          (relativeWidth ?? 100).clamp(0.02, 100),
-        );
+        final percent = relativeWidth == null
+            ? '100'
+            : _paragraphDecimal(relativeWidth.clamp(0.02, 100));
         buffer.write(' style:rel-width="$percent%"');
       }
       // ODF 1.3 section 20.414 gives `margins` a fill-width meaning. Keeping
