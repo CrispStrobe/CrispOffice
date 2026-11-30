@@ -28,6 +28,18 @@ final class OdtTableBorder {
     WmlCellEdge.left,
   ];
 
+  /// A one-column continuation has its own exterior sides. Only the last
+  /// continuation contributes to the visible bottom edge of the merge.
+  static bool canOverrideCoveredEdge(
+    int columns,
+    WmlCellEdge edge, {
+    required bool terminal,
+  }) =>
+      columns == 1 &&
+      (edge == WmlCellEdge.left ||
+          edge == WmlCellEdge.right ||
+          (edge == WmlCellEdge.bottom && terminal));
+
   WmlCellBorder get native =>
       WmlCellBorder(style: nativePattern, color: color, width: width);
 

@@ -1981,7 +1981,7 @@ class _OdtTableCells {
   _OdtTableCells(WmlTable table)
     : columnCount = BigInt.from(table.grid.isEmpty ? 1 : table.grid.length) {
     var previous = <(BigInt, int), _OdtTableCell>{};
-    for (final row in table.rows) {
+    for (final (rowIndex, row) in table.rows.indexed) {
       final placements = <_OdtTableCell>[];
       rows.add(placements);
       final valid =
@@ -1992,7 +1992,7 @@ class _OdtTableCells {
       var column = BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0);
       for (final cell in row.cells) {
         final span = cell.gridSpan > 0 ? cell.gridSpan : 1;
-        final placement = _OdtTableCell(span, cell);
+        final placement = _OdtTableCell(span, cell, rowIndex);
         placements.add(placement);
         final key = (column, span);
         if (valid) {
@@ -2023,10 +2023,11 @@ class _OdtTableCells {
 }
 
 class _OdtTableCell {
-  _OdtTableCell(this.columns, this.cell);
+  _OdtTableCell(this.columns, this.cell, this.row);
 
   final int columns;
   final WmlTableCell cell;
+  final int row;
   _OdtTableCell? owner;
   int rows = 1;
   bool covered = false;
@@ -2058,12 +2059,12 @@ final class _OdtTableBorderStyles {
             ink.style,
             editable,
           );
-    List<String?> cellSides(WmlTableCell cell) {
+    List<String?> cellSides(WmlTableCell cell, List<String?> defaults) {
       if (cell.borderTop == null &&
           cell.borderRight == null &&
           cell.borderBottom == null &&
           cell.borderLeft == null) {
-        return inheritedSides;
+        return defaults;
       }
       final flags = [
         cell.borderTop,
@@ -2075,7 +2076,7 @@ final class _OdtTableBorderStyles {
         for (final (index, edge) in OdtTableBorder.edges.indexed)
           switch (flags[index]) {
             false => 'none',
-            null => props.borders ? inherited : null,
+            null => defaults[index],
             true => explicitStroke(cell.borders[edge]),
           },
       ];
@@ -2085,13 +2086,21 @@ final class _OdtTableBorderStyles {
     for (final row in placements.rows) {
       for (final placement in row) {
         final cell = placement.cell;
-        final sides = cellSides(cell);
-        if (placement.owner case final owner? when editable) {
-          final ownerSides = styles[owner.cell] ?? cellSides(owner.cell);
-          for (var edge = 0; edge < 4; edge++) {
-            if ((sides[edge] ?? 'none') != (ownerSides[edge] ?? 'none')) {
+        final owner = placement.owner;
+        final defaults = owner == null
+            ? inheritedSides
+            : styles[owner.cell] ?? cellSides(owner.cell, inheritedSides);
+        final sides = cellSides(cell, defaults);
+        if (editable && owner != null) {
+          for (final (index, edge) in OdtTableBorder.edges.indexed) {
+            if ((sides[index] ?? 'none') != (defaults[index] ?? 'none') &&
+                !OdtTableBorder.canOverrideCoveredEdge(
+                  placement.columns,
+                  edge,
+                  terminal: placement.row == owner.row + owner.rows - 1,
+                )) {
               throw UnsupportedError(
-                'Editable ODT covered-cell borders differ from their owner.',
+                'Editable ODT cannot preserve this covered-cell border.',
               );
             }
           }

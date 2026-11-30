@@ -907,11 +907,19 @@ final class _OdtReader {
       _attributes(row, {
         odfTableNamespace: {'style-name'},
       });
-      final cells = row.childElements.toList();
-      if (cells.isEmpty) _unsupported(row);
-      if (cells.length > 32) {
-        throw const OdfZoteroLimitException('table cells');
+      final cells = <XmlElement>[];
+      for (final cell in row.childElements) {
+        final count = _is(cell, odfTableNamespace, 'covered-table-cell')
+            ? _tableSpan(cell, 'number-columns-repeated', 32)
+            : 1;
+        if (cells.length + count > 32) {
+          throw const OdfZoteroLimitException('table cells');
+        }
+        for (var index = 0; index < count; index++) {
+          cells.add(cell);
+        }
       }
+      if (cells.isEmpty) _unsupported(row);
       sourceRows.add((source: row, cells: cells, header: header));
     }
 
@@ -991,7 +999,7 @@ final class _OdtReader {
       for (final _ in sourceRows) List<_OdtTableCell?>.filled(columns, null),
     ];
     final owners = <_OdtTableCell>[];
-    final coveredStyles = <(_OdtTableCell, _OdtCellStyle)>[];
+    final coveredStyles = <(int, int), (_OdtTableCell, _OdtCellStyle)>{};
     // ODF 1.3 section 9.1.5 requires an explicit covered cell at every
     // occupied position. Validate this source grid before parsing rich content
     // or creating native continuation cells. Covered cells may legally store
@@ -1006,7 +1014,7 @@ final class _OdtReader {
         if (_is(sourceCell, odfTableNamespace, 'covered-table-cell')) {
           if (origin == null) _unsupported(sourceCell);
           _attributes(sourceCell, {
-            odfTableNamespace: {'style-name'},
+            odfTableNamespace: {'style-name', 'number-columns-repeated'},
           });
           _emptyCoveredCell(sourceCell);
           final style = _tableCellStyle(sourceCell);
@@ -1016,7 +1024,7 @@ final class _OdtReader {
           if (style.hasFill && style.fill != origin.fill) {
             _unsupported(sourceCell);
           }
-          coveredStyles.add((origin, style));
+          coveredStyles[(rowIndex, column)] = (origin, style);
           continue;
         }
         if (!_is(sourceCell, odfTableNamespace, 'table-cell') ||
@@ -1127,17 +1135,16 @@ final class _OdtReader {
     }
     OdtTableBorder? border;
     var mixedBorders = false;
+    void includeStroke(OdtTableBorder? side) {
+      if (side == null) return;
+      border ??= side;
+      mixedBorders |= border != side;
+    }
+
     for (final owner in owners) {
       for (final side in owner.style.borders) {
-        if (side == null) continue;
-        border ??= side;
-        mixedBorders |= border != side;
+        includeStroke(side);
       }
-    }
-    if (border != null && borderModel != 'collapsing') {
-      throw UnsupportedError(
-        'Visible ODT borders require the collapsing border model.',
-      );
     }
     double? tablePadding;
     for (final owner in owners) {
@@ -1154,8 +1161,10 @@ final class _OdtReader {
       }
       tablePadding ??= margin;
     }
-    for (final (owner, style) in coveredStyles) {
-      for (var side = 0; side < 4; side++) {
+    final continuationBorders = <(int, int), Map<int, OdtTableBorder?>>{};
+    for (final MapEntry(key: at, value: (owner, style))
+        in coveredStyles.entries) {
+      for (final (side, edge) in OdtTableBorder.edges.indexed) {
         if (style.hasPadding[side] &&
             (style.padding[side] - owner.style.padding[side]).abs() >
                 0.000001) {
@@ -1165,20 +1174,36 @@ final class _OdtReader {
         }
         if (style.hasBorders[side] &&
             style.borders[side] != owner.style.borders[side]) {
-          throw UnsupportedError(
-            'ODT covered-cell borders differ from their merged owner.',
-          );
+          if (at.$1 == owner.row ||
+              !OdtTableBorder.canOverrideCoveredEdge(
+                owner.columnSpan,
+                edge,
+                terminal: at.$1 == owner.row + owner.rowSpan - 1,
+              )) {
+            throw UnsupportedError(
+              'ODT covered-cell border has no native continuation edge.',
+            );
+          }
+          final stroke = style.borders[side];
+          continuationBorders.putIfAbsent(at, () => {})[side] = stroke;
+          includeStroke(stroke);
         }
       }
     }
+    if (border != null && borderModel != 'collapsing') {
+      throw UnsupportedError(
+        'Visible ODT borders require the collapsing border model.',
+      );
+    }
+    final commonStroke = border;
     table.properties
       ..cellMargin = tablePadding ?? 0
-      ..borders = border != null && !mixedBorders;
-    if (border != null && !mixedBorders) {
+      ..borders = commonStroke != null && !mixedBorders;
+    if (commonStroke != null && !mixedBorders) {
       table.properties
-        ..borderColor = border.color
-        ..borderWidth = border.width
-        ..borderStyle = border.nativePattern;
+        ..borderColor = commonStroke.color
+        ..borderWidth = commonStroke.width
+        ..borderStyle = commonStroke.nativePattern;
     }
     final formulas = <(int, int)>[];
     for (var rowIndex = 0; rowIndex < sourceRows.length; rowIndex++) {
@@ -1249,6 +1274,23 @@ final class _OdtReader {
             'ODT cell padding consumes its content width.',
           );
         }
+        final overrides = continuationBorders[(rowIndex, column)];
+        final strokes = [
+          for (var side = 0; side < 4; side++)
+            overrides?.containsKey(side) == true
+                ? overrides![side]
+                : owner.style.borders[side],
+        ];
+        final flags = [
+          for (var side = 0; side < 4; side++)
+            strokes[side] != null
+                ? true
+                : table.properties.borders ||
+                      owner.style.hasBorders[side] ||
+                      overrides?.containsKey(side) == true
+                ? false
+                : null,
+        ];
         row.cells.add(
           WmlTableCell(
             blocks: blocks,
@@ -1259,28 +1301,15 @@ final class _OdtReader {
                 ? WmlVMerge.restart
                 : WmlVMerge.cont,
             fillColor: owner.fill,
-            borderTop: _nativeBorder(owner.style, 0, table.properties.borders),
-            borderRight: _nativeBorder(
-              owner.style,
-              1,
-              table.properties.borders,
-            ),
-            borderBottom: _nativeBorder(
-              owner.style,
-              2,
-              table.properties.borders,
-            ),
-            borderLeft: _nativeBorder(owner.style, 3, table.properties.borders),
+            borderTop: flags[0],
+            borderRight: flags[1],
+            borderBottom: flags[2],
+            borderLeft: flags[3],
             borders: {
               for (final (index, edge) in OdtTableBorder.edges.indexed)
-                if (mixedBorders && owner.style.borders[index] != null)
-                  edge: owner.style.borders[index]!.native
-                else if (_nativeBorder(
-                      owner.style,
-                      index,
-                      table.properties.borders,
-                    ) ==
-                    false)
+                if (mixedBorders && strokes[index] != null)
+                  edge: strokes[index]!.native
+                else if (flags[index] == false)
                   edge: const WmlCellBorder(style: 'none'),
             },
             width: width,
@@ -1322,13 +1351,6 @@ final class _OdtReader {
     }
     return row;
   }
-
-  bool? _nativeBorder(_OdtCellStyle style, int side, bool hasStroke) =>
-      style.borders[side] != null
-      ? true
-      : hasStroke || style.hasBorders[side]
-      ? false
-      : null;
 
   _OdtCellStyle _tableCellStyle(XmlElement element) {
     String? fill;

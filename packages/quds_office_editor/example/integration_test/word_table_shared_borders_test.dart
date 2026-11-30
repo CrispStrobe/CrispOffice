@@ -78,7 +78,7 @@ void main() {
     await _expectPaintedGap(tester, document);
   });
 
-  testWidgets('native word canvas paints continuation ink and a gap', (
+  testWidgets('native word canvas paints continuation ink after ODT reopen', (
     tester,
   ) async {
     WmlTableCell cell(
@@ -143,7 +143,11 @@ void main() {
         WmlSection(blocks: [table]),
       ],
     );
-    await _expectPaintedGap(tester, document, vertical: true);
+    final odt = OdtDocumentWriter.writeBytes(document);
+    final reopened = (await tester.runAsync(
+      () => OdtDocumentReader.readBytes(odt),
+    ))!;
+    await _expectPaintedGap(tester, reopened, vertical: true);
   });
 
   testWidgets(

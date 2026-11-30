@@ -612,9 +612,14 @@ void main() {
         ),
       ),
     ),
-    'repeated covered positions': _tableXml(
+    'covered repeat extends past its origin': _tableXml(
       _row(
-        '${_cell('<text:p>Cell</text:p>', attributes: 'table:number-columns-spanned="3"')}<table:covered-table-cell table:number-columns-repeated="2"/>',
+        '$wide<table:covered-table-cell table:number-columns-repeated="2"/>',
+      ),
+    ),
+    'covered repeat exceeds the row budget': _tableXml(
+      _row(
+        '$wide<table:covered-table-cell table:number-columns-repeated="32"/>',
       ),
     ),
     'repeated row': _tableXml(
@@ -629,6 +634,36 @@ void main() {
       expect(bytes, before);
     });
   }
+
+  test(
+    'ordinary export reopens compact covered runs across both merge axes',
+    () async {
+      const repeat =
+          '<table:covered-table-cell table:number-columns-repeated="2"/>';
+      final source = _combinedTable().replaceAll('$_covered$_covered', repeat);
+      final opened = await OdtDocumentReader.readBytes(_package(source));
+      final exported = OdtDocumentWriter.writeBytes(opened);
+      final content = utf8.decode(
+        ZipReader.fromBytes(exported).read('content.xml'),
+      );
+      expect(content, contains(repeat));
+      for (final doc in [opened, await OdtDocumentReader.readBytes(exported)]) {
+        final table = _bodyTable(doc);
+        expect(
+          table.rows.map(
+            (row) => row.cells.map((cell) => cell.gridSpan).toList(),
+          ),
+          [
+            [2, 1],
+            [2, 1],
+            [3],
+          ],
+        );
+        expect(table.rows[0].cells.first.vMerge, WmlVMerge.restart);
+        expect(table.rows[1].cells.first.vMerge, WmlVMerge.cont);
+      }
+    },
+  );
 
   final hiddenPayloads = <String, String>{
     'hidden prose': '<text:p>Hidden</text:p>',

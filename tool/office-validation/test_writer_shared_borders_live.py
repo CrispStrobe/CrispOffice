@@ -132,6 +132,18 @@ def check_mixed_odt_borders(fixtures, output):
         print(f"{path.name} mixed strokes {strokes}")
 
 
+def check_covered_odt_borders(fixtures, output):
+    crisp_pdf = fixtures / "crisp-odt-covered-ink.pdf"
+    crisp = stroke_extents(crisp_pdf, True)
+    assert set(crisp) == {"red", "blue", "magenta"}, crisp
+    assert crisp["blue"][0] - crisp["red"][1] > 22, crisp
+    assert abs(crisp["magenta"][0] - crisp["blue"][1]) <= 4, crisp
+    assert crisp["magenta"][3] - crisp["magenta"][2] > 110, crisp
+    for path in (crisp_pdf, output / "odt-covered-ink.pdf", output / "odt-covered-ink-docx.pdf"):
+        assert "".join(pdf_text(path).split()) == "Mergedcell", path
+        print(f"{path.name} continuation strokes {stroke_extents(path, True)}")
+
+
 def check_patterned_odt_borders(fixtures, output):
     for path in (
         fixtures / "crisp-odt-patterned.pdf",
@@ -165,13 +177,16 @@ def main():
     group.add_argument("--partial", action="store_true")
     group.add_argument("--continuations", action="store_true")
     group.add_argument("--odt-mixed", action="store_true")
+    group.add_argument("--odt-covered", action="store_true")
     group.add_argument("--odt-patterned", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-shared-borders-") as folder:
         output = Path(folder)
-        if args.odt_patterned:
+        if args.odt_covered:
+            names = ["odt-covered-ink.odt", "odt-covered-ink-docx.docx"]
+        elif args.odt_patterned:
             names = ["odt-patterned.odt", "odt-patterned-docx.docx"]
         elif args.odt_mixed:
             names = ["odt-mixed.odt", "odt-mixed-docx.docx"]
@@ -194,6 +209,9 @@ def main():
             return
         if args.odt_mixed:
             check_mixed_odt_borders(fixtures, output)
+            return
+        if args.odt_covered:
+            check_covered_odt_borders(fixtures, output)
             return
         if args.odt_patterned:
             check_patterned_odt_borders(fixtures, output)

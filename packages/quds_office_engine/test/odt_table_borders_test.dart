@@ -765,6 +765,122 @@ void main() {
       throwsUnsupportedError,
     );
   });
+
+  test(
+    'single-column continuations retain side overrides and the terminal foot',
+    () async {
+      WmlTableCell cell(
+        WmlVMerge merge, {
+        String text = '',
+        String? left,
+        String? bottom,
+      }) => WmlTableCell(
+        vMerge: merge,
+        blocks: [
+          WmlParagraph(inlines: [WmlRun(text: text)]),
+        ],
+        borderLeft: left == null ? null : left != 'none',
+        borderBottom: bottom == null ? null : true,
+        borders: {
+          if (left != null)
+            WmlCellEdge.left: left == 'none'
+                ? const WmlCellBorder(style: 'none')
+                : WmlCellBorder(style: 'single', color: left, width: 3),
+          if (bottom != null)
+            WmlCellEdge.bottom: WmlCellBorder(
+              style: 'single',
+              color: bottom,
+              width: 3,
+            ),
+        },
+      );
+      final table = WmlTable(
+        grid: [140],
+        properties: WmlTableProps(borders: false, fixedLayout: true),
+        rows: [
+          WmlTableRow(
+            height: 32,
+            cells: [
+              cell(WmlVMerge.restart, text: 'Merged cell', left: 'FF0000'),
+            ],
+          ),
+          WmlTableRow(height: 32, cells: [cell(WmlVMerge.cont, left: 'none')]),
+          WmlTableRow(
+            height: 32,
+            cells: [cell(WmlVMerge.cont, left: '0000FF', bottom: 'FF00FF')],
+          ),
+        ],
+      );
+      final document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      final ordinary = OdtDocumentWriter.writeBytes(document);
+      final editable = OdtDocumentWriter.writeEditableZoteroBytes(document);
+      for (final bytes in [ordinary, editable]) {
+        final imported = await OdtDocumentReader.readBytes(bytes);
+        for (final doc in [imported, _docx(imported)]) {
+          final cells = _tables(
+            doc,
+          ).single.rows.map((row) => row.cells.single).toList();
+          expect(cells[1].borderLeft, isFalse);
+          expect(cells[1].borders[WmlCellEdge.left]?.style, 'none');
+          expect(cells[2].borders[WmlCellEdge.left]?.color, '0000FF');
+          expect(cells[2].borders[WmlCellEdge.bottom]?.color, 'FF00FF');
+          final strokes = WordLayoutEngine(font: null)
+              .layout(doc)
+              .pages
+              .single
+              .frames
+              .expand((box) => box.tableBorderSegments())
+              .toList();
+          expect(
+            strokes.map((line) => line.color),
+            unorderedEquals(['FF0000', '0000FF', 'FF00FF']),
+          );
+          final upper = strokes.singleWhere((line) => line.color == 'FF0000');
+          final lower = strokes.singleWhere((line) => line.color == '0000FF');
+          final foot = strokes.singleWhere((line) => line.color == 'FF00FF');
+          expect(lower.y1, greaterThan(upper.y2 + 20));
+          expect(foot.y1, closeTo(lower.y2, 0.0001));
+        }
+      }
+      if (Platform.environment['CRISP_WRITER_COVERED_BORDER_DIR']
+          case final dir?) {
+        final reopened = await OdtDocumentReader.readBytes(ordinary);
+        File('$dir/odt-covered-ink.odt').writeAsBytesSync(ordinary);
+        File(
+          '$dir/odt-covered-ink-docx.docx',
+        ).writeAsBytesSync(WordSerializer().writeBytes(reopened));
+        File(
+          '$dir/crisp-odt-covered-ink.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(reopened));
+      }
+      table.rows[1].cells.single.borderBottom = true;
+      expect(
+        () => OdtDocumentWriter.writeEditableZoteroBytes(document),
+        throwsUnsupportedError,
+      );
+    },
+  );
+
+  if (Platform.environment['CRISP_WRITER_COVERED_BORDER_RESAVED']
+      case final path?) {
+    test('LibreOffice-resaved covered cells retain the merged story', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final cells = _tables(doc).single.rows.map((row) => row.cells.single);
+      expect(cells.map((cell) => cell.vMerge), [
+        WmlVMerge.restart,
+        WmlVMerge.cont,
+        WmlVMerge.cont,
+      ]);
+      expect((cells.first.blocks.single as WmlParagraph).text, 'Merged cell');
+      expect(cells.first.borderLeft, isTrue);
+    });
+  }
 }
 
 void _expectPatternedFixed(WmlDocument document) {
