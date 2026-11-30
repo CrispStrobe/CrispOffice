@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Conversion, whole-table split and join, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, multi-row and multi-column cell split, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, subdivision of vertically merged targets, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | Cell text orientation and fit, theme and conditional table styles, banding, spacing between cells, border precedence and ornate borders, wrapping around floating tables, native column/row size rules, formulas and numeric sorting | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -201,11 +201,39 @@ python3 tool/office-validation/test_writer_table_sort_live.py \
   "$fixture_dir/sorted.docx"
 ```
 
+### T1 splitting a cell into rows and columns
+
+- **Split Cell…** in Layout and the cell context menu takes row and column
+  counts. The original text and annotations remain in the first cell. New
+  cells carry formatting and start empty. Neighboring cells keep their
+  columns and span added rows as needed. Fixed row heights keep their total
+  through DOCX save and reopen.
+- The command accepts independent and horizontally merged target cells.
+  Subdivision of a vertically merged target remains open. LibreOffice
+  offers horizontal or vertical division, while ONLYOFFICE exposes both
+  dimensions in its Split Cell dialog.
+  [LibreOffice cell splitting](https://help.libreoffice.org/latest/en-US/text/swriter/guide/table_cellmerge.html)
+  · [ONLYOFFICE tables](https://helpcenter.onlyoffice.com/docs/userguides/document-editor/operations-on-objects/insert-tables)
+- 32 engine tests, 21 editor tests and three Studio ribbon tests passed.
+  LibreOffice Writer 26.8.2.2 opened the DOCX fixture with all six split cells,
+  the source text in the first cell, and the expected neighboring spans.
+
+Run the following from the repository root to verify the DOCX fixture in
+installed LibreOffice Writer.
+
+```bash
+fixture_dir="$(mktemp -d)"
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_CELL_SPLIT_FIXTURE="$fixture_dir/split.docx" \
+    dart test test/word_table_cell_split_test.dart)
+python3 tool/office-validation/test_writer_cell_split_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/split.docx"
+```
+
 ### Next table milestones
 
-1. Multi-row and multi-column cell splitting. Verify neighboring cells,
-   merged spans, row heights and DOCX grid geometry after undo and reopen.
-2. Appearance and calculation. Cover rotation and text fit, table styles with
+1. Appearance and calculation. Cover rotation and text fit, table styles with
    first/last row and banding rules, then sizing and border conflict resolution
    against generated vendor fixtures. Add table formulas with update on edits,
    explicit recalculate and matching saved results.

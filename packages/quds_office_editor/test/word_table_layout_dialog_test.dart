@@ -188,6 +188,97 @@ void main() {
     );
   });
 
+  testWidgets('cell context dialog applies a 2 by 3 split with one undo step', (
+    tester,
+  ) async {
+    final controller =
+        WordEditorController(
+          config: const OfficeSurfaceConfig(showRulers: false),
+        )..insertTable(
+          rows: 2,
+          columns: 2,
+          focusFirstCell: true,
+          cellText: (row, column) =>
+              row == 0 && column == 0 ? 'Keep' : 'Neighbor',
+        );
+    addTearDown(controller.dispose);
+    final table = _table(controller);
+    final firstRow = table.rows.first;
+    final original = firstRow.cells.first;
+    final neighbor = firstRow.cells.last;
+    firstRow.height = 60;
+    firstRow.heightIsExact = true;
+    controller.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QudsWordEditor(
+            controller: controller,
+            enableLiveProofing: false,
+          ),
+        ),
+      ),
+    );
+    await _editorFrames(tester);
+    final canvas = tester.renderObject<RenderWordCanvas>(
+      find.byType(WordCanvas),
+    );
+    final box = controller.documentLaidOut.pages.first.frames.firstWhere(
+      (frame) =>
+          identical(frame.table, table) &&
+          frame.tableRow == 0 &&
+          frame.tableCol == 0,
+    );
+    final click = await tester.startGesture(
+      canvas.localToGlobal(
+        canvas.windowForPagePoint(0, Offset(box.x + 10, box.y + 8)),
+      ),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await click.up();
+    await _editorFrames(tester);
+    final splitCell = find.text('Split Cell…');
+    await tester.ensureVisible(splitCell);
+    await tester.tap(splitCell);
+    await _editorFrames(tester);
+    final rows = find.widgetWithText(TextFormField, 'Rows');
+    final columns = find.widgetWithText(TextFormField, 'Columns');
+    await tester.enterText(columns, '1');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _editorFrames(tester);
+    expect(find.textContaining('creates at least two cells'), findsOneWidget);
+    expect(table.rows, hasLength(2));
+    await tester.enterText(rows, '2');
+    await tester.enterText(columns, '3');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _editorFrames(tester);
+    expect(table.rows, hasLength(3));
+    expect(table.grid, [32, 32, 32, 96]);
+    expect(firstRow.cells.first, same(original));
+    expect(firstRow.cells.last, same(neighbor));
+    expect(neighbor.vMerge, WmlVMerge.restart);
+    expect(table.rows[1].cells.last.vMerge, WmlVMerge.cont);
+    expect(table.rows[1].exactHeight, 30);
+    expect(controller.tableAtCaret?.row, 0);
+    controller.undo();
+    expect(table.rows, hasLength(2));
+    expect(table.grid, [96, 96]);
+    expect(firstRow.cells, [original, neighbor]);
+    expect(firstRow.exactHeight, 60);
+    expect(neighbor.vMerge, WmlVMerge.none);
+    controller.redo();
+    expect(table.rows, hasLength(3));
+    final saved = WordDeserializer().readBytes(controller.saveBytes());
+    final reopened = saved.sections.single.blocks.whereType<WmlTable>().single;
+    expect(reopened.rows[1].cells.last.vMerge, WmlVMerge.cont);
+    expect(
+      WordTree.paragraphs(reopened.rows.first.cells.first.blocks).single.text,
+      'Keep',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Draw Table records unequal rows and columns from strokes', (
     tester,
   ) async {

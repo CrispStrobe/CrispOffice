@@ -4829,11 +4829,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 : null,
           ),
           _cmd(
-            Icons.splitscreen,
-            _config.strings.splitCellIntoColumns,
-            _canMutate && _word.canSplitTableCell ? _word.splitTableCell : null,
-          ),
-          _cmd(
             Icons.fit_screen,
             _t('Contents', StudioStrings.de('Contents'), 'محتوى'),
             _canMutate
@@ -4906,6 +4901,26 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         Icons.table_rows_outlined,
         _t('Distribute rows', 'Zeilen verteilen', 'توزيع الصفوف'),
         editable ? () => _word.distributeTable(table, columns: false) : null,
+      ),
+      _cmd(
+        Icons.splitscreen,
+        _config.strings.splitCell,
+        editable &&
+                location != null &&
+                identical(location.table, table) &&
+                WordTable.canConfigureCellSplit(
+                  location.table,
+                  location.row,
+                  location.col,
+                )
+            ? () => showWordSplitCellDialog(
+                _themedContext,
+                _word,
+                location.table,
+                location.row,
+                location.col,
+              )
+            : null,
       ),
       _cmd(
         Icons.horizontal_split,

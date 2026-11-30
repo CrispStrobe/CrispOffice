@@ -1087,11 +1087,13 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       case 'unmergeTableCells':
         _c.unmergeTableCells();
       case 'splitTableCell':
-        _c.splitTableCell(
-          table: hit.table,
-          row: hit.tableRow,
-          column: hit.tableCol,
-        );
+        if ((hit.table, hit.tableRow, hit.tableCol) case (
+          final table?,
+          final row?,
+          final column?,
+        )) {
+          unawaited(showWordSplitCellDialog(context, _c, table, row, column));
+        }
       case 'insertComment':
         _c.insertComment();
       case 'replyComment':

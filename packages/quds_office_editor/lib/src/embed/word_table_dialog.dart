@@ -83,6 +83,74 @@ Future<void> showWordInsertTableDialog(
   }
 }
 
+/// Chooses the rows and columns into which a cell is subdivided.
+Future<void> showWordSplitCellDialog(
+  BuildContext context,
+  WordEditorController controller,
+  WmlTable table,
+  int row,
+  int column,
+) async {
+  if (!controller.config.allowsMutation ||
+      !WordTable.canConfigureCellSplit(table, row, column)) {
+    return;
+  }
+  final document = controller.document;
+  final cell = table.rows[row].cells[column];
+  final tr = _labels(controller);
+  var rows = 1;
+  var columns = WordTable.canSplitCell(table, row, column) ? 2 : 1;
+  if (columns == 1) rows = 2;
+  final accepted = await _showForm(
+    context,
+    tr,
+    title: controller.config.strings.splitCell,
+    action: tr('Split', 'Teilen', 'تقسيم'),
+    fields: [
+      _number(
+        tr,
+        tr('Rows', 'Zeilen', 'صفوف'),
+        rows.toDouble(),
+        (n) => rows = n!.toInt(),
+        min: 1,
+        max: 50,
+        integer: true,
+      ),
+      _number(
+        tr,
+        tr('Columns', 'Spalten', 'أعمدة'),
+        columns.toDouble(),
+        (n) => columns = n!.toInt(),
+        min: 1,
+        max: 64,
+        integer: true,
+      ),
+    ],
+    validateSaved: () =>
+        WordTable.canSplitCell(table, row, column, rows: rows, columns: columns)
+        ? null
+        : tr(
+            'Choose a split that fits the table grid and creates at least two cells.',
+            'Wählen Sie eine Aufteilung, die zum Tabellenraster passt und mindestens zwei Zellen erzeugt.',
+            'اختر تقسيمًا يلائم شبكة الجدول وينشئ خليتين على الأقل.',
+          ),
+  );
+  if (accepted &&
+      !controller.isDisposed &&
+      identical(controller.document, document) &&
+      row < table.rows.length &&
+      column < table.rows[row].cells.length &&
+      identical(table.rows[row].cells[column], cell)) {
+    controller.splitTableCell(
+      table: table,
+      row: row,
+      column: column,
+      rows: rows,
+      columns: columns,
+    );
+  }
+}
+
 /// Replaces a table with ordinary editable paragraphs.
 Future<void> showWordTableToTextDialog(
   BuildContext context,
@@ -832,50 +900,68 @@ Future<bool> _showForm(
   required String title,
   String? action,
   required List<Widget> fields,
+  String? Function()? validateSaved,
 }) async {
   final form = GlobalKey<FormState>();
   return await showDialog<bool>(
         context: context,
         builder: (context) {
-          void apply() {
-            if (!form.currentState!.validate()) return;
-            form.currentState!.save();
-            Navigator.pop(context, true);
-          }
+          String? error;
+          return StatefulBuilder(
+            builder: (context, setState) {
+              void apply() {
+                if (!form.currentState!.validate()) return;
+                form.currentState!.save();
+                final message = validateSaved?.call();
+                if (message != null) {
+                  setState(() => error = message);
+                  return;
+                }
+                Navigator.pop(context, true);
+              }
 
-          return OfficeDialogDefaultAction(
-            onApply: apply,
-            child: AlertDialog(
-              title: Text(title),
-              scrollable: true,
-              content: SizedBox(
-                width: 430,
-                child: Form(
-                  key: form,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final field in fields)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: field,
-                        ),
-                    ],
+              return OfficeDialogDefaultAction(
+                onApply: apply,
+                child: AlertDialog(
+                  title: Text(title),
+                  scrollable: true,
+                  content: SizedBox(
+                    width: 430,
+                    child: Form(
+                      key: form,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final field in fields)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: field,
+                            ),
+                          if (error case final message?)
+                            Text(
+                              message,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(tr('Cancel', 'Abbrechen', 'إلغاء')),
+                    ),
+                    FilledButton(
+                      autofocus: true,
+                      onPressed: apply,
+                      child: Text(action ?? tr('Apply', 'Übernehmen', 'تطبيق')),
+                    ),
+                  ],
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(tr('Cancel', 'Abbrechen', 'إلغاء')),
-                ),
-                FilledButton(
-                  autofocus: true,
-                  onPressed: apply,
-                  child: Text(action ?? tr('Apply', 'Übernehmen', 'تطبيق')),
-                ),
-              ],
-            ),
+              );
+            },
           );
         },
       ) ??

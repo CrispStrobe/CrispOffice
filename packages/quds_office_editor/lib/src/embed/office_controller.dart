@@ -3169,16 +3169,39 @@ class WordEditorController extends OfficeController {
         WordTable.canSplitCell(location.table, location.row, location.col);
   }
 
-  void splitTableCell({WmlTable? table, int? row, int? column}) {
+  void splitTableCell({
+    WmlTable? table,
+    int? row,
+    int? column,
+    int rows = 1,
+    int columns = 2,
+  }) {
     final target = table != null && row != null && column != null
         ? (table: table, row: row, col: column)
         : tableAtCaret;
     if (target == null ||
-        !WordTable.canSplitCell(target.table, target.row, target.col))
+        !config.allowsMutation ||
+        isDisposed ||
+        _parentBlocksOfBlock(target.table) == null ||
+        !WordTable.canSplitCell(
+          target.table,
+          target.row,
+          target.col,
+          rows: rows,
+          columns: columns,
+        )) {
       return;
+    }
+    WordRevisions.resolveParagraphs(document, document.revisions);
     _mutateWordTable(
       target.table,
-      () => WordTable.splitCell(target.table, target.row, target.col),
+      () => WordTable.splitCell(
+        target.table,
+        target.row,
+        target.col,
+        rows: rows,
+        columns: columns,
+      ),
       (table) {
         _placeCaretInTable(table, target.row, target.col);
         selectedTable = null;

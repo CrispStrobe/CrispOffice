@@ -6,6 +6,7 @@ import 'wml_document.dart';
 import 'word_tree.dart';
 
 part 'word_table_sort.dart';
+part 'word_table_cell_split.dart';
 
 /// Enum WordTableAutoFit.
 enum WordTableAutoFit { contents, window, fixed }
@@ -456,41 +457,29 @@ abstract final class WordTable {
     return max;
   }
 
-  /// Splits a single unmerged cell into two physical cells in its row.
-  static bool canSplitCell(WmlTable table, int row, int col) =>
-      !hasRowOmissions(table) &&
-      row >= 0 &&
-      row < table.rows.length &&
-      col >= 0 &&
-      col < table.rows[row].cells.length &&
-      spanOf(table.rows[row].cells[col]) == 1 &&
-      table.rows[row].cells[col].vMerge == WmlVMerge.none &&
-      columnCount(table) < 64;
+  /// Accepts an independent cell, including horizontal spans.
+  static bool canConfigureCellSplit(WmlTable table, int row, int col) =>
+      _canConfigureCellSplit(table, row, col);
 
-  static void splitCell(WmlTable table, int rowIndex, int colIndex) {
-    if (!canSplitCell(table, rowIndex, colIndex)) return;
-    final row = table.rows[rowIndex];
-    final cell = row.cells[colIndex];
-    final gridColumn = gridStart(row, colIndex);
-    while (table.grid.length < columnCount(table)) {
-      table.grid.add(96);
-    }
-    final width = table.grid[gridColumn] / 2;
-    for (final sibling in table.rows) {
-      if (identical(sibling, row)) continue;
-      final index = cellIndexAtGrid(sibling, gridColumn);
-      if (index != null) {
-        final other = sibling.cells[index];
-        other.gridSpan = spanOf(other) + 1;
-      }
-    }
-    table.grid[gridColumn] = width;
-    table.grid.insert(gridColumn + 1, width);
-    row.cells.insert(colIndex + 1, emptyCellLike(cell)..width = width);
-    cell
-      ..width = width
-      ..sourceWidthXml = null
-      ..sourceWidthPoints = null;
+  /// Whether these dimensions can preserve the surrounding grid.
+  static bool canSplitCell(
+    WmlTable table,
+    int row,
+    int col, {
+    int rows = 1,
+    int columns = 2,
+  }) => _cellSplitGrid(table, row, col, rows, columns) != null;
+
+  /// Subdivides a cell, keeping its content in the first logical cell.
+  static void splitCell(
+    WmlTable table,
+    int row,
+    int col, {
+    int rows = 1,
+    int columns = 2,
+  }) {
+    final grid = _cellSplitGrid(table, row, col, rows, columns);
+    if (grid != null) _applyCellSplit(table, row, col, rows, grid);
   }
 
   static ({int r0, int g0, int r1, int g1})? gridRect(

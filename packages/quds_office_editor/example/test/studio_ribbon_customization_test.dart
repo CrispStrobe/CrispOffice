@@ -213,6 +213,30 @@ void main() {
     expect(values(), ['Name', 'Zulu', 'Amber']);
   });
 
+  testWidgets('Documents Layout ribbon splits a cell into three rows', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    word.insertTable(rows: 2, columns: 2, focusFirstCell: true);
+    await _frames(tester);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+    await _tapLayoutCommand(tester, 'Split Cell…');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Rows'), '3');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Columns'), '1');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _frames(tester);
+    final table = word.document.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(table.rows, hasLength(4));
+    expect(table.rows.take(3).map((row) => row.cells.last.vMerge), [
+      WmlVMerge.restart,
+      WmlVMerge.cont,
+      WmlVMerge.cont,
+    ]);
+  });
+
   testWidgets(
     'compact Insert menus execute table and footnote commands with undo',
     (tester) async {
