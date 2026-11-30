@@ -828,13 +828,15 @@ void main() {
   });
 
   test('inferred print fit caps oversized columns before packing the grid', () {
-    final styles = SmlStyleSheet.parse('''
+    const normalStyle =
+        '''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
   <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
-</styleSheet>''');
+</styleSheet>''';
+    final styles = SmlStyleSheet.parse(normalStyle);
     final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
       ..pageSetup = (SmlPageSetup(
         marginLeftIn: 1,
@@ -865,6 +867,21 @@ void main() {
     expect(fontSize(inferred), closeTo(3.4, .01));
     expect(inferred.runs.map((run) => run.text), containsAll(['X', 'Y']));
     expect(inferred.runs.map((run) => run.text), isNot(contains('Z')));
+
+    final helveticaStyles = SmlStyleSheet.parse(
+      normalStyle
+          .replaceFirst('Arial', 'Helvetica Neue')
+          .replaceFirst(
+            '<xf fontId="0" xfId="0"/>',
+            '<xf fontId="0" xfId="0" applyAlignment="1">'
+                '<alignment vertical="top"/></xf>',
+          ),
+    );
+    final fittedHelvetica = OfficePrint.workbook(
+      SmlWorkbook(sheets: [sheet], styles: helveticaStyles),
+      font: font,
+    );
+    expect(_inflated(fittedHelvetica).join(), contains('72.760 60.180 Tm'));
 
     sheet.pageSetup!.fitToHeight = 0;
     expect(fontSize(printSheet()), closeTo(3.4, .01));

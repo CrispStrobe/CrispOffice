@@ -2840,8 +2840,8 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.landscapeOverride == null;
-    final smallHelveticaGrid =
-        nativeFitFloor &&
+    final fittedHelveticaGrid =
+        (nativeFitFloor || fitInferredOversizedColumns) &&
         normalFontFamily == 'helvetica neue' &&
         normalFont?.sizePoints == 10;
     // The scaled printer grid excludes the trailing boundary point from
@@ -3112,7 +3112,8 @@ abstract final class OfficePdfExport {
                 slot == 2 &&
                 usesArial10;
             final minimumFitCenteredFooter =
-                smallHelveticaGrid &&
+                nativeFitFloor &&
+                fittedHelveticaGrid &&
                 footer &&
                 slot == 1 &&
                 hf?.scaleWithDocument == true &&
@@ -3295,7 +3296,8 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
-          } else if (smallHelveticaGrid) {
+          } else if (fittedHelveticaGrid) {
+            // Snap the fitted origin inside the margin in unscaled points.
             printLeft = ((left / scale + 1e-9).floor() + 1) * scale;
           } else if (snapScaledArialOrigin || singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
@@ -3318,7 +3320,7 @@ abstract final class OfficePdfExport {
         final gridRight =
             (rtl ? pageW - right - gutter : pageW - right) - horizontalInset;
         final gridTop = switch (options.marginOverride) {
-          null when smallHelveticaGrid && setup?.centerVertically == false =>
+          null when fittedHelveticaGrid && setup?.centerVertically == false =>
             (scaledRowTop + 1) * scale,
           null when snapScaledChartGrid && setup?.centerVertically == false =>
             ((top + 1e-9).floor() / scale - 1e-9).ceil() * scale,
@@ -3810,7 +3812,7 @@ abstract final class OfficePdfExport {
                     rich.isEmpty &&
                     (nativeInlineLabel(stored, shown.text) ||
                         ((nativeScaledArialRows && family == 'arial' ||
-                                smallHelveticaGrid &&
+                                fittedHelveticaGrid &&
                                     family == 'helvetica neue' &&
                                     stored.fontSize == 10) &&
                             vertical == SmlVAlign.top &&
