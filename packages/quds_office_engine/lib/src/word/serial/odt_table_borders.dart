@@ -1,4 +1,6 @@
-/// The solid, uniform stroke shared by one editable native table.
+import '../model/wml_document.dart';
+
+/// One solid stroke shared by ODF and native Word cells.
 ///
 /// Widths use Word's eighth-point precision. Restricting the range to the
 /// ordinary line-border envelope avoids accepting a value that changes on a
@@ -10,6 +12,16 @@ final class OdtTableBorder {
 
   final double width;
   final String color;
+
+  static const edges = [
+    WmlCellEdge.top,
+    WmlCellEdge.right,
+    WmlCellEdge.bottom,
+    WmlCellEdge.left,
+  ];
+
+  WmlCellBorder get native =>
+      WmlCellBorder(style: 'single', color: color, width: width);
 
   static double _width(double value) {
     if (!value.isFinite ||

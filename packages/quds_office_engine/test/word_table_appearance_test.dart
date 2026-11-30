@@ -241,6 +241,12 @@ void main() {
         savedBorders[WmlCellEdge.right]?.nativeAttributes?['w:themeShade'],
         'BF',
       );
+      final themedOdt = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(reopenedThemed),
+      );
+      final odtBorders = _table(themedOdt).rows.last.cells.last.borders;
+      expect(odtBorders[WmlCellEdge.top]?.color, '0000FF');
+      expect(odtBorders[WmlCellEdge.right]?.color, 'BFBFBF');
       if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
           case final dir?) {
         File('$dir/themed-border.docx').writeAsBytesSync(themedBytes);

@@ -145,6 +145,54 @@ void main() {
     );
     await _expectPaintedGap(tester, document, vertical: true);
   });
+
+  testWidgets(
+    'native word canvas retains mixed solid strokes after ODT reopen',
+    (tester) async {
+      final document = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              WmlTable(
+                grid: [80, 80, 80],
+                properties: WmlTableProps(borders: false),
+                rows: [
+                  WmlTableRow(
+                    cells: [
+                      for (final (label, color, width) in [
+                        ('First', 'FF0000', 2.0),
+                        ('Middle', null, 0.0),
+                        ('Last', '0000FF', 4.0),
+                      ])
+                        WmlTableCell(
+                          blocks: [
+                            WmlParagraph(inlines: [WmlRun(text: label)]),
+                          ],
+                          borderTop: color == null ? null : true,
+                          borders: {
+                            if (color != null)
+                              WmlCellEdge.top: WmlCellBorder(
+                                style: 'single',
+                                color: color,
+                                width: width,
+                              ),
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final bytes = OdtDocumentWriter.writeBytes(document);
+      final reopened = (await tester.runAsync(
+        () => OdtDocumentReader.readBytes(bytes),
+      ))!;
+      await _expectPaintedGap(tester, reopened);
+    },
+  );
 }
 
 Future<void> _expectPaintedGap(

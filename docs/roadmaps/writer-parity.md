@@ -889,6 +889,34 @@ The optional Word comparison reads `word-continuation-border.pdf` and
 `word-themed-border.pdf` exported from scratch copies under Word's Documents
 container.
 
+### Mixed solid cell borders through ODT and DOCX
+
+- ODT import keeps solid stroke color and width on each physical cell edge
+  when the table mixes them. Uniform tables still use a common table stroke.
+  An ODT `none` leaves its side clear and lets the facing cell supply ink.
+  DOCX save and reopen retain the individual strokes.
+- Ordinary ODT and editable Zotero export both keep the resolved colors and
+  widths, including inherited table grids and RGB colors resolved from DOCX
+  themes. For tables without cell spacing, ordinary export writes the
+  collapsing model for visible cell borders so CrispOffice can reopen its
+  own files. Editable export
+  checks covered cells for changes to stroke color and width as well as
+  changes to edge visibility.
+  [ODF table cell border properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- LibreOffice rendered the red, green, and blue strokes in the ODT and DOCX
+  fixtures. It resaved the ODT with the exact three widths, and CrispOffice
+  reopened that copy. Ordinary ODT export still fills the available width
+  when there is no preferred width, so the two formats place the strokes at
+  different horizontal positions in this fixture.
+- Passed 226 focused engine tests and three native macOS canvas tests, including
+  the LibreOffice resave and rendering mixed strokes after ODT reopen.
+
+Generate `odt-mixed.odt`, `odt-mixed-docx.docx`, and the CrispOffice PDF with
+`test/odt_table_borders_test.dart` and `CRISP_WRITER_MIXED_BORDER_DIR`.
+Run `tool/office-validation/test_writer_shared_borders_live.py --odt-mixed`.
+To replay the LibreOffice resave, save the fixture under a separate folder
+and pass its path through `CRISP_WRITER_MIXED_BORDER_RESAVED`.
+
 ### Editable ODT formulas beside vertical merges
 
 - Formulas in unmerged cells of a fixed-column table remain editable when
@@ -929,9 +957,9 @@ The test can reopen the resulting ODTs through the matching
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Add theme-aware preset palettes and resolve
    conditional border contributions. Audit the remaining `nil` differences
-   between engines and extend ODT exchange beyond a single solid stroke per
-   table. Match AutoFit and mixed-spacing geometry in native tables and
-   validate the remaining sizing rules across apps.
+   between engines and extend ODT exchange to decorative patterns and
+   covered-cell overrides. Match AutoFit and mixed-spacing geometry in native
+   tables and validate the remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, and references into merged ranges.

@@ -516,14 +516,6 @@ void main() {
     ),
     'unspecified visible model': () =>
         _input(borderModel: null, child: 'fo:border="1pt solid #123456"'),
-    'mixed visible widths': () => _input(
-      child: 'fo:border="1pt solid #123456"',
-      second: 'fo:border="2pt solid #123456"',
-    ),
-    'mixed visible colors': () => _input(
-      child: 'fo:border="1pt solid #123456"',
-      second: 'fo:border="1pt solid #AABBCC"',
-    ),
     'different covered stroke': () => _input(
       child: 'fo:border="1pt solid #123456"',
       merged: true,
@@ -560,6 +552,102 @@ void main() {
   }
 
   test(
+    'mixed colors and widths survive DOCX and both ODT export paths',
+    () async {
+      final document = await OdtDocumentReader.readBytes(
+        _input(
+          defaults: 'fo:padding="4pt"',
+          parent: 'fo:border-top="1.25pt solid #FF0000"',
+          child: 'fo:border-right="2pt solid #006600"',
+          second: 'fo:border-top="3pt solid #0000FF" fo:border-left="none"',
+        ),
+      );
+      final docx = WordSerializer().writeBytes(document);
+      final reopened = WordDeserializer().readBytes(docx);
+      final ordinary = OdtDocumentWriter.writeBytes(reopened);
+      final editable = OdtDocumentWriter.writeEditableZoteroBytes(reopened);
+      for (final bytes in [ordinary, editable]) {
+        final xml = utf8.decode(ZipReader.fromBytes(bytes).read('content.xml'));
+        expect(xml, contains('table:border-model="collapsing"'));
+        expect(xml, contains('fo:border-top="1.250pt solid #FF0000"'));
+        expect(xml, contains('fo:border-right="2.000pt solid #006600"'));
+        expect(xml, contains('fo:border-top="3.000pt solid #0000FF"'));
+        expect(xml, contains('fo:border-left="none"'));
+        _expectMixedStrokes(await OdtDocumentReader.readBytes(bytes));
+      }
+      _expectMixedStrokes(document);
+      _expectMixedStrokes(reopened);
+
+      if (Platform.environment['CRISP_WRITER_MIXED_BORDER_DIR']
+          case final dir?) {
+        File('$dir/odt-mixed.odt').writeAsBytesSync(ordinary);
+        File('$dir/odt-mixed-docx.docx').writeAsBytesSync(docx);
+        File(
+          '$dir/crisp-odt-mixed.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(reopened));
+      }
+    },
+  );
+
+  if (Platform.environment['CRISP_WRITER_MIXED_BORDER_RESAVED']
+      case final path?) {
+    test(
+      'LibreOffice-resaved mixed borders reopen with both top colors',
+      () async {
+        final document = await OdtDocumentReader.readBytes(
+          File(path).readAsBytesSync(),
+        );
+        _expectMixedStrokes(document);
+      },
+    );
+  }
+
+  test('ordinary export keeps the grid behind individual overrides', () async {
+    final inherited = WmlTableCell();
+    final overridden = WmlTableCell(
+      borderTop: true,
+      borderBottom: false,
+      borders: {
+        WmlCellEdge.top: const WmlCellBorder(
+          style: 'single',
+          color: 'FF0000',
+          width: 3,
+        ),
+      },
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlTable(
+              grid: [110, 110],
+              properties: WmlTableProps(
+                borderColor: '123456',
+                borderWidth: 1.25,
+              ),
+              rows: [
+                WmlTableRow(cells: [inherited, overridden]),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final reopened = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(document),
+    );
+    final saved = _tables(reopened).single.rows.single.cells;
+    expect(
+      saved.first.borders.values.map((stroke) => (stroke.color, stroke.width)),
+      everyElement(('123456', 1.25)),
+    );
+    expect(saved.first.borders, hasLength(4));
+    expect(saved.last.borders[WmlCellEdge.top]?.color, 'FF0000');
+    expect(saved.last.borders[WmlCellEdge.right]?.color, '123456');
+    expect(saved.last.borders[WmlCellEdge.bottom]?.style, 'none');
+  });
+
+  test(
     'export refuses covered border conflicts without changing active fields',
     () {
       final document = _document();
@@ -591,4 +679,54 @@ void main() {
       expect(WordZotero.fields(document), hasLength(2));
     });
   }
+
+  test('editable export detects competing ink on the same covered side', () {
+    final document = _document();
+    final table = _tables(document).first;
+    final continuation = table.rows[1].cells.single;
+    continuation
+      ..borderRight = true
+      ..borders = {
+        WmlCellEdge.right: const WmlCellBorder(
+          style: 'single',
+          color: 'FF0000',
+          width: 3,
+        ),
+      };
+    expect(
+      _sides(table, continuation),
+      _sides(table, table.rows.first.cells.single),
+    );
+    expect(
+      () => OdtDocumentWriter.writeEditableZoteroBytes(document),
+      throwsUnsupportedError,
+    );
+  });
+}
+
+void _expectMixedStrokes(WmlDocument document) {
+  final table = _tables(document).single;
+  expect(table.properties.borders, isFalse);
+  final cells = table.rows.single.cells;
+  final first = cells.first.borders;
+  final second = cells.last.borders;
+  expect(
+    (first[WmlCellEdge.top]?.color, first[WmlCellEdge.top]?.width),
+    ('FF0000', 1.25),
+  );
+  expect(
+    (second[WmlCellEdge.top]?.color, second[WmlCellEdge.top]?.width),
+    ('0000FF', 3.0),
+  );
+  final strokes = WordLayoutEngine(font: null)
+      .layout(document)
+      .pages
+      .single
+      .frames
+      .expand((box) => box.tableBorderSegments())
+      .toList();
+  expect(
+    strokes.map((line) => (line.color, line.weight)),
+    unorderedEquals([('FF0000', 1.25), ('006600', 2.0), ('0000FF', 3.0)]),
+  );
 }

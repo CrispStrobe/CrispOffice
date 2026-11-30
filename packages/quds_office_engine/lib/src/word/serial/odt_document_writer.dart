@@ -1558,9 +1558,11 @@ abstract final class OdtDocumentWriter {
     if (cellPadding != null) {
       _validateEditableTablePadding(table, cells, cellPadding);
     }
-    final borders = cellPadding == null
-        ? null
-        : _OdtEditableTableBorders(table, cells);
+    final borders = _OdtTableBorderStyles(
+      table,
+      cells,
+      editable: layout.zotero != null,
+    );
     final inferredColumns = cells.columnCount - BigInt.from(table.grid.length);
     // The explicit Zotero path retains the native grid's absolute geometry.
     // Using the ordinary 100%-width export fallback would rescale its columns
@@ -1585,7 +1587,7 @@ abstract final class OdtDocumentWriter {
                 table.properties.preferredWidthPercent == null
             ? null
             : table.properties.alignment,
-        collapsingBorders: borders?.stroke != null,
+        collapsingBorders: borders.collapsing,
       ),
     );
     for (final width in table.grid) {
@@ -1666,11 +1668,9 @@ abstract final class OdtDocumentWriter {
         );
         gridColumn += WordTable.spanOf(cell);
         if (layout.cellStyle(
-              cell,
               fillColor: fill,
               padding: cellPadding,
-              borderStyle: borders?.styles[cell],
-              stroke: borders?.stroke,
+              borders: borders.styles[cell] ?? const [],
               numberStyle: formula?.numberStyle,
             )
             case final style?) {
@@ -2027,46 +2027,91 @@ class _OdtTableCell {
   bool covered = false;
 }
 
-/// Preserve the native common stroke and physical side masks. Covered-cell
-/// overrides must agree with their visible merged owner. Each nested table
-/// creates its own plan; unknown colors or nonportable widths refuse before
-/// the export returns any bytes.
-final class _OdtEditableTableBorders {
-  _OdtEditableTableBorders(WmlTable table, _OdtTableCells placements) {
-    List<bool> sides(WmlTableCell cell) => [
-      cell.borderTop ?? table.properties.borders,
-      cell.borderRight ?? table.properties.borders,
-      cell.borderBottom ?? table.properties.borders,
-      cell.borderLeft ?? table.properties.borders,
-    ];
+/// The visible stroke and explicit off state on each physical cell side.
+final class _OdtTableBorderStyles {
+  _OdtTableBorderStyles(
+    WmlTable table,
+    _OdtTableCells placements, {
+    required bool editable,
+  }) {
+    final props = table.properties;
+    late final inherited = _stroke(
+      props.borderWidth,
+      props.borderColor,
+      editable,
+    );
+    late final inheritedSides = List<String?>.filled(
+      OdtTableBorder.edges.length,
+      props.borders ? inherited : null,
+    );
+    String explicitStroke(WmlCellBorder? ink) => ink == null
+        ? inherited
+        : _stroke(
+            ink.width ?? props.borderWidth,
+            ink.color ?? props.borderColor,
+            editable,
+          );
+    List<String?> cellSides(WmlTableCell cell) {
+      if (cell.borderTop == null &&
+          cell.borderRight == null &&
+          cell.borderBottom == null &&
+          cell.borderLeft == null) {
+        return inheritedSides;
+      }
+      final flags = [
+        cell.borderTop,
+        cell.borderRight,
+        cell.borderBottom,
+        cell.borderLeft,
+      ];
+      return [
+        for (final (index, edge) in OdtTableBorder.edges.indexed)
+          switch (flags[index]) {
+            false => 'none',
+            null => props.borders ? inherited : null,
+            true => explicitStroke(cell.borders[edge]),
+          },
+      ];
+    }
+
     var visible = false;
     for (final row in placements.rows) {
       for (final placement in row) {
-        final flags = sides(placement.cell);
-        if (placement.owner case final owner?) {
-          final ownerFlags = sides(owner.cell);
+        final cell = placement.cell;
+        final sides = cellSides(cell);
+        if (placement.owner case final owner? when editable) {
+          final ownerSides = styles[owner.cell] ?? cellSides(owner.cell);
           for (var edge = 0; edge < 4; edge++) {
-            if (flags[edge] != ownerFlags[edge]) {
+            if ((sides[edge] ?? 'none') != (ownerSides[edge] ?? 'none')) {
               throw UnsupportedError(
                 'Editable ODT covered-cell borders differ from their owner.',
               );
             }
           }
         }
-        visible |= flags.any((flag) => flag);
-        styles[placement.cell] = flags;
+        visible |= sides.any((side) => side != null && side != 'none');
+        if (sides.any((side) => side != null)) styles[cell] = sides;
       }
     }
-    if (visible) {
-      stroke = OdtTableBorder(
-        table.properties.borderWidth,
-        table.properties.borderColor ?? '000000',
-      );
+    collapsing =
+        visible &&
+        (editable ||
+            table.rows.every(
+              (row) => WordTable.cellSpacingTwips(table, row: row) == 0,
+            ));
+  }
+
+  static String _stroke(double width, String? color, bool editable) {
+    try {
+      return OdtTableBorder(width, color ?? '000000').odf;
+    } on UnsupportedError {
+      if (editable) rethrow;
+      return '0.5pt solid #000000';
     }
   }
 
-  OdtTableBorder? stroke;
-  final styles = Map<WmlTableCell, List<bool>>.identity();
+  late final bool collapsing;
+  final styles = Map<WmlTableCell, List<String?>>.identity();
 }
 
 class _OdtNoteRecord {
@@ -3030,47 +3075,24 @@ class _OdtLayout {
         return name;
       });
 
-  String? cellStyle(
-    WmlTableCell cell, {
+  String? cellStyle({
     required String? fillColor,
+    required List<String?> borders,
     double? padding,
-    List<bool>? borderStyle,
-    OdtTableBorder? stroke,
     OdtFormulaNumberStyle? numberStyle,
   }) {
     final fill = _rgbColor(fillColor);
-    final rawBorders = [
-      cell.borderTop,
-      cell.borderRight,
-      cell.borderBottom,
-      cell.borderLeft,
-    ];
-    final borders =
-        borderStyle ??
-        [
-          cell.borderTop == true,
-          cell.borderRight == true,
-          cell.borderBottom == true,
-          cell.borderLeft == true,
-        ];
     if (numberStyle == null &&
         fill == null &&
         padding == null &&
-        !borders.any((enabled) => enabled)) {
+        borders.isEmpty) {
       return null;
     }
     final paddingText = padding == null
         ? null
         : _paragraphDecimal(padding == 0 ? 0 : padding);
     final format = numberStyle == null ? null : _numberStyle(numberStyle);
-    final key = jsonEncode([
-      fill,
-      paddingText,
-      format,
-      ...borders,
-      stroke?.odf,
-      if (borderStyle != null && stroke == null) rawBorders,
-    ]);
+    final key = jsonEncode([fill, paddingText, format, ...borders]);
     return _cellStyles.putIfAbsent(key, () {
       final name = 'Ce${_cellStyles.length + 1}';
       final buffer = StringBuffer(
@@ -3084,17 +3106,11 @@ class _OdtLayout {
       if (paddingText != null) {
         buffer.write(' fo:padding="${paddingText}pt"');
       }
-      const names = ['top', 'right', 'bottom', 'left'];
-      for (var side = 0; side < 4; side++) {
-        if (borderStyle != null && stroke != null) {
-          buffer.write(
-            ' fo:border-${names[side]}="${borders[side] ? stroke.odf : 'none'}"',
-          );
-        } else if (borders[side]) {
-          buffer.write(' fo:border-${names[side]}="0.5pt solid #000000"');
-        } else if (borderStyle != null && rawBorders[side] == false) {
-          buffer.write(' fo:border-${names[side]}="none"');
-        }
+      for (final (index, border) in borders.indexed) {
+        if (border == null) continue;
+        buffer.write(
+          ' fo:border-${OdtTableBorder.edges[index].name}="$border"',
+        );
       }
       buffer.write('/></style:style>');
       _styleBuffers.add(buffer.toString());

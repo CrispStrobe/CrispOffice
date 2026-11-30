@@ -117,6 +117,21 @@ def check_continuation_borders(fixtures, output, word_pdf_dir):
             print(f"{name} Microsoft Word extents {word}")
 
 
+def check_mixed_odt_borders(fixtures, output):
+    for path in (
+        fixtures / "crisp-odt-mixed.pdf",
+        output / "odt-mixed.pdf",
+        output / "odt-mixed-docx.pdf",
+    ):
+        assert "".join(pdf_text(path).split()) == "FirstcellSecondcell", path
+        strokes = stroke_extents(path, False)
+        assert set(strokes) == {"red", "green", "blue"}, (path, strokes)
+        assert strokes["red"][1] - strokes["red"][0] > 30, (path, strokes)
+        assert strokes["blue"][1] - strokes["blue"][0] > 30, (path, strokes)
+        assert strokes["green"][3] - strokes["green"][2] > 10, (path, strokes)
+        print(f"{path.name} mixed strokes {strokes}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -124,12 +139,15 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--partial", action="store_true")
     group.add_argument("--continuations", action="store_true")
+    group.add_argument("--odt-mixed", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-shared-borders-") as folder:
         output = Path(folder)
-        if args.continuations:
+        if args.odt_mixed:
+            names = ["odt-mixed.odt", "odt-mixed-docx.docx"]
+        elif args.continuations:
             names = ["continuation-border.docx", "themed-border.docx"]
         elif args.partial:
             names = ["spanning-border.docx", "merged-border.docx"]
@@ -145,6 +163,9 @@ def main():
             return
         if args.continuations:
             check_continuation_borders(fixtures, output, args.word_pdf_dir)
+            return
+        if args.odt_mixed:
+            check_mixed_odt_borders(fixtures, output)
             return
         check_border(fixtures / "crisp-shared-border.pdf")
         check_border(output / "shared-border.pdf")

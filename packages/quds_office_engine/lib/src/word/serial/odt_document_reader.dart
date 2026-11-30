@@ -857,8 +857,8 @@ final class _OdtReader {
           _unsupported(props);
         }
         borderModel = model ?? borderModel;
-        // Borderless tables retain both models. Visible borders require an
-        // explicit collapsing model and one native solid stroke below.
+        // Borderless tables retain both models. Visible strokes require the
+        // collapsing model so shared edges map to native Word borders.
         final width = _attr(props, 'width', _style);
         if (width != null) tableWidth = _length(width);
         if (_attr(props, 'rel-width', _style) case final relative?) {
@@ -1119,15 +1119,12 @@ final class _OdtReader {
       _unsupported(element);
     }
     OdtTableBorder? border;
+    var mixedBorders = false;
     for (final owner in owners) {
       for (final side in owner.style.borders) {
         if (side == null) continue;
-        if (border != null && border != side) {
-          throw UnsupportedError(
-            'ODT table borders need one solid color and width per table.',
-          );
-        }
-        border = side;
+        border ??= side;
+        mixedBorders |= border != side;
       }
     }
     if (border != null && borderModel != 'collapsing') {
@@ -1169,10 +1166,8 @@ final class _OdtReader {
     }
     table.properties
       ..cellMargin = tablePadding ?? 0
-      // Store the common stroke on tblBorders during DOCX saving. Explicit
-      // cell flags below keep absent and disabled edges from inheriting it.
-      ..borders = border != null;
-    if (border != null) {
+      ..borders = border != null && !mixedBorders;
+    if (border != null && !mixedBorders) {
       table.properties
         ..borderColor = border.color
         ..borderWidth = border.width;
@@ -1256,10 +1251,30 @@ final class _OdtReader {
                 ? WmlVMerge.restart
                 : WmlVMerge.cont,
             fillColor: owner.fill,
-            borderTop: _nativeBorder(owner.style, 0, border != null),
-            borderRight: _nativeBorder(owner.style, 1, border != null),
-            borderBottom: _nativeBorder(owner.style, 2, border != null),
-            borderLeft: _nativeBorder(owner.style, 3, border != null),
+            borderTop: _nativeBorder(owner.style, 0, table.properties.borders),
+            borderRight: _nativeBorder(
+              owner.style,
+              1,
+              table.properties.borders,
+            ),
+            borderBottom: _nativeBorder(
+              owner.style,
+              2,
+              table.properties.borders,
+            ),
+            borderLeft: _nativeBorder(owner.style, 3, table.properties.borders),
+            borders: {
+              for (final (index, edge) in OdtTableBorder.edges.indexed)
+                if (mixedBorders && owner.style.borders[index] != null)
+                  edge: owner.style.borders[index]!.native
+                else if (_nativeBorder(
+                      owner.style,
+                      index,
+                      table.properties.borders,
+                    ) ==
+                    false)
+                  edge: const WmlCellBorder(style: 'none'),
+            },
             width: width,
           ),
         );
