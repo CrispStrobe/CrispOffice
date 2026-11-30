@@ -151,6 +151,41 @@ void main() {
     expect(find.widgetWithText(AlertDialog, 'Cell Layout…'), findsOneWidget);
   });
 
+  testWidgets('Documents Layout ribbon splits and joins body tables', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    word.insertTable(rows: 3, columns: 1, focusFirstCell: true);
+    word.moveTableCell(forward: true);
+    await _frames(tester);
+    expect(word.tableAtCaret?.row, 1);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+
+    Future<void> tapCommand(String label) async {
+      final button = find.byTooltip(label);
+      final ribbon = find.descendant(
+        of: find.byType(StudioRibbonStrip),
+        matching: find.byType(Scrollable),
+      );
+      if (button.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(button, 180, scrollable: ribbon);
+      }
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await _frames(tester);
+    }
+
+    final tables = word.document.sections.single.blocks.whereType<WmlTable>();
+    await tapCommand('Split Table');
+    expect(tables.map((table) => table.rows.length), [1, 2]);
+    expect(word.tableAtCaret?.table, same(tables.last));
+    await tapCommand('Join with Previous Table');
+    expect(tables.single.rows, hasLength(3));
+    word.undo();
+    expect(tables.map((table) => table.rows.length), [1, 2]);
+  });
+
   testWidgets(
     'compact Insert menus execute table and footnote commands with undo',
     (tester) async {

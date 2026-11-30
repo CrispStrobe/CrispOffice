@@ -291,6 +291,25 @@ abstract final class OfficeContextMenu {
           icon: Icons.format_align_left,
           enabled: controller.canConvertTableToText(table),
         ),
+        if (hit.tableRow case final row?)
+          OfficeContextAction(
+            id: 'splitTable',
+            label: strings.splitTable,
+            icon: Icons.horizontal_split,
+            enabled: controller.canSplitTable(table, row),
+          ),
+        if (controller.canJoinTable(table, previous: true))
+          OfficeContextAction(
+            id: 'joinPreviousTable',
+            label: strings.joinPreviousTable,
+            icon: Icons.vertical_align_top,
+          ),
+        if (controller.canJoinTable(table, previous: false))
+          OfficeContextAction(
+            id: 'joinNextTable',
+            label: strings.joinNextTable,
+            icon: Icons.vertical_align_bottom,
+          ),
       ]);
     }
     if ((hit.kind == OfficeContextKind.table ||

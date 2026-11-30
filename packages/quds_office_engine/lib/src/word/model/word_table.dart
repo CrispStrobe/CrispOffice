@@ -12,6 +12,68 @@ abstract final class WordTable {
   static int headerRowCount(WmlTable table) =>
       table.rows.takeWhile((row) => row.repeatHeader).length;
 
+  /// A split before [row] keeps each vertical merge within one table.
+  static bool canSplitAt(WmlTable table, int row) =>
+      row > 0 &&
+      row < table.rows.length &&
+      !_isFloatingForStructure(table) &&
+      !table.rows[row].cells.any((cell) => cell.vMerge == WmlVMerge.cont) &&
+      supportsGridAddressing(table);
+
+  /// Whether both tables can share one native grid and table-property set.
+  static bool canJoin(WmlTable first, WmlTable second) {
+    if (identical(first, second) ||
+        _isFloatingForStructure(first) ||
+        _isFloatingForStructure(second) ||
+        !_sameJoinProperties(first.properties, second.properties) ||
+        first.grid.isEmpty ||
+        first.grid.length != second.grid.length) {
+      return false;
+    }
+    for (var column = 0; column < first.grid.length; column++) {
+      final width = first.grid[column];
+      if (!width.isFinite || width <= 0 || width != second.grid[column]) {
+        return false;
+      }
+    }
+    return first.grid.length == columnCount(first) &&
+        second.grid.length == columnCount(second) &&
+        supportsGridAddressing(first) &&
+        supportsGridAddressing(second);
+  }
+
+  static bool _isFloatingForStructure(WmlTable table) =>
+      table.properties.floating ||
+      (table.properties.sourcePropertiesXml?.contains('tblpPr') ?? false);
+
+  static bool _sameJoinProperties(WmlTableProps a, WmlTableProps b) {
+    final aInsets = a.cellInsets;
+    final bInsets = b.cellInsets;
+    final aSource = a.importedValues;
+    final bSource = b.importedValues;
+    return a.alignment == b.alignment &&
+        a.cellMargin == b.cellMargin &&
+        aInsets.left == bInsets.left &&
+        aInsets.top == bInsets.top &&
+        aInsets.right == bInsets.right &&
+        aInsets.bottom == bInsets.bottom &&
+        a.rightToLeft == b.rightToLeft &&
+        a.borders == b.borders &&
+        a.borderColor == b.borderColor &&
+        a.borderWidth == b.borderWidth &&
+        a.borderStyle == b.borderStyle &&
+        a.fillColor == b.fillColor &&
+        a.styleId == b.styleId &&
+        a.sourcePropertiesXml == b.sourcePropertiesXml &&
+        (aSource == null
+            ? bSource == null
+            : bSource != null &&
+                  aSource.length == bSource.length &&
+                  aSource.entries.every(
+                    (entry) => bSource[entry.key] == entry.value,
+                  ));
+  }
+
   /// Whether this table has one independent paragraph per cell.
   static bool canConvertToText(WmlTable table) =>
       table.rows.isNotEmpty &&

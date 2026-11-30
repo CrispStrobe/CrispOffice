@@ -3185,6 +3185,184 @@ class WordEditorController extends OfficeController {
     );
   }
 
+  /// Whether [table] can be split immediately before [row].
+  bool canSplitTable(WmlTable table, int row) =>
+      _bodyTablePosition(table) != null && WordTable.canSplitAt(table, row);
+
+  /// Keeps the cells and their paragraphs, with an empty paragraph separating
+  /// the resulting tables in the body and in the saved DOCX.
+  bool splitTable(WmlTable table, int row) {
+    final position = _bodyTablePosition(table);
+    if (position == null || !WordTable.canSplitAt(table, row)) return false;
+    final leading = _tableWithRows(table, table.rows.take(row));
+    final trailing = _tableWithRows(table, table.rows.skip(row));
+    final first = WordTree.paragraphs([trailing]).firstOrNull;
+    if (first == null) return false;
+    final active = document.paragraphs.elementAtOrNull(
+      documentCaret.paragraphIndex,
+    );
+    _replaceTableStructure(
+      position.blocks,
+      position.index,
+      [table],
+      [leading, WmlParagraph(), trailing],
+      WordTree.paragraphs([trailing]).contains(active) ? active! : first,
+    );
+    return true;
+  }
+
+  /// Whether the chosen neighboring body table can share this table's grid.
+  bool canJoinTable(WmlTable table, {required bool previous}) =>
+      _tableJoinTarget(table, previous: previous) != null;
+
+  /// Joins compatible neighboring tables in one undoable edit.
+  bool joinTable(WmlTable table, {required bool previous}) {
+    final target = _tableJoinTarget(table, previous: previous);
+    if (target == null) return false;
+    final original = target.blocks.sublist(target.start, target.end);
+    final upper = original.first as WmlTable;
+    final lower = original.last as WmlTable;
+    final joined = _tableWithRows(upper, [...upper.rows, ...lower.rows]);
+    final paragraphs = WordTree.paragraphs([joined]);
+    final first = paragraphs.firstOrNull;
+    if (first == null) return false;
+    final active = document.paragraphs.elementAtOrNull(
+      documentCaret.paragraphIndex,
+    );
+    _replaceTableStructure(target.blocks, target.start, original, [
+      joined,
+    ], paragraphs.contains(active) ? active! : first);
+    return true;
+  }
+
+  WmlTable _tableWithRows(WmlTable source, Iterable<WmlTableRow> rows) =>
+      WmlTable(
+        grid: List.of(source.grid),
+        rows: rows.toList(),
+        properties: source.properties.copy(),
+      );
+
+  ({List<WmlBlock> blocks, int index})? _bodyTablePosition(WmlTable table) {
+    if (isDisposed ||
+        !config.allowsMutation ||
+        document.trackRevisions ||
+        isEditingHeaderFooter ||
+        isEditingComment) {
+      return null;
+    }
+    for (final section in document.sections) {
+      final index = section.blocks.indexOf(table);
+      if (index >= 0) return (blocks: section.blocks, index: index);
+    }
+    return null;
+  }
+
+  ({List<WmlBlock> blocks, int start, int end})? _tableJoinTarget(
+    WmlTable table, {
+    required bool previous,
+  }) {
+    final position = _bodyTablePosition(table);
+    if (position == null) return null;
+    final blocks = position.blocks;
+    final step = previous ? -1 : 1;
+    var neighbor = position.index + step;
+    if (neighbor < 0 || neighbor >= blocks.length) return null;
+    if (blocks[neighbor] case final WmlParagraph gap) {
+      if (!_isPlainTableSeparator(gap)) return null;
+      neighbor += step;
+    }
+    if (neighbor < 0 ||
+        neighbor >= blocks.length ||
+        blocks[neighbor] is! WmlTable ||
+        !WordTable.canJoin(table, blocks[neighbor] as WmlTable)) {
+      return null;
+    }
+    return (
+      blocks: blocks,
+      start: math.min(neighbor, position.index),
+      end: math.max(neighbor, position.index) + 1,
+    );
+  }
+
+  bool _isPlainTableSeparator(WmlParagraph paragraph) {
+    final props = paragraph.properties;
+    if (paragraph.text.isNotEmpty ||
+        !WordTable.canConvertParagraph(paragraph) ||
+        paragraph.inlines.whereType<WmlRun>().any(
+          (run) => run.isAtomic || run.hyperlink != null,
+        ) ||
+        props.styleId != null ||
+        props.numId != null ||
+        props.headingLevel != null ||
+        props.pageBreakBefore ||
+        props.columnBreakBefore ||
+        props.keepTogether ||
+        props.keepWithNext ||
+        props.dropCapLines != 0 ||
+        props.shadingFill != null ||
+        props.borderColor != null ||
+        props.noteId != null ||
+        props.endnoteRef) {
+      return false;
+    }
+    if (props.sourcePropertiesXml case final source?) {
+      final node = XmlDocument.parse(source).root;
+      // Preserve native section breaks, property changes and other markup
+      // that may exist even when the paragraph has no visible text.
+      if (node == null ||
+          node.childElements.any(
+            (child) =>
+                child.namespaceUri != OfficeNamespaces.w ||
+                !const {'spacing', 'ind', 'jc'}.contains(child.localName),
+          )) {
+        return false;
+      }
+    }
+    return !_hasConversionRevisions([paragraph]);
+  }
+
+  void _replaceTableStructure(
+    List<WmlBlock> parent,
+    int index,
+    List<WmlBlock> original,
+    List<WmlBlock> replacement,
+    WmlParagraph target,
+  ) {
+    // Resolve legacy revision indexes before adding or removing a paragraph.
+    WordRevisions.resolveParagraphs(document, document.revisions);
+    final active = document.paragraphs.elementAtOrNull(
+      documentCaret.paragraphIndex,
+    );
+    final offset = documentCaret.logicalIndex;
+    void replace(int count, List<WmlBlock> blocks, WmlParagraph paragraph) {
+      parent.replaceRange(index, index + count, blocks);
+      final indexOfParagraph = document.paragraphs.toList().indexOf(paragraph);
+      if (indexOfParagraph >= 0) {
+        documentCaret
+          ..paragraphIndex = indexOfParagraph
+          ..logicalIndex = identical(paragraph, active)
+              ? offset.clamp(0, paragraph.text.length)
+              : 0
+          ..collapseSelection();
+      }
+      selectedTable = null;
+      selectedTableBand = null;
+      selectedVisual = null;
+      selectedEquation = null;
+    }
+
+    commands.commit(
+      _CallbackCommand(
+        executeFn: () => replace(original.length, replacement, target),
+        undoFn: () => replace(replacement.length, original, active ?? target),
+      ),
+    );
+    _refreshListLabels();
+    relayout();
+    _syncImeSelection();
+    notifyListeners();
+  }
+
   WordTableHistoryState? _tableResizeSnap;
 
   /// beginTableResize API.

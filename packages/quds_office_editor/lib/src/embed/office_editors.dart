@@ -1035,6 +1035,14 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         if (hit.table case final table?) {
           unawaited(showWordTableToTextDialog(context, _c, table));
         }
+      case 'splitTable':
+        if ((hit.table, hit.tableRow) case (final table?, final row?)) {
+          _c.splitTable(table, row);
+        }
+      case 'joinPreviousTable' || 'joinNextTable':
+        if (hit.table case final table?) {
+          _c.joinTable(table, previous: id == 'joinPreviousTable');
+        }
       case 'insertRowBelow':
         _c.insertTableRow(after: true, table: hit.table, row: hit.tableRow);
       case 'insertColLeft':

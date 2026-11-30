@@ -4907,6 +4907,32 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _t('Distribute rows', 'Zeilen verteilen', 'توزيع الصفوف'),
         editable ? () => _word.distributeTable(table, columns: false) : null,
       ),
+      _cmd(
+        Icons.horizontal_split,
+        _config.strings.splitTable,
+        _canMutate &&
+                location != null &&
+                identical(location.table, table) &&
+                _word.canSplitTable(location.table, location.row)
+            ? () => _word.splitTable(location.table, location.row)
+            : null,
+      ),
+      _cmd(
+        Icons.vertical_align_top,
+        _config.strings.joinPreviousTable,
+        _canMutate && table != null && _word.canJoinTable(table, previous: true)
+            ? () => _word.joinTable(table, previous: true)
+            : null,
+      ),
+      _cmd(
+        Icons.vertical_align_bottom,
+        _config.strings.joinNextTable,
+        _canMutate &&
+                table != null &&
+                _word.canJoinTable(table, previous: false)
+            ? () => _word.joinTable(table, previous: false)
+            : null,
+      ),
     ];
   }
 

@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Broaden conversion. Add table sort, split and join tables, multi-row and multi-column split, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion and whole-table split and join are implemented for the cases below. Add row sort, heading choices on split, joins across different grids, multi-row and multi-column cell split, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | Cell text orientation and fit, theme and conditional table styles, banding, spacing between cells, border precedence and ornate borders, wrapping around floating tables, native column/row size rules, formulas and numeric sorting | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -137,12 +137,43 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   flutter test test/word_table_layout_dialog_test.dart)
 ```
 
+### T1 splitting and joining tables
+
+- **Split Table** starts the second table at the chosen row. It keeps the
+  existing rows and their cell content, and inserts an empty paragraph between
+  the tables so both survive a DOCX save. Layout and cell context menus expose
+  the command. Existing leading header rows keep their designations.
+- **Join with Previous Table** and **Join with Next Table** combine neighboring
+  tables in the same section when their grids and table properties match.
+  They accept a single plain empty separator. Both operations are undoable,
+  and protect vertical merge chains, existing bookmarks, tracked text and
+  nonempty or structurally significant separators.
+- LibreOffice Writer provides several heading choices when splitting a table.
+  Adding a copy-heading option remains part of the follow-up work.
+  [LibreOffice Split Table](https://help.libreoffice.org/latest/en-US/text/swriter/01/05190000.html)
+- 29 engine tests, 16 editor tests, and the Studio Layout ribbon test passed.
+  LibreOffice Writer 26.8.2.2 opened the split file as two tables and the
+  joined file as one table. Both retained the four source rows in order and
+  the repeating heading.
+
+Run the following from the repository root to verify the saved fixtures in
+installed LibreOffice Writer.
+
+```bash
+fixture_dir="$(mktemp -d)"
+(cd packages/quds_office_editor &&
+  CRISP_WRITER_TABLE_STRUCTURE_FIXTURE="$fixture_dir/stock" \
+    flutter test test/word_table_structure_test.dart)
+python3 tool/office-validation/test_writer_table_structure_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/stock"
+```
+
 ### Next table milestones
 
-1. Table and row operations. Add undoable split and join, then stable row sorting
-   with an optional header, text and numeric keys, and a clear behavior for
-   empty cells or mixed types. Verify source cells, widths, bookmarks and
-   revisions survive safe operations.
+1. Stable row sorting with an optional header, text and numeric keys, and
+   predictable behavior for empty cells and mixed types. Verify source cells,
+   widths, bookmarks and revisions survive safe operations.
 2. Appearance and calculation. Cover rotation and text fit, table styles with
    first/last row and banding rules, then sizing and border conflict resolution
    against generated vendor fixtures. Add table formulas with update on edits,
