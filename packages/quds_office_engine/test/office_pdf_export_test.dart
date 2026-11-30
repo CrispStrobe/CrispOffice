@@ -4282,6 +4282,52 @@ void main() {
     expect(text, isNot(contains('hidden suffix')));
   });
 
+  test('clipped Aptos Narrow glyphs use PDF text advance precision', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Aptos Narrow"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:B1')
+      ..setColumnWidth(0, 40);
+    sheet.cellA1('A1')
+      ..value = 'AAAA suffix'
+      ..fontSize = 12;
+    sheet.cellA1('B1')
+      ..value = 'Next'
+      ..fontSize = 12;
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Aptos Narrow')],
+        ),
+      ),
+    );
+    final display = pdf.displayList(0);
+    final glyphs = display.ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'A')
+        .toList();
+    expect(glyphs, hasLength(4));
+    expect(glyphs[1].x - glyphs[0].x, closeTo(8.004, .0005));
+    expect(glyphs[2].x - glyphs[0].x, closeTo(16.008, .0005));
+    expect(
+      display.runs.map((run) => run.text).join(),
+      isNot(contains('suffix')),
+    );
+  });
+
   test('a printed overflowing label hides the border it crosses', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

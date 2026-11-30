@@ -3979,6 +3979,15 @@ abstract final class OfficePdfExport {
                       nativePlain ? runs.single.text : shown.text,
                     );
                   }
+                  final quantizeClippedAptosAdvances =
+                      nativePlain &&
+                      !preserveLabel &&
+                      !rtl &&
+                      scale == 1 &&
+                      family == 'aptos narrow' &&
+                      stored.fontSize == 12 &&
+                      shown.number == null &&
+                      (align == _TextAlign.auto || align == _TextAlign.left);
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
@@ -4009,12 +4018,20 @@ abstract final class OfficePdfExport {
                       }
                       sourceOffset += codePoint > 0xffff ? 2 : 1;
                       if (codePoint < 32) continue;
-                      final advance = worksheetGlyphAdvance(
+                      final gridAdvance = worksheetGlyphAdvance(
                         run,
                         codePoint,
                         scale,
                         painting: true,
                       );
+                      // Keep the print grid's widths for layout. The PDF
+                      // text run resolves each advance in thousandths of
+                      // an em, which affects ink at a clipped boundary.
+                      final advance = quantizeClippedAptosAdvances
+                          ? (gridAdvance * 1000 / run.size).round() *
+                                run.size /
+                                1000
+                          : gridAdvance;
                       final x = runX;
                       runX += advance;
                       if (inkClip != null &&
