@@ -71,6 +71,39 @@ Uint8List _change(Uint8List original, String Function(String) transform) {
 }
 
 void main() {
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_HORIZONTAL_FORMULA_RESULT']
+      case final path?) {
+    test(
+      'Writer resaves editable formulas in and beside horizontal merges',
+      () async {
+        final doc = await OdtDocumentReader.readBytes(
+          File(path).readAsBytesSync(),
+        );
+        final table = _table(doc);
+        expect(_run(table, 1, 2).text, '96');
+        _run(table, 0, 1).text = '15';
+        expect(WordTableFormulas.refresh(doc), isTrue);
+        expect(_run(table, 1, 2).text, '66');
+      },
+    );
+  }
+
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_WIDE_FORMULA_RESULT']
+      case final path?) {
+    test('Writer resaves case-sensitive box names after column Z', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(_run(table, 0, 28).text, '84');
+      expect(_run(table, 0, 29).fieldInstruction, '=SUM(Z1:AB1)');
+      _run(table, 0, 26).text = '25';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_run(table, 0, 28).text, '79');
+      expect(_run(table, 0, 29).text, '79');
+    });
+  }
+
   if (Platform.environment['CRISP_LIBREOFFICE_ODT_VERT_FORMULA_RESULT']
       case final path?) {
     test('Writer resaves editable formulas beside a vertical merge', () async {
@@ -211,6 +244,119 @@ void main() {
         ),
         throwsUnsupportedError,
       );
+    }
+  });
+
+  test(
+    'horizontal spans translate Writer box names and retain live fields',
+    () async {
+      final table = WmlTable(
+        grid: [70, 70, 70, 70, 70],
+        rows: [
+          WmlTableRow(
+            cells: [
+              _cell('10')..gridSpan = 2,
+              _cell('20'),
+              _cell('0', code: '=B1+C1'),
+              _cell('0', code: '=SUM(C1:D1)'),
+            ],
+          ),
+          WmlTableRow(
+            cells: [
+              _cell('0', code: '=D1*2'),
+              _cell('0', code: '=C1+1')..gridSpan = 2,
+              _cell('0', code: '=C2+A2'),
+              _cell('0', code: '=E1+1'),
+            ],
+          ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      final bytes = OdtDocumentWriter.writeBytes(doc);
+      for (final serialized in [
+        bytes,
+        OdtDocumentWriter.writeEditableZoteroBytes(doc),
+      ]) {
+        final xml = _content(serialized);
+        expect('table:formula='.allMatches(xml), hasLength(4));
+        expect(xml, contains('&lt;A1&gt; + &lt;B1&gt;'));
+        expect(xml, contains('&lt;C1&gt; * 2'));
+        expect(xml, contains('&lt;B2&gt; + &lt;A2&gt;'));
+        final saved = await OdtDocumentReader.readBytes(serialized);
+        final reopened = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(saved),
+        );
+        final native = _table(reopened);
+        expect(native.rows[1].cells[1].gridSpan, 2);
+        expect(_run(native, 0, 3).fieldInstruction, isNull);
+        expect(_run(native, 1, 3).fieldInstruction, isNull);
+        expect(_run(native, 1, 2).text, '81');
+        _run(native, 0, 1).text = '25';
+        expect(WordTableFormulas.refresh(reopened), isTrue);
+        expect(_run(native, 1, 2).text, '96');
+        expect(_run(native, 1, 3).text, '51');
+      }
+      await expectLater(
+        OdtDocumentReader.readBytes(
+          _change(
+            bytes,
+            (xml) => xml.replaceFirst('&lt;C1&gt; * 2', '&lt;E1&gt; * 2'),
+          ),
+        ),
+        throwsUnsupportedError,
+      );
+      _run(table, 1, 1).fieldInstruction = r'=C1+1 \# "0"';
+      final formatted = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      expect(_run(_table(formatted), 1, 1).fieldInstruction, r'=C1 + 1 \# "0"');
+      if (Platform.environment['CRISP_WRITER_ODT_HORIZONTAL_FORMULA_FIXTURE']
+          case final path?) {
+        File(path).writeAsBytesSync(bytes);
+      }
+    },
+  );
+
+  test('Writer columns Z, a and b map to Word columns Z, AA and AB', () async {
+    final table = WmlTable(
+      grid: List.filled(30, 17),
+      properties: WmlTableProps(cellMargin: 0),
+      rows: [
+        WmlTableRow(
+          cells: [
+            for (var index = 1; index <= 28; index++) _cell('$index'),
+            _cell('0', code: '=Z1+AA1+AB1'),
+            _cell('0', code: '=SUM(Z1:AB1)'),
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final bytes = OdtDocumentWriter.writeBytes(doc);
+    final xml = _content(bytes);
+    expect(xml, contains('&lt;Z1&gt; + &lt;a1&gt; + &lt;b1&gt;'));
+    expect(xml, contains('&lt;Z1:b1&gt;'));
+    final reopened = await OdtDocumentReader.readBytes(bytes);
+    final native = _table(reopened);
+    expect(_run(native, 0, 28).fieldInstruction, '=Z1 + AA1 + AB1');
+    expect(_run(native, 0, 29).fieldInstruction, '=SUM(Z1:AB1)');
+    _run(native, 0, 26).text = '30';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(_run(native, 0, 28).text, '84');
+    expect(_run(native, 0, 29).text, '84');
+    if (Platform.environment['CRISP_WRITER_ODT_WIDE_FORMULA_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
     }
   });
 

@@ -321,8 +321,8 @@ class _FormulaLimit implements Exception {
   const _FormulaLimit();
 }
 
-class _OdtMergedReference implements Exception {
-  const _OdtMergedReference();
+class _OdtVerticalMergeReference implements Exception {
+  const _OdtVerticalMergeReference();
 }
 
 // Non-numeric cells are null. NaN distinguishes errors in evaluated
@@ -334,7 +334,7 @@ class _Calculation {
     this.separators,
     this.documentContext,
     this.editableFields,
-    this.unmergedReferencesOnly = false,
+    this.rejectVerticalMergeReferences = false,
   });
 
   final WmlTable table;
@@ -342,7 +342,7 @@ class _Calculation {
   final WmlFieldNumberSeparators? separators;
   final _DocumentFormulaContext? documentContext;
   final Set<(int, int)>? editableFields;
-  final bool unmergedReferencesOnly;
+  final bool rejectVerticalMergeReferences;
   late final _depth = documentContext?.depth ?? _FormulaDepth();
   final _values = <(int, int), double?>{};
   final _visiting = <(int, int)>{};
@@ -421,7 +421,7 @@ class _Calculation {
   double? result((int, int) position, String instruction) {
     try {
       return _evaluate(instruction, position);
-    } on _OdtMergedReference {
+    } on _OdtVerticalMergeReference {
       return null;
     } on _FormulaLimit {
       return double.nan;
@@ -454,9 +454,9 @@ class _Calculation {
 
   (int, int) _referenceOwner((int, int) coordinate) {
     final owner = _grid.owner(coordinate);
-    if (unmergedReferencesOnly &&
+    if (rejectVerticalMergeReferences &&
         table.rows[owner.$1].cells[owner.$2].vMerge != WmlVMerge.none) {
-      throw const _OdtMergedReference();
+      throw const _OdtVerticalMergeReference();
     }
     return owner;
   }

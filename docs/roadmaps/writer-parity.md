@@ -1077,7 +1077,6 @@ in Cell Layout and verified it after a DOCX save and ODT reopen.
   dependents keep their displayed results on export. In the merged-table
   range probe, LibreOffice displayed the expected sum on open and saved
   a different numeric result even with numeric source cells.
-  Horizontal spans and formulas in merged cells still need address translation.
 - Native ODT uses an empty covered cell for an empty continuation paragraph.
   A continuation with stored content still retains that content on export.
 - Writer's standalone `SQRT` imports as a native DOCX fractional power.
@@ -1103,6 +1102,36 @@ The test can reopen the resulting ODTs through the matching
 `CRISP_LIBREOFFICE_ODT_SQRT_RESULT`, and
 `CRISP_LIBREOFFICE_ODT_COMPARE_RESULT` variables.
 
+### Editable formulas across horizontal spans and past column Z
+
+- Formulas inside horizontally merged cells and scalar references across
+  those cells stay editable in DOCX and ODT. A reference to any slot inside
+  the span resolves to its owner. Export translates Word's grid coordinates
+  to Writer's visible cell names. ODT import translates all fields back to
+  grid coordinates before evaluating dependencies.
+- Writer's case-sensitive column names after Z are translated in scalar
+  references and range endpoints. Writer's `a1` and `b1` correspond to
+  Word's `AA1` and `AB1` in an unmerged row. References into a vertical
+  merge and ranges in any merged table continue to export as cached text,
+  including fields that depend on them.
+  [LibreOffice cell name implementation](https://github.com/LibreOffice/core/blob/master/sw/source/core/table/swtable.cxx)
+- LibreOffice Writer 26.8.2.2 recalculated four fields in the horizontal
+  merge fixture and two in the wide table. Its wide-table ODT resave
+  kept both active formulas but wrote a zero cache for the range, including
+  with numeric source cells. CrispOffice reopened both resaves and
+  recalculated the fields after another source edit.
+
+Generate `horizontal.odt` and `wide.odt` with
+`test/odt_table_formulas_test.dart` using
+`CRISP_WRITER_ODT_HORIZONTAL_FORMULA_FIXTURE` and
+`CRISP_WRITER_ODT_WIDE_FORMULA_FIXTURE`. Run
+`tool/office-validation/test_writer_number_formats_live.py` with
+`--formula-case horizontal` or `wide`. Replay the resaves using
+`CRISP_LIBREOFFICE_ODT_HORIZONTAL_FORMULA_RESULT` and
+`CRISP_LIBREOFFICE_ODT_WIDE_FORMULA_RESULT`. All 351 focused engine tests
+and both macOS ribbon tests passed, including a comparison beside a
+compound merge.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -1115,4 +1144,5 @@ The test can reopen the resulting ODTs through the matching
    remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
-   localized formula separators, and references into merged ranges.
+   localized formula separators, references into vertical merges, and
+   ranges in merged tables.

@@ -174,7 +174,7 @@ void main() {
     },
   );
 
-  testWidgets('a comparison beside a merge stays editable after ODT reopen', (
+  testWidgets('a comparison beside a compound merge stays editable in ODT', (
     tester,
   ) async {
     WmlTableCell cell(String text, {WmlVMerge merge = WmlVMerge.none}) =>
@@ -186,17 +186,17 @@ void main() {
         );
     final formula = cell('');
     final table = WmlTable(
-      grid: [110, 110],
+      grid: [65, 75, 110],
       rows: [
         WmlTableRow(
           cells: [
-            cell('Merged', merge: WmlVMerge.restart),
+            cell('Merged', merge: WmlVMerge.restart)..gridSpan = 2,
             cell('4'),
           ],
         ),
         WmlTableRow(
           cells: [
-            cell('', merge: WmlVMerge.cont),
+            cell('', merge: WmlVMerge.cont)..gridSpan = 2,
             formula,
           ],
         ),
@@ -237,7 +237,7 @@ void main() {
     await _frames(tester);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Formula'),
-      '=B1+2<3*3',
+      '=C1+2<3*3',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
     await _frames(tester);
@@ -251,7 +251,7 @@ void main() {
     expect(saved.rows.last.cells.first.vMerge, WmlVMerge.cont);
     expect(
       WordTableFormulas.field(saved.rows.last.cells.last)?.fieldInstruction,
-      '=(B1 + 2)<(3 * 3)',
+      '=(C1 + 2)<(3 * 3)',
     );
     final source = saved.rows.first.cells.last.blocks.single as WmlParagraph;
     (source.inlines.single as WmlRun).text = '12';

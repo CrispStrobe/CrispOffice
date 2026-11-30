@@ -1364,7 +1364,9 @@ final class _OdtReader {
       }
       table.rows.add(row);
     }
-    if (!WordTableOdtFormulas.validate(table, formulas)) _unsupported(element);
+    if (!WordTableOdtFormulas.resolveImportedFields(table, formulas)) {
+      _unsupported(element);
+    }
     return table;
   }
 

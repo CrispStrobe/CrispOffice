@@ -17,7 +17,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--affixes", action="store_true",
                        help="Verify the currency and percentage fixture")
-    group.add_argument("--formula-case", choices=("vertical", "sqrt", "compare"))
+    group.add_argument("--formula-case", choices=("vertical", "horizontal", "wide", "sqrt", "compare"))
     args = parser.parse_args()
     source = args.fixture.resolve(strict=True)
     output = args.resaved.resolve()
@@ -28,6 +28,18 @@ def main():
         original_text = "12 4 9 24 25 5 10 21 19"
         changed_text = "12 4 12 24 25 8 16 21 28"
         field_count = 3
+    elif args.formula_case == "horizontal":
+        filename = "horizontal-changed.odt"
+        before, after = b">20</text:span>", b">25</text:span>"
+        original_text = "10 20 30 50 60 21 81 51"
+        changed_text = "10 25 35 50 70 26 96 51"
+        field_count = 4
+    elif args.formula_case == "wide":
+        filename = "wide-changed.odt"
+        before, after = b">27</text:span>", b">30</text:span>"
+        original_text = " ".join(map(str, [*range(1, 29), 81, 81]))
+        changed_text = " ".join(map(str, [*range(1, 27), 30, 28, 84, 84]))
+        field_count = 2
     elif args.formula_case == "sqrt":
         filename = "sqrt-changed.odt"
         before, after = b">4</text:span>", b">25</text:span>"
