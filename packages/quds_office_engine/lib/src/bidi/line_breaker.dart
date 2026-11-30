@@ -194,6 +194,10 @@ abstract final class LineBreaker {
     /// Optional width for the first line. When supplied, wrapping is greedy.
     double? firstLineWidth,
 
+    /// Count trailing spaces when selecting a soft break in greedy layout.
+    /// The spaces still disappear from the painted line.
+    bool fitTrailingSpaces = false,
+
     /// Keep the empty line introduced by a final hard break.
     bool preserveFinalEmptyLine = false,
   }) {
@@ -260,6 +264,7 @@ abstract final class LineBreaker {
             breakLongWords: breakLongWords,
             balanceLines: balanceLines,
             measureLine: measureLine,
+            fitTrailingSpaces: fitTrailingSpaces,
           ),
         );
       } else if (hard || (atEnd && (lines.isEmpty || preserveFinalEmptyLine))) {
@@ -303,6 +308,7 @@ abstract final class LineBreaker {
     // retains balanced paragraph breaking for PDF/report consumers.
     bool balanceLines = true,
     List<ShapedGlyph> Function(List<ShapedGlyph> glyphs)? measureLine,
+    bool fitTrailingSpaces = false,
   }) {
     final measurements = _LineMeasurements(
       logical,
@@ -311,7 +317,8 @@ abstract final class LineBreaker {
       markAttachOf,
       measureLine,
     );
-    final List<int> planned = balanceLines && firstLineWidth == null
+    final List<int> planned =
+        balanceLines && firstLineWidth == null && !fitTrailingSpaces
         ? _knuthPlass(
             logical,
             maxWidth,
@@ -330,6 +337,7 @@ abstract final class LineBreaker {
             measurements.widthAt,
             firstLineWidth: firstLineWidth,
             breakLongWords: breakLongWords,
+            fitTrailingSpaces: fitTrailingSpaces,
           );
     var breaks = !breakLongWords
         ? planned
@@ -813,6 +821,7 @@ abstract final class LineBreaker {
     double Function(int, int) measureWidth, {
     double? firstLineWidth,
     bool breakLongWords = false,
+    bool fitTrailingSpaces = false,
   }) {
     final n = glyphs.length;
     final widths = List<double>.filled(n + 1, 0);
@@ -832,19 +841,32 @@ abstract final class LineBreaker {
       while (legal[first] <= start) {
         first++;
       }
-      double baseWidth(int to) {
+      int paintedEnd(int to) {
         var end = to;
         while (end > start && _isSoftTrailingSpace(glyphs[end - 1])) {
           end--;
         }
-        return widths[end] - widths[start];
+        return end;
+      }
+
+      double baseWidth(int to) => widths[paintedEnd(to)] - widths[start];
+      double trailingWidth(int to) =>
+          fitTrailingSpaces && to < n ? widths[to] - widths[paintedEnd(to)] : 0;
+      double fittingWidth(int to) =>
+          measureWidth(start, to) + trailingWidth(to);
+      if (fitTrailingSpaces &&
+          baseWidth(n) <= limit + .000001 &&
+          fittingWidth(n) <= limit + .000001) {
+        points.add(n);
+        break;
       }
 
       var low = first;
       var high = legal.length;
       while (low < high) {
         final mid = (low + high) ~/ 2;
-        if (baseWidth(legal[mid]) <= limit + .000001) {
+        if (baseWidth(legal[mid]) + trailingWidth(legal[mid]) <=
+            limit + .000001) {
           low = mid + 1;
         } else {
           high = mid;
@@ -857,7 +879,7 @@ abstract final class LineBreaker {
         at >= first && tested < 32;
         at--, tested++
       ) {
-        if (measureWidth(start, legal[at]) <= limit + .000001) {
+        if (fittingWidth(legal[at]) <= limit + .000001) {
           chosen = legal[at];
           chosenIndex = at;
           break;
@@ -870,7 +892,7 @@ abstract final class LineBreaker {
         at < legal.length && tested < 32;
         at++, tested++
       ) {
-        if (measureWidth(start, legal[at]) <= limit + .000001) {
+        if (fittingWidth(legal[at]) <= limit + .000001) {
           chosen = legal[at];
           chosenIndex = at;
         } else if (_hyphenForBreak(glyphs, legal[at], hyphens) == null) {

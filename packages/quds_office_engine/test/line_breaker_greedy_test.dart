@@ -19,6 +19,19 @@ void main() {
     },
   );
 
+  test('greedy fit can reserve a trailing separator at a soft break', () {
+    final lines = LineBreaker.breakLines(
+      text: 'abc def gh\nabc def  ',
+      maxWidth: 7,
+      widthOf: (_) => 1,
+      justify: false,
+      breakLongWords: true,
+      fitTrailingSpaces: true,
+    );
+    expect(lines.map(textOf), ['abc', 'def gh', 'abc def']);
+    expect(lines.map((line) => line.width), [3, 6, 7]);
+  });
+
   test(
     'prepared and static greedy layout preserve hard breaks and space ownership',
     () {
