@@ -839,6 +839,7 @@ final class _OdtReader {
       properties: WmlTableProps(borders: false, cellMargin: 0),
     );
     double? tableWidth;
+    var fillWidth = false;
     String? borderModel;
     final explicitWidths = <bool>[];
     final relativeWidths = <double?>[];
@@ -876,6 +877,7 @@ final class _OdtReader {
         }
         final align = _attr(props, 'align', odfTableNamespace);
         if (align != null) {
+          fillWidth = align == 'margins';
           table.properties.alignment = switch (align) {
             'left' || 'margins' => WmlJustification.left,
             'center' => WmlJustification.center,
@@ -1118,6 +1120,11 @@ final class _OdtReader {
         table.grid.fold<double>(0, (sum, width) => sum + width) > 4000) {
       _unsupported(element);
     }
+    if (tableWidth != null &&
+        !fillWidth &&
+        table.properties.preferredWidthPercent == null) {
+      table.properties.fixedLayout = true;
+    }
     OdtTableBorder? border;
     var mixedBorders = false;
     for (final owner in owners) {
@@ -1170,7 +1177,8 @@ final class _OdtReader {
     if (border != null && !mixedBorders) {
       table.properties
         ..borderColor = border.color
-        ..borderWidth = border.width;
+        ..borderWidth = border.width
+        ..borderStyle = border.nativePattern;
     }
     final formulas = <(int, int)>[];
     for (var rowIndex = 0; rowIndex < sourceRows.length; rowIndex++) {
@@ -1422,11 +1430,15 @@ final class _OdtReader {
     if (value == 'none') return null;
     final parts = value.split(RegExp(r'[ \t\r\n]+'));
     if (parts.length != 3 ||
-        parts[1] != 'solid' ||
+        !OdtTableBorder.supportedPatterns.contains(parts[1]) ||
         !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(parts[2])) {
       throw UnsupportedError('Unsupported visible ODT cell border.');
     }
-    return OdtTableBorder(_length(parts[0]), parts[2].substring(1));
+    return OdtTableBorder(
+      _length(parts[0]),
+      parts[2].substring(1),
+      pattern: parts[1],
+    );
   }
 
   int _tableSpan(XmlElement element, String name, int maximum) {

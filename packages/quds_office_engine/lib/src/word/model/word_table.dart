@@ -188,6 +188,7 @@ abstract final class WordTable {
         a.borderStyle == b.borderStyle &&
         a.fillColor == b.fillColor &&
         a.preferredWidthPercent == b.preferredWidthPercent &&
+        a.fixedLayout == b.fixedLayout &&
         a.leadingIndent == b.leadingIndent &&
         a.cellSpacingTwips == b.cellSpacingTwips &&
         a.title == b.title &&
@@ -934,6 +935,7 @@ abstract final class WordTable {
       case WordTableAutoFit.fixed:
         autoFitFixed(table);
     }
+    table.properties.fixedLayout = mode == WordTableAutoFit.fixed;
   }
 
   /// autoFitContents API.
@@ -1004,8 +1006,14 @@ abstract final class WordTable {
       table.grid.add(120);
     }
     for (final WmlTableRow row in table.rows) {
-      for (int c = 0; c < row.cells.length && c < table.grid.length; c++) {
-        row.cells[c].width = table.grid[c];
+      var column = 0;
+      for (final cell in row.cells) {
+        final end = column + spanOf(cell);
+        var width = 0.0;
+        while (column < end) {
+          width += table.grid[column++];
+        }
+        cell.width = width;
       }
     }
   }

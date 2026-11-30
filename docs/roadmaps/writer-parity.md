@@ -905,9 +905,8 @@ container.
   [ODF table cell border properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
 - LibreOffice rendered the red, green, and blue strokes in the ODT and DOCX
   fixtures. It resaved the ODT with the exact three widths, and CrispOffice
-  reopened that copy. Ordinary ODT export still fills the available width
-  when there is no preferred width, so the two formats place the strokes at
-  different horizontal positions in this fixture.
+  reopened that copy. That fixture uses the default fill-width ODT layout,
+  so the two formats place the strokes at different horizontal positions.
 - Passed 226 focused engine tests and three native macOS canvas tests, including
   the LibreOffice resave and rendering mixed strokes after ODT reopen.
 
@@ -916,6 +915,32 @@ Generate `odt-mixed.odt`, `odt-mixed-docx.docx`, and the CrispOffice PDF with
 Run `tool/office-validation/test_writer_shared_borders_live.py --odt-mixed`.
 To replay the LibreOffice resave, save the fixture under a separate folder
 and pass its path through `CRISP_WRITER_MIXED_BORDER_RESAVED`.
+
+### Dashed and dotted borders with fixed table geometry
+
+- Dashed and dotted ODT cell borders keep their pattern, color, and width
+  through DOCX and both ODT export paths. A uniform patterned grid keeps its
+  table-level border style. Mixed patterns keep their individual cell edges.
+  Other decorative patterns still need a native exchange mapping.
+  [ODF table cell border properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- The Fixed Column Width command saves the native DOCX layout mode and
+  preserves the combined width of a spanning cell. Ordinary ODT carries
+  absolute columns and alignment for an explicitly fixed, complete grid
+  without a percentage width. Absolute ODT geometry can travel back through
+  DOCX without switching to the default fill-width layout.
+  [Word table layout property](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableproperties.tablelayout?view=openxml-3.0.1)
+- The 240-point fixture rendered within one point of that width in all three
+  PDF exports. LibreOffice rendered the same dashed and dotted patterns from
+  the DOCX and ODT, with dash spacing that differs from CrispOffice.
+  Passed 149 focused engine tests including the LibreOffice-resaved fixture,
+  plus three editor tests covering fixed-width history and table geometry.
+
+Generate `odt-patterned.odt`, `odt-patterned-docx.docx`, and the CrispOffice
+PDF with `test/odt_table_borders_test.dart` and
+`CRISP_WRITER_PATTERN_BORDER_DIR`. Run
+`tool/office-validation/test_writer_shared_borders_live.py --odt-patterned`.
+Save a LibreOffice copy to a separate folder and set
+`CRISP_WRITER_PATTERN_BORDER_RESAVED` to replay the import.
 
 ### Editable ODT formulas beside vertical merges
 

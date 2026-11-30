@@ -132,6 +132,31 @@ def check_mixed_odt_borders(fixtures, output):
         print(f"{path.name} mixed strokes {strokes}")
 
 
+def check_patterned_odt_borders(fixtures, output):
+    for path in (
+        fixtures / "crisp-odt-patterned.pdf",
+        output / "odt-patterned.pdf",
+        output / "odt-patterned-docx.pdf",
+    ):
+        assert "".join(pdf_text(path).split()) == "FirstcellSecondcell", path
+        width, _, pixels = raster(path, 144)
+        positions = {"red": set(), "blue": set()}
+        for index, rgb in enumerate(zip(pixels[::3], pixels[1::3], pixels[2::3])):
+            if rgb == (255, 0, 0):
+                positions["red"].add(index % width)
+            elif rgb == (0, 0, 255):
+                positions["blue"].add(index % width)
+        coverage = {}
+        for color, columns in positions.items():
+            assert columns, (path, color)
+            span = max(columns) - min(columns) + 1
+            coverage[color] = round(len(columns) / span, 2)
+            assert span >= 200 and 0.1 < coverage[color] < 0.95, (path, coverage)
+        points = (max(positions["blue"]) - min(positions["red"]) + 1) / 2
+        assert abs(points - 240) < 15, (path, points)
+        print(f"{path.name} fixed stroke span {points}pt, pattern coverage {coverage}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -140,12 +165,15 @@ def main():
     group.add_argument("--partial", action="store_true")
     group.add_argument("--continuations", action="store_true")
     group.add_argument("--odt-mixed", action="store_true")
+    group.add_argument("--odt-patterned", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-shared-borders-") as folder:
         output = Path(folder)
-        if args.odt_mixed:
+        if args.odt_patterned:
+            names = ["odt-patterned.odt", "odt-patterned-docx.docx"]
+        elif args.odt_mixed:
             names = ["odt-mixed.odt", "odt-mixed-docx.docx"]
         elif args.continuations:
             names = ["continuation-border.docx", "themed-border.docx"]
@@ -166,6 +194,9 @@ def main():
             return
         if args.odt_mixed:
             check_mixed_odt_borders(fixtures, output)
+            return
+        if args.odt_patterned:
+            check_patterned_odt_borders(fixtures, output)
             return
         check_border(fixtures / "crisp-shared-border.pdf")
         check_border(output / "shared-border.pdf")

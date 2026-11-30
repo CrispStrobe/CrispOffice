@@ -7,6 +7,39 @@ WmlParagraph _paragraph(String text) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('fixed column width is undoable and writes the native layout mode', () {
+    final spanning = WmlTableCell(gridSpan: 2, blocks: [_paragraph('Merged')]);
+    final table = WmlTable(
+      grid: [70, 110],
+      rows: [
+        WmlTableRow(cells: [spanning]),
+        WmlTableRow(cells: [WmlTableCell(), WmlTableCell()]),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    controller.autoFitTable(WordTableAutoFit.fixed, table: table);
+    expect(table.properties.fixedLayout, isTrue);
+    expect(table.rows.first.cells.single.width, 180);
+    controller.undo();
+    expect(table.properties.fixedLayout, isNull);
+    controller.redo();
+    final saved = WordDeserializer().readBytes(controller.saveBytes());
+    final savedTable = saved.sections.single.blocks.single as WmlTable;
+    expect(savedTable.properties.fixedLayout, isTrue);
+    expect(savedTable.rows.first.cells.single.width, 180);
+    controller.autoFitTable(WordTableAutoFit.contents, table: table);
+    expect(table.properties.fixedLayout, isFalse);
+    controller.undo();
+    expect(table.properties.fixedLayout, isTrue);
+  });
+
   test(
     'omitted-grid edits reject before dirty state, selection or history',
     () {

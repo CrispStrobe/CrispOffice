@@ -521,13 +521,18 @@ void main() {
       merged: true,
       covered: 'fo:border="2pt solid #123456"',
     ),
+    'different covered pattern': () => _input(
+      child: 'fo:border="1pt dotted #123456"',
+      merged: true,
+      covered: 'fo:border="1pt dashed #123456"',
+    ),
     'covered edge erases visible owner': () => _input(
       child: 'fo:border="1pt solid #123456"',
       merged: true,
       covered: 'fo:border-left="none"',
     ),
     for (final border in [
-      '1pt dashed #123456',
+      '1pt groove #123456',
       '1pt double #123456',
       '0pt solid #123456',
       '0.1pt solid #123456',
@@ -550,6 +555,64 @@ void main() {
       expect(bytes, original);
     });
   }
+
+  test(
+    'patterned strokes and fixed widths survive DOCX and ODT export',
+    () async {
+      final document = await OdtDocumentReader.readBytes(
+        _input(
+          child:
+              'fo:border-top="1.25pt dashed #FF0000" '
+              'fo:border-right="2pt solid #006600"',
+          second: 'fo:border-top="3pt dotted #0000FF"',
+        ),
+      );
+      WordTable.autoFit(_tables(document).single, WordTableAutoFit.fixed);
+      final docx = WordSerializer().writeBytes(document);
+      final reopened = WordDeserializer().readBytes(docx);
+      final ordinary = OdtDocumentWriter.writeBytes(reopened);
+      final editable = OdtDocumentWriter.writeEditableZoteroBytes(reopened);
+      for (final bytes in [ordinary, editable]) {
+        final xml = utf8.decode(ZipReader.fromBytes(bytes).read('content.xml'));
+        expect(xml, contains('style:width="240.00pt"'));
+        expect(xml, contains('fo:border-top="1.250pt dashed #FF0000"'));
+        expect(xml, contains('fo:border-top="3.000pt dotted #0000FF"'));
+        _expectPatternedFixed(await OdtDocumentReader.readBytes(bytes));
+      }
+      _expectPatternedFixed(reopened);
+      if (Platform.environment['CRISP_WRITER_PATTERN_BORDER_DIR']
+          case final dir?) {
+        File('$dir/odt-patterned.odt').writeAsBytesSync(ordinary);
+        File('$dir/odt-patterned-docx.docx').writeAsBytesSync(docx);
+        File(
+          '$dir/crisp-odt-patterned.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(reopened));
+      }
+    },
+  );
+
+  if (Platform.environment['CRISP_WRITER_PATTERN_BORDER_RESAVED']
+      case final path?) {
+    test('LibreOffice-resaved patterns reopen as a fixed grid', () async {
+      _expectPatternedFixed(
+        await OdtDocumentReader.readBytes(File(path).readAsBytesSync()),
+      );
+    });
+  }
+
+  test('a uniform dotted grid keeps its native table-level pattern', () async {
+    final document = await OdtDocumentReader.readBytes(
+      _input(child: 'fo:border="2pt dotted #006600"'),
+    );
+    final saved = _docx(document);
+    expect(_tables(saved).single.properties.borderStyle, 'dotted');
+    final xml = utf8.decode(
+      ZipReader.fromBytes(
+        OdtDocumentWriter.writeBytes(saved),
+      ).read('content.xml'),
+    );
+    expect(xml, contains('2.000pt dotted #006600'));
+  });
 
   test(
     'mixed colors and widths survive DOCX and both ODT export paths',
@@ -702,6 +765,35 @@ void main() {
       throwsUnsupportedError,
     );
   });
+}
+
+void _expectPatternedFixed(WmlDocument document) {
+  final table = _tables(document).single;
+  expect(table.properties.fixedLayout, isTrue);
+  expect(table.properties.preferredWidthPercent, isNull);
+  for (final width in table.grid) {
+    expect(width, closeTo(120, 0.15));
+  }
+  final cells = table.rows.single.cells;
+  expect(cells.first.borders[WmlCellEdge.top]?.style, 'dashed');
+  expect(cells.last.borders[WmlCellEdge.top]?.style, 'dotted');
+  final strokes = WordLayoutEngine(font: null)
+      .layout(document)
+      .pages
+      .single
+      .frames
+      .expand((box) => box.tableBorderSegments())
+      .toList();
+  expect(strokes.map((line) => (line.color, line.weight)).toSet(), {
+    ('FF0000', 1.25),
+    ('006600', 2.0),
+    ('0000FF', 3.0),
+  });
+  for (final color in ['FF0000', '0000FF']) {
+    final pattern = strokes.where((line) => line.color == color).toList();
+    expect(pattern.length, greaterThan(8));
+    expect(pattern[1].x1, greaterThan(pattern[0].x2));
+  }
 }
 
 void _expectMixedStrokes(WmlDocument document) {

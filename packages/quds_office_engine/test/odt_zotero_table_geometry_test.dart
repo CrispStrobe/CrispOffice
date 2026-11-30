@@ -223,6 +223,42 @@ void main() {
         expect(properties.getAttribute('width', namespaceUri: _style), isNull);
       },
     );
+
+    test(
+      'fixed ${alignment.name} geometry survives ordinary ODT and DOCX',
+      () async {
+        var doc = _document(alignment);
+        WordTable.autoFit(
+          doc.sections.single.blocks.single as WmlTable,
+          WordTableAutoFit.fixed,
+        );
+        for (var cycle = 0; cycle < 2; cycle++) {
+          final bytes = OdtDocumentWriter.writeBytes(doc);
+          final properties = _elements(
+            _content(bytes),
+            'table-properties',
+          ).single;
+          expect(
+            properties.getAttribute('width', namespaceUri: _style),
+            '180.00pt',
+          );
+          expect(
+            properties.getAttribute('rel-width', namespaceUri: _style),
+            isNull,
+          );
+          expect(
+            properties.getAttribute('align', namespaceUri: _table),
+            alignment.name,
+          );
+          final odt = await OdtDocumentReader.readBytes(bytes);
+          doc = WordDeserializer().readBytes(WordSerializer().writeBytes(odt));
+          final table = doc.sections.single.blocks.single as WmlTable;
+          expect(table.properties.fixedLayout, isTrue);
+          expect(table.grid, [72, 108]);
+          expect(table.rows.first.cells.single.width, 180);
+        }
+      },
+    );
   }
 
   for (final alignment in [

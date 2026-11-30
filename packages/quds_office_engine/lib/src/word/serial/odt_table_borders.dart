@@ -1,17 +1,25 @@
 import '../model/wml_document.dart';
 
-/// One solid stroke shared by ODF and native Word cells.
+/// One stroke shared by ODF and native Word cells.
 ///
 /// Widths use Word's eighth-point precision. Restricting the range to the
 /// ordinary line-border envelope avoids accepting a value that changes on a
 /// subsequent DOCX save. ODF colors are explicit opaque RGB values.
 final class OdtTableBorder {
-  OdtTableBorder(double width, String color)
+  OdtTableBorder(double width, String color, {this.pattern = 'solid'})
     : width = _width(width),
       color = _color(color);
 
   final double width;
   final String color;
+  final String pattern;
+
+  static const supportedPatterns = {'solid', 'dotted', 'dashed'};
+
+  static String fromNativePattern(String name) =>
+      name == 'dotted' || name == 'dashed' ? name : 'solid';
+
+  String get nativePattern => pattern == 'solid' ? 'single' : pattern;
 
   static const edges = [
     WmlCellEdge.top,
@@ -21,7 +29,7 @@ final class OdtTableBorder {
   ];
 
   WmlCellBorder get native =>
-      WmlCellBorder(style: 'single', color: color, width: width);
+      WmlCellBorder(style: nativePattern, color: color, width: width);
 
   static double _width(double value) {
     if (!value.isFinite ||
@@ -43,12 +51,15 @@ final class OdtTableBorder {
     return value.toUpperCase();
   }
 
-  String get odf => '${width.toStringAsFixed(3)}pt solid #$color';
+  String get odf => '${width.toStringAsFixed(3)}pt $pattern #$color';
 
   @override
   bool operator ==(Object other) =>
-      other is OdtTableBorder && width == other.width && color == other.color;
+      other is OdtTableBorder &&
+      width == other.width &&
+      color == other.color &&
+      pattern == other.pattern;
 
   @override
-  int get hashCode => Object.hash(width, color);
+  int get hashCode => Object.hash(width, color, pattern);
 }

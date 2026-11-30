@@ -1564,29 +1564,34 @@ abstract final class OdtDocumentWriter {
       editable: layout.zotero != null,
     );
     final inferredColumns = cells.columnCount - BigInt.from(table.grid.length);
-    // The explicit Zotero path retains the native grid's absolute geometry.
-    // Using the ordinary 100%-width export fallback would rescale its columns
-    // in Writer and falls outside the bounded native ODT reader's contract.
-    final zoteroWidth = layout.zotero == null
-        ? null
-        : table.grid.fold<double>(
+    final props = table.properties;
+    final fixedGrid =
+        props.fixedLayout == true &&
+        props.preferredWidthPercent == null &&
+        inferredColumns == BigInt.zero &&
+        table.grid.isNotEmpty &&
+        table.grid.every((width) => width.isFinite && width >= 0.01) &&
+        (props.alignment == WmlJustification.left ||
+            props.alignment == WmlJustification.center ||
+            props.alignment == WmlJustification.right);
+    final absoluteWidth = (layout.zotero != null || fixedGrid)
+        ? table.grid.fold<double>(
                 0,
                 (sum, width) => sum + double.parse(width.toStringAsFixed(2)),
               ) +
-              inferredColumns.toDouble() * 120;
+              inferredColumns.toDouble() * 120
+        : null;
     w.writeStartElement('table', prefix: 'table');
     w.writeAttribute('table:name', 'Table${layout.tableCount++}');
     w.writeAttribute(
       'table:style-name',
       layout.tableStyle(
         sectionStart: sectionStart,
-        width: zoteroWidth,
-        relativeWidth: table.properties.preferredWidthPercent,
-        alignment:
-            layout.zotero == null &&
-                table.properties.preferredWidthPercent == null
-            ? null
-            : table.properties.alignment,
+        width: absoluteWidth,
+        relativeWidth: props.preferredWidthPercent,
+        alignment: absoluteWidth != null || props.preferredWidthPercent != null
+            ? props.alignment
+            : null,
         collapsingBorders: borders.collapsing,
       ),
     );
@@ -2038,6 +2043,7 @@ final class _OdtTableBorderStyles {
     late final inherited = _stroke(
       props.borderWidth,
       props.borderColor,
+      props.borderStyle,
       editable,
     );
     late final inheritedSides = List<String?>.filled(
@@ -2049,6 +2055,7 @@ final class _OdtTableBorderStyles {
         : _stroke(
             ink.width ?? props.borderWidth,
             ink.color ?? props.borderColor,
+            ink.style,
             editable,
           );
     List<String?> cellSides(WmlTableCell cell) {
@@ -2101,9 +2108,18 @@ final class _OdtTableBorderStyles {
             ));
   }
 
-  static String _stroke(double width, String? color, bool editable) {
+  static String _stroke(
+    double width,
+    String? color,
+    String pattern,
+    bool editable,
+  ) {
     try {
-      return OdtTableBorder(width, color ?? '000000').odf;
+      return OdtTableBorder(
+        width,
+        color ?? '000000',
+        pattern: OdtTableBorder.fromNativePattern(pattern),
+      ).odf;
     } on UnsupportedError {
       if (editable) rethrow;
       return '0.5pt solid #000000';
@@ -2789,8 +2805,8 @@ class _OdtLayout {
       }
       // ODF 1.3 section 20.414 gives `margins` a fill-width meaning. Keeping
       // it beside an absolute width makes Writer rescale the native columns.
-      // The explicit editable path supplies its physical model alignment;
-      // ordinary cached-text exports retain their established fill behavior.
+      // An absolute grid and a relative-width preference both carry their
+      // physical alignment. The default table still fills the story width.
       final align = switch (alignment) {
         null => 'margins',
         WmlJustification.left => 'left',

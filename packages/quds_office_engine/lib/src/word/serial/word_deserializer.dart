@@ -3229,6 +3229,17 @@ class WordDeserializer {
             );
       } else if (nativeContainer &&
           reader.namespaceUri == OfficeNamespaces.w &&
+          reader.localName == 'tblLayout') {
+        table.properties.fixedLayout = switch (reader.getAttribute(
+          'type',
+          namespaceUri: OfficeNamespaces.w,
+        )) {
+          'fixed' => true,
+          'autofit' => false,
+          _ => null,
+        };
+      } else if (nativeContainer &&
+          reader.namespaceUri == OfficeNamespaces.w &&
           reader.localName == 'tblCellSpacing') {
         table.properties.cellSpacingTwips = _readCellSpacingTwips(reader);
       } else if (nativeContainer &&

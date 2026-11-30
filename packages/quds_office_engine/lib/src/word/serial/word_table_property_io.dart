@@ -12,6 +12,7 @@ abstract final class WordTablePropertyIo {
     'tblStyle': '${properties.styleId}',
     'tblLook': '${properties.styleLook.nativeMask}',
     'tblW': '${properties.preferredWidthPercent}',
+    'tblLayout': '${properties.fixedLayout}',
     'tblCaption': '${properties.title}',
     'tblDescription': '${properties.description}',
     'bidiVisual': '${properties.rightToLeft}',
@@ -356,6 +357,13 @@ abstract final class WordTablePropertyIo {
     }
     // Fresh native tables own their scalar value, including zero. Imported
     // values are emitted only when changed by the sparse merge in write().
+    if (properties.fixedLayout case final fixed?) {
+      writer.writeEmptyElement(
+        'tblLayout',
+        prefix: 'w',
+        attributes: {'w:type': fixed ? 'fixed' : 'autofit'},
+      );
+    }
     writer.writeStartElement('tblCellMar', prefix: 'w');
     for (final edge in const ['top', 'left', 'bottom', 'right']) {
       writer.writeEmptyElement(
