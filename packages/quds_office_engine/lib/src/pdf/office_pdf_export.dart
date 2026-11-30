@@ -2846,7 +2846,6 @@ abstract final class OfficePdfExport {
         }) {
           final baseSize = headerFooterFont?.sizePoints ?? (footer ? 8.0 : 9.0);
           final textScale = nativeArialPageBands ? scale : headerFooterScale;
-          final nativeScale = nativeArialPageBands ? textScale : null;
           final lineStep = footer && nativeArialPageBands ? 1.4 : 1.2;
           final bandEdge = !nativeArialPageBands
               ? edge
@@ -2872,6 +2871,22 @@ abstract final class OfficePdfExport {
               pageCount: totalPages,
               nativeStyleNames: nativeArialPageBands,
             );
+            final scaledRightFooter =
+                nativeScaledArialRows &&
+                pageW < pageH &&
+                footer &&
+                slot == 2 &&
+                hf?.scaleWithDocument == true &&
+                lines
+                    .expand((line) => line)
+                    .every(
+                      (run) =>
+                          run.style.size == 10 &&
+                          run.style.family?.toLowerCase() == 'arial',
+                    );
+            final nativeScale = nativeArialPageBands || scaledRightFooter
+                ? textScale
+                : null;
             final heights = [
               for (final line in lines)
                 line.fold<double>(
@@ -2900,7 +2915,14 @@ abstract final class OfficePdfExport {
                   ),
               ];
               final totalWidth = widths.fold(0.0, (sum, width) => sum + width);
-              var x = nativeArialPageBands
+              // The scaled right footer aligns the rounded glyph advances
+              // to a grid edge. Trailing empty lines still reserve baselines.
+              var x = scaledRightFooter
+                  ? ((pageW / textScale).floor() -
+                                (headerRight / textScale).floor()) *
+                            textScale -
+                        totalWidth
+                  : nativeArialPageBands
                   ? textScale *
                         switch (slot) {
                           1 => ((pageW - totalWidth) / (2 * textScale)).floor(),
@@ -2920,7 +2942,12 @@ abstract final class OfficePdfExport {
                 sink.drawText(
                   run.text,
                   x,
-                  y + heights[index],
+                  scaledRightFooter
+                      ? ((edge / textScale).floor() -
+                                (lines.length - index - 1) * 13 -
+                                2) *
+                            textScale
+                      : y + heights[index],
                   run.style.size * textScale,
                   run.style.color,
                   family: run.style.family,

@@ -2209,6 +2209,48 @@ void main() {
     expect(baselines['L'], closeTo(116.9, .01));
   });
 
+  test('native scaled right footer uses rounded advances and baselines', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        scale: 70,
+        marginRightIn: 18 / 25.4,
+        footerMarginIn: 8 / 25.4,
+      )
+      ..headerFooter = SmlHeaderFooter(
+        footerRight: 'Seite &P | &N\nStand: 01.01.2025\n',
+      );
+    sheet.cellA1('A1').value = 'X';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final dateLabel = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .singleWhere((mark) => mark.text == 'S' && mark.y + mark.size > 805);
+    expect(dateLabel.x, closeTo(483, .01));
+    expect(dateLabel.y + dateLabel.size, closeTo(808.5, .01));
+  });
+
   test('an XLSX double border prints two parallel colored strokes', () {
     final sheet = SmlWorksheet(name: 'Data', sheetId: 1)
       ..pageSetup = SmlPageSetup(scale: 80)
