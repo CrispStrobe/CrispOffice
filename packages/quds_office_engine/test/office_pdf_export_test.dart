@@ -3381,6 +3381,13 @@ void main() {
     final commands = _inflated(OfficePrint.workbook(book)).join();
     final rules = RegExp(r'^[\d.]+ [\d.]+ [\d.]+ 1 re\nf$', multiLine: true);
     expect(rules.allMatches(commands), hasLength(2));
+
+    book.firstSheet
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: 0.7)
+      ..setColumnWidth(0, 900);
+    final oversized = _inflated(OfficePrint.workbook(book)).join();
+    expect(oversized, matches(r'51 0 536 [\d.]+ re\nW n'));
+    expect(oversized, matches(r'51 [\d.]+ 544\.274 1 re\nf'));
   });
 
   test(
@@ -3672,6 +3679,71 @@ void main() {
         hasLength(family == 'Verdana' ? 1 : 2),
       );
     }
+  });
+
+  test('Carlito print grid uses a five-point inset for a final Arial line', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Carlito"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    const label = 'alpha beta gamma';
+    final sheet = SmlWorksheet(name: 'Text', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginTopIn: 0.75)
+      ..printArea = SmlRange.parse('A1')
+      ..setRowHeight(0, 60);
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..value = label;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final metrics = FontMetrics(font: face, fontSizePoints: 10);
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(family: 'Arial', font: face)],
+    );
+    int countLines(String text, int padding) {
+      final width = text.runes.fold(
+        0,
+        (w, cp) => w + metrics.characterWidth(cp).round(),
+      );
+      book.firstSheet
+        ..cellA1('A1').value = text
+        ..setColumnWidth(0, (width + padding) * 4 / 3);
+      final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+      return pdf.displayList(0).runs.map((run) => run.y).toSet().length;
+    }
+
+    for (final text in [label, 'A − B → C ≤ D ≈ E']) {
+      expect(countLines(text, 4), 2);
+      expect(countLines(text, 5), 1);
+    }
+    final commands = _inflated(OfficePrint.workbook(book, fonts: fonts)).join();
+    final firstMatrix = RegExp(
+      r'1 0 0 -1 [\d.]+ ([\d.]+) Tm',
+    ).firstMatch(commands)!;
+    expect(
+      double.parse(firstMatrix[1]!),
+      closeTo(55 + metrics.typographicAscender.ceil(), 0.01),
+    );
+    expect(commands, matches(r'55 [\d.]+ 44 re\nW n'));
   });
 
   test('centered Aptos uses whole-point print advances', () {

@@ -1424,7 +1424,7 @@ abstract final class OfficePdfExport {
               : math.max(drawing.row, end.row - (end.rowEmu == 0 ? 1 : 0)),
         );
       }
-      for (final table in lightTables) {
+      for (final (table, _) in lightTables) {
         include(table.minCol, table.minRow, table.maxCol, table.maxRow);
       }
       for (final merge in sheet.merges) {
@@ -1821,6 +1821,31 @@ abstract final class OfficePdfExport {
         cell.value is String &&
         isPrintFont11(cell, 'calibri') &&
         wraps(cell, cell.asString);
+    bool usesArialWrapInset(SmlCell cell, String? family) =>
+        normalFontFamily == 'carlito' &&
+        normalFont?.sizePoints == 11 &&
+        cell.fontSize == 10 &&
+        family?.trim().toLowerCase() == 'arial' &&
+        (cell.horizontalAlign == SmlHAlign.general ||
+            cell.horizontalAlign == SmlHAlign.left);
+    // Arial uses the same whole-point advances for these math symbols and
+    // the surrounding text on this grid.
+    bool nativeWrappedLabel(SmlCell cell, String text, String? family) =>
+        nativeWesternLabel(text) ||
+        (authoredRows &&
+            usesArialWrapInset(cell, family) &&
+            text.runes.every(
+              (cp) =>
+                  _PageSink._isWinAnsi(cp) ||
+                  const {
+                    0x0A,
+                    0x0D,
+                    0x2192,
+                    0x2212,
+                    0x2248,
+                    0x2264,
+                  }.contains(cp),
+            ));
 
     double automaticRowHeight(int row, double stored) {
       final sourceRow = sheet.rows[row];
@@ -2012,15 +2037,24 @@ abstract final class OfficePdfExport {
         final family = book.styles?.familyAt(cell.styleIndex);
         final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
         final rich = richLabelRuns(cell, shown.text, 1, shown.color);
-        final native = nativeWesternLabel(shown.text);
+        final native = nativeWrappedLabel(cell, shown.text, family);
         final calibriTextOnArialGrid =
             arial11Grid &&
             native &&
             shown.number == null &&
             rich.isEmpty &&
             isPrintFont11(cell, 'calibri');
+        // On this grid Arial 10 reserves five inset points. A space at a
+        // soft break also counts toward the fit, with no ink on the page.
+        final fitTrailingSpaces =
+            native &&
+            rich.isEmpty &&
+            shown.number == null &&
+            usesArialWrapInset(cell, family);
         final padding = native
-            ? (cell.horizontalAlign == SmlHAlign.right ? 5 : 4)
+            ? (fitTrailingSpaces || cell.horizontalAlign == SmlHAlign.right
+                  ? 5
+                  : 4)
             : 6;
         // The native auto-height calculation budgets a slightly narrower
         // line than the painter for this mixed-font grid.
@@ -2036,6 +2070,7 @@ abstract final class OfficePdfExport {
           forceLayout: true,
           richRuns: rich,
           preserveFinalEmptyLine: true,
+          fitTrailingSpaces: fitTrailingSpaces,
         );
         var lineHeight = rowMeasure.lineHeight(
           cell.fontSize,
@@ -2613,7 +2648,7 @@ abstract final class OfficePdfExport {
         final anchor = sheet.cellOrNull(merge.origin);
         if (anchor != null && hasInk(anchor)) mark(merge.c1, merge.r1);
       }
-      for (final table in lightTables) {
+      for (final (table, _) in lightTables) {
         mark(table.maxCol, table.maxRow);
       }
       for (final row in labelOverflow.entries) {
@@ -2819,9 +2854,24 @@ abstract final class OfficePdfExport {
         final firstCol = minCol + cb.start;
         final lastCol = minCol + cb.end;
         final bandOffset = columnOffsets[cb.start];
+        final bandWidth = columnOffsets[cb.end + 1] - bandOffset;
+        final oversizedNativeBand =
+            useGridOrigin &&
+            !rtl &&
+            !fit &&
+            scale == 1 &&
+            options.marginOverride == null &&
+            options.paperOverride == null &&
+            cb.start == cb.end &&
+            bandWidth > usableW;
+        // An oversized column keeps its worksheet width. Excel clips its
+        // contents to the printer's imageable area and its rules to paper.
+        final imageableRight = (pageW - 8.25).floorToDouble();
         final printedWidth = math.min(
-          usableW,
-          columnOffsets[cb.end + 1] - bandOffset,
+          oversizedNativeBand
+              ? math.max(0.0, imageableRight - gridLeft)
+              : usableW,
+          bandWidth,
         );
         final printedLeft = rtl ? gridRight - printedWidth : gridLeft;
 
@@ -2907,22 +2957,34 @@ abstract final class OfficePdfExport {
         final overflowBoundaries = <int, Set<int>>{};
 
         void paintTableRules(int firstRow, int lastRow, double originY) {
-          for (final table in lightTables) {
+          for (final (table, hasHeader) in lightTables) {
             final leftColumn = math.max(firstCol, table.minCol);
             final rightColumn = math.min(lastCol, table.maxCol);
-            if (leftColumn > rightColumn) continue;
-            final x = math.max(
-              printedLeft,
-              colX(rtl ? rightColumn : leftColumn),
-            );
-            final endX = math.min(
-              printedLeft + printedWidth,
-              colX(rtl ? leftColumn : rightColumn) +
-                  colWAt(rtl ? leftColumn : rightColumn),
-            );
+            // A horizontal rule ending at the preceding band leaves one
+            // point visible at the start of the continuation.
+            final continuesRule =
+                useGridOrigin && !rtl && table.maxCol + 1 == firstCol;
+            if (leftColumn > rightColumn && !continuesRule) continue;
+            final edgeColumn = rtl ? leftColumn : rightColumn;
+            final x = continuesRule
+                ? printedLeft - scale
+                : math.max(printedLeft, colX(rtl ? rightColumn : leftColumn));
+            final endX = continuesRule
+                ? printedLeft
+                : math.min(
+                    oversizedNativeBand ? pageW : printedLeft + printedWidth,
+                    colX(edgeColumn) + colWAt(edgeColumn),
+                  );
             if (x >= endX) continue;
             for (final (row, below) in [
               (table.minRow, false),
+              // The header closes with a rule on horizontal continuations.
+              if (!rtl &&
+                  !continuesRule &&
+                  hasHeader &&
+                  table.minCol < firstCol &&
+                  table.minRow < table.maxRow)
+                (table.minRow, true),
               (table.maxRow, true),
             ]) {
               if (row < firstRow || row > lastRow || rowHAt(row) <= 0) continue;
@@ -3217,12 +3279,15 @@ abstract final class OfficePdfExport {
                   clipToBand();
                 }
                 sink.canvas.save();
-                void clipTo(double right) => sink.canvas.clipRect(
-                  cellLeft,
-                  y + cellInset,
-                  right - cellLeft,
-                  spanH - 2 * cellInset,
-                );
+                void clipTo(double right, {bool includeBottomInset = false}) {
+                  sink.canvas.clipRect(
+                    cellLeft,
+                    y + cellInset,
+                    right - cellLeft,
+                    spanH - (includeBottomInset ? cellInset : 2 * cellInset),
+                  );
+                }
+
                 final color = conditional.fontRgb ?? shown.color;
                 final rich = richLabelRuns(
                   stored,
@@ -3519,7 +3584,6 @@ abstract final class OfficePdfExport {
                   }
                   if (preserveLabel) sink.canvas.endActualText();
                 } else {
-                  clipTo(cellRight);
                   final textVertical =
                       vertical ??
                       (authoredRows && wrap ? SmlVAlign.bottom : null);
@@ -3557,21 +3621,35 @@ abstract final class OfficePdfExport {
                       : null;
                   // Explicit vertical centering still uses Aptos's
                   // native horizontal inset and glyph advances.
-                  final native =
-                      nativeWesternLabel(shown.text) &&
-                      (wrap ||
-                          (vertical == SmlVAlign.center && family == 'aptos'));
+                  final native = wrap
+                      ? nativeWrappedLabel(stored, shown.text, family)
+                      : vertical == SmlVAlign.center &&
+                            family == 'aptos' &&
+                            nativeWesternLabel(shown.text);
                   final leftInset =
                       (native ? 2 * scale : 3 * cellInset) + leadingIndent;
-                  final nativeRightInset =
-                      align == _TextAlign.right ||
-                          (arial11Grid &&
-                              wrap &&
-                              (align == _TextAlign.auto ||
-                                  align == _TextAlign.left) &&
-                              isPrintFont11(stored, 'calibri'))
-                      ? 3
-                      : 2;
+                  final fitTrailingSpaces =
+                      native &&
+                      wrap &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      usesArialWrapInset(stored, family);
+                  clipTo(
+                    cellRight,
+                    includeBottomInset:
+                        fitTrailingSpaces && textVertical == SmlVAlign.top,
+                  );
+                  final nativeRightInset = switch (align) {
+                    _TextAlign.right => 3,
+                    _TextAlign.auto ||
+                    _TextAlign.left when fitTrailingSpaces => 3,
+                    _TextAlign.auto || _TextAlign.left
+                        when arial11Grid &&
+                            wrap &&
+                            isPrintFont11(stored, 'calibri') =>
+                      3,
+                    _ => 2,
+                  };
                   final rightInset =
                       (native ? nativeRightInset * scale : 3 * cellInset) +
                       trailingIndent;
@@ -3600,6 +3678,7 @@ abstract final class OfficePdfExport {
                         : rich,
                     sheetClip: clip,
                     wrapText: !authoredRows || wrap,
+                    fitTrailingSpaces: fitTrailingSpaces,
                     bold: stored.fontBold,
                     family: book.styles?.familyAt(stored.styleIndex),
                     italic: book.styles?.italicAt(stored.styleIndex) ?? false,
@@ -3654,6 +3733,10 @@ abstract final class OfficePdfExport {
         }
 
         var bodyY = gridY + headingH;
+        if (oversizedNativeBand) {
+          sink.canvas.save();
+          sink.canvas.clipRect(printedLeft, 0, printedWidth, pageH);
+        }
         if (hasTitleRows) {
           paintRowRange(titleR0, titleR1, bodyY);
           bodyY += titleRowsHeight;
@@ -3665,6 +3748,7 @@ abstract final class OfficePdfExport {
             ? minRow + rb.end
             : dataMinRow + rb.end;
         paintRowRange(bandStartAbs, bandEndAbs, bodyY);
+        if (oversizedNativeBand) sink.canvas.restore();
         if (hasTitleRows) {
           paintTableRules(titleR0, titleR1, gridY + headingH);
           paintNativeBorders(titleR0, titleR1, gridY + headingH);
@@ -3783,13 +3867,13 @@ abstract final class OfficePdfExport {
 
   static final _invalidSheetUrlCharacter = RegExp(r'[\x00-\x20\x7f\\]');
 
-  static List<SmlRange> _lightTablePrintRanges(
+  static List<(SmlRange, bool)> _lightTablePrintRanges(
     OpcPackage? package,
     String? sheetUri,
   ) {
     if (package == null || sheetUri == null) return const [];
     final relationships = package.relationshipsFor(sheetUri);
-    final ranges = <SmlRange>[];
+    final ranges = <(SmlRange, bool)>[];
     for (final link in relationships.byType('${OfficeNamespaces.r}/table')) {
       if (link.targetMode != RelationshipTargetMode.internal) continue;
       final part = package.getPart(relationships.resolve(link));
@@ -3810,7 +3894,7 @@ abstract final class OfficePdfExport {
             range.minRow >= 0 &&
             range.maxCol < SmlWorksheet.excelColumnCount &&
             range.maxRow < SmlWorksheet.excelRowCount) {
-          ranges.add(range);
+          ranges.add((range, table?.getAttribute('headerRowCount') != '0'));
         }
       } on FormatException {
         // Ignore the rule of an optional table with an invalid range.
@@ -5662,6 +5746,7 @@ class _PageSink {
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
     bool wrapText = true,
+    bool fitTrailingSpaces = false,
     ({double left, double right})? sheetClip,
     ({SmlVAlign alignment, double height, bool wrap})? cellBox,
     bool splitMergeLabel = false,
@@ -5698,6 +5783,7 @@ class _PageSink {
         runStyles: styles,
         nativeScale: nativeScale,
         preserveFinalEmptyLine: cellBox?.wrap == true,
+        fitTrailingSpaces: fitTrailingSpaces,
       );
       var advance = lineAdvance ?? size * 1.25;
       var cy = y;
@@ -5760,6 +5846,12 @@ class _PageSink {
             ascent = math.max(ascent, scriptAscent);
             lineHeight = math.max(lineHeight, scriptLineHeight);
           }
+        }
+        if (fitTrailingSpaces &&
+            nativeScale != null &&
+            cellBox.alignment == SmlVAlign.top) {
+          // Use the whole-point first baseline before applying print zoom.
+          ascent = (ascent / nativeScale).ceil() * nativeScale;
         }
         final available =
             cellBox.height -
@@ -6045,6 +6137,7 @@ class _PageSink {
     List<_SheetLabelRun> runStyles = const [],
     double? nativeScale,
     bool preserveFinalEmptyLine = false,
+    bool fitTrailingSpaces = false,
   }) {
     final bool anchor = runStyles.isEmpty && _needsAuthoredLtr(text, baseLevel);
     final SfntFont? layoutFont = pack.layoutFont;
@@ -6103,6 +6196,7 @@ class _PageSink {
       balanceLines: runStyles.isEmpty && nativeScale == null,
       breakLongWords: anchor || nativeScale != null,
       preserveFinalEmptyLine: preserveFinalEmptyLine,
+      fitTrailingSpaces: fitTrailingSpaces,
       markAttachOf: layoutFont == null
           ? null
           : GposMarkToBase.fnFor(
@@ -6194,6 +6288,7 @@ class _PageSink {
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
     bool preserveFinalEmptyLine = false,
+    bool fitTrailingSpaces = false,
   }) {
     if (!forceLayout &&
         richRuns.isEmpty &&
@@ -6215,6 +6310,7 @@ class _PageSink {
         justify: richRuns.isEmpty && nativeScale == null,
         nativeScale: nativeScale,
         preserveFinalEmptyLine: preserveFinalEmptyLine,
+        fitTrailingSpaces: fitTrailingSpaces,
       ).length,
     );
   }
