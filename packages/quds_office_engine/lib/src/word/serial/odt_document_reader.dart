@@ -1078,6 +1078,7 @@ final class _OdtReader {
         final cell = _OdtTableCell(
           source: sourceCell,
           row: rowIndex,
+          column: column,
           columnSpan: columnSpan,
           rowSpan: rowSpan,
           fill: cellStyle.fill,
@@ -1162,6 +1163,7 @@ final class _OdtReader {
       tablePadding ??= margin;
     }
     final continuationBorders = <(int, int), Map<int, OdtTableBorder?>>{};
+    final bottomCandidates = <(int, int), _OdtTableCell>{};
     for (final MapEntry(key: at, value: (owner, style))
         in coveredStyles.entries) {
       for (final (side, edge) in OdtTableBorder.edges.indexed) {
@@ -1176,17 +1178,37 @@ final class _OdtReader {
             style.borders[side] != owner.style.borders[side]) {
           if (at.$1 == owner.row ||
               !OdtTableBorder.canOverrideCoveredEdge(
-                owner.columnSpan,
                 edge,
                 terminal: at.$1 == owner.row + owner.rowSpan - 1,
-              )) {
+              ) ||
+              (edge == WmlCellEdge.left && at.$2 != owner.column) ||
+              (edge == WmlCellEdge.right &&
+                  at.$2 != owner.column + owner.columnSpan - 1)) {
             throw UnsupportedError(
               'ODT covered-cell border has no native continuation edge.',
             );
           }
           final stroke = style.borders[side];
-          continuationBorders.putIfAbsent(at, () => {})[side] = stroke;
+          final position = (at.$1, owner.column);
+          continuationBorders.putIfAbsent(position, () => {})[side] = stroke;
+          if (edge == WmlCellEdge.bottom) bottomCandidates[position] = owner;
           includeStroke(stroke);
+        }
+      }
+    }
+    // ODF can vary a bottom stroke within the final covered row. A single
+    // native continuation can only carry one stroke across its full width.
+    for (final MapEntry(key: at, value: owner) in bottomCandidates.entries) {
+      final expected = continuationBorders[at]![2];
+      for (var offset = 0; offset < owner.columnSpan; offset++) {
+        final style = coveredStyles[(at.$1, at.$2 + offset)]!.$2;
+        final stroke = style.hasBorders[2]
+            ? style.borders[2]
+            : owner.style.borders[2];
+        if (stroke != expected) {
+          throw UnsupportedError(
+            'ODT terminal covered-cell borders vary across the merge.',
+          );
         }
       }
     }
@@ -1452,7 +1474,7 @@ final class _OdtReader {
     if (value == 'none') return null;
     final parts = value.split(RegExp(r'[ \t\r\n]+'));
     if (parts.length != 3 ||
-        !OdtTableBorder.supportedPatterns.contains(parts[1]) ||
+        !OdtTableBorder.supportsPattern(parts[1]) ||
         !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(parts[2])) {
       throw UnsupportedError('Unsupported visible ODT cell border.');
     }
@@ -1862,6 +1884,7 @@ final class _OdtTableCell {
   const _OdtTableCell({
     required this.source,
     required this.row,
+    required this.column,
     required this.columnSpan,
     required this.rowSpan,
     required this.fill,
@@ -1870,6 +1893,7 @@ final class _OdtTableCell {
 
   final XmlElement source;
   final int row;
+  final int column;
   final int columnSpan;
   final int rowSpan;
   final String? fill;

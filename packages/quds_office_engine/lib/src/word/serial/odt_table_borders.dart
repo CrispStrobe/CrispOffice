@@ -14,12 +14,21 @@ final class OdtTableBorder {
   final String color;
   final String pattern;
 
-  static const supportedPatterns = {'solid', 'dotted', 'dashed'};
+  static const _nativePatterns = {
+    'solid': 'single',
+    'dotted': 'dotted',
+    'dashed': 'dashed',
+    'dash-dot': 'dotDash',
+    'dash-dot-dot': 'dotDotDash',
+  };
+  static final _odfPatterns = {
+    for (final entry in _nativePatterns.entries) entry.value: entry.key,
+  };
 
-  static String fromNativePattern(String name) =>
-      name == 'dotted' || name == 'dashed' ? name : 'solid';
+  static bool supportsPattern(String name) => _nativePatterns.containsKey(name);
+  static String fromNativePattern(String name) => _odfPatterns[name] ?? 'solid';
 
-  String get nativePattern => pattern == 'solid' ? 'single' : pattern;
+  String get nativePattern => _nativePatterns[pattern]!;
 
   static const edges = [
     WmlCellEdge.top,
@@ -28,17 +37,15 @@ final class OdtTableBorder {
     WmlCellEdge.left,
   ];
 
-  /// A one-column continuation has its own exterior sides. Only the last
-  /// continuation contributes to the visible bottom edge of the merge.
+  /// A native continuation has exterior sides. Only the last continuation
+  /// contributes to the visible bottom edge of the merge.
   static bool canOverrideCoveredEdge(
-    int columns,
     WmlCellEdge edge, {
     required bool terminal,
   }) =>
-      columns == 1 &&
-      (edge == WmlCellEdge.left ||
-          edge == WmlCellEdge.right ||
-          (edge == WmlCellEdge.bottom && terminal));
+      edge == WmlCellEdge.left ||
+      edge == WmlCellEdge.right ||
+      (edge == WmlCellEdge.bottom && terminal);
 
   WmlCellBorder get native =>
       WmlCellBorder(style: nativePattern, color: color, width: width);

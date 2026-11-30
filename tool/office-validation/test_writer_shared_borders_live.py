@@ -132,15 +132,22 @@ def check_mixed_odt_borders(fixtures, output):
         print(f"{path.name} mixed strokes {strokes}")
 
 
-def check_covered_odt_borders(fixtures, output):
-    crisp_pdf = fixtures / "crisp-odt-covered-ink.pdf"
+def check_covered_odt_borders(fixtures, output, compound=False):
+    name = "compound-ink" if compound else "odt-covered-ink"
+    expected_text = "Compoundmerge" if compound else "Mergedcell"
+    crisp_pdf = fixtures / f"crisp-{name}.pdf"
     crisp = stroke_extents(crisp_pdf, True)
-    assert set(crisp) == {"red", "blue", "magenta"}, crisp
+    expected = {"red", "blue", "magenta"}
+    if compound:
+        expected.add("green")
+    assert set(crisp) == expected, crisp
     assert crisp["blue"][0] - crisp["red"][1] > 22, crisp
     assert abs(crisp["magenta"][0] - crisp["blue"][1]) <= 4, crisp
     assert crisp["magenta"][3] - crisp["magenta"][2] > 110, crisp
-    for path in (crisp_pdf, output / "odt-covered-ink.pdf", output / "odt-covered-ink-docx.pdf"):
-        assert "".join(pdf_text(path).split()) == "Mergedcell", path
+    if compound:
+        assert abs(crisp["green"][2] - crisp["magenta"][3]) <= 4, crisp
+    for path in (crisp_pdf, output / f"{name}.pdf", output / f"{name}-docx.pdf"):
+        assert "".join(pdf_text(path).split()) == expected_text, path
         print(f"{path.name} continuation strokes {stroke_extents(path, True)}")
 
 
@@ -198,6 +205,7 @@ def main():
     group.add_argument("--continuations", action="store_true")
     group.add_argument("--odt-mixed", action="store_true")
     group.add_argument("--odt-covered", action="store_true")
+    group.add_argument("--odt-compound", action="store_true")
     group.add_argument("--odt-patterned", action="store_true")
     group.add_argument("--style-regions", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
@@ -205,7 +213,9 @@ def main():
     fixtures = args.fixtures.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-shared-borders-") as folder:
         output = Path(folder)
-        if args.style_regions:
+        if args.odt_compound:
+            names = ["compound-ink.odt", "compound-ink-docx.docx"]
+        elif args.style_regions:
             names = ["region-ink.docx", "region-ink-odt.odt"]
         elif args.odt_covered:
             names = ["odt-covered-ink.odt", "odt-covered-ink-docx.docx"]
@@ -233,8 +243,8 @@ def main():
         if args.odt_mixed:
             check_mixed_odt_borders(fixtures, output)
             return
-        if args.odt_covered:
-            check_covered_odt_borders(fixtures, output)
+        if args.odt_covered or args.odt_compound:
+            check_covered_odt_borders(fixtures, output, compound=args.odt_compound)
             return
         if args.odt_patterned:
             check_patterned_odt_borders(fixtures, output)

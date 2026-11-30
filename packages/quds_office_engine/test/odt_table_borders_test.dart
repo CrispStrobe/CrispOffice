@@ -615,6 +615,58 @@ void main() {
   });
 
   test(
+    'dash-dot and dash-dot-dot strokes survive both document formats',
+    () async {
+      final doc = await OdtDocumentReader.readBytes(
+        _input(
+          child:
+              'fo:border-top="1.25pt dash-dot #FF0000" '
+              'fo:border-right="2pt solid #006600"',
+          second: 'fo:border-top="3pt dash-dot-dot #0000FF"',
+        ),
+      );
+      WordTable.autoFit(_tables(doc).single, WordTableAutoFit.fixed);
+      final docx = WordSerializer().writeBytes(doc);
+      final reopened = WordDeserializer().readBytes(docx);
+      final ordinary = OdtDocumentWriter.writeBytes(reopened);
+      for (final bytes in [
+        ordinary,
+        OdtDocumentWriter.writeEditableZoteroBytes(reopened),
+      ]) {
+        final xml = utf8.decode(ZipReader.fromBytes(bytes).read('content.xml'));
+        expect(xml, contains('1.250pt dash-dot #FF0000'));
+        expect(xml, contains('3.000pt dash-dot-dot #0000FF'));
+        _expectPatternedFixed(
+          await OdtDocumentReader.readBytes(bytes),
+          first: 'dotDash',
+          last: 'dotDotDash',
+        );
+      }
+      if (Platform.environment['CRISP_WRITER_DECORATIVE_BORDER_DIR']
+          case final dir?) {
+        File('$dir/odt-patterned.odt').writeAsBytesSync(ordinary);
+        File('$dir/odt-patterned-docx.docx').writeAsBytesSync(docx);
+        File(
+          '$dir/crisp-odt-patterned.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(reopened));
+      }
+    },
+  );
+
+  if (Platform.environment['CRISP_WRITER_DECORATIVE_BORDER_RESAVED']
+      case final path?) {
+    test(
+      'LibreOffice-resaved dash-dot patterns retain their native types',
+      () async {
+        final doc = await OdtDocumentReader.readBytes(
+          File(path).readAsBytesSync(),
+        );
+        _expectPatternedFixed(doc, first: 'dotDash', last: 'dotDotDash');
+      },
+    );
+  }
+
+  test(
     'mixed colors and widths survive DOCX and both ODT export paths',
     () async {
       final document = await OdtDocumentReader.readBytes(
@@ -715,7 +767,7 @@ void main() {
     () {
       final document = _document();
       final table = _tables(document).first;
-      table.rows[1].cells.single.borderLeft = true;
+      table.rows[1].cells.single.borderTop = true;
       final before = WordZotero.fields(
         document,
       ).map((field) => field.instruction).toList();
@@ -727,7 +779,7 @@ void main() {
         WordZotero.fields(document).map((field) => field.instruction),
         before,
       );
-      expect(table.rows[1].cells.single.borderLeft, isTrue);
+      expect(table.rows[1].cells.single.borderTop, isTrue);
     },
   );
 
@@ -746,11 +798,12 @@ void main() {
   test('editable export detects competing ink on the same covered side', () {
     final document = _document();
     final table = _tables(document).first;
+    table.rows.first.cells.single.borderTop = true;
     final continuation = table.rows[1].cells.single;
     continuation
-      ..borderRight = true
+      ..borderTop = true
       ..borders = {
-        WmlCellEdge.right: const WmlCellBorder(
+        WmlCellEdge.top: const WmlCellBorder(
           style: 'single',
           color: 'FF0000',
           width: 3,
@@ -765,6 +818,133 @@ void main() {
       throwsUnsupportedError,
     );
   });
+
+  test(
+    'compound continuation borders reach the proper covered positions',
+    () async {
+      WmlTableCell cell(
+        WmlVMerge merge, {
+        String text = '',
+        String? left,
+        String? right,
+        String? bottom,
+      }) => WmlTableCell(
+        gridSpan: 4,
+        width: 140,
+        vMerge: merge,
+        blocks: [
+          WmlParagraph(inlines: [WmlRun(text: text)]),
+        ],
+        borderLeft: left == null ? null : left != 'none',
+        borderRight: right == null ? null : true,
+        borderBottom: bottom == null ? null : true,
+        borders: {
+          for (final (edge, color) in [
+            (WmlCellEdge.left, left),
+            (WmlCellEdge.right, right),
+            (WmlCellEdge.bottom, bottom),
+          ])
+            if (color != null)
+              edge: color == 'none'
+                  ? const WmlCellBorder(style: 'none')
+                  : WmlCellBorder(style: 'single', color: color, width: 3),
+        },
+      );
+      final table = WmlTable(
+        grid: [30, 40, 30, 40],
+        properties: WmlTableProps(borders: false, fixedLayout: true),
+        rows: [
+          WmlTableRow(
+            height: 32,
+            cells: [
+              cell(WmlVMerge.restart, text: 'Compound merge', left: 'FF0000'),
+            ],
+          ),
+          WmlTableRow(
+            height: 32,
+            cells: [cell(WmlVMerge.cont, left: 'none', right: '006600')],
+          ),
+          WmlTableRow(
+            height: 32,
+            cells: [
+              cell(
+                WmlVMerge.cont,
+                left: '0000FF',
+                right: '006600',
+                bottom: 'FF00FF',
+              ),
+            ],
+          ),
+        ],
+      );
+      final document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      final ordinary = OdtDocumentWriter.writeBytes(document);
+      final editable = OdtDocumentWriter.writeEditableZoteroBytes(document);
+      for (final bytes in [ordinary, editable]) {
+        final imported = await OdtDocumentReader.readBytes(bytes);
+        for (final doc in [imported, _docx(imported)]) {
+          final cells = _tables(
+            doc,
+          ).single.rows.map((row) => row.cells.single).toList();
+          expect(cells.map((cell) => cell.gridSpan), [4, 4, 4]);
+          expect(cells[1].borders[WmlCellEdge.left]?.style, 'none');
+          expect(cells[1].borders[WmlCellEdge.right]?.color, '006600');
+          expect(cells[2].borders[WmlCellEdge.left]?.color, '0000FF');
+          expect(cells[2].borders[WmlCellEdge.bottom]?.color, 'FF00FF');
+          final strokes = WordLayoutEngine(font: null)
+              .layout(doc)
+              .pages
+              .single
+              .frames
+              .expand((box) => box.tableBorderSegments())
+              .toList();
+          expect(
+            strokes.map((line) => line.color),
+            unorderedEquals(['FF0000', '0000FF', '006600', 'FF00FF']),
+          );
+          final green = strokes.singleWhere((line) => line.color == '006600');
+          final foot = strokes.singleWhere((line) => line.color == 'FF00FF');
+          expect(foot.x2 - foot.x1, 140);
+          expect(green.x1, foot.x2);
+        }
+      }
+
+      final altered = OpcPackage.openBytes(ordinary);
+      final part = altered.getPart('/content.xml')!;
+      final original = part.readText();
+      // Change the final covered position only, leaving the other pieces
+      // of the bottom edge in their original style.
+      final bottom = RegExp(
+        r'(<style:table-cell-properties [^>]*fo:border-right="3\.000pt solid #006600"[^>]*fo:border-bottom=")3\.000pt solid #FF00FF',
+      );
+      final changed = original.replaceFirstMapped(
+        bottom,
+        (match) => '${match[1]}3.000pt solid #FF0000',
+      );
+      expect(changed, isNot(original));
+      part.writeText(changed);
+      await expectLater(
+        OdtDocumentReader.readBytes(altered.save()),
+        throwsUnsupportedError,
+      );
+
+      if (Platform.environment['CRISP_WRITER_COMPOUND_BORDER_DIR']
+          case final dir?) {
+        final reopened = await OdtDocumentReader.readBytes(ordinary);
+        File('$dir/compound-ink.odt').writeAsBytesSync(ordinary);
+        File(
+          '$dir/compound-ink-docx.docx',
+        ).writeAsBytesSync(WordSerializer().writeBytes(reopened));
+        File(
+          '$dir/crisp-compound-ink.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(reopened));
+      }
+    },
+  );
 
   test(
     'single-column continuations retain side overrides and the terminal foot',
@@ -883,7 +1063,11 @@ void main() {
   }
 }
 
-void _expectPatternedFixed(WmlDocument document) {
+void _expectPatternedFixed(
+  WmlDocument document, {
+  String first = 'dashed',
+  String last = 'dotted',
+}) {
   final table = _tables(document).single;
   expect(table.properties.fixedLayout, isTrue);
   expect(table.properties.preferredWidthPercent, isNull);
@@ -891,8 +1075,8 @@ void _expectPatternedFixed(WmlDocument document) {
     expect(width, closeTo(120, 0.15));
   }
   final cells = table.rows.single.cells;
-  expect(cells.first.borders[WmlCellEdge.top]?.style, 'dashed');
-  expect(cells.last.borders[WmlCellEdge.top]?.style, 'dotted');
+  expect(cells.first.borders[WmlCellEdge.top]?.style, first);
+  expect(cells.last.borders[WmlCellEdge.top]?.style, last);
   final strokes = WordLayoutEngine(font: null)
       .layout(document)
       .pages

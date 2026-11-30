@@ -1707,10 +1707,16 @@ abstract final class OdtDocumentWriter {
           layout.commentsAllowed = commentsAllowed;
         }
         w.writeEndElement();
+        final extraBorders = borders.coveredTail[cell];
+        String? coveredStyle(List<String?>? sides) => sides == null
+            ? null
+            : layout.cellStyle(fillColor: null, borders: sides);
         _writeCoveredCells(
           w,
           placement.columns - 1,
           explicitPositions: layout.zotero != null && placement.columns <= 32,
+          middleStyle: coveredStyle(extraBorders?.middle),
+          lastStyle: coveredStyle(extraBorders?.last),
         );
       }
       _writeOmittedCells(
@@ -1796,21 +1802,32 @@ abstract final class OdtDocumentWriter {
     XmlWriter w,
     int count, {
     bool explicitPositions = false,
+    String? middleStyle,
+    String? lastStyle,
   }) {
     if (count <= 0) return;
-    if (explicitPositions) {
-      for (var index = 0; index < count; index++) {
-        w.writeEmptyElement('covered-table-cell', prefix: 'table');
+    void positions(int length, String? style) {
+      if (length <= 0) return;
+      final runs = explicitPositions ? length : 1;
+      final repeat = explicitPositions ? 1 : length;
+      for (var run = 0; run < runs; run++) {
+        w.writeEmptyElement(
+          'covered-table-cell',
+          prefix: 'table',
+          attributes: {
+            'table:style-name': ?style,
+            if (repeat > 1) 'table:number-columns-repeated': '$repeat',
+          },
+        );
       }
-      return;
     }
-    w.writeEmptyElement(
-      'covered-table-cell',
-      prefix: 'table',
-      attributes: count == 1
-          ? null
-          : {'table:number-columns-repeated': '$count'},
-    );
+
+    if (middleStyle == lastStyle) {
+      positions(count, middleStyle);
+    } else {
+      positions(count - 1, middleStyle);
+      positions(1, lastStyle);
+    }
   }
 
   static void _writeOmittedCells(XmlWriter w, BigInt count) {
@@ -2099,22 +2116,41 @@ final class _OdtTableBorderStyles {
             ? inheritedSides
             : styles[owner.cell] ??
                   cellSides(owner.cell, inheritedSides, const {});
-        final sides = cellSides(
+        var sides = cellSides(
           cell,
           defaults,
           borderCascade.at(placement.row, col),
         );
-        if (editable && owner != null) {
+        if (owner != null) {
+          final terminal = placement.row == owner.row + owner.rows - 1;
+          bool differs(int index) =>
+              (sides[index] ?? 'none') != (defaults[index] ?? 'none');
           for (final (index, edge) in OdtTableBorder.edges.indexed) {
-            if ((sides[index] ?? 'none') != (defaults[index] ?? 'none') &&
+            if (editable &&
+                differs(index) &&
                 !OdtTableBorder.canOverrideCoveredEdge(
-                  placement.columns,
                   edge,
-                  terminal: placement.row == owner.row + owner.rows - 1,
+                  terminal: terminal,
                 )) {
               throw UnsupportedError(
                 'Editable ODT cannot preserve this covered-cell border.',
               );
+            }
+          }
+          if (placement.columns > 1) {
+            final right = differs(1) ? sides[1] : null;
+            final bottom = terminal && differs(2) ? sides[2] : null;
+            if (right != null || bottom != null) {
+              coveredTail[cell] = (
+                middle: bottom == null ? null : [null, null, bottom, null],
+                last: [null, right, bottom, null],
+              );
+              visible |= [
+                right,
+                bottom,
+              ].any((stroke) => stroke != null && stroke != 'none');
+              // The first covered position owns the left side only.
+              sides = List<String?>.of(sides)..[1] = defaults[1];
             }
           }
         }
@@ -2150,6 +2186,11 @@ final class _OdtTableBorderStyles {
 
   late final bool collapsing;
   final styles = Map<WmlTableCell, List<String?>>.identity();
+  final coveredTail =
+      Map<
+        WmlTableCell,
+        ({List<String?>? middle, List<String?> last})
+      >.identity();
 }
 
 class _OdtNoteRecord {

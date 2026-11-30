@@ -78,7 +78,7 @@ void main() {
     await _expectPaintedGap(tester, document);
   });
 
-  testWidgets('native word canvas paints continuation ink after ODT reopen', (
+  testWidgets('native canvas paints compound ODT continuation borders', (
     tester,
   ) async {
     WmlTableCell cell(
@@ -86,6 +86,7 @@ void main() {
       WmlVMerge merge = WmlVMerge.none,
       WmlCellBorder? border,
     }) => WmlTableCell(
+      gridSpan: merge == WmlVMerge.none ? 1 : 3,
       vMerge: merge,
       blocks: [
         WmlParagraph(inlines: [WmlRun(text: text)]),
@@ -95,7 +96,7 @@ void main() {
       borders: {if (border != null) WmlCellEdge.right: border},
     );
     final table = WmlTable(
-      grid: [110, 110],
+      grid: [40, 35, 35, 110],
       properties: WmlTableProps(borders: false),
       rows: [
         WmlTableRow(

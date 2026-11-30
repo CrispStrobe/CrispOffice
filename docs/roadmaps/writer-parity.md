@@ -992,6 +992,33 @@ Generate `region-ink.docx`, `region-ink-odt.odt`, and the CrispOffice PDF with
 The optional Word PDF comparison reads `word-region-ink.pdf` from the directory
 passed to `--word-pdf-dir`. Use a scratch copy under Word's Documents container.
 
+### Compound continuation borders and dash-dot patterns
+
+- Merges spanning both rows and columns retain their continuation sides
+  through ODT and DOCX. ODT uses the first covered position for the left edge
+  and the last position for the right edge. The final row can carry one
+  bottom stroke across all covered positions. The reader rejects differing
+  sections of that bottom edge because a native continuation has one bottom
+  border.
+- The dash-dot and dash-dot-dot patterns retain their type, color, and width
+  in both formats and in editable Zotero export. LibreOffice rendered the
+  patterns from DOCX and ODT, and CrispOffice reopened its ODT resave with
+  both native patterns intact. The engines use different pattern spacing.
+  [LibreOffice ODF border mapping](https://github.com/LibreOffice/core/blob/master/xmloff/source/style/bordrhdl.cxx)
+- CrispOffice drew all four strokes in the compound fixture. LibreOffice
+  drew a continuous left edge in both formats and included the terminal
+  bottom edge from DOCX.
+
+Generate `compound-ink.odt`, `compound-ink-docx.docx`, and the pattern
+fixtures with `test/odt_table_borders_test.dart`. Set
+`CRISP_WRITER_COMPOUND_BORDER_DIR` and `CRISP_WRITER_DECORATIVE_BORDER_DIR`
+to separate fixture directories. Run
+`tool/office-validation/test_writer_shared_borders_live.py --odt-compound`
+and `--odt-patterned` for the respective directories. Replay the LibreOffice
+pattern resave with `CRISP_WRITER_DECORATIVE_BORDER_RESAVED`.
+Verification passed 212 engine tests, three macOS canvas tests, and both
+headless LibreOffice PDF comparisons.
+
 ### Editable ODT formulas beside vertical merges
 
 - Formulas in unmerged cells of a fixed-column table remain editable when
@@ -1032,10 +1059,10 @@ The test can reopen the resulting ODTs through the matching
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Add theme-aware preset palettes and extend
    conditional borders to merged and irregular grids. Audit the remaining
-   `nil` differences between engines and extend ODT exchange to more decorative patterns and
-   covered-cell overrides in compound spans. Match AutoFit and mixed-spacing
-   geometry in native tables and validate the remaining sizing rules across
-   apps.
+   `nil` differences between engines and extend ODT exchange to multiline
+   patterns and varying bottom strokes in compound spans. Match AutoFit and
+   mixed-spacing geometry in native tables and validate the remaining sizing
+   rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, and references into merged ranges.
