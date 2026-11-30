@@ -637,22 +637,27 @@ class OfficePieLayout {
     for (final slice in slices) {
       if (slice.label.isEmpty) continue;
       final angle = slice.start + slice.sweep / 2;
+      final advance =
+          bestFit ||
+              chart.dataLabelSize != null ||
+              chart.dataLabelFamily != null
+          ? measure?.call(slice.label, size, false, chart.dataLabelFamily) ??
+                slice.label.length * size * .5
+          : slice.label.length * 4.0;
+      final innerRadius = radius * .79;
       final outside = bestFit
-          ? slice.sweep * radius < size * 2
+          ? slice.sweep * innerRadius < advance + size * .35
           : slice.sweep < .22;
       final distance = bestFit
           ? outside
                 ? radius + size
-                : radius * .79
+                : innerRadius
           : radius * (outside ? 1.10 : .73);
       final label = (
         text: slice.label,
         x: cx + distance * math.cos(angle),
         y: cy + distance * math.sin(angle),
-        width: chart.dataLabelSize != null || chart.dataLabelFamily != null
-            ? measure?.call(slice.label, size, false, chart.dataLabelFamily) ??
-                  slice.label.length * size * .5
-            : slice.label.length * 4.0,
+        width: advance,
       );
       if (bestFit && outside) {
         exterior.add((dataLabels.length, angle));
@@ -672,6 +677,53 @@ class OfficePieLayout {
         final centerFirst = (a - middle).abs().compareTo((b - middle).abs());
         return centerFirst == 0 ? a.compareTo(b) : centerFirst;
       });
+    bool overlaps(
+      double x,
+      double y,
+      double span,
+      double bx,
+      double by,
+      double bSpan,
+    ) =>
+        (bx - x).abs() < (span + bSpan) / 2 + size * .4 &&
+        (by - y).abs() < size * 1.3;
+    final centralAngle = exterior[order.first].$2;
+    final centralCos = math.cos(centralAngle);
+    final sideCluster = centralCos.abs() > math.sin(centralAngle).abs();
+    final preferred = [for (final (index, _) in exterior) dataLabels[index]];
+    final neighbors = [
+      for (var i = 0; i < preferred.length; i++)
+        if (sideCluster)
+          [
+            for (var j = 0; j < preferred.length; j++)
+              if (j != i &&
+                  overlaps(
+                    preferred[i].x,
+                    preferred[i].y,
+                    preferred[i].width,
+                    preferred[j].x,
+                    preferred[j].y,
+                    preferred[j].width,
+                  ))
+                j,
+          ]
+        else
+          const <int>[],
+    ];
+    if (sideCluster) {
+      // A cluster at the side of the pie can leave both ends near their
+      // slices by placing the most crowded labels after their neighbors.
+      order.sort((a, b) {
+        final byDegree = neighbors[a].length.compareTo(neighbors[b].length);
+        if (byDegree != 0) return byDegree;
+        final byVertical = math
+            .sin(exterior[b].$2)
+            .abs()
+            .compareTo(math.sin(exterior[a].$2).abs());
+        return byVertical == 0 ? a.compareTo(b) : byVertical;
+      });
+    }
+    final placed = <int>[];
     for (final i in order) {
       final (index, angle) = exterior[i];
       final label = dataLabels[index];
@@ -679,22 +731,82 @@ class OfficePieLayout {
       var cost = double.infinity;
       final sin = math.sin(angle);
       final cos = math.cos(angle);
+      double? neighborX;
+      var neighborSin = 0.0;
+      var neighborWidth = 0.0;
+      var nearest = double.infinity;
+      for (final j in placed) {
+        final (otherIndex, otherAngle) = exterior[j];
+        final other = dataLabels[otherIndex];
+        final dx = label.x - other.x;
+        final dy = label.y - other.y;
+        final distance = dx * dx + dy * dy;
+        if (distance < nearest &&
+            overlaps(
+              label.x,
+              label.y,
+              label.width,
+              other.x,
+              other.y,
+              other.width,
+            )) {
+          nearest = distance;
+          neighborX = other.x;
+          neighborSin = math.sin(otherAngle);
+          neighborWidth = other.width;
+        }
+      }
+      // Reserve an outer column for labels squeezed by two neighbors.
+      // The edge label also leaves room for its unplaced neighbor.
+      final direction = cos.sign;
+      double? outwardLimit;
+      final adjacent = neighbors[i];
+      if (adjacent.length > 1) {
+        for (final j in placed.where(adjacent.contains)) {
+          final edge = dataLabels[exterior[j].$1].x + direction * size * 1.2;
+          if (outwardLimit == null ||
+              direction * edge > direction * outwardLimit) {
+            outwardLimit = edge;
+          }
+        }
+      } else if (neighborX == null &&
+          adjacent.any((j) => direction * (label.x - preferred[j].x) > 0)) {
+        outwardLimit = label.x + direction * size * 1.2;
+      }
       for (var radial = 0; radial <= 10; radial++) {
         for (var tangent = -8; tangent <= 8; tangent++) {
-          final score = radial * radial + 1.45 * tangent * tangent;
+          var score = radial * radial + 1.45 * tangent * tangent;
           if (score >= cost) continue;
           final step = size * .3;
           final x = label.x + step * (radial * cos - tangent * sin);
           final y = label.y + step * (radial * sin + tangent * cos);
+          if (neighborX != null) {
+            // Leave room outside the nearby label, or on the other side
+            // of the axis for a slice pointing almost straight up or down.
+            final penalty = cos.abs() < .25
+                ? math.max(
+                    centralCos.sign * (x - neighborX) +
+                        (label.width + neighborWidth) / 2 +
+                        size * .4,
+                    centralCos.sign * (x - cx) + label.width / 2 + size * .25,
+                  )
+                : sin.abs() > neighborSin.abs()
+                ? cos.sign * (neighborX - x) + size * .45
+                : 0.0;
+            if (penalty > 0) score += .4 * penalty * penalty;
+          }
+          if (outwardLimit != null) {
+            final penalty = direction * (outwardLimit - x);
+            if (penalty > 0) score += .4 * penalty * penalty;
+          }
+          if (score >= cost) continue;
           if (x - label.width / 2 < 4 ||
               x + label.width / 2 > width - 4 ||
               y - size / 2 < top ||
               y + size / 2 > bottom ||
               occupied.any(
                 (other) =>
-                    (other.x - x).abs() <
-                        (other.width + label.width) / 2 + size * .25 &&
-                    (other.y - y).abs() < size * 1.3,
+                    overlaps(x, y, label.width, other.x, other.y, other.width),
               )) {
             continue;
           }
@@ -704,6 +816,7 @@ class OfficePieLayout {
       }
       dataLabels[index] = best;
       occupied.add(best);
+      placed.add(i);
     }
   }
 

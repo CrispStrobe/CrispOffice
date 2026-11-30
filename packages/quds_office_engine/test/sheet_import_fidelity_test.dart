@@ -440,6 +440,41 @@ void main() {
     }
   });
 
+  test('automatic pie labels use measured advance to fit inside a slice', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.chartPie,
+      title: 'Distribution',
+      chart: ChartDisplay(
+        spreadsheetPieLayout: true,
+        showPercent: true,
+        dataLabelSize: 10,
+      ),
+      points: [
+        ChartPoint(label: 'Large', value: 95),
+        ChartPoint(label: 'Small', value: 5),
+      ],
+    );
+    OfficePieLayout layout(double labelWidth) => OfficePieLayout(
+      visual,
+      390,
+      240,
+      measure: (text, size, _, _) =>
+          text == '5%' ? labelWidth : text.length * size * .5,
+    );
+    double squaredDistance(OfficePieLayout layout) {
+      final label = layout.dataLabels.last;
+      expect(label.text, '5%');
+      final dx = label.x - layout.cx;
+      final dy = label.y - layout.cy;
+      return dx * dx + dy * dy;
+    }
+
+    final narrow = layout(10);
+    final wide = layout(26);
+    expect(squaredDistance(narrow), lessThan(narrow.radius * narrow.radius));
+    expect(squaredDistance(wide), greaterThan(wide.radius * wide.radius));
+  });
+
   group('headers and footers', () {
     test('font codes stay inside their section', () {
       final SmlWorkbook book = SheetDeserializer().read(
