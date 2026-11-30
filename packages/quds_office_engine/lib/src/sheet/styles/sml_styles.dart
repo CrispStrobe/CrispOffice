@@ -2267,6 +2267,7 @@ const Map<int, String> _builtIn = <int, String>{
   15: 'd-mmm-yy',
   16: 'd-mmm',
   17: 'mmm-yy',
+  49: '@',
   164: '"\$"#,##0.00',
 };
 

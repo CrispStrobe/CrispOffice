@@ -18,6 +18,7 @@ List<List<_SheetPrintRun>> _sheetPrintLines(
   required String fileName,
   required int page,
   required int pageCount,
+  bool nativeStyleNames = false,
 }) {
   final lines = <List<_SheetPrintRun>>[<_SheetPrintRun>[]];
   final text = StringBuffer();
@@ -95,13 +96,14 @@ List<List<_SheetPrintRun>> _sheetPrintLines(
           bold: variant == null
               ? null
               : variant.contains('bold') ||
-                    variant.contains('fett') ||
-                    variant.contains('gras'),
+                    (!nativeStyleNames &&
+                        (variant.contains('fett') || variant.contains('gras'))),
           italic: variant == null
               ? null
               : variant.contains('italic') ||
-                    variant.contains('kursiv') ||
-                    variant.contains('italique'),
+                    (!nativeStyleNames &&
+                        (variant.contains('kursiv') ||
+                            variant.contains('italique'))),
         );
       case 'B':
         format(bold: !style.bold);

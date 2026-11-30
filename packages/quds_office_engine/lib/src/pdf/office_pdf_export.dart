@@ -1436,6 +1436,13 @@ abstract final class OfficePdfExport {
         maxRow = 12;
       }
     }
+    // The native print area ends at the hidden column boundary. A probe
+    // with the following column visible keeps this edge even outside it.
+    final endsAtHiddenColumn =
+        authoredRows &&
+        !sheet.rightToLeft &&
+        area != null &&
+        sheet.isColumnHidden(maxCol + 1);
 
     double printColumnWidth(int col) {
       if (sheet.isColumnHidden(col)) return 0;
@@ -1475,6 +1482,8 @@ abstract final class OfficePdfExport {
 
     final normalFont = book.styles?.normalFont;
     final normalFontFamily = normalFont?.family.trim().toLowerCase();
+    final arial12Grid =
+        normalFontFamily == 'arial' && normalFont?.sizePoints == 12;
     // Each indent level is three whole-point spaces in Excel's Normal font.
     final indentStep =
         3 *
@@ -1807,6 +1816,11 @@ abstract final class OfficePdfExport {
           : stored.roundToDouble();
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
+      if (arial12Grid && hasThickBorder && stored == 16.5) {
+        // A 15-point automatic line and its thick boundary occupy 16
+        // points in the native print grid.
+        needed = 16;
+      }
       var largestPopulatedFont = 0.0;
       SmlCell? largestCell;
       SmlCell? largestBlank;
@@ -2143,6 +2157,10 @@ abstract final class OfficePdfExport {
             normalDefaultRowHeight ??
             points.roundToDouble();
       }
+      if (explicitHeight && arial12Grid && points >= 16.5 && points <= 36) {
+        // Convert the fixed worksheet height to whole print points.
+        return (points * 0.92).roundToDouble();
+      }
       if (explicitHeight &&
           normalFontFamily == 'aptos narrow' &&
           normalFont?.sizePoints == 12 &&
@@ -2262,9 +2280,10 @@ abstract final class OfficePdfExport {
           scale = math.min(scale, height / (needH + rowPts.first));
         }
       }
-      if (authoredFit && fitHeight > 0) {
+      if (authoredFit && (fitHeight > 0 || arial12Grid)) {
         // Excel rounds down the scale for an authored width and height.
-        // A width-only job retains its continuous scale and row pagination.
+        // The native Arial grid also uses whole percentages for width-only
+        // printing.
         scale = (scale * 100 + 1e-9).floor() / 100;
       }
       // Saved Excel fit settings paginate once they reach the 10% floor.
@@ -2424,6 +2443,8 @@ abstract final class OfficePdfExport {
     final headerRight = hf?.alignWithMargins == false
         ? independentMargin
         : right;
+    final nativeArialPageBands =
+        useGridOrigin && arial12Grid && hf?.alignWithMargins == false;
     final placedPictures =
         <
           ({
@@ -2552,6 +2573,14 @@ abstract final class OfficePdfExport {
           required bool footer,
         }) {
           final baseSize = headerFooterFont?.sizePoints ?? (footer ? 8.0 : 9.0);
+          final textScale = nativeArialPageBands ? scale : headerFooterScale;
+          final nativeScale = nativeArialPageBands ? textScale : null;
+          final lineStep = footer && nativeArialPageBands ? 1.4 : 1.2;
+          final bandEdge = !nativeArialPageBands
+              ? edge
+              : footer
+              ? pageH.floor() - ((pageH - edge) / textScale).floor() * textScale
+              : (edge / textScale).floor() * textScale;
           final initial = (
             size: baseSize,
             color: '000000',
@@ -2569,6 +2598,7 @@ abstract final class OfficePdfExport {
               fileName: workbookFileName,
               page: pageNo,
               pageCount: totalPages,
+              nativeStyleNames: nativeArialPageBands,
             );
             final heights = [
               for (final line in lines)
@@ -2576,44 +2606,59 @@ abstract final class OfficePdfExport {
                       line.isEmpty ? baseSize : 0,
                       (max, run) => math.max(max, run.style.size),
                     ) *
-                    headerFooterScale,
+                    textScale,
             ];
             var y = footer
-                ? edge - heights.fold(0.0, (sum, height) => sum + height * 1.2)
-                : edge;
+                ? bandEdge -
+                      heights.fold(
+                        0.0,
+                        (sum, height) => sum + height * lineStep,
+                      )
+                : bandEdge;
             for (final (index, line) in lines.indexed) {
               final widths = [
                 for (final run in line)
                   sink.measureStyled(
                     run.text,
-                    run.style.size * headerFooterScale,
+                    run.style.size * textScale,
                     family: run.style.family,
                     bold: run.style.bold,
                     italic: run.style.italic,
+                    nativeScale: nativeScale,
                   ),
               ];
               final totalWidth = widths.fold(0.0, (sum, width) => sum + width);
-              var x =
-                  headerLeft +
-                  switch (slot) {
-                    1 => (available - totalWidth) / 2,
-                    2 => available - totalWidth,
-                    _ => 0,
-                  };
+              var x = nativeArialPageBands
+                  ? textScale *
+                        switch (slot) {
+                          1 => ((pageW - totalWidth) / (2 * textScale)).floor(),
+                          2 =>
+                            (pageW / textScale).floor() -
+                                (headerRight / textScale).ceil() -
+                                (totalWidth / textScale).round(),
+                          _ => (headerLeft / textScale).ceil() + 1,
+                        }
+                  : headerLeft +
+                        switch (slot) {
+                          1 => (available - totalWidth) / 2,
+                          2 => available - totalWidth,
+                          _ => 0,
+                        };
               for (final (indexOfRun, run) in line.indexed) {
                 sink.drawText(
                   run.text,
                   x,
                   y + heights[index],
-                  run.style.size * headerFooterScale,
+                  run.style.size * textScale,
                   run.style.color,
                   family: run.style.family,
                   bold: run.style.bold,
                   italic: run.style.italic,
+                  nativeScale: nativeScale,
                 );
                 x += widths[indexOfRun];
               }
-              y += heights[index] * 1.2;
+              y += heights[index] * lineStep;
             }
           }
         }
@@ -2665,6 +2710,8 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
+          } else if (fit && arial12Grid && options.fitOverride == null) {
+            printLeft = (left / scale).ceil() * scale;
           } else if (!fit && options.scalePercentOverride == null) {
             if (fixedPrintPercent == 85 || fixedPrintPercent == 90) {
               final marginPoints = (left + 1e-9).floor();
@@ -2680,7 +2727,11 @@ abstract final class OfficePdfExport {
         final gridLeft = (rtl ? left : printLeft + gutter) + horizontalInset;
         final gridRight =
             (rtl ? pageW - right - gutter : pageW - right) - horizontalInset;
-        final gridY = top + band + verticalInset;
+        final gridTop =
+            useGridOrigin && arial12Grid && options.marginOverride == null
+            ? (top / scale + 1e-9).floor() * scale
+            : top;
+        final gridY = gridTop + band + verticalInset;
         final firstCol = minCol + cb.start;
         final lastCol = minCol + cb.end;
         final bandOffset = columnOffsets[cb.start];
@@ -2794,6 +2845,7 @@ abstract final class OfficePdfExport {
                 paintNativeBorder(edges.left, x, y, x, endY);
               }
               if ((merge == null || c == (rtl ? merge.c0 : merge.c1)) &&
+                  !(endsAtHiddenColumn && c == maxCol) &&
                   coveredBoundaries?.contains(c + 1) != true) {
                 paintNativeBorder(edges.right, endX, y, endX, endY);
               }
@@ -3365,10 +3417,26 @@ abstract final class OfficePdfExport {
                             ) *
                             scale
                       : math.max(size, largest) * 1.1;
-                  final authoredLineBottom =
-                      nativeBottomLines(stored, shown.text) &&
-                          sheet.hasImportedAutomaticRowHeight(r) &&
-                          (merge == null || merge.r0 == merge.r1)
+                  final usesNativeBottom = nativeBottomLines(
+                    stored,
+                    shown.text,
+                  );
+                  final thickArialBottom =
+                      usesNativeBottom &&
+                      arial12Grid &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      (styles
+                                  ?.bordersAt(stored.styleIndex)
+                                  ?.bottom
+                                  ?.widthPoints ??
+                              0) >=
+                          1.5;
+                  final authoredLineBottom = thickArialBottom
+                      ? y + spanH - 6 * scale
+                      : usesNativeBottom &&
+                            sheet.hasImportedAutomaticRowHeight(r) &&
+                            (merge == null || merge.r0 == merge.r1)
                       ? y + spanH - math.max(cellInset, rowBottomInset)
                       : null;
                   // Explicit vertical centering still uses Aptos's
@@ -3738,7 +3806,10 @@ abstract final class OfficePdfExport {
     if (value == null) {
       return (text: '', color: '222222', number: null);
     }
-    final num? number = value is num ? value : null;
+    final num? number =
+        value is num && book.styles?.numberFormatCodeAt(cell.styleIndex) != '@'
+        ? value
+        : null;
     final String ink = cell.fontRgb.isNotEmpty ? cell.fontRgb : '222222';
     if (book.styles != null) {
       final String formatted = book.styles!.format(
@@ -6026,6 +6097,7 @@ class _PageSink {
     bool italic = false,
     String? family,
     int? baseLevel,
+    double? nativeScale,
   }) {
     final List<BrokenLine> lines = _layoutLines(
       text,
@@ -6035,6 +6107,7 @@ class _PageSink {
       bold: bold,
       italic: italic,
       family: family,
+      nativeScale: nativeScale,
       justify: false,
     );
     return lines.fold<double>(0, (width, line) => math.max(width, line.width));

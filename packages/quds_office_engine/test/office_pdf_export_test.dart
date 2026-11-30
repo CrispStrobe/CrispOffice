@@ -3032,6 +3032,85 @@ void main() {
     },
   );
 
+  test('native Arial forms preserve print row pitch and text alignment', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" numFmtId="49" applyNumberFormat="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(
+      name: 'Form',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(),
+      headerFooter: SmlHeaderFooter(
+        headerLeft: '&"Arial,Fett"H',
+        alignWithMargins: false,
+      ),
+    )..printArea = SmlRange.parse('A1:A3');
+    for (final row in [0, 2]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(16.5),
+        automatic: true,
+      );
+      sheet.row(row).nativeLayout = (
+        styleIndex: null,
+        customFormat: false,
+        thickTop: false,
+        thickBottom: true,
+      );
+    }
+    sheet.setRowHeight(1, SmlWorksheet.rowHeightFromExcel(31.5));
+    sheet.cellA1('A1').value = 'X';
+    sheet.cellA1('A2')
+      ..styleIndex = 1
+      ..formula = 'B1'
+      ..value = 0;
+    sheet.cellA1('A3').value = 'Y';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final runs = pdf.displayList(0).runs;
+    PdfTextRun at(String text) => runs.singleWhere((run) => run.text == text);
+    expect(at('0').x, closeTo(at('X').x, 0.01));
+    expect(at('0').y - at('X').y, closeTo(29, 0.01));
+    expect(at('Y').y - at('0').y, closeTo(16, 0.01));
+    expect(at('H').x, closeTo(55, 0.01));
+  });
+
+  test('the hidden column after a print area suppresses its right border', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <borders count="2"><border/><border><right style="medium"/></border></borders>
+  <cellXfs count="2"><xf/><xf borderId="1" applyBorder="1"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(
+      name: 'Form',
+      sheetId: 1,
+      pageSetup: SmlPageSetup(),
+    )..printArea = SmlRange.parse('A1:A1');
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..value = 'X';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    String content() => _inflated(OfficePrint.workbook(book)).join();
+    expect(content(), contains(' l\nS'));
+    book.firstSheet.columnProperties[1] = {'hidden': '1'};
+    expect(content(), isNot(contains(' l\nS')));
+  });
+
   test('implicit print columns use Normal digits and print padding', () {
     final book = SheetDeserializer().readBytes(
       File(
