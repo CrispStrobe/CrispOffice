@@ -1828,6 +1828,7 @@ class SheetSerializer {
       indexed: node?.getAttribute('indexed', namespaceUri: ''),
       tint: node?.getAttribute('tint', namespaceUri: ''),
       themeColors: styles.themeColors,
+      indexedColors: styles.indexedColors,
     );
     String fill(XmlElement node) {
       final pattern = node

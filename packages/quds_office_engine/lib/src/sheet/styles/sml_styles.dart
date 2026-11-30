@@ -113,6 +113,11 @@ class SmlStyleSheet {
          themeFontFamilies ?? const <String, String>{},
        );
 
+  List<String> _indexedColors = const [];
+
+  /// Indexed color entries supplied by the workbook, in native index order.
+  List<String> get indexedColors => _indexedColors;
+
   /// Whether this stylesheet was parsed from a native styles part.
   bool get hasNativeSource => _source != null;
 
@@ -296,12 +301,26 @@ class SmlStyleSheet {
             ?.childrenNamed(name, namespaceUri: namespace) ??
         const <XmlElement>[];
 
+    final palette = root
+        .firstChild('colors', namespaceUri: namespace)
+        ?.firstChild('indexedColors', namespaceUri: namespace);
+    if (palette != null) {
+      sheet._indexedColors = List.unmodifiable([
+        for (final entry
+            in palette
+                .childrenNamed('rgbColor', namespaceUri: namespace)
+                .take(_indexed.length))
+          normalizeRgb(_attribute(entry, 'rgb') ?? ''),
+      ]);
+    }
+
     String color(XmlElement? element) => resolveColor(
       rgb: element == null ? null : _attribute(element, 'rgb'),
       theme: element == null ? null : _attribute(element, 'theme'),
       indexed: element == null ? null : _attribute(element, 'indexed'),
       tint: element == null ? null : _attribute(element, 'tint'),
       themeColors: sheet.themeColors,
+      indexedColors: sheet.indexedColors,
     );
 
     for (final format in entries('numFmts', 'numFmt')) {
@@ -1537,6 +1556,7 @@ class SmlStyleSheet {
     String? indexed,
     String? tint,
     List<String> themeColors = const <String>[],
+    List<String> indexedColors = const <String>[],
   }) {
     var hex = normalizeRgb(rgb ?? '');
     if (hex.isEmpty && theme != null) {
@@ -1551,7 +1571,8 @@ class SmlStyleSheet {
     if (hex.isEmpty && indexed != null) {
       final int i = int.tryParse(indexed) ?? -1;
       if (i >= 0 && i < _indexed.length) {
-        hex = _indexed[i];
+        hex = i < indexedColors.length ? normalizeRgb(indexedColors[i]) : '';
+        if (hex.isEmpty) hex = _indexed[i];
       }
     }
     if (hex.isEmpty) {
