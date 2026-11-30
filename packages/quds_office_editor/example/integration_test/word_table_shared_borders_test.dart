@@ -75,67 +75,151 @@ void main() {
         ),
       ],
     );
-    final controller = WordEditorController(
-      document: WordDeserializer().readBytes(
-        WordSerializer().writeBytes(document),
-      ),
-      config: const OfficeSurfaceConfig(showRulers: false),
+    await _expectPaintedGap(tester, document);
+  });
+
+  testWidgets('native word canvas paints continuation ink and a gap', (
+    tester,
+  ) async {
+    WmlTableCell cell(
+      String text, {
+      WmlVMerge merge = WmlVMerge.none,
+      WmlCellBorder? border,
+    }) => WmlTableCell(
+      vMerge: merge,
+      blocks: [
+        WmlParagraph(inlines: [WmlRun(text: text)]),
+      ],
+      fillColor: 'EEEEEE',
+      borderRight: border == null ? null : border.style != 'nil',
+      borders: {if (border != null) WmlCellEdge.right: border},
     );
-    addTearDown(controller.dispose);
-    const surface = ValueKey('border-paint-test');
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: RepaintBoundary(
-            key: surface,
-            child: QudsWordEditor(
-              controller: controller,
-              enableLiveProofing: false,
+    final table = WmlTable(
+      grid: [110, 110],
+      properties: WmlTableProps(borders: false),
+      rows: [
+        WmlTableRow(
+          cells: [
+            cell(
+              'Merged',
+              merge: WmlVMerge.restart,
+              border: const WmlCellBorder(
+                style: 'single',
+                color: 'FF0000',
+                width: 3,
+              ),
             ),
+            cell('Top neighbor'),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            cell(
+              '',
+              merge: WmlVMerge.cont,
+              border: const WmlCellBorder(style: 'nil'),
+            ),
+            cell('Middle neighbor'),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            cell(
+              '',
+              merge: WmlVMerge.cont,
+              border: const WmlCellBorder(
+                style: 'single',
+                color: '0000FF',
+                width: 3,
+              ),
+            ),
+            cell('Bottom neighbor'),
+          ],
+        ),
+      ],
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    await _expectPaintedGap(tester, document, vertical: true);
+  });
+}
+
+Future<void> _expectPaintedGap(
+  WidgetTester tester,
+  WmlDocument document, {
+  bool vertical = false,
+}) async {
+  final controller = WordEditorController(
+    document: WordDeserializer().readBytes(
+      WordSerializer().writeBytes(document),
+    ),
+    config: const OfficeSurfaceConfig(showRulers: false),
+  );
+  addTearDown(controller.dispose);
+  const surface = ValueKey('border-paint-test');
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: RepaintBoundary(
+          key: surface,
+          child: QudsWordEditor(
+            controller: controller,
+            enableLiveProofing: false,
           ),
         ),
       ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    final boundary = tester.renderObject<RenderRepaintBoundary>(
-      find.byKey(surface),
-    );
-    final paintedGap = await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      try {
-        final rgba = (await image.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        ))!;
-        for (var y = 0; y < image.height; y++) {
-          var redCount = 0;
-          var blueCount = 0;
-          var lastRed = -1;
-          var firstBlue = image.width;
-          for (var x = 0; x < image.width; x++) {
-            final offset = (y * image.width + x) * 4;
-            final red = rgba.getUint8(offset);
-            final green = rgba.getUint8(offset + 1);
-            final blue = rgba.getUint8(offset + 2);
-            if (red > 180 && green < 80 && blue < 80) {
-              redCount++;
-              lastRed = x;
-            } else if (blue > 180 && red < 80 && green < 80) {
-              blueCount++;
-              if (firstBlue == image.width) firstBlue = x;
-            }
-          }
-          if (redCount > 20 && blueCount > 20 && firstBlue - lastRed > 30) {
-            return true;
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(surface),
+  );
+  final paintedGap = await tester.runAsync(() async {
+    final image = await boundary.toImage();
+    try {
+      final rgba = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      final scanCount = vertical ? image.width : image.height;
+      final scanLength = vertical ? image.height : image.width;
+      for (var across = 0; across < scanCount; across++) {
+        var redCount = 0;
+        var blueCount = 0;
+        var lastRed = -1;
+        var firstBlue = scanLength;
+        for (var along = 0; along < scanLength; along++) {
+          final x = vertical ? across : along;
+          final y = vertical ? along : across;
+          final offset = (y * image.width + x) * 4;
+          final red = rgba.getUint8(offset);
+          final green = rgba.getUint8(offset + 1);
+          final blue = rgba.getUint8(offset + 2);
+          if (red > 180 && green < 80 && blue < 80) {
+            redCount++;
+            lastRed = along;
+          } else if (blue > 180 && red < 80 && green < 80) {
+            blueCount++;
+            if (firstBlue == image.width) firstBlue = along;
           }
         }
-        return false;
-      } finally {
-        image.dispose();
+        final minimumStroke = vertical ? 10 : 20;
+        final minimumGap = vertical ? 8 : 30;
+        if (redCount > minimumStroke &&
+            blueCount > minimumStroke &&
+            firstBlue - lastRed > minimumGap) {
+          return true;
+        }
       }
-    });
-    expect(paintedGap, isTrue);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
+      return false;
+    } finally {
+      image.dispose();
+    }
   });
+  expect(paintedGap, isTrue);
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump();
 }

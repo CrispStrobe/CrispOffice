@@ -543,6 +543,7 @@ class LaidOutBox {
   Map<WmlCellEdge, WmlCellBorder> cellBorders;
   String strokePattern;
   List<_CellBorderSpan>? _partialCellBorders;
+  Map<WmlCellEdge, List<_CellBorderOverride>>? _mergedCellBorders;
 
   /// Physical table edges as straight strokes for both canvas and PDF.
   Iterable<
@@ -4612,9 +4613,11 @@ class WordLayoutEngine {
       currentFrames.skip(pages.length == firstPage ? firstFrame : 0),
     ];
     _applyVerticalMerges(table, tablePages);
-    if (!identical(table, _captureTallCells?.table)) {
-      _resolveSharedCellBorders(table, tablePages);
-    }
+    _resolveSharedCellBorders(
+      table,
+      tablePages,
+      collapse: !identical(table, _captureTallCells?.table),
+    );
     return (y: cursorY + (imported ? 0 : 4), pageIndex: idx);
   }
 
@@ -4923,6 +4926,7 @@ class WordLayoutEngine {
     // continuation or mismatched native span cannot consume a neighboring cell.
     final origins =
         <(int, int), ({int row, int col, int grid, WmlTableCell cell})>{};
+    final finalRows = <WmlTableCell, int>{};
     var above = <int, ({int row, int col, int grid, WmlTableCell cell})>{};
     for (var r = 0; r < table.rows.length; r++) {
       final row = table.rows[r];
@@ -4950,6 +4954,7 @@ class WordLayoutEngine {
         }
         if (origin != null) {
           origins[(r, c)] = origin;
+          finalRows[origin.cell] = r;
           current[grid] = origin;
         }
         grid += WordTable.spanOf(cell);
@@ -5020,6 +5025,12 @@ class WordLayoutEngine {
         final lastSlice =
             last.isRepeatedTableHeader ||
             identical(lastSlices[(last.tableRow, last.tableCol)], last);
+        _applyMergeBorderOverrides(
+          table,
+          fragments,
+          first,
+          lastSlice && finalRows[origin.cell] == last.tableRow,
+        );
         first
           ..height = bottom - first.y
           ..fillColor = master.fillColor

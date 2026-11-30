@@ -71,6 +71,78 @@ List<_Segment> _segments(WmlDocument doc) => WordLayoutEngine(font: null)
     .toList();
 
 void main() {
+  for (final rtl in [false, true]) {
+    test('continuation borders resolve per row and at the foot, RTL=$rtl', () {
+      final side = rtl ? WmlCellEdge.left : WmlCellEdge.right;
+      final opposing = rtl ? WmlCellEdge.right : WmlCellEdge.left;
+      final doc = _document(
+        _cell('Merged', side, 'single', '006600', 2)
+          ..vMerge = WmlVMerge.restart,
+        _cell('Top neighbor', opposing, 'single', 'FF0000', 3),
+        rtl: rtl,
+      );
+      final table = _table(doc);
+      final last = _cell('', side, 'single', '0000FF', 3)
+        ..vMerge = WmlVMerge.cont
+        ..borderBottom = true;
+      last.borders = {
+        ...last.borders,
+        WmlCellEdge.bottom: const WmlCellBorder(
+          style: 'single',
+          color: 'FF00FF',
+          width: 3,
+        ),
+      };
+      table.rows.addAll([
+        WmlTableRow(
+          cells: [
+            _cell('', side, 'nil', '000000', 1)..vMerge = WmlVMerge.cont,
+            _cell('Middle neighbor', opposing, 'single', '0000FF', 1),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            last,
+            _cell('Bottom neighbor', opposing, 'single', '006600', 1),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            _cell('Below', WmlCellEdge.top, 'single', '006600', 1),
+            WmlTableCell(),
+          ],
+        ),
+      ]);
+      final docx = WordSerializer().writeBytes(doc);
+      final reopened = WordDeserializer().readBytes(docx);
+      for (final source in [doc, reopened]) {
+        final strokes = _segments(source);
+        final vertical = strokes.where((line) => line.x1 == line.x2).toList()
+          ..sort((a, b) => a.y1.compareTo(b.y1));
+        expect(vertical.map((line) => line.color), ['FF0000', '0000FF']);
+        expect(vertical.map((line) => line.x1).toSet(), hasLength(1));
+        expect(vertical.last.y1, greaterThan(vertical.first.y2));
+        final foot = strokes.singleWhere((line) => line.x1 != line.x2);
+        expect(foot.color, 'FF00FF');
+        expect(foot.y1, closeTo(vertical.last.y2, 0.0001));
+      }
+      final saved = _table(reopened);
+      expect(saved.rows[1].cells.first.borders[side]?.style, 'nil');
+      expect(saved.rows[2].cells.first.borders[side]?.color, '0000FF');
+      expect(
+        saved.rows[2].cells.first.borders[WmlCellEdge.bottom]?.color,
+        'FF00FF',
+      );
+      if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR'] case final dir?
+          when !rtl) {
+        File('$dir/continuation-border.docx').writeAsBytesSync(docx);
+        File(
+          '$dir/crisp-continuation-border.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(reopened));
+      }
+    });
+  }
+
   test(
     'a spanning edge resolves each neighbor and keeps the uncovered ink',
     () {

@@ -862,6 +862,33 @@ For the optional `--word-pdf-dir` comparison, keep Word's fixture copies and
 PDF output under `~/Library/Containers/com.microsoft.Word/Data/Documents`.
 The comparison reads `word-spanning-border.pdf` and `word-merged-border.pdf`.
 
+### Borders on vertical-merge continuations and themed cell edges
+
+- The editor and PDF now use each continuation row's declared left and right
+  borders over its own section of the merge. Undeclared sections inherit
+  the opening cell's stroke. The terminal continuation can supply the bottom
+  edge, including when it lands on a later page. The shared-edge resolver
+  applies conflicts per section in left-to-right and right-to-left layouts.
+- Direct DOCX cell borders resolve the document's mapped theme colors, tints,
+  and shades. DOCX keeps the original fallback color and theme attributes
+  so a later theme change can still affect the document.
+- In the continuation fixture, CrispOffice, Microsoft Word, and LibreOffice
+  all drew the terminal bottom border. CrispOffice kept the middle gap. Word
+  drew blue through it, and LibreOffice drew green. Word and CrispOffice drew
+  the themed stroke in blue while LibreOffice used the red fallback.
+- Passed 135 focused engine tests and both native macOS canvas tests.
+  The external fixture checks compare rasterized PDFs and verify text
+  in each export.
+
+Generate `continuation-border.docx` and `themed-border.docx` through
+`test/word_shared_table_border_test.dart` and
+`test/word_table_appearance_test.dart` with
+`CRISP_WRITER_SHARED_BORDER_DIR`. Run
+`tool/office-validation/test_writer_shared_borders_live.py --continuations`.
+The optional Word comparison reads `word-continuation-border.pdf` and
+`word-themed-border.pdf` exported from scratch copies under Word's Documents
+container.
+
 ### Editable ODT formulas beside vertical merges
 
 - Formulas in unmerged cells of a fixed-column table remain editable when
@@ -900,10 +927,11 @@ The test can reopen the resulting ODTs through the matching
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add theme-aware preset palettes. Resolve
-   conditional border contributions and differing border declarations on
-   vertical-merge continuations. Match AutoFit and mixed-spacing geometry
-   in native tables and validate the remaining sizing rules across apps.
+2. Table styles and geometry. Add theme-aware preset palettes and resolve
+   conditional border contributions. Audit the remaining `nil` differences
+   between engines and extend ODT exchange beyond a single solid stroke per
+   table. Match AutoFit and mixed-spacing geometry in native tables and
+   validate the remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, and references into merged ranges.

@@ -155,6 +155,7 @@ void main() {
         ('accent2', 'FFFFFF'),
         ('accent3', '000000'),
         ('accent4', '4E5E6E'),
+        ('accent6', '0000FF'),
         ('dk2', '123456'),
       ]) {
         palette
@@ -175,7 +176,8 @@ void main() {
       package
           .createPart('/word/settings.xml', OfficeContentTypes.wordSettings)
           .writeText(
-            '<w:settings xmlns:w="$_w"><w:clrSchemeMapping w:accent1="accent2" w:t1="dark2"/></w:settings>',
+            '<w:settings xmlns:w="$_w"><w:clrSchemeMapping w:accent1="accent2" '
+            'w:accent5="accent6" w:t1="dark2"/></w:settings>',
           );
       package
           .relationshipsFor('/word/document.xml')
@@ -213,6 +215,39 @@ void main() {
       final resolved = _table(await OdtDocumentReader.readBytes(odt));
       expect(resolved.rows.first.cells.first.fillColor, 'BFBFBF');
       expect(resolved.rows.last.cells.last.fillColor, '123456');
+      final themedPackage = OpcPackage.openBytes(docx);
+      final themedBody = themedPackage.getPart('/word/document.xml')!;
+      themedBody.writeText(
+        themedBody.readText().replaceFirstMapped(
+          RegExp(r'<w:shd [^>]+w:themeFill="text1"[^>]*/>'),
+          (shading) =>
+              '<w:tcBorders>'
+              '<w:top w:val="single" w:sz="24" w:color="FF0000" w:themeColor="accent5"/>'
+              '<w:right w:val="single" w:sz="16" w:color="FF0000" '
+              'w:themeColor="accent1" w:themeShade="BF"/></w:tcBorders>'
+              '${shading[0]}',
+        ),
+      );
+      final themed = reader.read(themedPackage);
+      final borders = _table(themed).rows.last.cells.last.borders;
+      expect(borders[WmlCellEdge.top]?.color, '0000FF');
+      expect(borders[WmlCellEdge.right]?.color, 'BFBFBF');
+      expect(borders[WmlCellEdge.top]?.nativeAttributes?['w:color'], 'FF0000');
+      final themedBytes = WordSerializer().writeBytes(themed);
+      final reopenedThemed = reader.readBytes(themedBytes);
+      final savedBorders = _table(reopenedThemed).rows.last.cells.last.borders;
+      expect(savedBorders[WmlCellEdge.top]?.color, '0000FF');
+      expect(
+        savedBorders[WmlCellEdge.right]?.nativeAttributes?['w:themeShade'],
+        'BF',
+      );
+      if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+          case final dir?) {
+        File('$dir/themed-border.docx').writeAsBytesSync(themedBytes);
+        File(
+          '$dir/crisp-themed-border.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(reopenedThemed));
+      }
       if (Platform.environment['CRISP_WRITER_GALLERY_DIR']
           case final directory?) {
         File('$directory/theme.docx').writeAsBytesSync(docx);

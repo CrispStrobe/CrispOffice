@@ -3458,7 +3458,8 @@ class WordDeserializer {
             ..borderRight = physical[WmlCellEdge.right]?.$1
             ..borders = {
               for (final entry in physical.entries)
-                if (entry.value?.$2 case final border?) entry.key: border,
+                if (entry.value?.$2 case final border?)
+                  entry.key: _resolveCellBorderColor(border, colors),
             };
         }
       }
@@ -5670,9 +5671,41 @@ String? _themedTableFill(
 ) {
   final pattern = attribute('val');
   if (pattern != null && pattern != 'clear') return null;
-  final color = colors[attribute('themeFill')];
-  if (color == null || !RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(color))
+  return _themedTableColor(colors, attribute, 'themeFill');
+}
+
+WmlCellBorder _resolveCellBorderColor(
+  WmlCellBorder border,
+  Map<String, String> colors,
+) {
+  final attributes = border.nativeAttributes;
+  if (attributes == null || !attributes.containsKey('w:themeColor')) {
+    return border;
+  }
+  final color = _themedTableColor(
+    colors,
+    (name) => attributes['w:$name'],
+    'themeColor',
+  );
+  return color == null || color == border.color
+      ? border
+      : WmlCellBorder(
+          style: border.style,
+          color: color,
+          width: border.width,
+          nativeAttributes: attributes,
+        );
+}
+
+String? _themedTableColor(
+  Map<String, String> colors,
+  String? Function(String) attribute,
+  String property,
+) {
+  final color = colors[attribute(property)];
+  if (color == null || !RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(color)) {
     return null;
+  }
   int? adjustment(String property) {
     final value = attribute(property);
     return value != null && RegExp(r'^[0-9a-fA-F]{2}$').hasMatch(value)
@@ -5682,8 +5715,10 @@ String? _themedTableFill(
 
   return adjustThemeLuminance(
     int.parse(color, radix: 16),
-    shade: adjustment('themeFillShade'),
-    tint: adjustment('themeFillTint'),
+    shade: adjustment(
+      property == 'themeFill' ? 'themeFillShade' : 'themeShade',
+    ),
+    tint: adjustment(property == 'themeFill' ? 'themeFillTint' : 'themeTint'),
   ).toRadixString(16).padLeft(6, '0').toUpperCase();
 }
 

@@ -41,7 +41,7 @@ def pdf_text(pdf):
 def stroke_extents(pdf, vertical):
     width, _, pixels = raster(pdf, 72)
     colors = {tuple(bytes.fromhex(value)): label for label, value in {
-        "red": "FF0000", "blue": "0000FF", "green": "006600",
+        "red": "FF0000", "blue": "0000FF", "green": "006600", "magenta": "FF00FF",
     }.items()}
     seen = {}
     for index, rgb in enumerate(zip(pixels[::3], pixels[1::3], pixels[2::3])):
@@ -81,20 +81,60 @@ def check_partial_borders(fixtures, output, word_pdf_dir):
             print(f"{name} Microsoft Word extents {stroke_extents(word_pdf, vertical)}")
 
 
+def check_continuation_borders(fixtures, output, word_pdf_dir):
+    cases = (
+        ("continuation-border", True, "Merged Top neighbor Middle neighbor Bottom neighbor Below"),
+        ("themed-border", False, " ".join(f"R{row}C{col}" for row in range(6) for col in range(5))),
+    )
+    for name, vertical, expected in cases:
+        crisp_pdf = fixtures / f"crisp-{name}.pdf"
+        writer_pdf = output / f"{name}.pdf"
+        assert "".join(pdf_text(crisp_pdf).split()) == "".join(expected.split())
+        assert pdf_text(writer_pdf).split() == expected.split()
+        crisp = stroke_extents(crisp_pdf, vertical)
+        if vertical:
+            assert set(crisp) == {"red", "blue", "magenta"}, crisp
+            assert crisp["blue"][0] - crisp["red"][1] > 4, crisp
+            assert max(crisp["red"][2], crisp["blue"][2]) <= min(
+                crisp["red"][3], crisp["blue"][3]
+            ), crisp
+            assert abs(crisp["magenta"][0] - crisp["blue"][1]) <= 4, crisp
+        else:
+            assert set(crisp) == {"blue"} and crisp["blue"][1] - crisp["blue"][0] > 35, crisp
+        libreoffice = stroke_extents(writer_pdf, vertical)
+        if vertical:
+            assert "magenta" in libreoffice, libreoffice
+        print(f"{name} CrispOffice extents {crisp}")
+        print(f"{name} LibreOffice extents {libreoffice}")
+        if word_pdf_dir is not None:
+            word_pdf = word_pdf_dir / f"word-{name}.pdf"
+            assert "".join(pdf_text(word_pdf).split()) == "".join(expected.split())
+            word = stroke_extents(word_pdf, vertical)
+            if vertical:
+                assert "magenta" in word, word
+            else:
+                assert set(word) == {"blue"}, word
+            print(f"{name} Microsoft Word extents {word}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("--soffice", default="soffice")
-    parser.add_argument("--partial", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--partial", action="store_true")
+    group.add_argument("--continuations", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-shared-borders-") as folder:
         output = Path(folder)
-        names = (
-            ["spanning-border.docx", "merged-border.docx"]
-            if args.partial else ["shared-border.docx", "conditional.docx"]
-        )
+        if args.continuations:
+            names = ["continuation-border.docx", "themed-border.docx"]
+        elif args.partial:
+            names = ["spanning-border.docx", "merged-border.docx"]
+        else:
+            names = ["shared-border.docx", "conditional.docx"]
         subprocess.run([
             args.soffice, f"-env:UserInstallation={(output / 'profile').as_uri()}",
             "--headless", "--convert-to", "pdf", "--outdir", str(output),
@@ -102,6 +142,9 @@ def main():
         ], check=True, timeout=120)
         if args.partial:
             check_partial_borders(fixtures, output, args.word_pdf_dir)
+            return
+        if args.continuations:
+            check_continuation_borders(fixtures, output, args.word_pdf_dir)
             return
         check_border(fixtures / "crisp-shared-border.pdf")
         check_border(output / "shared-border.pdf")
