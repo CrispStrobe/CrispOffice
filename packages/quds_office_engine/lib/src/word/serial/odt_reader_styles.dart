@@ -75,14 +75,17 @@ final class OdtReaderStyles {
     }
   }
 
-  /// Returns a fixed format or null for Writer's general numeric style.
+  /// Returns a supported formula format or null for Writer's general style.
   OdtFormulaNumberStyle? formulaNumberStyle(String? name) {
     if (name == null) return null;
     final definition = _numbers[name];
-    final number = definition?.childElements.singleOrNull;
-    if (definition == null ||
-        _ambiguousNumbers.contains(name) ||
-        definition.localName != 'number-style' ||
+    if (definition == null || _ambiguousNumbers.contains(name)) {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+    final elements = definition.childElements.take(4).toList();
+    final number = elements.firstOrNull;
+    final suffix = _formulaNumberSuffix(definition.localName, elements);
+    if (suffix == null ||
         number == null ||
         number.namespaceUri != _number ||
         number.localName != 'number' ||
@@ -111,7 +114,8 @@ final class OdtReaderStyles {
     final language = _attr(definition, _number, 'language');
     final country = _attr(definition, _number, 'country');
     final tag = _attr(definition, _number, 'rfc-language-tag')?.toLowerCase();
-    if (integers == 1 &&
+    if (suffix.isEmpty &&
+        integers == 1 &&
         decimals == null &&
         minimum == null &&
         grouping == null &&
@@ -150,7 +154,35 @@ final class OdtReaderStyles {
       grouped: grouped,
       integerDigits: integers,
       decimalPlaces: places,
+      suffix: suffix,
     );
+  }
+
+  static String? _formulaNumberSuffix(String kind, List<XmlElement> children) {
+    if (kind == 'number-style' && children.length == 1) return '';
+    if (kind == 'percentage-style' && children.length == 2) {
+      final symbol = _numberSuffixText(children.last, 'text');
+      return symbol == '%' || symbol == ' %' ? symbol : null;
+    }
+    if (kind != 'currency-style' ||
+        children.length < 2 ||
+        children.length > 3) {
+      return null;
+    }
+    final symbol = _numberSuffixText(children.last, 'currency-symbol');
+    if (!WordTableOdtFormulas.currencyCodes.containsKey(symbol)) return null;
+    if (children.length == 2) return symbol;
+    return _numberSuffixText(children[1], 'text') == ' ' ? ' $symbol' : null;
+  }
+
+  static String? _numberSuffixText(XmlElement element, String name) {
+    if (element.namespaceUri != _number ||
+        element.localName != name ||
+        element.childElements.isNotEmpty) {
+      return null;
+    }
+    _checkAttributes(element, const {});
+    return element.text;
   }
 
   /// Returns default and named ancestor definitions, in inheritance order.

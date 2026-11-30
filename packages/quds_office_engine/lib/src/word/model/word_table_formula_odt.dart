@@ -6,13 +6,38 @@ typedef OdtFormulaNumberStyle = ({
   bool grouped,
   int integerDigits,
   int decimalPlaces,
+  String suffix,
 });
+
+extension OdtFormulaNumberStyleInfo on OdtFormulaNumberStyle {
+  String? get currencyCode => WordTableOdtFormulas.currencyCodes[suffix.trim()];
+
+  String get valueType => suffix.trim() == '%'
+      ? 'percentage'
+      : currencyCode != null
+      ? 'currency'
+      : 'float';
+
+  String get styleElement =>
+      valueType == 'float' ? 'number-style' : '$valueType-style';
+
+  bool matchesValueMetadata(String? type, String? currency) =>
+      type == valueType &&
+      (currency == currencyCode ||
+          (currencyCode != null && currency == suffix.trim()));
+}
 
 /// The shared subset of Word fields and LibreOffice Writer's ODF dialect.
 abstract final class WordTableOdtFormulas {
   static const namespace = 'http://openoffice.org/2004/writer';
   static const numberNamespace =
       'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0';
+  static const currencyCodes = {
+    r'$': 'USD',
+    '€': 'EUR',
+    '£': 'GBP',
+    '¥': 'JPY',
+  };
 
   // Writer's COUNT counts nonempty cells. Word's counts numeric values.
   static const _sharedAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'PRODUCT'};
@@ -53,12 +78,15 @@ abstract final class WordTableOdtFormulas {
   }
 
   static OdtFormulaNumberStyle? _numberStyle(_FormulaPicture picture) {
-    if (picture.prefix.isNotEmpty ||
-        picture.suffix.isNotEmpty ||
-        picture.pattern.endsWith('%')) {
-      return null;
-    }
-    final parts = picture.pattern.split('.');
+    // Word prefixes the currency sign to the signed number. Writer places
+    // the sign first. Both display a signed number before a suffix.
+    if (picture.prefix.isNotEmpty) return null;
+    final percent = picture.percentSuffix;
+    final core = picture.pattern.substring(
+      0,
+      picture.pattern.length - percent.length,
+    );
+    final parts = core.split('.');
     if (parts.length == 2 && parts.last.contains('#')) return null;
     final grouped = parts.first == '#,##0';
     return (
@@ -66,6 +94,7 @@ abstract final class WordTableOdtFormulas {
       grouped: grouped,
       integerDigits: grouped ? 1 : parts.first.length,
       decimalPlaces: parts.length == 2 ? parts.last.length : 0,
+      suffix: percent.isEmpty ? picture.suffix : percent,
     );
   }
 
@@ -76,7 +105,7 @@ abstract final class WordTableOdtFormulas {
     final fractional = style.decimalPlaces == 0
         ? ''
         : '${style.decimalComma ? ',' : '.'}${'0' * style.decimalPlaces}';
-    return '$integer$fractional';
+    return '$integer$fractional${style.suffix}';
   }
 
   /// Converts a native ODF cache and number style back to a Word formula.

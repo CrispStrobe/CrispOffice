@@ -469,6 +469,102 @@ void main() {
     expect(_run(saved, 1, 1).fieldInstruction, '=AVERAGE(A1:B1)');
   });
 
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_AFFIX_RESULT']
+      case final path?) {
+    test('Writer resaves active currency and percentage formats', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(_run(table, 0, 1).text, '000,50 €');
+      expect(_run(table, 0, 2).text, '25,00 %');
+      expect(_run(table, 0, 3).text, '2');
+      expect(_run(table, 0, 1).fieldInstruction, endsWith(r'\# "000,00 €"'));
+      expect(_run(table, 0, 2).fieldInstruction, endsWith(r'\# "0,00 %"'));
+      _run(table, 0, 0).text = '6';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_run(table, 0, 1).text, '-000,50 €');
+      expect(_run(table, 0, 2).text, '-25,00 %');
+      expect(_run(table, 0, 3).text, '-2');
+    });
+  }
+
+  test(
+    'suffix currencies and percentages keep unscaled numeric caches',
+    () async {
+      final table = WmlTable(
+        grid: [80, 100, 80, 80],
+        rows: [
+          WmlTableRow(
+            cells: [
+              _cell('8'),
+              _cell('0', code: r'=(A1-10)/8 \# "000,00 €"'),
+              _cell('0', code: r'=B1/2 \# "0,00 %"'),
+              _cell('0', code: '=C1*8'),
+            ],
+          ),
+        ],
+      );
+      final document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      expect(WordTableFormulas.refresh(document), isTrue);
+      final bytes = OdtDocumentWriter.writeBytes(document);
+      final xml = _content(bytes);
+      expect(
+        xml,
+        contains(
+          'office:value-type="currency" office:currency="EUR" office:value="-0.25"',
+        ),
+      );
+      expect(
+        xml,
+        contains('office:value-type="percentage" office:value="-0.125"'),
+      );
+      expect(
+        xml,
+        contains('<number:text> </number:text><number:currency-symbol>€'),
+      );
+      if (Platform.environment['CRISP_WRITER_ODT_AFFIX_FIXTURE']
+          case final path?) {
+        File(path).writeAsBytesSync(bytes);
+      }
+      final doc = await OdtDocumentReader.readBytes(bytes);
+      final saved = _table(
+        WordDeserializer().readBytes(WordSerializer().writeBytes(doc)),
+      );
+      expect(_run(saved, 0, 1).text, '-000,25 €');
+      expect(_run(saved, 0, 2).text, '-12,50 %');
+      expect(_run(saved, 0, 3).text, '-1');
+      expect(_run(saved, 0, 1).fieldInstruction, endsWith(r'\# "000,00 €"'));
+      expect(_run(saved, 0, 2).fieldInstruction, endsWith(r'\# "0,00 %"'));
+      final literalCurrency = await OdtDocumentReader.readBytes(
+        _change(
+          bytes,
+          (xml) =>
+              xml.replaceFirst('office:currency="EUR"', 'office:currency="€"'),
+        ),
+      );
+      expect(_run(_table(literalCurrency), 0, 1).text, '-000,25 €');
+      for (final (before, after) in [
+        ('office:currency="EUR"', 'office:currency="USD"'),
+        (' office:currency="EUR"', ''),
+        ('office:value-type="percentage"', 'office:value-type="currency"'),
+        ('<number:text> %</number:text>', '<number:text>%%</number:text>'),
+        ('>-12,50 %<', '>-1250,00 %<'),
+      ]) {
+        await expectLater(
+          OdtDocumentReader.readBytes(
+            _change(bytes, (xml) => xml.replaceFirst(before, after)),
+          ),
+          throwsUnsupportedError,
+        );
+      }
+    },
+  );
+
   if (Platform.environment['CRISP_LIBREOFFICE_ODT_NUMBER_RESULT']
       case final path?) {
     test(

@@ -713,9 +713,7 @@ the existing currency picture.
   `1201.375` while the source cell displays `1.201,38`.
   [ODF number styles](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
 - ODT import maps supported number styles back to DOCX field pictures and
-  checks that the stored display agrees with the numeric cache. Optional
-  digit spacing, currency, and percentage pictures still export their
-  displayed text.
+  checks that the stored display agrees with the numeric cache.
 - A standalone `ROUND` with literal integer precision from −20 through 20
   exchanges as a native editable Writer formula. Grouping preserves the
   argument's calculation order. Formulas using other precision expressions
@@ -741,6 +739,41 @@ python3 -B tool/office-validation/test_writer_number_formats_live.py \
     dart run test test/odt_table_formulas_test.dart)
 ```
 
+### Editable ODT percentages and currency suffixes
+
+- Fixed percentage pictures and currency suffixes carry native ODT data
+  styles and remain editable after ODT import. The percentage picture can
+  use dot or comma decimals and an optional space before the percent sign.
+  Currency suffixes support USD, EUR, GBP, and JPY, with or without a space.
+  Currency prefixes and optional-digit pictures export as visible text.
+  [ODF currency and percentage styles](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- The numeric cache stores the original amount or ratio. A cell displaying
+  `25,00 %` supplies `0.25` to downstream formulas. ODT import checks for
+  matching currency metadata, numeric cache, and visible text before
+  creating an editable field. Currency metadata accepts the matching
+  ISO code or the exact symbol written by Writer.
+- LibreOffice changed the fixture from `-000,25 €` and `-12,50 %` to
+  `000,50 €` and `25,00 %` after a source edit. The dependent result changed
+  from −1 to 2. Writer resaved three active formulas and CrispOffice
+  reopened them and recalculated from a second edit. Separate Writer probes
+  round-tripped dollar, pound, and yen suffixes.
+- Passed 1,890 engine tests and 31 editor tests. The native macOS ribbon
+  test created a percentage field, exported it to ODT, and reopened it
+  with its formula and display format.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_ODT_AFFIX_FIXTURE="$fixture_dir/affixes.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+python3 -B tool/office-validation/test_writer_number_formats_live.py \
+  --affixes --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/affixes.odt" "$fixture_dir/resaved"
+(cd packages/quds_office_engine &&
+  CRISP_LIBREOFFICE_ODT_AFFIX_RESULT="$fixture_dir/resaved/affixes-changed.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+```
+
 The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
@@ -754,5 +787,5 @@ the suite.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
-   references, more functions, currency and percentage styles, documents
-   with localized formula separators, and merged grids.
+   references, more functions, currency prefixes, documents with
+   localized formula separators, and merged grids.

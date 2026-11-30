@@ -240,7 +240,7 @@ abstract final class WordTableFormulas {
 
     // In a Word numeric picture, unused # positions are spaces. The picture
     // keeps its decimal mark even if every fractional position is unused.
-    final percent = pattern.endsWith('%') ? '%' : '';
+    final percent = picture.percentSuffix;
     final end = formatted.length - percent.length;
     final number = formatted.substring(0, end);
     final decimal = picture.comma ? ',' : '.';

@@ -1639,8 +1639,12 @@ abstract final class OdtDocumentWriter {
         );
         if (!placement.covered) {
           if (formula != null) {
+            final style = formula.numberStyle;
             w.writeAttribute('table:formula', 'ooow:${formula.expression}');
-            w.writeAttribute('office:value-type', 'float');
+            w.writeAttribute('office:value-type', style?.valueType ?? 'float');
+            if (style?.currencyCode case final currency?) {
+              w.writeAttribute('office:currency', currency);
+            }
             w.writeAttribute('office:value', formula.cache.toString());
           }
           if (placement.columns > 1) {
@@ -2995,7 +2999,7 @@ class _OdtLayout {
       _numberStyles.putIfAbsent(style, () {
         final name = 'FormulaNumber${_numberStyles.length + 1}';
         final w = XmlWriter();
-        w.writeStartElement('number-style', prefix: 'number');
+        w.writeStartElement(style.styleElement, prefix: 'number');
         w.writeAttribute('style:name', name);
         w.writeAttribute('number:language', style.decimalComma ? 'de' : 'en');
         w.writeAttribute('number:country', style.decimalComma ? 'DE' : 'US');
@@ -3009,6 +3013,20 @@ class _OdtLayout {
             if (style.grouped) 'number:grouping': 'true',
           },
         );
+        if (style.valueType == 'percentage') {
+          w.writeStartElement('text', prefix: 'number');
+          w.writeText(style.suffix);
+          w.writeEndElement();
+        } else if (style.currencyCode != null) {
+          if (style.suffix.startsWith(' ')) {
+            w.writeStartElement('text', prefix: 'number');
+            w.writeText(' ');
+            w.writeEndElement();
+          }
+          w.writeStartElement('currency-symbol', prefix: 'number');
+          w.writeText(style.suffix.trim());
+          w.writeEndElement();
+        }
         w.writeEndElement();
         _styleBuffers.add(w.toXml());
         return name;

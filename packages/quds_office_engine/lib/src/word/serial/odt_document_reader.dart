@@ -28,6 +28,7 @@ const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _xlink = 'http://www.w3.org/1999/xlink';
 const _xml = 'http://www.w3.org/XML/1998/namespace';
 const _meta = 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0';
+const _tableNumericTypes = {'float', 'percentage', 'currency'};
 
 /// Converts a bounded native ODT into an editable Word document.
 ///
@@ -1027,17 +1028,21 @@ final class _OdtReader {
             'number-rows-spanned',
             'formula',
           },
-          odfOfficeNamespace: {'value-type', 'value'},
+          odfOfficeNamespace: {'value-type', 'value', 'currency'},
         });
         final valueType = _attr(sourceCell, 'value-type', odfOfficeNamespace);
         final rawValue = _attr(sourceCell, 'value', odfOfficeNamespace);
         final number = double.tryParse(rawValue ?? '');
         final formula = _attr(sourceCell, 'formula', odfTableNamespace);
-        if ((valueType == 'float'
+        final numeric = _tableNumericTypes.contains(valueType);
+        final currency = _attr(sourceCell, 'currency', odfOfficeNamespace);
+        if ((numeric
                 ? number == null || !number.isFinite
                 : (valueType != null && valueType != 'string') ||
                       rawValue != null) ||
-            (formula != null && valueType != 'float')) {
+            (formula != null && !numeric) ||
+            (numeric && valueType != 'float' && formula == null) ||
+            (currency != null && valueType != 'currency')) {
           _unsupported(sourceCell);
         }
         final columnSpan = _tableSpan(sourceCell, 'number-columns-spanned', 32);
@@ -1054,6 +1059,12 @@ final class _OdtReader {
           throw const OdfZoteroLimitException('table cells');
         }
         final cellStyle = _tableCellStyle(sourceCell);
+        if (numeric &&
+            valueType != 'float' &&
+            cellStyle.numberStyle?.matchesValueMetadata(valueType, currency) !=
+                true) {
+          _unsupported(sourceCell);
+        }
         final cell = _OdtTableCell(
           source: sourceCell,
           row: rowIndex,
@@ -1188,7 +1199,9 @@ final class _OdtReader {
             ? paragraph.inlines.singleOrNull
             : null;
         if (owner.row == rowIndex &&
-            _attr(owner.source, 'value-type', odfOfficeNamespace) == 'float') {
+            _tableNumericTypes.contains(
+              _attr(owner.source, 'value-type', odfOfficeNamespace),
+            )) {
           final cache = double.parse(
             _attr(owner.source, 'value', odfOfficeNamespace)!,
           );
@@ -1308,7 +1321,9 @@ final class _OdtReader {
     )) {
       final numberStyle = _attr(style, 'data-style-name', _style);
       if (numberStyle != null) {
-        if (_attr(element, 'value-type', odfOfficeNamespace) != 'float') {
+        if (!_tableNumericTypes.contains(
+          _attr(element, 'value-type', odfOfficeNamespace),
+        )) {
           _unsupported(element);
         }
         formulaStyle = styles.formulaNumberStyle(numberStyle);

@@ -144,11 +144,11 @@ void main() {
       await clickCommand('Table Formula…');
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Formula'),
-        r'=ROUND(SUM(ABOVE)/8,2) \# "000,00"',
+        r'=ROUND(SUM(ABOVE)/8,2) \# "000,00%"',
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
       await _frames(tester);
-      expect(WordTableFormulas.field(cells.last)?.text, '000,63');
+      expect(WordTableFormulas.field(cells.last)?.text, '063,00%');
       final formulaDocument = WmlDocument(
         sections: [
           WmlSection(blocks: [table]),
@@ -164,10 +164,10 @@ void main() {
       final importedField = WordTableFormulas.field(
         importedTable.rows.last.cells.single,
       );
-      expect(importedField?.text, '000,63');
+      expect(importedField?.text, '063,00%');
       expect(
         importedField?.fieldInstruction?.replaceAll(' ', ''),
-        r'=ROUND(SUM(A1:A2)/8,2)\#"000,00"',
+        r'=ROUND(SUM(A1:A2)/8,2)\#"000,00%"',
       );
       await tester.pumpWidget(const SizedBox.shrink());
       await _frames(tester);

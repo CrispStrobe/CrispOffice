@@ -30,12 +30,18 @@ class _FormulaPicture {
   final String prefix;
   final String suffix;
 
-  static final _parts = RegExp(r'^([$€£¥] ?)?([#0.,%]+)( ?[$€£¥])?$');
+  String get percentSuffix => pattern.endsWith(' %')
+      ? ' %'
+      : pattern.endsWith('%')
+      ? '%'
+      : '';
+
+  static final _parts = RegExp(r'^([$€£¥] ?)?([#0.,]+(?: ?%)?)( ?[$€£¥])?$');
   static final _dot = RegExp(
-    r'^(?:0{1,8}|#,##0)(?:\.(?:0{1,8}#{0,8}|#{1,8}))?%?$',
+    r'^(?:0{1,8}|#,##0)(?:\.(?:0{1,8}#{0,8}|#{1,8}))?(?: ?%)?$',
   );
   static final _comma = RegExp(
-    r'^(?:0{1,8}|#\.##0)(?:,(?:0{1,8}#{0,8}|#{1,8}))?$',
+    r'^(?:0{1,8}|#\.##0)(?:,(?:0{1,8}#{0,8}|#{1,8}))?(?: ?%)?$',
   );
   static final _separators = RegExp(r'[.,]');
 
