@@ -77,6 +77,31 @@ void main() {
     },
   );
 
+  test('the end of a split word shares a line with fitting text', () {
+    const source = 'abcde / last';
+    final lines = LineBreaker.breakLines(
+      text: source,
+      maxWidth: 4,
+      widthOf: (_) => 1,
+      justify: false,
+      balanceLines: false,
+      breakLongWords: true,
+    );
+    expect(lines.map(textOf), ['abcd', 'e /', 'last']);
+
+    final prepared = LineBreaker.prepare(
+      text: source,
+      widthOf: (_) => 1,
+      justify: false,
+      balanceLines: false,
+      breakLongWords: true,
+    );
+    final first = prepared.breakNext(start: 0, maxWidth: 4);
+    final second = prepared.breakNext(start: first.nextOffset, maxWidth: 4);
+    expect(textOf(second.line), 'e /');
+    expect(second.nextOffset, source.indexOf('last'));
+  });
+
   test('discretionary breaks retain hyphen ownership and width', () {
     final lines = LineBreaker.breakLines(
       text: 'ab\u00adcdef',

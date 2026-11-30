@@ -329,6 +329,7 @@ abstract final class LineBreaker {
             controls,
             measurements.widthAt,
             firstLineWidth: firstLineWidth,
+            breakLongWords: breakLongWords,
           );
     var breaks = !breakLongWords
         ? planned
@@ -811,6 +812,7 @@ abstract final class LineBreaker {
     _BreakControls controls,
     double Function(int, int) measureWidth, {
     double? firstLineWidth,
+    bool breakLongWords = false,
   }) {
     final n = glyphs.length;
     final widths = List<double>.filled(n + 1, 0);
@@ -880,7 +882,21 @@ abstract final class LineBreaker {
         while (_hyphenForBreak(glyphs, legal[at], hyphens) != null) {
           at++;
         }
-        chosen = legal[at]; // Retain a whole oversized word for the caller.
+        chosen = legal[at];
+        if (breakLongWords) {
+          // Split before planning the next line so the remainder of the
+          // oversized word can share a line with the following words.
+          var fitting = start;
+          for (var cut = start + 1; cut < chosen; cut++) {
+            if (!_isClusterBoundary(glyphs, cut, clusterStarts, controls)) {
+              continue;
+            }
+            final width = baseWidth(cut);
+            if (fitting == start || width <= limit + .000001) fitting = cut;
+            if (width > limit + .000001) break;
+          }
+          if (fitting > start) chosen = fitting;
+        }
       }
       points.add(chosen);
       start = chosen;
@@ -1389,6 +1405,7 @@ class PreparedLineBreaker {
               _clusterStarts,
               _controls,
               (a, b) => _measurements.widthAt(from + a, from + b),
+              breakLongWords: _breakLongWords,
             );
       if (_breakLongWords) {
         points = LineBreaker._constrainBreaks(
