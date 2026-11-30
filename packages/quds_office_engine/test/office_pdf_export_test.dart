@@ -1056,6 +1056,62 @@ void main() {
   });
 
   test(
+    'imported workbook uses the first printed paper in each orientation',
+    () {
+      final blank = SmlWorksheet(name: 'Blank', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 1);
+      final a4 = SmlWorksheet(name: 'A4', sheetId: 2)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..cellA1('A1').value = 'Portrait sheet';
+      final letter = SmlWorksheet(name: 'Letter', sheetId: 3)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 1,
+          orientation: SmlPageOrientation.landscape,
+        );
+      letter.cellA1('A1')
+        ..value = 'Landscape sheet'
+        ..hyperlink = 'https://example.test/landscape';
+
+      SmlWorkbook imported(List<SmlWorksheet> sheets) => SheetDeserializer()
+          .readBytes(SheetSerializer().writeBytes(SmlWorkbook(sheets: sheets)));
+      final book = imported([blank, a4, letter]);
+      final combined = PdfFile.open(OfficePrint.workbook(book));
+      final isolated = PdfFile.open(
+        OfficePrint.workbook(
+          book,
+          settings: const OfficePrintSettings(pageFrom: 3),
+        ),
+      );
+      expect(combined.pageCount, 2);
+      expect(combined.pageAt(0).width, closeTo(595.276, 0.01));
+      expect(combined.pageAt(0).height, closeTo(841.890, 0.01));
+      expect(combined.pageAt(1).width, combined.pageAt(0).height);
+      expect(combined.pageAt(1).height, combined.pageAt(0).width);
+      expect(isolated.pageCount, 1);
+      expect(isolated.pageAt(0).width, 792);
+      expect(isolated.pageAt(0).height, 612);
+      final paperDelta = combined.pageAt(1).height - isolated.pageAt(0).height;
+      final combinedLabel = combined.displayList(1).runs.single;
+      final isolatedLabel = isolated.displayList(0).runs.single;
+      expect(combinedLabel.text, 'Landscape sheet');
+      expect(combinedLabel.x, closeTo(isolatedLabel.x, 0.001));
+      expect(combinedLabel.y, closeTo(isolatedLabel.y + paperDelta, 0.001));
+      final combinedLink = combined.annotsOn(1).single.rect;
+      final isolatedLink = isolated.annotsOn(0).single.rect;
+      expect(combinedLink.x, closeTo(isolatedLink.x, 0.001));
+      expect(combinedLink.y, closeTo(isolatedLink.y + paperDelta, 0.001));
+
+      final reversed = PdfFile.open(
+        OfficePrint.workbook(imported([letter, a4])),
+      );
+      expect(reversed.pageAt(0).width, 792);
+      expect(reversed.pageAt(0).height, 612);
+      expect(reversed.pageAt(1).width, 612);
+      expect(reversed.pageAt(1).height, 792);
+    },
+  );
+
+  test(
     'workbook print projects native columns using the supplied Normal face',
     () {
       final book = SheetDeserializer().readBytes(

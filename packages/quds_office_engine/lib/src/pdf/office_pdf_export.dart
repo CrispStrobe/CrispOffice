@@ -295,6 +295,7 @@ abstract final class OfficePdfExport {
     final PdfDocument pdf = PdfDocument(title: title);
     final _PdfImageBank images = _PdfImageBank();
     final plans = <(String, _WorksheetPrintPlan)>[];
+    (double, double)? jobPaper;
     var totalPages = 0;
     final int from = sheetFrom.clamp(1, math.max(1, book.sheets.length));
     final int to = (sheetTo ?? book.sheets.length).clamp(
@@ -310,6 +311,9 @@ abstract final class OfficePdfExport {
           sheet.printArea == null) {
         continue;
       }
+      if (options.useWorksheetPageSetup && book.package != null) {
+        jobPaper ??= _sheetPaper(options, sheet.pageSetup);
+      }
       final plan = _planWorksheetPrint(
         pdf,
         book,
@@ -320,6 +324,7 @@ abstract final class OfficePdfExport {
         digitWidth,
         normalDigitPoints?.round(),
         baseFileName,
+        jobPaper,
       );
       plans.add((sheet.name, plan));
       totalPages += plan.pageCount;
@@ -1305,6 +1310,7 @@ abstract final class OfficePdfExport {
     int? digitWidth,
     int? digitPoints,
     String workbookFileName,
+    (double, double)? jobPaper,
   ) {
     final conditionalFormats = SmlConditionalResolver(
       sheet: sheet,
@@ -1312,6 +1318,14 @@ abstract final class OfficePdfExport {
     );
     final setup = options.useWorksheetPageSetup ? sheet.pageSetup : null;
     final (pageW, pageH) = _sheetPaper(options, setup);
+    // Excel uses the first printed sheet's paper for the job, while laying
+    // out each sheet against its own paper and retaining its orientation.
+    final (paperW, paperH) = switch (jobPaper) {
+      (final w, final h) when (w > h) != (pageW > pageH) => (h, w),
+      final paper? => paper,
+      null => (pageW, pageH),
+    };
+    final paperOffsetY = paperH - pageH;
     double margin(double? inches, double extent) {
       final override = options.marginOverride;
       if (override != null) return override.clamp(0, extent / 2 - 20);
@@ -1810,6 +1824,7 @@ abstract final class OfficePdfExport {
     final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
     final calibri11Grid =
         normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
+    final calibri1495Grid = calibri11Grid && (gridDefault - 14.95).abs() < 1e-8;
     final rowMeasure = _PageSink(0, 0, pack, images);
     int nativeLineAdvance(double size) => (size * 1.25 - 1e-9).ceil();
     bool nativeBottomLines(SmlCell cell, String text) =>
@@ -2230,8 +2245,7 @@ abstract final class OfficePdfExport {
     };
     final projectCachedCalibriRows =
         useGridOrigin &&
-        calibri11Grid &&
-        (gridDefault - 14.95).abs() < 1e-8 &&
+        calibri1495Grid &&
         !sheet.importedDefaultRowHeightIsCustom &&
         setup.paperSize == 9 &&
         !fit &&
@@ -2366,6 +2380,7 @@ abstract final class OfficePdfExport {
     final double usableH =
         pageH - top - bottom - band - (setup == null ? 16 : 0);
     var scale = fixedPrintPercent.clamp(10, 400) / 100;
+    var snapWidthFitOrigin = false;
     if (fit) {
       final authoredFit =
           authoredRows &&
@@ -2386,6 +2401,8 @@ abstract final class OfficePdfExport {
           : options.fitOverride == true
           ? 1
           : setup?.fitToHeight ?? 1;
+      snapWidthFitOrigin =
+          authoredFit && calibri1495Grid && fitWidth > 0 && fitHeight == 0;
       scale = 1;
       if (fitWidth > 0 && needW > 0) {
         // Excel allows a two-point horizontal clearance on each authored
@@ -2414,10 +2431,9 @@ abstract final class OfficePdfExport {
           scale = math.min(scale, height / (needH + rowPts.first));
         }
       }
-      if (authoredFit && (fitHeight > 0 || arial12Grid)) {
-        // Excel rounds down the scale for an authored width and height.
-        // The native Arial grid also uses whole percentages for width-only
-        // printing.
+      if (authoredFit && (fitHeight > 0 || arial12Grid || snapWidthFitOrigin)) {
+        // Excel rounds down authored fits constrained on both axes, and
+        // width-only fits on these imported Arial and Calibri grids.
         scale = (scale * 100 + 1e-9).floor() / 100;
       }
       // Saved Excel fit settings paginate once they reach the 10% floor.
@@ -2870,7 +2886,8 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
-          } else if (fit && arial12Grid && options.fitOverride == null) {
+          } else if (snapWidthFitOrigin ||
+              (fit && arial12Grid && options.fitOverride == null)) {
             printLeft = (left / scale).ceil() * scale;
           } else if (!fit && options.scalePercentOverride == null) {
             if (fixedPrintPercent == 85 || fixedPrintPercent == 90) {
@@ -2887,10 +2904,13 @@ abstract final class OfficePdfExport {
         final gridLeft = (rtl ? left : printLeft + gutter) + horizontalInset;
         final gridRight =
             (rtl ? pageW - right - gutter : pageW - right) - horizontalInset;
-        final gridTop =
-            useGridOrigin && arial12Grid && options.marginOverride == null
-            ? (top / scale + 1e-9).floor() * scale
-            : top;
+        final gridTop = switch (options.marginOverride) {
+          null when snapWidthFitOrigin && setup?.centerVertically == false =>
+            (top / scale - 1e-9).ceil() * scale,
+          null when useGridOrigin && arial12Grid =>
+            (top / scale + 1e-9).floor() * scale,
+          _ => top,
+        };
         final gridY = gridTop + band + verticalInset;
         final firstCol = minCol + cb.start;
         final lastCol = minCol + cb.end;
@@ -3261,13 +3281,19 @@ abstract final class OfficePdfExport {
                 continue;
               }
               if (_worksheetWebLink(stored.hyperlink) case final target?) {
-                final linkLeft = math.max(x, printedLeft);
+                final linkLeft = math.max(0.0, math.max(x, printedLeft));
                 final linkRight = math.min(
-                  x + spanW,
-                  printedLeft + printedWidth,
+                  paperW,
+                  math.min(x + spanW, printedLeft + printedWidth),
                 );
-                final linkTop = math.max(y, originY);
-                final linkBottom = math.min(y + spanH, rangeBottom);
+                final linkTop = math.max(
+                  0.0,
+                  math.max(y, originY) + paperOffsetY,
+                );
+                final linkBottom = math.min(
+                  paperH,
+                  math.min(y + spanH, rangeBottom) + paperOffsetY,
+                );
                 if (linkRight > linkLeft && linkBottom > linkTop) {
                   sink.links.add(
                     PdfLinkAnnot(
@@ -3911,7 +3937,7 @@ abstract final class OfficePdfExport {
             '000000',
           );
         }
-        sink.finish(pdf);
+        sink.finish(pdf, paper: (paperW, paperH));
       }
     }
 
@@ -6442,12 +6468,13 @@ class _PageSink {
   }
 
   /// finish API.
-  void finish(PdfDocument pdf) {
+  void finish(PdfDocument pdf, {(double, double)? paper}) {
     canvas.endText();
+    final (paperW, paperH) = paper ?? (width, height);
     pdf.addPage(
       PdfPage(
-        width: width,
-        height: height,
+        width: paperW,
+        height: paperH,
         content: canvas.toStream(),
         images: List<PdfEmbeddedImage>.from(images),
         links: List<PdfLinkAnnot>.from(links),
