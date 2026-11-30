@@ -626,6 +626,8 @@ abstract final class SheetDrawingIo {
     final labels = <int, String>{};
     final series = <ChartSeries>[];
     final labelFormats = <String?>[];
+    final lineWidths = <double?>[];
+    final markerSizes = <double?>[];
     var categoryCount = 0;
     var sampleBudget = 65536;
     final blanks = chart.firstChild('dispBlanksAs')?.getAttribute('val');
@@ -652,9 +654,8 @@ abstract final class SheetDrawingIo {
       final title = item.firstChild('tx');
       final seriesName =
           title?.firstChild('v')?.text ?? points(cacheFor(title))[0] ?? '';
-      final rgb = item
-          .firstChild('spPr')
-          ?.firstChild('ln')
+      final stroke = item.firstChild('spPr')?.firstChild('ln');
+      final rgb = stroke
           ?.firstChild('solidFill')
           ?.firstChild('srgbClr')
           ?.getAttribute('val');
@@ -681,6 +682,27 @@ abstract final class SheetDrawingIo {
         }
       }
       if (samples.isEmpty) continue;
+      final strokeWidth = int.tryParse(stroke?.getAttribute('w') ?? '');
+      lineWidths.add(
+        strokeWidth != null && strokeWidth >= 0 && strokeWidth <= 254000
+            ? strokeWidth / 12700
+            : null,
+      );
+      final marker = item.firstChild('marker');
+      final markerSize = int.tryParse(
+        marker?.firstChild('size')?.getAttribute('val') ?? '',
+      );
+      final markerSymbol = marker?.firstChild('symbol')?.getAttribute('val');
+      markerSizes.add(
+        markerSymbol == 'none'
+            ? 0
+            : markerSymbol == 'circle' &&
+                  markerSize != null &&
+                  markerSize >= 2 &&
+                  markerSize <= 72
+            ? markerSize.toDouble()
+            : null,
+      );
       final labelSettings = item.firstChild('dLbls');
       final sharedSettings = line.firstChild('dLbls');
       final show =
@@ -709,6 +731,20 @@ abstract final class SheetDrawingIo {
     _applyLegendStyle(chart, visual.chart);
     final axis = plot.firstChild('valAx');
     final categoryAxis = plot.firstChild('catAx');
+    final scaling = axis?.firstChild('scaling');
+    final axisLabels = axis
+        ?.firstChild('txPr')
+        ?.firstChild('p')
+        ?.firstChild('pPr')
+        ?.firstChild('defRPr');
+    final axisSize = int.tryParse(axisLabels?.getAttribute('sz') ?? '');
+    double? axisNumber(XmlElement? node, String child) {
+      final value = double.tryParse(
+        node?.firstChild(child)?.getAttribute('val') ?? '',
+      );
+      return value != null && value.isFinite ? value : null;
+    }
+
     final title = titleText(chart.firstChild('title'));
     visual.title = title.isEmpty ? name : title;
     visual.chart
@@ -722,6 +758,19 @@ abstract final class SheetDrawingIo {
         ],
         series: series,
         labelFormats: labelFormats,
+        lineWidths: lineWidths,
+        markerSizes: markerSizes,
+        spreadsheetAxis: axis != null,
+        minimum: axisNumber(scaling, 'min'),
+        maximum: axisNumber(scaling, 'max'),
+        majorUnit: axisNumber(axis, 'majorUnit'),
+        axisFormat: axis?.firstChild('numFmt')?.getAttribute('formatCode'),
+        axisLabelSize: axisSize != null && axisSize >= 600 && axisSize <= 3600
+            ? axisSize / 100
+            : null,
+        axisLabelFamily: axisLabels
+            ?.firstChild('latin')
+            ?.getAttribute('typeface'),
         locale:
             chart.parent?.firstChild('lang')?.getAttribute('val') ?? 'en_US',
         connectGaps: blanks == 'span',

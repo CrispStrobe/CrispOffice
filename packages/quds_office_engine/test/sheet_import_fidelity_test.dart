@@ -134,14 +134,18 @@ void main() {
 <c:chart><c:title><c:tx><c:rich><a:p><a:r><a:rPr sz="1800" b="1"><a:latin typeface="Calibri"/></a:rPr><a:t>Trading results</a:t></a:r></a:p></c:rich></c:tx></c:title>
 <c:plotArea><c:lineChart><c:grouping val="standard"/>
 <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Retail</c:v></c:tx>
-<c:spPr><a:ln><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>
+<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>
+<c:marker><c:symbol val="circle"/><c:size val="7"/></c:marker>
 <c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>April</c:v></c:pt><c:pt idx="1"><c:v>May</c:v></c:pt><c:pt idx="2"><c:v>June</c:v></c:pt></c:strLit></c:cat>
 <c:val><c:numLit><c:ptCount val="3"/><c:pt idx="2"><c:v>20</c:v></c:pt><c:pt idx="0"><c:v>-10</c:v></c:pt></c:numLit></c:val></c:ser>
 <c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Services</c:v></c:tx><c:dLbls><c:showVal val="1"/></c:dLbls>
 <c:spPr><a:ln><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></c:spPr>
 <c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>12</c:v></c:pt><c:pt idx="2"><c:v>7</c:v></c:pt></c:numLit></c:val></c:ser>
 </c:lineChart><c:catAx><c:title><c:tx><c:rich><a:p><a:r><a:t>Month</a:t></a:r></a:p></c:rich></c:tx></c:title></c:catAx>
-<c:valAx><c:majorGridlines/><c:crossBetween val="between"/></c:valAx></c:plotArea><c:legend/><c:dispBlanksAs val="gap"/></c:chart>
+<c:valAx><c:scaling><c:max val="24"/><c:min val="-12"/></c:scaling>
+<c:majorGridlines/><c:numFmt formatCode="0.0" sourceLinked="0"/>
+<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:latin typeface="Calibri"/></a:defRPr></a:pPr></a:p></c:txPr>
+<c:crossBetween val="between"/><c:majorUnit val="6"/></c:valAx></c:plotArea><c:legend/><c:dispBlanksAs val="gap"/></c:chart>
 </c:chartSpace>''',
       );
       final reopened = SheetDeserializer().readBytes(
@@ -158,8 +162,12 @@ void main() {
         expect(line.categoryFraction(2), closeTo(5 / 6, 1e-9));
         expect(line.pointLabel(0, 1234), isEmpty);
         expect(line.pointLabel(1, 1234), '1.234');
-        expect(line.axisTicks.first, lessThanOrEqualTo(-10));
-        expect(line.axisTicks.last, greaterThanOrEqualTo(20));
+        expect(line.axisTicks, [-12, -6, 0, 6, 12, 18, 24]);
+        expect(line.axisLabel(6), '6,0');
+        expect(line.axisLabelFamily, 'Calibri');
+        expect(line.axisLabelSize, 10);
+        expect(line.lineWidth(0, 1.5), 2);
+        expect(line.markerSize(0), 7);
         expect(visual.chart.categoryTitle, 'Month');
         expect(line.categories, ['April', 'May', 'June']);
         expect(line.series.map((series) => series.name), [
@@ -169,7 +177,7 @@ void main() {
         expect(line.series.map((series) => series.color), ['FF0000', '0000FF']);
         expect(line.series.first.points.map((point) => point.x), [0, 2]);
         expect(line.series.first.points.map((point) => point.value), [-10, 20]);
-        expect(line.limits, (min: -10.0, max: 20.0));
+        expect(line.limits, (min: -12.0, max: 24.0));
         expect(line.connectGaps, isFalse);
       }
       final pdf = PdfFile.open(OfficePrint.workbook(reopened));
@@ -194,6 +202,9 @@ void main() {
       sheet.cellA1('B3').value = 50;
       SheetChartData.refreshDrawing(reopened, sheet, drawing);
       final updated = drawing.visual.importedLineChart!;
+      expect(updated.axisTicks, [-12, -6, 0, 6, 12, 18, 24]);
+      expect(updated.markerSize(0), 7);
+      expect(updated.lineWidth(0, 1.5), 2);
       expect(updated.series.first.points.map((point) => point.x), [0, 2]);
       expect(updated.series.first.points.map((point) => point.value), [
         -25,
@@ -206,6 +217,29 @@ void main() {
       ]);
     },
   );
+
+  test('spreadsheet line charts scale large positive and signed ranges', () {
+    OfficeLineChart line(double first) => OfficeLineChart(
+      categories: const ['A', 'B'],
+      series: [
+        ChartSeries(
+          name: 'Value',
+          points: [
+            ChartPoint(label: 'A', value: first, x: 0),
+            ChartPoint(label: 'B', value: 1654558, x: 1),
+          ],
+        ),
+      ],
+      connectGaps: false,
+      spreadsheetAxis: true,
+    );
+    expect(line(98000).axisTicks, [
+      for (int value = 0; value <= 1800000; value += 200000) value,
+    ]);
+    expect(line(-152084).axisTicks, [
+      for (int value = -400000; value <= 1800000; value += 200000) value,
+    ]);
+  });
 
   test('XLSX pie charts keep indexed fills, percentages and bottom legend', () {
     final book = _openChart(

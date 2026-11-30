@@ -688,9 +688,20 @@ class OfficeLineChart {
     this.locale = 'en_US',
     this.betweenCategories = false,
     this.labelsAtZero = false,
+    this.spreadsheetAxis = false,
+    this.minimum,
+    this.maximum,
+    this.majorUnit,
+    this.axisFormat,
+    this.axisLabelSize,
+    this.axisLabelFamily,
+    List<double?> lineWidths = const [],
+    List<double?> markerSizes = const [],
   }) : categories = List.unmodifiable(categories),
        series = List.unmodifiable(series),
-       labelFormats = List.unmodifiable(labelFormats);
+       labelFormats = List.unmodifiable(labelFormats),
+       lineWidths = List.unmodifiable(lineWidths),
+       markerSizes = List.unmodifiable(markerSizes);
 
   /// Shared category axis, including slots with missing values.
   final List<String> categories;
@@ -713,6 +724,47 @@ class OfficeLineChart {
   /// Display categories beside the horizontal zero axis.
   final bool labelsAtZero;
 
+  /// Use the automatic scale for a native spreadsheet value axis.
+  final bool spreadsheetAxis;
+
+  /// Explicit value-axis settings, when present.
+  final double? minimum;
+  final double? maximum;
+  final double? majorUnit;
+  final String? axisFormat;
+  final double? axisLabelSize;
+  final String? axisLabelFamily;
+
+  /// Authored stroke widths and marker diameters in worksheet points.
+  final List<double?> lineWidths;
+  final List<double?> markerSizes;
+
+  double lineWidth(int seriesIndex, double fallback) =>
+      lineWidths.elementAtOrNull(seriesIndex) ?? fallback;
+
+  double markerSize(int seriesIndex) =>
+      markerSizes.elementAtOrNull(seriesIndex) ?? 4;
+
+  /// Refresh source values independently of the chart's display settings.
+  OfficeLineChart withSeries(List<ChartSeries> series) => OfficeLineChart(
+    categories: categories,
+    series: series,
+    connectGaps: connectGaps,
+    labelFormats: labelFormats,
+    locale: locale,
+    betweenCategories: betweenCategories,
+    labelsAtZero: labelsAtZero,
+    spreadsheetAxis: spreadsheetAxis,
+    minimum: minimum,
+    maximum: maximum,
+    majorUnit: majorUnit,
+    axisFormat: axisFormat,
+    axisLabelSize: axisLabelSize,
+    axisLabelFamily: axisLabelFamily,
+    lineWidths: lineWidths,
+    markerSizes: markerSizes,
+  );
+
   /// A formatted label, or an empty string when its series has labels disabled.
   String pointLabel(int seriesIndex, double value) {
     if (seriesIndex >= labelFormats.length) return '';
@@ -721,8 +773,37 @@ class OfficeLineChart {
   }
 
   /// Numeric axis labels follow the chart locale.
-  String axisLabel(double value) =>
-      _format(value, value.abs() >= 1 || value == 0 ? '#,##0' : '0.###');
+  String axisLabel(double value) => _format(
+    value,
+    axisFormat ?? (value.abs() >= 1 || value == 0 ? '#,##0' : '0.###'),
+  );
+
+  /// Plot insets used by standard worksheets with centered category slots.
+  ({double left, double top, double right, double bottom})? worksheetInsets(
+    ChartDisplay display, {
+    required double titleHeight,
+    required double legendHeight,
+    required double widestAxisLabel,
+    required bool signed,
+  }) {
+    if (!spreadsheetAxis ||
+        !betweenCategories ||
+        !display.showAxes ||
+        display.legendPos != ChartLegendPos.bottom ||
+        axisLabelSize == null) {
+      return null;
+    }
+    final labels = axisLabelSize!;
+    return (
+      left: widestAxisLabel + labels * (display.valueTitle.isEmpty ? 1.6 : 3.4),
+      top: titleHeight + labels * 2.4,
+      right: labels * 1.1,
+      bottom:
+          legendHeight +
+          labels * (display.categoryTitle.isEmpty ? 2.3 : 3.73) +
+          (labelsAtZero && signed ? 0 : labels * 2),
+    );
+  }
 
   String _format(double value, String code) {
     final verified = Intl.verifiedLocale(
@@ -750,13 +831,41 @@ class OfficeLineChart {
           .toDouble();
       final scale = target / power;
       const steps = [1.0, 2.0, 2.5, 5.0, 10.0];
-      final nearest = steps.reduce(
-        (a, b) => (a - scale).abs() <= (b - scale).abs() ? a : b,
-      );
-      final step = nearest * power;
-      final first = (range.min / step).floor();
-      final last = (range.max / step).ceil();
-      return [for (var i = first; i <= last; i++) i * step];
+      final interval = spreadsheetAxis
+          ? const [
+              1.0,
+              2.0,
+              5.0,
+            ].lastWhere((step) => step <= scale, orElse: () => 1.0)
+          : steps.reduce(
+              (a, b) => (a - scale).abs() <= (b - scale).abs() ? a : b,
+            );
+      final automaticStep = interval * power;
+      final fixedStep = majorUnit;
+      final step =
+          fixedStep != null &&
+              fixedStep.isFinite &&
+              fixedStep > 0 &&
+              span / fixedStep <= 500
+          ? fixedStep
+          : automaticStep;
+      final padding = spreadsheetAxis ? span * .05 : 0;
+      final first =
+          minimum ??
+          ((range.min < 0 ? range.min - padding : range.min) / step).floor() *
+              step;
+      final last =
+          maximum ??
+          ((range.max > 0 ? range.max + padding : range.max) / step).ceil() *
+              step;
+      final intervals = (last - first) / step;
+      if (intervals.isFinite && intervals > 0 && intervals <= 512) {
+        final count = (intervals + 1e-8).floor();
+        return [
+          for (var i = 0; i <= count; i++) first + i * step,
+          if (intervals - count > 1e-8) last,
+        ];
+      }
     }
     return [
       for (var i = 0; i <= 4; i++) range.min * (1 - i / 4) + range.max * i / 4,
@@ -773,7 +882,9 @@ class OfficeLineChart {
         max = math.max(max, point.value);
       }
     }
-    return (min: min, max: min == max ? 1 : max);
+    final first = minimum ?? min;
+    final last = maximum ?? (min == max ? 1 : max);
+    return first < last ? (min: first, max: last) : (min: min, max: max);
   }
 
   /// Fraction of the shared category axis occupied by a point.

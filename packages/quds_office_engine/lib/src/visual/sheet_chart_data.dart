@@ -148,27 +148,19 @@ abstract final class SheetChartData {
       return;
     }
     final first = imported.series.first;
-    drawing.visual.importedLineChart = OfficeLineChart(
-      categories: imported.categories,
-      connectGaps: imported.connectGaps,
-      labelFormats: imported.labelFormats,
-      locale: imported.locale,
-      betweenCategories: imported.betweenCategories,
-      labelsAtZero: imported.labelsAtZero,
-      series: [
-        ChartSeries(
-          name: first.name,
-          color: first.color,
-          points: List.unmodifiable(
-            first.points.map((point) {
-              final value = merged[point.x!.toInt()].value;
-              return value.isFinite ? point.copyWith(value: value) : point;
-            }),
-          ),
+    drawing.visual.importedLineChart = imported.withSeries([
+      ChartSeries(
+        name: first.name,
+        color: first.color,
+        points: List.unmodifiable(
+          first.points.map((point) {
+            final value = merged[point.x!.toInt()].value;
+            return value.isFinite ? point.copyWith(value: value) : point;
+          }),
         ),
-        ...imported.series.skip(1),
-      ],
-    );
+      ),
+      ...imported.series.skip(1),
+    ]);
   }
 
   /// refreshSheet API.

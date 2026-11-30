@@ -716,18 +716,35 @@ abstract final class PaintOfficeVisual {
         bold: visual.chart.titleBold,
       );
     }
-    final plot = Rect.fromLTRB(
-      rect.left +
-          (visual.chart.showAxes
-              ? (visual.chart.valueTitle.isEmpty ? 48 : 63)
-              : 10),
-      rect.top + (titleLines.isEmpty ? 8 : titleSize * titleLines.length + 13),
-      rect.right - 18,
-      rect.bottom - legend.height - 30,
-    );
-    if (plot.isEmpty) return;
     final ticks = chart.axisTicks;
     final limits = (min: ticks.first, max: ticks.last);
+    final axisSize = chart.axisLabelSize ?? 8;
+    final axisFamily = chart.axisLabelFamily ?? fontFamily;
+    final insets = chart.worksheetInsets(
+      visual.chart,
+      titleHeight: titleSize * titleLines.length,
+      legendHeight: legend.height,
+      widestAxisLabel: ticks
+          .map(
+            (value) =>
+                measure(chart.axisLabel(value), axisSize, false, axisFamily),
+          )
+          .reduce(math.max),
+      signed: limits.min < 0 && limits.max > 0,
+    );
+    final plot = Rect.fromLTRB(
+      rect.left +
+          (insets?.left ??
+              (visual.chart.showAxes
+                  ? (visual.chart.valueTitle.isEmpty ? 48 : 63)
+                  : 10)),
+      rect.top +
+          (insets?.top ??
+              (titleLines.isEmpty ? 8 : titleSize * titleLines.length + 13)),
+      rect.right - (insets?.right ?? 18),
+      rect.bottom - (insets?.bottom ?? (legend.height + 30)),
+    );
+    if (plot.isEmpty) return;
     double category(int index) =>
         plot.left + chart.categoryFraction(index) * plot.width;
     double ordinate(double value) =>
@@ -740,21 +757,33 @@ abstract final class PaintOfficeVisual {
           Offset(plot.left, y),
           Offset(plot.right, y),
           Paint()
-            ..color = tick == 0
+            ..color = insets != null
+                ? const Color(0xFF878787)
+                : tick == 0
                 ? const Color(0xFF808080)
-                : const Color(0xFFD0D0D0),
+                : const Color(0xFFD0D0D0)
+            ..strokeWidth = insets == null ? 0 : 1,
         );
       }
       if (visual.chart.showAxes) {
         _label(
           canvas,
-          Rect.fromLTWH(plot.left - 47, y - 6, 43, 12),
+          Rect.fromLTWH(plot.left - 57, y - 7, 49, 14),
           chart.axisLabel(value),
-          fontFamily: fontFamily,
-          fontSize: 8,
+          fontFamily: axisFamily,
+          fontSize: axisSize,
           align: TextAlign.right,
         );
       }
+    }
+    if (insets != null) {
+      canvas.drawLine(
+        plot.topLeft,
+        plot.bottomLeft,
+        Paint()
+          ..color = const Color(0xFF878787)
+          ..strokeWidth = 1,
+      );
     }
     if (visual.chart.showAxes) {
       final categoryY = chart.labelsAtZero && limits.min < 0 && limits.max > 0
@@ -765,8 +794,8 @@ abstract final class PaintOfficeVisual {
           canvas,
           Rect.fromLTWH(category(index) - 21, categoryY, 42, 14),
           chart.categories[index],
-          fontFamily: fontFamily,
-          fontSize: 8,
+          fontFamily: axisFamily,
+          fontSize: axisSize,
         );
       }
       _label(
@@ -792,7 +821,7 @@ abstract final class PaintOfficeVisual {
     }
     canvas.save();
     canvas.clipRect(plot.inflate(3));
-    for (final series in chart.series) {
+    for (final (seriesIndex, series) in chart.series.indexed) {
       final color = _hex(series.color ?? series.points.first.color);
       final path = Path();
       int? previous;
@@ -808,21 +837,27 @@ abstract final class PaintOfficeVisual {
         markers.add(offset);
         previous = index;
       }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6,
-      );
-      canvas.drawPoints(
-        ui.PointMode.points,
-        markers,
-        Paint()
-          ..color = color
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = 4,
-      );
+      final width = chart.lineWidth(seriesIndex, 1.6);
+      if (width > 0) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = width,
+        );
+      }
+      final diameter = chart.markerSize(seriesIndex);
+      if (diameter > 0) {
+        canvas.drawPoints(
+          ui.PointMode.points,
+          markers,
+          Paint()
+            ..color = color
+            ..strokeCap = StrokeCap.round
+            ..strokeWidth = diameter,
+        );
+      }
     }
     canvas.restore();
     if (visual.chart.showDataLabels) {

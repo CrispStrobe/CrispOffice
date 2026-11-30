@@ -496,42 +496,76 @@ abstract final class OfficePdfVisuals {
       measure: measure,
       keyWidth: 22,
     );
-    final left =
-        x +
-        (visual.chart.showAxes
-            ? (visual.chart.valueTitle.isEmpty ? 48 : 63)
-            : 10);
-    final top =
-        y + (titleLines.isEmpty ? 8 : titleSize * titleLines.length + 13);
-    final plotW = x + w - 18 - left;
-    final bottom = y + h - legend.height - 30;
-    final plotH = bottom - top;
-    if (plotH <= 0) return;
     final ticks = chart.axisTicks;
     final limits = (min: ticks.first, max: ticks.last);
+    final axisSize = chart.axisLabelSize ?? 7;
+    final axisFamily = chart.axisLabelFamily;
+    double axisWidth(String label) =>
+        measure?.call(label, axisSize, false, axisFamily) ??
+        label.runes.length * axisSize * .515;
+    final signed = limits.min < 0 && limits.max > 0;
+    final insets = chart.worksheetInsets(
+      visual.chart,
+      titleHeight: titleSize * titleLines.length,
+      legendHeight: legend.height,
+      widestAxisLabel: ticks
+          .map((value) => axisWidth(chart.axisLabel(value)))
+          .reduce(math.max),
+      signed: signed,
+    );
+    final left =
+        x +
+        (insets?.left ??
+            (visual.chart.showAxes
+                ? (visual.chart.valueTitle.isEmpty ? 48 : 63)
+                : 10));
+    final top =
+        y +
+        (insets?.top ??
+            (titleLines.isEmpty ? 8 : titleSize * titleLines.length + 13));
+    final plotW = x + w - (insets?.right ?? 18) - left;
+    final bottom = y + h - (insets?.bottom ?? (legend.height + 30));
+    final plotH = bottom - top;
+    if (plotH <= 0 || plotW <= 0) return;
     double category(int index) => left + chart.categoryFraction(index) * plotW;
     double ordinate(double value) =>
         bottom - OfficeLineChart.valueFraction(value, limits) * plotH;
 
-    canvas.setLineWidth(0.5);
+    canvas.setLineWidth(insets == null ? .5 : 1);
     for (final (tick, value) in ticks.indexed) {
       final py = ordinate(value);
       if (visual.chart.showGridlines || (tick == 0 && visual.chart.showAxes)) {
-        canvas.setStrokeColor(tick == 0 ? '808080' : 'D0D0D0');
+        canvas.setStrokeColor(
+          insets != null
+              ? '878787'
+              : tick == 0
+              ? '808080'
+              : 'D0D0D0',
+        );
         canvas.moveTo(left, py);
         canvas.lineTo(left + plotW, py);
         canvas.stroke();
       }
       if (visual.chart.showAxes) {
         final label = chart.axisLabel(value);
-        drawText(
+        chartText(
           label,
-          left - 5 - label.runes.length * 3.6,
-          py + 2,
-          7,
+          left -
+              (insets == null ? 5 : 8) -
+              (insets == null ? label.runes.length * 3.6 : axisWidth(label)),
+          py + (insets == null ? 2 : axisSize * .3),
+          axisSize,
           '444444',
+          false,
+          axisFamily,
         );
       }
+    }
+    if (insets != null) {
+      canvas.setStrokeColor('878787');
+      canvas.moveTo(left, top);
+      canvas.lineTo(left, bottom);
+      canvas.stroke();
     }
     if (visual.chart.showAxes) {
       final categoryY = chart.labelsAtZero && limits.min < 0 && limits.max > 0
@@ -539,64 +573,93 @@ abstract final class OfficePdfVisuals {
           : bottom;
       for (final index in chart.labelIndices) {
         final label = chart.categories[index];
-        drawText(
+        chartText(
           label,
-          category(index) - label.length * 1.8,
-          categoryY + 11,
-          7,
+          category(index) -
+              (insets == null ? label.length * 1.8 : axisWidth(label) / 2),
+          categoryY + (insets == null ? 11 : 14),
+          axisSize,
           '444444',
+          false,
+          axisFamily,
         );
       }
       final title = visual.chart.categoryTitle;
-      drawText(
+      chartText(
         title,
-        left + (plotW - title.runes.length * 3.6) / 2,
-        bottom + 21,
-        7,
+        left +
+            (plotW -
+                    (insets == null
+                        ? title.runes.length * 3.6
+                        : (measure?.call(title, axisSize, true, axisFamily) ??
+                              axisWidth(title)))) /
+                2,
+        bottom +
+            (insets == null
+                ? 21
+                : signed
+                ? 17
+                : 38),
+        insets == null ? 7 : axisSize,
         '444444',
+        insets != null,
+        insets == null ? null : axisFamily,
       );
       final valueTitle = visual.chart.valueTitle;
       if (valueTitle.isNotEmpty) {
-        final axisX = x + 11;
+        final axisX = x + (insets == null ? 11 : 15);
         final axisY = top + plotH / 2;
         canvas.save();
         canvas.rotateAround(axisX, axisY, -90);
-        drawText(
+        chartText(
           valueTitle,
-          axisX - valueTitle.runes.length * 1.8,
+          axisX -
+              (insets == null
+                  ? valueTitle.runes.length * 1.8
+                  : (measure?.call(valueTitle, axisSize, true, axisFamily) ??
+                            axisWidth(valueTitle)) /
+                        2),
           axisY,
-          7,
+          insets == null ? 7 : axisSize,
           '444444',
+          insets != null,
+          insets == null ? null : axisFamily,
         );
         canvas.restore();
       }
     }
     canvas.save();
     canvas.clipRect(left - 3, top - 3, plotW + 6, plotH + 6);
-    for (final series in chart.series) {
+    for (final (seriesIndex, series) in chart.series.indexed) {
       final color = series.color ?? series.points.first.color;
       canvas.setStrokeColor(color);
-      canvas.setLineWidth(1.5);
-      int? previous;
-      for (final point in series.points) {
-        final index = point.x!.toInt();
-        final px = category(index);
-        final py = ordinate(point.value);
-        if (previous == null || (!chart.connectGaps && index != previous + 1)) {
-          canvas.moveTo(px, py);
-        } else {
-          canvas.lineTo(px, py);
+      final width = chart.lineWidth(seriesIndex, 1.5);
+      if (width > 0) {
+        canvas.setLineWidth(width);
+        int? previous;
+        for (final point in series.points) {
+          final index = point.x!.toInt();
+          final px = category(index);
+          final py = ordinate(point.value);
+          if (previous == null ||
+              (!chart.connectGaps && index != previous + 1)) {
+            canvas.moveTo(px, py);
+          } else {
+            canvas.lineTo(px, py);
+          }
+          previous = index;
         }
-        previous = index;
+        canvas.stroke();
       }
-      canvas.stroke();
+      final diameter = chart.markerSize(seriesIndex);
+      if (diameter <= 0) continue;
       canvas.setFillColor(color);
       for (final point in series.points) {
         canvas.ellipse(
-          category(point.x!.toInt()) - 2,
-          ordinate(point.value) - 2,
-          4,
-          4,
+          category(point.x!.toInt()) - diameter / 2,
+          ordinate(point.value) - diameter / 2,
+          diameter,
+          diameter,
         );
         canvas.fill();
       }
