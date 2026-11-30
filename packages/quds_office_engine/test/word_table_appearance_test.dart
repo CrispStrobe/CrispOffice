@@ -288,6 +288,21 @@ void main() {
     });
   }
 
+  test('imported table saves edited native width, indent, and spacing', () {
+    final document = _styledDocument();
+    _table(document).properties
+      ..preferredWidthPercent = 50
+      ..leadingIndent = 18
+      ..cellSpacingTwips = 44;
+    final reopened = WordDeserializer().readBytes(
+      WordSerializer().writeBytes(document),
+    );
+    final properties = _table(reopened).properties;
+    expect(properties.preferredWidthPercent, 50);
+    expect(properties.leadingIndent, 18);
+    expect(properties.cellSpacingTwips, 44);
+  });
+
   test('relative layout scales the grid and DOCX preserves table metadata', () {
     final document = _relativeDocument();
     final table = _table(document);

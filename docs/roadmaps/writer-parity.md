@@ -280,6 +280,8 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
   precedence, and undo and redo restore the previous appearance. DOCX
   retains the style definition and writes native look flags. ODT carries the
   effective formatting. Repeated page headers remain a separate setting.
+  Edited percentage widths, leading indents and cell spacing survive DOCX
+  save and reopen on imported tables.
   [Word table look flags](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablelook?view=openxml-3.0.1)
 - Table Layout accepts relative widths and preserves column proportions. DOCX
   and ODT retain the setting. An explicit point-width edit adopts the displayed
@@ -304,8 +306,10 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
 - Verified with 329 engine tests, 48 editor tests, and a live macOS ribbon
   test that applied the relative width and accessibility fields and reopened
   the saved DOCX.
-- The conditional style controls passed 588 engine tests across Writer table
-  layout and DOCX/ODT interchange, and 28 editor tests including undo and redo.
+- The conditional style controls passed 589 engine tests across Writer table
+  layout and DOCX/ODT interchange and 28 editor tests including undo and redo.
+  The live macOS ribbon test applied conditional styling, relative width,
+  and accessibility metadata together and verified the saved DOCX.
 
 Generate the interchange fixtures and test them with installed Writer and
 Poppler using these commands.

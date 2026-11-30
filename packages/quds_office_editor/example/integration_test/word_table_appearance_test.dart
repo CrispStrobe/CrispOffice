@@ -75,6 +75,12 @@ void main() {
     await tester.tap(tableLayout);
     await _frames(tester);
 
+    final firstRow = find.widgetWithText(CheckboxListTile, 'First row');
+    await Scrollable.ensureVisible(tester.element(firstRow), alignment: 0.5);
+    await _frames(tester);
+    expect(firstRow.hitTestable(), findsOneWidget);
+    await tester.tap(firstRow);
+
     for (final (label, text) in [
       ('Relative width (%)', '50'),
       ('Table title', 'Regional totals'),
@@ -84,10 +90,6 @@ void main() {
       await tester.ensureVisible(field);
       await tester.enterText(field, text);
     }
-    final firstRow = find.widgetWithText(CheckboxListTile, 'First row');
-    await tester.ensureVisible(firstRow);
-    await _frames(tester);
-    await tester.tap(firstRow);
     await tester.tap(find.text('Apply'));
     await _frames(tester);
     expect(heading.properties.bold, isFalse);

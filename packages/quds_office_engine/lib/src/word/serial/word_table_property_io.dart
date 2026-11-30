@@ -149,7 +149,12 @@ abstract final class WordTablePropertyIo {
       );
       for (final XmlElement child in generated.childrenNamed(key)) {
         result.addChild(
-          child.copy()..setAttribute('w', OfficeNamespaces.w, prefix: 'xmlns'),
+          child.copy()..setAttribute(
+            'w',
+            OfficeNamespaces.w,
+            prefix: 'xmlns',
+            namespaceUri: 'http://www.w3.org/2000/xmlns/',
+          ),
         );
       }
     }
