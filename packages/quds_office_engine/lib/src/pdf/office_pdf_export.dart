@@ -2833,11 +2833,26 @@ abstract final class OfficePdfExport {
         ? math.max(12.0, rowPts.isEmpty ? 16.0 : rowPts.first)
         : 0;
     final scaledRowTop = (top / scale + 1e-9).floor();
+    final nativeFitFloor =
+        authoredFit &&
+        scale == 0.1 &&
+        fitHeight > 0 &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.landscapeOverride == null;
+    final smallHelveticaGrid =
+        nativeFitFloor &&
+        normalFontFamily == 'helvetica neue' &&
+        normalFont?.sizePoints == 10;
     // The scaled printer grid excludes the trailing boundary point from
     // the row's content clip. A row may fit up to that last grid point.
     final rowBudget = switch (scale) {
       _ when nativeScaledArialRows =>
         (((pageH - bottom) / scale).round() - scaledRowTop + 1) * scale,
+      // At Excel's authored fit floor the printable grid starts one
+      // unscaled point inside the page margin. A full-height row band
+      // would put its last rule outside the print area.
+      _ when nativeFitFloor => usableH - scale,
       // For native 100% pagination Excel truncates the paper height and
       // each margin to whole points. Keep the actual margins for placement.
       1
@@ -3261,6 +3276,8 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
+          } else if (smallHelveticaGrid) {
+            printLeft = ((left / scale + 1e-9).floor() + 1) * scale;
           } else if (snapScaledArialOrigin || singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (snapScaledChartGrid ||
@@ -3282,6 +3299,8 @@ abstract final class OfficePdfExport {
         final gridRight =
             (rtl ? pageW - right - gutter : pageW - right) - horizontalInset;
         final gridTop = switch (options.marginOverride) {
+          null when smallHelveticaGrid && setup?.centerVertically == false =>
+            (scaledRowTop + 1) * scale,
           null when snapScaledChartGrid && setup?.centerVertically == false =>
             ((top + 1e-9).floor() / scale - 1e-9).ceil() * scale,
           null when nativeScaledArialRows => scaledRowTop * scale,
@@ -3771,8 +3790,10 @@ abstract final class OfficePdfExport {
                 final nativePlain =
                     rich.isEmpty &&
                     (nativeInlineLabel(stored, shown.text) ||
-                        (nativeScaledArialRows &&
-                            family == 'arial' &&
+                        ((nativeScaledArialRows && family == 'arial' ||
+                                smallHelveticaGrid &&
+                                    family == 'helvetica neue' &&
+                                    stored.fontSize == 10) &&
                             vertical == SmlVAlign.top &&
                             simpleInlineLabel(stored, shown.text)) ||
                         (reserveTrailingAdvance &&

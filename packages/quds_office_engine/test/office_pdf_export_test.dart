@@ -1051,6 +1051,57 @@ void main() {
     expect(_pageCount(overridden), 1);
   });
 
+  test('the native fit floor leaves room for the bottom grid rule', () {
+    final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(
+        marginTopIn: 356 / 72,
+        marginBottomIn: 356 / 72,
+        fitToPage: true,
+      )..setExcelPaperSize(1))
+      ..printArea = SmlRange.parse('A1:A5');
+    for (var row = 0; row < 5; row++) {
+      sheet.setRowHeight(row, 200 * 4 / 3);
+      sheet.cell(SmlCellRef(0, row))
+        ..value = 'Row ${row + 1}'
+        ..fontSize = 10;
+    }
+    final workbook = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(workbook, font: font));
+    expect(pdf.pageCount, 2);
+    expect(
+      pdf.displayList(0).runs.map((run) => run.text),
+      containsAll(['Row 1', 'Row 2', 'Row 3']),
+    );
+    expect(
+      pdf.displayList(0).runs.map((run) => run.text),
+      isNot(contains('Row 4')),
+    );
+    expect(
+      pdf.displayList(1).runs.map((run) => run.text),
+      containsAll(['Row 4', 'Row 5']),
+    );
+
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Helvetica Neue"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final fittedHelvetica = OfficePrint.workbook(
+      SmlWorkbook(sheets: [sheet], styles: styles),
+      font: font,
+    );
+    expect(
+      _inflated(fittedHelvetica).join(),
+      matches(RegExp(r'^56\.900 356\.300 [\d.]+ [\d.]+ re$', multiLine: true)),
+    );
+  });
+
   test('XLSX PDF links only visible cells with web targets', () {
     final sheet = SmlWorksheet(
       name: 'Links',
