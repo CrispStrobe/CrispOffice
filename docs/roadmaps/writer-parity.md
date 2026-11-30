@@ -305,7 +305,7 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
 - Structural styling passed the table and automation engine suites, 44 editor
   tests, and a live macOS test that inserted and undid a new first row before
   verifying the saved table settings.
-- Remaining style work includes theme-driven fills and
+- Remaining style work includes theme-aware preset palettes and
   conditional border conflict resolution.
 - LibreOffice Writer 26.8.2.2 preserved the 50% width in both formats and
   preserved the ODT row rules on re-save. CrispOffice reopened that ODT with
@@ -806,13 +806,36 @@ python3 -B tool/office-validation/test_writer_table_appearance_live.py \
   "$fixture_dir"
 ```
 
+### Document-defined table styles and theme colors
+
+- The gallery lists existing named DOCX table styles alongside the built-in
+  presets. Previews use the style's inherited colors and band sizes, and the
+  gallery builds tiles as they come into view. Selecting a document style
+  applies its inherited text and shading. Direct cell and text formatting
+  retains precedence. Undo and redo also work when the table started with
+  no assigned style.
+- Writer resolves solid theme shading in style regions, table backgrounds,
+  and direct cell fills. This includes document color mappings, tints, and
+  shades. DOCX keeps the original theme declarations, while ODT carries
+  the resolved colors.
+  [DOCX theme color mappings](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.colorschememapping?view=openxml-3.0.1)
+- Microsoft Word for macOS rendered the themed header, row band, and
+  direct cell colors from DOCX. LibreOffice rendered the same colors from
+  the ODT and used the authored fallback for the direct cell in the DOCX.
+- Passed 778 engine tests and 33 editor tests. The native macOS ribbon
+  replay switched between a preset and a document style, checked history,
+  and reopened the saved DOCX.
+
+Generate the fixtures as above and run the live rendering check with
+`--theme`. Supply `--word-theme-pdf` with a PDF exported from
+`theme.docx` in Microsoft Word to verify both renderers.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add document-defined gallery styles and
-   theme-driven fills. Resolve borders across partially overlapping edges
-   and merged cells.
+2. Table styles and geometry. Add theme-aware preset palettes. Resolve
+   borders across partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table

@@ -138,6 +138,15 @@ void main() {
         .whereType<WmlTable>()
         .single;
     expect(styledTable.rows.single.cells.first.fillColor, 'ECF6FC');
+    await tester.tap(gallery);
+    await _frames(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Regional Totals'));
+    await _frames(tester);
+    expect(table.properties.styleId, 'RegionalTotals');
+    expect(cell.fillColor, isNull);
+    word.undo();
+    expect(table.properties.styleId, WordTableStylePreset.ocean.id);
+    expect(cell.fillColor, 'ECF6FC');
     word.undo();
     expect(table.properties.styleId, 'RegionalTotals');
     expect(cell.fillColor, isNull);

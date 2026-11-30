@@ -2,6 +2,16 @@ import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_writer.dart';
 
+/// An existing named table style and its effective shading and band sizes.
+typedef WordDocumentTableStyle = ({
+  String id,
+  String label,
+  Map<String, String?> fills,
+  int? rowBandSize,
+  int? columnBandSize,
+  int? cellSpacingTwips,
+});
+
 /// Built-in shading styles shared by the Writer gallery and DOCX export.
 enum WordTableStylePreset {
   plain('CrispOfficePlain', 'Plain', null, null),

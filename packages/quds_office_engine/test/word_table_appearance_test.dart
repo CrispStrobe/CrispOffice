@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -106,6 +107,120 @@ WmlDocument _relativeDocument() => WmlDocument(
 );
 
 void main() {
+  test(
+    'table themes resolve mapped shading and keep native declarations',
+    () async {
+      final seed = _styledDocument(look: '<w:tblLook w:val="0420"/>');
+      final package = seed.package!;
+      final styles = package.getPart('/word/styles.xml')!;
+      styles.writeText(
+        styles
+            .readText()
+            .replaceFirst(
+              'w:fill="112233"',
+              'w:fill="AA0000" w:themeFill="accent1" w:themeFillShade="BF"',
+            )
+            .replaceFirst(
+              'w:fill="506070"',
+              'w:fill="BB0000" w:themeFill="accent3" w:themeFillTint="80"',
+            ),
+      );
+      final body = package.getPart('/word/document.xml')!;
+      body.writeText(
+        body
+            .readText()
+            .replaceFirst(
+              '</w:tblPr>',
+              '<w:shd w:val="clear" w:fill="CC0000" w:themeFill="accent4"/></w:tblPr>',
+            )
+            .replaceFirst(
+              'w:fill="010203"',
+              'w:fill="DD0000" w:themeFill="text1"',
+            ),
+      );
+      final themeTemplate = File(
+        'test/fixtures/zotero/converter/docx-cycle-1/cell.docx',
+      );
+      final theme = XmlDocument.parse(
+        utf8.decode(
+          ZipReader.fromBytes(
+            themeTemplate.readAsBytesSync(),
+          ).read('word/theme/theme1.xml'),
+        ),
+      );
+      final palette = theme.root!
+          .firstChild('themeElements')!
+          .firstChild('clrScheme')!;
+      for (final (name, value) in [
+        ('accent2', 'FFFFFF'),
+        ('accent3', '000000'),
+        ('accent4', '4E5E6E'),
+        ('dk2', '123456'),
+      ]) {
+        palette
+            .firstChild(name)!
+            .childElements
+            .single
+            .setAttribute('val', value);
+      }
+      package
+          .createPart(
+            '/word/theme/theme1.xml',
+            'application/vnd.openxmlformats-officedocument.theme+xml',
+          )
+          .writeText(theme.toXmlString());
+      package
+          .relationshipsFor('/word/document.xml')
+          .add(type: RelationshipTypes.theme, target: 'theme/theme1.xml');
+      package
+          .createPart('/word/settings.xml', OfficeContentTypes.wordSettings)
+          .writeText(
+            '<w:settings xmlns:w="$_w"><w:clrSchemeMapping w:accent1="accent2" w:t1="dark2"/></w:settings>',
+          );
+      package
+          .relationshipsFor('/word/document.xml')
+          .add(type: RelationshipTypes.settings, target: 'settings.xml');
+      final reader = WordDeserializer();
+      final doc = reader.read(package);
+      final table = _table(doc);
+      expect(table.rows.first.cells.first.fillColor, 'BFBFBF');
+      expect(table.rows[1].cells.first.fillColor, '7F7F7F');
+      expect(table.rows.last.cells.last.directFillColor, '123456');
+      expect(table.properties.fillColor, '4E5E6E');
+      final choice = reader
+          .documentTableStyles(doc)
+          .singleWhere((style) => style.id == 'Child');
+      expect(choice.fills['firstRow'], 'BFBFBF');
+      expect(choice.rowBandSize, 2);
+      final docx = WordSerializer().writeBytes(doc);
+      final reopened = reader.readBytes(docx);
+      final saved = _table(reopened);
+      expect(saved.rows.first.cells.first.fillColor, 'BFBFBF');
+      expect(saved.rows.last.cells.last.directFillColor, '123456');
+      expect(
+        saved.properties.sourcePropertiesXml,
+        contains('themeFill="accent4"'),
+      );
+      expect(
+        saved.rows.last.cells.last.nativeShadingXml,
+        contains('themeFill="text1"'),
+      );
+      expect(
+        reopened.package!.getPart('/word/styles.xml')!.readText(),
+        contains('themeFillTint="80"'),
+      );
+      final odt = OdtDocumentWriter.writeBytes(reopened);
+      final resolved = _table(await OdtDocumentReader.readBytes(odt));
+      expect(resolved.rows.first.cells.first.fillColor, 'BFBFBF');
+      expect(resolved.rows.last.cells.last.fillColor, '123456');
+      if (Platform.environment['CRISP_WRITER_GALLERY_DIR']
+          case final directory?) {
+        File('$directory/theme.docx').writeAsBytesSync(docx);
+        File('$directory/theme.odt').writeAsBytesSync(odt);
+      }
+    },
+  );
+
   test(
     'gallery replaces inherited shading and text with reusable native style',
     () async {

@@ -3714,6 +3714,27 @@ class WordEditorController extends OfficeController {
     );
   }
 
+  /// Applies a named table style already present in the current document.
+  void applyDocumentTableStyle(WmlTable table, String styleId) {
+    if (isDisposed ||
+        _parentBlocksOfBlock(table) == null ||
+        table.properties.styleId == styleId) {
+      return;
+    }
+    final deserializer = WordDeserializer();
+    final style = deserializer
+        .documentTableStyles(document)
+        .where((style) => style.id == styleId)
+        .firstOrNull;
+    if (style == null) return;
+    _mutateWordTable(
+      table,
+      () => deserializer.setDocumentTableStyle(table, style),
+      (_) {},
+      reassignStyle: true,
+    );
+  }
+
   /// Applies whole-table layout in a single undoable edit.
   void applyTableLayout(
     WmlTable table, {
@@ -4453,6 +4474,7 @@ class WordEditorController extends OfficeController {
     bool refreshStyleLook = false,
     bool changesStructure = false,
     WordTableStylePreset? stylePreset,
+    bool reassignStyle = false,
   }) {
     if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
       return;
@@ -4467,6 +4489,7 @@ class WordEditorController extends OfficeController {
     WordTableHistoryState? after;
     void update(void Function() edit) {
       if (stylePreset != null ||
+          reassignStyle ||
           (changesStructure && table.properties.styleId != null)) {
         final tables = [table];
         WordDeserializer().editTableStructure(
@@ -4475,6 +4498,7 @@ class WordEditorController extends OfficeController {
           tables,
           edit,
           preset: stylePreset,
+          reassignStyle: reassignStyle,
         );
       } else {
         edit();

@@ -255,8 +255,15 @@ class WordDeserializer {
     // inherited proofing language and explicit noProof resets.
     _readComments(document, package, docUri);
     _readCommentsExtended(document, package, docUri);
-    final styles = _readStyles(document, package, docUri);
-    final styledTables = _applyTableStyles(document, package, docUri);
+    final styles =
+        _readStyles(document, package, docUri) ??
+        (_StyleCascade(this, document).._load());
+    final styledTables = _applyTableStyles(
+      document,
+      package,
+      docUri,
+      styles.colors,
+    );
     _applyDocumentStyles(document, styles: styles);
     _notBold.clear();
     _notItalic.clear();
@@ -3362,15 +3369,9 @@ class WordDeserializer {
     WmlDocument document,
     OpcPackage package,
     String docUri,
+    Map<String, String> colors,
   ) {
-    final RelationshipCollection rels = package.relationshipsFor(docUri);
-    final PackageRelationship? rel = rels.firstByType(RelationshipTypes.styles);
-    final PackagePart? part = rel == null
-        ? package.getPart('/word/styles.xml')
-        : package.getPart(rels.resolve(rel));
-    late final Map<String, _TableStyle> styles = part == null
-        ? <String, _TableStyle>{}
-        : _TableStyle.readAll(part.readText());
+    late final styles = _nativeTableStyles(package, docUri, colors);
     late final defaultStyles = styles.entries
         .where((entry) => entry.value.isDefault)
         .toList();
@@ -3386,6 +3387,21 @@ class WordDeserializer {
           : _TableStyle.resolve(styleId, styles);
       final marginStyle = styleId == null ? defaultMarginStyle : style;
       table.properties.styleCellSpacingTwips = marginStyle?.cellSpacingTwips;
+      final tableXml = table.properties.sourcePropertiesXml;
+      if (colors.isNotEmpty &&
+          tableXml != null &&
+          tableXml.contains('themeFill')) {
+        final shading = WordPropertyIo.parse(
+          tableXml,
+          'tblPr',
+        ).firstChild('shd', namespaceUri: OfficeNamespaces.w);
+        final fill = _themedTableFill(
+          colors,
+          (name) =>
+              shading?.getAttribute(name, namespaceUri: OfficeNamespaces.w),
+        );
+        if (fill != null) table.properties.fillColor = fill;
+      }
       if (!_tablesWithOwnDirection.contains(table)) {
         table.properties.rightToLeft = marginStyle?.rightToLeft ?? false;
       }
@@ -3394,6 +3410,22 @@ class WordDeserializer {
       // known; native cells and the renderer store physical left/right sides.
       for (final row in table.rows) {
         for (final cell in row.cells) {
+          final cellXml = cell.nativeShadingXml;
+          if (colors.isNotEmpty &&
+              cellXml != null &&
+              cellXml.contains('themeFill')) {
+            final shading = WordPropertyIo.parse(cellXml, 'shd');
+            final fill = _themedTableFill(
+              colors,
+              (name) =>
+                  shading.getAttribute(name, namespaceUri: OfficeNamespaces.w),
+            );
+            if (fill != null) {
+              cell
+                ..directFillColor = fill
+                ..sourceFillColor = fill;
+            }
+          }
           final pad = cell.padding;
           if (pad != null && table.properties.rightToLeft) {
             cell.padding = (
@@ -5118,8 +5150,10 @@ class WordDeserializer {
     List<WmlTable> after,
     void Function() edit, {
     WordTableStylePreset? preset,
+    bool reassignStyle = false,
   }) {
     if (preset == null &&
+        !reassignStyle &&
         !after.any((table) => table.properties.styleId != null)) {
       edit();
       return;
@@ -5141,7 +5175,12 @@ class WordDeserializer {
         cascade.styles.putIfAbsent(style.id, style.definition);
       }
     }
-    cascade.editTableStructure(before, after, edit);
+    cascade.editTableStructure(
+      before,
+      after,
+      edit,
+      reassignStyle: reassignStyle || preset != null,
+    );
   }
 
   /// Omits reserved IDs already owned by a different native definition.
@@ -5155,8 +5194,67 @@ class WordDeserializer {
     ];
   }
 
+  List<WordDocumentTableStyle> documentTableStyles(WmlDocument document) {
+    final package = document.package;
+    if (package == null) return const [];
+    final cascade = _StyleCascade(this, document).._load();
+    final office = package.packageRelationships.firstByType(
+      RelationshipTypes.officeDocument,
+    );
+    final uri = office == null
+        ? '/word/document.xml'
+        : package.packageRelationships.resolve(office);
+    final definitions = _nativeTableStyles(package, uri, cascade.colors);
+    final ownPresets = {
+      for (final preset in WordTableStylePreset.values)
+        if (cascade.styles[preset.id] case final node?
+            when preset.matches(node))
+          preset.id,
+    };
+    final options = <WordDocumentTableStyle>[];
+    for (final entry in definitions.entries) {
+      if (ownPresets.contains(entry.key)) continue;
+      final style = _TableStyle.resolve(entry.key, definitions)!;
+      options.add((
+        id: entry.key,
+        label: entry.value.name ?? entry.key,
+        fills: Map.unmodifiable(style.fills),
+        rowBandSize: style.rowBandSize,
+        columnBandSize: style.columnBandSize,
+        cellSpacingTwips: style.cellSpacingTwips,
+      ));
+    }
+    return options;
+  }
+
+  static Map<String, _TableStyle> _nativeTableStyles(
+    OpcPackage package,
+    String uri,
+    Map<String, String> colors,
+  ) {
+    final rels = package.relationshipsFor(uri);
+    final rel = rels.firstByType(RelationshipTypes.styles);
+    final part = package.getPart(
+      rel == null ? '/word/styles.xml' : rels.resolve(rel),
+    );
+    return part == null
+        ? {}
+        : _TableStyle.readAll(part.readText(), colors: colors);
+  }
+
   /// Changes the style while retaining the table's resolved geometry.
-  void setTableStylePreset(WmlTable table, WordTableStylePreset preset) {
+  void setTableStylePreset(WmlTable table, WordTableStylePreset preset) =>
+      setDocumentTableStyle(table, (
+        id: preset.id,
+        label: preset.label,
+        fills: preset.fills,
+        rowBandSize: null,
+        columnBandSize: null,
+        cellSpacingTwips: null,
+      ));
+
+  /// Applies the document's named appearance while retaining table geometry.
+  void setDocumentTableStyle(WmlTable table, WordDocumentTableStyle style) {
     final props = table.properties;
     final source = props.sourcePropertiesXml;
     final direct = source == null
@@ -5164,23 +5262,24 @@ class WordDeserializer {
         : WordPropertyIo.parse(source, 'tblPr');
     bool hasDirect(String name) =>
         direct?.firstChild(name, namespaceUri: OfficeNamespaces.w) != null;
-    if (props.styleId != null) {
-      // These values were inherited from the old style. Author their
-      // effective values so changing the style keeps the table's geometry.
-      for (final key in ['tblCellMar', 'tblBorders', 'bidiVisual']) {
-        if (!hasDirect(key)) props.importedValues?.remove(key);
-      }
-    } else if (!hasDirect('tblLook')) {
+    for (final key in ['tblCellMar', 'tblBorders', 'bidiVisual']) {
+      if (!hasDirect(key)) props.importedValues?.remove(key);
+    }
+    if (props.styleId == null && !hasDirect('tblLook')) {
       props.styleLook = const WmlTableStyleLook();
     }
     if (!hasDirect('tblLook')) props.importedValues?.remove('tblLook');
     props
-      ..styleId = preset.id
-      ..styleFills = preset.fills
-      ..cellSpacingTwips ??= props.styleCellSpacingTwips
+      ..styleId = style.id
+      ..styleFills = style.fills
+      ..cellSpacingTwips ??=
+          props.styleCellSpacingTwips ??
+          (style.cellSpacingTwips == null ? null : 0)
       ..styleCellSpacingTwips = null;
-    if (!hasDirect('tblStyleRowBandSize')) props.styleRowBandSize = null;
-    if (!hasDirect('tblStyleColBandSize')) props.styleColumnBandSize = null;
+    if (!hasDirect('tblStyleRowBandSize'))
+      props.styleRowBandSize = style.rowBandSize;
+    if (!hasDirect('tblStyleColBandSize'))
+      props.styleColumnBandSize = style.columnBandSize;
     WordTable.refreshCellStyleFills(table);
   }
 
@@ -5565,11 +5664,35 @@ int? _tableBandSize(String? value) {
   return size != null && size >= 0 ? size : null;
 }
 
+String? _themedTableFill(
+  Map<String, String> colors,
+  String? Function(String) attribute,
+) {
+  final pattern = attribute('val');
+  if (pattern != null && pattern != 'clear') return null;
+  final color = colors[attribute('themeFill')];
+  if (color == null || !RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(color))
+    return null;
+  int? adjustment(String property) {
+    final value = attribute(property);
+    return value != null && RegExp(r'^[0-9a-fA-F]{2}$').hasMatch(value)
+        ? int.parse(value, radix: 16)
+        : null;
+  }
+
+  return adjustThemeLuminance(
+    int.parse(color, radix: 16),
+    shade: adjustment('themeFillShade'),
+    tint: adjustment('themeFillTint'),
+  ).toRadixString(16).padLeft(6, '0').toUpperCase();
+}
+
 /// The parts of a `styles.xml` table style the layout can draw.
 class _TableStyle {
   _TableStyle({this.basedOn});
 
   String? basedOn;
+  String? name;
   bool isDefault = false;
 
   /// Presence is separate from projection: an unsupported child declaration
@@ -5630,7 +5753,10 @@ class _TableStyle {
     return merged;
   }
 
-  static Map<String, _TableStyle> readAll(String xml) {
+  static Map<String, _TableStyle> readAll(
+    String xml, {
+    Map<String, String> colors = const {},
+  }) {
     final Map<String, _TableStyle> out = <String, _TableStyle>{};
     final XmlPullReader reader = WordMarkupCompatibilityReader(xml);
     String? id;
@@ -5719,6 +5845,12 @@ class _TableStyle {
         tablePropertiesDepth = null;
       } else if (current == null || !isTable) {
         continue;
+      } else if (name == 'name' &&
+          reader.namespaceUri == OfficeNamespaces.w &&
+          reader.depth == styleDepth! + 1 &&
+          val != null &&
+          val.trim().isNotEmpty) {
+        current.name = val.trim();
       } else if (name == 'tblPr' &&
           reader.namespaceUri == OfficeNamespaces.w &&
           styleDepth != null &&
@@ -5798,10 +5930,13 @@ class _TableStyle {
               (region == null &&
                   tablePropertiesDepth != null &&
                   reader.depth == tablePropertiesDepth + 1))) {
-        final fill = reader.getAttribute(
-          'fill',
-          namespaceUri: OfficeNamespaces.w,
-        );
+        final fill =
+            _themedTableFill(
+              colors,
+              (name) =>
+                  reader.getAttribute(name, namespaceUri: OfficeNamespaces.w),
+            ) ??
+            reader.getAttribute('fill', namespaceUri: OfficeNamespaces.w);
         if (val == 'nil') {
           current.fills[region ?? 'base'] = null;
         } else if (fill != null && RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(fill)) {

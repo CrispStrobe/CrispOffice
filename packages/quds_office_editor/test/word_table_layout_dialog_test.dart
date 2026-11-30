@@ -683,6 +683,67 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Table Styles applies a document style and undoes its inherited text',
+    (tester) async {
+      final package = OpcPackage.create(OpcPackageKind.word);
+      package
+          .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+          .writeText(
+            '<w:styles xmlns:w="${OfficeNamespaces.w}">'
+            '<w:style w:type="table" w:styleId="ProjectGrid"><w:name w:val="Project grid"/>'
+            '<w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr>'
+            '<w:tcPr><w:shd w:val="clear" w:fill="DDEEFF"/></w:tcPr>'
+            '</w:tblStylePr></w:style></w:styles>',
+          );
+      package
+          .relationshipsFor('/word/document.xml')
+          .add(type: RelationshipTypes.styles, target: 'styles.xml');
+      package
+          .getPart('/word/document.xml')!
+          .writeText(
+            '<w:document xmlns:w="${OfficeNamespaces.w}"><w:body>'
+            '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1500"/></w:tblGrid>'
+            '<w:tr><w:tc><w:p><w:r><w:rPr><w:i/></w:rPr><w:t>Heading</w:t></w:r></w:p></w:tc></w:tr>'
+            '</w:tbl></w:body></w:document>',
+          );
+      final controller = WordEditorController(
+        document: WordDeserializer().read(package),
+      );
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      final cell = table.rows.single.cells.single;
+      final run = (cell.blocks.single as WmlParagraph).inlines.single as WmlRun;
+      expect(run.properties.bold, isFalse);
+      await _show(
+        tester,
+        (context) => showWordTableStyleGallery(context, controller, table),
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Project grid'));
+      await tester.pumpAndSettle();
+      expect(table.properties.styleId, 'ProjectGrid');
+      expect(cell.fillColor, 'DDEEFF');
+      expect(run.properties.bold, isTrue);
+      expect(run.properties.italic, isTrue);
+      controller.undo();
+      expect(table.properties.styleId, isNull);
+      expect(cell.fillColor, isNull);
+      expect(run.properties.bold, isFalse);
+      expect(run.properties.italic, isTrue);
+      controller.redo();
+      expect(run.properties.bold, isTrue);
+      final saved = WordDeserializer().readBytes(controller.saveBytes());
+      final savedCell = saved.sections.single.blocks
+          .whereType<WmlTable>()
+          .single
+          .rows
+          .single
+          .cells
+          .single;
+      expect(savedCell.fillColor, 'DDEEFF');
+    },
+  );
+
   testWidgets('Cell Layout preserves native none borders when applied', (
     tester,
   ) async {

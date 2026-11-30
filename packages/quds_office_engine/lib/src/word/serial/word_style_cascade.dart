@@ -106,12 +106,7 @@ class _StyleCascade {
                     '000000';
         }
       }
-      colors.addAll({
-        'text1': colors['dk1'] ?? '000000',
-        'text2': colors['dk2'] ?? '000000',
-        'background1': colors['lt1'] ?? 'FFFFFF',
-        'background2': colors['lt2'] ?? 'FFFFFF',
-      });
+      _loadColorMapping(package, rels);
       for (final group
           in elements?.firstChild('fontScheme')?.childElements ??
               <XmlElement>[]) {
@@ -127,6 +122,59 @@ class _StyleCascade {
           if (script.localName == 'ea') fonts['${prefix}EastAsia'] = typeface;
         }
       }
+    }
+  }
+
+  void _loadColorMapping(OpcPackage package, RelationshipCollection rels) {
+    const nativeNames = {
+      'dark1': 'dk1',
+      'dark2': 'dk2',
+      'light1': 'lt1',
+      'light2': 'lt2',
+      'hyperlink': 'hlink',
+      'followedHyperlink': 'folHlink',
+    };
+    const roles = {
+      'text1': ('t1', 'dark1'),
+      'text2': ('t2', 'dark2'),
+      'background1': ('bg1', 'light1'),
+      'background2': ('bg2', 'light2'),
+      'hyperlink': ('hyperlink', 'hyperlink'),
+      'followedHyperlink': ('followedHyperlink', 'followedHyperlink'),
+    };
+    final settingsRel = rels.firstByType(RelationshipTypes.settings);
+    final settings = package.getPart(
+      settingsRel == null ? '/word/settings.xml' : rels.resolve(settingsRel),
+    );
+    final mapping = settings == null
+        ? null
+        : _wordChild(
+            XmlDocument.parse(settings.readText()).root,
+            'clrSchemeMapping',
+          );
+    final palette = Map<String, String>.of(colors);
+    for (final (role, (attribute, fallback)) in [
+      for (final entry in roles.entries) (entry.key, entry.value),
+      for (var index = 1; index <= 6; index++)
+        ('accent$index', ('accent$index', 'accent$index')),
+    ]) {
+      final key =
+          mapping?.getAttribute(attribute, namespaceUri: OfficeNamespaces.w) ??
+          fallback;
+      final color =
+          palette[nativeNames[key] ?? key] ??
+          palette[nativeNames[fallback] ?? fallback] ??
+          (role.startsWith('text')
+              ? '000000'
+              : role.startsWith('background')
+              ? 'FFFFFF'
+              : null);
+      if (color != null) colors[role] = color;
+    }
+    for (final entry in nativeNames.entries) {
+      if (entry.key == 'hyperlink' || entry.key == 'followedHyperlink')
+        continue;
+      if (palette[entry.value] case final color?) colors[entry.key] = color;
     }
   }
 
@@ -733,11 +781,12 @@ class _StyleCascade {
   void editTableStructure(
     List<WmlTable> before,
     List<WmlTable> after,
-    void Function() edit,
-  ) {
+    void Function() edit, {
+    bool reassignStyle = false,
+  }) {
     final oldLayers = <WmlParagraph, List<XmlElement>>{};
     for (final table in before) {
-      if (chain(table.properties.styleId).isEmpty) continue;
+      if (!reassignStyle && chain(table.properties.styleId).isEmpty) continue;
       final layers = _tableLayers(table);
       for (final (rowIndex, row) in table.rows.indexed) {
         final rowLayers = layers(rowIndex);
@@ -750,7 +799,7 @@ class _StyleCascade {
     }
     edit();
     for (final table in after) {
-      if (chain(table.properties.styleId).isEmpty) continue;
+      if (!reassignStyle && chain(table.properties.styleId).isEmpty) continue;
       final layers = _tableLayers(table);
       final columns = WordTable.columnCount(table);
       for (final (rowIndex, row) in table.rows.indexed) {

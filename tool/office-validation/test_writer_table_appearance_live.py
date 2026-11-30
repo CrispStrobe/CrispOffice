@@ -39,7 +39,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("--soffice", default="soffice")
-    parser.add_argument("--gallery", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gallery", action="store_true")
+    mode.add_argument("--theme", action="store_true")
+    parser.add_argument("--word-theme-pdf", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
 
@@ -56,6 +59,19 @@ def main():
 
         docx_pdf = work / "docx-pdf"
         odt_pdf = work / "odt-pdf"
+        if args.theme:
+            convert(odt_pdf, "pdf", "theme.odt")
+            colors = {"BFBFBF", "7F7F7F", "123456"}
+            files = [odt_pdf / "theme.pdf"]
+            if args.word_theme_pdf:
+                files.append(args.word_theme_pdf.resolve(strict=True))
+            for pdf in files:
+                assert check_colors(pdf, colors) == colors
+                assert {word.text for word in pdf_words(pdf)} == {
+                    f"R{row}C{col}" for row in range(6) for col in range(5)
+                }
+            print("The themed header, row band, and direct cell colors were rendered.")
+            return
         if args.gallery:
             convert(docx_pdf, "pdf", "gallery.docx")
             convert(odt_pdf, "pdf", "gallery.odt")

@@ -1003,7 +1003,16 @@ Map<WmlCellEdge, String> _edgeNames(_Label tr) => {
   WmlCellEdge.right: tr('Right', 'Rechts', 'يمين'),
 };
 
-/// Chooses a reusable shading style for a Writer table.
+typedef _TableStyleGalleryChoice = ({
+  String id,
+  String label,
+  Map<String, String?> fills,
+  int? rowBandSize,
+  int? columnBandSize,
+  WordTableStylePreset? preset,
+});
+
+/// Chooses a built-in or document-defined table style.
 Future<void> showWordTableStyleGallery(
   BuildContext context,
   WordEditorController controller,
@@ -1014,80 +1023,97 @@ Future<void> showWordTableStyleGallery(
   }
   final document = controller.document;
   final tr = _labels(controller);
-  final presets = WordDeserializer().availableTableStylePresets(document);
-  final selected = await showDialog<WordTableStylePreset>(
+  final deserializer = WordDeserializer();
+  final choices = <_TableStyleGalleryChoice>[
+    for (final preset in deserializer.availableTableStylePresets(document))
+      (
+        id: preset.id,
+        label: switch (preset) {
+          WordTableStylePreset.plain => tr('Plain', 'Schlicht', 'بسيط'),
+          WordTableStylePreset.slate => tr('Slate', 'Schiefer', 'أردوازي'),
+          WordTableStylePreset.ocean => tr('Ocean', 'Ozean', 'محيط'),
+          WordTableStylePreset.meadow => tr('Meadow', 'Wiese', 'مرج'),
+          WordTableStylePreset.sand => tr('Sand', 'Sand', 'رملي'),
+        },
+        fills: preset.fills,
+        rowBandSize: null,
+        columnBandSize: null,
+        preset: preset,
+      ),
+    for (final style in deserializer.documentTableStyles(document))
+      (
+        id: style.id,
+        label: style.label,
+        fills: style.fills,
+        rowBandSize: style.rowBandSize,
+        columnBandSize: style.columnBandSize,
+        preset: null,
+      ),
+  ];
+  final selected = await showDialog<_TableStyleGalleryChoice>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(controller.config.strings.tableStyles),
-      scrollable: true,
       content: SizedBox(
         width: 424,
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (presets.isEmpty)
-              Text(
-                tr(
-                  'This document uses all of the preset style names.',
-                  'Dieses Dokument verwendet alle Namen der Formatvorlagen.',
-                  'يستخدم هذا المستند جميع أسماء الأنماط الجاهزة.',
-                ),
-              ),
-            for (final preset in presets)
-              Semantics(
-                selected: table.properties.styleId == preset.id,
-                child: OutlinedButton(
-                  style: table.properties.styleId == preset.id
-                      ? OutlinedButton.styleFrom(
-                          side: BorderSide(
-                            color: Theme.of(context).colorScheme.primary,
-                            width: 2,
-                          ),
-                        )
-                      : null,
-                  onPressed: () => Navigator.pop(context, preset),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _TableStylePreview(preset, table.properties.styleLook),
-                        const SizedBox(height: 4),
-                        Text(switch (preset) {
-                          WordTableStylePreset.plain => tr(
-                            'Plain',
-                            'Schlicht',
-                            'بسيط',
-                          ),
-                          WordTableStylePreset.slate => tr(
-                            'Slate',
-                            'Schiefer',
-                            'أردوازي',
-                          ),
-                          WordTableStylePreset.ocean => tr(
-                            'Ocean',
-                            'Ozean',
-                            'محيط',
-                          ),
-                          WordTableStylePreset.meadow => tr(
-                            'Meadow',
-                            'Wiese',
-                            'مرج',
-                          ),
-                          WordTableStylePreset.sand => tr(
-                            'Sand',
-                            'Sand',
-                            'رملي',
-                          ),
-                        }),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
+        height: math.min(
+          math.min(324, math.max(1, (choices.length / 3).ceil()) * 88.0),
+          MediaQuery.sizeOf(context).height * 0.53,
         ),
+        child: choices.isEmpty
+            ? Text(
+                tr(
+                  'This document has no available table styles.',
+                  'Für dieses Dokument sind keine Tabellenformatvorlagen verfügbar.',
+                  'لا توجد أنماط جداول متاحة لهذا المستند.',
+                ),
+              )
+            : GridView.builder(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 142,
+                  mainAxisExtent: 80,
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8,
+                ),
+                itemCount: choices.length,
+                itemBuilder: (context, index) {
+                  final choice = choices[index];
+                  final selected = table.properties.styleId == choice.id;
+                  return Semantics(
+                    selected: selected,
+                    child: Tooltip(
+                      message: choice.label,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          side: selected
+                              ? BorderSide(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  width: 2,
+                                )
+                              : null,
+                        ),
+                        onPressed: () => Navigator.pop(context, choice),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _TableStylePreview(
+                              choice,
+                              table.properties.styleLook,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              choice.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
       ),
       actions: [
         TextButton(
@@ -1097,15 +1123,18 @@ Future<void> showWordTableStyleGallery(
       ],
     ),
   );
-  if (selected != null && identical(document, controller.document)) {
-    controller.applyTableStylePreset(table, selected);
+  if (selected == null || !identical(document, controller.document)) return;
+  if (selected.preset case final preset?) {
+    controller.applyTableStylePreset(table, preset);
+  } else {
+    controller.applyDocumentTableStyle(table, selected.id);
   }
 }
 
 class _TableStylePreview extends StatelessWidget {
-  const _TableStylePreview(this.preset, this.look);
+  const _TableStylePreview(this.choice, this.look);
 
-  final WordTableStylePreset preset;
+  final _TableStyleGalleryChoice choice;
   final WmlTableStyleLook look;
 
   @override
@@ -1118,7 +1147,9 @@ class _TableStylePreview extends StatelessWidget {
       grid: [20, 20, 20],
       properties: WmlTableProps()
         ..styleLook = look
-        ..styleFills = preset.fills,
+        ..styleRowBandSize = choice.rowBandSize
+        ..styleColumnBandSize = choice.columnBandSize
+        ..styleFills = choice.fills,
       rows: [
         for (var row = 0; row < 4; row++)
           WmlTableRow(cells: List.generate(3, (_) => WmlTableCell())),
