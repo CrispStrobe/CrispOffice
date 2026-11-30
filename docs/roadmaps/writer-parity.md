@@ -536,6 +536,10 @@ python3 -B tool/office-validation/test_writer_scalar_functions_live.py \
     dart run test test/odt_table_formulas_test.dart)
 ```
 
+The [Office document workspace roadmap](office-document-workspace.md) tracks
+opening multiple Writer files, cross-format tabs, and native windows across
+the suite.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
