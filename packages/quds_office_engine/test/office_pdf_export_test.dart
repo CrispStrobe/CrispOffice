@@ -888,6 +888,53 @@ void main() {
     },
   );
 
+  test('landscape Arial fit uses whole-point width and refits auto rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        orientation: SmlPageOrientation.landscape,
+        fitToPage: true,
+      )
+      ..printArea = SmlRange.parse('A1:C3')
+      ..importedDefaultRowHeightPx = 17;
+    for (final (column, width) in [260.0, 270.0, 338.0].indexed) {
+      sheet.setColumnWidth(column, width * 4 / 3);
+    }
+    for (final (row, label) in ['X', 'Y', 'Z'].indexed) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = label
+        ..fontSize = 10;
+    }
+    sheet.cellA1('B2')
+      ..value = ' '
+      ..fontSize = 10
+      ..wrapText = true;
+    sheet.cellA1('C3')
+      ..value = 12
+      ..fontSize = 10
+      ..wrapText = true;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(pdf.pageCount, 1);
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final first = marks.singleWhere((mark) => mark.text == 'X');
+    final second = marks.singleWhere((mark) => mark.text == 'Y');
+    final third = marks.singleWhere((mark) => mark.text == 'Z');
+    expect(first.size, closeTo(8.4, .01));
+    expect(second.y - first.y, closeTo(14 * .84, .01));
+    expect(third.y - second.y, closeTo(13 * .84, .01));
+  });
+
   test('imported worksheet fits text and cells at the same small scale', () {
     final sheet = SmlWorksheet(
       name: 'Wide',
@@ -5019,6 +5066,44 @@ void main() {
       _inflated(bytes).join(),
       matches(RegExp(r' m\s+[-.\d]+ [-.\d]+ l\s+S')),
     );
+  });
+
+  test('only the unstyled rich run inherits the cell underline', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2"><font/><font><u/><sz val="11"/><name val="Arial"/></font></fonts>
+  <cellXfs count="2"><xf fontId="0"/><xf fontId="1"/></cellXfs>
+</styleSheet>''');
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t>Heading</t></r>'
+      '<r><rPr><rFont val="Arial"/><sz val="11"/></rPr><t>\nDetail</t></r>'
+      '</si></sst>',
+    );
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 160)
+      ..setRowHeight(0, 64);
+    sheet.cellA1('A1')
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0)
+      ..styleIndex = 1;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final marks = pdf.displayList(0).ops;
+    final line = marks.whereType<PdfStrokePath>().single;
+    final heading = marks.whereType<PdfDrawText>().firstWhere(
+      (mark) => mark.text.startsWith('H'),
+    );
+    final detail = marks.whereType<PdfDrawText>().firstWhere(
+      (mark) => mark.text.startsWith('D'),
+    );
+    expect(line.points.first.y, inExclusiveRange(heading.y, detail.y));
   });
 
   test('XLSX PDF extracts a single-line mixed-weight label as one string', () {

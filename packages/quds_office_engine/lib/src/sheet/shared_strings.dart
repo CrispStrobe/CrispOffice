@@ -82,7 +82,8 @@ enum SmlRunVerticalPosition { baseline, superscript, subscript }
 /// A font override for one segment of an XLSX cell.
 class SmlRichStringRun {
   SmlRichStringRun._(this.text, XmlElement? properties)
-    : family = properties?.firstChild('rFont')?.getAttribute('val'),
+    : inheritsCellFont = properties == null,
+      family = properties?.firstChild('rFont')?.getAttribute('val'),
       size = _readSize(properties),
       bold = _readFlag(properties, 'b'),
       italic = _readFlag(properties, 'i'),
@@ -99,6 +100,9 @@ class SmlRichStringRun {
       );
 
   final String text;
+
+  /// Whether this run uses the cell font because it has no run properties.
+  final bool inheritsCellFont;
   final String? family;
   final double? size;
   final bool? bold;

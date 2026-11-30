@@ -1533,6 +1533,24 @@ abstract final class OfficePdfExport {
     final bool rtl = sheet.rightToLeft;
     final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
     final fitWidth = options.fitOverride == true ? 1 : setup?.fitToWidth ?? 1;
+    final authoredFit =
+        authoredRows && setup?.fitToPage == true && options.fitOverride == null;
+    final nativeFittedArialRows =
+        useGridOrigin &&
+        authoredFit &&
+        normalFontFamily == 'arial' &&
+        normalFont?.sizePoints == 10 &&
+        setup.paperSize == 9 &&
+        options.marginOverride == null &&
+        options.paperOverride == null;
+    final singlePageArialLandscapeFit =
+        nativeFittedArialRows &&
+        setup.orientation == SmlPageOrientation.landscape &&
+        fitWidth == 1 &&
+        setup.fitToHeight == 1 &&
+        !options.fitWidthOnly &&
+        options.landscapeOverride == null &&
+        !rtl;
     bool wraps(SmlCell cell, String text) =>
         text.contains('\n') ||
         (cell.wrapText ?? book.styles?.wrapAt(cell.styleIndex) ?? false);
@@ -1638,7 +1656,15 @@ abstract final class OfficePdfExport {
       final runs = <_SheetLabelRun>[];
       for (final run in rich.runs) {
         if (run.text.isEmpty) continue;
-        final base = run.size ?? cell.fontSize;
+        final familyName = run.family ?? family;
+        final authoredSize = run.size ?? cell.fontSize;
+        // The fitted Arial grid paints half-point headings at 10 points.
+        final base =
+            singlePageArialLandscapeFit &&
+                familyName?.trim().toLowerCase() == 'arial' &&
+                authoredSize == 9.5
+            ? authoredSize.roundToDouble()
+            : authoredSize;
         final position = run.verticalPosition;
         // Excel reduces and positions scripts in whole points before zoom.
         final scriptSize = math.max(1.0, (base * 2 / 3).floorToDouble());
@@ -1654,13 +1680,15 @@ abstract final class OfficePdfExport {
                   ? base
                   : scriptSize) *
               scale,
-          family: run.family ?? family,
+          family: familyName,
           // A run with its own face has its own font style. An absent
           // bold or italic flag on such a run means regular, not inherited.
           bold: run.bold ?? (run.family == null && cell.fontBold),
           italic: run.italic ?? (run.family == null && italic),
           color: conditionalColor ?? (run.rgb.isEmpty ? color : run.rgb),
-          underline: run.underline,
+          underline: run.inheritsCellFont
+              ? book.styles?.underlineAt(cell.styleIndex) ?? 'none'
+              : run.underline,
           baselineOffset: offset * scale,
         ));
       }
@@ -1879,16 +1907,6 @@ abstract final class OfficePdfExport {
     final calibri11Grid =
         normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
     final calibri1495Grid = calibri11Grid && (gridDefault - 14.95).abs() < 1e-8;
-    final authoredFit =
-        authoredRows && setup?.fitToPage == true && options.fitOverride == null;
-    final nativeFittedArialRows =
-        useGridOrigin &&
-        authoredFit &&
-        normalFontFamily == 'arial' &&
-        normalFont?.sizePoints == 10 &&
-        setup.paperSize == 9 &&
-        options.marginOverride == null &&
-        options.paperOverride == null;
     final fitHeight = options.fitWidthOnly
         ? 0
         : options.fitOverride == true
@@ -2275,7 +2293,16 @@ abstract final class OfficePdfExport {
             shown.number == null &&
             rich.isEmpty &&
             (isPrintFont11(cell, 'arial') || isPrintFont11(cell, 'calibri'));
-        final measured = textOnArialGrid
+        final fittedArialText =
+            singlePageArialLandscapeFit &&
+            native &&
+            shown.number == null &&
+            rich.isEmpty &&
+            cell.fontSize == 10 &&
+            family?.trim().toLowerCase() == 'arial';
+        final measured = fittedArialText
+            ? lines * (nativeLineAdvance(largest) + 1)
+            : textOnArialGrid
             ? lines * (isPrintFont11(cell, 'calibri') ? 16 : 15)
             : centeredCalibri
             ? lines * nativeLineAdvance(largest)
@@ -2430,6 +2457,27 @@ abstract final class OfficePdfExport {
           (usesSheetDefault && sheet.importedDefaultRowHeightIsCustom)) {
         return points;
       }
+      // A wrapped text cell can grow a default-height row even when Excel
+      // did not store an automatic height. A text space still counts.
+      if (singlePageArialLandscapeFit &&
+          usesSheetDefault &&
+          !explicitHeight &&
+          (sheet.rows[row]?.cells.values.any(
+                (cell) =>
+                    cell.value is String &&
+                    cell.asString.isNotEmpty &&
+                    cell.fontSize == 10 &&
+                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                        'arial' &&
+                    wraps(cell, cell.asString) &&
+                    cell.ref.col >= minCol &&
+                    cell.ref.col <= maxCol &&
+                    !sheet.isColumnHidden(cell.ref.col) &&
+                    sheet.mergeAtRef(cell.ref) == null,
+              ) ??
+              false)) {
+        return automaticRowHeight(row, points);
+      }
       if (usesSheetDefault &&
           !explicitHeight &&
           arial11Grid &&
@@ -2524,6 +2572,11 @@ abstract final class OfficePdfExport {
     ];
 
     final double usableW = pageW - left - right - gutter;
+    // This fitted grid uses the same whole-point width for scale, page
+    // packing and clipping. The paper itself retains its physical size.
+    final double fittedPageWidth = singlePageArialLandscapeFit
+        ? pageW.roundToDouble() - left.floor() - right.floor() - gutter
+        : usableW;
     final double usableH =
         pageH - top - bottom - band - (setup == null ? 16 : 0);
     var scale = fixedPrintPercent.clamp(10, 400) / 100;
@@ -2540,9 +2593,8 @@ abstract final class OfficePdfExport {
       final needH = rowPts.fold<double>(0, (a, b) => a + b);
       scale = 1;
       if (fitWidth > 0 && needW > 0) {
-        // Excel allows a two-point horizontal clearance on each authored
-        // fit-to-page band before rounding the scale to a whole percentage.
-        // Its A3 print geometry uses whole points for the paper and margins.
+        // Most authored fit jobs reserve a two-point clearance before
+        // rounding the scale. A3 also uses whole-point paper and margins.
         final authoredWidth =
             setup?.paperSize == 8 &&
                 options.paperOverride == null &&
@@ -2551,6 +2603,7 @@ abstract final class OfficePdfExport {
             : usableW;
         final width = switch (options.fitOverride) {
           true => usableW - 0.01,
+          null when singlePageArialLandscapeFit => fittedPageWidth,
           null when authoredFit && fitHeight > 0 => math.max(
             0.0,
             authoredWidth - 2,
@@ -2737,7 +2790,7 @@ abstract final class OfficePdfExport {
     final firstPackedRow = dataRowPts.isEmpty ? minRow : dataMinRow;
     final List<({int start, int end})> colBands = _packSheetAxis(
       colPts,
-      usableW,
+      fittedPageWidth,
       breaksBefore: useManualBreaks
           ? sheet.importedColumnPageBreaks
                 .map((column) => column - minCol)
@@ -3005,8 +3058,15 @@ abstract final class OfficePdfExport {
                 textScale < 1;
             final scaledRightFooter = useScaledBand && footer && usesArial10;
             final scaledLeftHeader = useScaledBand && !footer;
+            final fittedRightHeader =
+                singlePageArialLandscapeFit &&
+                usesArialPageGrid &&
+                !footer &&
+                slot == 2 &&
+                usesArial10;
             final nativeScale =
-                nativeArialPageBands ||
+                fittedRightHeader ||
+                    nativeArialPageBands ||
                     scaledRightFooter ||
                     scaledLeftHeader ||
                     independentFooter
@@ -3063,6 +3123,9 @@ abstract final class OfficePdfExport {
                             totalWidth,
                       _ => (headerLeft / textScale).round() * textScale,
                     }
+                  : fittedRightHeader
+                  ? ((pageW - headerRight) / textScale).floor() * textScale -
+                        totalWidth
                   : scaledRightFooter
                   ? ((pageW / textScale).floor() -
                                 (headerRight / textScale).floor()) *
@@ -3166,7 +3229,7 @@ abstract final class OfficePdfExport {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
             printLeft = (left + 1e-9).floorToDouble() + 1;
-          } else if (snapScaledArialOrigin) {
+          } else if (snapScaledArialOrigin || singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (snapScaledChartGrid ||
               (fit && arial12Grid && options.fitOverride == null)) {
@@ -3216,7 +3279,7 @@ abstract final class OfficePdfExport {
         final printedWidth = math.min(
           oversizedNativeBand
               ? math.max(0.0, imageableRight - gridLeft)
-              : usableW,
+              : fittedPageWidth,
           bandWidth,
         );
         final printedLeft = rtl ? gridRight - printedWidth : gridLeft;
@@ -4034,7 +4097,29 @@ abstract final class OfficePdfExport {
                       stored.fontSize == 10 &&
                       merge == null;
                   final topRule = styles?.bordersAt(stored.styleIndex)?.top;
-                  final authoredLineBottom = scaledArialBottom
+                  final fittedRichHeading =
+                      singlePageArialLandscapeFit &&
+                      wrap &&
+                      stored.fontSize == 9.5 &&
+                      family == 'arial' &&
+                      rich.isNotEmpty &&
+                      textVertical == SmlVAlign.bottom;
+                  final compactFittedHeading =
+                      singlePageArialLandscapeFit &&
+                      wrap &&
+                      textVertical == SmlVAlign.bottom &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      rich.isEmpty &&
+                      merge == null &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r) &&
+                      spanH < 2 * (nativeLineAdvance(10) + 1) * scale &&
+                      shown.text.contains('\n');
+                  final authoredLineBottom =
+                      fittedRichHeading || compactFittedHeading
+                      ? y + spanH - 3 * scale
+                      : scaledArialBottom
                       ? y +
                             spanH -
                             (3 + ((topRule?.widthPoints ?? 0) >= 1.5 ? 2 : 0)) *
