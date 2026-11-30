@@ -1411,7 +1411,10 @@ final class _OdtReader {
     final lineWidths = List<String?>.filled(4, null);
     for (final style in styles.styleChain('table-cell', styleName)) {
       final numberStyle = _attr(style, 'data-style-name', _style);
-      if (numberStyle != null) {
+      // Writer also attaches the owner's number style to empty covered cells.
+      // The covered cell's attributes and lack of content are checked first.
+      if (numberStyle != null &&
+          !_is(element, odfTableNamespace, 'covered-table-cell')) {
         if (!_tableNumericTypes.contains(
           _attr(element, 'value-type', odfOfficeNamespace),
         )) {

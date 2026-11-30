@@ -174,7 +174,7 @@ void main() {
     },
   );
 
-  testWidgets('a comparison beside a compound merge stays editable in ODT', (
+  testWidgets('a Boolean formula can reference a compound merge in ODT', (
     tester,
   ) async {
     WmlTableCell cell(String text, {WmlVMerge merge = WmlVMerge.none}) =>
@@ -190,7 +190,7 @@ void main() {
       rows: [
         WmlTableRow(
           cells: [
-            cell('Merged', merge: WmlVMerge.restart)..gridSpan = 2,
+            cell('2', merge: WmlVMerge.restart)..gridSpan = 2,
             cell('4'),
           ],
         ),
@@ -212,7 +212,7 @@ void main() {
     await tester.pumpWidget(
       QudsOfficeStudioApp(
         home: SuiteWorkspace(
-          initialWord: (name: 'Merged formula comparison', document: doc),
+          initialWord: (name: 'Merged cell formula', document: doc),
           ribbonPreferences: preferences,
           settingsStore: StudioSettingsStore(
             backend: MemoryStudioSettingsBackend(),
@@ -237,7 +237,7 @@ void main() {
     await _frames(tester);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Formula'),
-      '=C1+2<3*3',
+      '=AND(C1+2<3*3,B2=2)',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
     await _frames(tester);
@@ -251,7 +251,7 @@ void main() {
     expect(saved.rows.last.cells.first.vMerge, WmlVMerge.cont);
     expect(
       WordTableFormulas.field(saved.rows.last.cells.last)?.fieldInstruction,
-      '=(C1 + 2)<(3 * 3)',
+      '=AND((C1 + 2)<(3 * 3),(A1)=(2))',
     );
     final source = saved.rows.first.cells.last.blocks.single as WmlParagraph;
     (source.inlines.single as WmlRun).text = '12';

@@ -17,7 +17,10 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--affixes", action="store_true",
                        help="Verify the currency and percentage fixture")
-    group.add_argument("--formula-case", choices=("vertical", "horizontal", "wide", "sqrt", "compare"))
+    group.add_argument(
+        "--formula-case",
+        choices=("vertical", "horizontal", "merge-logic", "wide", "sqrt", "compare"),
+    )
     args = parser.parse_args()
     source = args.fixture.resolve(strict=True)
     output = args.resaved.resolve()
@@ -27,7 +30,13 @@ def main():
         before, after = b">5</text:span>", b">8</text:span>"
         original_text = "12 4 9 24 25 5 10 21 19"
         changed_text = "12 4 12 24 25 8 16 21 28"
-        field_count = 3
+        field_count = 5
+    elif args.formula_case == "merge-logic":
+        filename = "merge-logic-changed.odt"
+        before, after = b">5</text:span>", b">8</text:span>"
+        original_text = "6 5 12 1 1 0 13"
+        changed_text = "9 8 18 0 0 1 19"
+        field_count = 6
     elif args.formula_case == "horizontal":
         filename = "horizontal-changed.odt"
         before, after = b">20</text:span>", b">25</text:span>"

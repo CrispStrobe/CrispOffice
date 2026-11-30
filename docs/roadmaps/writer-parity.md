@@ -1071,9 +1071,8 @@ in Cell Layout and verified it after a DOCX save and ODT reopen.
 
 ### Editable ODT formulas beside vertical merges
 
-- Formulas in unmerged cells of a fixed-column table remain editable when
-  they reference individual unmerged cells, including dependencies on
-  other editable formulas. Ranges, references to merged cells, and their
+- Formulas in an unmerged cell of a fixed-column table can reference other
+  unmerged cells, including other editable formulas. Ranges and their
   dependents keep their displayed results on export. In the merged-table
   range probe, LibreOffice displayed the expected sum on open and saved
   a different numeric result even with numeric source cells.
@@ -1111,9 +1110,8 @@ The test can reopen the resulting ODTs through the matching
   grid coordinates before evaluating dependencies.
 - Writer's case-sensitive column names after Z are translated in scalar
   references and range endpoints. Writer's `a1` and `b1` correspond to
-  Word's `AA1` and `AB1` in an unmerged row. References into a vertical
-  merge and ranges in any merged table continue to export as cached text,
-  including fields that depend on them.
+  Word's `AA1` and `AB1` in an unmerged row. Ranges in any merged table
+  continue to export as cached text, including fields that depend on them.
   [LibreOffice cell name implementation](https://github.com/LibreOffice/core/blob/master/sw/source/core/table/swtable.cxx)
 - LibreOffice Writer 26.8.2.2 recalculated four fields in the horizontal
   merge fixture and two in the wide table. Its wide-table ODT resave
@@ -1132,6 +1130,30 @@ Generate `horizontal.odt` and `wide.odt` with
 and both macOS ribbon tests passed, including a comparison beside a
 compound merge.
 
+### Formulas in vertical merge owners and Boolean expressions
+
+- The opening cell of a vertical merge can contain a live formula in ODT.
+  Word's references to covered slots translate to the opening cell's Writer
+  address. Import resolves formulas that reference that opening cell and
+  rejects direct references to covered rows, which returned zero in the
+  LibreOffice probe. Ranges in merged tables still export as cached text.
+- Standalone Word `AND`, `OR`, and `NOT` fields exchange as Writer logical
+  operators. Grouping preserves the order of arithmetic and comparisons
+  inside each operand. Nested logical operations remain outside this subset.
+  [LibreOffice Writer formula operators](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
+- LibreOffice Writer 26.8.2.2 recalculated and resaved six active fields
+  in the combined fixture and five in the vertical reference fixture.
+  CrispOffice reopened both resaves and recalculated after another edit.
+  LibreOffice's resave shares the opening cell's number style with the
+  empty continuation. CrispOffice accepts that style on the covered cell.
+
+Generate `merge-logic.odt` with `test/odt_table_formulas_test.dart` using
+`CRISP_WRITER_ODT_MERGE_LOGIC_FIXTURE`. Run
+`tool/office-validation/test_writer_number_formats_live.py` with
+`--formula-case merge-logic` and replay its resave with
+`CRISP_LIBREOFFICE_ODT_MERGE_LOGIC_RESULT`. All 353 focused engine tests
+and both macOS ribbon tests passed.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -1144,5 +1166,5 @@ compound merge.
    remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
-   localized formula separators, references into vertical merges, and
-   ranges in merged tables.
+   localized formula separators, nested logical expressions, and ranges
+   in merged tables.

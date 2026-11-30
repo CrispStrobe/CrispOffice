@@ -71,6 +71,24 @@ Uint8List _change(Uint8List original, String Function(String) transform) {
 }
 
 void main() {
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_MERGE_LOGIC_RESULT']
+      case final path?) {
+    test(
+      'Writer resaves Boolean formulas and the opener of a vertical merge',
+      () async {
+        final doc = await OdtDocumentReader.readBytes(
+          File(path).readAsBytesSync(),
+        );
+        final table = _table(doc);
+        expect(_run(table, 0, 0).text, '9');
+        expect(_run(table, 1, 3).text, '19');
+        _run(table, 0, 1).text = '4';
+        expect(WordTableFormulas.refresh(doc), isTrue);
+        expect(_run(table, 1, 3).text, '10');
+      },
+    );
+  }
+
   if (Platform.environment['CRISP_LIBREOFFICE_ODT_HORIZONTAL_FORMULA_RESULT']
       case final path?) {
     test(
@@ -214,7 +232,8 @@ void main() {
     expect(WordTableFormulas.refresh(doc), isTrue);
     final bytes = OdtDocumentWriter.writeBytes(doc);
     final xml = _content(bytes);
-    expect('table:formula='.allMatches(xml), hasLength(3));
+    expect('table:formula='.allMatches(xml), hasLength(5));
+    expect(xml, contains('&lt;A1&gt; * 2'));
     expect(xml, contains('table:number-rows-spanned="2"'));
     if (Platform.environment['CRISP_WRITER_ODT_VERT_FORMULA_FIXTURE']
         case final path?) {
@@ -225,8 +244,8 @@ void main() {
     final saved = _table(reopened);
     expect(saved.rows[0].cells.first.vMerge, WmlVMerge.restart);
     expect(saved.rows[1].cells.first.vMerge, WmlVMerge.cont);
-    expect(_run(saved, 0, 3).fieldInstruction, isNull);
-    expect(_run(saved, 0, 4).fieldInstruction, isNull);
+    expect(_run(saved, 0, 3).fieldInstruction, '=A1 * 2');
+    expect(_run(saved, 0, 4).fieldInstruction, '=D1 + 1');
     expect(_run(saved, 1, 3).fieldInstruction, isNull);
     expect(_run(saved, 1, 3).text, '21');
     _run(saved, 1, 1).text = '8';
@@ -246,6 +265,96 @@ void main() {
       );
     }
   });
+
+  test(
+    'vertical merge owners and Boolean fields stay active through DOCX and ODT',
+    () async {
+      final table = WmlTable(
+        grid: [80, 80, 80, 80],
+        rows: [
+          WmlTableRow(
+            cells: [
+              _cell('0', code: '=B1+1')..vMerge = WmlVMerge.restart,
+              _cell('5'),
+              _cell('0', code: '=A2*2'),
+              _cell('0', code: '=AND(A1>5,B1<8)'),
+            ],
+          ),
+          WmlTableRow(
+            cells: [
+              _cell('')..vMerge = WmlVMerge.cont,
+              _cell('0', code: '=OR(B1=5;A2>10)'),
+              _cell('0', code: '=NOT((A2<=8))'),
+              _cell('0', code: '=C1+B2+C2'),
+            ],
+          ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      final ordinary = OdtDocumentWriter.writeBytes(doc);
+      for (final bytes in [
+        ordinary,
+        OdtDocumentWriter.writeEditableZoteroBytes(doc),
+      ]) {
+        final xml = _content(bytes);
+        expect('table:formula='.allMatches(xml), hasLength(6));
+        expect(xml, contains('&lt;A1&gt; * 2'));
+        expect(xml, isNot(contains('&lt;A2&gt;')));
+        expect(xml, contains(' AND '));
+        expect(xml, contains(' OR '));
+        expect(xml, contains('NOT ('));
+        final imported = await OdtDocumentReader.readBytes(bytes);
+        final word = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(imported),
+        );
+        final native = _table(word);
+        expect(_run(native, 0, 0).fieldInstruction, '=B1 + 1');
+        expect(_run(native, 0, 3).text, '1');
+        expect(_run(native, 1, 3).text, '13');
+        _run(native, 0, 1).text = '8';
+        expect(WordTableFormulas.refresh(word), isTrue);
+        expect(_run(native, 0, 3).text, '0');
+        expect(_run(native, 1, 3).text, '19');
+      }
+      if (Platform.environment['CRISP_WRITER_ODT_MERGE_LOGIC_FIXTURE']
+          case final path?) {
+        File(path).writeAsBytesSync(ordinary);
+      }
+      _run(table, 0, 0).fieldInstruction = r'=B1+1 \# "0"';
+      final sharedStyle = _change(OdtDocumentWriter.writeBytes(doc), (xml) {
+        final ownerStyle = RegExp(
+          r'table:number-rows-spanned="2" table:style-name="([^"]+)"',
+        ).firstMatch(xml)![1]!;
+        return xml.replaceFirst(
+          RegExp(r'<table:covered-table-cell[^>]*/>'),
+          '<table:covered-table-cell table:style-name="$ownerStyle"/>',
+        );
+      });
+      final withCoveredStyle = _table(
+        await OdtDocumentReader.readBytes(sharedStyle),
+      );
+      expect(_run(withCoveredStyle, 0, 0).fieldInstruction, r'=B1 + 1 \# "0"');
+      expect(withCoveredStyle.rows[1].cells.first.vMerge, WmlVMerge.cont);
+    },
+  );
+
+  test(
+    'Writer Boolean imports handle grouped operands and bound their syntax',
+    () {
+      expect(WordTableOdtFormulas.importExpression('0 or 1'), '=OR(0,1)');
+      expect(WordTableOdtFormulas.importExpression('NOT <A1>'), '=NOT(A1)');
+      expect(
+        WordTableOdtFormulas.importExpression('( <A1> + 2 G 3 ) and 1'),
+        isNull,
+      );
+      expect(WordTableOdtFormulas.importExpression('1 AND 2 OR 0'), isNull);
+    },
+  );
 
   test(
     'horizontal spans translate Writer box names and retain live fields',

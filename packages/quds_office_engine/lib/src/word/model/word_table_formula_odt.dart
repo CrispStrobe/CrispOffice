@@ -88,7 +88,33 @@ abstract final class WordTableOdtFormulas {
     r'^SQRT(?=\s|\()\s*(.+)$',
     caseSensitive: false,
   );
+  static final _wordLogicalCall = RegExp(r'^(AND|OR|NOT)\s*\((.*)\)$');
+  static final _writerLogical = RegExp(
+    r'^(.+?)\s+(AND|OR)\s+(.+)$',
+    caseSensitive: false,
+  );
+  static final _writerNot = RegExp(
+    r'^NOT(?=\s|\()\s*(.+)$',
+    caseSensitive: false,
+  );
   static final _parenthesis = RegExp(r'[()]');
+
+  static List<String> _wordArguments(String source, _FormulaSyntax syntax) {
+    final parts = <String>[];
+    var depth = 0;
+    var start = 0;
+    for (final match in syntax.lexer.allMatches(source)) {
+      final token = match[0]!.trimLeft();
+      if (token == '(') depth++;
+      if (token == ')') depth--;
+      if (depth == 0 && (token == ',' || token == ';')) {
+        parts.add(source.substring(start, match.start).trim());
+        start = match.end;
+      }
+    }
+    parts.add(source.substring(start).trim());
+    return parts;
+  }
 
   static int? _roundPlaces(String number) {
     final places = int.parse(number.replaceAll(_whiteSpace, ''));
@@ -163,9 +189,6 @@ abstract final class WordTableOdtFormulas {
     ),
   );
 
-  static bool _hasHorizontalSpans(WmlTable table) =>
-      table.rows.any((row) => row.cells.any((cell) => cell.gridSpan > 1));
-
   /// Translates editable fields with numeric caches, keyed by their cell.
   static Map<
     WmlTableCell,
@@ -189,18 +212,14 @@ abstract final class WordTableOdtFormulas {
             OdtFormulaNumberStyle? numberStyle,
           })
         >{};
-    final calculation = _Calculation(
-      table,
-      separators: separators,
-      rejectVerticalMergeReferences: true,
-    );
+    final calculation = _Calculation(table, separators: separators);
     var unlockedFields = 0;
     for (final (row, record) in table.rows.indexed) {
       for (final (column, cell) in record.cells.indexed) {
         final run = WordTableFormulas.field(cell);
         if (run == null || run.fieldLocked) continue;
         unlockedFields++;
-        if (cell.vMerge != WmlVMerge.none ||
+        if (cell.vMerge == WmlVMerge.cont ||
             run.hyperlink != null ||
             run.inlineVisual != null ||
             run.noteRefId != null ||
@@ -246,7 +265,6 @@ abstract final class WordTableOdtFormulas {
             table,
             separators: separators,
             editableFields: candidates.keys.toSet(),
-            rejectVerticalMergeReferences: true,
           )
         : null;
     return {
@@ -269,7 +287,38 @@ abstract final class WordTableOdtFormulas {
     int column, {
     bool allowRound = true,
     bool allowRanges = true,
+    bool allowLogical = true,
   }) {
+    final syntax = _FormulaSyntax.forExpression(source, calculation.separators);
+    if (allowLogical && allowRound) {
+      final logical = _wordLogicalCall.firstMatch(source);
+      if (logical != null) {
+        final operator = logical[1]!;
+        final parts = _wordArguments(logical[2]!, syntax);
+        final unary = operator == 'NOT';
+        if (parts.length != (unary ? 1 : 2) ||
+            parts.any((part) => part.isEmpty)) {
+          return null;
+        }
+        final operands = <String>[];
+        for (final part in parts) {
+          final argument = _singleGroup(part)
+              ? part.substring(1, part.length - 1).trim()
+              : part;
+          final operand = _toOdt(
+            argument,
+            calculation,
+            row,
+            column,
+            allowRanges: allowRanges,
+            allowLogical: false,
+          );
+          if (operand == null) return null;
+          operands.add('( $operand )');
+        }
+        return unary ? 'NOT ${operands.single}' : operands.join(' $operator ');
+      }
+    }
     final round = allowRound ? _wordRound.firstMatch(source) : null;
     if (round != null) {
       final places = _roundPlaces(round[2]!);
@@ -284,7 +333,6 @@ abstract final class WordTableOdtFormulas {
       );
       return argument == null ? null : '( $argument ) ROUND $places';
     }
-    final syntax = _FormulaSyntax.forExpression(source, calculation.separators);
     final lexer = syntax.lexer;
     final result = <String>[];
     var depth = 0;
@@ -402,7 +450,39 @@ abstract final class WordTableOdtFormulas {
     return translated == null ? null : '($translated)^0.5';
   }
 
-  static String? _fromOdt(String source, {bool allowRound = true}) {
+  static String? _writerLogicalOperand(String source) {
+    final operand = source.trim();
+    if (_singleGroup(operand)) {
+      return _fromOdt(
+        operand.substring(1, operand.length - 1).trim(),
+        allowLogical: false,
+      );
+    }
+    if (_Calculation._number(operand) != null ||
+        (_reference.stringMatch(operand) == operand &&
+            !operand.contains(':'))) {
+      return _fromOdt(operand, allowLogical: false);
+    }
+    return null;
+  }
+
+  static String? _fromOdt(
+    String source, {
+    bool allowRound = true,
+    bool allowLogical = true,
+  }) {
+    if (allowLogical && allowRound) {
+      if (_writerLogical.firstMatch(source) case final logical?) {
+        final left = _writerLogicalOperand(logical[1]!);
+        final right = _writerLogicalOperand(logical[3]!);
+        if (left == null || right == null) return null;
+        return '${logical[2]!.toUpperCase()}($left,$right)';
+      }
+      if (_writerNot.firstMatch(source) case final not?) {
+        final operand = _writerLogicalOperand(not[1]!);
+        return operand == null ? null : 'NOT($operand)';
+      }
+    }
     final round = allowRound ? _writerRound.firstMatch(source) : null;
     if (round != null) {
       final places = _roundPlaces(round[1]!);
@@ -534,11 +614,8 @@ abstract final class WordTableOdtFormulas {
     if (fields.isEmpty) return true;
     if (!WordTable.supportsGridAddressing(table)) return false;
     final hasMerges = _hasMerges(table);
-    final calculation = _Calculation(
-      table,
-      rejectVerticalMergeReferences: true,
-    );
-    if (_hasHorizontalSpans(table)) {
+    final calculation = _Calculation(table);
+    if (hasMerges) {
       // Translate every field before evaluating any of their dependencies.
       for (final (row, column) in fields) {
         final run = WordTableFormulas.field(table.rows[row].cells[column]);
@@ -556,7 +633,9 @@ abstract final class WordTableOdtFormulas {
           final token = match[0]!.trimLeft();
           if (!WordTableFormulas._address.hasMatch(token)) continue;
           final box = calculation._cell(token);
-          if (box == null || box.$2 >= calculation._grid.bands[box.$1].length) {
+          if (box == null ||
+              box.$2 >= calculation._grid.bands[box.$1].length ||
+              table.rows[box.$1].cells[box.$2].vMerge == WmlVMerge.cont) {
             return false;
           }
           final gridColumn = calculation._grid.bands[box.$1][box.$2].start;
@@ -574,7 +653,7 @@ abstract final class WordTableOdtFormulas {
     return fields.every((position) {
       final (row, column) = position;
       final cell = table.rows[row].cells[column];
-      if (cell.vMerge != WmlVMerge.none) return false;
+      if (cell.vMerge == WmlVMerge.cont) return false;
       final run = WordTableFormulas.field(cell);
       if (run == null) return false;
       final code = WordTableFormulas._code(
