@@ -524,6 +524,31 @@ abstract final class SheetDrawingIo {
     if (series == null) return;
     _applyTitleStyle(chart?.firstChild('title'), visual.chart);
     _applyLegendStyle(chart, visual.chart);
+    final labels = series.firstChild('dLbls') ?? pie?.firstChild('dLbls');
+    final labelStyle = labels
+        ?.firstChild('txPr')
+        ?.firstChild('p')
+        ?.firstChild('pPr')
+        ?.firstChild('defRPr');
+    final labelSize = int.tryParse(labelStyle?.getAttribute('sz') ?? '');
+    if (labelSize != null && labelSize >= 600 && labelSize <= 3600) {
+      visual.chart.dataLabelSize = labelSize / 100;
+    }
+    visual.chart.dataLabelFamily = labelStyle
+        ?.firstChild('latin')
+        ?.getAttribute('typeface');
+    final legend = chart?.firstChild('legend');
+    final overlay = legend?.firstChild('overlay')?.getAttribute('val');
+    visual.chart.spreadsheetPieLayout =
+        labels?.firstChild('dLblPos')?.getAttribute('val') == 'bestFit' &&
+        overlay != '1' &&
+        overlay != 'true' &&
+        legend?.firstChild('layout')?.firstChild('manualLayout') == null &&
+        chart
+                ?.firstChild('plotArea')
+                ?.firstChild('layout')
+                ?.firstChild('manualLayout') ==
+            null;
     final explicit = <int, String>{};
     for (final point in series.childrenNamed('dPt')) {
       final index = int.tryParse(

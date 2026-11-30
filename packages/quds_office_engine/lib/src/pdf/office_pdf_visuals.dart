@@ -348,12 +348,20 @@ abstract final class OfficePdfVisuals {
       if (slice.label.isEmpty) continue;
       final angle = slice.start + slice.sweep / 2;
       final distance = radius * (slice.sweep < .22 ? 1.10 : .73);
-      drawText(
+      final size = visual.chart.dataLabelSize ?? 9;
+      final family = visual.chart.dataLabelFamily;
+      final advance = family != null || visual.chart.dataLabelSize != null
+          ? (measure?.call(slice.label, size, false, family) ??
+                slice.label.length * size * .5)
+          : slice.label.length * 4.0;
+      chartText(
         slice.label,
-        cx + distance * math.cos(angle) - slice.label.length * 2,
-        cy + distance * math.sin(angle) + 3,
-        9,
+        cx + distance * math.cos(angle) - advance / 2,
+        cy + distance * math.sin(angle) + size / 3,
+        size,
         '222222',
+        false,
+        family,
       );
     }
     for (final entry in layout.legend) {
@@ -361,18 +369,17 @@ abstract final class OfficePdfVisuals {
       final top = y + entry.y;
       canvas.save();
       canvas.clipRect(left, top, entry.width, layout.legendRowHeight);
-      final key = math.min(6.0, layout.legendSize * .7);
       canvas.fillRect(
-        left + 2,
-        top + (layout.legendRowHeight - key) / 2,
-        key,
-        key,
+        left + layout.legendKeyX,
+        top + layout.legendKeyY,
+        layout.legendKeySize,
+        layout.legendKeySize,
         entry.point.color,
       );
       chartText(
         entry.point.label,
-        left + 10,
-        top + layout.legendSize + 1,
+        left + layout.legendTextX,
+        top + layout.legendBaseline,
         layout.legendSize,
         '333333',
         false,

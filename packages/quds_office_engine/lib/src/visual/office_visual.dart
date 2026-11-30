@@ -256,6 +256,9 @@ class ChartDisplay {
     this.titleFamily,
     this.legendSize,
     this.legendFamily,
+    this.dataLabelSize,
+    this.dataLabelFamily,
+    this.spreadsheetPieLayout = false,
     this.categoryTitle = '',
     this.valueTitle = '',
     this.gapWidth = 120,
@@ -301,6 +304,15 @@ class ChartDisplay {
   /// Typeface of native legend text.
   String? legendFamily;
 
+  /// Point size of authored chart data labels.
+  double? dataLabelSize;
+
+  /// Typeface of authored chart data labels.
+  String? dataLabelFamily;
+
+  /// Whether this pie uses the spreadsheet's automatic bottom legend layout.
+  bool spreadsheetPieLayout;
+
   /// categoryTitle API.
   String categoryTitle;
 
@@ -336,6 +348,9 @@ class ChartDisplay {
     titleFamily: titleFamily,
     legendSize: legendSize,
     legendFamily: legendFamily,
+    dataLabelSize: dataLabelSize,
+    dataLabelFamily: dataLabelFamily,
+    spreadsheetPieLayout: spreadsheetPieLayout,
     categoryTitle: categoryTitle,
     valueTitle: valueTitle,
     gapWidth: gapWidth,
@@ -401,6 +416,7 @@ class OfficeChartLegend {
     ChartTextMeasure? measure,
     bool vertical = false,
     double keyWidth = 14,
+    bool spreadsheetBottom = false,
   }) {
     fontSize = size;
     if (labels.isEmpty || width <= keyWidth || maxHeight <= 0) return;
@@ -413,7 +429,16 @@ class OfficeChartLegend {
     var columns = vertical
         ? 1
         : math.min(labels.length, (width / keyWidth).floor());
+    final wrappedSpreadsheetLegend =
+        spreadsheetBottom &&
+        natural.fold(0.0, (sum, advance) => sum + advance) > width;
+    final widest = wrappedSpreadsheetLegend ? natural.reduce(math.max) : 0.0;
+    if (wrappedSpreadsheetLegend) {
+      columns = (width / widest).floor().clamp(1, columns);
+    }
     List<double> columnWidths(int count) {
+      // A wrapped spreadsheet legend aligns its keys in equal columns.
+      if (wrappedSpreadsheetLegend) return List.filled(count, widest);
       final widths = List.filled(count, 0.0);
       for (final (index, measured) in natural.indexed) {
         final col = index % count;
@@ -429,7 +454,8 @@ class OfficeChartLegend {
       widths = columnWidths(columns);
     }
     final rows = (labels.length / columns).ceil();
-    rowHeight = math.min(size + 3, maxHeight / rows);
+    final preferredRowHeight = spreadsheetBottom ? size * 1.8083 : size + 3;
+    rowHeight = math.min(preferredRowHeight, maxHeight / rows);
     fontSize = math.min(size, math.max(1, rowHeight - 2));
     final offsets = <double>[vertical ? 0 : math.max(0, (width - total()) / 2)];
     for (final slot in widths) {
@@ -470,6 +496,10 @@ class OfficePieLayout {
     ChartTextMeasure? measure,
   }) {
     final chart = visual.chart;
+    final nativeBottom =
+        chart.spreadsheetPieLayout &&
+        chart.showLegend &&
+        chart.legendPos == ChartLegendPos.bottom;
     final points = visual.points
         .where((point) => point.value.isFinite && point.value >= 0)
         .toList();
@@ -479,6 +509,8 @@ class OfficePieLayout {
     var right = width - 8;
     var top = titleLines.isEmpty ? 6.0 : titleSize * titleLines.length + 10;
     var bottom = height - 6;
+    var plotFill = .4;
+    var plotPadding = 3.0;
     if (chart.showLegend && points.isNotEmpty && right > left) {
       final side =
           chart.legendPos == ChartLegendPos.left ||
@@ -487,19 +519,49 @@ class OfficePieLayout {
       final available = right - left;
       final grid = OfficeChartLegend(
         points.map((point) => point.label).toList(),
-        width: side ? available * .35 : available,
-        maxHeight: (bottom - top) * (side ? 1 : .45),
+        width: side
+            ? available * .35
+            : nativeBottom
+            ? width * .90
+            : available,
+        maxHeight:
+            (bottom - top) *
+            (side
+                ? 1
+                : nativeBottom
+                ? .8
+                : .45),
         size: chart.legendSize ?? 8,
         family: chart.legendFamily,
         measure: measure,
         vertical: side,
+        keyWidth: nativeBottom ? 13 : 14,
+        spreadsheetBottom: nativeBottom,
       );
       legendSize = grid.fontSize;
       legendRowHeight = grid.rowHeight;
       final above = chart.legendPos == ChartLegendPos.top;
       final onLeft = chart.legendPos == ChartLegendPos.left;
-      final legendX = side && !onLeft ? right - available * .35 : left;
-      final legendY = above || side ? top : bottom - grid.height;
+      final singleRow = grid.height == grid.rowHeight;
+      final legendX = side && !onLeft
+          ? right - available * .35
+          : nativeBottom
+          ? width * .05 + .35 * legendSize
+          : left;
+      final legendY = above || side
+          ? top
+          : bottom - grid.height - (nativeBottom && singleRow ? 1.5 : 0);
+      if (nativeBottom) {
+        legendKeySize = legendSize * .55;
+        legendKeyX = 0;
+        legendKeyY = (grid.rowHeight - legendKeySize) / 2 + legendSize * .15;
+        legendTextX = legendSize * .786;
+        legendBaseline = grid.rowHeight / 2 + legendSize * .48;
+      } else {
+        legendKeySize = math.min(6.0, legendSize * .7);
+        legendKeyY = (grid.rowHeight - legendKeySize) / 2;
+        legendBaseline = legendSize + 1;
+      }
       for (final entry in grid.entries) {
         legend.add((
           point: points[entry.index],
@@ -514,6 +576,13 @@ class OfficePieLayout {
         } else {
           right -= available * .35 + 6;
         }
+      } else if (nativeBottom) {
+        // The pie fits within its plot after the title, legend and room for
+        // outside data labels have been reserved.
+        top = titleSize * titleLines.length + legendSize * 2.5545;
+        bottom = legendY - legendSize * 1.107;
+        plotFill = .4375;
+        plotPadding = 0;
       } else if (above) {
         top += grid.height;
       } else {
@@ -522,7 +591,10 @@ class OfficePieLayout {
     }
     cx = (left + right) / 2;
     cy = (top + bottom) / 2;
-    radius = math.max(0, math.min(right - left, bottom - top) * .4 - 3);
+    radius = math.max(
+      0,
+      math.min(right - left, bottom - top) * plotFill - plotPadding,
+    );
     if (points.isEmpty || radius == 0) return;
     final largest = points.fold(
       0.0,
@@ -582,6 +654,12 @@ class OfficePieLayout {
 
   /// Legend row height used by both renderers.
   double legendRowHeight = 12;
+
+  double legendKeySize = 0;
+  double legendKeyX = 2;
+  double legendKeyY = 0;
+  double legendTextX = 10;
+  double legendBaseline = 9;
 
   /// Chart title size in points.
   late final double titleSize;

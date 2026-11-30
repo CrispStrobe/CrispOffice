@@ -595,26 +595,30 @@ abstract final class PaintOfficeVisual {
           height: 12,
         ),
         slice.label,
-        fontSize: 9,
-        fontFamily: fontFamily,
+        fontSize: visual.chart.dataLabelSize ?? 9,
+        fontFamily: visual.chart.dataLabelFamily ?? fontFamily,
       );
     }
     for (final entry in layout.legend) {
       final left = rect.left + entry.x;
       final top = rect.top + entry.y;
-      final key = math.min(6.0, layout.legendSize * .7);
       canvas.drawRect(
         Rect.fromLTWH(
-          left + 2,
-          top + (layout.legendRowHeight - key) / 2,
-          key,
-          key,
+          left + layout.legendKeyX,
+          top + layout.legendKeyY,
+          layout.legendKeySize,
+          layout.legendKeySize,
         ),
         Paint()..color = _hex(entry.point.color),
       );
       _label(
         canvas,
-        Rect.fromLTWH(left + 10, top, entry.width - 10, layout.legendRowHeight),
+        Rect.fromLTWH(
+          left + layout.legendTextX,
+          top,
+          entry.width - layout.legendTextX,
+          layout.legendRowHeight,
+        ),
         entry.point.label,
         fontSize: layout.legendSize,
         fontFamily: visual.chart.legendFamily ?? fontFamily,

@@ -216,7 +216,9 @@ void main() {
 <c:chartSpace xmlns:c="${OfficeNamespaces.c}" xmlns:a="${OfficeNamespaces.a}">
 <c:chart><c:plotArea><c:pieChart><c:ser>
 <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="112233"/></a:solidFill></c:spPr></c:dPt>
-<c:dLbls><c:showPercent val="1"/></c:dLbls>
+<c:dLbls><c:txPr><a:bodyPr/><a:lstStyle/><a:p>
+<a:pPr><a:defRPr sz="1000"><a:latin typeface="Calibri"/></a:defRPr></a:pPr>
+</a:p></c:txPr><c:dLblPos val="bestFit"/><c:showPercent val="1"/></c:dLbls>
 <c:cat><c:strLit><c:pt idx="0"><c:v>Retail</c:v></c:pt><c:pt idx="1"><c:v>Parts</c:v></c:pt></c:strLit></c:cat>
 <c:val><c:numLit><c:pt idx="0"><c:v>25</c:v></c:pt><c:pt idx="1"><c:v>75</c:v></c:pt></c:numLit></c:val>
 </c:ser><c:firstSliceAng val="90"/></c:pieChart></c:plotArea>
@@ -226,6 +228,9 @@ void main() {
       SheetSerializer().writeBytes(book),
     );
     final visual = reopened.firstSheet.drawings.single.visual;
+    expect(visual.chart.dataLabelSize, 10);
+    expect(visual.chart.dataLabelFamily, 'Calibri');
+    expect(visual.chart.spreadsheetPieLayout, isTrue);
     final layout = OfficePieLayout(visual, 300, 200);
     expect(layout.slices.map((slice) => slice.label), ['25%', '75%']);
     expect(layout.slices.first.start, 0);
@@ -243,6 +248,51 @@ void main() {
     ].join();
     expect(content, contains('25%'));
     expect(content, contains('75%'));
+  });
+
+  test('automatic XLSX bottom legends reserve the fitted number of rows', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.chartPie,
+      title: 'Annual expenses',
+      chart: ChartDisplay(
+        spreadsheetPieLayout: true,
+        titleSize: 18,
+        legendSize: 10,
+        showPercent: true,
+      ),
+      points: [
+        for (final name in ['A', 'B', 'C', 'D', 'E', 'F'])
+          ChartPoint(label: name, value: 1),
+      ],
+    );
+    const advances = [61.5, 48.4, 63.1, 43.9, 109.1, 91.0];
+    double measure(String text, double size, bool bold, String? family) =>
+        text.length == 1 ? advances[text.codeUnitAt(0) - 65] : 120;
+
+    for (final (width, height, rows, radius) in [
+      (235.0, 259.0, 6, 39.325),
+      (390.0, 185.0, 3, 30.683),
+      (390.0, 315.0, 3, 87.558),
+      (451.0, 259.0, 2, 70.970),
+      (510.0, 259.0, 2, 70.970),
+      (570.0, 259.0, 1, 78.225),
+    ]) {
+      final layout = OfficePieLayout(visual, width, height, measure: measure);
+      expect(layout.legend.map((entry) => entry.y).toSet(), hasLength(rows));
+      expect(layout.legend.map((entry) => entry.point.label), [
+        'A',
+        'B',
+        'C',
+        'D',
+        'E',
+        'F',
+      ]);
+      expect(layout.radius, closeTo(radius, .03));
+      if (rows == 2) {
+        final x = layout.legend.take(3).map((entry) => entry.x).toList();
+        expect(x[1] - x[0], closeTo(x[2] - x[1], .001));
+      }
+    }
   });
 
   test(
