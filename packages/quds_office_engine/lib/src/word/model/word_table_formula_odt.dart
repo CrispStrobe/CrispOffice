@@ -14,7 +14,7 @@ abstract final class WordTableOdtFormulas {
   );
   static final _range = RegExp(r'[A-Z]+[1-9][0-9]*\s*:\s*[A-Z]+[1-9][0-9]*');
   static final _odtToken = RegExp(
-    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+|[-+*/()|])',
+    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+|[-+*/^%()|])',
   );
 
   static bool _rectangular(WmlTable table) {
@@ -123,9 +123,7 @@ abstract final class WordTableOdtFormulas {
         result.add(token);
       } else if (token == ',' || token == ';') {
         result.add('|');
-      } else if ('+-*/()'.contains(token) || double.tryParse(token) != null) {
-        result.add(token);
-      } else {
+      } else if (!_appendArithmetic(result, token)) {
         return null;
       }
     }
@@ -160,23 +158,64 @@ abstract final class WordTableOdtFormulas {
       final match = _odtToken.matchAsPrefix(source, start);
       if (match == null) return null;
       offset = match.end;
-      final token = match[0]!;
+      final token = match[0]!.trim();
       if (token == 'MEAN') {
         result.add('AVERAGE');
       } else if (token == '|') {
         result.add(',');
       } else if (_sharedAggregates.contains(token) ||
-          _sharedScalars.contains(token) ||
-          '+-*/()'.contains(token) ||
-          double.tryParse(token) != null) {
+          _sharedScalars.contains(token)) {
         result.add(token);
-      } else {
+      } else if (!_appendArithmetic(result, _nativeOperators[token] ?? token)) {
         return null;
       }
     }
     final code =
         '=${result.join(' ').replaceAllMapped(RegExp(r'\s*([(),])\s*'), (match) => match[1]!)}';
     return _FormulaInstruction.parse(code) == null ? null : code;
+  }
+
+  static const _nativeOperators = {
+    'ADD': '+',
+    'SUB': '-',
+    'MUL': '*',
+    'DIV': '/',
+    'POW': '^',
+    'PHD': '%',
+  };
+  static final _functionName = RegExp(r'^[A-Z]+$');
+
+  static bool _appendArithmetic(List<String> tokens, String token) {
+    final last = tokens.lastOrNull ?? '';
+    if (token == '%') {
+      // Writer consumes this suffix in the numeric-literal production.
+      if (_Calculation._number(last) == null) return false;
+    } else if (token == '^') {
+      if (!_canPowerBase(tokens, last)) return false;
+    } else if (!'+-*/()'.contains(token) &&
+        _Calculation._number(token) == null) {
+      return false;
+    }
+    tokens.add(token);
+    return true;
+  }
+
+  static bool _canPowerBase(List<String> tokens, String last) {
+    if (last != ')') {
+      return _Calculation._number(last) != null ||
+          WordTableFormulas._address.hasMatch(last) ||
+          (last.startsWith('<') && !last.contains(':'));
+    }
+    // Writer accepts a grouped expression before a power. Its prefix
+    // functions use a different production unless explicitly grouped.
+    var depth = 0;
+    for (var i = tokens.length - 1; i >= 0; i--) {
+      if (tokens[i] == ')') depth++;
+      if (tokens[i] == '(' && --depth == 0) {
+        return i == 0 || !_functionName.hasMatch(tokens[i - 1]);
+      }
+    }
+    return false;
   }
 
   /// Rejects unsupported or malformed active formulas at the import boundary.

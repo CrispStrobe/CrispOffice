@@ -253,6 +253,94 @@ void main() {
     },
   );
 
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_OPERATOR_RESULT']
+      case final path?) {
+    test('LibreOffice-resaved operators remain editable', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(
+        [for (var i = 1; i < 4; i++) _run(table, 0, i).text],
+        ['36', '3', '-36'],
+      );
+      _run(table, 0, 0).text = '8';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(
+        [for (var i = 1; i < 4; i++) _run(table, 0, i).text],
+        ['64', '4', '-64'],
+      );
+    });
+  }
+
+  test('power and literal percent exchange as editable ODT formulas', () async {
+    final table = WmlTable(
+      grid: [75, 75, 75, 75],
+      rows: [
+        WmlTableRow(
+          cells: [
+            _cell('4'),
+            _cell('0', code: '=A1^2'),
+            _cell('0', code: '=A1*50%'),
+            _cell('0', code: '=-A1^2'),
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final bytes = OdtDocumentWriter.writeBytes(doc);
+    if (Platform.environment['CRISP_WRITER_ODT_OPERATOR_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+    }
+    for (final source in [
+      bytes,
+      _change(
+        bytes,
+        (xml) => xml
+            .replaceAll(' ^ 2', ' POW 2')
+            .replaceAll(' * 50 %', ' MUL 50 PHD'),
+      ),
+    ]) {
+      final reopened = await OdtDocumentReader.readBytes(source);
+      final output = _table(reopened);
+      expect(
+        [for (var i = 1; i < 4; i++) _run(output, 0, i).text],
+        ['16', '2', '-16'],
+      );
+      _run(output, 0, 0).text = '6';
+      expect(WordTableFormulas.refresh(reopened), isTrue);
+      expect(
+        [for (var i = 1; i < 4; i++) _run(output, 0, i).text],
+        ['36', '3', '-36'],
+      );
+    }
+
+    for (final (input, expected) in [
+      ('<A1> DIV 2 ADD 3 SUB 1', '=A1 / 2 + 3 - 1'),
+      ('(ABS(<A1>)) POW 2', '=(ABS(A1))^ 2'),
+    ]) {
+      final code = WordTableOdtFormulas.importExpression(input);
+      expect(code?.replaceAll(' ', ''), expected.replaceAll(' ', ''));
+    }
+    expect(WordTableOdtFormulas.importExpression('<A1> %'), isNull);
+    expect(WordTableOdtFormulas.importExpression('ABS(<A1>) ^ 2'), isNull);
+    expect(WordTableOdtFormulas.importExpression('50 % ^ 2'), isNull);
+    for (final code in ['=A1%', '=ABS(A1)^2', '=50%^2']) {
+      _run(table, 0, 1).fieldInstruction = code;
+      WordTableFormulas.refresh(doc);
+      expect(
+        WordTableOdtFormulas.export(table),
+        isNot(contains(table.rows[0].cells[1])),
+      );
+    }
+  });
+
   test('custom numeric pictures export their visible cached results', () {
     final document = _fixture();
     final run = _run(_table(document), 0, 2);

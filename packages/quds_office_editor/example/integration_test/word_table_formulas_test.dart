@@ -78,11 +78,23 @@ void main() {
       await clickCommand('Recalculate Formulas');
       expect(WordTableFormulas.field(cells.last)?.text, '10');
 
+      await clickCommand('Table Formula…');
+      const code = r'=ROUND(A1/B1,2)+MOD(A1,B1) \# "000.##"';
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Formula'),
+        code,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+      expect(WordTableFormulas.field(cells.last)?.text, '003.33');
+
       final reopened = WordDeserializer().readBytes(word.saveBytes());
       final saved = reopened.sections.single.blocks
           .whereType<WmlTable>()
           .single;
-      expect(WordTableFormulas.field(saved.rows.last.cells.single)?.text, '10');
+      final field = WordTableFormulas.field(saved.rows.last.cells.single);
+      expect(field?.text, '003.33');
+      expect(field?.fieldInstruction, code);
       await tester.pumpWidget(const SizedBox.shrink());
       await _frames(tester);
     },

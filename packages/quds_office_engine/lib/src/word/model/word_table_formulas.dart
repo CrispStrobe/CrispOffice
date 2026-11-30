@@ -151,14 +151,7 @@ abstract final class WordTableFormulas {
   ) {
     if (value == null || !value.isFinite) return null;
     if (instruction?.picture case final picture?) {
-      if (_FormulaInstruction.commaPicture(picture)) {
-        final pattern = picture.replaceAllMapped(
-          RegExp(r'[.,]'),
-          (match) => match[0] == ',' ? '.' : ',',
-        );
-        return NumberFormat(pattern, 'de_DE').format(value);
-      }
-      return NumberFormat(picture, 'en_US').format(value);
+      return _renderPicture(value, picture);
     }
     if (value == 0) return '0';
     var result = double.parse(value.toStringAsPrecision(15)).toString();
@@ -168,6 +161,36 @@ abstract final class WordTableFormulas {
       separators,
     );
     return syntax.decimal == ',' ? result.replaceFirst('.', ',') : result;
+  }
+
+  static String _renderPicture(double value, String picture) {
+    final comma = _FormulaInstruction.commaPicture(picture);
+    final pattern = comma
+        ? picture.replaceAllMapped(
+            RegExp(r'[.,]'),
+            (match) => match[0] == ',' ? '.' : ',',
+          )
+        : picture;
+    final formatted = NumberFormat(
+      pattern,
+      comma ? 'de_DE' : 'en_US',
+    ).format(value);
+    final point = pattern.indexOf('.');
+    if (point < 0 || !pattern.contains('#', point)) return formatted;
+
+    // In a Word numeric picture, unused # positions are spaces. The picture
+    // keeps its decimal mark even if every fractional position is unused.
+    final suffix = pattern.endsWith('%') ? '%' : '';
+    final end = formatted.length - suffix.length;
+    final number = formatted.substring(0, end);
+    final decimal = comma ? ',' : '.';
+    final visiblePoint = number.lastIndexOf(decimal);
+    final visiblePlaces = visiblePoint < 0
+        ? 0
+        : number.length - visiblePoint - 1;
+    final slots = pattern.length - point - 1 - suffix.length;
+    final padding = ' ' * math.max(0, slots - visiblePlaces);
+    return '${visiblePoint < 0 ? '$number$decimal' : number}$padding$suffix';
   }
 }
 

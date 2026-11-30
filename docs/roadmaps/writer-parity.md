@@ -551,6 +551,43 @@ python3 -B tool/office-validation/test_writer_scalar_functions_live.py \
     dart run test test/odt_table_formulas_test.dart)
 ```
 
+### Rounding, remainders, and editable ODT operators
+
+- Table formulas accept `ROUND(value, places)` and `MOD(dividend, divisor)`.
+  ROUND handles negative precision and rounds halfway cases away from zero.
+  Fractional precision truncates toward zero. MOD's result follows the sign of
+  the dividend. Microsoft Word for macOS confirmed these behaviors, including
+  signed divisors and decimal remainders. DOCX retains the field instructions.
+  [Word table formula functions](https://support.microsoft.com/en-gb/word/use-a-formula-in-a-word-table)
+- Numeric pictures accept leading zero positions such as `000` and fractional
+  optional positions such as `0.##` and `000,##`. Unused optional positions
+  display spaces and keep the decimal mark, matching the live Word probe.
+  [Word numeric format switches](https://support.microsoft.com/en-au/word/format-field-results)
+- ODT exchange keeps supported powers and literal percentages editable and
+  reads Writer's arithmetic aliases, including `POW`, `PHD`, `MUL`, and `DIV`.
+  The common subset includes plain or grouped power bases and percent suffixes
+  on number literals. Unsupported syntax exports the displayed result.
+  LibreOffice recalculated all three operator fields after a source-cell edit
+  with stale caches, then saved them as active ODT fields.
+  [LibreOffice Writer arithmetic operators](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
+- Passed 594 engine tests, including reopening the LibreOffice-saved fields
+  and recalculating them from another edit, and 28 editor tests. The live
+  macOS ribbon test entered a combined ROUND and MOD field and verified
+  its numeric picture and instruction after DOCX reopen.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_ODT_OPERATOR_FIXTURE="$fixture_dir/operators.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+python3 -B tool/office-validation/test_writer_operators_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/operators.odt" "$fixture_dir/resaved"
+(cd packages/quds_office_engine &&
+  CRISP_LIBREOFFICE_ODT_OPERATOR_RESULT="$fixture_dir/resaved/changed-operators.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+```
+
 The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
@@ -563,6 +600,6 @@ the suite.
    partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
-3. Advanced table formulas. Add the remaining numeric functions and richer
-   numeric pictures. Expand active ODT exchange to include more operators,
+3. Advanced table formulas. Add defined-name and bookmark evaluation and more
+   numeric pictures. Extend editable ODT exchange to more functions,
    localized number styles, and merged grids.

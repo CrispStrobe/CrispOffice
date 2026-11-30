@@ -352,6 +352,65 @@ void main() {
     },
   );
 
+  test('ROUND, MOD and optional digits recalculate through DOCX', () {
+    final table = WmlTable(
+      grid: [80, 90, 80],
+      rows: [
+        WmlTableRow(cells: [_cell('7'), _cell('3'), _cell('')]),
+      ],
+    );
+    String? preview(String code) =>
+        WordTableFormulas.preview(table, 0, 2, code);
+    for (final (code, expected) in [
+      ('=ROUND(123.456,2)', '123.46'),
+      ('=ROUND(1.005,2)', '1.01'),
+      ('=ROUND(-2.5,0)', '-3'),
+      ('=ROUND(125,-1)', '130'),
+      ('=ROUND(-125,-1)', '-130'),
+      ('=ROUND(125,-1.5)', '130'),
+      ('=ROUND(1.2345,1.5)', '1.2'),
+      ('=ROUND(9.5E-12,12)', '1e-11'),
+      ('=MOD(A1,B1)', '1'),
+      ('=MOD(B1,A1)', '3'),
+      ('=MOD(-7,3)', '-1'),
+      ('=MOD(7,-3)', '1'),
+      ('=MOD(7.5,2)', '1.5'),
+      (r'=1.20 \# "000.##"', '001.2 '),
+      (r'=4 \# "0.##"', '4.  '),
+      (r'=12.345 \# "000,##"', '012,35'),
+    ]) {
+      expect(preview(code), expected, reason: code);
+    }
+    for (final code in ['=ROUND(1)', '=MOD(7,0)']) {
+      expect(preview(code), isNull, reason: code);
+    }
+    expect(
+      WordTableFormulas.preview(
+        table,
+        0,
+        2,
+        '=ROUND(1,005;2)',
+        separators: (decimal: ',', list: ';'),
+      ),
+      '1,01',
+    );
+    const code = r'=ROUND(A1/B1,2)+MOD(A1,B1) \# "000.##"';
+    final result = _paragraph(table.rows.single.cells.last);
+    (result.inlines.single as WmlRun).fieldInstruction = code;
+    final document = _document(table);
+    expect(WordTableFormulas.refresh(document), isTrue);
+    final reopened = WordDeserializer().readBytes(
+      WordSerializer().writeBytes(document),
+    );
+    final cells = _table(reopened).rows.single.cells;
+    final saved = WordTableFormulas.field(cells.last)!;
+    expect(saved.fieldInstruction, code);
+    expect(saved.text, '003.33');
+    (_paragraph(cells.first).inlines.single as WmlRun).text = '8';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(saved.text, '004.67');
+  });
+
   test('numeric pictures survive DOCX while references use full precision', () {
     final formatted = _cell('0', code: r'=A1/3 \# "#,##0.00" \* MERGEFORMAT');
     final dependent = _cell('0', code: '=B1*3');

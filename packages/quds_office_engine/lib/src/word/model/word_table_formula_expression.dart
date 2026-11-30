@@ -10,9 +10,13 @@ class _FormulaInstruction {
     r'^=([^\\]+?)(?:\s*\\#\s*(?:"([^"]+)"|(\S+)))?(?:\s*\\\*\s+MERGEFORMAT)?$',
     caseSensitive: false,
   );
-  static final _picture = RegExp(r'^(?:0|#,##0)(?:\.0{1,8}#{0,8})?%?$');
+  static final _picture = RegExp(
+    r'^(?:0{1,8}|#,##0)(?:\.(?:0{1,8}#{0,8}|#{1,8}))?%?$',
+  );
 
-  static final _commaPicture = RegExp(r'^(?:0|#\.##0)(?:,0{1,8}#{0,8})?$');
+  static final _commaPicture = RegExp(
+    r'^(?:0{1,8}|#\.##0)(?:,(?:0{1,8}#{0,8}|#{1,8}))?$',
+  );
 
   static bool commaPicture(String picture) =>
       (picture.contains(',') || picture.contains('.')) &&
@@ -102,6 +106,8 @@ class _FormulaExpression {
     'ABS': 1,
     'SIGN': 1,
     'INT': 1,
+    'ROUND': 2,
+    'MOD': 2,
     'AND': 2,
     'OR': 2,
     'NOT': 1,
@@ -255,11 +261,34 @@ class _FormulaExpression {
       'ABS' => left.abs(),
       'SIGN' => left.sign,
       'INT' => left.truncateToDouble(),
+      'ROUND' => _round(left, right),
+      'MOD' => right == 0 ? double.nan : left.remainder(right),
       'NOT' => left == 0 ? 1 : 0,
       'AND' => left != 0 && right != 0 ? 1 : 0,
       'OR' => left != 0 || right != 0 ? 1 : 0,
       _ => throw StateError('Unknown scalar function: $name'),
     };
+  }
+
+  static double _round(double value, double places) {
+    // Word truncates the precision even when it is supplied as a fraction.
+    final integerPlaces = places.truncateToDouble();
+    if (value == 0 || integerPlaces > 324) return value;
+    if (integerPlaces < -308) return 0;
+    final precision = integerPlaces.toInt();
+    // Round the same 15 significant decimal digits used for display. Doing
+    // this in decimal avoids a binary multiplication nudging 1.005 below
+    // its halfway point. The retained digits fit exactly in a Dart integer.
+    final parts = value.abs().toStringAsExponential(14).split('e');
+    final digits = parts[0].replaceAll('.', '');
+    final keep = int.parse(parts[1]) + precision + 1;
+    if (keep >= digits.length) return value;
+    if (keep < 0) return 0;
+    final whole = keep == 0 ? 0 : int.parse(digits.substring(0, keep));
+    final rounded = whole + (digits.codeUnitAt(keep) >= 53 ? 1 : 0);
+    return double.parse(
+      '${value.isNegative ? '-' : ''}${rounded}e${-precision}',
+    );
   }
 
   double _conditional() {
