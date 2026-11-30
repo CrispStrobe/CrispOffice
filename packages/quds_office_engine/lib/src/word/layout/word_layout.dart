@@ -32,6 +32,7 @@ part 'word_incremental_layout.dart';
 part 'word_note_layout.dart';
 part 'word_run_measure.dart';
 part 'word_table_row_layout.dart';
+part 'word_table_border_layout.dart';
 part 'word_wrap_layout.dart';
 
 /// Class LaidOutGlyph.
@@ -4508,11 +4509,15 @@ class WordLayoutEngine {
     // Pages copy the frame list, retaining the boxes. Normalize each physical
     // page separately after all rows (including tall-row slices) have their
     // original table identity. A later page may contain only continuations.
-    _applyVerticalMerges(table, [
+    final tablePages = [
       for (var page = firstPage; page < pages.length; page++)
         pages[page].frames.skip(page == firstPage ? firstFrame : 0),
       currentFrames.skip(pages.length == firstPage ? firstFrame : 0),
-    ]);
+    ];
+    _applyVerticalMerges(table, tablePages);
+    if (!identical(table, _captureTallCells?.table)) {
+      _resolveSharedCellBorders(table, tablePages);
+    }
     return (y: cursorY + (imported ? 0 : 4), pageIndex: idx);
   }
 

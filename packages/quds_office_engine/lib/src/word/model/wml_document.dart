@@ -666,6 +666,8 @@ class WmlTableRow {
     this.repeatHeader = false,
     this.height,
     this.heightIsExact = false,
+    this.cellSpacingTwips,
+    this.tableSpacingExceptionTwips,
     this.gridBefore = 0,
     this.gridAfter = 0,
   }) : cells = cells ?? <WmlTableCell>[];
@@ -685,6 +687,12 @@ class WmlTableRow {
 
   /// Whether the authored height limits the row as well as sizing it.
   bool heightIsExact;
+
+  /// Direct spacing override in the native row properties.
+  int? cellSpacingTwips;
+
+  /// Row-specific table property exception, below the direct row override.
+  int? tableSpacingExceptionTwips;
 
   double? get exactHeight {
     final value = height;

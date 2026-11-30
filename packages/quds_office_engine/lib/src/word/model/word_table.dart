@@ -834,6 +834,8 @@ abstract final class WordTable {
       at,
       WmlTableRow(
         cantSplit: like?.cantSplit ?? false,
+        cellSpacingTwips: like?.cellSpacingTwips,
+        tableSpacingExceptionTwips: like?.tableSpacingExceptionTwips,
         repeatHeader: at < headerRowCount(table),
         cells: <WmlTableCell>[
           for (int c = 0; c < width; c++)

@@ -31,7 +31,7 @@ class _FormulaExpression {
   final (int, int) position;
   final String source;
   static final _token = RegExp(
-    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+[0-9]*|[-+*/^%():,;])',
+    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+[0-9]*|<=|>=|<>|[-+*/^%=<>():,;])',
   );
   static const _directions = {'ABOVE', 'BELOW', 'LEFT', 'RIGHT'};
   static const _functions = {
@@ -43,8 +43,11 @@ class _FormulaExpression {
     'PRODUCT',
   };
 
+  static const _comparisons = {'=', '<>', '<', '<=', '>', '>='};
+
   final _tokens = <String>[];
   var _index = 0;
+  var _evaluating = true;
 
   String get _current => _index < _tokens.length ? _tokens[_index] : '';
   String get _next => _index + 1 < _tokens.length ? _tokens[_index + 1] : '';
@@ -57,11 +60,29 @@ class _FormulaExpression {
       _tokens.add(match[0]!.trim());
       offset = match.end;
     }
-    final result = _sum();
+    final result = _comparison();
     if (_index != _tokens.length) {
       throw const FormatException('Unexpected formula token');
     }
     return result;
+  }
+
+  double _comparison() {
+    final left = _sum();
+    final op = _current;
+    if (!_comparisons.contains(op)) return left;
+    _index++;
+    final right = _sum();
+    if (!left.isFinite || !right.isFinite) return double.nan;
+    final result = switch (op) {
+      '=' => left == right,
+      '<>' => left != right,
+      '<' => left < right,
+      '<=' => left <= right,
+      '>' => left > right,
+      _ => left >= right,
+    };
+    return result ? 1 : 0;
   }
 
   double _sum() {
@@ -126,7 +147,7 @@ class _FormulaExpression {
     calculation._expressionDepth++;
     try {
       if (_take('(')) {
-        final value = _sum();
+        final value = _comparison();
         _expect(')');
         return value;
       }
@@ -134,16 +155,50 @@ class _FormulaExpression {
       if (token.isEmpty) throw const FormatException('Missing formula value');
       _index++;
       if (_Calculation._number(token) case final number?) return number;
+      if (token == 'TRUE' || token == 'FALSE') {
+        if (_take('(')) _expect(')');
+        return token == 'TRUE' ? 1 : 0;
+      }
+      if (token == 'IF') return _conditional();
       if (_functions.contains(token)) return _aggregate(token);
       final coordinate = calculation._cell(token);
       if (coordinate != null) {
-        return calculation.referenceValue(coordinate) ?? double.nan;
+        return _evaluating
+            ? calculation.referenceValue(coordinate) ?? double.nan
+            : 0;
       }
       throw const FormatException('Unsupported formula value');
     } finally {
       calculation._expressionDepth--;
     }
   }
+
+  double _conditional() {
+    _expect('(');
+    final condition = _comparison();
+    if (!_separator()) throw const FormatException('Expected an IF argument');
+    final valid = condition.isFinite;
+    final whenTrue = _branch(valid && condition != 0);
+    if (!_separator()) throw const FormatException('Expected an IF argument');
+    final whenFalse = _branch(valid && condition == 0);
+    _expect(')');
+    if (!valid) return double.nan;
+    return condition != 0 ? whenTrue : whenFalse;
+  }
+
+  double _branch(bool active) {
+    final before = _evaluating;
+    _evaluating = before && active;
+    try {
+      // Parse both branches while skipping reference evaluation in the
+      // inactive branch, including cycles and expensive aggregate ranges.
+      return _comparison();
+    } finally {
+      _evaluating = before;
+    }
+  }
+
+  bool _separator() => _take(',') || _take(';');
 
   double _aggregate(String name) {
     _expect('(');
@@ -158,6 +213,7 @@ class _FormulaExpression {
         final argument = _take(':') ? '$token:${_currentAndAdvance()}' : token;
         final cells = calculation._cells(argument, position);
         if (cells == null) throw const FormatException('Invalid formula range');
+        if (!_evaluating) continue;
         for (final coordinate in cells) {
           if (calculation.value(coordinate) case final number?) {
             // Drain the syntax of the rest of the expression even if this
@@ -167,9 +223,9 @@ class _FormulaExpression {
           }
         }
       } else {
-        values.add(_sum());
+        values.add(_comparison());
       }
-    } while (_take(',') || _take(';'));
+    } while (_separator());
     _expect(')');
     if (values.any((value) => !value.isFinite)) return double.nan;
     final total = values.fold(0.0, (sum, value) => sum + value);

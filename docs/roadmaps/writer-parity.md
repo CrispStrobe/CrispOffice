@@ -424,13 +424,47 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
     dart run test test/odt_table_formulas_test.dart)
 ```
 
+### Shared border precedence, native spacing, and conditional formulas
+
+- When two opposing cell edges coincide, the editor and PDF export draw the
+  winning stroke once, above both cell fills. Direct border conflicts use
+  weighted style and width, then style rank and color brightness. DOCX retains
+  both authored edges. Native `none` admits the opposing stroke while `nil`
+  suppresses it.
+  [Word shared-border precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)
+- DOCX round-trips direct table and row spacing and row-specific table
+  exceptions. Inherited style spacing, row exceptions, and explicit zero
+  overrides participate in deciding whether to resolve a border conflict.
+  Visible gaps and a spacing control remain open.
+  [Word cell spacing](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellspacing?view=openxml-3.0.1)
+- DOCX table formulas support six numeric comparisons, TRUE, FALSE, and
+  three-argument IF. CrispOffice validates both branches and evaluates
+  references only in the selected branch. The installed LibreOffice rendered
+  a DOCX IF field as an expression error. Conditional formulas export to ODT
+  as cached results.
+  [Word table formula functions](https://support.microsoft.com/en-us/word/use-a-formula-in-a-word-table)
+- Poppler rasterization confirmed that CrispOffice and LibreOffice each
+  rendered one red stroke with the expected width and no competing blue
+  stroke in the shared-edge fixture.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_SHARED_BORDER_DIR="$fixture_dir" \
+  CRISP_WRITER_CONDITIONAL_FIXTURE="$fixture_dir/conditional.docx" \
+    dart run test test/word_shared_table_border_test.dart test/word_table_formulas_test.dart)
+python3 tool/office-validation/test_writer_shared_borders_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice "$fixture_dir"
+```
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add style selection and condition toggles, then
-   resolve conditional borders, cell spacing, and remaining native sizing rules
-   with cross-application fixtures.
-3. Advanced table formulas. Add comparisons and conditional functions,
-   localized decimal separators and number pictures, and expand ODT formula
-   exchange to cover more operators, number styles, and merged grids.
+2. Table styles and geometry. Add style selection and condition toggles.
+   Resolve borders across partially overlapping edges and merged cells,
+   implement visible cell spacing, and validate the remaining native sizing
+   rules with cross-application fixtures.
+3. Advanced table formulas. Extend logical functions and localized number
+   parsing and formatting. Expand ODT formula exchange to cover additional
+   operators, number styles, and merged grids.

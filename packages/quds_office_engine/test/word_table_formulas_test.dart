@@ -194,6 +194,58 @@ void main() {
     },
   );
 
+  test('comparisons and IF evaluate only the selected result', () async {
+    final table = WmlTable(
+      grid: [90, 90, 90],
+      rows: [
+        WmlTableRow(cells: [_cell('4'), _cell('3'), _cell('')]),
+      ],
+    );
+    String? preview(String code) =>
+        WordTableFormulas.preview(table, 0, 2, code);
+    expect(preview('=A1+2>=B1*2'), '1');
+    expect(preview('=A1<=B1'), '0');
+    expect(preview('=A1<>B1'), '1');
+    expect(preview('=A1=B1'), '0');
+    expect(preview('=IF(A1>B1;IF(FALSE;1/0;9);SUM(C1:C1))'), '9');
+    expect(preview('=IF(0,C1,7)'), '7');
+    expect(preview('=IF(TRUE(),7,A1/0)'), '7');
+    expect(preview('=IF(FALSE(),7,A1/0)'), isNull);
+    expect(preview('=IF(1,7,BOGUS())'), isNull);
+    expect(preview('=IF(1,7)'), isNull);
+    expect(preview('=1<2<3'), isNull);
+
+    const instruction = '=IF(A1>B1,1,0)';
+    final run =
+        _paragraph(table.rows.single.cells.last).inlines.single as WmlRun;
+    run.fieldInstruction = instruction;
+    final doc = _document(table);
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final bytes = WordSerializer().writeBytes(doc);
+    final reopened = WordDeserializer().readBytes(bytes);
+    final saved = WordTableFormulas.field(
+      _table(reopened).rows.single.cells.last,
+    );
+    expect(saved?.fieldInstruction, instruction);
+    expect(saved?.text, '1');
+    final odt = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(doc),
+    );
+    final odtCell = _table(odt).rows.single.cells.last;
+    expect(WordTableFormulas.field(odtCell), isNull);
+    expect(_paragraph(odtCell).text, '1');
+    _paragraph(_table(reopened).rows.single.cells.first).inlines = [
+      WmlRun(text: '2'),
+    ];
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(saved?.text, '0');
+    if (Platform.environment['CRISP_WRITER_CONDITIONAL_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+      File('$path.pdf').writeAsBytesSync(OfficePdfExport.word(doc));
+    }
+  });
+
   test('numeric pictures survive DOCX while references use full precision', () {
     final formatted = _cell('0', code: r'=A1/3 \# "#,##0.00" \* MERGEFORMAT');
     final dependent = _cell('0', code: '=B1*3');

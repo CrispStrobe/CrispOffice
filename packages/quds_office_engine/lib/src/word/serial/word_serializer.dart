@@ -1766,8 +1766,14 @@ class WordSerializer {
     w.writeEndElement();
     for (final WmlTableRow row in table.rows) {
       w.writeStartElement('tr', prefix: 'w');
+      if (row.tableSpacingExceptionTwips case final spacing?) {
+        w.writeStartElement('tblPrEx', prefix: 'w');
+        WordTablePropertyIo.writeCellSpacing(w, spacing);
+        w.writeEndElement();
+      }
       if (row.cantSplit ||
           row.repeatHeader ||
+          row.cellSpacingTwips != null ||
           row.height != null ||
           row.gridBefore != 0 ||
           row.gridAfter != 0) {
@@ -1801,6 +1807,9 @@ class WordSerializer {
         }
         if (row.repeatHeader) {
           w.writeEmptyElement('tblHeader', prefix: 'w');
+        }
+        if (row.cellSpacingTwips case final spacing?) {
+          WordTablePropertyIo.writeCellSpacing(w, spacing);
         }
         w.writeEndElement();
       }
@@ -1870,16 +1879,21 @@ class WordSerializer {
                     : WmlCellEdge.right,
             };
             final ink = cell.borders[physical];
+            final offStyle = ink?.style == 'none' ? 'none' : 'nil';
+            final preserveInk = enabled
+                ? ink?.style != 'none' && ink?.style != 'nil'
+                : ink?.style == offStyle;
             w.writeEmptyElement(
               edge.key,
               prefix: 'w',
               attributes:
-                  (enabled ? ink?.nativeAttributes : null) ??
+                  (preserveInk ? ink?.nativeAttributes : null) ??
                   <String, String>{
                     // Explicit off must survive inherited table-style borders.
                     'w:val': enabled
-                        ? ink?.style ?? table.properties.borderStyle
-                        : 'nil',
+                        ? (preserveInk ? ink?.style : null) ??
+                              table.properties.borderStyle
+                        : offStyle,
                     if (enabled) ...<String, String>{
                       'w:sz':
                           '${((ink?.width ?? table.properties.borderWidth) * 8).round()}',

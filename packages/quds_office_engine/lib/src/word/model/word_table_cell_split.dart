@@ -167,6 +167,8 @@ void _applyCellSplit(
       WmlTableRow(
         height: heightAt(index),
         heightIsExact: sourceRow.heightIsExact,
+        cellSpacingTwips: sourceRow.cellSpacingTwips,
+        tableSpacingExceptionTwips: sourceRow.tableSpacingExceptionTwips,
         cantSplit: sourceRow.cantSplit,
         repeatHeader: sourceRow.repeatHeader,
         cells: [

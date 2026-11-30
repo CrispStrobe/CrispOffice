@@ -446,6 +446,7 @@ Future<void> showWordTableLayoutDialog(
       WmlCellEdge.bottom: cell.borderBottom,
       WmlCellEdge.right: cell.borderRight,
     };
+    final originalEdges = Map.of(edges);
     final edgeNames = _edgeNames(tr);
     final accepted = await _showForm(
       context,
@@ -661,6 +662,10 @@ Future<void> showWordTableLayoutDialog(
           final ink = <WmlCellEdge, WmlCellBorder>{};
           for (final edge in WmlCellEdge.values) {
             final previous = cell.borders[edge];
+            final previousInk = switch (previous?.style) {
+              'none' || 'nil' => null,
+              _ => previous,
+            };
             if (edges[edge] != false &&
                 (edges[edge] ?? table.properties.borders) &&
                 changeInk &&
@@ -668,12 +673,14 @@ Future<void> showWordTableLayoutDialog(
               edges[edge] = true;
               ink[edge] = WmlCellBorder(
                 style: borderStyle.isEmpty
-                    ? previous?.style ?? table.properties.borderStyle
+                    ? previousInk?.style ?? table.properties.borderStyle
                     : borderStyle,
-                color: borderColor ?? previous?.color,
-                width: borderWidth ?? previous?.width,
+                color: borderColor ?? previousInk?.color,
+                width: borderWidth ?? previousInk?.width,
               );
-            } else if (edges[edge] == true && previous != null) {
+            } else if (previous != null &&
+                (edges[edge] == originalEdges[edge] ||
+                    (edges[edge] == true && previousInk != null))) {
               ink[edge] = previous;
             }
           }

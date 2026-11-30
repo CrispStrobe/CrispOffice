@@ -3221,6 +3221,10 @@ class WordDeserializer {
             );
       } else if (nativeContainer &&
           reader.namespaceUri == OfficeNamespaces.w &&
+          reader.localName == 'tblCellSpacing') {
+        table.properties.cellSpacingTwips = _readCellSpacingTwips(reader);
+      } else if (nativeContainer &&
+          reader.namespaceUri == OfficeNamespaces.w &&
           reader.localName == 'tblInd') {
         final type = reader.getAttribute(
           'type',
@@ -3380,6 +3384,7 @@ class WordDeserializer {
           ? null
           : _TableStyle.resolve(styleId, styles);
       final marginStyle = styleId == null ? defaultMarginStyle : style;
+      table.properties.styleCellSpacingTwips = marginStyle?.cellSpacingTwips;
       if (!_tablesWithOwnDirection.contains(table)) {
         table.properties.rightToLeft = marginStyle?.rightToLeft ?? false;
       }
@@ -3605,6 +3610,7 @@ class WordDeserializer {
     }
     final int depth = reader.depth;
     var inRowProperties = false;
+    var inRowTableException = false;
     while (reader.next() && reader.depth >= depth) {
       if (reader.eventType != XmlEventType.startElement) {
         continue;
@@ -3612,6 +3618,9 @@ class WordDeserializer {
       if (reader.depth == depth + 1) {
         inRowProperties =
             reader.localName == 'trPr' &&
+            reader.namespaceUri == OfficeNamespaces.w;
+        inRowTableException =
+            reader.localName == 'tblPrEx' &&
             reader.namespaceUri == OfficeNamespaces.w;
       }
       if ((reader.localName == 'gridBefore' ||
@@ -3628,6 +3637,16 @@ class WordDeserializer {
           row.gridBefore = value;
         } else {
           row.gridAfter = value;
+        }
+      } else if ((inRowProperties || inRowTableException) &&
+          reader.depth == depth + 2 &&
+          reader.localName == 'tblCellSpacing' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        final spacing = _readCellSpacingTwips(reader);
+        if (inRowProperties) {
+          row.cellSpacingTwips = spacing;
+        } else {
+          row.tableSpacingExceptionTwips = spacing;
         }
       } else if (inRowProperties &&
           reader.depth == depth + 2 &&
@@ -3887,10 +3906,9 @@ class WordDeserializer {
         namespaceUri: OfficeNamespaces.w,
       );
       values[border.localName] = switch (value) {
-        'nil' || 'none' => (false, null),
         null => (null, null),
         _ => (
-          true,
+          value != 'nil' && value != 'none',
           WmlCellBorder(
             style: value,
             color: color == 'auto' ? null : color,
@@ -5464,6 +5482,7 @@ class _TableStyle {
   /// must not inherit a parent's scalar and pretend its margins are uniform.
   bool cellMarginsDeclared = false;
   double? cellMargin;
+  int? cellSpacingTwips;
 
   /// Null inherits; explicit false overrides a right-to-left parent.
   bool? rightToLeft;
@@ -5502,6 +5521,7 @@ class _TableStyle {
       ..cellMargin = style.cellMarginsDeclared
           ? style.cellMargin
           : parent.cellMargin
+      ..cellSpacingTwips = style.cellSpacingTwips ?? parent.cellSpacingTwips
       ..rightToLeft = style.rightToLeft ?? parent.rightToLeft
       ..bordersDeclared = style.bordersDeclared || parent.bordersDeclared
       ..borderColor = style.bordersDeclared
@@ -5616,6 +5636,11 @@ class _TableStyle {
           tablePropertiesDepth != null &&
           reader.depth == tablePropertiesDepth + 1) {
         current.rightToLeft = WordDeserializer._onOff(val);
+      } else if (name == 'tblCellSpacing' &&
+          reader.namespaceUri == OfficeNamespaces.w &&
+          tablePropertiesDepth != null &&
+          reader.depth == tablePropertiesDepth + 1) {
+        current.cellSpacingTwips = _readCellSpacingTwips(reader);
       } else if (name == 'tblCellMar' &&
           reader.namespaceUri == OfficeNamespaces.w &&
           tablePropertiesDepth != null &&
@@ -5842,4 +5867,14 @@ class _NativeMoveRange {
   _NativeMoveRange(this.start);
   final XmlElement start;
   final List<WmlRevision> revisions = [];
+}
+
+int? _readCellSpacingTwips(XmlPullReader reader) {
+  final type = reader.getAttribute('type', namespaceUri: OfficeNamespaces.w);
+  final width = int.tryParse(
+    reader.getAttribute('w', namespaceUri: OfficeNamespaces.w) ?? '',
+  );
+  return type == 'dxa' && width != null && width >= 0 && width <= 32767
+      ? width
+      : null;
 }

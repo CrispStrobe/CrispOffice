@@ -121,6 +121,8 @@ abstract final class WmlClone {
             repeatHeader: row.repeatHeader,
             height: row.height,
             heightIsExact: row.heightIsExact,
+            cellSpacingTwips: row.cellSpacingTwips,
+            tableSpacingExceptionTwips: row.tableSpacingExceptionTwips,
             gridBefore: row.gridBefore,
             gridAfter: row.gridAfter,
             cells: <WmlTableCell>[

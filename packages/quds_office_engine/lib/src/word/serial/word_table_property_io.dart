@@ -18,6 +18,7 @@ abstract final class WordTablePropertyIo {
     'tblBorders':
         '${properties.borders}|${properties.borderColor}|${properties.borderWidth}|${properties.borderStyle}',
     'shd': '${properties.fillColor}',
+    'tblCellSpacing': '${properties.cellSpacingTwips}',
     'tblCellMar': '${properties.cellMargin}',
     'tblInd': '${properties.leadingIndent}',
   };
@@ -110,6 +111,15 @@ abstract final class WordTablePropertyIo {
       _ => true,
     },
   );
+
+  static void writeCellSpacing(XmlWriter writer, int twips) {
+    RangeError.checkValueInInterval(twips, 0, 32767, 'cellSpacingTwips');
+    writer.writeEmptyElement(
+      'tblCellSpacing',
+      prefix: 'w',
+      attributes: {'w:type': 'dxa', 'w:w': '$twips'},
+    );
+  }
 
   static void write(XmlWriter writer, WmlTableProps properties) {
     final XmlElement generated = _generated(properties);
@@ -212,6 +222,9 @@ abstract final class WordTablePropertyIo {
         },
       },
     );
+    if (properties.cellSpacingTwips case final twips?) {
+      writeCellSpacing(writer, twips);
+    }
     if (properties.leadingIndent case final indent?) {
       writer.writeEmptyElement(
         'tblInd',

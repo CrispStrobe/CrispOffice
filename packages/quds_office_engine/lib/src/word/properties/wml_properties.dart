@@ -972,6 +972,7 @@ class WmlTableProps {
     this.alignment = WmlJustification.left,
     this.floating = false,
     this.cellMargin = 4,
+    this.cellSpacingTwips,
     this.rightToLeft = false,
     this.borders = true,
     this.borderColor,
@@ -993,6 +994,12 @@ class WmlTableProps {
 
   /// cellMargin API.
   double cellMargin;
+
+  /// Direct DOCX spacing between adjacent cells, in twentieths of a point.
+  int? cellSpacingTwips;
+
+  /// Spacing inherited from the active native table style.
+  int? styleCellSpacingTwips;
 
   WmlTableCellInsets get cellInsets =>
       (importedValues?['tblCellMar'] == '$cellMargin'
@@ -1041,6 +1048,7 @@ class WmlTableProps {
           alignment: alignment,
           floating: floating,
           cellMargin: cellMargin,
+          cellSpacingTwips: cellSpacingTwips,
           rightToLeft: rightToLeft,
           borders: borders,
           borderColor: borderColor,
@@ -1058,6 +1066,7 @@ class WmlTableProps {
         ..styleRowBandSize = styleRowBandSize
         ..styleColumnBandSize = styleColumnBandSize
         ..styleFills = styleFills
+        ..styleCellSpacingTwips = styleCellSpacingTwips
         ..importedCellInsets = importedCellInsets
         ..importedValues = importedValues == null
             ? null
