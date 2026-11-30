@@ -1444,6 +1444,13 @@ abstract final class OfficePdfExport {
         area != null &&
         sheet.isColumnHidden(maxCol + 1);
 
+    final normalFont = book.styles?.normalFont;
+    final normalFontFamily = normalFont?.family.trim().toLowerCase();
+    final arial11Grid =
+        normalFontFamily == 'arial' && normalFont?.sizePoints == 11;
+    final arial12Grid =
+        normalFontFamily == 'arial' && normalFont?.sizePoints == 12;
+
     double printColumnWidth(int col) {
       if (sheet.isColumnHidden(col)) return 0;
       if (setup != null && digitPoints != null && digitPoints > 0) {
@@ -1451,7 +1458,12 @@ abstract final class OfficePdfExport {
         // then rounds each native character width in that coordinate space.
         final native = sheet.unchangedNativeColumnWidth(col);
         if (native != null) {
-          return math.max(4, (native * digitPoints).roundToDouble());
+          final points = native * digitPoints;
+          // On the Arial 11 grid, ties go to the lower print point.
+          final rounded = arial11Grid
+              ? (points - 0.5).ceilToDouble()
+              : points.roundToDouble();
+          return math.max(4, rounded);
         }
         if (authoredRows && !sheet.columnWidths.containsKey(col)) {
           // Excel adds five print points after measuring the base width in
@@ -1480,10 +1492,6 @@ abstract final class OfficePdfExport {
         (cell.horizontalAlign == SmlHAlign.general ||
             cell.horizontalAlign == SmlHAlign.left);
 
-    final normalFont = book.styles?.normalFont;
-    final normalFontFamily = normalFont?.family.trim().toLowerCase();
-    final arial12Grid =
-        normalFontFamily == 'arial' && normalFont?.sizePoints == 12;
     // Each indent level is three whole-point spaces in Excel's Normal font.
     final indentStep =
         3 *
@@ -1796,6 +1804,13 @@ abstract final class OfficePdfExport {
         authoredRows &&
         text.contains('\n') &&
         book.styles?.verticalAlignAt(cell.styleIndex) == null;
+    bool isPrintFont11(SmlCell cell, String family) =>
+        cell.fontSize == 11 &&
+        book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() == family;
+    bool hasWrappedCalibri11(SmlCell cell) =>
+        cell.value is String &&
+        isPrintFont11(cell, 'calibri') &&
+        wraps(cell, cell.asString);
 
     double automaticRowHeight(int row, double stored) {
       final sourceRow = sheet.rows[row];
@@ -1816,6 +1831,31 @@ abstract final class OfficePdfExport {
           : stored.roundToDouble();
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
+      bool canRefitText(SmlCell cell) =>
+          cell.value is String &&
+          cell.richString == null &&
+          cell.ref.col >= minCol &&
+          cell.ref.col <= maxCol &&
+          !sheet.isColumnHidden(cell.ref.col) &&
+          sheet.mergeAtRef(cell.ref) == null &&
+          nativeWesternLabel(cell.asString) &&
+          (isPrintFont11(cell, 'arial') || isPrintFont11(cell, 'calibri'));
+      if (arial11Grid &&
+          !hasThickBorder &&
+          cells.values.every(
+            (cell) =>
+                cell.fontSize <= 11 &&
+                (!cell.hasContent ||
+                    !wraps(cell, cell.asString) ||
+                    canRefitText(cell)),
+          ) &&
+          cells.values.any(
+            (cell) => wraps(cell, cell.asString) && canRefitText(cell),
+          )) {
+        // Native automatic heights are recalculated at the print widths.
+        // The cached row may have wrapped at narrower worksheet widths.
+        needed = gridDefault.roundToDouble();
+      }
       if (arial12Grid && hasThickBorder && stored == 16.5) {
         // A 15-point automatic line and its thick boundary occupy 16
         // points in the native print grid.
@@ -1963,13 +2003,22 @@ abstract final class OfficePdfExport {
         final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
         final rich = richLabelRuns(cell, shown.text, 1, shown.color);
         final native = nativeWesternLabel(shown.text);
+        final calibriTextOnArialGrid =
+            arial11Grid &&
+            native &&
+            shown.number == null &&
+            rich.isEmpty &&
+            isPrintFont11(cell, 'calibri');
         final padding = native
             ? (cell.horizontalAlign == SmlHAlign.right ? 5 : 4)
             : 6;
+        // The native auto-height calculation budgets a slightly narrower
+        // line than the painter for this mixed-font grid.
+        final measuredWidth = calibriTextOnArialGrid ? width * 0.975 : width;
         final lines = rowMeasure.lineCount(
           shown.text,
           cell.fontSize,
-          maxWidth: math.max(1.0, width - padding - indentation(cell)),
+          maxWidth: math.max(1.0, measuredWidth - padding - indentation(cell)),
           nativeScale: native ? 1 : null,
           family: family,
           bold: cell.fontBold,
@@ -2016,7 +2065,18 @@ abstract final class OfficePdfExport {
         // wrapped-paragraph padding. Growing it can move the page break.
         final singleLineNumber =
             native && shown.number != null && lines == 1 && rich.isEmpty;
-        final measured = centeredCalibri
+        // On an Arial 11 worksheet grid, Excel gives wrapped Calibri 11
+        // text a 16-point line. This also applies to uncached auto rows.
+        final textOnArialGrid =
+            arial11Grid &&
+            !hasThickBorder &&
+            native &&
+            shown.number == null &&
+            rich.isEmpty &&
+            (isPrintFont11(cell, 'arial') || isPrintFont11(cell, 'calibri'));
+        final measured = textOnArialGrid
+            ? lines * (isPrintFont11(cell, 'calibri') ? 16 : 15)
+            : centeredCalibri
             ? lines * nativeLineAdvance(largest)
             : (cachedGridAllowance && native && lines == 1) || singleLineNumber
             ? nativeLineAdvance(largest) + 1
@@ -2150,6 +2210,12 @@ abstract final class OfficePdfExport {
       if (!authoredRows ||
           (usesSheetDefault && sheet.importedDefaultRowHeightIsCustom)) {
         return points;
+      }
+      if (usesSheetDefault &&
+          !explicitHeight &&
+          arial11Grid &&
+          (sheet.rows[row]?.cells.values.any(hasWrappedCalibri11) ?? false)) {
+        return automaticRowHeight(row, points);
       }
       // Excel rounds the automatic worksheet default to whole print points.
       if (usesSheetDefault &&
@@ -3451,10 +3517,17 @@ abstract final class OfficePdfExport {
                           (vertical == SmlVAlign.center && family == 'aptos'));
                   final leftInset =
                       (native ? 2 * scale : 3 * cellInset) + leadingIndent;
+                  final nativeRightInset =
+                      align == _TextAlign.right ||
+                          (arial11Grid &&
+                              wrap &&
+                              (align == _TextAlign.auto ||
+                                  align == _TextAlign.left) &&
+                              isPrintFont11(stored, 'calibri'))
+                      ? 3
+                      : 2;
                   final rightInset =
-                      (native
-                          ? (align == _TextAlign.right ? 3 : 2) * scale
-                          : 3 * cellInset) +
+                      (native ? nativeRightInset * scale : 3 * cellInset) +
                       trailingIndent;
                   final plainUnderline =
                       rich.isEmpty &&

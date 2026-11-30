@@ -1129,6 +1129,50 @@ void main() {
     expect(_pageCount(OfficePrint.workbook(book, font: normal)), 1);
   });
 
+  test('Arial 11 print columns round half points down', () {
+    final source = OpcPackage.openBytes(
+      File(
+        'test/fixtures/fidelity/sheet-normal-font-native.xlsx',
+      ).readAsBytesSync(),
+    );
+    final styles = source.getPart('/xl/styles.xml')!;
+    styles.writeText(
+      styles.readText().replaceFirst(
+        '<sz val="24"/><name val="Liberation Mono"/>',
+        '<sz val="11"/><name val="Arial"/>',
+      ),
+    );
+    final book = SheetDeserializer().read(source);
+    final sheet = book.firstSheet;
+    sheet
+      ..pageSetup = SmlPageSetup(paperWidthIn: 10)
+      ..printArea = SmlRange.parse('A1:D1');
+    const labels = ['A', 'B', 'C', 'D'];
+    for (final (column, label) in labels.indexed) {
+      sheet.cell(SmlCellRef(column, 0)).value = label;
+    }
+    sheet.importColumnWidth(0, 5.75);
+    sheet.importColumnWidth(1, 33.125);
+    sheet.importColumnWidth(2, 35.25);
+    final normal = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: normal, family: 'Arial')],
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+    final origins = {
+      for (final run
+          in pdf.displayList(0).runs.where((run) => labels.contains(run.text)))
+        run.text: run.x,
+    };
+    expect(origins['B']! - origins['A']!, closeTo(34, 0.01));
+    expect(origins['C']! - origins['B']!, closeTo(199, 0.01));
+    expect(origins['D']! - origins['C']!, closeTo(211, 0.01));
+  });
+
   test('XLSX manual page breaks survive saving and guide print pagination', () {
     final sheet = SmlWorksheet(
       name: 'Breaks',
@@ -2827,6 +2871,59 @@ void main() {
       final pdf = printSheet(sheet, styles: styles);
       expect(pdf.pageCount, 1);
       expect(pdf.displayList(0).plainText, contains('1200'));
+    });
+
+    test('wrapped Calibri text grows automatic rows on an Arial grid', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Arial"/></font>
+    <font><sz val="11"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(name: 'Rows', sheetId: 1, pageSetup: SmlPageSetup())
+            ..printArea = SmlRange.parse('A1:B4')
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+            ..setColumnWidth(1, 145)
+            ..importRowHeight(
+              2,
+              SmlWorksheet.rowHeightFromExcel(30),
+              automatic: true,
+            );
+      const markers = ['X', 'Y', 'Z', 'U'];
+      for (final (row, label) in markers.indexed) {
+        sheet.cell(SmlCellRef(0, row)).value = label;
+      }
+      for (final (row, label) in ['Short', 'Short', 'First\nSecond'].indexed) {
+        sheet.cell(SmlCellRef(1, row))
+          ..styleIndex = 1
+          ..fontSize = 11
+          ..value = label;
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final content = PdfFile.open(
+        OfficePrint.workbook(book, font: printFont),
+      ).displayList(0).runs;
+      final positions = {
+        for (final run in content.where((run) => markers.contains(run.text)))
+          run.text: run.y,
+      };
+      expect(positions['Y']! - positions['X']!, closeTo(16, 0.01));
+      expect(positions['Z']! - positions['Y']!, closeTo(32, 0.01));
+      expect(positions['U']! - positions['Z']!, closeTo(15, 0.01));
     });
 
     test('web-pasted cells use the automatic print row height', () {
