@@ -3938,10 +3938,18 @@ abstract final class OfficePdfExport {
                           fitTrailingSpaces && textVertical == SmlVAlign.top,
                     );
                   }
+                  // Bottom-aligned rich text on the scaled Arial grid
+                  // reserves three points at the trailing edge before zoom.
+                  final scaledRichWrap =
+                      native &&
+                      scaledArialBottom &&
+                      rich.isNotEmpty &&
+                      (align == _TextAlign.auto || align == _TextAlign.left);
                   final nativeRightInset = switch (align) {
                     _TextAlign.right => 3,
-                    _TextAlign.auto ||
-                    _TextAlign.left when fitTrailingSpaces => 3,
+                    _TextAlign.auto || _TextAlign.left
+                        when fitTrailingSpaces || scaledRichWrap =>
+                      3,
                     _TextAlign.auto || _TextAlign.left
                         when arial11Grid &&
                             wrap &&
@@ -3982,6 +3990,8 @@ abstract final class OfficePdfExport {
                     sheetClip: clip,
                     wrapText: !authoredRows || wrap,
                     fitTrailingSpaces: fitTrailingSpaces,
+                    // A break after an authored hyphen can use the inset point.
+                    hardHyphenOverhang: scaledRichWrap ? scale : 0,
                     bold: stored.fontBold,
                     family: book.styles?.familyAt(stored.styleIndex),
                     italic: book.styles?.italicAt(stored.styleIndex) ?? false,
@@ -6145,6 +6155,7 @@ class _PageSink {
     List<_SheetLabelRun> richRuns = const [],
     bool wrapText = true,
     bool fitTrailingSpaces = false,
+    double hardHyphenOverhang = 0,
     ({double left, double right})? sheetClip,
     ({SmlVAlign alignment, double height, bool wrap})? cellBox,
     bool splitMergeLabel = false,
@@ -6182,6 +6193,7 @@ class _PageSink {
         nativeScale: nativeScale,
         preserveFinalEmptyLine: cellBox?.wrap == true,
         fitTrailingSpaces: fitTrailingSpaces,
+        hardHyphenOverhang: hardHyphenOverhang,
       );
       var advance = lineAdvance ?? size * 1.25;
       var cy = y;
@@ -6609,6 +6621,7 @@ class _PageSink {
     double? nativeScale,
     bool preserveFinalEmptyLine = false,
     bool fitTrailingSpaces = false,
+    double hardHyphenOverhang = 0,
   }) {
     final bool anchor = runStyles.isEmpty && _needsAuthoredLtr(text, baseLevel);
     final SfntFont? layoutFont = pack.layoutFont;
@@ -6672,6 +6685,7 @@ class _PageSink {
       breakLongWords: anchor || nativeScale != null,
       preserveFinalEmptyLine: preserveFinalEmptyLine,
       fitTrailingSpaces: fitTrailingSpaces,
+      hardHyphenOverhang: hardHyphenOverhang,
       markAttachOf: layoutFont == null
           ? null
           : GposMarkToBase.fnFor(

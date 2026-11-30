@@ -115,6 +115,23 @@ void main() {
     expect(second.nextOffset, source.indexOf('last'));
   });
 
+  test('visible hyphens can use the wrap inset at a soft break', () {
+    for (final measure in [null, (List<ShapedGlyph> glyphs) => glyphs]) {
+      final lines = LineBreaker.breakLines(
+        text: 'aa bbb-cde\naa bbcc xyz',
+        maxWidth: 6,
+        widthOf: (_) => 1,
+        justify: false,
+        breakLongWords: true,
+        hardHyphenOverhang: 1,
+        measureLine: measure,
+      );
+      expect(lines.map(textOf), ['aa bbb-', 'cde', 'aa', 'bbcc', 'xyz']);
+      expect(lines.first.width, 7);
+      expect(lines.first.glyphs.last.isDiscretionaryHyphen, isFalse);
+    }
+  });
+
   test('discretionary breaks retain hyphen ownership and width', () {
     final lines = LineBreaker.breakLines(
       text: 'ab\u00adcdef',

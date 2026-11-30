@@ -2209,6 +2209,52 @@ void main() {
     expect(baselines['L'], closeTo(116.9, .01));
   });
 
+  test('scaled worksheet rich text reserves its native wrap inset', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final strings = SharedStringTable.parse("""
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><t xml:space="preserve">AAA </t></r>
+  <r><rPr><rFont val="Arial"/><sz val="10"/></rPr><t>B C</t></r>
+</si></sst>""");
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+      ..printArea = SmlRange.parse('A1:A2');
+    sheet.importColumnWidth(0, 35 / 6);
+    for (var row = 0; row < 2; row++) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(40));
+      sheet.cell(SmlCellRef(0, row))
+        ..value = strings[0]
+        ..fontSize = 10
+        ..wrapText = true;
+    }
+    sheet.cellA1('A1').sourceRichString = strings.richAt(0);
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final firstLetters = marks.where((mark) => mark.text == 'A').toList();
+    final secondWords = marks.where((mark) => mark.text == 'B').toList();
+    expect(secondWords[0].y - firstLetters.first.y, closeTo(9.1, .01));
+    expect(secondWords[1].y, closeTo(firstLetters.last.y, .01));
+  });
+
   test('native scaled right footer uses rounded advances and baselines', () {
     final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
