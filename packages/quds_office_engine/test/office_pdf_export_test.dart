@@ -2987,7 +2987,7 @@ void main() {
           marginTopIn: 30 / 25.4,
           marginBottomIn: 35 / 25.4,
         )
-        ..printArea = SmlRange.parse('A1:A4');
+        ..printArea = SmlRange.parse('A1:A5');
       sheet.setRowHeight(0, SmlWorksheet.rowHeightFromExcel(295));
       sheet.importRowHeight(
         2,
@@ -2996,7 +2996,13 @@ void main() {
       );
       sheet.cellA1('A1').value = 'First';
       sheet.cellA1('A3').value = 'X';
+      sheet.setRowHeight(3, SmlWorksheet.rowHeightFromExcel(20));
+      sheet.setRowHeight(4, SmlWorksheet.rowHeightFromExcel(20));
       sheet.cellA1('A4').value = 'Z';
+      sheet.cellA1('A5')
+        ..value = 'MMMMMMMM MMMMMMMM MMMMMMMM Y'
+        ..fontSize = 10
+        ..wrapText = true;
       final book = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(
           SmlWorkbook(sheets: [sheet], styles: styles),
@@ -3005,7 +3011,13 @@ void main() {
       final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
       expect(pdf.pageCount, 2);
       expect(pdf.displayList(0).runs.any((run) => run.text == 'X'), isTrue);
-      expect(pdf.displayList(1).runs.any((run) => run.text == 'Z'), isTrue);
+      final lastPage = pdf.displayList(1);
+      expect(lastPage.runs.any((run) => run.text == 'Z'), isTrue);
+      // Text extraction reports the top of the seven-point glyph box.
+      expect(
+        lastPage.runs.singleWhere((run) => run.text == 'Y').y,
+        closeTo(103.6, .01),
+      );
     });
 
     test('hard line breaks share the row padding', () {

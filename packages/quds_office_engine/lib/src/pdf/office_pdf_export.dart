@@ -1837,6 +1837,14 @@ abstract final class OfficePdfExport {
     final calibri1495Grid = calibri11Grid && (gridDefault - 14.95).abs() < 1e-8;
     final authoredFit =
         authoredRows && setup?.fitToPage == true && options.fitOverride == null;
+    final nativeFittedArialRows =
+        useGridOrigin &&
+        authoredFit &&
+        normalFontFamily == 'arial' &&
+        normalFont?.sizePoints == 10 &&
+        setup.paperSize == 9 &&
+        options.marginOverride == null &&
+        options.paperOverride == null;
     final fitHeight = options.fitWidthOnly
         ? 0
         : options.fitOverride == true
@@ -2095,15 +2103,18 @@ abstract final class OfficePdfExport {
         final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
         final rich = richLabelRuns(cell, shown.text, 1, shown.color);
         final native = nativeWrappedLabel(cell, shown.text, family);
-        if (native &&
-            nativeScaledArialRows &&
+        final alignment = book.styles?.verticalAlignAt(cell.styleIndex);
+        if (nativeScaledArialRows &&
             sheet.hasImportedAutomaticRowHeight(row) &&
-            book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.center &&
             shown.text.contains('\n') &&
-            rich.any((run) => run.size != rich.first.size)) {
-          // Excel retains the cached block height for centered rich text
-          // with mixed sizes. Applying the largest font to every line
-          // would grow the row and displace the following cells.
+            rich.isNotEmpty &&
+            (alignment == SmlVAlign.center &&
+                    rich.any((run) => run.size != rich.first.size) ||
+                (alignment == null || alignment == SmlVAlign.bottom) &&
+                    family?.toLowerCase() == 'arial' &&
+                    cell.fontSize == 10)) {
+          // The printer uses the cached row box for rich text on this grid.
+          // Measuring a second, padded box per line would enlarge the row.
           continue;
         }
         final calibriTextOnArialGrid =
@@ -2355,7 +2366,8 @@ abstract final class OfficePdfExport {
                   normalDefaultRowHeight != null)) {
         // The scaled Arial worksheet uses the grid pitch stored in the
         // sheet, even when all its columns inherit a different font pitch.
-        if (nativeScaledArialRows && sheet.importedDefaultRowHeightPx != null) {
+        if ((nativeScaledArialRows || nativeFittedArialRows) &&
+            sheet.importedDefaultRowHeightPx != null) {
           return gridDefault.roundToDouble();
         }
         return styledDefaultRowHeight ??
@@ -3754,7 +3766,20 @@ abstract final class OfficePdfExport {
                                   ?.widthPoints ??
                               0) >=
                           1.5;
-                  final authoredLineBottom = thickArialBottom
+                  final scaledArialBottom =
+                      nativeScaledArialRows &&
+                      wrap &&
+                      textVertical == SmlVAlign.bottom &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      merge == null;
+                  final topRule = styles?.bordersAt(stored.styleIndex)?.top;
+                  final authoredLineBottom = scaledArialBottom
+                      ? y +
+                            spanH -
+                            (3 + ((topRule?.widthPoints ?? 0) >= 1.5 ? 2 : 0)) *
+                                scale
+                      : thickArialBottom
                       ? y + spanH - 6 * scale
                       : usesNativeBottom &&
                             sheet.hasImportedAutomaticRowHeight(r) &&
@@ -3776,11 +3801,20 @@ abstract final class OfficePdfExport {
                       rich.isEmpty &&
                       shown.number == null &&
                       usesArialWrapInset(stored, family);
-                  clipTo(
-                    cellRight,
-                    includeBottomInset:
-                        fitTrailingSpaces && textVertical == SmlVAlign.top,
-                  );
+                  if (scaledArialBottom) {
+                    sink.canvas.clipRect(
+                      cellLeft,
+                      y,
+                      cellRight - cellLeft,
+                      spanH - scale,
+                    );
+                  } else {
+                    clipTo(
+                      cellRight,
+                      includeBottomInset:
+                          fitTrailingSpaces && textVertical == SmlVAlign.top,
+                    );
+                  }
                   final nativeRightInset = switch (align) {
                     _TextAlign.right => 3,
                     _TextAlign.auto ||
@@ -3815,6 +3849,7 @@ abstract final class OfficePdfExport {
                     splitMergeLabel: splitMerge,
                     lineAdvance: wrap ? lineAdvance : null,
                     authoredLineBottom: authoredLineBottom,
+                    anchorWrappedBottom: scaledArialBottom,
                     richRuns: plainUnderline
                         ? [plainLabelRun(stored, shown.text, size, color)]
                         : rich,
@@ -5899,6 +5934,7 @@ class _PageSink {
     int? baseLevel,
     double? lineAdvance,
     double? authoredLineBottom,
+    bool anchorWrappedBottom = false,
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
     bool wrapText = true,
@@ -5944,7 +5980,8 @@ class _PageSink {
       var advance = lineAdvance ?? size * 1.25;
       var cy = y;
       if (authoredLineBottom != null &&
-          lines.length == '\n'.allMatches(text).length + 1) {
+          (anchorWrappedBottom ||
+              lines.length == '\n'.allMatches(text).length + 1)) {
         cy = authoredLineBottom - (lines.length - 1) * advance;
       } else if (cellBox != null) {
         final font = pack.fontFor(
