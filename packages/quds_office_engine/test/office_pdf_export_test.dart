@@ -827,6 +827,65 @@ void main() {
     expect(_inflated(bytes).join(), contains('Last column'));
   });
 
+  test('inferred print fit caps oversized columns before packing the grid', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(
+        marginLeftIn: 1,
+        marginRightIn: 1,
+        fitToPage: true,
+      )..setExcelPaperSize(1));
+    for (final (column, width) in [420.0, 600.0, 600.0].indexed) {
+      sheet.setColumnWidth(column, width * 4 / 3);
+    }
+    for (final (column, label) in ['X', 'Y', 'Z'].indexed) {
+      sheet.cell(SmlCellRef(column, 0))
+        ..value = label
+        ..fontSize = 10;
+    }
+    final workbook = SmlWorkbook(sheets: [sheet], styles: styles);
+    PdfDisplayList printSheet() {
+      final pdf = PdfFile.open(OfficePrint.workbook(workbook, font: font));
+      expect(pdf.pageCount, 1);
+      return pdf.displayList(0);
+    }
+
+    double fontSize(PdfDisplayList page) => page.ops
+        .whereType<PdfDrawText>()
+        .firstWhere((mark) => mark.text == 'X')
+        .size;
+
+    final inferred = printSheet();
+    expect(fontSize(inferred), closeTo(3.4, .01));
+    expect(inferred.runs.map((run) => run.text), containsAll(['X', 'Y']));
+    expect(inferred.runs.map((run) => run.text), isNot(contains('Z')));
+
+    sheet.pageSetup!.fitToHeight = 0;
+    expect(fontSize(printSheet()), closeTo(3.4, .01));
+    sheet.pageSetup!.fitToHeight = 1;
+
+    sheet.cellA1('C1').value = List.filled(180, 'W').join();
+    expect(fontSize(printSheet()), lessThan(3.4));
+
+    sheet.cellA1('C1').value = 'Z';
+    sheet.printArea = SmlRange.parse('A1:C1');
+    final explicitArea = printSheet();
+    expect(fontSize(explicitArea), closeTo(2.8, .01));
+    expect(explicitArea.runs.map((run) => run.text), contains('Z'));
+
+    sheet.printArea = null;
+    sheet.setColumnWidth(2, 220 * 4 / 3);
+    final oneOversizedColumn = printSheet();
+    expect(fontSize(oneOversizedColumn), closeTo(3.7, .01));
+    expect(oneOversizedColumn.runs.map((run) => run.text), contains('Z'));
+  });
+
   test('a native two-cell drawing continues across both page breaks', () {
     final sheet =
         SmlWorksheet(name: 'Drawing', sheetId: 1, pageSetup: SmlPageSetup())

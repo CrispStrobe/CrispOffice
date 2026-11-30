@@ -2572,6 +2572,16 @@ abstract final class OfficePdfExport {
     ];
 
     final double usableW = pageW - left - right - gutter;
+    final fitInferredOversizedColumns =
+        authoredFit &&
+        fitWidth == 1 &&
+        area == null &&
+        usableW > 0 &&
+        !rtl &&
+        options.paperOverride == null &&
+        options.marginOverride == null &&
+        options.scalePercentOverride == null &&
+        colPts.where((width) => width > usableW).take(2).length == 2;
     // This fitted grid uses the same whole-point width for scale, page
     // packing and clipping. The paper itself retains its physical size.
     final double fittedPageWidth = singlePageArialLandscapeFit
@@ -2588,8 +2598,21 @@ abstract final class OfficePdfExport {
         }
       }
       // Excel reserves the title strip on each fitted horizontal page.
-      final needW =
-          colPts.fold<double>(0, (a, b) => a + b) + repeatedWidth * fitWidth;
+      final overflowSources = fitInferredOversizedColumns
+          ? {for (final row in labelOverflow.values) ...row.keys}
+          : const <int>{};
+      var needW = 0.0;
+      for (final (local, width) in colPts.indexed) {
+        // Preflight measures an oversized cell at the imageable width if
+        // its text stops inside the cell. A spill retains the original
+        // width of its cell and the width of the following columns.
+        needW +=
+            fitInferredOversizedColumns &&
+                !overflowSources.contains(minCol + local)
+            ? math.min(usableW, width)
+            : width;
+      }
+      needW += repeatedWidth * fitWidth;
       final needH = rowPts.fold<double>(0, (a, b) => a + b);
       scale = 1;
       if (fitWidth > 0 && needW > 0) {
@@ -2619,7 +2642,11 @@ abstract final class OfficePdfExport {
           scale = math.min(scale, height / (needH + rowPts.first));
         }
       }
-      if (authoredFit && (fitHeight > 0 || arial12Grid || snapWidthFitOrigin)) {
+      if (authoredFit &&
+          (fitHeight > 0 ||
+              arial12Grid ||
+              snapWidthFitOrigin ||
+              fitInferredOversizedColumns)) {
         // Excel rounds down authored fits constrained on both axes, and
         // width-only fits on these imported Arial and Calibri grids.
         scale = (scale * 100 + 1e-9).floor() / 100;
@@ -2797,6 +2824,11 @@ abstract final class OfficePdfExport {
                 .toSet()
           : const <int>{},
     );
+    if (fitInferredOversizedColumns && colBands.length > fitWidth) {
+      // Draw the fitted page using the original grid. Any later column band
+      // falls beyond the inferred one-page print range.
+      colBands.removeRange(fitWidth, colBands.length);
+    }
     final double headingReserve = showHeadings
         ? math.max(12.0, rowPts.isEmpty ? 16.0 : rowPts.first)
         : 0;
