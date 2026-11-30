@@ -9582,14 +9582,21 @@ class WordEditorController extends OfficeController {
     );
     if (result == null) return false;
     final props = WmlRunEdit.propsAt(paragraph, 0).copy();
+    final previous = WordTableFormulas.field(cell);
+    final previousIndex = previous == null
+        ? -1
+        : paragraph.inlines.indexOf(previous);
     _commitParagraphInlines(paragraph, () {
-      paragraph.inlines = [
-        WmlRun(
-          text: result,
-          properties: props.copy(),
-          fieldInstruction: instruction.trim(),
-        ),
-      ];
+      final run = WmlRun(
+        text: result,
+        properties: props.copy(),
+        fieldInstruction: instruction.trim(),
+      );
+      if (previousIndex < 0) {
+        paragraph.inlines = [run];
+      } else {
+        paragraph.inlines[previousIndex] = run;
+      }
     });
     relayout();
     _syncImeSelection();

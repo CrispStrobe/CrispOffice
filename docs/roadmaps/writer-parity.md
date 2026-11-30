@@ -651,6 +651,32 @@ python3 -B tool/office-validation/test_writer_band_formula_live.py \
     dart run test test/odt_table_formulas_test.dart)
 ```
 
+### Bookmark-qualified table formulas
+
+- A complete table bookmark can qualify a scalar address or a range, such
+  as `Price_List R1C2` or `=SUM(Price_List R1C1:R2C2)`. Names are
+  case-insensitive. Ambiguous names, partial bookmarks, and bookmarks
+  scoped to columns cannot resolve a whole table. DOCX import recognizes
+  native bookmarks that were placed around the table at block level.
+- Cross-table references use the current numeric values of source fields,
+  including fields with rounded display formats. Recalculation publishes
+  the results together. Cycles retain their caches, and exhausting the
+  calculation depth avoids caching an error on an otherwise valid
+  dependency. `DEFINED(Price_List R1C2)` can guard a missing destination.
+- Editing an existing formula between bookmark endpoints preserves those
+  endpoints and supports undo and redo. DOCX preserves the authored field.
+  Qualified references and formulas depending on them export cached results
+  in ODT. The installed Word for macOS returned syntax errors in the live
+  probe. A follow-up probe with the formula inside a second table timed out.
+  [Word bookmark-qualified formula syntax](https://support.microsoft.com/en-gb/word/use-a-formula-in-a-word-table)
+
+Coverage includes source and result tables in either order, full-precision
+dependencies, cycles and recovery, DOCX reopen, ODT snapshots, and editing
+through undo and redo. The Studio ribbon exercise combines an ordinary
+numeric bookmark with a qualified reference in the same formula. Its
+widget-runner replay passed. The macOS build succeeded, and the native runner
+stalled after the test started.
+
 The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
@@ -663,7 +689,7 @@ the suite.
    partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
-3. Advanced table formulas. Add bookmark-qualified references to other
-   tables, numbered row and column selectors that preserve A1 addressing,
-   and more numeric pictures. Extend editable ODT exchange to more functions,
-   localized number styles, and merged grids.
+3. Advanced table formulas. Add numbered row and column selectors that
+   preserve A1 addressing and more numeric pictures. Extend editable ODT
+   exchange to cross-table references, more functions, localized number
+   styles, and merged grids.

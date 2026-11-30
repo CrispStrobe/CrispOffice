@@ -26,7 +26,147 @@ WmlDocument _document(WmlTable table) => WmlDocument(
 WmlTable _table(WmlDocument doc) =>
     doc.sections.single.blocks.whereType<WmlTable>().single;
 
+void _bookmarkTable(WmlTable table, String id, String name) {
+  _paragraph(
+    table.rows.first.cells.first,
+  ).inlines.insert(0, WmlBookmarkBoundary(id: id, isStart: true, name: name));
+  _paragraph(
+    table.rows.last.cells.last,
+  ).inlines.add(WmlBookmarkBoundary(id: id, isStart: false));
+}
+
 void main() {
+  test(
+    'bookmarked table formulas use current results before DOCX reopen',
+    () async {
+      final prices = WmlTable(
+        grid: [80, 80],
+        rows: [
+          WmlTableRow(cells: [_cell('2'), _cell('3')]),
+          WmlTableRow(
+            cells: [
+              _cell('5'),
+              _cell(r'$99.99', code: r'=A1/B1 \# "$0.00"'),
+            ],
+          ),
+        ],
+      );
+      _bookmarkTable(prices, '41', 'Price_List');
+      final total = WmlTable(
+        grid: [80, 80, 80],
+        rows: [
+          WmlTableRow(
+            cells: [
+              _cell('0', code: '=price_list R2C2*3'),
+              _cell('0', code: '=ROUND(SUM(Price_List R1C1:R2C2),2)'),
+              _cell('0', code: '=SUM(PRICE_LIST R1C1*2)'),
+            ],
+          ),
+        ],
+      );
+      // Evaluate the dependent before reaching the bookmarked table.
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(blocks: [total, prices]),
+        ],
+      );
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(total.rows.single.cells.map((cell) => _paragraph(cell).text), [
+        '2',
+        '10.67',
+        '4',
+      ]);
+      expect(
+        WordTableFormulas.field(prices.rows.last.cells.last)?.text,
+        r'$0.67',
+      );
+
+      final reopened = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(doc),
+      );
+      final tables = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .toList();
+      final saved = tables.first;
+      final source = tables.last;
+      _paragraph(
+        source.rows.first.cells.first,
+      ).inlines.whereType<WmlRun>().single.text = '8';
+      expect(WordTableFormulas.refresh(reopened), isTrue);
+      expect(saved.rows.single.cells.map((cell) => _paragraph(cell).text), [
+        '8',
+        '18.67',
+        '16',
+      ]);
+      expect(
+        WordTableFormulas.field(
+          saved.rows.single.cells.first,
+        )?.fieldInstruction,
+        '=price_list R2C2*3',
+      );
+      expect(
+        WordTableFormulas.field(source.rows.last.cells.last)?.text,
+        r'$2.67',
+      );
+
+      final odt = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(_document(saved)),
+      );
+      expect(_table(odt).rows.single.cells.map(WordTableFormulas.field), [
+        null,
+        null,
+        null,
+      ]);
+      expect(
+        _table(odt).rows.single.cells.map((cell) => _paragraph(cell).text),
+        ['8', '18.67', '16'],
+      );
+    },
+  );
+
+  test(
+    'cross-table cycles and missing targets retain caches and allow a guard',
+    () {
+      final alpha = WmlTable(
+        grid: [80],
+        rows: [
+          WmlTableRow(cells: [_cell('5', code: '=Beta_Table R1C1+1')]),
+        ],
+      );
+      final beta = WmlTable(
+        grid: [80],
+        rows: [
+          WmlTableRow(cells: [_cell('7', code: '=Alpha_Table R1C1+1')]),
+        ],
+      );
+      _bookmarkTable(alpha, '42', 'Alpha_Table');
+      _bookmarkTable(beta, '43', 'Beta_Table');
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(blocks: [alpha, beta]),
+        ],
+      );
+      final a = WordTableFormulas.field(alpha.rows.single.cells.single)!;
+      final b = WordTableFormulas.field(beta.rows.single.cells.single)!;
+      expect(WordTableFormulas.refresh(doc), isFalse);
+      expect([a.text, b.text], ['5', '7']);
+      String? preview(String code) =>
+          WordTableFormulas.preview(alpha, 0, 0, code, document: doc);
+      expect(preview('=Beta_Table R1C1'), isNull); // Would still form a cycle.
+      expect(preview('=IF(DEFINED(Bad_Table R1C1),Bad_Table R1C1,9)'), '9');
+      expect(preview('=DEFINED(Beta_Table R8C3)'), '0');
+      expect(preview('=SUM(Beta_Table R1C1:A1)'), isNull);
+      b.fieldInstruction = '=4';
+      expect(WordTableFormulas.refresh(doc, onlyKnown: true), isTrue);
+      expect([a.text, b.text], ['5', '4']);
+      expect(preview('=DEFINED(Beta_Table R1C1)'), '1');
+      expect(preview('=SUM(Beta_Table R1C1,Beta_Table R1C1,2)'), '10');
+      b.fieldLocked = true;
+      b.fieldInstruction = '=99';
+      expect(preview('=Beta_Table R1C1'), '4');
+    },
+  );
+
   test(
     'numeric bookmark slices and RnCn references recalculate after reopen',
     () async {
@@ -163,6 +303,36 @@ void main() {
       }
     },
   );
+
+  test('cross-table depth limits do not poison shorter dependency chains', () {
+    const count = 70;
+    final tables = [
+      for (var i = 0; i < count; i++)
+        WmlTable(
+          grid: [80],
+          rows: [
+            WmlTableRow(
+              cells: [
+                _cell(
+                  '0',
+                  code: i + 1 == count ? '=1' : '=Table_${i + 1} R1C1+1',
+                ),
+              ],
+            ),
+          ],
+        ),
+    ];
+    for (final (i, table) in tables.indexed) {
+      _bookmarkTable(table, '${i + 1}', 'Table_$i');
+    }
+    final doc = WmlDocument(sections: [WmlSection(blocks: tables)]);
+    String result(int i) =>
+        WordTableFormulas.field(tables[i].rows.single.cells.single)!.text;
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    expect(result(0), '0');
+    expect(result(count - 3), '3');
+    expect(result(count - 1), '1');
+  });
 
   test('directions, A1 ranges and dependencies follow source cells', () {
     final table = WmlTable(

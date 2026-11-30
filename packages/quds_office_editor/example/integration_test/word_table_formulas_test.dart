@@ -29,12 +29,37 @@ void main() {
             ],
           ),
       ];
-      final rate = cells[1].blocks.single as WmlParagraph;
-      rate.inlines.insert(
-        0,
-        WmlBookmarkBoundary(id: '1', isStart: true, name: 'Tax_Rate'),
+      final rate = WmlRun(text: '3');
+      final source = WmlTable(
+        grid: [80],
+        rows: [
+          WmlTableRow(
+            cells: [
+              WmlTableCell(
+                blocks: [
+                  WmlParagraph(
+                    inlines: [
+                      WmlBookmarkBoundary(
+                        id: '1',
+                        isStart: true,
+                        name: 'Rates',
+                      ),
+                      WmlBookmarkBoundary(
+                        id: '2',
+                        isStart: true,
+                        name: 'Tax_Rate',
+                      ),
+                      rate,
+                      WmlBookmarkBoundary(id: '2', isStart: false),
+                      WmlBookmarkBoundary(id: '1', isStart: false),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
       );
-      rate.inlines.add(WmlBookmarkBoundary(id: '1', isStart: false));
       final table = WmlTable(
         grid: [80],
         rows: [
@@ -43,7 +68,7 @@ void main() {
       );
       final doc = WmlDocument(
         sections: [
-          WmlSection(blocks: [table]),
+          WmlSection(blocks: [source, table]),
         ],
       );
       await tester.pumpWidget(
@@ -62,7 +87,9 @@ void main() {
           .widget<QudsWordEditor>(find.byType(QudsWordEditor))
           .controller;
       word.caret
-        ..paragraphIndex = 2
+        ..paragraphIndex = doc.paragraphs.toList().indexOf(
+          cells.last.blocks.single as WmlParagraph,
+        )
         ..logicalIndex = 0
         ..collapseSelection();
       Future<void> clickCommand(String name) async {
@@ -77,10 +104,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ribbon-tab-layout')));
       await _frames(tester);
       await clickCommand('Table Formula…');
-      const code = r'=SUM(C)+Tax_Rate \# "$000.00"';
+      const code = r'=SUM(C)+Rates R1C1+Tax_Rate \# "$000.00"';
       expect(
         WordTableFormulas.preview(table, 2, 0, code, document: doc),
-        r'$008.00',
+        r'$011.00',
       );
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Formula'),
@@ -88,18 +115,16 @@ void main() {
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
       await _frames(tester);
-      expect(WordTableFormulas.field(cells.last)?.text, r'$008.00');
+      expect(WordTableFormulas.field(cells.last)?.text, r'$011.00');
 
-      (cells.first.blocks.single as WmlParagraph).inlines = [WmlRun(text: '7')];
+      rate.text = '8';
       await clickCommand('Recalculate Formulas');
-      expect(WordTableFormulas.field(cells.last)?.text, r'$013.00');
+      expect(WordTableFormulas.field(cells.last)?.text, r'$021.00');
 
       final reopened = WordDeserializer().readBytes(word.saveBytes());
-      final saved = reopened.sections.single.blocks
-          .whereType<WmlTable>()
-          .single;
+      final saved = reopened.sections.single.blocks.whereType<WmlTable>().last;
       final field = WordTableFormulas.field(saved.rows.last.cells.single);
-      expect(field?.text, r'$013.00');
+      expect(field?.text, r'$021.00');
       expect(field?.fieldInstruction, code);
       await tester.pumpWidget(const SizedBox.shrink());
       await _frames(tester);

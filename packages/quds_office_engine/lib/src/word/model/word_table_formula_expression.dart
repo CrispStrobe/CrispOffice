@@ -147,7 +147,15 @@ class _FormulaExpression {
   var _evaluating = true;
 
   String get _current => _index < _tokens.length ? _tokens[_index] : '';
-  String get _next => _index + 1 < _tokens.length ? _tokens[_index + 1] : '';
+  String get _next => _lookAhead(1);
+  String _lookAhead(int offset) =>
+      _index + offset < _tokens.length ? _tokens[_index + offset] : '';
+
+  static bool _qualified(String name, String address) =>
+      _name.hasMatch(name) && WordTableFormulas._rowColumn.hasMatch(address);
+
+  static bool _endsArgument(String token) =>
+      token == ',' || token == ';' || token == ')';
 
   double parse() {
     final lexer = syntax.lexer;
@@ -224,25 +232,25 @@ class _FormulaExpression {
     var base = _primary();
     if (_take('%')) base /= 100;
     if (!_take('^')) return base;
-    if (calculation._expressionDepth >= 64) {
-      throw const FormatException('Formula is too deeply nested');
+    if (calculation._depth.level >= 64) {
+      throw const _FormulaLimit();
     }
-    calculation._expressionDepth++;
+    calculation._depth.level++;
     try {
       final exponent = _unary();
       return base.isFinite && exponent.isFinite
           ? math.pow(base, exponent).toDouble()
           : double.nan;
     } finally {
-      calculation._expressionDepth--;
+      calculation._depth.level--;
     }
   }
 
   double _primary() {
-    if (calculation._expressionDepth >= 64) {
-      throw const FormatException('Formula is too deeply nested');
+    if (calculation._depth.level >= 64) {
+      throw const _FormulaLimit();
     }
-    calculation._expressionDepth++;
+    calculation._depth.level++;
     try {
       if (_take('(')) {
         final value = _comparison();
@@ -253,6 +261,10 @@ class _FormulaExpression {
       if (token.isEmpty) throw const FormatException('Missing formula value');
       _index++;
       if (_Calculation._number(token) case final number?) return number;
+      if (_qualified(token, _current)) {
+        final address = _currentAndAdvance();
+        return _qualifiedValue(token, address);
+      }
       if (token == 'TRUE' || token == 'FALSE') {
         if (_take('(')) _expect(')');
         return token == 'TRUE' ? 1 : 0;
@@ -270,12 +282,12 @@ class _FormulaExpression {
       if (_name.hasMatch(token) &&
           !WordTableFormulas._address.hasMatch(token) &&
           !WordTableFormulas._rowColumn.hasMatch(token)) {
-        if (!_evaluating && calculation.bookmarkText != null) return 0;
+        if (!_evaluating && calculation.documentContext != null) return 0;
         if (calculation.bookmarkValue(token) case final value?) return value;
       }
       throw const FormatException('Unsupported formula value');
     } finally {
-      calculation._expressionDepth--;
+      calculation._depth.level--;
     }
   }
 
@@ -325,9 +337,23 @@ class _FormulaExpression {
     );
   }
 
+  double _qualifiedValue(String name, String address) {
+    if (!_evaluating) return 0;
+    final target = calculation.bookmarkedTable(name);
+    final coordinate = target?._cell(address);
+    return coordinate == null
+        ? double.nan
+        : target!.referenceValue(coordinate) ?? double.nan;
+  }
+
   double _defined() {
     _expect('(');
     final name = _current;
+    if (_qualified(name, _next) && _lookAhead(2) == ')') {
+      final address = _next;
+      _index += 3;
+      return _qualifiedValue(name, address).isFinite ? 1 : 0;
+    }
     if (_next == ')' &&
         _name.hasMatch(name) &&
         name != 'TRUE' &&
@@ -379,25 +405,34 @@ class _FormulaExpression {
     final values = <double>[];
     do {
       final token = _current;
-      final standalone = _next == ',' || _next == ';' || _next == ')';
-      if (_directions.contains(token) ||
+      final qualified =
+          _qualified(token, _next) &&
+          (_lookAhead(2) == ':' || _endsArgument(_lookAhead(2)));
+      if (qualified) {
+        _index++;
+        final first = _currentAndAdvance();
+        final last = _take(':') ? _currentAndAdvance() : first;
+        if (!WordTableFormulas._rowColumn.hasMatch(last)) {
+          throw const FormatException('Invalid bookmarked table range');
+        }
+        if (!_evaluating) continue;
+        final target = calculation.bookmarkedTable(token);
+        final cells = target?._range(first, last);
+        if (cells == null) {
+          values.add(double.nan);
+        } else {
+          _collectValues(target!, cells, values);
+        }
+      } else if (_directions.contains(token) ||
           _next == ':' ||
-          (standalone &&
+          (_endsArgument(_next) &&
               (_wholeBands.contains(token) ||
                   calculation._cell(token) != null))) {
         _index++;
         final argument = _take(':') ? '$token:${_currentAndAdvance()}' : token;
         final cells = calculation._cells(argument, position);
         if (cells == null) throw const FormatException('Invalid formula range');
-        if (!_evaluating) continue;
-        for (final coordinate in cells) {
-          if (calculation.value(coordinate) case final number?) {
-            // Drain the syntax of the rest of the expression even if this
-            // range contains an error or exhausts the reference budget.
-            values.add(number);
-            if (!number.isFinite) break;
-          }
-        }
+        if (_evaluating) _collectValues(calculation, cells, values);
       } else {
         values.add(_comparison());
       }
@@ -414,6 +449,20 @@ class _FormulaExpression {
       'MAX' => values.reduce(math.max),
       _ => values.fold<double>(1, (a, b) => a * b),
     };
+  }
+
+  static void _collectValues(
+    _Calculation source,
+    Iterable<(int, int)> cells,
+    List<double> values,
+  ) {
+    for (final coordinate in cells) {
+      if (source.value(coordinate) case final number?) {
+        // Drain the syntax of the remaining operands after an error.
+        values.add(number);
+        if (!number.isFinite) break;
+      }
+    }
   }
 
   String _currentAndAdvance() {

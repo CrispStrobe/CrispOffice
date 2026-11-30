@@ -59,6 +59,7 @@ abstract final class WordTableOdtFormulas {
           continue;
         }
         final paragraph = cell.blocks.single as WmlParagraph;
+        if (paragraph.inlines.length != 1) continue;
         final code = WordTableFormulas._code(paragraph, run)!;
         final parsed = _FormulaInstruction.parse(code);
         final cache = double.tryParse(run.text);

@@ -507,6 +507,115 @@ abstract final class WordBookmarks {
 
   static final _formulaBookmarkName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,39}$');
 
+  static String? _formulaName(String? name) =>
+      name != null && _formulaBookmarkName.hasMatch(name)
+      ? name.toUpperCase()
+      : null;
+
+  /// Resolve complete bookmarks spanning one table's first and last cell
+  /// paragraphs. Native markers around a table are relocated to these
+  /// paragraphs on import. Partial ranges do not name the whole grid.
+  static Map<String, WmlTable> formulaTables(WmlDocument document) {
+    final owners = <WmlParagraph, WmlTable>{};
+    final first = <WmlTable, WmlParagraph>{};
+    final last = <WmlTable, WmlParagraph>{};
+    void visit(Iterable<WmlBlock> blocks, WmlTable? table) {
+      for (final block in blocks) {
+        if (block is WmlParagraph && table != null) {
+          owners[block] = table;
+          first.putIfAbsent(table, () => block);
+          last[table] = block;
+        }
+        final inside = switch (block) {
+          WmlTable() => block,
+          WmlFrame() => null,
+          _ => table,
+        };
+        for (final children in WordTree.childLists(block)) {
+          visit(children, inside);
+        }
+        if (block is WmlTable && table != null && first[block] != null) {
+          // A nested table contributes to the enclosing bounds, but its
+          // markers retain the nested table as their nearest owner.
+          first.putIfAbsent(table, () => first[block]!);
+          last[table] = last[block]!;
+        }
+      }
+    }
+
+    for (final section in document.sections) {
+      visit(section.blocks, null);
+    }
+    for (final note in [...document.footnotes, ...document.endnotes]) {
+      visit(note.blocks, null);
+    }
+
+    final targets = <String, WmlTable>{};
+    final seen = <String>{};
+    final ambiguous = <String>{};
+    void reserve(String name) {
+      if (!seen.add(name)) ambiguous.add(name);
+    }
+
+    for (final story in _stories(document)) {
+      final pairs = pairedEndsForStories([story]);
+      final starts = <WmlBookmarkBoundary, WmlTable>{};
+      for (final paragraph in story) {
+        if (_formulaName(generatedName(paragraph)) case final name?) {
+          reserve(name);
+        }
+        final owner = owners[paragraph];
+        final inlines = paragraph.inlines;
+        final firstContent = inlines.indexWhere(
+          (inline) => inline is! WmlBookmarkBoundary,
+        );
+        final lastContent = inlines.lastIndexWhere(
+          (inline) => inline is! WmlBookmarkBoundary,
+        );
+        for (final (index, inline) in inlines.indexed) {
+          if (inline is! WmlBookmarkBoundary) continue;
+          if (inline.isStart) {
+            if (_formulaName(inline.name) case final name?) {
+              reserve(name);
+              if (owner != null &&
+                  identical(first[owner], paragraph) &&
+                  (firstContent < 0 || index < firstContent)) {
+                starts[inline] = owner;
+              }
+            }
+          } else if (owner != null &&
+              identical(last[owner], paragraph) &&
+              index > lastContent) {
+            final start = pairs[inline];
+            if (start != null &&
+                identical(starts[start], owner) &&
+                _canNameWholeTable(start)) {
+              targets[start.name!.toUpperCase()] = owner;
+            }
+          }
+        }
+      }
+    }
+    targets.removeWhere((name, _) => ambiguous.contains(name));
+    return targets;
+  }
+
+  static bool _canNameWholeTable(WmlBookmarkBoundary start) {
+    if (start.sourceXml case final xml?) {
+      try {
+        final source = XmlDocument.parse(xml).root;
+        return source != null &&
+            source.getAttribute('colFirst', namespaceUri: OfficeNamespaces.w) ==
+                null &&
+            source.getAttribute('colLast', namespaceUri: OfficeNamespaces.w) ==
+                null;
+      } on FormatException {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Indexes plain, single-paragraph bookmark text for formula references.
   /// Names are case-insensitive. Ambiguous names and bookmarks containing
   /// fields are excluded so a formula cannot read a stale field result.
@@ -514,10 +623,6 @@ abstract final class WordBookmarks {
     final values = <String, String>{};
     final seen = <String>{};
     final ambiguous = <String>{};
-    String? normalize(String? name) =>
-        name != null && _formulaBookmarkName.hasMatch(name)
-        ? name.toUpperCase()
-        : null;
     void reserve(String name) {
       if (!seen.add(name)) ambiguous.add(name);
     }
@@ -525,7 +630,7 @@ abstract final class WordBookmarks {
     for (final story in _stories(document)) {
       final ends = pairedEndsForStories([story]);
       for (final paragraph in story) {
-        final generated = normalize(generatedName(paragraph));
+        final generated = _formulaName(generatedName(paragraph));
         if (generated != null) reserve(generated);
         final inlines = paragraph.inlines;
         if (generated == null &&
@@ -553,7 +658,7 @@ abstract final class WordBookmarks {
             offset += inline.text.length;
           } else if (inline is WmlBookmarkBoundary) {
             if (inline.isStart) {
-              if (normalize(inline.name) case final name?) {
+              if (_formulaName(inline.name) case final name?) {
                 reserve(name);
                 if (plain) starts[inline] = offset;
               }

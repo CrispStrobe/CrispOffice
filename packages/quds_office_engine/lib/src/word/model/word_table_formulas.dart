@@ -21,8 +21,13 @@ abstract final class WordTableFormulas {
   static WmlRun? field(WmlTableCell cell) {
     final paragraph = cell.blocks.singleOrNull;
     if (paragraph is! WmlParagraph) return null;
-    final run = paragraph.inlines.singleOrNull;
-    return run is WmlRun && _code(paragraph, run) != null ? run : null;
+    WmlRun? run;
+    for (final inline in paragraph.inlines) {
+      if (inline is WmlBookmarkBoundary) continue;
+      if (inline is! WmlRun || run != null) return null;
+      run = inline;
+    }
+    return run != null && _code(paragraph, run) != null ? run : null;
   }
 
   static String? _code(WmlParagraph paragraph, WmlRun run) {
@@ -83,15 +88,25 @@ abstract final class WordTableFormulas {
     separators ??= document?.fieldNumberSeparators;
     if (!canEdit(table, row, column)) return null;
     final position = (row, column);
-    final value = _Calculation(
-      table,
-      replacement: (position, instruction),
-      separators: separators,
-      bookmarkText: document == null
-          ? null
-          : () => WordBookmarks.plainFormulaText(document),
-    ).value(position);
-    return _display(value, _FormulaInstruction.parse(instruction), separators);
+    final replacement = (position, instruction);
+    final calculation = document == null
+        ? _Calculation(table, replacement: replacement, separators: separators)
+        : _DocumentFormulaContext(
+            document,
+            separators,
+            previewTable: table,
+            replacement: replacement,
+          ).forTable(table);
+    try {
+      final value = calculation.value(position);
+      return _display(
+        value,
+        _FormulaInstruction.parse(instruction),
+        separators,
+      );
+    } on _FormulaLimit {
+      return null;
+    }
   }
 
   /// Refreshes supported fields before publishing layout or saving. Local
@@ -99,61 +114,50 @@ abstract final class WordTableFormulas {
   static bool refresh(WmlDocument document, {bool onlyKnown = false}) {
     if (onlyKnown && _known[document] != true) return false;
     var found = false;
-    var changed = false;
-    final revised = {
-      for (final revision in document.revisions) revision.targetParagraph,
-    };
+    final separators = document.fieldNumberSeparators;
+    final context = _DocumentFormulaContext(document, separators);
+    final updates = <(WmlRun, String)>[];
     final stories = [
       for (final section in document.sections) section.blocks,
       for (final note in [...document.footnotes, ...document.endnotes])
         note.blocks,
     ];
-    late final bookmarks = WordBookmarks.plainFormulaText(document);
     for (final story in stories) {
       for (final table in WordTree.descendants(story).whereType<WmlTable>()) {
-        final fields = [
-          for (final (row, record) in table.rows.indexed)
-            for (final (column, cell) in record.cells.indexed)
-              if (field(cell) case final run?
-                  when !run.fieldLocked &&
-                      cell.vMerge != WmlVMerge.cont &&
-                      !revised.contains(cell.blocks.single))
-                (
-                  (row, column),
-                  run,
-                  _code(cell.blocks.single as WmlParagraph, run)!,
-                ),
-        ];
-        if (fields.isEmpty || !WordTable.supportsGridAddressing(table)) {
-          continue;
+        _Calculation? calculation;
+        for (final (row, record) in table.rows.indexed) {
+          for (final (column, cell) in record.cells.indexed) {
+            final run = field(cell);
+            if (run == null ||
+                run.fieldLocked ||
+                cell.vMerge == WmlVMerge.cont ||
+                context.revised.contains(cell.blocks.single)) {
+              continue;
+            }
+            calculation ??= context.addressableTable(table);
+            if (calculation == null) break;
+            found = true;
+            final code = _code(cell.blocks.single as WmlParagraph, run)!;
+            final result = _display(
+              calculation.result((row, column), code),
+              _FormulaInstruction.parse(code),
+              separators,
+            );
+            if (result != null && result != run.text) {
+              updates.add((run, result));
+            }
+          }
         }
-        found = true;
-        final separators = document.fieldNumberSeparators;
-        final calculation = _Calculation(
-          table,
-          separators: separators,
-          bookmarkText: () => bookmarks,
-        );
-        final results = [
-          for (final (position, run, code) in fields)
-            (
-              run,
-              _display(
-                calculation.result(position, code),
-                _FormulaInstruction.parse(code),
-                separators,
-              ),
-            ),
-        ];
-        for (final (run, result) in results) {
-          if (result == null || result == run.text) continue;
-          run.text = result;
-          changed = true;
-        }
+        context.releaseTable(table);
       }
     }
+    // Publish all cached results together so cross-table calculations see the
+    // same inputs regardless of which table was visited first.
+    for (final (run, result) in updates) {
+      run.text = result;
+    }
     _known[document] = found;
-    return changed;
+    return updates.isNotEmpty;
   }
 
   static String? _display(
@@ -203,6 +207,72 @@ abstract final class WordTableFormulas {
   }
 }
 
+/// Document-scoped calculations keep cross-table references in one
+/// dependency graph while retaining the grid and value cache of each table.
+class _DocumentFormulaContext {
+  _DocumentFormulaContext(
+    this.document,
+    this.separators, {
+    this.previewTable,
+    this.replacement,
+  });
+
+  final WmlDocument document;
+  final WmlFieldNumberSeparators? separators;
+  final WmlTable? previewTable;
+  final ((int, int), String)? replacement;
+  final _calculations = <WmlTable, _Calculation>{};
+  final _addressable = <WmlTable, bool>{};
+  final _referenced = <WmlTable>{};
+  final depth = _FormulaDepth();
+  late final bookmarkText = WordBookmarks.plainFormulaText(document);
+  late final _bookmarkTables = WordBookmarks.formulaTables(document);
+  late final revised = {
+    for (final revision in document.revisions) revision.targetParagraph,
+  };
+
+  _Calculation forTable(WmlTable table) => _calculations.putIfAbsent(
+    table,
+    () => _Calculation(
+      table,
+      replacement: identical(table, previewTable) ? replacement : null,
+      separators: separators,
+      documentContext: this,
+    ),
+  );
+
+  _Calculation? addressableTable(WmlTable table) =>
+      _addressable.putIfAbsent(
+        table,
+        () => WordTable.supportsGridAddressing(table),
+      )
+      ? forTable(table)
+      : null;
+
+  _Calculation? bookmarkedTable(String name) {
+    final table = _bookmarkTables[name];
+    if (table == null) return null;
+    final calculation = addressableTable(table);
+    if (calculation != null) _referenced.add(table);
+    return calculation;
+  }
+
+  void releaseTable(WmlTable table) {
+    // Independent tables keep the original one-table-at-a-time cache cost.
+    if (!_referenced.contains(table)) _calculations.remove(table);
+  }
+}
+
+class _FormulaDepth {
+  int level = 0;
+}
+
+/// A resource limit must reach the root calculation. A dependency hit at
+/// this depth might still resolve when evaluated on its own.
+class _FormulaLimit implements Exception {
+  const _FormulaLimit();
+}
+
 // Non-numeric cells are null. NaN distinguishes errors in evaluated
 // dependencies from labels and blanks that an aggregate can skip.
 class _Calculation {
@@ -210,20 +280,19 @@ class _Calculation {
     this.table, {
     this.replacement,
     this.separators,
-    this.bookmarkText,
+    this.documentContext,
     this.editableFields,
   });
 
   final WmlTable table;
   final ((int, int), String)? replacement;
   final WmlFieldNumberSeparators? separators;
-  final Map<String, String> Function()? bookmarkText;
+  final _DocumentFormulaContext? documentContext;
   final Set<(int, int)>? editableFields;
-  late final _bookmarks = bookmarkText?.call();
+  late final _depth = documentContext?.depth ?? _FormulaDepth();
   final _values = <(int, int), double?>{};
   final _visiting = <(int, int)>{};
   var _remainingReferences = 100000;
-  var _expressionDepth = 0;
 
   late final _grid = _FormulaGrid(table);
 
@@ -232,30 +301,38 @@ class _Calculation {
 
   double? value((int, int) position) {
     if (_values.containsKey(position)) return _values[position];
-    if (_visiting.length >= 64 || !_visiting.add(position)) return double.nan;
-    final (row, column) = position;
-    final cell = table.rows[row].cells[column];
-    final run = WordTableFormulas.field(cell);
-    if (editableFields case final editable?
-        when run != null && !run.fieldLocked && !editable.contains(position)) {
-      // An editable ODT dependency cannot follow a field exported as text.
+    if (_visiting.length >= 64) throw const _FormulaLimit();
+    if (!_visiting.add(position)) return double.nan;
+    try {
+      final (row, column) = position;
+      final cell = table.rows[row].cells[column];
+      final run = WordTableFormulas.field(cell);
+      if (editableFields case final editable?
+          when run != null &&
+              !run.fieldLocked &&
+              !editable.contains(position)) {
+        // An editable ODT dependency cannot follow a field exported as text.
+        return _values[position] = double.nan;
+      }
+      final instruction = replacement?.$1 == position
+          ? replacement!.$2
+          : (run == null ||
+                    run.fieldLocked ||
+                    (documentContext?.revised.contains(cell.blocks.single) ??
+                        false)
+                ? null
+                : WordTableFormulas._code(
+                    cell.blocks.single as WmlParagraph,
+                    run,
+                  ));
+      final double? computed = instruction == null
+          ? _plainValue(cell)
+          : _evaluate(instruction, position) ??
+                (replacement?.$1 == position ? double.nan : _plainValue(cell));
+      return _values[position] = computed;
+    } finally {
       _visiting.remove(position);
-      return _values[position] = double.nan;
     }
-    final instruction = replacement?.$1 == position
-        ? replacement!.$2
-        : (run == null || run.fieldLocked
-              ? null
-              : WordTableFormulas._code(
-                  cell.blocks.single as WmlParagraph,
-                  run,
-                ));
-    final double? computed = instruction == null
-        ? _plainValue(cell)
-        : _evaluate(instruction, position) ??
-              (replacement?.$1 == position ? double.nan : _plainValue(cell));
-    _visiting.remove(position);
-    return _values[position] = computed;
   }
 
   double? _plainValue(WmlTableCell cell) {
@@ -265,7 +342,7 @@ class _Calculation {
   }
 
   double? bookmarkValue(String name) {
-    final text = _bookmarks?[name];
+    final text = documentContext?.bookmarkText[name];
     return text == null ? null : _readNumber(text);
   }
 
@@ -287,8 +364,13 @@ class _Calculation {
     return number != null && number.isFinite ? number : null;
   }
 
-  double? result((int, int) position, String instruction) =>
-      _evaluate(instruction, position);
+  double? result((int, int) position, String instruction) {
+    try {
+      return _evaluate(instruction, position);
+    } on _FormulaLimit {
+      return double.nan;
+    }
+  }
 
   double? _evaluate(String instruction, (int, int) position) {
     final parsed = _FormulaInstruction.parse(instruction);
@@ -310,7 +392,7 @@ class _Calculation {
   }
 
   double? referenceValue((int, int) coordinate) {
-    if (_remainingReferences-- <= 0) return double.nan;
+    if (_remainingReferences-- <= 0) throw const _FormulaLimit();
     return value(_grid.owner(coordinate));
   }
 
@@ -340,13 +422,19 @@ class _Calculation {
       return _distinctOwners(_rectangle(band.$1, band.$2), skip: position);
     }
     final parts = token.split(':');
-    if (parts.length > 2) return null;
-    final first = _cell(parts.first.trim());
-    final last = _cell(parts.last.trim());
+    return parts.length > 2 ? null : _range(parts.first, parts.last);
+  }
+
+  Iterable<(int, int)>? _range(String start, String end) {
+    final first = _cell(start);
+    final last = _cell(end);
     return first == null || last == null
         ? null
         : _distinctOwners(_rectangle(first, last));
   }
+
+  _Calculation? bookmarkedTable(String name) =>
+      documentContext?.bookmarkedTable(name);
 
   Iterable<(int, int)> _distinctOwners(
     Iterable<(int, int)> coordinates, {
@@ -356,7 +444,7 @@ class _Calculation {
     for (final coordinate in coordinates) {
       if (_remainingReferences-- <= 0) {
         // Keep traversal bounded even when a large merged range has few owners.
-        throw const FormatException('Table reference budget exhausted');
+        throw const _FormulaLimit();
       }
       final owner = _grid.owner(coordinate);
       if (owner != skip && seen.add(owner)) yield owner;

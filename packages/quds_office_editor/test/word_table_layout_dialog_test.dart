@@ -216,6 +216,79 @@ void main() {
     },
   );
 
+  test('editing a bookmarked formula preserves endpoints and dependents', () {
+    final start = WmlBookmarkBoundary(
+      id: '1',
+      isStart: true,
+      name: 'Source_Table',
+    );
+    final end = WmlBookmarkBoundary(id: '1', isStart: false);
+    final sourceParagraph = WmlParagraph(
+      inlines: [
+        start,
+        WmlRun(text: '2', fieldInstruction: '=2'),
+        end,
+      ],
+    );
+    final result = WmlParagraph(
+      inlines: [WmlRun(text: '4', fieldInstruction: '=Source_Table R1C1*2')],
+    );
+    WmlTable tableFor(WmlParagraph paragraph) => WmlTable(
+      grid: [80],
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(blocks: [paragraph]),
+          ],
+        ),
+      ],
+    );
+    final source = tableFor(sourceParagraph);
+    final destination = tableFor(result);
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [source, destination]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    void expectEndpoints() {
+      expect(
+        sourceParagraph.inlines.whereType<WmlBookmarkBoundary>().map(
+          (endpoint) => (endpoint.id, endpoint.isStart, endpoint.name),
+        ),
+        [(start.id, true, start.name), (end.id, false, end.name)],
+      );
+    }
+
+    expect(controller.setTableFormula(source, 0, 0, '=5'), isTrue);
+    expectEndpoints();
+    controller.recalculateTableFormulas();
+    expect(result.text, '10');
+    controller.undo();
+    expectEndpoints();
+    controller.recalculateTableFormulas();
+    expect(result.text, '4');
+    controller.redo();
+    expectEndpoints();
+    controller.recalculateTableFormulas();
+    expect(result.text, '10');
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final tables = reopened.sections.single.blocks
+        .whereType<WmlTable>()
+        .toList();
+    expect(
+      WordBookmarks.formulaTables(reopened)['SOURCE_TABLE'],
+      same(tables.first),
+    );
+    expect(
+      WordTableFormulas.field(tables.last.rows.single.cells.single)?.text,
+      '10',
+    );
+  });
+
   testWidgets('formula dialog resolves named bookmark and RnCn inputs', (
     tester,
   ) async {
