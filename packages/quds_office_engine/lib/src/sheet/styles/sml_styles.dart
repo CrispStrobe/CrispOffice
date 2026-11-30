@@ -1724,13 +1724,10 @@ String applyNumberFormat(
     return value.toString();
   }
 
-  /// n API.
-  final double? n = value is num
-      ? value.toDouble()
-      : double.tryParse(value.toString());
-  if (n == null) {
-    return value.toString();
-  }
+  // A numeric format applies to numeric cells. Text that looks like a
+  // number keeps its saved spelling and separators.
+  if (value is! num) return value.toString();
+  final n = value.toDouble();
 
   final List<String> sections = _numberFormatSections(code);
   final sectionIndex = _numberFormatSectionIndex(sections, n);

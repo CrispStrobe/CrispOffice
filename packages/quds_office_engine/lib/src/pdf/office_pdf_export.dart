@@ -2012,9 +2012,13 @@ abstract final class OfficePdfExport {
             lines > 1 &&
             family?.trim().toLowerCase() == 'calibri' &&
             book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.center;
+        // A number that fits on one print line does not need the extra
+        // wrapped-paragraph padding. Growing it can move the page break.
+        final singleLineNumber =
+            native && shown.number != null && lines == 1 && rich.isEmpty;
         final measured = centeredCalibri
             ? lines * nativeLineAdvance(largest)
-            : cachedGridAllowance && native && lines == 1
+            : (cachedGridAllowance && native && lines == 1) || singleLineNumber
             ? nativeLineAdvance(largest) + 1
             : explicitLines
             ? lineBox + (lines - 1) * nativeLineAdvance(largest)

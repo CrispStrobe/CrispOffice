@@ -7,6 +7,15 @@ import 'package:test/test.dart';
 /// write that id's `<numFmt>` entry, otherwise strict readers (openpyxl,
 /// Open XML SDK) index past the end of `<numFmts>` and reject the package.
 void main() {
+  test('a numeric style preserves number-like XLSX text', () {
+    expect(applyNumberFormat('6.000', '#,##0'), '6.000');
+    expect(applyNumberFormat('00012', '0'), '00012');
+    expect(
+      applyNumberFormat(6000, '#,##0', displayGroupSeparator: '.'),
+      '6.000',
+    );
+  });
+
   test('localizes a canonical XLSX format without changing its pattern', () {
     final styles = SmlStyleSheet(
       numFmts: {164: r'#,##0.00\ "€"'},

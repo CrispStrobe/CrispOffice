@@ -2810,6 +2810,25 @@ void main() {
       expect(printSheet(sheet).pageCount, 2);
     });
 
+    test('a wrapped amount that fits one line keeps its cached print row', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Arial"/></font></fonts>
+  <cellXfs count="1"><xf fontId="0" applyAlignment="1">
+    <alignment horizontal="right" wrapText="1"/>
+  </xf></cellXfs>
+</styleSheet>""");
+      final sheet = makeSheet(16, 24);
+      sheet.cellA1('A1')
+        ..value = 1200
+        ..fontSize = 12
+        ..horizontalAlign = SmlHAlign.right
+        ..wrapText = true;
+      final pdf = printSheet(sheet, styles: styles);
+      expect(pdf.pageCount, 1);
+      expect(pdf.displayList(0).plainText, contains('1200'));
+    });
+
     test('web-pasted cells use the automatic print row height', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
