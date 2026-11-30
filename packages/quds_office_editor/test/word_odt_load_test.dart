@@ -140,7 +140,7 @@ void main() {
     },
   );
 
-  test('native ODT load publishes editable table formulas', () async {
+  test('native ODT load publishes editable formatted table formulas', () async {
     WmlTable tableOf(WmlDocument document) =>
         document.sections.single.blocks.whereType<WmlTable>().single;
 
@@ -150,15 +150,21 @@ void main() {
         columns: 3,
         cellText: (row, column) => ['4', '3', ''][column],
       );
-    source.setTableFormula(tableOf(source.document), 0, 2, '=PRODUCT(LEFT)');
+    source.setTableFormula(
+      tableOf(source.document),
+      0,
+      2,
+      r'=PRODUCT(LEFT) \# "000,00"',
+    );
     final bytes = OdtDocumentWriter.writeBytes(source.document);
 
     final controller = _controller();
     await controller.loadBytesAsync(bytes);
     final row = tableOf(controller.document).rows.single;
     final result = WordTableFormulas.field(row.cells.last)!;
-    expect(result.fieldInstruction, '=PRODUCT(A1:B1)');
-    expect(result.text, '12');
+    const code = r'=PRODUCT(A1:B1) \# "000,00"';
+    expect(result.fieldInstruction, code);
+    expect(result.text, '012,00');
     expect(controller.isDirty, isFalse);
 
     final first = row.cells.first.blocks.single as WmlParagraph;
@@ -167,15 +173,15 @@ void main() {
       ..logicalIndex = 1
       ..collapseSelection();
     controller.insertText('0');
-    expect(result.text, '120');
+    expect(result.text, '120,00');
 
     final reopened = _controller();
     await reopened.loadBytesAsync(controller.saveBytes());
     final saved = WordTableFormulas.field(
       tableOf(reopened.document).rows.single.cells.last,
     );
-    expect(saved?.fieldInstruction, '=PRODUCT(A1:B1)');
-    expect(saved?.text, '120');
+    expect(saved?.fieldInstruction, code);
+    expect(saved?.text, '120,00');
   });
 
   test(

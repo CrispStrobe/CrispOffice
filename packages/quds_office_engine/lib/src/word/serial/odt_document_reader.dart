@@ -1189,20 +1189,29 @@ final class _OdtReader {
             : null;
         if (owner.row == rowIndex &&
             _attr(owner.source, 'value-type', odfOfficeNamespace) == 'float') {
-          final cache = _attr(owner.source, 'value', odfOfficeNamespace)!;
+          final cache = double.parse(
+            _attr(owner.source, 'value', odfOfficeNamespace)!,
+          );
+          final numberStyle = owner.style.numberStyle;
           if (run is! WmlRun ||
               run.fieldInstruction != null ||
               run.hyperlink != null ||
               run.inlineVisual != null ||
               run.noteRefId != null ||
-              double.tryParse(run.text) != double.parse(cache)) {
+              (numberStyle == null && double.tryParse(run.text) != cache)) {
             _unsupported(owner.source);
           }
           if (_attr(owner.source, 'formula', odfTableNamespace) != null) {
-            run.fieldInstruction = _tableFormula(
-              owner.source,
-              odfTableNamespace,
-            );
+            final code = _tableFormula(owner.source, odfTableNamespace);
+            run.fieldInstruction = numberStyle == null
+                ? code
+                : WordTableOdtFormulas.importFormattedCode(
+                    code,
+                    numberStyle,
+                    cache,
+                    run.text,
+                  );
+            if (run.fieldInstruction == null) _unsupported(owner.source);
             formulas.add((rowIndex, row.cells.length));
           }
         } else if (blocks.whereType<WmlParagraph>().any(
@@ -1287,6 +1296,7 @@ final class _OdtReader {
 
   _OdtCellStyle _tableCellStyle(XmlElement element) {
     String? fill;
+    OdtFormulaNumberStyle? formulaStyle;
     var hasFill = false;
     final hasPadding = List<bool>.filled(4, false);
     final padding = List<double>.filled(4, 0);
@@ -1301,7 +1311,11 @@ final class _OdtReader {
         if (_attr(element, 'value-type', odfOfficeNamespace) != 'float') {
           _unsupported(element);
         }
-        styles.validateGeneralNumberStyle(numberStyle);
+        formulaStyle = styles.formulaNumberStyle(numberStyle);
+        if (formulaStyle != null &&
+            _attr(element, 'formula', odfTableNamespace) == null) {
+          _unsupported(element);
+        }
       }
       for (final props in style.childElements) {
         if (!_is(props, _style, 'table-cell-properties')) _unsupported(props);
@@ -1370,6 +1384,7 @@ final class _OdtReader {
       hasPadding: hasPadding,
       borders: borders,
       hasBorders: hasBorders,
+      numberStyle: formulaStyle,
     );
   }
 
@@ -1805,6 +1820,7 @@ final class _OdtCellStyle {
     required this.hasPadding,
     required this.borders,
     required this.hasBorders,
+    required this.numberStyle,
   });
 
   final String? fill;
@@ -1813,6 +1829,7 @@ final class _OdtCellStyle {
   final List<bool> hasPadding;
   final List<OdtTableBorder?> borders;
   final List<bool> hasBorders;
+  final OdtFormulaNumberStyle? numberStyle;
 }
 
 final class _RichText {

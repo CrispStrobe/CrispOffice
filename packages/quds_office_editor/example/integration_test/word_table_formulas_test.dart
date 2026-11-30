@@ -140,6 +140,35 @@ void main() {
       await _frames(tester);
       expect(WordTableFormulas.field(cells.last)?.text, r'$005.00');
       expect(WordTableFormulas.field(cells.last)?.fieldInstruction, localCode);
+
+      await clickCommand('Table Formula…');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Formula'),
+        r'=ROUND(SUM(ABOVE)/8,2) \# "000,00"',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await _frames(tester);
+      expect(WordTableFormulas.field(cells.last)?.text, '000,63');
+      final formulaDocument = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      final odt = OdtDocumentWriter.writeEditableZoteroBytes(formulaDocument);
+      final imported = (await tester.runAsync(
+        () => OdtDocumentReader.readBytes(odt),
+      ))!;
+      final importedTable = imported.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      final importedField = WordTableFormulas.field(
+        importedTable.rows.last.cells.single,
+      );
+      expect(importedField?.text, '000,63');
+      expect(
+        importedField?.fieldInstruction?.replaceAll(' ', ''),
+        r'=ROUND(SUM(A1:A2)/8,2)\#"000,00"',
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       await _frames(tester);
     },

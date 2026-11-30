@@ -599,6 +599,7 @@ abstract final class OdtDocumentWriter {
     w.writeNamespace('dc', 'http://purl.org/dc/elements/1.1/');
     w.writeNamespace('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0');
     w.writeNamespace('ooow', WordTableOdtFormulas.namespace);
+    w.writeNamespace('number', WordTableOdtFormulas.numberNamespace);
   }
 
   static void _writeBlocks(
@@ -1631,12 +1632,13 @@ abstract final class OdtDocumentWriter {
       for (var index = 0; index < row.cells.length; index++) {
         final cell = row.cells[index];
         final placement = cells.rows[rowIndex][index];
+        final formula = placement.covered ? null : formulas[cell];
         w.writeStartElement(
           placement.covered ? 'covered-table-cell' : 'table-cell',
           prefix: 'table',
         );
         if (!placement.covered) {
-          if (formulas[cell] case final formula?) {
+          if (formula != null) {
             w.writeAttribute('table:formula', 'ooow:${formula.expression}');
             w.writeAttribute('office:value-type', 'float');
             w.writeAttribute('office:value', formula.cache.toString());
@@ -1665,6 +1667,7 @@ abstract final class OdtDocumentWriter {
               padding: cellPadding,
               borderStyle: borders?.styles[cell],
               stroke: borders?.stroke,
+              numberStyle: formula?.numberStyle,
             )
             case final style?) {
           w.writeAttribute('table:style-name', style);
@@ -2412,6 +2415,7 @@ class _OdtLayout {
   final Map<String, String> _paragraphStyles = <String, String>{};
   final Map<String, String> _columnStyles = <String, String>{};
   final Map<String, String> _cellStyles = <String, String>{};
+  final _numberStyles = <OdtFormulaNumberStyle, String>{};
   final _rowStyles = <(String?, bool, bool), String>{};
   final Map<(String?, String, String, String), String> _listStyles = {};
   late final _listDefinitions = _OdtListDefinitions(document);
@@ -2987,12 +2991,36 @@ class _OdtLayout {
     );
   }
 
+  String _numberStyle(OdtFormulaNumberStyle style) =>
+      _numberStyles.putIfAbsent(style, () {
+        final name = 'FormulaNumber${_numberStyles.length + 1}';
+        final w = XmlWriter();
+        w.writeStartElement('number-style', prefix: 'number');
+        w.writeAttribute('style:name', name);
+        w.writeAttribute('number:language', style.decimalComma ? 'de' : 'en');
+        w.writeAttribute('number:country', style.decimalComma ? 'DE' : 'US');
+        w.writeEmptyElement(
+          'number',
+          prefix: 'number',
+          attributes: {
+            'number:decimal-places': '${style.decimalPlaces}',
+            'number:min-decimal-places': '${style.decimalPlaces}',
+            'number:min-integer-digits': '${style.integerDigits}',
+            if (style.grouped) 'number:grouping': 'true',
+          },
+        );
+        w.writeEndElement();
+        _styleBuffers.add(w.toXml());
+        return name;
+      });
+
   String? cellStyle(
     WmlTableCell cell, {
     required String? fillColor,
     double? padding,
     List<bool>? borderStyle,
     OdtTableBorder? stroke,
+    OdtFormulaNumberStyle? numberStyle,
   }) {
     final fill = _rgbColor(fillColor);
     final rawBorders = [
@@ -3009,15 +3037,20 @@ class _OdtLayout {
           cell.borderBottom == true,
           cell.borderLeft == true,
         ];
-    if (fill == null && padding == null && !borders.any((enabled) => enabled)) {
+    if (numberStyle == null &&
+        fill == null &&
+        padding == null &&
+        !borders.any((enabled) => enabled)) {
       return null;
     }
     final paddingText = padding == null
         ? null
         : _paragraphDecimal(padding == 0 ? 0 : padding);
+    final format = numberStyle == null ? null : _numberStyle(numberStyle);
     final key = jsonEncode([
       fill,
       paddingText,
+      format,
       ...borders,
       stroke?.odf,
       if (borderStyle != null && stroke == null) rawBorders,
@@ -3025,7 +3058,8 @@ class _OdtLayout {
     return _cellStyles.putIfAbsent(key, () {
       final name = 'Ce${_cellStyles.length + 1}';
       final buffer = StringBuffer(
-        '<style:style style:name="$name" style:family="table-cell">'
+        '<style:style style:name="$name" style:family="table-cell"'
+        '${format == null ? '' : ' style:data-style-name="$format"'}>'
         '<style:table-cell-properties',
       );
       if (fill != null) {

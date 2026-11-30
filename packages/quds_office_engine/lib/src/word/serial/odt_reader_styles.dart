@@ -3,6 +3,7 @@ import '../../xml/xml_node.dart';
 import '../model/wml_document.dart';
 import '../model/word_notes.dart';
 import '../model/word_proofing_language.dart';
+import '../model/word_table_formulas.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_reader_text_style.dart';
@@ -12,7 +13,7 @@ const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _svg = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
 const _xml = 'http://www.w3.org/XML/1998/namespace';
 const _draw = 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0';
-const _number = 'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0';
+const _number = WordTableOdtFormulas.numberNamespace;
 const _loext =
     'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0';
 
@@ -69,7 +70,14 @@ final class OdtReaderStyles {
 
   /// Writer attaches this general number format to recalculated table cells.
   void validateGeneralNumberStyle(String? name) {
-    if (name == null) return;
+    if (formulaNumberStyle(name) != null) {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+  }
+
+  /// Returns a fixed format or null for Writer's general numeric style.
+  OdtFormulaNumberStyle? formulaNumberStyle(String? name) {
+    if (name == null) return null;
     final definition = _numbers[name];
     final number = definition?.childElements.singleOrNull;
     if (definition == null ||
@@ -79,16 +87,70 @@ final class OdtReaderStyles {
         number.namespaceUri != _number ||
         number.localName != 'number' ||
         number.childElements.isNotEmpty ||
-        number.text.trim().isNotEmpty ||
-        _attr(number, _number, 'min-integer-digits') != '1') {
+        number.text.trim().isNotEmpty) {
       throw UnsupportedError('Unsupported ODT table number format.');
     }
     _checkAttributes(definition, {
       _style: {'name'},
+      _number: {'language', 'country', 'rfc-language-tag'},
     });
     _checkAttributes(number, {
-      _number: {'min-integer-digits'},
+      _number: {
+        'min-integer-digits',
+        'decimal-places',
+        'min-decimal-places',
+        'grouping',
+      },
     });
+    final integers = int.tryParse(
+      _attr(number, _number, 'min-integer-digits') ?? '',
+    );
+    final decimals = _attr(number, _number, 'decimal-places');
+    final minimum = _attr(number, _number, 'min-decimal-places');
+    final grouping = _attr(number, _number, 'grouping');
+    final language = _attr(definition, _number, 'language');
+    final country = _attr(definition, _number, 'country');
+    final tag = _attr(definition, _number, 'rfc-language-tag')?.toLowerCase();
+    if (integers == 1 &&
+        decimals == null &&
+        minimum == null &&
+        grouping == null &&
+        language == null &&
+        country == null &&
+        tag == null) {
+      return null;
+    }
+    final places = int.tryParse(decimals ?? '');
+    final grouped = grouping == 'true' || grouping == '1';
+    if (integers == null ||
+        integers < 1 ||
+        integers > 8 ||
+        places == null ||
+        places < 0 ||
+        places > 8 ||
+        (minimum != null && int.tryParse(minimum) != places) ||
+        (grouping != null &&
+            !const {'true', '1', 'false', '0'}.contains(grouping)) ||
+        (grouped && integers != 1)) {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+    final locale = switch ((language, country, tag)) {
+      ('de', 'DE', null) ||
+      (null, null, 'de-de') ||
+      ('de', 'DE', 'de-de') => true,
+      ('en', 'US', null) ||
+      (null, null, 'en-us') ||
+      ('en', 'US', 'en-us') => false,
+      // Ungrouped integers use the same formatting in either locale.
+      (null, null, null) when places == 0 && !grouped => false,
+      _ => throw UnsupportedError('Unsupported ODT table number locale.'),
+    };
+    return (
+      decimalComma: locale,
+      grouped: grouped,
+      integerDigits: integers,
+      decimalPlaces: places,
+    );
   }
 
   /// Returns default and named ancestor definitions, in inheritance order.

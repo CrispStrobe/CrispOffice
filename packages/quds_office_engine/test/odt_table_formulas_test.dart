@@ -469,13 +469,140 @@ void main() {
     expect(_run(saved, 1, 1).fieldInstruction, '=AVERAGE(A1:B1)');
   });
 
-  test('custom numeric pictures export their visible cached results', () {
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_NUMBER_RESULT']
+      case final path?) {
+    test(
+      'Writer resaves localized formula formats as editable fields',
+      () async {
+        final doc = await OdtDocumentReader.readBytes(
+          File(path).readAsBytesSync(),
+        );
+        final table = _table(doc);
+        expect(_run(table, 0, 1).text, '1.302,38');
+        expect(_run(table, 0, 2).text, '2604.750');
+        expect(_run(table, 0, 3).text, '0102');
+        expect(_run(table, 0, 4).text, '-1300');
+        expect(_run(table, 0, 1).fieldInstruction, endsWith(r'\# "#.##0,00"'));
+        expect(_run(table, 0, 2).fieldInstruction, endsWith(r'\# "000.000"'));
+        expect(_run(table, 0, 3).fieldInstruction, endsWith(r'\# "0000"'));
+        expect(_run(table, 0, 4).fieldInstruction, '=ROUND(- A1,-2)');
+        _run(table, 0, 0).text = '1203';
+        expect(WordTableFormulas.refresh(doc), isTrue);
+        expect(_run(table, 0, 1).text, '1.203,38');
+        expect(_run(table, 0, 2).text, '2406.750');
+        expect(_run(table, 0, 3).text, '0003');
+        expect(_run(table, 0, 4).text, '-1200');
+      },
+    );
+  }
+
+  test('ODT retains fixed numbers, grouping, locale and precision', () async {
+    final table = WmlTable(
+      grid: [80, 80, 80, 80, 80],
+      rows: [
+        WmlTableRow(
+          cells: [
+            _cell('1201'),
+            _cell('0', code: r'=A1+0.375 \# "#.##0,00"'),
+            _cell('0', code: r'=B1*2 \# "000.000"'),
+            _cell('0', code: r'=A1-1200 \# "0000"'),
+            _cell('0', code: '=ROUND(-A1,-2)'),
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final bytes = OdtDocumentWriter.writeBytes(doc);
+    final xml = _content(bytes);
+    expect(xml, contains('number:language="de" number:country="DE"'));
+    expect(xml, contains('number:grouping="true"'));
+    expect(xml, contains('office:value="1201.375"'));
+    expect(xml, contains('>1.201,38<'));
+    expect(xml, contains('>2402.750<'));
+    expect(xml, contains('>0001<'));
+    expect(xml, contains('ooow:( - &lt;A1&gt; ) ROUND -2'));
+    if (Platform.environment['CRISP_WRITER_ODT_NUMBER_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+    }
+    final reopened = await OdtDocumentReader.readBytes(bytes);
+    final saved = _table(
+      WordDeserializer().readBytes(WordSerializer().writeBytes(reopened)),
+    );
+    expect(_run(saved, 0, 1).fieldInstruction, endsWith(r'\# "#.##0,00"'));
+    expect(_run(saved, 0, 2).fieldInstruction, endsWith(r'\# "000.000"'));
+    expect(_run(saved, 0, 3).fieldInstruction, endsWith(r'\# "0000"'));
+    expect(_run(saved, 0, 2).text, '2402.750');
+    expect(_run(saved, 0, 4).fieldInstruction, '=ROUND(- A1,-2)');
+    final imported = _table(reopened);
+    _run(imported, 0, 0).text = '1203';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(_run(imported, 0, 1).text, '1.203,38');
+    expect(_run(imported, 0, 2).text, '2406.750');
+    expect(_run(imported, 0, 3).text, '0003');
+    expect(_run(imported, 0, 4).text, '-1200');
+    for (final (before, after) in [
+      ('>1.201,38<', '>1.201,39<'),
+      ('number:grouping="true"', 'number:display-factor="100"'),
+      ('number:country="DE"', 'number:country="CH"'),
+      ('number:min-decimal-places="2"', 'number:min-decimal-places="0"'),
+    ]) {
+      await expectLater(
+        OdtDocumentReader.readBytes(
+          _change(bytes, (xml) => xml.replaceFirst(before, after)),
+        ),
+        throwsUnsupportedError,
+      );
+    }
+  });
+
+  test('ODT ROUND preserves grouping and literal precision', () async {
+    expect(
+      WordTableOdtFormulas.importExpression('<A1> ROUND 2'),
+      '=ROUND(A1,2)',
+    );
+    expect(
+      WordTableOdtFormulas.importExpression('1.25 ROUND 1'),
+      '=ROUND(1.25,1)',
+    );
+    for (final code in [
+      '(<A1>) + (<B1>) ROUND 2',
+      '<A1> ROUND 2.5',
+      '<A1> ROUND <B1>',
+      '<A1> ROUND 21',
+    ]) {
+      expect(WordTableOdtFormulas.importExpression(code), isNull);
+    }
+    final doc = _fixture();
+    final table = _table(doc);
+    _run(table, 0, 2).fieldInstruction = '=ROUND(A1/B1,2)';
+    _run(table, 0, 3).fieldInstruction = '=ROUND(A1/B1,B1)';
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final opened = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(doc),
+    );
+    final saved = _table(opened);
+    expect(_run(saved, 0, 2).fieldInstruction, '=ROUND(A1 / B1,2)');
+    expect(_run(saved, 0, 2).text, '1.33');
+    expect(_run(saved, 0, 3).fieldInstruction, isNull);
+    expect(_run(saved, 0, 3).text, '1.333');
+    _run(saved, 0, 0).text = '5';
+    expect(WordTableFormulas.refresh(opened), isTrue);
+    expect(_run(saved, 0, 2).text, '1.67');
+  });
+
+  test('optional numeric pictures and COUNT retain their ODT snapshots', () {
     final document = _fixture();
     final run = _run(_table(document), 0, 2);
-    run.fieldInstruction = r'=PRODUCT(LEFT) \# "0.00"';
+    run.fieldInstruction = r'=PRODUCT(LEFT) \# "0.0#"';
     WordTableFormulas.refresh(document);
     final xml = _content(OdtDocumentWriter.writeBytes(document));
-    expect(xml, contains('12.00'));
+    expect(xml, contains('12.0'));
     expect(xml, isNot(contains('ooow:PRODUCT')));
     run.fieldInstruction = '=COUNT(LEFT)';
     WordTableFormulas.refresh(document);

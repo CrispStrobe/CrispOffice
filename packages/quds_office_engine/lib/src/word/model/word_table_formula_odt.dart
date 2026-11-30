@@ -1,8 +1,18 @@
 part of 'word_table_formulas.dart';
 
+/// Fixed decimal formats shared by native Word fields and ODF number styles.
+typedef OdtFormulaNumberStyle = ({
+  bool decimalComma,
+  bool grouped,
+  int integerDigits,
+  int decimalPlaces,
+});
+
 /// The shared subset of Word fields and LibreOffice Writer's ODF dialect.
 abstract final class WordTableOdtFormulas {
   static const namespace = 'http://openoffice.org/2004/writer';
+  static const numberNamespace =
+      'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0';
 
   // Writer's COUNT counts nonempty cells. Word's counts numeric values.
   static const _sharedAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'PRODUCT'};
@@ -18,6 +28,74 @@ abstract final class WordTableOdtFormulas {
   static final _odtToken = RegExp(
     r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+|[-+*/^%()|])',
   );
+  static final _wordRound = RegExp(
+    r'^ROUND\s*\((.+)[,;]\s*([+-]?\s*[0-9]{1,2})\s*\)$',
+  );
+  static final _writerRound = RegExp(r'\bROUND\s+([+-]?\s*[0-9]{1,2})$');
+  static final _parenthesis = RegExp(r'[()]');
+
+  static int? _roundPlaces(String number) {
+    final places = int.parse(number.replaceAll(_whiteSpace, ''));
+    return places >= -20 && places <= 20 ? places : null;
+  }
+
+  static bool _singleGroup(String expression) {
+    if (!expression.startsWith('(') || !expression.endsWith(')')) return false;
+    var depth = 0;
+    for (final match in _parenthesis.allMatches(expression)) {
+      if (match[0] == '(') {
+        depth++;
+      } else if (--depth == 0) {
+        return match.end == expression.length;
+      }
+    }
+    return false;
+  }
+
+  static OdtFormulaNumberStyle? _numberStyle(_FormulaPicture picture) {
+    if (picture.prefix.isNotEmpty ||
+        picture.suffix.isNotEmpty ||
+        picture.pattern.endsWith('%')) {
+      return null;
+    }
+    final parts = picture.pattern.split('.');
+    if (parts.length == 2 && parts.last.contains('#')) return null;
+    final grouped = parts.first == '#,##0';
+    return (
+      decimalComma: picture.comma,
+      grouped: grouped,
+      integerDigits: grouped ? 1 : parts.first.length,
+      decimalPlaces: parts.length == 2 ? parts.last.length : 0,
+    );
+  }
+
+  static String _numberPicture(OdtFormulaNumberStyle style) {
+    final integer = style.grouped
+        ? (style.decimalComma ? '#.##0' : '#,##0')
+        : '0' * style.integerDigits;
+    final fractional = style.decimalPlaces == 0
+        ? ''
+        : '${style.decimalComma ? ',' : '.'}${'0' * style.decimalPlaces}';
+    return '$integer$fractional';
+  }
+
+  /// Converts a native ODF cache and number style back to a Word formula.
+  /// The displayed result must agree with the numeric cache.
+  static String? importFormattedCode(
+    String code,
+    OdtFormulaNumberStyle style,
+    double value,
+    String display,
+  ) {
+    final raw = _numberPicture(style);
+    final picture = _FormulaPicture.parse(raw);
+    if (!value.isFinite ||
+        picture == null ||
+        WordTableFormulas._renderPicture(value, picture) != display) {
+      return null;
+    }
+    return '$code \\# "$raw"';
+  }
 
   static bool _rectangular(WmlTable table) {
     if (table.rows.isEmpty) return false;
@@ -36,15 +114,24 @@ abstract final class WordTableOdtFormulas {
   }
 
   /// Translates editable fields with numeric caches, keyed by their cell.
-  static Map<WmlTableCell, ({String expression, double cache})> export(
-    WmlTable table, {
-    WmlFieldNumberSeparators? separators,
-  }) {
+  static Map<
+    WmlTableCell,
+    ({String expression, double cache, OdtFormulaNumberStyle? numberStyle})
+  >
+  export(WmlTable table, {WmlFieldNumberSeparators? separators}) {
     // ODT has no matching document-wide separator settings. Preserve the
     // cached result when source-cell values are interpreted as decimal comma.
     if (separators?.decimal == ',' || !_rectangular(table)) return const {};
     final candidates =
-        <(int, int), ({String expression, double cache, String code})>{};
+        <
+          (int, int),
+          ({
+            String expression,
+            double cache,
+            String code,
+            OdtFormulaNumberStyle? numberStyle,
+          })
+        >{};
     final calculation = _Calculation(table, separators: separators);
     var unlockedFields = 0;
     for (final (row, record) in table.rows.indexed) {
@@ -62,22 +149,25 @@ abstract final class WordTableOdtFormulas {
         if (paragraph.inlines.length != 1) continue;
         final code = WordTableFormulas._code(paragraph, run)!;
         final parsed = _FormulaInstruction.parse(code);
-        final cache = double.tryParse(run.text);
-        if (parsed == null ||
-            parsed.picture != null ||
-            cache == null ||
-            !cache.isFinite) {
-          continue;
-        }
+        if (parsed == null) continue;
+        final picture = parsed.picture;
+        final style = picture == null ? null : _numberStyle(picture);
+        if (picture != null && style == null) continue;
         final expression = _toOdt(parsed.expression, calculation, row, column);
-        if (expression == null ||
-            calculation.result((row, column), code)?.isFinite != true) {
-          continue;
-        }
+        if (expression == null) continue;
+        final value = calculation.result((row, column), code);
+        if (value == null || !value.isFinite) continue;
+        final cache = picture == null
+            ? double.tryParse(run.text)
+            : WordTableFormulas._renderPicture(value, picture) == run.text
+            ? value
+            : null;
+        if (cache == null || !cache.isFinite) continue;
         candidates[(row, column)] = (
           expression: expression,
           cache: cache,
           code: code,
+          numberStyle: style,
         );
       }
     }
@@ -98,6 +188,7 @@ abstract final class WordTableOdtFormulas {
           table.rows[row].cells[column]: (
             expression: candidate.expression,
             cache: candidate.cache,
+            numberStyle: candidate.numberStyle,
           ),
     };
   }
@@ -106,8 +197,22 @@ abstract final class WordTableOdtFormulas {
     String source,
     _Calculation calculation,
     int row,
-    int column,
-  ) {
+    int column, {
+    bool allowRound = true,
+  }) {
+    final round = allowRound ? _wordRound.firstMatch(source) : null;
+    if (round != null) {
+      final places = _roundPlaces(round[2]!);
+      if (places == null) return null;
+      final argument = _toOdt(
+        round[1]!,
+        calculation,
+        row,
+        column,
+        allowRound: false,
+      );
+      return argument == null ? null : '( $argument ) ROUND $places';
+    }
     final syntax = _FormulaSyntax.forExpression(source, calculation.separators);
     final lexer = syntax.lexer;
     final result = <String>[];
@@ -178,7 +283,30 @@ abstract final class WordTableOdtFormulas {
   /// Decodes the local, numeric subset of Writer's formula dialect.
   static String? importExpression(String expression) {
     if (expression.length > 4096) return null;
-    var source = expression.trim().toUpperCase();
+    final body = _fromOdt(expression.trim().toUpperCase());
+    if (body == null) return null;
+    final code = '=$body';
+    return _FormulaInstruction.parse(code) == null ? null : code;
+  }
+
+  static String? _fromOdt(String source, {bool allowRound = true}) {
+    final round = allowRound ? _writerRound.firstMatch(source) : null;
+    if (round != null) {
+      final places = _roundPlaces(round[1]!);
+      if (places == null) return null;
+      final base = source.substring(0, round.start).trimRight();
+      String argument;
+      if (_singleGroup(base)) {
+        argument = base.substring(1, base.length - 1);
+      } else if (_Calculation._number(base) != null ||
+          (_reference.stringMatch(base) == base && !base.contains(':'))) {
+        argument = base;
+      } else {
+        return null;
+      }
+      final translated = _fromOdt(argument, allowRound: false);
+      return translated == null ? null : 'ROUND($translated,$places)';
+    }
     final shorthand = RegExp(
       r'^(SUM|MEAN|MIN|MAX|PRODUCT|ABS|SIGN|INT)\s+([^(]+)$',
     ).firstMatch(source);
@@ -215,9 +343,9 @@ abstract final class WordTableOdtFormulas {
         return null;
       }
     }
-    final code =
-        '=${result.join(' ').replaceAllMapped(RegExp(r'\s*([(),])\s*'), (match) => match[1]!)}';
-    return _FormulaInstruction.parse(code) == null ? null : code;
+    return result
+        .join(' ')
+        .replaceAllMapped(RegExp(r'\s*([(),])\s*'), (match) => match[1]!);
   }
 
   static const _nativeOperators = {

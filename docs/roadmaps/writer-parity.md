@@ -703,6 +703,44 @@ Passed 683 engine tests, 31 editor tests, and the native macOS ribbon test.
 The ribbon test applied a generated column formula and checked that it kept
 the existing currency picture.
 
+### Editable ODT number formats and rounding
+
+- Fixed decimal places, integer zero padding, and thousands grouping now
+  travel with editable table formulas through ODT. English (United States)
+  and German (Germany) formats preserve their decimal and grouping marks.
+  The ODT numeric cache holds the full value while the cell shows the
+  formatted value. This lets a dependent formula use, for example,
+  `1201.375` while the source cell displays `1.201,38`.
+  [ODF number styles](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- ODT import maps supported number styles back to DOCX field pictures and
+  checks that the stored display agrees with the numeric cache. Optional
+  digit spacing, currency, and percentage pictures still export their
+  displayed text.
+- A standalone `ROUND` with literal integer precision from −20 through 20
+  exchanges as a native editable Writer formula. Grouping preserves the
+  argument's calculation order. Formulas using other precision expressions
+  still export their displayed result.
+  [LibreOffice Writer formula operators](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
+- LibreOffice Writer recalculated all four fields after the source cell
+  changed, then resaved them as active formulas. CrispOffice reopened
+  the resaved ODT, recalculated again, and retained the format in DOCX.
+- Passed 1,889 engine tests and 31 editor tests. The macOS ribbon replay
+  authored a formatted `ROUND` field, exported it to ODT, and reopened it
+  with its formula and format intact.
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_ODT_NUMBER_FIXTURE="$fixture_dir/numbers.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+python3 -B tool/office-validation/test_writer_number_formats_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/numbers.odt" "$fixture_dir/resaved"
+(cd packages/quds_office_engine &&
+  CRISP_LIBREOFFICE_ODT_NUMBER_RESULT="$fixture_dir/resaved/numbers-changed.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+```
+
 The [Office document workspace roadmap](office-document-workspace.md) tracks
 opening multiple Writer files, cross-format tabs, and native windows across
 the suite.
@@ -715,6 +753,6 @@ the suite.
    partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
-3. Advanced table formulas. Extend numeric pictures and editable ODT
-   exchange for cross-table references, more functions, localized number
-   styles, and merged grids.
+3. Advanced table formulas. Extend editable ODT exchange to cross-table
+   references, more functions, currency and percentage styles, documents
+   with localized formula separators, and merged grids.
