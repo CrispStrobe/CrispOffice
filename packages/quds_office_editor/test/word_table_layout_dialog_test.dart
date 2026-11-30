@@ -149,6 +149,61 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'table properties author relative width and accessibility metadata',
+    (tester) async {
+      final controller = WordEditorController(
+        config: const OfficeSurfaceConfig(showRulers: false),
+      )..insertTable(rows: 2, columns: 2, focusFirstCell: true);
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      await _show(
+        tester,
+        (context) => showWordTableLayoutDialog(context, controller, table),
+      );
+      for (final (label, value) in [
+        ('Relative width (%)', '55,5'),
+        ('Table title', 'Sales & service'),
+        ('Table description', 'Monthly quantities'),
+      ]) {
+        final field = find.widgetWithText(TextFormField, label);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+      }
+      await tester.tap(find.text('Apply'));
+      await _editorFrames(tester);
+
+      expect(table.properties.preferredWidthPercent, 55.5);
+      expect(table.properties.title, 'Sales & service');
+      expect(table.properties.description, 'Monthly quantities');
+      controller.selectTable(table);
+      expect(
+        controller.semanticsLabel,
+        contains('Sales & service, Monthly quantities'),
+      );
+      controller.undo();
+      expect(table.properties.title, isNull);
+      expect(table.properties.preferredWidthPercent, isNull);
+      controller.redo();
+      final reopened = WordDeserializer().readBytes(controller.saveBytes());
+      final saved = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(saved.properties.title, 'Sales & service');
+      expect(saved.properties.description, 'Monthly quantities');
+      expect(saved.properties.preferredWidthPercent, 55.5);
+
+      final widths = controller.displayedTableGridWidths(table);
+      controller.beginTableResize(table);
+      controller.previewTableColumnWidth(table, 0, widths[0] - 10);
+      controller.commitTableResize(table);
+      expect(table.properties.preferredWidthPercent, isNull);
+      expect(table.grid[1], widths[1]);
+      controller.undo();
+      expect(table.properties.preferredWidthPercent, 55.5);
+    },
+  );
+
   testWidgets('Insert Table validates dimensions and creates empty cells', (
     tester,
   ) async {

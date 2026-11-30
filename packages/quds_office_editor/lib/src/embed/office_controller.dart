@@ -3533,6 +3533,10 @@ class WordEditorController extends OfficeController {
     if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
       return;
     }
+    if (table.properties.preferredWidthPercent != null) {
+      _setTableGridWidths(table, displayedTableGridWidths(table));
+      table.properties.preferredWidthPercent = null;
+    }
     while (table.grid.length <= col) {
       table.grid.add(120);
     }
@@ -3661,11 +3665,16 @@ class WordEditorController extends OfficeController {
     if (target == null) {
       return;
     }
-    _mutateWordTable(
-      target,
-      () => WordTable.autoFit(target, mode, contentWidth: _tableContentWidth),
-      (_) {},
-    );
+    _mutateWordTable(target, () {
+      if (mode == WordTableAutoFit.fixed &&
+          target.properties.preferredWidthPercent != null) {
+        _setTableGridWidths(target, displayedTableGridWidths(target));
+      }
+      WordTable.autoFit(target, mode, contentWidth: _tableContentWidth);
+      target.properties.preferredWidthPercent = mode == WordTableAutoFit.window
+          ? 100
+          : null;
+    }, (_) {});
   }
 
   /// Applies whole-table layout in a single undoable edit.
@@ -3677,6 +3686,8 @@ class WordEditorController extends OfficeController {
     required bool rightToLeft,
     double? width,
     int? headerRows,
+    ({double? percent})? relativeWidth,
+    ({String? title, String? description})? metadata,
     ({
       String? fill,
       String? borderColor,
@@ -3685,8 +3696,11 @@ class WordEditorController extends OfficeController {
     })?
     appearance,
   }) {
+    final percent = relativeWidth?.percent;
     if (isDisposed ||
         _parentBlocksOfBlock(table) == null ||
+        (percent != null &&
+            (!percent.isFinite || percent < 0.02 || percent > 100)) ||
         !cellMargin.isFinite ||
         cellMargin < 0 ||
         (headerRows != null &&
@@ -3700,6 +3714,17 @@ class WordEditorController extends OfficeController {
         ..cellMargin = cellMargin
         ..borders = borders
         ..rightToLeft = rightToLeft;
+      if (relativeWidth != null || width != null) {
+        table.properties.preferredWidthPercent =
+            width == null && percent != null
+            ? (percent * 50).round() / 50
+            : null;
+      }
+      if (metadata case final info?) {
+        table.properties
+          ..title = info.title
+          ..description = info.description;
+      }
       if (headerRows != null) {
         for (final (index, row) in table.rows.indexed) {
           row.repeatHeader = index < headerRows;
@@ -3757,9 +3782,10 @@ class WordEditorController extends OfficeController {
             ..heightIsExact = rowHeight != null && exactHeight
             ..cantSplit = !allowRowBreak;
           if (columnWidth != null && WordTable.spanOf(cell) == 1) {
-            final widths = _tableGridWidths(table);
+            final widths = displayedTableGridWidths(table);
             widths[WordTable.gridStart(row, index)] = columnWidth;
             _setTableGridWidths(table, widths);
+            table.properties.preferredWidthPercent = null;
           }
           for (final paragraph in paragraphs) {
             paragraph.properties.justification = textAlignment!;
@@ -3818,6 +3844,28 @@ class WordEditorController extends OfficeController {
         else
           96,
     ];
+  }
+
+  /// Physical column widths for the point-based cell controls and resizing.
+  List<double> displayedTableGridWidths(WmlTable table) {
+    final widths = _tableGridWidths(table);
+    if (table.properties.preferredWidthPercent == null || widths.isEmpty) {
+      return widths;
+    }
+    for (final page in documentLaidOut.pages) {
+      var left = double.infinity;
+      var right = double.negativeInfinity;
+      for (final frame in page.frames) {
+        if (!identical(frame.table, table)) continue;
+        left = math.min(left, frame.x);
+        right = math.max(right, frame.x + frame.width);
+      }
+      if (right <= left) continue;
+      final total = widths.fold(0.0, (sum, width) => sum + width);
+      final scale = (right - left) / total;
+      return [for (final width in widths) width * scale];
+    }
+    return widths;
   }
 
   void _setTableGridWidths(WmlTable table, List<double> widths) {
@@ -9147,6 +9195,15 @@ class WordEditorController extends OfficeController {
           : visual.visual.title;
       final String mode = pictureCropMode ? ', ${config.strings.cropMode}' : '';
       return '${config.strings.wordEditor}, $title$mode';
+    }
+    if (selectedTable?.properties case final table?) {
+      return [
+        config.strings.wordEditor,
+        if (table.title case final title? when title.isNotEmpty) title,
+        if (table.description case final description?
+            when description.isNotEmpty)
+          description,
+      ].join(', ');
     }
     return config.strings.wordEditor;
   }

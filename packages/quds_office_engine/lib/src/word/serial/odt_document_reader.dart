@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../odf/odf_text.dart';
@@ -11,6 +12,7 @@ import '../../xml/xml_node.dart';
 import '../model/wml_document.dart';
 import '../model/word_lists.dart';
 import '../model/word_notes.dart';
+import '../model/word_table.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
 import '../properties/wml_properties.dart';
@@ -794,6 +796,7 @@ final class _OdtReader {
     double? tableWidth;
     String? borderModel;
     final explicitWidths = <bool>[];
+    final relativeWidths = <double?>[];
     final tableStyle = _attr(element, 'style-name', odfTableNamespace);
     for (final style in styles.styleChain('table', tableStyle)) {
       for (final props in style.childElements) {
@@ -801,7 +804,7 @@ final class _OdtReader {
         _attributes(props, {
           odfTableNamespace: {'align', 'border-model'},
           _fo: {'margin-left', 'margin-right'},
-          _style: {'width'},
+          _style: {'width', 'rel-width'},
         });
         _empty(props);
         final model = _attr(props, 'border-model', odfTableNamespace);
@@ -813,6 +816,19 @@ final class _OdtReader {
         // explicit collapsing model and one native solid stroke below.
         final width = _attr(props, 'width', _style);
         if (width != null) tableWidth = _length(width);
+        if (_attr(props, 'rel-width', _style) case final relative?) {
+          final raw = relative.trim();
+          final percent = raw.endsWith('%')
+              ? double.tryParse(raw.substring(0, raw.length - 1))
+              : null;
+          if (percent == null ||
+              !percent.isFinite ||
+              percent <= 0 ||
+              percent > 100) {
+            _unsupported(props);
+          }
+          table.properties.preferredWidthPercent = percent;
+        }
         final align = _attr(props, 'align', odfTableNamespace);
         if (align != null) {
           table.properties.alignment = switch (align) {
@@ -866,6 +882,7 @@ final class _OdtReader {
         }
         var width = 120.0;
         var explicitWidth = false;
+        double? relativeWidth;
         for (final style in styles.styleChain(
           'table-column',
           _attr(child, 'style-name', odfTableNamespace),
@@ -875,7 +892,7 @@ final class _OdtReader {
               _unsupported(props);
             }
             _attributes(props, {
-              _style: {'column-width'},
+              _style: {'column-width', 'rel-column-width'},
             });
             _empty(props);
             final value = _attr(props, 'column-width', _style);
@@ -883,11 +900,24 @@ final class _OdtReader {
               width = _length(value);
               explicitWidth = true;
             }
+            if (_attr(props, 'rel-column-width', _style) case final relative?) {
+              final value = relative.trim();
+              final magnitude = RegExp(r'^([0-9]+)\*$').firstMatch(value)?[1];
+              relativeWidth = magnitude == null
+                  ? null
+                  : double.tryParse(magnitude);
+              if (relativeWidth == null ||
+                  !relativeWidth.isFinite ||
+                  relativeWidth <= 0) {
+                _unsupported(props);
+              }
+            }
           }
         }
         if (width <= 0 || width > 4000) _unsupported(child);
         table.grid.addAll(List<double>.filled(count, width));
         explicitWidths.addAll(List<bool>.filled(count, explicitWidth));
+        relativeWidths.addAll(List<double?>.filled(count, relativeWidth));
       } else if (_is(child, odfTableNamespace, 'table-header-rows') &&
           sourceRows.isEmpty) {
         _structuralText(child);
@@ -989,7 +1019,16 @@ final class _OdtReader {
         }
       }
     }
-    if (tableWidth != null) {
+    if (relativeWidths.isNotEmpty &&
+        relativeWidths.every((width) => width != null)) {
+      final weights = relativeWidths.cast<double>();
+      final largest = weights.reduce(math.max);
+      final total = weights.fold(0.0, (sum, value) => sum + value / largest);
+      final width = tableWidth ?? WordTable.gridWidth(table);
+      for (final (index, weight) in weights.indexed) {
+        table.grid[index] = width * (weight / largest) / total;
+      }
+    } else if (tableWidth != null) {
       var fixed = 0.0;
       var unspecified = 0;
       for (var column = 0; column < table.grid.length; column++) {
@@ -1012,7 +1051,8 @@ final class _OdtReader {
         }
       }
     }
-    if (table.grid.fold<double>(0, (sum, width) => sum + width) > 4000) {
+    if (table.grid.any((width) => width <= 0 || !width.isFinite) ||
+        table.grid.fold<double>(0, (sum, width) => sum + width) > 4000) {
       _unsupported(element);
     }
     OdtTableBorder? border;
@@ -1132,12 +1172,16 @@ final class _OdtReader {
       for (final props in style.childElements) {
         if (!_is(props, _style, 'table-row-properties')) _unsupported(props);
         _attributes(props, {
-          _style: {'min-row-height'},
+          _style: {'min-row-height', 'row-height'},
           _fo: {'keep-together'},
         });
         _empty(props);
-        final height = _attr(props, 'min-row-height', _style);
-        if (height != null) row.height = _length(height);
+        final exact = _attr(props, 'row-height', _style);
+        final height = exact ?? _attr(props, 'min-row-height', _style);
+        if (height != null) {
+          row.height = _length(height);
+          row.heightIsExact = exact != null && row.height! > 0;
+        }
         final keep = _attr(props, 'keep-together', _fo);
         if (keep != null && keep != 'auto' && keep != 'always') {
           _unsupported(props);

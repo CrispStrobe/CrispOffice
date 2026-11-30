@@ -75,7 +75,7 @@ class _CellState {
       _width = cell.width,
       _sourceWidthXml = cell.sourceWidthXml,
       _sourceWidthPoints = cell.sourceWidthPoints,
-      _fill = cell.fillColor,
+      _fill = cell.directFillColor,
       _padding = cell.padding,
       _vertical = cell.verticalAlignment,
       _noWrap = cell.noWrap,
@@ -111,7 +111,7 @@ class _CellState {
       ..width = _width
       ..sourceWidthXml = _sourceWidthXml
       ..sourceWidthPoints = _sourceWidthPoints
-      ..fillColor = _fill
+      ..directFillColor = _fill
       ..padding = _padding
       ..verticalAlignment = _vertical
       ..noWrap = _noWrap

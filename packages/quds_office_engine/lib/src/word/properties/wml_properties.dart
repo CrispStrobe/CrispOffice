@@ -939,6 +939,25 @@ class WmlTableCellInsets {
   double get vertical => top + bottom;
 }
 
+/// Native table-style regions enabled by a table's look.
+class WmlTableStyleLook {
+  const WmlTableStyleLook({
+    this.firstRow = true,
+    this.lastRow = false,
+    this.firstColumn = false,
+    this.lastColumn = false,
+    this.bandedRows = true,
+    this.bandedColumns = false,
+  });
+
+  final bool firstRow;
+  final bool lastRow;
+  final bool firstColumn;
+  final bool lastColumn;
+  final bool bandedRows;
+  final bool bandedColumns;
+}
+
 /// Class WmlTableProps.
 class WmlTableProps {
   /// Original direct tblPr XML and effective import values, for sparse export.
@@ -960,6 +979,9 @@ class WmlTableProps {
     this.borderStyle = 'single',
     this.fillColor,
     this.styleId,
+    this.preferredWidthPercent,
+    this.title,
+    this.description,
   });
 
   /// alignment API.
@@ -992,6 +1014,20 @@ class WmlTableProps {
   String borderStyle;
   String? fillColor;
 
+  WmlTableStyleLook styleLook = const WmlTableStyleLook();
+  int? styleRowBandSize;
+  int? styleColumnBandSize;
+
+  /// Resolved native style fills by OOXML conditional region name.
+  Map<String, String?> styleFills = const {};
+
+  /// Preferred width measured as percentage of the available story width.
+  double? preferredWidthPercent;
+
+  /// Native DOCX table title and alternative description.
+  String? title;
+  String? description;
+
   /// `w:tblStyle` id (e.g. TableGrid).
   String? styleId;
 
@@ -1008,8 +1044,15 @@ class WmlTableProps {
           borderStyle: borderStyle,
           fillColor: fillColor,
           styleId: styleId,
+          preferredWidthPercent: preferredWidthPercent,
+          title: title,
+          description: description,
         )
         ..sourcePropertiesXml = sourcePropertiesXml
+        ..styleLook = styleLook
+        ..styleRowBandSize = styleRowBandSize
+        ..styleColumnBandSize = styleColumnBandSize
+        ..styleFills = styleFills
         ..importedCellInsets = importedCellInsets
         ..importedValues = importedValues == null
             ? null

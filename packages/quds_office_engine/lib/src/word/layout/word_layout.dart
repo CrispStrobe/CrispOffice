@@ -2681,28 +2681,31 @@ class WordLayoutEngine {
     double? maxWidth,
   ]) {
     final int columns = WordTable.columnCount(table).clamp(1, 64);
-    final double available = maxWidth ?? section.contentWidth;
-    if (table.grid.isNotEmpty) {
-      final List<double> grid = table.grid.length >= columns
-          ? table.grid.sublist(0, columns)
-          : table.grid;
-      if (table.grid.length >= columns) {
-        final double used = grid.fold<double>(0, (double a, double b) => a + b);
-        if (used > available && used > 0) {
-          final double scale = available / used;
-          return <double>[for (final double w in grid) w * scale];
-        }
-        return grid;
-      }
-      final double used = table.grid.fold<double>(
-        0,
-        (double a, double b) => a + b,
-      );
-      final int missing = columns - table.grid.length;
-      final double rest = ((available - used) / missing).clamp(36, available);
-      return <double>[...table.grid, ...List<double>.filled(missing, rest)];
+    final storyWidth = maxWidth ?? section.contentWidth;
+    final relative = table.properties.preferredWidthPercent;
+    final available = relative == null
+        ? storyWidth
+        : storyWidth * math.min(relative, 100) / 100;
+    final grid = table.grid.take(columns).toList();
+    final used = grid.fold<double>(0, (sum, width) => sum + width);
+    if (grid.length < columns) {
+      final missing = columns - grid.length;
+      final double rest = relative == null && grid.isNotEmpty
+          ? ((available - used) / missing).clamp(36, available)
+          : grid.isEmpty
+          ? available / columns
+          : used / grid.length;
+      grid.addAll(List<double>.filled(missing, rest));
+      if (relative == null) return grid;
     }
-    return List<double>.filled(columns, available / columns);
+    final total = relative == null
+        ? used
+        : grid.fold<double>(0, (sum, width) => sum + width);
+    if ((relative != null || total > available) && total > 0) {
+      final scale = available / total;
+      return [for (final width in grid) width * scale];
+    }
+    return grid;
   }
 
   ({double y, int pageIndex}) _layoutParagraph(
@@ -3909,6 +3912,7 @@ class WordLayoutEngine {
     };
     final tableX = (originX ?? section.margins.left) + alignmentOffset;
     final bool rtl = table.properties.rightToLeft;
+    final bool adaptPadding = table.properties.preferredWidthPercent != null;
 
     final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;
     final hasBody = headerCount > 0 && headerCount < table.rows.length;
@@ -3927,6 +3931,7 @@ class WordLayoutEngine {
           section,
           nextBlock: List<int>.filled(row.cells.length, 0),
           insets: insets,
+          adaptPadding: adaptPadding,
           firstBlockOnly: firstBlockOnly,
         );
 
@@ -4082,6 +4087,7 @@ class WordLayoutEngine {
             section,
             nextBlock: nextBlock,
             insets: insets,
+            adaptPadding: adaptPadding,
           );
           while (cursorY + rowHeight + _minimumNotes(rowNotes, section, idx) >
                   _bodyBottom(section, idx) &&
@@ -4153,6 +4159,7 @@ class WordLayoutEngine {
             section,
             nextBlock: nextBlock,
             insets: insets,
+            adaptPadding: adaptPadding,
           );
           if (cursorY + estimated > pageBottom) {
             pages.add(
@@ -4190,6 +4197,7 @@ class WordLayoutEngine {
                   section,
                   nextBlock: nextBlock,
                   insets: insets,
+                  adaptPadding: adaptPadding,
                   firstBlockOnly: true,
                 )
               : fullRowHeight;
@@ -4232,7 +4240,12 @@ class WordLayoutEngine {
           for (int k = 0; k < span; k++) {
             colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
           }
-          final cellInsets = _insetsWithinCell(cell, insets, colW);
+          final cellInsets = _insetsWithinCell(
+            cell,
+            insets,
+            colW,
+            adaptPadding: adaptPadding,
+          );
           final contentWidth = _tableCellContentWidth(
             colW,
             cellInsets.horizontal,
@@ -4351,7 +4364,13 @@ class WordLayoutEngine {
                 height: 0,
                 fillColor: cell.vMerge == WmlVMerge.cont
                     ? null
-                    : cell.fillColor ?? table.properties.fillColor,
+                    : WordTable.cellFill(
+                        table,
+                        cell,
+                        rowIndex,
+                        gridCol + row.gridBefore,
+                        cols.length,
+                      ),
                 strokeColor: cell.vMerge == WmlVMerge.cont
                     ? '00000000'
                     : (table.properties.borderColor ?? '000000'),
@@ -4576,6 +4595,7 @@ class WordLayoutEngine {
     WmlSection section, {
     required List<int> nextBlock,
     required WmlTableCellInsets insets,
+    required bool adaptPadding,
     bool firstBlockOnly = false,
   }) {
     if (row.exactHeight case final height?) return height;
@@ -4588,7 +4608,12 @@ class WordLayoutEngine {
       for (int k = 0; k < span; k++) {
         colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
       }
-      final cellInsets = _insetsWithinCell(cell, insets, colW);
+      final cellInsets = _insetsWithinCell(
+        cell,
+        insets,
+        colW,
+        adaptPadding: adaptPadding,
+      );
       final contentWidth = _tableCellContentWidth(colW, cellInsets.horizontal);
       var cellY = cellInsets.top;
       final blocks = WordTree.visibleBlocks(cell.blocks).toList();
@@ -4630,10 +4655,13 @@ class WordLayoutEngine {
   static WmlTableCellInsets _insetsWithinCell(
     WmlTableCell cell,
     WmlTableCellInsets inherited,
-    double width,
-  ) {
+    double width, {
+    required bool adaptPadding,
+  }) {
     final direct = cell.resolveInsets(inherited);
-    if (cell.padding == null || direct.horizontal < width) return direct;
+    if (direct.horizontal < width || (cell.padding == null && !adaptPadding)) {
+      return direct;
+    }
     // The authored padding remains in the model. Keep the text box usable
     // when an edited or imported padding exceeds the displayed column width.
     final scale = width / 2 / direct.horizontal;
@@ -4855,7 +4883,7 @@ class WordLayoutEngine {
             identical(lastSlices[(last.tableRow, last.tableCol)], last);
         first
           ..height = bottom - first.y
-          ..fillColor = origin.cell.fillColor ?? table.properties.fillColor
+          ..fillColor = master.fillColor
           ..strokeColor = table.properties.borderColor ?? '000000'
           ..strokeWidth = table.properties.borderWidth
           ..cellBorders = origin.cell.borders

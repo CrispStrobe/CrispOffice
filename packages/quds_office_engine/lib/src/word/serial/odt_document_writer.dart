@@ -1575,7 +1575,12 @@ abstract final class OdtDocumentWriter {
       layout.tableStyle(
         sectionStart: sectionStart,
         width: zoteroWidth,
-        alignment: layout.zotero == null ? null : table.properties.alignment,
+        relativeWidth: table.properties.preferredWidthPercent,
+        alignment:
+            layout.zotero == null &&
+                table.properties.preferredWidthPercent == null
+            ? null
+            : table.properties.alignment,
         collapsingBorders: borders?.stroke != null,
       ),
     );
@@ -1604,18 +1609,18 @@ abstract final class OdtDocumentWriter {
     if (headers > 0) {
       w.writeStartElement('table-header-rows', prefix: 'table');
     }
+    final columns = WordTable.columnCount(table);
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
       w.writeStartElement('table-row', prefix: 'table');
-      if (row.height case final height?) {
-        if (layout.rowStyle(height) case final style?) {
-          w.writeAttribute('table:style-name', style);
-        }
+      if (layout.rowStyle(row) case final style?) {
+        w.writeAttribute('table:style-name', style);
       }
       _writeOmittedCells(
         w,
         BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0),
       );
+      var gridColumn = row.gridBefore;
       for (var index = 0; index < row.cells.length; index++) {
         final cell = row.cells[index];
         final placement = cells.rows[rowIndex][index];
@@ -1634,8 +1639,17 @@ abstract final class OdtDocumentWriter {
             w.writeAttribute('table:number-rows-spanned', '${placement.rows}');
           }
         }
+        final fill = WordTable.cellFill(
+          table,
+          cell,
+          rowIndex,
+          gridColumn,
+          columns,
+        );
+        gridColumn += WordTable.spanOf(cell);
         if (layout.cellStyle(
               cell,
+              fillColor: fill,
               padding: cellPadding,
               borderStyle: borders?.styles[cell],
               stroke: borders?.stroke,
@@ -2386,7 +2400,7 @@ class _OdtLayout {
   final Map<String, String> _paragraphStyles = <String, String>{};
   final Map<String, String> _columnStyles = <String, String>{};
   final Map<String, String> _cellStyles = <String, String>{};
-  final Map<String, String> _rowStyles = <String, String>{};
+  final _rowStyles = <(String?, bool, bool), String>{};
   final Map<(String?, String, String, String), String> _listStyles = {};
   late final _listDefinitions = _OdtListDefinitions(document);
   var _listCounters = <int, List<BigInt?>>{};
@@ -2685,6 +2699,7 @@ class _OdtLayout {
   String tableStyle({
     _OdtSectionStart? sectionStart,
     double? width,
+    double? relativeWidth,
     WmlJustification? alignment,
     bool collapsingBorders = false,
   }) {
@@ -2700,11 +2715,15 @@ class _OdtLayout {
           ? _paragraphDecimal(width)
           : null;
       buffer.write('><style:table-properties');
-      buffer.write(
-        absoluteWidth == null
-            ? ' style:rel-width="100%"'
-            : ' style:width="${absoluteWidth}pt"',
-      );
+      if (absoluteWidth != null) {
+        buffer.write(' style:width="${absoluteWidth}pt"');
+      }
+      if (relativeWidth != null || absoluteWidth == null) {
+        final percent = _paragraphDecimal(
+          (relativeWidth ?? 100).clamp(0.02, 100),
+        );
+        buffer.write(' style:rel-width="$percent%"');
+      }
       // ODF 1.3 section 20.414 gives `margins` a fill-width meaning. Keeping
       // it beside an absolute width makes Writer rescale the native columns.
       // The explicit editable path supplies its physical model alignment;
@@ -2958,11 +2977,12 @@ class _OdtLayout {
 
   String? cellStyle(
     WmlTableCell cell, {
+    required String? fillColor,
     double? padding,
     List<bool>? borderStyle,
     OdtTableBorder? stroke,
   }) {
-    final fill = _rgbColor(cell.fillColor);
+    final fill = _rgbColor(fillColor);
     final rawBorders = [
       cell.borderTop,
       cell.borderRight,
@@ -3020,16 +3040,22 @@ class _OdtLayout {
     });
   }
 
-  String? rowStyle(double height) {
-    final key = _paragraphDecimal(height == 0 ? 0 : height);
-    if (height < 0 || key == null) return null;
+  String? rowStyle(WmlTableRow row) {
+    final height = row.height;
+    final value = height == null || height < 0
+        ? null
+        : _paragraphDecimal(height == 0 ? 0 : height);
+    if (value == null && !row.cantSplit) return null;
+    final exact = row.exactHeight != null && value != null;
+    final key = (value, exact, row.cantSplit);
     return _rowStyles.putIfAbsent(key, () {
       final name = 'Ro${_rowStyles.length + 1}';
+      final heightProperty = exact ? 'row-height' : 'min-row-height';
       _styleBuffers.add(
         '<style:style style:name="$name" style:family="table-row">'
-        // The shared model and DOCX writer treat row height as a minimum.
-        // Fixed ODF row heights would clip content that needs a taller row.
-        '<style:table-row-properties style:min-row-height="${key}pt"/>'
+        '<style:table-row-properties'
+        '${value == null ? '' : ' style:$heightProperty="${value}pt"'}'
+        '${row.cantSplit ? ' fo:keep-together="always"' : ''}/>'
         '</style:style>',
       );
       return name;

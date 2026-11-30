@@ -567,7 +567,8 @@ class WmlTableCell {
     this.width,
     this.sourceWidthXml,
     this.sourceWidthPoints,
-    this.fillColor,
+    String? fillColor,
+    this.importedStyleFill,
     this.borderTop,
     this.borderBottom,
     this.borderLeft,
@@ -580,7 +581,8 @@ class WmlTableCell {
     this.nativeFitText,
     this.nativeShadingXml,
     this.sourceFillColor,
-  }) : blocks = blocks ?? <WmlBlock>[],
+  }) : directFillColor = fillColor,
+       blocks = blocks ?? <WmlBlock>[],
        contentControlWrappers =
            contentControlWrappers ?? <WmlContentControlData>[];
 
@@ -606,8 +608,15 @@ class WmlTableCell {
   /// Point projection at import, used to detect an explicit width change.
   double? sourceWidthPoints;
 
-  /// fillColor API.
-  String? fillColor;
+  /// Direct, authored cell fill. A table style is exported separately.
+  String? directFillColor;
+
+  /// Initial projection for callers inspecting an imported cell in isolation.
+  /// Layout resolves conditional styles against the current row and column.
+  String? importedStyleFill;
+
+  String? get fillColor => directFillColor ?? importedStyleFill;
+  set fillColor(String? value) => directFillColor = value;
 
   /// `null` inherits table grid; `false` is `w:val="nil"` / none.
   bool? borderTop;

@@ -10,6 +10,9 @@ abstract final class WordTablePropertyIo {
     WmlTableProps properties,
   ) => <String, String>{
     'tblStyle': '${properties.styleId}',
+    'tblW': '${properties.preferredWidthPercent}',
+    'tblCaption': '${properties.title}',
+    'tblDescription': '${properties.description}',
     'bidiVisual': '${properties.rightToLeft}',
     'jc': '${properties.alignment}',
     'tblBorders':
@@ -17,6 +20,19 @@ abstract final class WordTablePropertyIo {
     'shd': '${properties.fillColor}',
     'tblCellMar': '${properties.cellMargin}',
   };
+
+  static double? percentWidth(String? type, String? raw) {
+    if (raw == null) return null;
+    final value = raw.trim();
+    final hasPercent = value.endsWith('%');
+    if (!hasPercent && type != 'pct') return null;
+    final number = hasPercent
+        ? double.tryParse(value.substring(0, value.length - 1))
+        : int.tryParse(value)?.toDouble();
+    if (number == null || !number.isFinite || number <= 0) return null;
+    final percent = hasPercent ? number : number / 50;
+    return percent * 50 <= 32767 ? percent : null;
+  }
 
   /// Projects only a complete uniform physical-edge margin into the scalar
   /// model. Partial, logical-edge, asymmetric and extension-bearing containers
@@ -167,6 +183,21 @@ abstract final class WordTablePropertyIo {
         },
       );
     }
+    if (properties.preferredWidthPercent case final percent?) {
+      writer.writeEmptyElement(
+        'tblW',
+        prefix: 'w',
+        attributes: {'w:type': 'pct', 'w:w': '${(percent * 50).round()}'},
+      );
+    } else if (properties.importedValues?['tblW'] case final previous?
+        when previous != 'null') {
+      // Explicitly reset a removed percentage to native grid-based sizing.
+      writer.writeEmptyElement(
+        'tblW',
+        prefix: 'w',
+        attributes: {'w:type': 'auto', 'w:w': '0'},
+      );
+    }
     writer.writeEmptyElement(
       'jc',
       prefix: 'w',
@@ -235,6 +266,18 @@ abstract final class WordTablePropertyIo {
       );
     }
     writer.writeEndElement();
+    for (final (name, value) in [
+      ('tblCaption', properties.title),
+      ('tblDescription', properties.description),
+    ]) {
+      if (value != null) {
+        writer.writeEmptyElement(
+          name,
+          prefix: 'w',
+          attributes: {'w:val': value},
+        );
+      }
+    }
     writer.writeEndElement();
     return XmlDocument.parse(writer.toXml()).root!;
   }

@@ -13,6 +13,70 @@ enum WordTableAutoFit { contents, window, fixed }
 
 /// Locate and mutate Word tables (insert / delete rows and columns).
 abstract final class WordTable {
+  /// Applicable regions, from lowest to highest Word style precedence.
+  static Iterable<String> styleRegions(
+    WmlTable table,
+    int row,
+    int gridColumn,
+    int span,
+    int columns,
+  ) sync* {
+    final props = table.properties;
+    final look = props.styleLook;
+    final firstRow = row == 0 && look.firstRow;
+    final lastRow = row == table.rows.length - 1 && look.lastRow;
+    final firstColumn = gridColumn == 0 && look.firstColumn;
+    final lastColumn = gridColumn + span >= columns && look.lastColumn;
+    final rowOffset = row - (look.firstRow ? 1 : 0);
+    final colOffset = gridColumn - (look.firstColumn ? 1 : 0);
+    final rowBandSize = props.styleRowBandSize ?? 1;
+    final colBandSize = props.styleColumnBandSize ?? 1;
+    yield 'wholeTable';
+    if (look.bandedRows && rowBandSize > 0 && !firstRow && !lastRow) {
+      yield (rowOffset ~/ rowBandSize).isEven ? 'band1Horz' : 'band2Horz';
+    }
+    if (look.bandedColumns && colBandSize > 0 && !firstColumn && !lastColumn) {
+      yield (colOffset ~/ colBandSize).isEven ? 'band1Vert' : 'band2Vert';
+    }
+    if (firstColumn) yield 'firstCol';
+    if (lastColumn) yield 'lastCol';
+    if (firstRow) yield 'firstRow';
+    if (lastRow) yield 'lastRow';
+    final left = props.rightToLeft ? lastColumn : firstColumn;
+    final right = props.rightToLeft ? firstColumn : lastColumn;
+    if (firstRow && left) yield 'nwCell';
+    if (firstRow && right) yield 'neCell';
+    if (lastRow && left) yield 'swCell';
+    if (lastRow && right) yield 'seCell';
+  }
+
+  static String? conditionalFill(
+    WmlTable table,
+    int row,
+    int gridColumn,
+    int span,
+    int columns,
+  ) {
+    final fills = table.properties.styleFills;
+    if (fills.isEmpty) return null;
+    var fill = fills['base'];
+    for (final region in styleRegions(table, row, gridColumn, span, columns)) {
+      if (fills.containsKey(region)) fill = fills[region];
+    }
+    return fill;
+  }
+
+  static String? cellFill(
+    WmlTable table,
+    WmlTableCell cell,
+    int row,
+    int gridColumn,
+    int columns,
+  ) =>
+      cell.directFillColor ??
+      conditionalFill(table, row, gridColumn, spanOf(cell), columns) ??
+      table.properties.fillColor;
+
   /// The movable groups in their new order. A null result means the keys,
   /// header boundary or table geometry make this sort unavailable.
   static List<List<WmlTableRow>>? sortedRowGroups(
@@ -261,7 +325,8 @@ abstract final class WordTable {
     }
     return WmlTableCell(
       width: source.width,
-      fillColor: source.fillColor,
+      fillColor: source.directFillColor,
+      importedStyleFill: source.importedStyleFill,
       verticalAlignment: source.verticalAlignment,
       noWrap: source.noWrap,
       padding: source.padding,

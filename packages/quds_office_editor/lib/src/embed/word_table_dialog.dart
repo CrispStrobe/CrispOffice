@@ -409,8 +409,11 @@ Future<void> showWordTableLayoutDialog(
     if (columnIndex < 0 || columnIndex >= row.cells.length) return;
     final cell = row.cells[columnIndex];
     final gridColumn = WordTable.gridStart(row, columnIndex);
-    final initialWidth = gridColumn < table.grid.length
-        ? table.grid[gridColumn]
+    final widths = table.properties.preferredWidthPercent == null
+        ? table.grid
+        : controller.displayedTableGridWidths(table);
+    final initialWidth = gridColumn < widths.length
+        ? widths[gridColumn]
         : cell.width;
     var rowHeight = row.height == 0 ? null : row.height;
     var exact = row.heightIsExact;
@@ -426,7 +429,7 @@ Future<void> showWordTableLayoutDialog(
     final initialFit = cell.nativeFitText;
     var fit = initialFit == null ? '' : (cell.fitsText ? '1' : '0');
     final initialFitChoice = fit;
-    var fill = cell.fillColor;
+    var fill = cell.directFillColor;
     String? borderColor;
     double? borderWidth;
     var borderStyle = '';
@@ -716,6 +719,10 @@ Future<void> showWordTableLayoutDialog(
   var borderWidth = properties.borderWidth;
   var borderColor = properties.borderColor;
   final initialWidth = WordTable.gridWidth(table);
+  final initialPercent = properties.preferredWidthPercent;
+  var percent = initialPercent;
+  var title = properties.title;
+  var description = properties.description;
   final initialHeaderRows = WordTable.headerRowCount(table);
   int? headerRows;
   double? width;
@@ -750,12 +757,21 @@ Future<void> showWordTableLayoutDialog(
       _number(
         tr,
         tr('Table width (pt)', 'Tabellenbreite (pt)', 'عرض الجدول (نقطة)'),
-        initialWidth > 0 ? initialWidth : null,
+        initialPercent == null && initialWidth > 0 ? initialWidth : null,
         (n) {
-          if (n != initialWidth) width = n;
+          if (n != initialWidth || initialPercent != null) width = n;
         },
         min: 12,
         max: math.max(2400, initialWidth),
+        optional: true,
+      ),
+      _number(
+        tr,
+        tr('Relative width (%)', 'Relative Breite (%)', 'العرض النسبي (%)'),
+        initialPercent,
+        (n) => percent = n,
+        min: 0.02,
+        max: 100,
         optional: true,
       ),
       _number(
@@ -809,7 +825,34 @@ Future<void> showWordTableLayoutDialog(
         rtl,
         (value) => rtl = value,
       ),
+      TextFormField(
+        initialValue: title,
+        decoration: InputDecoration(
+          labelText: tr('Table title', 'Tabellentitel', 'عنوان الجدول'),
+        ),
+        onSaved: (value) => title = value == '' ? null : value,
+      ),
+      TextFormField(
+        initialValue: description,
+        minLines: 2,
+        maxLines: 4,
+        decoration: InputDecoration(
+          labelText: tr(
+            'Table description',
+            'Tabellenbeschreibung',
+            'وصف الجدول',
+          ),
+        ),
+        onSaved: (value) => description = value == '' ? null : value,
+      ),
     ],
+    validateSaved: () => width != null && percent != null
+        ? tr(
+            'Choose either a width in points or a relative width.',
+            'Wähle entweder eine Breite in Punkten oder eine relative Breite.',
+            'اختر العرض بالنقاط أو العرض النسبي.',
+          )
+        : null,
   );
   if (accepted) {
     controller.applyTableLayout(
@@ -820,6 +863,8 @@ Future<void> showWordTableLayoutDialog(
       rightToLeft: rtl,
       width: width,
       headerRows: headerRows,
+      relativeWidth: percent == initialPercent ? null : (percent: percent),
+      metadata: (title: title, description: description),
       appearance: (
         fill: fill,
         borderColor: borderColor,

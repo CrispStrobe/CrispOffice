@@ -378,10 +378,11 @@ class _StyleCascade {
           occurrences++;
         }
         if (block is WmlTable) {
-          for (var row = 0; row < block.rows.length; row++) {
-            final layers = _tableCellLayers(block, row);
-            for (final cell in block.rows[row].cells) {
-              locate(cell.blocks, layers);
+          final layersForRow = _tableLayers(block);
+          for (final (row, cells) in block.rows.indexed) {
+            final layers = layersForRow(row);
+            for (final (column, cell) in cells.cells.indexed) {
+              locate(cell.blocks, layers[column]);
             }
           }
         } else {
@@ -502,10 +503,11 @@ class _StyleCascade {
           occurrences++;
         }
         if (block is WmlTable) {
-          for (var row = 0; row < block.rows.length; row++) {
-            final layers = _tableCellLayers(block, row);
-            for (final cell in block.rows[row].cells) {
-              locate(cell.blocks, layers);
+          final layersForRow = _tableLayers(block);
+          for (final (row, cells) in block.rows.indexed) {
+            final layers = layersForRow(row);
+            for (final (column, cell) in cells.cells.indexed) {
+              locate(cell.blocks, layers[column]);
             }
           }
         } else {
@@ -640,36 +642,47 @@ class _StyleCascade {
     return properties..setAttribute('w', OfficeNamespaces.w, prefix: 'xmlns');
   }
 
-  List<XmlElement> _tableCellLayers(WmlTable table, int row) {
+  List<List<XmlElement>> Function(int row) _tableLayers(WmlTable table) {
     final layers = chain(table.properties.styleId);
-    final source = WordPropertyIo.parse(
-      table.properties.sourcePropertiesXml,
-      'tblPr',
-    );
-    final lookElement = source.firstChild(
-      'tblLook',
-      namespaceUri: OfficeNamespaces.w,
-    );
-    final look = lookElement == null
-        ? reader._tableLooks[table] ?? const _TableLook()
-        : _TableLook.element(lookElement);
-    final conditional = <String>{
-      'wholeTable',
-      if (look.bandedRows) row.isEven ? 'band1Horz' : 'band2Horz',
-      if (row == 0 && look.firstRow) 'firstRow',
-    };
-    return <XmlElement>[
-      if (layers.isEmpty) XmlElement(localName: 'tableDefaults'),
-      ...layers,
-      for (final style in layers)
-        for (final region in style.childElements.where(
-          (element) => _word(element, 'tblStylePr'),
-        ))
-          if (conditional.contains(
-            region.getAttribute('type', namespaceUri: OfficeNamespaces.w),
+    final conditional = <String, List<XmlElement>>{};
+    for (final style in layers) {
+      for (final element in style.childElements) {
+        if (!_word(element, 'tblStylePr')) continue;
+        final region = element.getAttribute(
+          'type',
+          namespaceUri: OfficeNamespaces.w,
+        );
+        if (region != null) (conditional[region] ??= []).add(element);
+      }
+    }
+    final base = layers.isEmpty
+        ? [XmlElement(localName: 'tableDefaults')]
+        : layers;
+    if (conditional.isEmpty) {
+      return (row) => List.filled(table.rows[row].cells.length, base);
+    }
+    final columns = WordTable.columnCount(table);
+    return (row) {
+      final cells = table.rows[row];
+      var grid = cells.gridBefore;
+      final result = <List<XmlElement>>[];
+      for (final cell in cells.cells) {
+        final span = WordTable.spanOf(cell);
+        result.add([
+          ...base,
+          for (final region in WordTable.styleRegions(
+            table,
+            row,
+            grid,
+            span,
+            columns,
           ))
-            region,
-    ];
+            ...?conditional[region],
+        ]);
+        grid += span;
+      }
+      return result;
+    };
   }
 
   List<XmlElement> chain(String? id) {
@@ -1374,10 +1387,11 @@ class _StyleCascade {
       } else if (block is WmlFrame) {
         walk(block.blocks, tableLayers);
       } else if (block is WmlTable) {
+        final layersForRow = _tableLayers(block);
         for (int row = 0; row < block.rows.length; row++) {
-          final cellLayers = _tableCellLayers(block, row);
+          final cellLayers = layersForRow(row);
           for (int col = 0; col < block.rows[row].cells.length; col++) {
-            walk(block.rows[row].cells[col].blocks, cellLayers);
+            walk(block.rows[row].cells[col].blocks, cellLayers[col]);
           }
         }
       }

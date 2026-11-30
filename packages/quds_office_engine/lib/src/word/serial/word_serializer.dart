@@ -1895,16 +1895,13 @@ class WordSerializer {
           w.writeEndElement();
         }
         if (cell.nativeShadingXml != null &&
-            cell.fillColor == cell.sourceFillColor) {
+            cell.directFillColor == cell.sourceFillColor) {
           w.writeRaw(cell.nativeShadingXml!);
-        } else if (cell.fillColor != null && cell.fillColor!.isNotEmpty) {
+        } else if (cell.directFillColor case final fill? when fill.isNotEmpty) {
           w.writeEmptyElement(
             'shd',
             prefix: 'w',
-            attributes: <String, String>{
-              'w:val': 'clear',
-              'w:fill': cell.fillColor!,
-            },
+            attributes: <String, String>{'w:val': 'clear', 'w:fill': fill},
           );
         }
         if (cell.noWrap case final value?) {

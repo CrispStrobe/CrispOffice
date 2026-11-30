@@ -1,0 +1,268 @@
+import 'dart:io';
+
+import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:test/test.dart';
+
+const _w = OfficeNamespaces.w;
+
+WmlTable _table(WmlDocument document) =>
+    document.sections.single.blocks.whereType<WmlTable>().single;
+
+WmlDocument _styledDocument({bool rtl = false}) {
+  String region(String name, String fill, {bool bold = false}) =>
+      '<w:tblStylePr w:type="$name">'
+      '${bold ? '<w:rPr><w:b/></w:rPr>' : ''}'
+      '<w:tcPr><w:shd w:val="clear" w:fill="$fill"/></w:tcPr></w:tblStylePr>';
+  final package = OpcPackage.create(OpcPackageKind.word);
+  final styles =
+      '<w:styles xmlns:w="$_w">'
+      '<w:style w:type="table" w:customStyle="1" w:styleId="Parent"><w:name w:val="Parent"/>'
+      '<w:tblPr><w:tblStyleRowBandSize w:val="2"/>'
+      '<w:tblStyleColBandSize w:val="2"/></w:tblPr>'
+      '${region('firstRow', '112233', bold: true)}'
+      '${region('lastRow', '223344')}'
+      '${region('firstCol', '334455')}'
+      '${region('lastCol', '445566')}'
+      '${region('band1Horz', '506070', bold: true)}'
+      '${region('band2Horz', '605040')}'
+      '${region('band1Vert', '708090')}'
+      '${region('band2Vert', '908070')}'
+      '${region('nwCell', 'AA1100')}'
+      '${region('neCell', 'AA2200')}'
+      '${region('wholeTable', 'EFEFEF')}'
+      '</w:style>'
+      '<w:style w:type="table" w:customStyle="1" w:styleId="Child"><w:name w:val="Child"/><w:basedOn w:val="Parent"/>'
+      '${region('lastRow', '778899')}'
+      '</w:style></w:styles>';
+  package
+      .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+      .writeText(styles);
+  package
+      .relationshipsFor('/word/document.xml')
+      .add(type: RelationshipTypes.styles, target: 'styles.xml');
+  final rows = [
+    for (var row = 0; row < 6; row++)
+      '<w:tr>${[for (var col = 0; col < 5; col++) '<w:tc>${row == 5 && col == 4 ? '<w:tcPr><w:shd w:val="clear" w:fill="010203"/></w:tcPr>' : ''}'
+            '<w:p><w:r><w:t>R${row}C$col</w:t></w:r></w:p></w:tc>'].join()}</w:tr>',
+  ].join();
+  package
+      .getPart('/word/document.xml')!
+      .writeText(
+        '<w:document xmlns:w="$_w"><w:body>'
+        '<w:tbl><w:tblPr><w:tblStyle w:val="Child"/>'
+        '${rtl ? '<w:bidiVisual w:val="on"/>' : ''}'
+        '<w:tblLook w:val="01E0" w:firstRow="1" w:lastRow="1" w:firstColumn="1" w:lastColumn="1" w:noHBand="0" w:noVBand="0"/></w:tblPr>'
+        '<w:tblGrid>${List.filled(5, '<w:gridCol w:w="1100"/>').join()}</w:tblGrid>'
+        '$rows</w:tbl></w:body></w:document>',
+      );
+  return WordDeserializer().read(package);
+}
+
+List<LaidOutBox> _cells(WmlDocument document) => WordLayoutEngine(font: null)
+    .layout(document)
+    .pages
+    .expand((page) => page.frames)
+    .where((box) => box.kind == LaidOutBoxKind.tableCell && box.height > 0)
+    .toList();
+
+WmlDocument _relativeDocument() => WmlDocument(
+  sections: [
+    WmlSection(
+      pageSize: const WmlPageSize(width: 480, height: 500),
+      margins: const WmlPageMargins(left: 40, right: 40, top: 35, bottom: 35),
+      blocks: [
+        WmlTable(
+          grid: [60, 90],
+          properties: WmlTableProps(
+            alignment: WmlJustification.center,
+            preferredWidthPercent: 50,
+            title: 'Sales & service',
+            description: 'Monthly units < target',
+          ),
+          rows: [
+            WmlTableRow(
+              cells: [
+                for (final text in ['Left width', 'Right width'])
+                  WmlTableCell(
+                    blocks: [
+                      WmlParagraph(inlines: [WmlRun(text: text)]),
+                    ],
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    ),
+  ],
+);
+
+void main() {
+  for (final rtl in [false, true]) {
+    test(
+      'native bands, edge regions, corners and sparse DOCX save, RTL=$rtl',
+      () {
+        final document = _styledDocument(rtl: rtl);
+        final table = _table(document);
+        final top = table.rows.first.cells;
+        final last = table.rows.last.cells;
+        expect(top.first.fillColor, rtl ? 'AA2200' : 'AA1100');
+        expect(top.last.fillColor, rtl ? 'AA1100' : 'AA2200');
+        expect(top[2].fillColor, '112233');
+        expect(table.rows[1].cells.map((cell) => cell.fillColor), [
+          '334455',
+          '708090',
+          '708090',
+          '908070',
+          '445566',
+        ]);
+        bool boldAt(int row, int col) =>
+            (table.rows[row].cells[col].blocks.single as WmlParagraph).inlines
+                .whereType<WmlRun>()
+                .single
+                .properties
+                .bold;
+        expect(
+          [for (var row = 0; row < 6; row++) boldAt(row, 2)],
+          [true, true, true, false, false, false],
+        );
+        expect(last[2].fillColor, '778899');
+        expect(last[4].fillColor, '010203');
+        final docx = WordSerializer().writeBytes(document);
+        final saved = WordDeserializer().readBytes(docx);
+        final savedTable = _table(saved);
+        expect(savedTable.rows.first.cells.first.directFillColor, isNull);
+        expect(
+          savedTable.rows.first.cells.first.fillColor,
+          top.first.fillColor,
+        );
+        expect(savedTable.rows.last.cells.last.directFillColor, '010203');
+        final moving = table.rows.removeLast();
+        table.rows.insert(1, moving);
+        final current = _cells(document);
+        expect(
+          current
+              .singleWhere((box) => box.tableRow == 1 && box.tableCol == 2)
+              .fillColor,
+          '708090',
+        );
+        expect(
+          current
+              .singleWhere((box) => box.tableRow == 5 && box.tableCol == 2)
+              .fillColor,
+          '778899',
+        );
+        if (Platform.environment['CRISP_WRITER_TABLE_FIXTURES']
+            case final directory? when !rtl) {
+          File('$directory/conditional.docx').writeAsBytesSync(docx);
+          File(
+            '$directory/conditional.odt',
+          ).writeAsBytesSync(OdtDocumentWriter.writeBytes(saved));
+        }
+      },
+    );
+  }
+
+  test('relative layout scales the grid and DOCX preserves table metadata', () {
+    final document = _relativeDocument();
+    final table = _table(document);
+    var boxes = _cells(document);
+    expect(boxes.map((box) => box.width), [80, 120]);
+    expect(boxes.first.x, 140);
+    expect(table.grid, [60, 90]);
+
+    final bytes = WordSerializer().writeBytes(document);
+    final reopened = WordDeserializer().readBytes(bytes);
+    final properties = _table(reopened).properties;
+    expect(properties.preferredWidthPercent, 50);
+    expect(properties.title, 'Sales & service');
+    expect(properties.description, 'Monthly units < target');
+    expect(_cells(reopened).map((box) => box.width), [80, 120]);
+    properties.preferredWidthPercent = null;
+    properties.title = null;
+    final cleared = WordDeserializer().readBytes(
+      WordSerializer().writeBytes(reopened),
+    );
+    expect(_table(cleared).properties.title, isNull);
+    expect(_table(cleared).properties.preferredWidthPercent, isNull);
+    expect(_cells(cleared).map((box) => box.width), [60, 90]);
+
+    table.properties.preferredWidthPercent = 1;
+    boxes = _cells(document);
+    expect(boxes.map((box) => box.width), [
+      closeTo(1.6, 0.01),
+      closeTo(2.4, 0.01),
+    ]);
+    if (Platform.environment['CRISP_WRITER_TABLE_FIXTURES']
+        case final directory?) {
+      File('$directory/relative.docx').writeAsBytesSync(bytes);
+      File(
+        '$directory/relative.odt',
+      ).writeAsBytesSync(OdtDocumentWriter.writeBytes(_relativeDocument()));
+    }
+  });
+
+  test(
+    'relative widths stay stable when a tall row continues onto other pages',
+    () {
+      final document = _relativeDocument();
+      final section = document.sections.single;
+      section.pageSize = const WmlPageSize(width: 480, height: 140);
+      final table = _table(document);
+      final first = table.rows.single.cells.first.blocks.single as WmlParagraph;
+      first.inlines = [WmlRun(text: List.filled(24, 'Tall row').join('\n'))];
+      final boxes = _cells(document);
+      final continued = boxes.where((box) => box.tableCol == 0);
+      expect(continued.length, greaterThan(1));
+      expect(
+        continued.map((box) => box.width),
+        everyElement(closeTo(80, 0.01)),
+      );
+      expect(
+        boxes.where((box) => box.tableCol == 1).map((box) => box.width),
+        everyElement(closeTo(120, 0.01)),
+      );
+    },
+  );
+
+  test(
+    'relative widths and column ratios survive ODT export and reopen',
+    () async {
+      final document = _relativeDocument();
+      final bytes = OdtDocumentWriter.writeBytes(document);
+      final reopened = await OdtDocumentReader.readBytes(bytes);
+      final table = _table(reopened);
+      expect(table.properties.alignment, WmlJustification.center);
+      expect(table.properties.preferredWidthPercent, 50);
+      expect(table.grid, [60, 90]);
+      expect(_cells(reopened).map((box) => box.width), [80, 120]);
+    },
+  );
+  test(
+    'ODT round trip distinguishes exact, minimum and kept-together rows',
+    () async {
+      final document = _relativeDocument();
+      final table = _table(document);
+      table.rows.first.height = 28;
+      table.rows.first.heightIsExact = true;
+      table.rows.addAll([
+        WmlTableRow(
+          height: 36,
+          cantSplit: true,
+          cells: [WordTable.emptyCell(), WordTable.emptyCell()],
+        ),
+        WmlTableRow(
+          cantSplit: true,
+          cells: [WordTable.emptyCell(), WordTable.emptyCell()],
+        ),
+      ]);
+      final odt = OdtDocumentWriter.writeBytes(document);
+      final odtRows = _table(await OdtDocumentReader.readBytes(odt)).rows;
+      expect(odtRows.map((row) => row.height), [28, 36, null]);
+      expect(odtRows.map((row) => row.heightIsExact), [true, false, false]);
+      expect(odtRows.map((row) => row.cantSplit), [false, true, true]);
+      final fixture = Platform.environment['CRISP_WRITER_TABLE_FIXTURES'];
+      if (fixture != null) File('$fixture/row-rules.odt').writeAsBytesSync(odt);
+    },
+  );
+}

@@ -62,7 +62,9 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   final rowTable = WmlTable(
     grid: columns,
     rows: [table.rows[rowIndex]],
-    properties: table.properties,
+    properties: table.properties.preferredWidthPercent == null
+        ? table.properties
+        : (table.properties.copy()..preferredWidthPercent = 100),
   );
   final storyDocument = WmlDocument(
     proofingLanguage: owner._layoutDoc?.proofingLanguage,
@@ -206,6 +208,18 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
     if (copy.table == rowTable) {
       copy.table = table;
       copy.tableRow = rowIndex;
+      if (copy.tableCol case final col?) {
+        final cell = table.rows[rowIndex].cells[col];
+        if (cell.vMerge != WmlVMerge.cont) {
+          copy.fillColor = WordTable.cellFill(
+            table,
+            cell,
+            rowIndex,
+            copy.tableGridCol ?? col,
+            columns.length,
+          );
+        }
+      }
       final geometry = copy.tableRowGeometry;
       if (geometry != null) {
         copy.tableRowGeometry = (

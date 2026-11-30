@@ -1263,9 +1263,14 @@ class RenderWordCanvas extends RenderBox
           // Keep the border itself draggable and let clicks on the text edit it.
           if (distance > 2 && _fittedTextAt(page, local)) continue;
           final int col = i - 1;
-          final double width = col < table.table.grid.length
+          final double width =
+              col < table.table.grid.length &&
+                  table.table.properties.preferredWidthPercent == null
               ? table.table.grid[col]
-              : (table.colBoundary(i) - table.colBoundary(col)).clamp(24, 900);
+              : (table.colBoundary(i) - table.colBoundary(col)).abs().clamp(
+                  24,
+                  900,
+                );
           return (table: table.table, column: true, index: col, start: width);
         }
       }
