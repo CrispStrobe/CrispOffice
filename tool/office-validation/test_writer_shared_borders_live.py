@@ -169,6 +169,26 @@ def check_patterned_odt_borders(fixtures, output):
         print(f"{path.name} fixed stroke span {points}pt, pattern coverage {coverage}")
 
 
+def check_style_region_borders(fixtures, output, word_pdf_dir):
+    expected = "".join(f"R{row}C{col}" for row in range(6) for col in range(5))
+    paths = [
+        fixtures / "crisp-region-ink.pdf",
+        output / "region-ink-odt.pdf",
+        output / "region-ink.pdf",
+    ]
+    if word_pdf_dir is not None:
+        paths.append(word_pdf_dir / "word-region-ink.pdf")
+    for path in paths:
+        assert "".join(pdf_text(path).split()) == expected, path
+        strokes = stroke_extents(path, False)
+        if path in paths[:2]:
+            assert set(strokes) == {"red", "green", "blue"}, (path, strokes)
+            assert strokes["red"][1] - strokes["red"][0] > 30, (path, strokes)
+            assert strokes["blue"][1] - strokes["blue"][0] > 110, (path, strokes)
+            assert strokes["green"][3] - strokes["green"][2] > 10, (path, strokes)
+        print(f"{path.name} conditional strokes {strokes}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -179,12 +199,15 @@ def main():
     group.add_argument("--odt-mixed", action="store_true")
     group.add_argument("--odt-covered", action="store_true")
     group.add_argument("--odt-patterned", action="store_true")
+    group.add_argument("--style-regions", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-shared-borders-") as folder:
         output = Path(folder)
-        if args.odt_covered:
+        if args.style_regions:
+            names = ["region-ink.docx", "region-ink-odt.odt"]
+        elif args.odt_covered:
             names = ["odt-covered-ink.odt", "odt-covered-ink-docx.docx"]
         elif args.odt_patterned:
             names = ["odt-patterned.odt", "odt-patterned-docx.docx"]
@@ -215,6 +238,9 @@ def main():
             return
         if args.odt_patterned:
             check_patterned_odt_borders(fixtures, output)
+            return
+        if args.style_regions:
+            check_style_region_borders(fixtures, output, args.word_pdf_dir)
             return
         check_border(fixtures / "crisp-shared-border.pdf")
         check_border(output / "shared-border.pdf")

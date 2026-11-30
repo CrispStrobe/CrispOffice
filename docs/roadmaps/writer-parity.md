@@ -969,6 +969,29 @@ CrispOffice PDF with `test/odt_table_borders_test.dart` and
 Save a LibreOffice copy to a separate folder and set
 `CRISP_WRITER_COVERED_BORDER_RESAVED` to replay the import.
 
+### Conditional borders from native table styles
+
+- Rectangular unmerged tables resolve named DOCX style borders per edge.
+  Parent styles can supply an inside border while a child changes a divider
+  or its theme color. The renderer uses inside declarations within a region,
+  maps logical edges in RTL tables, and applies explicit cell borders before
+  resolving conflicts with neighboring cells.
+  [Word conditional table style precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/2ac331d4-cf1e-4fa0-8bca-6da74411e284)
+- Changing the active regions or switching table styles updates the visible
+  borders. Undo and redo retain the style projection. DOCX keeps the original
+  style XML and ODT exports the resolved borders as cell formatting.
+- Word and CrispOffice drew the direct red stroke, the themed blue divider,
+  and the green inside borders from the DOCX fixture. LibreOffice used the
+  magenta fallback and omitted the inside borders in DOCX. Its ODT rendering
+  drew all three resolved strokes. Passed 158 engine and four editor tests.
+
+Generate `region-ink.docx`, `region-ink-odt.odt`, and the CrispOffice PDF with
+`test/word_table_appearance_test.dart` and
+`CRISP_WRITER_CONDITIONAL_BORDER_DIR`. Run
+`tool/office-validation/test_writer_shared_borders_live.py --style-regions`.
+The optional Word PDF comparison reads `word-region-ink.pdf` from the directory
+passed to `--word-pdf-dir`. Use a scratch copy under Word's Documents container.
+
 ### Editable ODT formulas beside vertical merges
 
 - Formulas in unmerged cells of a fixed-column table remain editable when
@@ -1007,9 +1030,9 @@ The test can reopen the resulting ODTs through the matching
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add theme-aware preset palettes and resolve
-   conditional border contributions. Audit the remaining `nil` differences
-   between engines and extend ODT exchange to more decorative patterns and
+2. Table styles and geometry. Add theme-aware preset palettes and extend
+   conditional borders to merged and irregular grids. Audit the remaining
+   `nil` differences between engines and extend ODT exchange to more decorative patterns and
    covered-cell overrides in compound spans. Match AutoFit and mixed-spacing
    geometry in native tables and validate the remaining sizing rules across
    apps.

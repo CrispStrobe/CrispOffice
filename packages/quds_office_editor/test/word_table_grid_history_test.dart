@@ -7,6 +7,53 @@ WmlParagraph _paragraph(String text) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+    'table style gallery refreshes conditional borders through undo and redo',
+    () {
+      final package = OpcPackage.create(OpcPackageKind.word);
+      final word = OfficeNamespaces.w;
+      package
+          .getPart('/word/document.xml')!
+          .writeText(
+            '<w:document xmlns:w="$word"><w:body><w:tbl>'
+            '<w:tblPr><w:tblStyle w:val="AccentBorder"/><w:tblLook w:val="0420"/></w:tblPr>'
+            '<w:tblGrid><w:gridCol w:w="1600"/></w:tblGrid>'
+            '<w:tr><w:tc><w:p><w:r><w:t>Header</w:t></w:r></w:p></w:tc></w:tr>'
+            '</w:tbl></w:body></w:document>',
+          );
+      package
+          .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+          .writeText(
+            '<w:styles xmlns:w="$word"><w:style w:type="table" w:styleId="AccentBorder">'
+            '<w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders>'
+            '<w:bottom w:val="single" w:sz="24" w:color="FF0000"/>'
+            '</w:tcBorders></w:tcPr></w:tblStylePr></w:style></w:styles>',
+          );
+      package
+          .relationshipsFor('/word/document.xml')
+          .add(type: RelationshipTypes.styles, target: 'styles.xml');
+      final doc = WordDeserializer().read(package);
+      final table = doc.sections.single.blocks.single as WmlTable;
+      final controller = WordEditorController(document: doc);
+      addTearDown(controller.dispose);
+      Iterable<String> renderedColors() => WordLayoutEngine(font: null)
+          .layout(doc)
+          .pages
+          .expand((page) => page.frames)
+          .expand((frame) => frame.tableBorderSegments())
+          .map((stroke) => stroke.color);
+      expect(renderedColors(), ['FF0000']);
+      controller.applyTableStylePreset(table, WordTableStylePreset.ocean);
+      expect(renderedColors(), isEmpty);
+      controller.applyDocumentTableStyle(table, 'AccentBorder');
+      expect(renderedColors(), ['FF0000']);
+      controller.undo();
+      expect(renderedColors(), isEmpty);
+      controller.redo();
+      expect(renderedColors(), ['FF0000']);
+    },
+  );
+
   test('fixed column width is undoable and writes the native layout mode', () {
     final spanning = WmlTableCell(gridSpan: 2, blocks: [_paragraph('Merged')]);
     final table = WmlTable(

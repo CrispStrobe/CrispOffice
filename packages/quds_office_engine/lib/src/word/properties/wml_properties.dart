@@ -3,6 +3,9 @@
 
 import 'dart:collection';
 
+typedef WmlTableRegionBorders =
+    Map<String, Map<String, ({String style, String? color, double? width})>>;
+
 /// Enum WmlJustification.
 enum WmlJustification {
   left,
@@ -1041,6 +1044,9 @@ class WmlTableProps {
   /// Resolved native style fills by OOXML conditional region name.
   Map<String, String?> styleFills = const {};
 
+  /// Resolved native borders by conditional region and logical edge name.
+  WmlTableRegionBorders styleRegionBorders = const {};
+
   /// Preferred width measured as percentage of the available story width.
   double? preferredWidthPercent;
 
@@ -1082,6 +1088,7 @@ class WmlTableProps {
         ..styleRowBandSize = styleRowBandSize
         ..styleColumnBandSize = styleColumnBandSize
         ..styleFills = styleFills
+        ..styleRegionBorders = styleRegionBorders
         ..styleCellSpacingTwips = styleCellSpacingTwips
         ..importedCellInsets = importedCellInsets
         ..importedValues = importedValues == null

@@ -3729,7 +3729,8 @@ class WordEditorController extends OfficeController {
     if (style == null) return;
     _mutateWordTable(
       table,
-      () => deserializer.setDocumentTableStyle(table, style),
+      () =>
+          deserializer.setDocumentTableStyle(table, style, document: document),
       (_) {},
       reassignStyle: true,
     );

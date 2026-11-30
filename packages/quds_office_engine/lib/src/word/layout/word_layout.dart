@@ -22,6 +22,7 @@ import '../model/word_link.dart';
 import '../model/word_notes.dart';
 import '../model/word_small_caps.dart';
 import '../model/word_table.dart';
+import '../model/word_table_style_borders.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
 import '../properties/wml_properties.dart';
@@ -3990,6 +3991,7 @@ class WordLayoutEngine {
         ? (rtl ? extraWidth - indent : indent)
         : alignmentOffset;
     final tableX = (originX ?? section.margins.left) + offset;
+    final borderCascade = WordTableBorderCascade(table);
     final bool adaptPadding = table.properties.preferredWidthPercent != null;
     // Bound unusually large imported values to the available grid and page.
     // Keep at least one fifth of the narrowest column available for content.
@@ -4472,6 +4474,7 @@ class WordLayoutEngine {
           }
           final bool firstSlice = sliceStart;
           final bool lastSlice = bi >= rowBlocks[c].length;
+          final styled = borderCascade.at(rowIndex, c);
           // Empty cells still have visible borders. Their absent paragraph
           // span must not claim the next sibling's text identity.
           {
@@ -4496,22 +4499,36 @@ class WordLayoutEngine {
                     ? '00000000'
                     : (table.properties.borderColor ?? '000000'),
                 strokeWidth: table.properties.borderWidth,
-                cellBorders: cell.borders,
+                cellBorders: styled.isEmpty
+                    ? cell.borders
+                    : {...cell.borders, ...styled},
                 strokePattern: table.properties.borderStyle,
                 strokeTop: _cellEdge(
-                  cell.borderTop,
+                  (firstSlice
+                          ? WordTableBorderCascade.visible(
+                              styled[WmlCellEdge.top],
+                            )
+                          : null) ??
+                      cell.borderTop,
                   inherit: table.properties.borders && firstSlice,
                 ),
                 strokeBottom: _cellEdge(
-                  cell.borderBottom,
+                  (lastSlice
+                          ? WordTableBorderCascade.visible(
+                              styled[WmlCellEdge.bottom],
+                            )
+                          : null) ??
+                      cell.borderBottom,
                   inherit: table.properties.borders && lastSlice,
                 ),
                 strokeLeft: _cellEdge(
-                  cell.borderLeft,
+                  WordTableBorderCascade.visible(styled[WmlCellEdge.left]) ??
+                      cell.borderLeft,
                   inherit: table.properties.borders,
                 ),
                 strokeRight: _cellEdge(
-                  cell.borderRight,
+                  WordTableBorderCascade.visible(styled[WmlCellEdge.right]) ??
+                      cell.borderRight,
                   inherit: table.properties.borders,
                 ),
                 paragraphIndex: cellParagraphCount == 0 ? null : cellParaStart,
@@ -4574,7 +4591,13 @@ class WordLayoutEngine {
                 frame.tableCol != null && frame.tableCol! < row.cells.length
                 ? row.cells[frame.tableCol!]
                 : null;
-            if (cell?.borderBottom != false) {
+            final styledBottom = borderCascade.at(
+              rowIndex,
+              frame.tableCol ?? 0,
+            )[WmlCellEdge.bottom];
+            if ((WordTableBorderCascade.visible(styledBottom) ??
+                    cell?.borderBottom) !=
+                false) {
               frame.strokeBottom = table.properties.borders;
             }
           }
@@ -4617,6 +4640,7 @@ class WordLayoutEngine {
       table,
       tablePages,
       collapse: !identical(table, _captureTallCells?.table),
+      borderCascade: borderCascade,
     );
     return (y: cursorY + (imported ? 0 : 4), pageIndex: idx);
   }

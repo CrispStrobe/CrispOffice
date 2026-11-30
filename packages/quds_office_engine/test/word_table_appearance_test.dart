@@ -107,6 +107,178 @@ WmlDocument _relativeDocument() => WmlDocument(
 );
 
 void main() {
+  for (final rtl in [false, true]) {
+    test(
+      'column-region borders follow logical start and insideH, RTL=$rtl',
+      () {
+        final seed = _styledDocument(
+          rtl: rtl,
+          look: '<w:tblLook w:val="0480"/>',
+        );
+        final package = seed.package!;
+        final styles = package.getPart('/word/styles.xml')!;
+        styles.writeText(
+          styles.readText().replaceFirst(
+            'w:fill="334455"/></w:tcPr>',
+            'w:fill="334455"/><w:tcBorders>'
+                '<w:left w:val="single" w:sz="24" w:color="FF00FF"/>'
+                '<w:start w:val="single" w:sz="16" w:color="FF0000"/>'
+                '<w:insideH w:val="single" w:sz="24" w:color="006600"/>'
+                '</w:tcBorders></w:tcPr>',
+          ),
+        );
+        final document = WordDeserializer().read(package);
+        final boxes = _cells(document);
+        final first = boxes.firstWhere(
+          (box) => box.tableRow == 0 && box.tableCol == 0,
+        );
+        final strokes = boxes
+            .expand((box) => box.tableBorderSegments())
+            .toList();
+        final start = strokes.where((line) => line.color == 'FF0000');
+        final inside = strokes.where((line) => line.color == '006600');
+        expect(start, hasLength(6));
+        expect(
+          start.map((line) => line.x1),
+          everyElement(rtl ? first.x + first.width : first.x),
+        );
+        expect(inside, hasLength(5));
+        expect(
+          inside.map((line) => line.x2 - line.x1),
+          everyElement(first.width),
+        );
+        expect(strokes.where((line) => line.color == 'FF00FF'), isEmpty);
+      },
+    );
+  }
+
+  test('conditional edges inherit per side and survive DOCX and ODT', () async {
+    final seed = _styledDocument(look: '<w:tblLook w:val="0420"/>');
+    final package = seed.package!;
+    final styles = package.getPart('/word/styles.xml')!;
+    styles.writeText(
+      styles
+          .readText()
+          .replaceFirst(
+            'w:fill="112233"/></w:tcPr>',
+            'w:fill="112233"/><w:tcBorders>'
+                '<w:bottom w:val="single" w:sz="24" w:color="FF0000"/>'
+                '<w:insideV w:val="single" w:sz="16" w:color="006600"/>'
+                '</w:tcBorders></w:tcPr>',
+          )
+          .replaceFirst(
+            '<w:basedOn w:val="Parent"/>',
+            '<w:basedOn w:val="Parent"/>'
+                '<w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders>'
+                '<w:bottom w:val="single" w:sz="24" w:color="FF00FF" w:themeColor="accent3"/>'
+                '</w:tcBorders></w:tcPr></w:tblStylePr>',
+          ),
+    );
+    final body = package.getPart('/word/document.xml')!;
+    body.writeText(
+      body.readText().replaceFirst(
+        '<w:tc>',
+        '<w:tc><w:tcPr><w:tcBorders>'
+            '<w:bottom w:val="single" w:sz="32" w:color="FF0000"/>'
+            '</w:tcBorders></w:tcPr>',
+      ),
+    );
+    final theme = XmlDocument.parse(
+      utf8.decode(
+        ZipReader.fromBytes(
+          File(
+            'test/fixtures/zotero/converter/docx-cycle-1/cell.docx',
+          ).readAsBytesSync(),
+        ).read('word/theme/theme1.xml'),
+      ),
+    );
+    theme.root!
+        .firstChild('themeElements')!
+        .firstChild('clrScheme')!
+        .firstChild('accent3')!
+        .childElements
+        .single
+        .setAttribute('val', '0000FF');
+    package
+        .createPart(
+          '/word/theme/theme1.xml',
+          'application/vnd.openxmlformats-officedocument.theme+xml',
+        )
+        .writeText(theme.toXmlString());
+    package
+        .relationshipsFor('/word/document.xml')
+        .add(type: RelationshipTypes.theme, target: 'theme/theme1.xml');
+
+    final reader = WordDeserializer();
+    final doc = reader.read(package);
+    final table = _table(doc);
+    expect(table.rows.first.cells[1].borders, isEmpty);
+    final docx = WordSerializer().writeBytes(doc);
+    final odt = OdtDocumentWriter.writeBytes(doc);
+    for (final reopened in [
+      doc,
+      reader.readBytes(docx),
+      await OdtDocumentReader.readBytes(odt),
+    ]) {
+      final strokes = _cells(
+        reopened,
+      ).expand((box) => box.tableBorderSegments()).toList();
+      expect(strokes.where((line) => line.color == 'FF0000'), hasLength(1));
+      expect(strokes.where((line) => line.color == '0000FF'), hasLength(4));
+      expect(strokes.where((line) => line.color == '006600'), hasLength(4));
+      expect(strokes.where((line) => line.color == 'FF00FF'), isEmpty);
+    }
+
+    final look = table.properties.styleLook;
+    table.properties.styleLook = const WmlTableStyleLook(firstRow: false);
+    expect(
+      _cells(
+        doc,
+      ).expand((box) => box.tableBorderSegments()).map((line) => line.color),
+      ['FF0000'],
+    );
+    table.properties.styleLook = look;
+    reader.setTableStylePreset(table, WordTableStylePreset.ocean);
+    expect(
+      _cells(
+        doc,
+      ).expand((box) => box.tableBorderSegments()).map((line) => line.color),
+      ['FF0000'],
+    );
+    reader.setDocumentTableStyle(
+      table,
+      reader
+          .documentTableStyles(doc)
+          .singleWhere((style) => style.id == 'Child'),
+      document: doc,
+    );
+    expect(
+      _cells(doc)
+          .expand((box) => box.tableBorderSegments())
+          .where((line) => line.color == '0000FF'),
+      hasLength(4),
+    );
+    final inherited = table.rows.first.cells[1];
+    inherited
+      ..borderBottom = false
+      ..borders = {WmlCellEdge.bottom: const WmlCellBorder(style: 'none')};
+    Iterable<String> colors() => _cells(
+      doc,
+    ).expand((box) => box.tableBorderSegments()).map((line) => line.color);
+    expect(colors().where((color) => color == '0000FF'), hasLength(4));
+    inherited.borders = {WmlCellEdge.bottom: const WmlCellBorder(style: 'nil')};
+    expect(colors().where((color) => color == '0000FF'), hasLength(3));
+
+    if (Platform.environment['CRISP_WRITER_CONDITIONAL_BORDER_DIR']
+        case final dir?) {
+      File('$dir/region-ink.docx').writeAsBytesSync(docx);
+      File('$dir/region-ink-odt.odt').writeAsBytesSync(odt);
+      File(
+        '$dir/crisp-region-ink.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(reader.readBytes(docx)));
+    }
+  });
+
   test(
     'table themes resolve mapped shading and keep native declarations',
     () async {

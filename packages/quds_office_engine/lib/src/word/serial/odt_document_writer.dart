@@ -16,6 +16,7 @@ import '../model/word_fields.dart';
 import '../model/word_notes.dart';
 import '../model/word_table.dart';
 import '../model/word_table_formulas.dart';
+import '../model/word_table_style_borders.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_table_borders.dart';
@@ -2059,8 +2060,13 @@ final class _OdtTableBorderStyles {
             ink.style,
             editable,
           );
-    List<String?> cellSides(WmlTableCell cell, List<String?> defaults) {
-      if (cell.borderTop == null &&
+    List<String?> cellSides(
+      WmlTableCell cell,
+      List<String?> defaults,
+      Map<WmlCellEdge, WmlCellBorder> styled,
+    ) {
+      if (styled.isEmpty &&
+          cell.borderTop == null &&
           cell.borderRight == null &&
           cell.borderBottom == null &&
           cell.borderLeft == null) {
@@ -2074,23 +2080,30 @@ final class _OdtTableBorderStyles {
       ];
       return [
         for (final (index, edge) in OdtTableBorder.edges.indexed)
-          switch (flags[index]) {
+          switch (WordTableBorderCascade.visible(styled[edge]) ??
+              flags[index]) {
             false => 'none',
             null => defaults[index],
-            true => explicitStroke(cell.borders[edge]),
+            true => explicitStroke(styled[edge] ?? cell.borders[edge]),
           },
       ];
     }
 
     var visible = false;
+    final borderCascade = WordTableBorderCascade(table);
     for (final row in placements.rows) {
-      for (final placement in row) {
+      for (final (col, placement) in row.indexed) {
         final cell = placement.cell;
         final owner = placement.owner;
         final defaults = owner == null
             ? inheritedSides
-            : styles[owner.cell] ?? cellSides(owner.cell, inheritedSides);
-        final sides = cellSides(cell, defaults);
+            : styles[owner.cell] ??
+                  cellSides(owner.cell, inheritedSides, const {});
+        final sides = cellSides(
+          cell,
+          defaults,
+          borderCascade.at(placement.row, col),
+        );
         if (editable && owner != null) {
           for (final (index, edge) in OdtTableBorder.edges.indexed) {
             if ((sides[index] ?? 'none') != (defaults[index] ?? 'none') &&

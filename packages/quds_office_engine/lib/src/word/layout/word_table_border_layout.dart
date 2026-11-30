@@ -109,8 +109,9 @@ void _resolveSharedCellBorders(
   WmlTable table,
   List<Iterable<LaidOutBox>> pageFrames, {
   required bool collapse,
+  required WordTableBorderCascade borderCascade,
 }) {
-  var hasDirectEdges = false;
+  var hasDirectEdges = borderCascade.active;
   for (final row in table.rows) {
     if (row.gridBefore != 0 || row.gridAfter != 0) collapse = false;
     for (final cell in row.cells) {
@@ -143,6 +144,7 @@ void _resolveSharedCellBorders(
       if (!shared && overrides == null) continue;
       box._mergedCellBorders = null;
       final cell = table.rows[box.tableRow!].cells[box.tableCol!];
+      final styled = borderCascade.at(box.tableRow!, box.tableCol!);
       final left = _borderCoordinate(box.x);
       final right = _borderCoordinate(box.x + box.width);
       final top = _borderCoordinate(box.y);
@@ -158,6 +160,7 @@ void _resolveSharedCellBorders(
         bool? direct,
         bool leading,
       ) {
+        direct = WordTableBorderCascade.visible(styled[side]) ?? direct;
         final sections = overrides?[side];
         if (!shared && sections == null) return;
         final line = shared

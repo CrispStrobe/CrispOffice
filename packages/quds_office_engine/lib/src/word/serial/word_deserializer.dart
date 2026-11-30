@@ -3511,7 +3511,8 @@ class WordDeserializer {
         table.properties
           ..styleRowBandSize ??= style.rowBandSize
           ..styleColumnBandSize ??= style.columnBandSize
-          ..styleFills = Map.unmodifiable(style.fills);
+          ..styleFills = Map.unmodifiable(style.fills)
+          ..styleRegionBorders = style.regionBorders;
         if (style.fills.isNotEmpty) {
           final columns = WordTable.columnCount(table);
           for (final (r, row) in table.rows.indexed) {
@@ -3939,33 +3940,10 @@ class WordDeserializer {
           'Ambiguous native cell border declaration.',
         );
       }
-      final value = border.getAttribute(
-        'val',
-        namespaceUri: OfficeNamespaces.w,
-      );
-      final width = int.tryParse(
-        border.getAttribute('sz', namespaceUri: OfficeNamespaces.w) ?? '',
-      );
-      final color = border.getAttribute(
-        'color',
-        namespaceUri: OfficeNamespaces.w,
-      );
-      values[border.localName] = switch (value) {
-        null => (null, null),
-        _ => (
-          value != 'nil' && value != 'none',
-          WmlCellBorder(
-            style: value,
-            color: color == 'auto' ? null : color,
-            width: width != null && width > 0 ? width / 8 : null,
-            nativeAttributes: Map.unmodifiable({
-              for (final attribute in border.attributes)
-                if (attribute.namespaceUri == OfficeNamespaces.w)
-                  'w:${attribute.localName}': attribute.value,
-            }),
-          ),
-        ),
-      };
+      final ink = _readCellBorderInk(border);
+      values[border.localName] = ink == null
+          ? (null, null)
+          : (ink.style != 'nil' && ink.style != 'none', ink);
     }
     // MS-OI29500 14.4.1/14.4.5: modern start/end win over their legacy
     // left/right siblings independent of XML order. Physical mapping waits
@@ -5210,13 +5188,7 @@ class WordDeserializer {
     final package = document.package;
     if (package == null) return const [];
     final cascade = _StyleCascade(this, document).._load();
-    final office = package.packageRelationships.firstByType(
-      RelationshipTypes.officeDocument,
-    );
-    final uri = office == null
-        ? '/word/document.xml'
-        : package.packageRelationships.resolve(office);
-    final definitions = _nativeTableStyles(package, uri, cascade.colors);
+    final definitions = _documentTableStyleDefinitions(package, cascade.colors);
     final ownPresets = {
       for (final preset in WordTableStylePreset.values)
         if (cascade.styles[preset.id] case final node?
@@ -5254,6 +5226,19 @@ class WordDeserializer {
         : _TableStyle.readAll(part.readText(), colors: colors);
   }
 
+  static Map<String, _TableStyle> _documentTableStyleDefinitions(
+    OpcPackage package,
+    Map<String, String> colors,
+  ) {
+    final office = package.packageRelationships.firstByType(
+      RelationshipTypes.officeDocument,
+    );
+    final uri = office == null
+        ? '/word/document.xml'
+        : package.packageRelationships.resolve(office);
+    return _nativeTableStyles(package, uri, colors);
+  }
+
   /// Changes the style while retaining the table's resolved geometry.
   void setTableStylePreset(WmlTable table, WordTableStylePreset preset) =>
       setDocumentTableStyle(table, (
@@ -5266,7 +5251,22 @@ class WordDeserializer {
       ));
 
   /// Applies the document's named appearance while retaining table geometry.
-  void setDocumentTableStyle(WmlTable table, WordDocumentTableStyle style) {
+  void setDocumentTableStyle(
+    WmlTable table,
+    WordDocumentTableStyle style, {
+    WmlDocument? document,
+  }) {
+    WmlTableRegionBorders borders = const {};
+    final package = document?.package;
+    if (document != null && package != null) {
+      final cascade = _StyleCascade(this, document).._load();
+      final definitions = _documentTableStyleDefinitions(
+        package,
+        cascade.colors,
+      );
+      borders =
+          _TableStyle.resolve(style.id, definitions)?.regionBorders ?? const {};
+    }
     final props = table.properties;
     final source = props.sourcePropertiesXml;
     final direct = source == null
@@ -5284,6 +5284,7 @@ class WordDeserializer {
     props
       ..styleId = style.id
       ..styleFills = style.fills
+      ..styleRegionBorders = borders
       ..cellSpacingTwips ??=
           props.styleCellSpacingTwips ??
           (style.cellSpacingTwips == null ? null : 0)
@@ -5676,6 +5677,59 @@ int? _tableBandSize(String? value) {
   return size != null && size >= 0 ? size : null;
 }
 
+WmlCellBorder? _readCellBorderInk(XmlElement border) {
+  String? attribute(String name) =>
+      border.getAttribute(name, namespaceUri: OfficeNamespaces.w);
+  final style = attribute('val');
+  if (style == null) return null;
+  final width = int.tryParse(attribute('sz') ?? '');
+  final color = attribute('color');
+  return WmlCellBorder(
+    style: style,
+    color: color == 'auto' ? null : color,
+    width: width != null && width > 0 ? width / 8 : null,
+    nativeAttributes: Map.unmodifiable({
+      for (final attr in border.attributes)
+        if (attr.namespaceUri == OfficeNamespaces.w)
+          'w:${attr.localName}': attr.value,
+    }),
+  );
+}
+
+Map<String, ({String style, String? color, double? width})> _readRegionBorders(
+  XmlElement source,
+  Map<String, String> colors,
+) {
+  final values = <String, WmlCellBorder>{};
+  for (final border in source.childElements) {
+    if (border.namespaceUri != OfficeNamespaces.w ||
+        !const {
+          'top',
+          'left',
+          'bottom',
+          'right',
+          'start',
+          'end',
+          'insideH',
+          'insideV',
+        }.contains(border.localName)) {
+      continue;
+    }
+    final ink = _readCellBorderInk(border);
+    if (ink != null) {
+      values[border.localName] = _resolveCellBorderColor(ink, colors);
+    }
+  }
+  final start = values.remove('left');
+  final end = values.remove('right');
+  if (start != null) values.putIfAbsent('start', () => start);
+  if (end != null) values.putIfAbsent('end', () => end);
+  return {
+    for (final MapEntry(key: edge, value: ink) in values.entries)
+      edge: (style: ink.style, color: ink.color, width: ink.width),
+  };
+}
+
 String? _themedTableFill(
   Map<String, String> colors,
   String? Function(String) attribute,
@@ -5759,6 +5813,7 @@ class _TableStyle {
   int? rowBandSize;
   int? columnBandSize;
   Map<String, String?> fills = {};
+  WmlTableRegionBorders regionBorders = {};
 
   static _TableStyle? resolve(
     String id,
@@ -5795,7 +5850,12 @@ class _TableStyle {
           : parent.borderWidth
       ..rowBandSize = style.rowBandSize ?? parent.rowBandSize
       ..columnBandSize = style.columnBandSize ?? parent.columnBandSize
-      ..fills = {...parent.fills, ...style.fills};
+      ..fills = {...parent.fills, ...style.fills}
+      ..regionBorders = {
+        ...parent.regionBorders,
+        for (final entry in style.regionBorders.entries)
+          entry.key: {...?parent.regionBorders[entry.key], ...entry.value},
+      };
     return merged;
   }
 
@@ -5946,6 +6006,22 @@ class _TableStyle {
           current.rowBandSize = _tableBandSize(val);
         } else {
           current.columnBandSize = _tableBandSize(val);
+        }
+      } else if (name == 'tcBorders' &&
+          reader.namespaceUri == OfficeNamespaces.w &&
+          region != null &&
+          cellPropertiesDepth != null &&
+          reader.depth == cellPropertiesDepth + 1) {
+        final borders = _readRegionBorders(
+          XmlDocument.readElement(reader),
+          colors,
+        );
+        if (borders.isNotEmpty) {
+          current.regionBorders.update(
+            region,
+            (previous) => {...previous, ...borders},
+            ifAbsent: () => borders,
+          );
         }
       } else if (name == 'tblBorders' && region == null) {
         current.bordersDeclared = true;
