@@ -3744,6 +3744,27 @@ void main() {
       closeTo(55 + metrics.typographicAscender.ceil(), 0.01),
     );
     expect(commands, matches(r'55 [\d.]+ 44 re\nW n'));
+
+    final printed = book.firstSheet..printArea = SmlRange.parse('A1:A5');
+    for (final (row, height) in [300, 302, 43, 43, 43].indexed) {
+      printed.setRowHeight(row, height * 4 / 3);
+    }
+    for (final address in ['A3', 'A4']) {
+      printed.cellA1(address)
+        ..styleIndex = 1
+        ..fontSize = 10
+        ..value = label;
+    }
+    printed.cellA1('A5').fillRgb = 'D0D0D0';
+    final edgeCommands = _inflated(
+      OfficePrint.workbook(book, fonts: fonts),
+    ).join();
+    expect(edgeCommands, matches(r'657 [\d.]+ 42 re\nW n'));
+    final clip = RegExp(r'700 [\d.]+ 42\.001 re\nW n').firstMatch(edgeCommands);
+    final underlay = RegExp(r'742 [\d.]+ 43 re\nf').firstMatch(edgeCommands);
+    expect(clip, isNotNull);
+    expect(underlay, isNotNull);
+    expect(underlay!.start, lessThan(clip!.start));
   });
 
   test('centered Aptos uses whole-point print advances', () {

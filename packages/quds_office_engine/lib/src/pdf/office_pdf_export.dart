@@ -2410,6 +2410,29 @@ abstract final class OfficePdfExport {
       };
       scale = math.max(minimum, scale);
     }
+    final nativeClipPaperHeight =
+        useGridOrigin &&
+            setup.paperSize == 9 &&
+            setup.orientation == SmlPageOrientation.portrait &&
+            !fit &&
+            scale == 1 &&
+            options.paperOverride == null &&
+            options.landscapeOverride == null &&
+            options.marginOverride == null
+        ? Float32List.fromList([297 * 72 / 25.4]).single
+        : null;
+    double rowEdgeExtension(double edge) {
+      if (nativeClipPaperHeight == null) return 0;
+      double printedCoordinate(double value) =>
+          double.parse(value.toStringAsPrecision(7));
+      // Excel serializes the page height and the bottom-origin clip edge
+      // independently. Preserve a positive remainder at canvas precision.
+      final extent =
+          printedCoordinate(nativeClipPaperHeight) -
+          printedCoordinate(nativeClipPaperHeight - edge);
+      return extent > edge + 1e-7 ? 0.001 : 0;
+    }
+
     // At small print scales the usual device-space insets can consume
     // the whole cell. Shrink those insets with the worksheet.
     final cellInset = authoredRows ? math.min(1.0, 2 * scale) : 1.0;
@@ -3039,6 +3062,7 @@ abstract final class OfficePdfExport {
         }
 
         void paintRowRange(int r0, int r1, double originY) {
+          final edgeLabels = <void Function()>[];
           var rangeHeight = 0.0;
           for (var r = r0; r <= r1; r++) {
             rangeHeight += rowHAt(r);
@@ -3265,6 +3289,15 @@ abstract final class OfficePdfExport {
               );
               final cellLeft = x + cellInset;
               final cellRight = x + textSpan - cellInset;
+              final clipExtension =
+                  wrap &&
+                      vertical == SmlVAlign.top &&
+                      merge == null &&
+                      shown.number == null &&
+                      stored.richString == null &&
+                      usesArialWrapInset(stored, family)
+                  ? rowEdgeExtension(y + spanH)
+                  : 0.0;
               final clip = splitLabel
                   ? (
                       left: math.max(cellLeft, printedLeft),
@@ -3284,7 +3317,9 @@ abstract final class OfficePdfExport {
                     cellLeft,
                     y + cellInset,
                     right - cellLeft,
-                    spanH - (includeBottomInset ? cellInset : 2 * cellInset),
+                    includeBottomInset
+                        ? spanH - cellInset + clipExtension
+                        : spanH - 2 * cellInset,
                   );
                 }
 
@@ -3697,7 +3732,9 @@ abstract final class OfficePdfExport {
 
               // Neighboring fills must be painted before text that spills
               // across them.
-              if (textSpan > spanW ||
+              if (clipExtension > 0) {
+                edgeLabels.add(paintLabel);
+              } else if (textSpan > spanW ||
                   (align == _TextAlign.right &&
                       usesFranklinBoldSpacing(family, stored.fontBold))) {
                 overflowingLabels.add(paintLabel);
@@ -3708,6 +3745,10 @@ abstract final class OfficePdfExport {
             for (final paint in overflowingLabels) {
               paint();
             }
+          }
+          // Adjacent backgrounds must sit behind the ink at the shared edge.
+          for (final paint in edgeLabels) {
+            paint();
           }
         }
 
