@@ -2971,6 +2971,43 @@ void main() {
       );
     }
 
+    test('scaled native rows include the last grid point in pagination', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+      final sheet = makeSheet(295, 278)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 9,
+          orientation: SmlPageOrientation.portrait,
+          scale: 70,
+          marginTopIn: 30 / 25.4,
+          marginBottomIn: 35 / 25.4,
+        )
+        ..printArea = SmlRange.parse('A1:A4');
+      sheet.setRowHeight(0, SmlWorksheet.rowHeightFromExcel(295));
+      sheet.importRowHeight(
+        2,
+        SmlWorksheet.rowHeightFromExcel(368),
+        automatic: false,
+      );
+      sheet.cellA1('A1').value = 'First';
+      sheet.cellA1('A3').value = 'X';
+      sheet.cellA1('A4').value = 'Z';
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
+      expect(pdf.pageCount, 2);
+      expect(pdf.displayList(0).runs.any((run) => run.text == 'X'), isTrue);
+      expect(pdf.displayList(1).runs.any((run) => run.text == 'Z'), isTrue);
+    });
+
     test('hard line breaks share the row padding', () {
       final sheet = makeSheet(25.5, 12);
       sheet.cellA1('A1')

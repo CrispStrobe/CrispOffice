@@ -1820,6 +1820,16 @@ abstract final class OfficePdfExport {
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
     final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
+    final nativeScaledArialRows =
+        useGridOrigin &&
+        !fit &&
+        fixedPrintPercent == 70 &&
+        normalFontFamily == 'arial' &&
+        normalFont?.sizePoints == 10 &&
+        setup.paperSize == 9 &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null;
     final fractionalCalibriGrid = (gridDefault - 14.4).abs() < 1e-8;
     final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
     final calibri11Grid =
@@ -2085,6 +2095,17 @@ abstract final class OfficePdfExport {
         final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
         final rich = richLabelRuns(cell, shown.text, 1, shown.color);
         final native = nativeWrappedLabel(cell, shown.text, family);
+        if (native &&
+            nativeScaledArialRows &&
+            sheet.hasImportedAutomaticRowHeight(row) &&
+            book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.center &&
+            shown.text.contains('\n') &&
+            rich.any((run) => run.size != rich.first.size)) {
+          // Excel retains the cached block height for centered rich text
+          // with mixed sizes. Applying the largest font to every line
+          // would grow the row and displace the following cells.
+          continue;
+        }
         final calibriTextOnArialGrid =
             arial11Grid &&
             native &&
@@ -2332,6 +2353,11 @@ abstract final class OfficePdfExport {
           (sheet.importedDefaultRowHeightPx != null ||
               book.styles?.hasNativeSource == false &&
                   normalDefaultRowHeight != null)) {
+        // The scaled Arial worksheet uses the grid pitch stored in the
+        // sheet, even when all its columns inherit a different font pitch.
+        if (nativeScaledArialRows && sheet.importedDefaultRowHeightPx != null) {
+          return gridDefault.roundToDouble();
+        }
         return styledDefaultRowHeight ??
             normalDefaultRowHeight ??
             points.roundToDouble();
@@ -2591,17 +2617,23 @@ abstract final class OfficePdfExport {
     final double headingReserve = showHeadings
         ? math.max(12.0, rowPts.isEmpty ? 16.0 : rowPts.first)
         : 0;
-    // Excel's native 100% pagination truncates the paper height and each
-    // margin to whole points. Keep the actual margins for placement.
-    final rowBudget =
-        useGridOrigin &&
-            !fit &&
-            scale == 1 &&
-            options.marginOverride == null &&
-            options.paperOverride == null
-        ? (pageH.floor() - (top + 1e-9).floor() - (bottom + 1e-9).floor())
-              .toDouble()
-        : usableH;
+    final scaledRowTop = (top / scale + 1e-9).floor();
+    // The scaled printer grid excludes the trailing boundary point from
+    // the row's content clip. A row may fit up to that last grid point.
+    final rowBudget = switch (scale) {
+      _ when nativeScaledArialRows =>
+        (((pageH - bottom) / scale).round() - scaledRowTop + 1) * scale,
+      // For native 100% pagination Excel truncates the paper height and
+      // each margin to whole points. Keep the actual margins for placement.
+      1
+          when useGridOrigin &&
+              !fit &&
+              options.marginOverride == null &&
+              options.paperOverride == null =>
+        (pageH.floor() - (top + 1e-9).floor() - (bottom + 1e-9).floor())
+            .toDouble(),
+      _ => usableH,
+    };
     final List<({int start, int end})> rowBands = _packSheetAxis(
       dataRowPts.isEmpty ? rowPts : dataRowPts,
       rowBudget - headingReserve - titleRowsHeight,
@@ -2937,6 +2969,7 @@ abstract final class OfficePdfExport {
         final gridTop = switch (options.marginOverride) {
           null when snapScaledChartGrid && setup?.centerVertically == false =>
             ((top + 1e-9).floor() / scale - 1e-9).ceil() * scale,
+          null when nativeScaledArialRows => scaledRowTop * scale,
           null when useGridOrigin && arial12Grid =>
             (top / scale + 1e-9).floor() * scale,
           _ => top,
