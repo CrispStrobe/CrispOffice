@@ -1019,6 +1019,31 @@ pattern resave with `CRISP_WRITER_DECORATIVE_BORDER_RESAVED`.
 Verification passed 212 engine tests, three macOS canvas tests, and both
 headless LibreOffice PDF comparisons.
 
+### Vertical cell alignment and double borders
+
+- Top, center, and bottom cell alignment survive DOCX and both ODT export
+  paths. ODT import resolves style inheritance and maps automatic alignment
+  to the editor's top-aligned default. The layout moves text glyphs with
+  their line boxes, so PDF output and caret geometry use the same positions.
+  [ODF table cell alignment and border widths](https://docs.oasis-open.org/office/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- Equal-width double borders keep their two strokes and intervening gap.
+  ODT writes the individual component widths and reads the separate
+  shorthand and side declarations in the cell style cascade. Import
+  accepts the component rounding used by LibreOffice. Asymmetric double
+  borders and ODT baseline alignment still need native representations.
+- LibreOffice Writer 26.8.2.2 rendered all three alignments from both
+  formats. The 6 pt double border drew two 2 pt lines with a 2 pt gap in
+  CrispOffice and LibreOffice's ODT output. LibreOffice's DOCX output drew
+  two 6 pt lines with a 6 pt gap. CrispOffice retained the alignments and
+  double border when reopening LibreOffice's ODT resave.
+
+Generate `odt-double.odt`, `odt-double-docx.docx`, and the CrispOffice PDF with
+`test/odt_table_borders_test.dart` using `CRISP_WRITER_DOUBLE_BORDER_DIR`.
+Run `tool/office-validation/test_writer_shared_borders_live.py --odt-double`
+against that directory. Replay the LibreOffice ODT resave with
+`CRISP_WRITER_DOUBLE_BORDER_RESAVED`. All 238 focused engine tests, three
+macOS canvas tests, and the headless PDF comparison passed.
+
 ### Editable ODT formulas beside vertical merges
 
 - Formulas in unmerged cells of a fixed-column table remain editable when
@@ -1059,10 +1084,10 @@ The test can reopen the resulting ODTs through the matching
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Add theme-aware preset palettes and extend
    conditional borders to merged and irregular grids. Audit the remaining
-   `nil` differences between engines and extend ODT exchange to multiline
-   patterns and varying bottom strokes in compound spans. Match AutoFit and
-   mixed-spacing geometry in native tables and validate the remaining sizing
-   rules across apps.
+   `nil` differences between engines and extend ODT exchange to asymmetric
+   double borders and varying bottom strokes in compound spans. Match
+   AutoFit and mixed-spacing geometry in native tables and validate the
+   remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, and references into merged ranges.

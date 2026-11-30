@@ -4560,7 +4560,11 @@ class WordLayoutEngine {
                 ? extra / 2
                 : extra;
             for (var i = placement.lineStart; i < placement.lineEnd; i++) {
-              current[i]._y += dy;
+              final line = current[i];
+              line._y += dy;
+              for (final glyph in line.glyphs) {
+                glyph._y += dy;
+              }
             }
             for (var i = placement.frameStart; i < placement.frameEnd; i++) {
               final frame = currentFrames[i];

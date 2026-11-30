@@ -533,7 +533,6 @@ void main() {
     ),
     for (final border in [
       '1pt groove #123456',
-      '1pt double #123456',
       '0pt solid #123456',
       '0.1pt solid #123456',
       '0.3pt solid #123456',
@@ -543,6 +542,18 @@ void main() {
       'NaNpt solid #123456',
     ])
       'unsupported $border': () => _input(child: 'fo:border="$border"'),
+    'unequal double border components': () => _input(
+      child:
+          'fo:border="3pt double #123456" '
+          'style:border-line-width="0.5pt 1pt 1.5pt"',
+    ),
+    'incomplete double border components': () => _input(
+      child:
+          'fo:border="3pt double #123456" '
+          'style:border-line-width="1pt 1pt"',
+    ),
+    'baseline cell alignment': () =>
+        _input(child: 'style:vertical-align="baseline"'),
   };
   for (final entry in refused.entries) {
     test('refuses ${entry.key} without changing input', () async {
@@ -554,6 +565,119 @@ void main() {
       );
       expect(bytes, original);
     });
+  }
+
+  test('cell alignment inherits and can reset to top', () async {
+    final document = await OdtDocumentReader.readBytes(
+      _input(
+        defaults: 'style:vertical-align="bottom"',
+        parent: 'style:vertical-align="middle"',
+        child: '',
+        second: 'style:vertical-align="auto"',
+      ),
+    );
+    expect(
+      _tables(
+        document,
+      ).single.rows.single.cells.map((cell) => cell.verticalAlignment),
+      [WmlCellVerticalAlignment.center, WmlCellVerticalAlignment.top],
+    );
+  });
+
+  test('double borders resolve component widths through cell styles', () async {
+    final document = await OdtDocumentReader.readBytes(
+      _input(
+        defaults: 'style:border-line-width="1pt 1pt 1pt"',
+        parent: 'fo:border-top="6pt double #FF0000"',
+        child: 'style:border-line-width-top="2pt 2pt 2pt"',
+        second: 'fo:border-top="1pt solid #0000FF"',
+      ),
+    );
+    final cells = _tables(document).single.rows.single.cells;
+    expect(cells.first.borders[WmlCellEdge.top]?.width, 6);
+    expect(cells.last.borders[WmlCellEdge.top]?.width, 1);
+    final shorthand = await OdtDocumentReader.readBytes(
+      _input(child: 'fo:border-top="3pt double #FF0000"'),
+    );
+    expect(_tables(shorthand).single.properties.borderStyle, 'double');
+  });
+
+  test('vertical cell alignment and double borders round trip', () async {
+    final document = WmlDocument();
+    final row = WmlTableRow(
+      height: 96,
+      heightIsExact: true,
+      cells: [
+        for (final (label, alignment) in _alignedCells)
+          WmlTableCell(
+            blocks: [
+              WmlParagraph(inlines: [WmlRun(text: label)]),
+            ],
+            verticalAlignment: alignment,
+            borderTop: alignment != WmlCellVerticalAlignment.bottom,
+            borders: {
+              if (alignment == WmlCellVerticalAlignment.center)
+                WmlCellEdge.top: const WmlCellBorder(
+                  style: 'double',
+                  color: 'FF0000',
+                  width: 6,
+                )
+              else if (alignment == WmlCellVerticalAlignment.top)
+                WmlCellEdge.top: const WmlCellBorder(
+                  style: 'single',
+                  color: '0000FF',
+                  width: 3,
+                ),
+            },
+          ),
+      ],
+    );
+    document.sections.first.blocks.add(
+      WmlTable(
+        grid: [110, 110, 110],
+        properties: WmlTableProps(borders: false, fixedLayout: true),
+        rows: [row],
+      ),
+    );
+    final docx = WordSerializer().writeBytes(document);
+    final reopened = WordDeserializer().readBytes(docx);
+    final ordinary = OdtDocumentWriter.writeBytes(reopened);
+    for (final bytes in [
+      ordinary,
+      OdtDocumentWriter.writeEditableZoteroBytes(reopened),
+    ]) {
+      final xml = utf8.decode(ZipReader.fromBytes(bytes).read('content.xml'));
+      expect(
+        xml,
+        contains(
+          'style:border-line-width-top="2.000000pt 2.000000pt 2.000000pt"',
+        ),
+      );
+      expect(xml, contains('style:vertical-align="middle"'));
+      final imported = await OdtDocumentReader.readBytes(bytes);
+      _expectAlignmentAndDoubleBorder(imported);
+      _expectAlignmentAndDoubleBorder(_docx(imported));
+    }
+    if (Platform.environment['CRISP_WRITER_DOUBLE_BORDER_DIR']
+        case final dir?) {
+      File('$dir/odt-double.odt').writeAsBytesSync(ordinary);
+      File('$dir/odt-double-docx.docx').writeAsBytesSync(docx);
+      File('$dir/crisp-odt-double.pdf').writeAsBytesSync(
+        OfficePdfExport.word(await OdtDocumentReader.readBytes(ordinary)),
+      );
+    }
+  });
+
+  if (Platform.environment['CRISP_WRITER_DOUBLE_BORDER_RESAVED']
+      case final path?) {
+    test(
+      'LibreOffice-resaved cells retain alignment and double borders',
+      () async {
+        _expectAlignmentAndDoubleBorder(
+          await OdtDocumentReader.readBytes(File(path).readAsBytesSync()),
+        );
+      },
+    );
   }
 
   test(
@@ -1061,6 +1185,35 @@ void main() {
       expect(cells.first.borderLeft, isTrue);
     });
   }
+}
+
+const _alignedCells = [
+  ('Upper', WmlCellVerticalAlignment.top),
+  ('Middle', WmlCellVerticalAlignment.center),
+  ('Lower', WmlCellVerticalAlignment.bottom),
+];
+
+void _expectAlignmentAndDoubleBorder(WmlDocument document) {
+  final table = _tables(document).single;
+  final cells = table.rows.single.cells;
+  final alignment = cells.map(
+    (cell) => cell.verticalAlignment ?? WmlCellVerticalAlignment.top,
+  );
+  expect(alignment, _alignedCells.map((entry) => entry.$2));
+  final ink = cells[1].borders[WmlCellEdge.top]!;
+  expect((ink.style, ink.width, ink.color), ('double', 6, 'FF0000'));
+  final strokes =
+      WordLayoutEngine(font: null)
+          .layout(document)
+          .pages
+          .single
+          .frames
+          .expand((box) => box.tableBorderSegments())
+          .where((line) => line.color == 'FF0000')
+          .toList()
+        ..sort((a, b) => a.y1.compareTo(b.y1));
+  expect(strokes.map((line) => line.weight), [2, 2]);
+  expect(strokes.last.y1 - strokes.first.y1, 4);
 }
 
 void _expectPatternedFixed(

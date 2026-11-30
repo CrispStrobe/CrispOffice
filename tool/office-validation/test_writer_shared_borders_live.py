@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 
 def raster(pdf, dpi):
@@ -36,6 +37,48 @@ def pdf_text(pdf):
     return " ".join(
         subprocess.check_output(["pdftotext", "-layout", pdf, "-"]).decode().split()
     )
+
+
+def check_double_borders_and_alignment(fixtures, output):
+    for pdf in [
+        fixtures / "crisp-odt-double.pdf",
+        output / "odt-double.pdf",
+        output / "odt-double-docx.pdf",
+    ]:
+        words = ET.fromstring(subprocess.check_output(
+            ["pdftotext", "-bbox", pdf, "-"],
+        )).findall(".//{*}word")
+        by_y = {}
+        for word in words:
+            baseline = float(word.attrib["yMin"])
+            by_y.setdefault(baseline, []).append((float(word.attrib["xMin"]), word.text))
+        y = {
+            "".join(text for _, text in sorted(parts)): baseline
+            for baseline, parts in by_y.items()
+        }
+        assert set(y) == {"Upper", "Middle", "Lower"}, (pdf, y)
+        assert 25 < y["Middle"] - y["Upper"] < 65, (pdf, y)
+        assert 25 < y["Lower"] - y["Middle"] < 65, (pdf, y)
+        width, _, pixels = raster(pdf, 144)
+        red_pixels_per_row = {}
+        for index, (red, green, blue) in enumerate(
+            zip(pixels[::3], pixels[1::3], pixels[2::3])
+        ):
+            if red >= 200 and red > green + 80 and red > blue + 80:
+                row = index // width
+                red_pixels_per_row[row] = red_pixels_per_row.get(row, 0) + 1
+        rows = [row for row, count in red_pixels_per_row.items() if count > 100]
+        assert rows, pdf
+        bands = [[rows[0]]]
+        for row in rows[1:]:
+            if row > bands[-1][-1] + 1:
+                bands.append([])
+            bands[-1].append(row)
+        assert len(bands) == 2, (pdf, bands)
+        assert abs(len(bands[0]) - len(bands[1])) <= 1, (pdf, bands)
+        if pdf.name != "odt-double-docx.pdf":
+            assert all(3 <= len(band) <= 5 for band in bands), (pdf, bands)
+        print(f"{pdf.name} cell text y {y} and double border pixel rows {bands}")
 
 
 def stroke_extents(pdf, vertical):
@@ -207,6 +250,7 @@ def main():
     group.add_argument("--odt-covered", action="store_true")
     group.add_argument("--odt-compound", action="store_true")
     group.add_argument("--odt-patterned", action="store_true")
+    group.add_argument("--odt-double", action="store_true")
     group.add_argument("--style-regions", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
@@ -221,6 +265,8 @@ def main():
             names = ["odt-covered-ink.odt", "odt-covered-ink-docx.docx"]
         elif args.odt_patterned:
             names = ["odt-patterned.odt", "odt-patterned-docx.docx"]
+        elif args.odt_double:
+            names = ["odt-double.odt", "odt-double-docx.docx"]
         elif args.odt_mixed:
             names = ["odt-mixed.odt", "odt-mixed-docx.docx"]
         elif args.continuations:
@@ -248,6 +294,9 @@ def main():
             return
         if args.odt_patterned:
             check_patterned_odt_borders(fixtures, output)
+            return
+        if args.odt_double:
+            check_double_borders_and_alignment(fixtures, output)
             return
         if args.style_regions:
             check_style_region_borders(fixtures, output, args.word_pdf_dir)

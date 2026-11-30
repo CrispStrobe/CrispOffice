@@ -139,6 +139,10 @@ void main() {
       final box = page.frames.singleWhere((frame) => frame.tableCol == 0);
       expect(second.length, greaterThan(1));
       expect(first.y, greaterThan(second.first.y + 20));
+      expect(
+        first.glyphs.first.y,
+        greaterThan(second.first.glyphs.first.y + 20),
+      );
       expect(first.boxX, closeTo(box.x + 13, 0.01));
       expect(first.boxWidth, closeTo(box.width - 19, 0.01));
       expect(box.fillColor, 'EEEEEE');

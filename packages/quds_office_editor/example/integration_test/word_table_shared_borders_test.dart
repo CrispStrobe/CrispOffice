@@ -152,7 +152,7 @@ void main() {
   });
 
   testWidgets(
-    'native word canvas retains mixed solid strokes after ODT reopen',
+    'native word canvas retains solid and double strokes after ODT reopen',
     (tester) async {
       final document = WmlDocument(
         sections: [
@@ -164,10 +164,10 @@ void main() {
                 rows: [
                   WmlTableRow(
                     cells: [
-                      for (final (label, color, width) in [
-                        ('First', 'FF0000', 2.0),
-                        ('Middle', null, 0.0),
-                        ('Last', '0000FF', 4.0),
+                      for (final (label, color, width, pattern) in [
+                        ('First', 'FF0000', 6.0, 'double'),
+                        ('Middle', null, 0.0, 'none'),
+                        ('Last', '0000FF', 6.0, 'single'),
                       ])
                         WmlTableCell(
                           blocks: [
@@ -177,7 +177,7 @@ void main() {
                           borders: {
                             if (color != null)
                               WmlCellEdge.top: WmlCellBorder(
-                                style: 'single',
+                                style: pattern,
                                 color: color,
                                 width: width,
                               ),
@@ -195,7 +195,7 @@ void main() {
       final reopened = (await tester.runAsync(
         () => OdtDocumentReader.readBytes(bytes),
       ))!;
-      await _expectPaintedGap(tester, reopened);
+      await _expectPaintedGap(tester, reopened, minimumBands: 2);
     },
   );
 }
@@ -204,6 +204,7 @@ Future<void> _expectPaintedGap(
   WidgetTester tester,
   WmlDocument document, {
   bool vertical = false,
+  int minimumBands = 1,
 }) async {
   final controller = WordEditorController(
     document: WordDeserializer().readBytes(
@@ -239,6 +240,8 @@ Future<void> _expectPaintedGap(
       ))!;
       final scanCount = vertical ? image.width : image.height;
       final scanLength = vertical ? image.height : image.width;
+      var bands = 0;
+      var lastMatch = -2;
       for (var across = 0; across < scanCount; across++) {
         var redCount = 0;
         var blueCount = 0;
@@ -256,7 +259,7 @@ Future<void> _expectPaintedGap(
             lastRed = along;
           } else if (blue > 180 && red < 80 && green < 80) {
             blueCount++;
-            if (firstBlue == image.width) firstBlue = along;
+            if (firstBlue == scanLength) firstBlue = along;
           }
         }
         final minimumStroke = vertical ? 10 : 20;
@@ -264,7 +267,9 @@ Future<void> _expectPaintedGap(
         if (redCount > minimumStroke &&
             blueCount > minimumStroke &&
             firstBlue - lastRed > minimumGap) {
-          return true;
+          if (across > lastMatch + 1) bands++;
+          if (bands >= minimumBands) return true;
+          lastMatch = across;
         }
       }
       return false;

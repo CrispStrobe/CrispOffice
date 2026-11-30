@@ -1678,6 +1678,9 @@ abstract final class OdtDocumentWriter {
               padding: cellPadding,
               borders: borders.styles[cell] ?? const [],
               numberStyle: formula?.numberStyle,
+              verticalAlignment: placement.covered
+                  ? null
+                  : cell.verticalAlignment,
             )
             case final style?) {
           w.writeAttribute('table:style-name', style);
@@ -1708,7 +1711,7 @@ abstract final class OdtDocumentWriter {
         }
         w.writeEndElement();
         final extraBorders = borders.coveredTail[cell];
-        String? coveredStyle(List<String?>? sides) => sides == null
+        String? coveredStyle(List<_OdtBorderAttribute?>? sides) => sides == null
             ? null
             : layout.cellStyle(fillColor: null, borders: sides);
         _writeCoveredCells(
@@ -2051,6 +2054,8 @@ class _OdtTableCell {
   bool covered = false;
 }
 
+typedef _OdtBorderAttribute = ({String border, String? lineWidths});
+
 /// The visible stroke and explicit off state on each physical cell side.
 final class _OdtTableBorderStyles {
   _OdtTableBorderStyles(
@@ -2065,11 +2070,11 @@ final class _OdtTableBorderStyles {
       props.borderStyle,
       editable,
     );
-    late final inheritedSides = List<String?>.filled(
+    late final inheritedSides = List<_OdtBorderAttribute?>.filled(
       OdtTableBorder.edges.length,
       props.borders ? inherited : null,
     );
-    String explicitStroke(WmlCellBorder? ink) => ink == null
+    _OdtBorderAttribute explicitStroke(WmlCellBorder? ink) => ink == null
         ? inherited
         : _stroke(
             ink.width ?? props.borderWidth,
@@ -2077,9 +2082,9 @@ final class _OdtTableBorderStyles {
             ink.style,
             editable,
           );
-    List<String?> cellSides(
+    List<_OdtBorderAttribute?> cellSides(
       WmlTableCell cell,
-      List<String?> defaults,
+      List<_OdtBorderAttribute?> defaults,
       Map<WmlCellEdge, WmlCellBorder> styled,
     ) {
       if (styled.isEmpty &&
@@ -2099,7 +2104,7 @@ final class _OdtTableBorderStyles {
         for (final (index, edge) in OdtTableBorder.edges.indexed)
           switch (WordTableBorderCascade.visible(styled[edge]) ??
               flags[index]) {
-            false => 'none',
+            false => _off,
             null => defaults[index],
             true => explicitStroke(styled[edge] ?? cell.borders[edge]),
           },
@@ -2124,7 +2129,7 @@ final class _OdtTableBorderStyles {
         if (owner != null) {
           final terminal = placement.row == owner.row + owner.rows - 1;
           bool differs(int index) =>
-              (sides[index] ?? 'none') != (defaults[index] ?? 'none');
+              (sides[index] ?? _off) != (defaults[index] ?? _off);
           for (final (index, edge) in OdtTableBorder.edges.indexed) {
             if (editable &&
                 differs(index) &&
@@ -2148,13 +2153,13 @@ final class _OdtTableBorderStyles {
               visible |= [
                 right,
                 bottom,
-              ].any((stroke) => stroke != null && stroke != 'none');
+              ].any((stroke) => stroke != null && stroke != _off);
               // The first covered position owns the left side only.
-              sides = List<String?>.of(sides)..[1] = defaults[1];
+              sides = List<_OdtBorderAttribute?>.of(sides)..[1] = defaults[1];
             }
           }
         }
-        visible |= sides.any((side) => side != null && side != 'none');
+        visible |= sides.any((side) => side != null && side != _off);
         if (sides.any((side) => side != null)) styles[cell] = sides;
       }
     }
@@ -2166,30 +2171,33 @@ final class _OdtTableBorderStyles {
             ));
   }
 
-  static String _stroke(
+  static const _OdtBorderAttribute _off = (border: 'none', lineWidths: null);
+
+  static _OdtBorderAttribute _stroke(
     double width,
     String? color,
     String pattern,
     bool editable,
   ) {
     try {
-      return OdtTableBorder(
+      final stroke = OdtTableBorder(
         width,
         color ?? '000000',
         pattern: OdtTableBorder.fromNativePattern(pattern),
-      ).odf;
+      );
+      return (border: stroke.odf, lineWidths: stroke.odfLineWidths);
     } on UnsupportedError {
       if (editable) rethrow;
-      return '0.5pt solid #000000';
+      return (border: '0.5pt solid #000000', lineWidths: null);
     }
   }
 
   late final bool collapsing;
-  final styles = Map<WmlTableCell, List<String?>>.identity();
+  final styles = Map<WmlTableCell, List<_OdtBorderAttribute?>>.identity();
   final coveredTail =
       Map<
         WmlTableCell,
-        ({List<String?>? middle, List<String?> last})
+        ({List<_OdtBorderAttribute?>? middle, List<_OdtBorderAttribute?> last})
       >.identity();
 }
 
@@ -3156,14 +3164,16 @@ class _OdtLayout {
 
   String? cellStyle({
     required String? fillColor,
-    required List<String?> borders,
+    required List<_OdtBorderAttribute?> borders,
     double? padding,
     OdtFormulaNumberStyle? numberStyle,
+    WmlCellVerticalAlignment? verticalAlignment,
   }) {
     final fill = _rgbColor(fillColor);
     if (numberStyle == null &&
         fill == null &&
         padding == null &&
+        verticalAlignment == null &&
         borders.isEmpty) {
       return null;
     }
@@ -3171,7 +3181,18 @@ class _OdtLayout {
         ? null
         : _paragraphDecimal(padding == 0 ? 0 : padding);
     final format = numberStyle == null ? null : _numberStyle(numberStyle);
-    final key = jsonEncode([fill, paddingText, format, ...borders]);
+    final alignment = switch (verticalAlignment) {
+      WmlCellVerticalAlignment.center => 'middle',
+      _ => verticalAlignment?.name,
+    };
+    final key = jsonEncode([
+      fill,
+      paddingText,
+      format,
+      alignment,
+      for (final side in borders)
+        side == null ? null : [side.border, side.lineWidths],
+    ]);
     return _cellStyles.putIfAbsent(key, () {
       final name = 'Ce${_cellStyles.length + 1}';
       final buffer = StringBuffer(
@@ -3185,11 +3206,16 @@ class _OdtLayout {
       if (paddingText != null) {
         buffer.write(' fo:padding="${paddingText}pt"');
       }
-      for (final (index, border) in borders.indexed) {
-        if (border == null) continue;
-        buffer.write(
-          ' fo:border-${OdtTableBorder.edges[index].name}="$border"',
-        );
+      if (alignment != null) {
+        buffer.write(' style:vertical-align="$alignment"');
+      }
+      for (final (index, stroke) in borders.indexed) {
+        if (stroke == null) continue;
+        final side = OdtTableBorder.edges[index].name;
+        buffer.write(' fo:border-$side="${stroke.border}"');
+        if (stroke.lineWidths case final widths?) {
+          buffer.write(' style:border-line-width-$side="$widths"');
+        }
       }
       buffer.write('/></style:style>');
       _styleBuffers.add(buffer.toString());

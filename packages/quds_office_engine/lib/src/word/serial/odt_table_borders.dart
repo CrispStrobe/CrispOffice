@@ -16,6 +16,7 @@ final class OdtTableBorder {
 
   static const _nativePatterns = {
     'solid': 'single',
+    'double': 'double',
     'dotted': 'dotted',
     'dashed': 'dashed',
     'dash-dot': 'dotDash',
@@ -71,6 +72,12 @@ final class OdtTableBorder {
   }
 
   String get odf => '${width.toStringAsFixed(3)}pt $pattern #$color';
+
+  String? get odfLineWidths {
+    if (pattern != 'double') return null;
+    final unit = '${(width / 3).toStringAsFixed(6)}pt';
+    return '$unit $unit $unit';
+  }
 
   @override
   bool operator ==(Object other) =>

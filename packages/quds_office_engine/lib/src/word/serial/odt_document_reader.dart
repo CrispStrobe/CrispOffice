@@ -1323,6 +1323,7 @@ final class _OdtReader {
                 ? WmlVMerge.restart
                 : WmlVMerge.cont,
             fillColor: owner.fill,
+            verticalAlignment: owner.style.verticalAlignment,
             borderTop: flags[0],
             borderRight: flags[1],
             borderBottom: flags[2],
@@ -1376,12 +1377,14 @@ final class _OdtReader {
 
   _OdtCellStyle _tableCellStyle(XmlElement element) {
     String? fill;
+    WmlCellVerticalAlignment? verticalAlignment;
     OdtFormulaNumberStyle? formulaStyle;
     var hasFill = false;
     final hasPadding = List<bool>.filled(4, false);
     final padding = List<double>.filled(4, 0);
     final hasBorders = List<bool>.filled(4, false);
-    final borders = List<OdtTableBorder?>.filled(4, null);
+    final borderValues = List<String?>.filled(4, null);
+    final lineWidths = List<String?>.filled(4, null);
     for (final style in styles.styleChain(
       'table-cell',
       _attr(element, 'style-name', odfTableNamespace),
@@ -1402,6 +1405,14 @@ final class _OdtReader {
       for (final props in style.childElements) {
         if (!_is(props, _style, 'table-cell-properties')) _unsupported(props);
         _attributes(props, {
+          _style: {
+            'vertical-align',
+            'border-line-width',
+            'border-line-width-top',
+            'border-line-width-right',
+            'border-line-width-bottom',
+            'border-line-width-left',
+          },
           _fo: {
             'background-color',
             'padding',
@@ -1417,18 +1428,37 @@ final class _OdtReader {
           },
         });
         _empty(props);
+        final alignment = _attr(props, 'vertical-align', _style);
+        if (alignment != null) {
+          verticalAlignment = switch (alignment) {
+            'top' || 'auto' => WmlCellVerticalAlignment.top,
+            'middle' => WmlCellVerticalAlignment.center,
+            'bottom' => WmlCellVerticalAlignment.bottom,
+            _ => throw UnsupportedError('Unsupported ODT cell alignment.'),
+          };
+        }
         const sides = ['top', 'right', 'bottom', 'left'];
         final commonBorder = _attr(props, 'border', _fo);
         if (commonBorder != null) {
-          borders.fillRange(0, 4, _tableBorder(commonBorder));
+          borderValues.fillRange(0, 4, commonBorder);
           hasBorders.fillRange(0, 4, true);
+        }
+        final commonLineWidths = _attr(props, 'border-line-width', _style);
+        if (commonLineWidths != null) {
+          lineWidths.fillRange(0, 4, commonLineWidths);
         }
         for (var side = 0; side < 4; side++) {
           final value = _attr(props, 'border-${sides[side]}', _fo);
           if (value != null) {
-            borders[side] = _tableBorder(value);
+            borderValues[side] = value;
             hasBorders[side] = true;
           }
+          final lines = _attr(
+            props,
+            'border-line-width-${sides[side]}',
+            _style,
+          );
+          if (lines != null) lineWidths[side] = lines;
         }
         // Resolve shorthands within each inheritance layer. A child shorthand
         // resets inherited sides; individual values on the same layer then
@@ -1464,13 +1494,17 @@ final class _OdtReader {
       hasFill: hasFill,
       padding: padding,
       hasPadding: hasPadding,
-      borders: borders,
+      borders: [
+        for (final (side, value) in borderValues.indexed)
+          value == null ? null : _tableBorder(value, lineWidths[side]),
+      ],
       hasBorders: hasBorders,
       numberStyle: formulaStyle,
+      verticalAlignment: verticalAlignment,
     );
   }
 
-  OdtTableBorder? _tableBorder(String value) {
+  OdtTableBorder? _tableBorder(String value, String? lineWidths) {
     if (value == 'none') return null;
     final parts = value.split(RegExp(r'[ \t\r\n]+'));
     if (parts.length != 3 ||
@@ -1478,11 +1512,28 @@ final class _OdtReader {
         !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(parts[2])) {
       throw UnsupportedError('Unsupported visible ODT cell border.');
     }
-    return OdtTableBorder(
-      _length(parts[0]),
-      parts[2].substring(1),
-      pattern: parts[1],
-    );
+    final pattern = parts[1];
+    var width = _length(parts[0]);
+    if (pattern == 'double' && lineWidths != null) {
+      final lines = lineWidths
+          .trim()
+          .split(RegExp(r'\s+'))
+          .map(_length)
+          .toList();
+      if (lines.length != 3 || lines.any((line) => line <= 0)) {
+        throw UnsupportedError('Invalid ODT double border widths.');
+      }
+      final total = lines[0] + lines[1] + lines[2];
+      final nativeWidth = (total * 8).round() / 8;
+      // Writer rounds the three components separately to hundredths of a
+      // millimeter. Accept that rounding around Word's equal-width geometry.
+      if ((total - nativeWidth).abs() > 0.045 ||
+          lines.any((line) => (line - nativeWidth / 3).abs() > 0.015)) {
+        throw UnsupportedError('Unequal ODT double border widths.');
+      }
+      width = nativeWidth;
+    }
+    return OdtTableBorder(width, parts[2].substring(1), pattern: pattern);
   }
 
   int _tableSpan(XmlElement element, String name, int maximum) {
@@ -1909,6 +1960,7 @@ final class _OdtCellStyle {
     required this.borders,
     required this.hasBorders,
     required this.numberStyle,
+    required this.verticalAlignment,
   });
 
   final String? fill;
@@ -1918,6 +1970,7 @@ final class _OdtCellStyle {
   final List<OdtTableBorder?> borders;
   final List<bool> hasBorders;
   final OdtFormulaNumberStyle? numberStyle;
+  final WmlCellVerticalAlignment? verticalAlignment;
 }
 
 final class _RichText {
