@@ -1627,8 +1627,10 @@ abstract final class OfficePdfExport {
                   : scriptSize) *
               scale,
           family: run.family ?? family,
-          bold: run.bold ?? cell.fontBold,
-          italic: run.italic ?? italic,
+          // A run with its own face has its own font style. An absent
+          // bold or italic flag on such a run means regular, not inherited.
+          bold: run.bold ?? (run.family == null && cell.fontBold),
+          italic: run.italic ?? (run.family == null && italic),
           color: conditionalColor ?? (run.rgb.isEmpty ? color : run.rgb),
           underline: run.underline,
           baselineOffset: offset * scale,
@@ -1736,10 +1738,17 @@ abstract final class OfficePdfExport {
       return width;
     }
 
+    String baseCellFill(int row, SmlCell? cell) {
+      if (cell != null) return cell.fillRgb;
+      final layout = sheet.rows[row]?.nativeLayout;
+      if (layout?.customFormat != true) return '';
+      final style = layout?.styleIndex;
+      return style == null ? '' : book.styles?.fillAt(style) ?? '';
+    }
+
     String cellFill(int col, int row, SmlCell? cell) =>
         conditionalFormats.resolve(SmlCellRef(col, row)).fillRgb ??
-        cell?.fillRgb ??
-        '';
+        baseCellFill(row, cell);
 
     bool blocksOverflow(int col, int row, String sourceFill) {
       final neighbor = sheet.rows[row]?.cells[col];
@@ -2072,7 +2081,14 @@ abstract final class OfficePdfExport {
       }
       // Excel refits uniform, top-aligned Arial rows at the print widths.
       // The cached grid height can reflect a narrower, earlier layout.
+      final printTitles = sheet.printTitleRows;
+      final fittedTitle =
+          nativeFittedArialRows &&
+          printTitles != null &&
+          row >= printTitles.minRow &&
+          row <= printTitles.maxRow;
       final refitTopAlignedArial =
+          !fittedTitle &&
           !hasThickBorder &&
           (largestBlank?.fontSize ?? 0) <= largestPopulatedFont &&
           cells.values.every(
@@ -2606,8 +2622,11 @@ abstract final class OfficePdfExport {
         titleRowsHeight += rowPts[r - minRow];
       }
     }
-    final int dataMinRow = hasTitleRows
-        ? math.max(minRow, titleR1 + 1)
+    // Keep leading worksheet rows on their original page. The title range
+    // needs a separate band only after its original occurrence.
+    final hasRowsAboveTitles = hasTitleRows && titleR0 > minRow;
+    final int dataMinRow = hasTitleRows && !hasRowsAboveTitles
+        ? titleR1 + 1
         : minRow;
     final List<double> dataRowPts = <double>[
       for (int r = dataMinRow; r <= maxRow; r++) rowPts[r - minRow],
@@ -2648,7 +2667,10 @@ abstract final class OfficePdfExport {
     };
     final List<({int start, int end})> rowBands = _packSheetAxis(
       dataRowPts.isEmpty ? rowPts : dataRowPts,
-      rowBudget - headingReserve - titleRowsHeight,
+      rowBudget - headingReserve - (hasRowsAboveTitles ? 0 : titleRowsHeight),
+      repeatAfter: hasRowsAboveTitles
+          ? (lastRow: titleR1 - dataMinRow, height: titleRowsHeight)
+          : null,
       breaksBefore: useManualBreaks
           ? sheet.importedRowPageBreaks
                 .map((row) => row - firstPackedRow)
@@ -2938,12 +2960,15 @@ abstract final class OfficePdfExport {
         final horizontalInset = setup?.centerHorizontally == true
             ? math.max(0.0, (usableW - bandExtent(colPts, cb)) / 2)
             : 0.0;
+        final repeatsTitles =
+            hasTitleRows &&
+            (!hasRowsAboveTitles || dataMinRow + rb.start > titleR1);
         final verticalInset = setup?.centerVertically == true
             ? math.max(
                 0.0,
                 (usableH -
                         headingH -
-                        titleRowsHeight -
+                        (repeatsTitles ? titleRowsHeight : 0) -
                         bandExtent(
                           dataRowPts.isEmpty ? rowPts : dataRowPts,
                           rb,
@@ -3052,11 +3077,10 @@ abstract final class OfficePdfExport {
           double spanW,
           double spanH,
           SmlCell? stored,
-          SmlConditionalStyle conditional, {
+          String fill, {
           required bool hideGridLeft,
           required bool hideGridRight,
         }) {
-          final fill = conditional.fillRgb ?? stored?.fillRgb ?? '';
           if (fill.isNotEmpty) {
             sink.canvas.fillRect(x, y, spanW, spanH, fill);
           }
@@ -3297,7 +3321,7 @@ abstract final class OfficePdfExport {
                   spanW,
                   spanH,
                   stored,
-                  conditional,
+                  conditional.fillRgb ?? baseCellFill(anchorRow, stored),
                   hideGridLeft: coveredGridBoundaries.contains(anchor),
                   hideGridRight: coveredGridBoundaries.contains(
                     (merge?.c1 ?? c) + 1,
@@ -3920,7 +3944,7 @@ abstract final class OfficePdfExport {
           sink.canvas.save();
           sink.canvas.clipRect(printedLeft, 0, printedWidth, pageH);
         }
-        if (hasTitleRows) {
+        if (repeatsTitles) {
           paintRowRange(titleR0, titleR1, bodyY);
           bodyY += titleRowsHeight;
         }
@@ -3932,7 +3956,7 @@ abstract final class OfficePdfExport {
             : dataMinRow + rb.end;
         paintRowRange(bandStartAbs, bandEndAbs, bodyY);
         if (oversizedNativeBand) sink.canvas.restore();
-        if (hasTitleRows) {
+        if (repeatsTitles) {
           paintTableRules(titleR0, titleR1, gridY + headingH);
           paintNativeBorders(titleR0, titleR1, gridY + headingH);
         }
@@ -4137,11 +4161,12 @@ abstract final class OfficePdfExport {
     List<double> sizes,
     double budget, {
     required Set<int> breaksBefore,
+    ({int lastRow, double height})? repeatAfter,
   }) {
     if (sizes.isEmpty) {
       return <({int start, int end})>[(start: 0, end: 0)];
     }
-    final double limit = math.max(sizes.first, budget);
+    var limit = math.max(sizes.first, budget);
     final List<({int start, int end})> bands = <({int start, int end})>[];
     var start = 0;
     var used = 0.0;
@@ -4154,6 +4179,9 @@ abstract final class OfficePdfExport {
         bands.add((start: start, end: i - 1));
         start = i;
         used = 0;
+        if (repeatAfter != null && i > repeatAfter.lastRow) {
+          limit = math.max(next, budget - repeatAfter.height);
+        }
       }
       used += next;
     }

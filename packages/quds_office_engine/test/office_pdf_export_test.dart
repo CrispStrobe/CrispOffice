@@ -2047,6 +2047,105 @@ void main() {
     expect(opened.firstSheet.printTitleRows?.minRow, 0);
   });
 
+  test('a later print title keeps leading rows and repeats only the title', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF663399"/></patternFill></fill>
+  </fills>
+  <cellXfs count="2"><xf fillId="0"/><xf fillId="2" applyFill="1"/></cellXfs>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:B5')
+      ..printTitleRows = SmlRange.parse('A2:A2');
+    for (var row = 0; row < 5; row++) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(20));
+      sheet.cellA1('A${row + 1}').value = ['P', 'H', 'Q', 'R', 'S'][row];
+    }
+    sheet.row(1).nativeLayout = (
+      styleIndex: 1,
+      customFormat: true,
+      thickTop: false,
+      thickBottom: false,
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 220, height: 100),
+          landscapeOverride: true,
+          marginOverride: 20,
+        ),
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    final first = pdf.displayList(0);
+    final second = pdf.displayList(1);
+    expect(first.runs.map((run) => run.text), ['P', 'H', 'Q']);
+    expect(second.runs.map((run) => run.text), ['H', 'R', 'S']);
+    for (final page in [first, second]) {
+      // B2 was absent in the input. A2 has an explicit cell style.
+      expect(
+        page.ops.whereType<PdfFillPath>().where((p) => p.color == 0xFF663399),
+        hasLength(1),
+      );
+    }
+  });
+
+  test('an explicitly styled regular rich run does not inherit cell bold', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><b/><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellXfs count="1"><xf fontId="0" applyFont="1"/></cellXfs>
+</styleSheet>""");
+    final strings = SharedStringTable.parse("""
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><t>B</t></r><r><rPr><rFont val="Arial"/><sz val="10"/></rPr><t>N</t></r>
+</si></sst>""");
+    final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    sheet.cellA1('A1')
+      ..value = strings[0]
+      ..sourceRichString = strings.richAt(0)
+      ..fontSize = 10
+      ..fontBold = true;
+    SfntFont liberation(String style) => SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-$style.ttf',
+      ).readAsBytesSync(),
+    );
+    final normal = liberation('Regular');
+    final fonts = OfficeFontSet(
+      primary: normal,
+      faces: [
+        OfficeFontFace(font: normal, family: 'Arial'),
+        OfficeFontFace(font: liberation('Bold'), family: 'Arial', weight: 700),
+      ],
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: fonts,
+      ),
+    );
+    final labels = {
+      for (final glyph in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        glyph.text: glyph.fontBytes,
+    };
+    expect(labels['B'], isNotNull);
+    expect(labels['N'], isNotNull);
+    expect(labels['B'], isNot(equals(labels['N'])));
+  });
+
   test('an XLSX double border prints two parallel colored strokes', () {
     final sheet = SmlWorksheet(name: 'Data', sheetId: 1)
       ..pageSetup = SmlPageSetup(scale: 80)
