@@ -90,6 +90,69 @@ void main() {
     );
   }
 
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_SCALAR_RESULT']
+      case final path?) {
+    test('LibreOffice-resaved scalar fields remain editable', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(
+        [for (var i = 1; i < 4; i++) _run(table, 0, i).text],
+        ['8.25', '1', '8'],
+      );
+      _run(table, 0, 0).text = '-1.75';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(
+        [for (var i = 1; i < 4; i++) _run(table, 0, i).text],
+        ['1.75', '-1', '-1'],
+      );
+    });
+  }
+
+  test('shared scalar functions remain editable after ODT exchange', () async {
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlTable(
+              grid: [80, 80, 80, 80],
+              rows: [
+                WmlTableRow(
+                  cells: [
+                    _cell('-4.5'),
+                    _cell('0', code: '=ABS(A1)'),
+                    _cell('0', code: '=SIGN(A1)'),
+                    _cell('0', code: '=INT(A1)'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final bytes = OdtDocumentWriter.writeBytes(doc);
+    expect('table:formula='.allMatches(_content(bytes)), hasLength(3));
+    if (Platform.environment['CRISP_WRITER_ODT_SCALAR_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+    }
+    final reopened = await OdtDocumentReader.readBytes(bytes);
+    final table = _table(reopened);
+    expect(
+      [for (var i = 1; i < 4; i++) _run(table, 0, i).fieldInstruction],
+      ['=ABS(A1)', '=SIGN(A1)', '=INT(A1)'],
+    );
+    _run(table, 0, 0).text = '8.25';
+    expect(WordTableFormulas.refresh(reopened), isTrue);
+    expect(
+      [for (var i = 1; i < 4; i++) _run(table, 0, i).text],
+      ['8.25', '1', '8'],
+    );
+  });
+
   test(
     'native ODT cells retain editable formulas through DOCX conversion',
     () async {

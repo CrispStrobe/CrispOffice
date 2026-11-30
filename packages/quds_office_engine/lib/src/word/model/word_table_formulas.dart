@@ -10,7 +10,7 @@ import 'word_tree.dart';
 part 'word_table_formula_expression.dart';
 part 'word_table_formula_odt.dart';
 
-/// Native Word table aggregates with cached numeric results.
+/// Native Word table expressions with cached numeric results.
 abstract final class WordTableFormulas {
   static final _known = Expando<bool>();
   static final _address = RegExp(r'^([A-Z]{1,5})([1-9][0-9]{0,8})$');
@@ -74,15 +74,17 @@ abstract final class WordTableFormulas {
     WmlTable table,
     int row,
     int column,
-    String instruction,
-  ) {
+    String instruction, {
+    WmlFieldNumberSeparators? separators,
+  }) {
     if (!canEdit(table, row, column)) return null;
     final position = (row, column);
     final value = _Calculation(
       table,
       replacement: (position, instruction),
+      separators: separators,
     ).value(position);
-    return _display(value, _FormulaInstruction.parse(instruction)?.picture);
+    return _display(value, _FormulaInstruction.parse(instruction), separators);
   }
 
   /// Refreshes supported fields before publishing layout or saving. Local
@@ -118,14 +120,16 @@ abstract final class WordTableFormulas {
           continue;
         }
         found = true;
-        final calculation = _Calculation(table);
+        final separators = document.fieldNumberSeparators;
+        final calculation = _Calculation(table, separators: separators);
         final results = [
           for (final (position, run, code) in fields)
             (
               run,
               _display(
                 calculation.result(position, code),
-                _FormulaInstruction.parse(code)?.picture,
+                _FormulaInstruction.parse(code),
+                separators,
               ),
             ),
         ];
@@ -140,24 +144,41 @@ abstract final class WordTableFormulas {
     return changed;
   }
 
-  static String? _display(double? value, String? picture) {
+  static String? _display(
+    double? value,
+    _FormulaInstruction? instruction,
+    WmlFieldNumberSeparators? separators,
+  ) {
     if (value == null || !value.isFinite) return null;
-    if (picture != null) return NumberFormat(picture, 'en_US').format(value);
+    if (instruction?.picture case final picture?) {
+      if (_FormulaInstruction.commaPicture(picture)) {
+        final pattern = picture.replaceAllMapped(
+          RegExp(r'[.,]'),
+          (match) => match[0] == ',' ? '.' : ',',
+        );
+        return NumberFormat(pattern, 'de_DE').format(value);
+      }
+      return NumberFormat(picture, 'en_US').format(value);
+    }
     if (value == 0) return '0';
-    final result = double.parse(value.toStringAsPrecision(15)).toString();
-    return result.endsWith('.0')
-        ? result.substring(0, result.length - 2)
-        : result;
+    var result = double.parse(value.toStringAsPrecision(15)).toString();
+    if (result.endsWith('.0')) result = result.substring(0, result.length - 2);
+    final syntax = _FormulaSyntax.forExpression(
+      instruction?.expression ?? '',
+      separators,
+    );
+    return syntax.decimal == ',' ? result.replaceFirst('.', ',') : result;
   }
 }
 
 // Non-numeric cells are null. NaN distinguishes errors in evaluated
 // dependencies from labels and blanks that an aggregate can skip.
 class _Calculation {
-  _Calculation(this.table, {this.replacement});
+  _Calculation(this.table, {this.replacement, this.separators});
 
   final WmlTable table;
   final ((int, int), String)? replacement;
+  final WmlFieldNumberSeparators? separators;
   final _values = <(int, int), double?>{};
   final _visiting = <(int, int)>{};
   var _remainingReferences = 100000;
@@ -192,8 +213,18 @@ class _Calculation {
 
   double? _plainValue(WmlTableCell cell) {
     final paragraph = cell.blocks.singleOrNull;
-    return paragraph is WmlParagraph ? _number(paragraph.text.trim()) : null;
+    if (paragraph is! WmlParagraph) return null;
+    final text = paragraph.text.trim();
+    if (separators?.decimal != ',' || separators?.list == ',') {
+      return _number(text);
+    }
+    if (!_localizedCell.hasMatch(text)) return null;
+    return _number(text.replaceAll('.', '').replaceFirst(',', '.'));
   }
+
+  static final _localizedCell = RegExp(
+    r'^[+-]?(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]+)?(?:[Ee][+-]?[0-9]+)?$',
+  );
 
   static double? _number(String text) {
     final number = double.tryParse(text);
@@ -207,7 +238,16 @@ class _Calculation {
     final parsed = _FormulaInstruction.parse(instruction);
     if (parsed == null) return null;
     try {
-      return _FormulaExpression(this, position, parsed.expression).parse();
+      final syntax = _FormulaSyntax.forExpression(
+        parsed.expression,
+        separators,
+      );
+      return _FormulaExpression(
+        this,
+        position,
+        parsed.expression,
+        syntax,
+      ).parse();
     } on FormatException {
       return null;
     }

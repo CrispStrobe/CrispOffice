@@ -1258,6 +1258,9 @@ class WmlSection {
 /// What a restricted document still allows.
 enum WmlRestrictMode { readOnly, comments, forms, trackedChanges, none }
 
+/// Optional WordprocessingML decimal and argument symbols for field codes.
+typedef WmlFieldNumberSeparators = ({String? decimal, String? list});
+
 /// Class WmlDocument.
 class WmlDocument {
   /// WmlDocument API.
@@ -1276,6 +1279,7 @@ class WmlDocument {
     this.proofingLanguage,
     this.autoHyphenation = false,
     this.defaultTabStop,
+    this.fieldNumberSeparators,
     this.sourceNoSpaceRaiseLower = false,
     this.watermark = '',
     this.restrictEditing = false,
@@ -1368,6 +1372,9 @@ class WmlDocument {
 
   /// Authored default tab interval in points. Null uses Word’s half inch.
   double? defaultTabStop;
+
+  /// Native `w:decimalSymbol` and `w:listSeparator` document settings.
+  WmlFieldNumberSeparators? fieldNumberSeparators;
 
   /// Imported `w:compat/w:noSpaceRaiseLower`: retain the paragraph's ordinary
   /// line height when raised/lowered text extends beyond it. This read-only

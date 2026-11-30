@@ -969,17 +969,26 @@ Future<void> showWordTableFormulaDialog(
         initialValue: code,
         decoration: InputDecoration(
           labelText: tr('Formula', 'Formel', 'الصيغة'),
-          hintText: r'=A1*B1 \# "0.00"',
+          hintText: document.fieldNumberSeparators?.decimal == ','
+              ? r'=A1*B1 \# "0,00"'
+              : r'=A1*B1 \# "0.00"',
         ),
         onSaved: (text) => code = text ?? '',
       ),
     ],
     validateSaved: () =>
-        WordTableFormulas.preview(table, row, column, code) == null
+        WordTableFormulas.preview(
+              table,
+              row,
+              column,
+              code,
+              separators: document.fieldNumberSeparators,
+            ) ==
+            null
         ? tr(
-            'Enter a number, cell reference, or a supported aggregate.',
-            'Gib eine Zahl, einen Zellbezug oder eine unterstützte Funktion ein.',
-            'أدخل رقماً أو مرجع خلية أو دالة تجميع مدعومة.',
+            'Enter a valid table formula.',
+            'Gib eine gültige Tabellenformel ein.',
+            'أدخل صيغة جدول صالحة.',
           )
         : null,
   );

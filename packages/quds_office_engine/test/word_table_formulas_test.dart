@@ -246,6 +246,112 @@ void main() {
     }
   });
 
+  test('scalar arithmetic and logical functions preserve their DOCX codes', () {
+    final table = WmlTable(
+      grid: [90, 90, 130],
+      rows: [
+        WmlTableRow(cells: [_cell('-2.6'), _cell('3'), _cell('')]),
+      ],
+    );
+    String? preview(String code) =>
+        WordTableFormulas.preview(table, 0, 2, code);
+    expect(preview('=ABS(A1)+SIGN(A1)+INT(A1)'), '-0.4');
+    expect(preview('=INT(-2.6)'), '-2');
+    expect(preview('=SIGN(0)'), '0');
+    expect(preview('=NOT(0)'), '1');
+    expect(preview('=AND(A1<0,OR(B1=3,NOT(TRUE)))'), '1');
+    expect(preview('=OR(A1=B1;ABS(A1)>3)'), '0');
+    expect(preview('=AND(0,1/0)'), isNull);
+    expect(preview('=OR(1,1/0)'), isNull);
+    expect(preview('=IF(FALSE,AND(C1,1),3)'), '3');
+    expect(preview('=AND(1)'), isNull);
+    expect(preview('=SIGN(1,2)'), isNull);
+    const instruction = '=IF(AND(A1<0,NOT(B1<3)),ABS(A1),0)';
+    final result = _paragraph(table.rows.single.cells.last);
+    (result.inlines.single as WmlRun).fieldInstruction = instruction;
+    final doc = _document(table);
+    expect(WordTableFormulas.refresh(doc), isTrue);
+    final saved = WordDeserializer().readBytes(
+      WordSerializer().writeBytes(doc),
+    );
+    final formula = WordTableFormulas.field(
+      _table(saved).rows.single.cells.last,
+    );
+    expect(formula?.fieldInstruction, instruction);
+    expect(formula?.text, '2.6');
+  });
+
+  test(
+    'DOCX separators and localized pictures drive evaluation and save',
+    () async {
+      final table = WmlTable(
+        grid: [90, 90, 90, 90],
+        rows: [
+          WmlTableRow(
+            cells: [
+              _cell('1.234,50'),
+              _cell('2,5'),
+              _cell('0', code: r'=SUM(A1;B1;0,125) \# "#.##0,00"'),
+              _cell('0', code: '=C1-A1-B1'),
+            ],
+          ),
+        ],
+      );
+      final doc = _document(table)
+        ..fieldNumberSeparators = (decimal: ',', list: ';');
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_paragraph(table.rows.single.cells[2]).text, '1.237,13');
+      expect(_paragraph(table.rows.single.cells[3]).text, '0,125');
+
+      final bytes = WordSerializer().writeBytes(doc);
+      final imported = WordDeserializer().readBytes(bytes);
+      expect(imported.fieldNumberSeparators, (decimal: ',', list: ';'));
+      final importedTable = _table(imported);
+      final cells = importedTable.rows.single.cells;
+      expect(
+        WordTableFormulas.preview(
+          importedTable,
+          0,
+          2,
+          '=SUM(2,5)',
+          separators: imported.fieldNumberSeparators,
+        ),
+        '2,5',
+      );
+      expect(
+        WordTableFormulas.preview(
+          importedTable,
+          0,
+          2,
+          '=AND(1,0)',
+          separators: imported.fieldNumberSeparators,
+        ),
+        isNull,
+      );
+      expect(WordTableFormulas.preview(importedTable, 0, 2, '=SUM(2,5)'), '7');
+      expect(WordTableFormulas.preview(importedTable, 0, 2, '=2,5+1'), '3,5');
+      expect(
+        WordTableFormulas.field(cells[2])?.fieldInstruction,
+        r'=SUM(A1;B1;0,125) \# "#.##0,00"',
+      );
+      _paragraph(cells.first).inlines = [WmlRun(text: '2.000,25')];
+      expect(WordTableFormulas.refresh(imported), isTrue);
+      expect(_paragraph(cells[2]).text, '2.002,88');
+      expect(_paragraph(cells[3]).text, '0,125');
+      final reopened = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(imported),
+      );
+      expect(reopened.fieldNumberSeparators, imported.fieldNumberSeparators);
+      expect(WordTableFormulas.refresh(reopened), isFalse);
+      final odt = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(imported),
+      );
+      final exported = _table(odt).rows.single.cells;
+      expect(_paragraph(exported[2]).text, '2.002,88');
+      expect(WordTableFormulas.field(exported[3]), isNull);
+    },
+  );
+
   test('numeric pictures survive DOCX while references use full precision', () {
     final formatted = _cell('0', code: r'=A1/3 \# "#,##0.00" \* MERGEFORMAT');
     final dependent = _cell('0', code: '=B1*3');

@@ -9514,7 +9514,13 @@ class WordEditorController extends OfficeController {
       (revision) => identical(revision.targetParagraph, paragraph),
     ))
       return false;
-    final result = WordTableFormulas.preview(table, row, column, instruction);
+    final result = WordTableFormulas.preview(
+      table,
+      row,
+      column,
+      instruction,
+      separators: document.fieldNumberSeparators,
+    );
     if (result == null) return false;
     final props = WmlRunEdit.propsAt(paragraph, 0).copy();
     _commitParagraphInlines(paragraph, () {

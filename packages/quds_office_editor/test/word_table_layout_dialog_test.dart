@@ -239,7 +239,7 @@ void main() {
       await tester.enterText(input, '=SUM(A1:A3)');
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('supported aggregate'), findsOneWidget);
+      expect(find.text('Enter a valid table formula.'), findsOneWidget);
       await tester.enterText(input, '=IF(A1>=2,A1^2+A2*50%,0)');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
@@ -297,6 +297,56 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('formula dialog uses the document decimal and list separators', (
+    tester,
+  ) async {
+    final controller =
+        WordEditorController(
+          document: WmlDocument.empty()
+            ..fieldNumberSeparators = (decimal: ',', list: ';'),
+        )..insertTable(
+          rows: 2,
+          columns: 1,
+          cellText: (row, column) => row == 0 ? '2,75' : '',
+        );
+    addTearDown(controller.dispose);
+    final table = _table(controller);
+    await _show(
+      tester,
+      (context) => showWordTableFormulaDialog(context, controller, table, 1, 0),
+    );
+    final input = find.widgetWithText(TextFormField, 'Formula');
+    await tester.enterText(input, '=IF(AND(1,1);A1;0)');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a valid table formula.'), findsOneWidget);
+    const instruction = r'=IF(AND(A1>0;NOT(FALSE));ABS(A1);0) \# "0,00"';
+    await tester.enterText(input, instruction);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final result = table.rows.last.cells.single.blocks.single as WmlParagraph;
+    expect(result.text, '2,75');
+
+    final value = table.rows.first.cells.single.blocks.single as WmlParagraph;
+    controller.caret
+      ..paragraphIndex = controller.document.paragraphs.toList().indexOf(value)
+      ..logicalIndex = value.text.length
+      ..collapseSelection();
+    controller.insertText('7');
+    expect(result.text, '2,76');
+    controller.undo();
+    expect(result.text, '2,75');
+    controller.redo();
+    expect(result.text, '2,76');
+
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    final field = WordTableFormulas.field(saved.rows.last.cells.single);
+    expect(reopened.fieldNumberSeparators, (decimal: ',', list: ';'));
+    expect(field?.fieldInstruction, instruction);
+    expect(field?.text, '2,76');
+  });
 
   testWidgets(
     'Table Layout applies a triple border and saves native DOCX ink',

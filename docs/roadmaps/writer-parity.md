@@ -490,6 +490,40 @@ spacing values of 0 and 24 points.
 python3 tool/office-validation/test_writer_table_spacing_live.py "$fixture_dir"
 ```
 
+### Logical functions, numeric settings, and scalar ODT exchange
+
+- Writer table formulas now support ABS, SIGN, INT, AND, OR, and NOT.
+  Logical functions evaluate both operands and IF retains branch selection.
+  INT truncates toward zero. Microsoft Word confirmed the scalar results
+  and produced division errors for invalid logical operands in the live probe.
+  [Word table formula functions](https://support.microsoft.com/en-gb/word/use-a-formula-in-a-word-table)
+- DOCX table formulas use the document's decimal symbol and list separator
+  where supplied. Supported comma-decimal settings also apply to grouped
+  source-cell numbers and unformatted results. The existing dot-decimal
+  syntax remains the default. A standalone arithmetic expression can use an
+  unambiguous decimal comma. German-style numeric pictures such as
+  `#.##0,00` preserve their raw field code and format their result on refresh.
+  [Word decimal symbol](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.decimalsymbol?view=openxml-3.0.1)
+- ABS, SIGN, and INT exchange as editable ODT formulas in supported local
+  tables. LibreOffice recalculated all three after the source cell changed
+  and preserved them on save. CrispOffice then reopened and recalculated
+  the same file. ODT export carries the displayed result for formulas that
+  depend on comma-decimal document settings or use a custom number picture.
+  [LibreOffice scalar functions](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
+
+```sh
+fixture_dir=$(mktemp -d)
+(cd packages/quds_office_engine &&
+  CRISP_WRITER_ODT_SCALAR_FIXTURE="$fixture_dir/scalars.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+python3 -B tool/office-validation/test_writer_scalar_functions_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/scalars.odt" "$fixture_dir/resaved"
+(cd packages/quds_office_engine &&
+  CRISP_LIBREOFFICE_ODT_SCALAR_RESULT="$fixture_dir/resaved/changed-scalars.odt" \
+    dart run test test/odt_table_formulas_test.dart)
+```
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -498,6 +532,6 @@ python3 tool/office-validation/test_writer_table_spacing_live.py "$fixture_dir"
    Resolve borders across partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
-3. Advanced table formulas. Extend logical functions and localized number
-   parsing and formatting. Expand ODT formula exchange to cover additional
-   operators, number styles, and merged grids.
+3. Advanced table formulas. Add the remaining numeric functions and richer
+   numeric pictures. Expand active ODT exchange to include more operators,
+   localized number styles, and merged grids.

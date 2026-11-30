@@ -5183,6 +5183,7 @@ class WordDeserializer {
     document
       ..autoHyphenation = settings.autoHyphenation
       ..defaultTabStop = settings.defaultTabStop
+      ..fieldNumberSeparators = settings.fieldNumberSeparators
       ..sourceNoSpaceRaiseLower = settings.noSpaceRaiseLower
       ..trackRevisions = settings.tracking
       ..restrictEditing = settings.protection

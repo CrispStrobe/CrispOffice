@@ -2336,6 +2336,7 @@ class WordSerializer {
       oddEven: document.sections.any((s) => s.differentOddEven),
       autoHyphenation: document.autoHyphenation,
       defaultTabStop: document.defaultTabStop,
+      fieldNumberSeparators: document.fieldNumberSeparators,
       footnoteSpecialIds: _footnoteSeparator?.ids,
     );
     if (xml == null) return;

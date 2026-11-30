@@ -12,27 +12,82 @@ class _FormulaInstruction {
   );
   static final _picture = RegExp(r'^(?:0|#,##0)(?:\.0{1,8}#{0,8})?%?$');
 
+  static final _commaPicture = RegExp(r'^(?:0|#\.##0)(?:,0{1,8}#{0,8})?$');
+
+  static bool commaPicture(String picture) =>
+      (picture.contains(',') || picture.contains('.')) &&
+      !_picture.hasMatch(picture) &&
+      _commaPicture.hasMatch(picture);
+
   static _FormulaInstruction? parse(String source) {
     if (source.length > 2048) return null;
     final match = _instruction.firstMatch(source.trim());
     if (match == null) return null;
     final picture = match[2] ?? match[3];
-    if (picture != null && !_picture.hasMatch(picture)) return null;
+    if (picture != null &&
+        !_picture.hasMatch(picture) &&
+        !commaPicture(picture)) {
+      return null;
+    }
     return _FormulaInstruction(match[1]!.trim().toUpperCase(), picture);
   }
+}
+
+// Unconfigured documents keep the established dot-decimal syntax and
+// accept both list separators. A comma in a calculation with no function
+// calls is unambiguously a decimal mark.
+class _FormulaSyntax {
+  const _FormulaSyntax(this.decimal, this.list);
+
+  final String decimal;
+  final String? list;
+
+  static final _commaNumber = RegExp(r'(?:[0-9],|,[0-9])');
+  static final _functionCall = RegExp(r'[A-Z]+[0-9]*\s*\(');
+
+  factory _FormulaSyntax.forExpression(
+    String source,
+    WmlFieldNumberSeparators? settings,
+  ) {
+    if (settings != null) {
+      final decimal = settings.decimal == ',' && settings.list != ','
+          ? ','
+          : '.';
+      return _FormulaSyntax(
+        decimal,
+        settings.list == ';' || decimal == ',' ? ';' : ',',
+      );
+    }
+    if (_commaNumber.hasMatch(source) && !_functionCall.hasMatch(source)) {
+      return const _FormulaSyntax(',', ';');
+    }
+    return const _FormulaSyntax('.', null);
+  }
+
+  static final _lexers = <(String, String?), RegExp>{};
+
+  RegExp get lexer => _lexers.putIfAbsent((decimal, list), () {
+    final point = RegExp.escape(decimal);
+    final number = '(?:[0-9]+(?:$point[0-9]*)?|$point[0-9]+)';
+    final separators = list ?? ',;';
+    return RegExp(
+      '\\s*(?:$number(?:E[+-]?[0-9]+)?|[A-Z]+[0-9]*|<=|>=|<>|[-+*/^%=<>():$separators])',
+    );
+  });
+
+  String normalizeToken(String token) =>
+      decimal == ',' ? token.replaceFirst(',', '.') : token;
 }
 
 /// Parses scalar arithmetic. Aggregate arguments also accept native grid
 /// ranges and relative directions, which can yield several numeric values.
 class _FormulaExpression {
-  _FormulaExpression(this.calculation, this.position, this.source);
+  _FormulaExpression(this.calculation, this.position, this.source, this.syntax);
 
   final _Calculation calculation;
   final (int, int) position;
   final String source;
-  static final _token = RegExp(
-    r'\s*(?:[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?|\.[0-9]+(?:E[+-]?[0-9]+)?|[A-Z]+[0-9]*|<=|>=|<>|[-+*/^%=<>():,;])',
-  );
+  final _FormulaSyntax syntax;
   static const _directions = {'ABOVE', 'BELOW', 'LEFT', 'RIGHT'};
   static const _functions = {
     'SUM',
@@ -41,6 +96,15 @@ class _FormulaExpression {
     'MIN',
     'MAX',
     'PRODUCT',
+  };
+
+  static const _scalarArity = {
+    'ABS': 1,
+    'SIGN': 1,
+    'INT': 1,
+    'AND': 2,
+    'OR': 2,
+    'NOT': 1,
   };
 
   static const _comparisons = {'=', '<>', '<', '<=', '>', '>='};
@@ -53,11 +117,12 @@ class _FormulaExpression {
   String get _next => _index + 1 < _tokens.length ? _tokens[_index + 1] : '';
 
   double parse() {
+    final lexer = syntax.lexer;
     var offset = 0;
     while (offset < source.length) {
-      final match = _token.matchAsPrefix(source, offset);
+      final match = lexer.matchAsPrefix(source, offset);
       if (match == null) throw const FormatException('Invalid formula token');
-      _tokens.add(match[0]!.trim());
+      _tokens.add(syntax.normalizeToken(match[0]!.trim()));
       offset = match.end;
     }
     final result = _comparison();
@@ -160,6 +225,7 @@ class _FormulaExpression {
         return token == 'TRUE' ? 1 : 0;
       }
       if (token == 'IF') return _conditional();
+      if (_scalarArity[token] case final arity?) return _scalar(token, arity);
       if (_functions.contains(token)) return _aggregate(token);
       final coordinate = calculation._cell(token);
       if (coordinate != null) {
@@ -171,6 +237,29 @@ class _FormulaExpression {
     } finally {
       calculation._expressionDepth--;
     }
+  }
+
+  double _scalar(String name, int arity) {
+    _expect('(');
+    final left = _comparison();
+    var right = 0.0;
+    if (arity == 2) {
+      if (!_separator()) {
+        throw FormatException('Expected a second $name argument');
+      }
+      right = _comparison();
+    }
+    _expect(')');
+    if (!left.isFinite || !right.isFinite) return double.nan;
+    return switch (name) {
+      'ABS' => left.abs(),
+      'SIGN' => left.sign,
+      'INT' => left.truncateToDouble(),
+      'NOT' => left == 0 ? 1 : 0,
+      'AND' => left != 0 && right != 0 ? 1 : 0,
+      'OR' => left != 0 || right != 0 ? 1 : 0,
+      _ => throw StateError('Unknown scalar function: $name'),
+    };
   }
 
   double _conditional() {

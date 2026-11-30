@@ -6,6 +6,7 @@ abstract final class WordTableOdtFormulas {
 
   // Writer's COUNT counts nonempty cells. Word's counts numeric values.
   static const _sharedAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'PRODUCT'};
+  static const _sharedScalars = {'ABS', 'SIGN', 'INT'};
   static final _nonSpace = RegExp(r'\S');
   static final _whiteSpace = RegExp(r'\s');
   static final _reference = RegExp(
@@ -34,11 +35,14 @@ abstract final class WordTableOdtFormulas {
 
   /// Translates editable fields with numeric caches, keyed by their cell.
   static Map<WmlTableCell, ({String expression, double cache})> export(
-    WmlTable table,
-  ) {
-    if (!_rectangular(table)) return const {};
+    WmlTable table, {
+    WmlFieldNumberSeparators? separators,
+  }) {
+    // ODT has no matching document-wide separator settings. Preserve the
+    // cached result when source-cell values are interpreted as decimal comma.
+    if (separators?.decimal == ',' || !_rectangular(table)) return const {};
     final result = <WmlTableCell, ({String expression, double cache})>{};
-    final calculation = _Calculation(table);
+    final calculation = _Calculation(table, separators: separators);
     for (final (row, record) in table.rows.indexed) {
       for (final (column, cell) in record.cells.indexed) {
         final run = WordTableFormulas.field(cell);
@@ -77,6 +81,8 @@ abstract final class WordTableOdtFormulas {
     int row,
     int column,
   ) {
+    final syntax = _FormulaSyntax.forExpression(source, calculation.separators);
+    final lexer = syntax.lexer;
     final result = <String>[];
     var offset = 0;
     while (offset < source.length) {
@@ -87,9 +93,9 @@ abstract final class WordTableOdtFormulas {
         offset = range.end;
         continue;
       }
-      final match = _FormulaExpression._token.matchAsPrefix(source, start);
+      final match = lexer.matchAsPrefix(source, start);
       if (match == null) return null;
-      final token = match[0]!;
+      final token = syntax.normalizeToken(match[0]!);
       offset = match.end;
       if (calculation._cell(token) != null) {
         result.add('<$token>');
@@ -113,6 +119,8 @@ abstract final class WordTableOdtFormulas {
         result.add(first == last ? '<$first>' : '<$first:$last>');
       } else if (_sharedAggregates.contains(token)) {
         result.add(token == 'AVERAGE' ? 'MEAN' : token);
+      } else if (_sharedScalars.contains(token)) {
+        result.add(token);
       } else if (token == ',' || token == ';') {
         result.add('|');
       } else if ('+-*/()'.contains(token) || double.tryParse(token) != null) {
@@ -129,7 +137,7 @@ abstract final class WordTableOdtFormulas {
     if (expression.length > 4096) return null;
     var source = expression.trim().toUpperCase();
     final shorthand = RegExp(
-      r'^(SUM|MEAN|MIN|MAX|PRODUCT)\s+([^(]+)$',
+      r'^(SUM|MEAN|MIN|MAX|PRODUCT|ABS|SIGN|INT)\s+([^(]+)$',
     ).firstMatch(source);
     if (shorthand != null &&
         shorthand[2]!.split('|').every((part) {
@@ -158,6 +166,7 @@ abstract final class WordTableOdtFormulas {
       } else if (token == '|') {
         result.add(',');
       } else if (_sharedAggregates.contains(token) ||
+          _sharedScalars.contains(token) ||
           '+-*/()'.contains(token) ||
           double.tryParse(token) != null) {
         result.add(token);

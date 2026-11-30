@@ -1613,7 +1613,10 @@ abstract final class OdtDocumentWriter {
       w.writeStartElement('table-header-rows', prefix: 'table');
     }
     final columns = WordTable.columnCount(table);
-    final formulas = WordTableOdtFormulas.export(table);
+    final formulas = WordTableOdtFormulas.export(
+      table,
+      separators: layout.document.fieldNumberSeparators,
+    );
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
       w.writeStartElement('table-row', prefix: 'table');
