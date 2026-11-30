@@ -651,7 +651,11 @@ class _StyleCascade {
     final conditional = <String, List<XmlElement>>{};
     for (final style in layers) {
       for (final element in style.childElements) {
-        if (!_word(element, 'tblStylePr')) continue;
+        if (!_word(element, 'tblStylePr') ||
+            (_wordChild(element, 'pPr') == null &&
+                _wordChild(element, 'rPr') == null)) {
+          continue;
+        }
         final region = element.getAttribute(
           'type',
           namespaceUri: OfficeNamespaces.w,
@@ -718,39 +722,123 @@ class _StyleCascade {
           columns,
         );
         grid += span;
-        if (before[col].length == after[col].length &&
-            before[col].indexed.every(
-              (layer) => layer.$2 == after[col][layer.$1],
-            )) {
-          continue;
+        if (_sameTableLayers(before[col], after[col])) continue;
+        for (final block in _tableCellParagraphs(cell.blocks)) {
+          _refreshTableParagraph(block, after[col]);
         }
-        _refreshTableCellText(cell.blocks, after[col]);
       }
     }
   }
 
-  void _refreshTableCellText(
-    Iterable<WmlBlock> blocks,
-    List<XmlElement> layers,
+  void editTableStructure(
+    List<WmlTable> before,
+    List<WmlTable> after,
+    void Function() edit,
   ) {
+    final oldLayers = <WmlParagraph, List<XmlElement>>{};
+    for (final table in before) {
+      if (chain(table.properties.styleId).isEmpty) continue;
+      final layers = _tableLayers(table);
+      for (final (rowIndex, row) in table.rows.indexed) {
+        final rowLayers = layers(rowIndex);
+        for (final (col, cell) in row.cells.indexed) {
+          for (final block in _tableCellParagraphs(cell.blocks)) {
+            oldLayers[block] = rowLayers[col];
+          }
+        }
+      }
+    }
+    edit();
+    for (final table in after) {
+      if (chain(table.properties.styleId).isEmpty) continue;
+      final layers = _tableLayers(table);
+      final columns = WordTable.columnCount(table);
+      for (final (rowIndex, row) in table.rows.indexed) {
+        final rowLayers = layers(rowIndex);
+        var grid = row.gridBefore;
+        for (final (col, cell) in row.cells.indexed) {
+          final span = WordTable.spanOf(cell);
+          cell.importedStyleFill = WordTable.conditionalFill(
+            table,
+            rowIndex,
+            grid,
+            span,
+            columns,
+          );
+          grid += span;
+          for (final block in _tableCellParagraphs(cell.blocks)) {
+            final previous = oldLayers[block];
+            if (previous != null &&
+                _sameTableLayers(previous, rowLayers[col])) {
+              continue;
+            }
+            if (previous == null && block.text.isEmpty) {
+              _inheritNewTableBlank(block);
+            }
+            _refreshTableParagraph(block, rowLayers[col]);
+          }
+        }
+      }
+    }
+  }
+
+  static bool _sameTableLayers(List<XmlElement> a, List<XmlElement> b) =>
+      identical(a, b) ||
+      (a.length == b.length &&
+          a.indexed.every((layer) => identical(layer.$2, b[layer.$1])));
+
+  static Iterable<WmlParagraph> _tableCellParagraphs(
+    Iterable<WmlBlock> blocks,
+  ) sync* {
     for (final block in blocks) {
       switch (block) {
         case WmlParagraph():
-          paragraph(
-            block,
-            layers,
-            preserveTableSpacing: false,
-            preserveAuthoredFormatting: true,
-          );
+          yield block;
         case WmlContentControlBlock():
-          _refreshTableCellText(block.blocks, layers);
+          yield* _tableCellParagraphs(block.blocks);
         case WmlFrame():
-          _refreshTableCellText(block.blocks, layers);
+          yield* _tableCellParagraphs(block.blocks);
         default:
-          // Nested tables resolve their own independent conditional regions.
+          // Nested tables own their own conditional regions.
           break;
       }
     }
+  }
+
+  static final _plainParagraph = WordPropertyIo.paragraphValues(
+    WmlParagraphProps(),
+  );
+  static final _plainRun = WordPropertyIo.runValues(WmlRunProps());
+
+  static bool _sameValues(Map<String, String> a, Map<String, String> b) =>
+      a.length == b.length &&
+      a.entries.every((entry) => b[entry.key] == entry.value);
+
+  static void _inheritNewTableBlank(WmlParagraph block) {
+    // Fresh empty cells use editor defaults as placeholders. Give them a
+    // sparse native source so the defaults do not override the table style.
+    final props = block.properties;
+    if (props.sourcePropertiesXml == null &&
+        _sameValues(_plainParagraph, WordPropertyIo.paragraphValues(props))) {
+      props.sourcePropertiesXml = '';
+    }
+    for (final run in block.inlines.whereType<WmlRun>()) {
+      final props = run.properties;
+      if (props.sourcePropertiesXml == null &&
+          props.explicitProperties.isEmpty &&
+          _sameValues(_plainRun, WordPropertyIo.runValues(props))) {
+        props.sourcePropertiesXml = '';
+      }
+    }
+  }
+
+  void _refreshTableParagraph(WmlParagraph block, List<XmlElement> layers) {
+    paragraph(
+      block,
+      layers,
+      preserveTableSpacing: false,
+      preserveAuthoredFormatting: true,
+    );
   }
 
   List<XmlElement> chain(String? id) {

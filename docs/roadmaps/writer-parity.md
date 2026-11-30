@@ -145,16 +145,18 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   the command. Existing leading header rows keep their designations.
 - **Join with Previous Table** and **Join with Next Table** combine neighboring
   tables in the same section when their grids and table properties match.
-  They accept a single plain empty separator. Both operations are undoable,
-  and protect vertical merge chains, existing bookmarks, tracked text and
-  nonempty or structurally significant separators.
+  They accept a single plain empty separator. Both operations are undoable
+  and protect vertical merge chains, bookmarks, tracked text, and meaningful
+  separators. Different effective style flags, spacing, width, indent, or
+  accessibility text prevent a join that would discard those settings.
 - LibreOffice Writer provides several heading choices when splitting a table.
   Adding a copy-heading option remains part of the follow-up work.
   [LibreOffice Split Table](https://help.libreoffice.org/latest/en-US/text/swriter/01/05190000.html)
 - 29 engine tests, 16 editor tests, and the Studio Layout ribbon test passed.
   LibreOffice Writer 26.8.2.2 opened the split file as two tables and the
   joined file as one table. Both retained the four source rows in order and
-  the repeating heading.
+  the repeating heading. LibreOffice also rendered two conditional heading
+  bands for the styled ODT split and one band after rejoining.
 
 Run the following from the repository root to verify the saved fixtures in
 installed LibreOffice Writer.
@@ -270,8 +272,8 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
 - DOCX import applies conditional shading and text properties in Word order.
   It honors first and last rows and columns, physical corners in RTL tables,
   and row and column bands with their native band sizes. Direct cell colors
-  take precedence. Fills recalculate when rows move in CrispOffice. DOCX saves retain the
-  style rules, and ODT exports carry the resolved cell colors.
+  take precedence. DOCX saves retain the style rules, and ODT exports carry
+  the resolved cell colors.
   [Word conditional table precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/2ac331d4-cf1e-4fa0-8bca-6da74411e284)
 - For a table with an assigned DOCX style, Table Layout edits the first and
   last row and column treatments and row and column banding independently.
@@ -293,9 +295,18 @@ pdftotext -bbox-layout "$fixture_dir/crisp-fit.pdf" -
 - ODT round-trips exact and minimum row heights and the per-row keep-together
   setting. Existing Cell Layout controls set these values.
   [ODF row height and table sizing](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
-- Remaining style work includes a style gallery, theme-driven fills,
-  conditional border conflict resolution, and refreshing effective text
-  formatting immediately after structural edits.
+- Inserting or deleting rows and columns, sorting rows, merging or splitting
+  cells, and splitting or joining tables update inherited text and shading
+  for the destination regions. Existing paragraphs keep their direct
+  formatting and identity. Unaffected text and nested tables keep their
+  own formatting. Undo, redo, and DOCX reopen restore the expected styles.
+  The automation commands apply the same region rules. Changing a cell width
+  through automation keeps its inherited fill sparse.
+- Structural styling passed the table and automation engine suites, 44 editor
+  tests, and a live macOS test that inserted and undid a new first row before
+  verifying the saved table settings.
+- Remaining style work includes a style gallery, theme-driven fills, and
+  conditional border conflict resolution.
 - LibreOffice Writer 26.8.2.2 preserved the 50% width in both formats and
   preserved the ODT row rules on re-save. CrispOffice reopened that ODT with
   the 2:3 column ratio and all three row rules intact. LibreOffice rendered
@@ -548,9 +559,8 @@ the suite.
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add a style gallery and refresh inherited text
-   after row and column structure changes. Resolve borders across partially
-   overlapping edges and merged cells.
+2. Table styles and geometry. Add a style gallery. Resolve borders across
+   partially overlapping edges and merged cells.
    Match AutoFit and mixed-spacing geometry in native tables and validate
    the remaining sizing rules with cross-application fixtures.
 3. Advanced table formulas. Add the remaining numeric functions and richer

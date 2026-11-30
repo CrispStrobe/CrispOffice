@@ -36,6 +36,46 @@ List<WmlTable> _tables(WmlDocument doc) =>
 List<String> _values(WmlTable table) =>
     WordTree.paragraphs([table]).map((paragraph) => paragraph.text).toList();
 
+WmlDocument _styledDocument() {
+  const w = OfficeNamespaces.w;
+  final package = OpcPackage.create(OpcPackageKind.word);
+  package
+      .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+      .writeText(
+        '<w:styles xmlns:w="$w"><w:style w:type="table" w:styleId="Region">'
+        '<w:name w:val="Region"/><w:tblStylePr w:type="firstRow">'
+        '<w:rPr><w:b/></w:rPr><w:pPr><w:spacing w:after="80"/></w:pPr>'
+        '<w:tcPr><w:shd w:val="clear" w:fill="228844"/></w:tcPr></w:tblStylePr>'
+        '<w:tblStylePr w:type="lastRow"><w:rPr><w:i/></w:rPr>'
+        '</w:tblStylePr><w:tblStylePr w:type="firstCol"><w:rPr>'
+        '<w:color w:val="333399"/></w:rPr></w:tblStylePr>'
+        '</w:style></w:styles>',
+      );
+  package
+      .relationshipsFor('/word/document.xml')
+      .add(type: RelationshipTypes.styles, target: 'styles.xml');
+  final rows = [
+    for (final key in ['Zulu', 'Amber', 'Pear'])
+      '<w:tr><w:tc><w:p><w:r><w:t>$key</w:t></w:r></w:p></w:tc>'
+          '<w:tc><w:p><w:r><w:t>${key}Value</w:t></w:r></w:p></w:tc></w:tr>',
+  ].join();
+  package
+      .getPart('/word/document.xml')!
+      .writeText(
+        '<w:document xmlns:w="$w"><w:body><w:tbl><w:tblPr>'
+        '<w:tblStyle w:val="Region"/><w:tblLook w:val="06E0"/></w:tblPr>'
+        '<w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid>'
+        '$rows</w:tbl></w:body></w:document>',
+      );
+  return WordDeserializer().read(package);
+}
+
+WmlParagraph _cellParagraph(WmlTableCell cell) =>
+    cell.blocks.single as WmlParagraph;
+
+WmlRun _cellRun(WmlTableCell cell) =>
+    _cellParagraph(cell).inlines.single as WmlRun;
+
 Future<void> _frames(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
@@ -44,6 +84,144 @@ Future<void> _frames(WidgetTester tester) async {
 
 void main() {
   setUpAll(OfficeHostFonts.ensureRegistered);
+
+  test('structural row and column edits update style and undo cleanly', () {
+    final document = _styledDocument();
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    final table = _tables(document).single;
+    final cell = table.rows.first.cells.first;
+    final run = _cellRun(cell);
+    final unaffected = _cellRun(table.rows[1].cells[1]).properties;
+    expect(run.properties.bold, isTrue);
+    run.properties.underline = WmlUnderline.single;
+
+    controller.insertTableRowAt(table, 0);
+    final inserted = table.rows.first.cells.first;
+    expect(_cellRun(inserted).properties.bold, isTrue);
+    expect(_cellParagraph(inserted).properties.spacingAfter, 4);
+    expect(run.properties.bold, isFalse);
+    expect(run.properties.underline, WmlUnderline.single);
+    expect(_cellParagraph(cell).properties.spacingAfter, 0);
+    expect(cell.fillColor, isNull);
+    expect(inserted.fillColor, '228844');
+    expect(_cellRun(table.rows[2].cells[1]).properties, same(unaffected));
+
+    controller.undo();
+    expect(_cellRun(table.rows.first.cells.first), same(run));
+    expect(run.properties.bold, isTrue);
+    expect(cell.fillColor, '228844');
+    controller.redo();
+    expect(run.properties.bold, isFalse);
+    controller.deleteTableRow(table: table, row: 0);
+    expect(run.properties.bold, isTrue);
+
+    controller.insertTableColumnAt(table, 0);
+    expect(run.properties.color, isNot('333399'));
+    expect(_cellRun(table.rows.first.cells.first).properties.color, '333399');
+    controller.undo();
+    expect(run.properties.color, '333399');
+    controller.redo();
+    controller.deleteTableColumn(table: table, col: 0);
+    expect(run.properties.color, '333399');
+
+    final reopened = _tables(
+      WordDeserializer().readBytes(controller.saveBytes()),
+    ).single;
+    final saved = _cellRun(reopened.rows.first.cells.first);
+    expect(saved.properties.bold, isTrue);
+    expect(saved.properties.underline, WmlUnderline.single);
+    expect(saved.properties.color, '333399');
+  });
+
+  test('merged content inherits its destination column style', () {
+    final document = _styledDocument();
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    final table = _tables(document).single;
+    final row = table.rows[1];
+    final moved = _cellRun(row.cells[1]);
+    expect(moved.properties.color, isNot('333399'));
+    controller.documentCaret
+      ..selectionAnchorParagraph = 2
+      ..selectionAnchor = 0
+      ..paragraphIndex = 3
+      ..logicalIndex = moved.text.length;
+    expect(controller.canMergeTableCells, isTrue);
+    controller.mergeTableCells();
+    expect(row.cells.single.blocks, hasLength(2));
+    expect(moved.properties.color, '333399');
+    controller.undo();
+    expect(_cellRun(row.cells[1]), same(moved));
+    expect(moved.properties.color, isNot('333399'));
+    controller.redo();
+    expect(moved.properties.color, '333399');
+  });
+
+  test('sorting, splitting and joining recascade styles for the new edges', () {
+    final document = _styledDocument();
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    final table = _tables(document).single;
+    final zulu = _cellRun(table.rows.first.cells.first);
+    final amber = _cellRun(table.rows[1].cells.first);
+    final pear = _cellRun(table.rows.last.cells.first);
+    expect(zulu.properties.bold, isTrue);
+    expect(pear.properties.italic, isTrue);
+    expect(
+      controller.sortTableRows(table, [
+        (column: 0, kind: WordTableSortKind.text, descending: false),
+      ], headerRows: 0),
+      WordTableSortOutcome.applied,
+    );
+    final sorted = _tables(document).single;
+    expect(amber.properties.bold, isTrue);
+    expect(zulu.properties.bold, isFalse);
+    expect(zulu.properties.italic, isTrue);
+    expect(pear.properties.italic, isFalse);
+    expect(controller.splitTable(sorted, 1), isTrue);
+    final split = _tables(document);
+    expect(amber.properties.italic, isTrue);
+    expect(pear.properties.bold, isTrue);
+    expect(split.last.rows.first.cells.first.fillColor, '228844');
+    final fixture =
+        Platform.environment['CRISP_WRITER_TABLE_STRUCTURE_FIXTURE'];
+    if (fixture != null) {
+      File(
+        '$fixture-styled-split.odt',
+      ).writeAsBytesSync(OdtDocumentWriter.writeBytes(document));
+    }
+
+    final original = split.last.properties.styleLook;
+    split.last.properties.styleLook = const WmlTableStyleLook();
+    expect(controller.canJoinTable(split.first, previous: false), isFalse);
+    split.last.properties.styleLook = original;
+    expect(controller.joinTable(split.first, previous: false), isTrue);
+    expect(amber.properties.italic, isFalse);
+    expect(pear.properties.bold, isFalse);
+    expect(zulu.properties.italic, isTrue);
+    if (fixture != null) {
+      File(
+        '$fixture-styled-joined.odt',
+      ).writeAsBytesSync(OdtDocumentWriter.writeBytes(document));
+    }
+
+    controller.undo();
+    expect(pear.properties.bold, isTrue);
+    controller.undo();
+    expect(pear.properties.bold, isFalse);
+    controller.undo();
+    expect(zulu.properties.bold, isTrue);
+    expect(pear.properties.italic, isTrue);
+    controller.redo();
+    controller.redo();
+    controller.redo();
+    expect(
+      _cellRun(_tables(document).single.rows.first.cells.first),
+      same(amber),
+    );
+    expect(pear.properties.bold, isFalse);
+  });
 
   test('split and join preserve live rows, bookmark and revision identity', () {
     final original = _table(['Heading', 'First', 'Second', 'Third']);

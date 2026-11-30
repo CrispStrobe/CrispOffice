@@ -68,6 +68,20 @@ void main() {
     final word = tester
         .widget<QudsWordEditor>(find.byType(QudsWordEditor))
         .controller;
+    word.insertTableRowAt(table, 0);
+    await _frames(tester);
+    expect(heading.properties.bold, isFalse);
+    expect(cell.fillColor, isNull);
+    final firstCell = table.rows.first.cells.first;
+    final blank =
+        (firstCell.blocks.single as WmlParagraph).inlines.single as WmlRun;
+    expect(blank.properties.bold, isTrue);
+    expect(firstCell.fillColor, '228844');
+    word.undo();
+    await _frames(tester);
+    expect(heading.properties.bold, isTrue);
+    expect(cell.fillColor, '228844');
+
     await tester.tap(find.byKey(const ValueKey('ribbon-tab-layout')));
     await _frames(tester);
     final tableLayout = find.byTooltip('Table Layout…');

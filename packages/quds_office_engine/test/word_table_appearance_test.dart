@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:quds_office_engine/src/automation/operations/word_structure_steps.dart';
 import 'package:test/test.dart';
 
 const _w = OfficeNamespaces.w;
@@ -287,6 +288,73 @@ void main() {
       expect(_table(reopened).properties.styleLook.nativeMask, look.nativeMask);
     });
   }
+
+  test(
+    'fresh table blanks inherit text while nested tables retain their style',
+    () {
+      final document = _styledDocument();
+      final table = _table(document);
+      final cell = table.rows.first.cells[2];
+      final inserted = WordTable.emptyCell();
+      final outerParagraph = cell.blocks.single as WmlParagraph;
+      final original = outerParagraph.inlines.single as WmlRun;
+      final nested = _table(_styledDocument());
+      final nestedParagraph =
+          nested.rows.first.cells[2].blocks.single as WmlParagraph;
+      final nestedRun = nestedParagraph.inlines.single as WmlRun;
+      final nestedProperties = nestedRun.properties;
+      cell.blocks.add(nested);
+      final unaffected =
+          table.rows.first.cells[1].blocks.single as WmlParagraph;
+      final unaffectedProps = unaffected.properties;
+      WordDeserializer().editTableStructure(document, [table], [table], () {
+        WordTable.insertRow(table, 0);
+        table.rows.first.cells[2] = inserted;
+      });
+      final blank = inserted.blocks.single as WmlParagraph;
+      expect(blank.properties.spacingAfter, 8);
+      expect((blank.inlines.single as WmlRun).properties.bold, isTrue);
+      expect(blank.properties.sourcePropertiesXml, isEmpty);
+      expect(original.properties.bold, isTrue); // First horizontal band.
+      expect(original.properties.sourcePropertiesXml, isEmpty);
+      expect(outerParagraph.properties.spacingAfter, 0);
+      expect(unaffected.properties, isNot(same(unaffectedProps)));
+      expect(nestedRun.properties, same(nestedProperties));
+    },
+  );
+
+  test('table automation recascades style and keeps inherited fill sparse', () {
+    final document = _styledDocument();
+    final table = _table(document);
+    final header = table.rows.first.cells.first;
+    expect(header.fillColor, 'AA1100');
+    applyWordStructureStep(document, {
+      'op': 'tableCellFormat',
+      'table': 0,
+      'row': 0,
+      'column': 0,
+      'width': 50,
+    });
+    expect(header.directFillColor, isNull);
+    applyWordStructureStep(document, {
+      'op': 'tableFormat',
+      'table': 0,
+      'rtl': true,
+    });
+    expect(header.fillColor, 'AA2200');
+    applyWordStructureStep(document, {
+      'op': 'tableRowInsert',
+      'table': 0,
+      'row': 0,
+    });
+    expect(header.fillColor, '334455');
+    expect(table.rows.first.cells.first.fillColor, 'AA2200');
+    final reopened = _table(
+      WordDeserializer().readBytes(WordSerializer().writeBytes(document)),
+    );
+    expect(reopened.rows[1].cells.first.directFillColor, isNull);
+    expect(reopened.rows[1].cells.first.fillColor, '334455');
+  });
 
   test('imported table saves edited native width, indent, and spacing', () {
     final document = _styledDocument();

@@ -5105,6 +5105,27 @@ class WordDeserializer {
     cascade.refreshTableLook(table, previousLook, previousRightToLeft);
   }
 
+  /// Edit table geometry while keeping inherited paragraph and run formatting
+  /// attached to each cell's new position. The same path supports history
+  /// transitions that restore earlier rows or replace the whole table.
+  void editTableStructure(
+    WmlDocument document,
+    List<WmlTable> before,
+    List<WmlTable> after,
+    void Function() edit,
+  ) {
+    if (!after.any((table) => table.properties.styleId != null)) {
+      edit();
+      return;
+    }
+    final cascade = _StyleCascade(this, document);
+    if (!cascade._load() || cascade._missingStyles) {
+      edit();
+      return;
+    }
+    cascade.editTableStructure(before, after, edit);
+  }
+
   /// Refresh the native list labels after an editor changes a paragraph style.
   void refreshNumbering(WmlDocument document) {
     final package = document.package;

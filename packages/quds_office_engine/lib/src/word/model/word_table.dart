@@ -169,7 +169,15 @@ abstract final class WordTable {
         a.borderWidth == b.borderWidth &&
         a.borderStyle == b.borderStyle &&
         a.fillColor == b.fillColor &&
+        a.preferredWidthPercent == b.preferredWidthPercent &&
+        a.leadingIndent == b.leadingIndent &&
+        a.cellSpacingTwips == b.cellSpacingTwips &&
+        a.title == b.title &&
+        a.description == b.description &&
         a.styleId == b.styleId &&
+        a.styleLook.nativeMask == b.styleLook.nativeMask &&
+        a.styleRowBandSize == b.styleRowBandSize &&
+        a.styleColumnBandSize == b.styleColumnBandSize &&
         a.sourcePropertiesXml == b.sourcePropertiesXml &&
         (aSource == null
             ? bSource == null

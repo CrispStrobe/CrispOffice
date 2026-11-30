@@ -3149,6 +3149,7 @@ class WordEditorController extends OfficeController {
         _placeCaretInTable(table, range.r0, col);
         selectedTable = null;
       },
+      changesStructure: true,
     );
   }
 
@@ -3167,6 +3168,7 @@ class WordEditorController extends OfficeController {
         _placeCaretInTable(table, loc.row, loc.col);
         selectedTable = null;
       },
+      changesStructure: true,
     );
   }
 
@@ -3214,6 +3216,7 @@ class WordEditorController extends OfficeController {
         selectedTable = null;
         selectedTableBand = null;
       },
+      changesStructure: true,
     );
   }
 
@@ -3495,8 +3498,17 @@ class WordEditorController extends OfficeController {
       documentCaret.paragraphIndex,
     );
     final offset = documentCaret.logicalIndex;
-    void replace(int count, List<WmlBlock> blocks, WmlParagraph paragraph) {
-      parent.replaceRange(index, index + count, blocks);
+    void replace(
+      List<WmlBlock> from,
+      List<WmlBlock> to,
+      WmlParagraph paragraph,
+    ) {
+      WordDeserializer().editTableStructure(
+        document,
+        from.whereType<WmlTable>().toList(),
+        to.whereType<WmlTable>().toList(),
+        () => parent.replaceRange(index, index + from.length, to),
+      );
       final indexOfParagraph = document.paragraphs.toList().indexOf(paragraph);
       if (indexOfParagraph >= 0) {
         documentCaret
@@ -3514,8 +3526,8 @@ class WordEditorController extends OfficeController {
 
     commands.commit(
       _CallbackCommand(
-        executeFn: () => replace(original.length, replacement, target),
-        undoFn: () => replace(replacement.length, original, active ?? target),
+        executeFn: () => replace(original, replacement, target),
+        undoFn: () => replace(replacement, original, active ?? target),
       ),
     );
     _refreshListLabels();
@@ -3607,7 +3619,7 @@ class WordEditorController extends OfficeController {
       WmlTable t,
     ) {
       _placeCaretInTable(t, index.clamp(0, t.rows.length - 1), 0);
-    });
+    }, changesStructure: true);
   }
 
   /// insertTableColumn API.
@@ -3638,6 +3650,7 @@ class WordEditorController extends OfficeController {
           index.clamp(0, WordTable.columnCount(t) - 1),
         );
       },
+      changesStructure: true,
     );
   }
 
@@ -4331,7 +4344,7 @@ class WordEditorController extends OfficeController {
       WmlTable t,
     ) {
       _placeCaretInTable(t, loc.row.clamp(0, t.rows.length - 1), loc.col);
-    });
+    }, changesStructure: true);
   }
 
   /// deleteTableColumn API.
@@ -4360,6 +4373,7 @@ class WordEditorController extends OfficeController {
           loc.col.clamp(0, WordTable.columnCount(t) - 1),
         );
       },
+      changesStructure: true,
     );
   }
 
@@ -4391,6 +4405,7 @@ class WordEditorController extends OfficeController {
         (WmlTable t) {
           _placeCaretInTable(t, 0, a.clamp(0, WordTable.columnCount(t) - 1));
         },
+        changesStructure: true,
       );
       return;
     }
@@ -4409,6 +4424,7 @@ class WordEditorController extends OfficeController {
       (WmlTable t) {
         _placeCaretInTable(t, a.clamp(0, t.rows.length - 1), 0);
       },
+      changesStructure: true,
     );
   }
 
@@ -4418,6 +4434,7 @@ class WordEditorController extends OfficeController {
     void Function(WmlTable table) place, {
     List<WmlParagraph> alignmentTargets = const [],
     bool refreshStyleLook = false,
+    bool changesStructure = false,
   }) {
     if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
       return;
@@ -4430,14 +4447,23 @@ class WordEditorController extends OfficeController {
     final beforeLook = table.properties.styleLook;
     final beforeDirection = table.properties.rightToLeft;
     WordTableHistoryState? after;
+    void update(void Function() edit) {
+      if (changesStructure && table.properties.styleId != null) {
+        final tables = [table];
+        WordDeserializer().editTableStructure(document, tables, tables, edit);
+      } else {
+        edit();
+      }
+    }
+
     commands.commit(
       _CallbackCommand(
         executeFn: () {
           if (after == null) {
-            mutate();
+            update(mutate);
             after = WordTableHistoryState.capture(table);
           } else {
-            after!.restore();
+            update(after!.restore);
           }
           if (refreshStyleLook) {
             WordDeserializer().refreshTableLook(
@@ -4452,7 +4478,7 @@ class WordEditorController extends OfficeController {
         undoFn: () {
           final afterLook = table.properties.styleLook;
           final afterDirection = table.properties.rightToLeft;
-          before.restore();
+          update(before.restore);
           if (refreshStyleLook) {
             WordDeserializer().refreshTableLook(
               document,
@@ -4470,6 +4496,7 @@ class WordEditorController extends OfficeController {
         },
       ),
     );
+    if (changesStructure) _refreshListLabels();
     fitPaintMetrics(themeFamily: config.theme.fontFamily);
     _syncImeSelection();
     notifyListeners();

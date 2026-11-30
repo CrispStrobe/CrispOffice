@@ -1,4 +1,4 @@
-"""Open split and joined DOCX reports in installed LibreOffice Writer."""
+"""Check DOCX table structure and rendered ODT styles in LibreOffice Writer."""
 
 import argparse
 from pathlib import Path
@@ -34,6 +34,28 @@ def verify_tables(path, expected):
     print(f"{path.name}: {len(tables)} table(s), four rows and the original header.")
 
 
+def verify_header_bands(pdf, expected):
+    ppm = subprocess.check_output(
+        ["pdftoppm", "-r", "72", "-singlefile", str(pdf)]
+    )
+    magic, dimensions, maximum, pixels = ppm.split(b"\n", 3)
+    assert magic == b"P6" and maximum == b"255"
+    width, height = map(int, dimensions.split())
+    row_size = width * 3
+    assert len(pixels) == row_size * height
+    fill = bytes.fromhex("228844")
+    filled_rows = set()
+    for y in range(height):
+        row = pixels[y * row_size : (y + 1) * row_size]
+        if any(row[offset : offset + 3] == fill for offset in range(0, row_size, 3)):
+            filled_rows.add(y)
+    bands = sum(y - 1 not in filled_rows for y in filled_rows)
+    assert bands == expected, f"{pdf.name}: expected {expected} header bands, got {bands}"
+    text = subprocess.check_output(["pdftotext", str(pdf), "-"], text=True)
+    assert set(text.split()) == {"Amber", "AmberValue", "Pear", "PearValue", "Zulu", "ZuluValue"}
+    print(f"{pdf.name}: {bands} conditional header bands and all six cells.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -43,6 +65,10 @@ def main():
     args = parser.parse_args()
     fixtures = [
         Path(f"{args.prefix}-{suffix}.docx").resolve(strict=True)
+        for suffix in ("split", "joined")
+    ]
+    styled = [
+        Path(f"{args.prefix}-styled-{suffix}.odt").resolve(strict=True)
         for suffix in ("split", "joined")
     ]
     with tempfile.TemporaryDirectory(prefix="crisp-writer-structure-") as directory:
@@ -67,6 +93,22 @@ def main():
         verify_tables(
             work / f"{fixtures[1].stem}.odt", [["Stock", "Apples", "Pears", "Plums"]]
         )
+        subprocess.run(
+            [
+                args.soffice,
+                f"-env:UserInstallation={(work / 'profile').as_uri()}",
+                "--headless",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(work),
+                *map(str, styled),
+            ],
+            check=True,
+            timeout=120,
+        )
+        for fixture, bands in zip(styled, (2, 1), strict=True):
+            verify_header_bands(work / f"{fixture.stem}.pdf", bands)
 
 
 if __name__ == "__main__":
