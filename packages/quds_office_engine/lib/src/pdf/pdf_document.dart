@@ -333,6 +333,7 @@ class PdfDocument {
         final PdfEmbeddedImage img = page.images[j];
         final int id = pageImageIds[i][j];
         final int? maskId = pageMaskIds[i][j];
+        final interpolation = img.interpolate ? '/Interpolate true' : '';
         if (maskId != null && img.maskBytes != null) {
           objects.add(
             _PdfObj.stream(
@@ -341,7 +342,7 @@ class PdfDocument {
               extra:
                   '/Type /XObject/Subtype /Image/Width ${img.width}'
                   '/Height ${img.height}/ColorSpace /DeviceGray'
-                  '/BitsPerComponent 8',
+                  '/BitsPerComponent 8$interpolation',
             ),
           );
         }
@@ -354,7 +355,7 @@ class PdfDocument {
               extra:
                   '/Type /XObject/Subtype /Image/Width ${img.width}'
                   '/Height ${img.height}/ColorSpace /DeviceRGB'
-                  '/BitsPerComponent 8/Filter /DCTDecode$smask',
+                  '/BitsPerComponent 8/Filter /DCTDecode$smask$interpolation',
             ),
           );
         } else {
@@ -365,7 +366,7 @@ class PdfDocument {
               extra:
                   '/Type /XObject/Subtype /Image/Width ${img.width}'
                   '/Height ${img.height}/ColorSpace /DeviceRGB'
-                  '/BitsPerComponent 8$smask',
+                  '/BitsPerComponent 8$smask$interpolation',
             ),
           );
         }
@@ -768,6 +769,7 @@ class PdfEmbeddedImage {
     required this.bytes,
     this.jpeg = false,
     this.maskBytes,
+    this.interpolate = false,
   });
 
   /// name API.
@@ -787,6 +789,9 @@ class PdfEmbeddedImage {
 
   /// Soft-mask bytes (`DeviceGray`, same size as [bytes] pixels).
   final Uint8List? maskBytes;
+
+  /// Smoothly sample the image and its mask when scaling.
+  final bool interpolate;
 }
 
 /// Bookmark entry for the PDF document outline tree.

@@ -1057,7 +1057,7 @@ class OfficeLineChart {
     if (!usesWorksheetLayout(display)) return null;
     final labels = axisLabelSize!;
     return (
-      left: widestAxisLabel + labels * (display.valueTitle.isEmpty ? 1.6 : 3.4),
+      left: widestAxisLabel + labels * (display.valueTitle.isEmpty ? 1.6 : 3.7),
       top: titleHeight + labels * 2.4,
       right: labels * 1.1,
       bottom:

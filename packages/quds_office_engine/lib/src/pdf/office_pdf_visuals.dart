@@ -82,6 +82,8 @@ abstract final class OfficePdfVisuals {
           drawText,
           measureChartText,
           drawChartText,
+          images,
+          nextImageName,
         );
       case OfficeVisualKind.diagramProcess:
         _process(canvas, x, y, width, height, visual, drawText);
@@ -411,6 +413,8 @@ abstract final class OfficePdfVisuals {
     void Function(String, double, double, double, String) drawText,
     ChartTextMeasure? measure,
     PdfChartText? styled,
+    List<PdfEmbeddedImage> images,
+    String Function()? nextImageName,
   ) {
     final imported = visual.importedLineChart;
     if (imported != null && w >= 90 && h >= 70) {
@@ -425,6 +429,8 @@ abstract final class OfficePdfVisuals {
         drawText,
         measure,
         styled,
+        images,
+        nextImageName,
       );
       return;
     }
@@ -465,6 +471,8 @@ abstract final class OfficePdfVisuals {
     void Function(String, double, double, double, String) drawText,
     ChartTextMeasure? measure,
     PdfChartText? styled,
+    List<PdfEmbeddedImage> images,
+    String Function()? nextImageName,
   ) {
     canvas.fillRect(x, y, w, h, 'FFFFFF');
     _chartBorder(
@@ -646,6 +654,7 @@ abstract final class OfficePdfVisuals {
     }
     canvas.save();
     canvas.clipRect(left - 3, top - 3, plotW + 6, plotH + 6);
+    final markerImages = <(int, String), String>{};
     for (final (seriesIndex, series) in chart.series.indexed) {
       final color = series.color ?? series.points.first.color;
       canvas.setStrokeColor(color);
@@ -669,15 +678,47 @@ abstract final class OfficePdfVisuals {
       }
       final diameter = chart.markerSize(seriesIndex);
       if (diameter <= 0) continue;
-      canvas.setFillColor(color);
+      final markerDiameter = diameter.round();
+      final markerKey = (markerDiameter, color);
+      // Small worksheet markers use a point-resolution, antialiased swatch.
+      // Reuse each swatch and bound the resources used by high-series charts.
+      String? image = markerImages[markerKey];
+      final rgb = int.tryParse(color, radix: 16);
+      if (image == null &&
+          insets != null &&
+          chart.markerSizes.elementAtOrNull(seriesIndex) != null &&
+          diameter == markerDiameter &&
+          markerDiameter <= 12 &&
+          markerImages.length < 32 &&
+          rgb != null) {
+        image = nextImageName?.call() ?? 'Im${images.length + 1}';
+        images.add(_roundMarkerImage(image, markerDiameter, rgb));
+        markerImages[markerKey] = image;
+      }
+      if (image == null) canvas.setFillColor(color);
       for (final point in series.points) {
-        canvas.ellipse(
-          category(point.x!.toInt()) - diameter / 2,
-          ordinate(point.value) - diameter / 2,
-          diameter,
-          diameter,
-        );
-        canvas.fill();
+        final px = category(point.x!.toInt());
+        final py = ordinate(point.value);
+        if (image == null) {
+          canvas.ellipse(
+            px - diameter / 2,
+            py - diameter / 2,
+            diameter,
+            diameter,
+          );
+          canvas.fill();
+        } else {
+          final side = diameter + 2;
+          // Worksheet marker artwork is registered half a sample above
+          // the vector series line in the native print coordinate system.
+          canvas.drawImage(
+            image,
+            px - side / 2,
+            py - side / 2 - .5,
+            side,
+            side,
+          );
+        }
       }
     }
     canvas.restore();
@@ -739,6 +780,45 @@ abstract final class OfficePdfVisuals {
       );
       canvas.restore();
     }
+  }
+
+  static PdfEmbeddedImage _roundMarkerImage(
+    String name,
+    int diameter,
+    int color,
+  ) {
+    final side = diameter + 2;
+    final mask = Uint8List(side * side);
+    final rgb = Uint8List(mask.length * 3);
+    final center = side / 2;
+    final radiusSquared = diameter * diameter / 4;
+    const samples = 16;
+    for (var y = 1; y < side - 1; y++) {
+      for (var x = 1; x < side - 1; x++) {
+        var covered = 0;
+        for (var dy = 0; dy < samples; dy++) {
+          final sy = y + (dy + .5) / samples - center;
+          for (var dx = 0; dx < samples; dx++) {
+            final sx = x + (dx + .5) / samples - center;
+            if (sx * sx + sy * sy < radiusSquared) covered++;
+          }
+        }
+        if (covered == 0) continue;
+        final index = y * side + x;
+        mask[index] = (255 * covered / (samples * samples)).round();
+        rgb[index * 3] = (color >> 16) & 255;
+        rgb[index * 3 + 1] = (color >> 8) & 255;
+        rgb[index * 3 + 2] = color & 255;
+      }
+    }
+    return PdfEmbeddedImage(
+      name: name,
+      width: side,
+      height: side,
+      bytes: rgb,
+      maskBytes: mask,
+      interpolate: true,
+    );
   }
 
   static void _process(

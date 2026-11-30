@@ -214,6 +214,8 @@ void main() {
       expect(outs, contains('0 0 1 RG'));
       expect(outs, contains('Retail'));
       expect(outs, contains('Services'));
+      expect(RegExp(r'/Im1 Do').allMatches(outs), hasLength(2));
+      expect(outs, isNot(contains('/Im2 Do')));
 
       final sheet = reopened.firstSheet;
       final drawing = sheet.drawings.single
