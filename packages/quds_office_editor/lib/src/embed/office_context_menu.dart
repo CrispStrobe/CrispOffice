@@ -298,6 +298,12 @@ abstract final class OfficeContextMenu {
             icon: Icons.horizontal_split,
             enabled: controller.canSplitTable(table, row),
           ),
+        OfficeContextAction(
+          id: 'sortTableRows',
+          label: strings.sortTableRows,
+          icon: Icons.sort_by_alpha,
+          enabled: controller.canSortTableRows(table),
+        ),
         if (controller.canJoinTable(table, previous: true))
           OfficeContextAction(
             id: 'joinPreviousTable',

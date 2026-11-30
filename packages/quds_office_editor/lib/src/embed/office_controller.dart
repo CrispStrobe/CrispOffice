@@ -30,6 +30,8 @@ import 'word_page_layout.dart';
 /// The persistent review workspace shown beside (or below) a Word document.
 enum WordReviewPaneTab { proofing, changes }
 
+enum WordTableSortOutcome { applied, unchanged, unavailable, protectedRange }
+
 /// The page variant of the header or footer currently being edited.
 enum WordHeaderFooterVariant { standard, firstPage, evenPage }
 
@@ -3233,6 +3235,135 @@ class WordEditorController extends OfficeController {
       joined,
     ], paragraphs.contains(active) ? active! : first);
     return true;
+  }
+
+  bool canSortTableRows(WmlTable table) =>
+      _bodyTablePosition(table) != null &&
+      table.rows.length - WordTable.headerRowCount(table) > 1 &&
+      WordTable.supportsGridAddressing(table);
+
+  /// Reorders whole row groups while retaining cell and paragraph identities.
+  WordTableSortOutcome sortTableRows(
+    WmlTable table,
+    List<WordTableSortKey> keys, {
+    required int headerRows,
+    String locale = 'en',
+    bool caseSensitive = false,
+  }) {
+    final position = _bodyTablePosition(table);
+    if (position == null) return WordTableSortOutcome.unavailable;
+    final groups = WordTable.sortedRowGroups(
+      table,
+      keys,
+      headerRows: headerRows,
+      locale: locale,
+      caseSensitive: caseSensitive,
+    );
+    if (groups == null) return WordTableSortOutcome.unavailable;
+    final rows = [
+      ...table.rows.take(headerRows),
+      for (final group in groups) ...group,
+    ];
+    if (listEquals(rows, table.rows)) return WordTableSortOutcome.unchanged;
+    if (!_tableSortPreservesRanges(groups)) {
+      return WordTableSortOutcome.protectedRange;
+    }
+    final sorted = _tableWithRows(table, rows);
+    final paragraphs = WordTree.paragraphs([sorted]);
+    final active = document.paragraphs.elementAtOrNull(
+      documentCaret.paragraphIndex,
+    );
+    final target = paragraphs.contains(active)
+        ? active
+        : paragraphs.firstOrNull;
+    if (target == null) return WordTableSortOutcome.unavailable;
+    _replaceTableStructure(
+      position.blocks,
+      position.index,
+      [table],
+      [sorted],
+      target,
+    );
+    return WordTableSortOutcome.applied;
+  }
+
+  bool _tableSortPreservesRanges(List<List<WmlTableRow>> groups) {
+    final owner = <WmlParagraph, int>{};
+    final bookmarkOwners = <WmlBookmarkBoundary, int>{};
+    final commentOwners = <int, int>{};
+    for (final (index, rows) in groups.indexed) {
+      final paragraphs = WordTree.paragraphs([
+        for (final row in rows)
+          for (final cell in row.cells) ...cell.blocks,
+      ]);
+      var fields = 0;
+      final controls = <WmlContentControlData>[];
+      for (final paragraph in paragraphs) {
+        owner[paragraph] = index;
+        if (paragraph.properties.fieldBegin) fields++;
+        if (paragraph.properties.fieldSeparate && fields == 0) return false;
+        for (final inline in paragraph.inlines) {
+          switch (inline) {
+            case WmlBookmarkBoundary():
+              bookmarkOwners[inline] = index;
+            case WmlContentControlBoundary():
+              if (inline.start) {
+                controls.add(inline.control);
+              } else if (controls.isEmpty ||
+                  !identical(controls.removeLast(), inline.control)) {
+                return false;
+              }
+            case WmlFieldBoundary():
+              if (inline.kind == WmlFieldBoundaryKind.begin) {
+                fields++;
+              } else if (fields == 0) {
+                return false;
+              } else if (inline.kind == WmlFieldBoundaryKind.end) {
+                fields--;
+              }
+            case WmlRun():
+              for (final id in inline.commentIds) {
+                if (commentOwners.putIfAbsent(id, () => index) != index) {
+                  return false;
+                }
+              }
+            default:
+              break;
+          }
+        }
+        if (paragraph.properties.fieldEnd) {
+          if (fields == 0) return false;
+          fields--;
+        }
+      }
+      if (fields != 0 || controls.isNotEmpty) return false;
+    }
+    if (bookmarkOwners.isNotEmpty) {
+      for (final pair in WordBookmarks.pairedEnds(document).entries) {
+        if (bookmarkOwners.remove(pair.key) !=
+            bookmarkOwners.remove(pair.value)) {
+          return false;
+        }
+      }
+      if (bookmarkOwners.isNotEmpty) return false;
+    }
+    if (commentOwners.isNotEmpty) {
+      for (final paragraph in document.paragraphs) {
+        for (final run in paragraph.inlines.whereType<WmlRun>()) {
+          for (final id in run.commentIds) {
+            final group = commentOwners[id];
+            if (group != null && owner[paragraph] != group) return false;
+          }
+        }
+      }
+    }
+    final moves = document.revisions
+        .where((revision) => revision.kind.isMove)
+        .toList();
+    return !WordRevisions.resolveParagraphs(
+      document,
+      moves,
+    ).values.any(owner.containsKey);
   }
 
   WmlTable _tableWithRows(WmlTable source, Iterable<WmlTableRow> rows) =>

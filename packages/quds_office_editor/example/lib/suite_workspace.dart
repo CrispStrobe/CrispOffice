@@ -4918,6 +4918,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             : null,
       ),
       _cmd(
+        Icons.sort_by_alpha,
+        _config.strings.sortTableRows,
+        _canMutate && table != null && _word.canSortTableRows(table)
+            ? () => showWordSortTableDialog(
+                _themedContext,
+                _word,
+                table,
+                column: location == null || !identical(location.table, table)
+                    ? null
+                    : WordTable.gridStart(
+                        table.rows[location.row],
+                        location.col,
+                      ),
+              )
+            : null,
+      ),
+      _cmd(
         Icons.vertical_align_top,
         _config.strings.joinPreviousTable,
         _canMutate && table != null && _word.canJoinTable(table, previous: true)

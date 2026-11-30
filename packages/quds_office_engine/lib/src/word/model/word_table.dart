@@ -1,13 +1,33 @@
+import 'package:intl/intl.dart';
+
 import '../properties/wml_properties.dart';
 import 'wml_clone.dart';
 import 'wml_document.dart';
 import 'word_tree.dart';
+
+part 'word_table_sort.dart';
 
 /// Enum WordTableAutoFit.
 enum WordTableAutoFit { contents, window, fixed }
 
 /// Locate and mutate Word tables (insert / delete rows and columns).
 abstract final class WordTable {
+  /// The movable groups in their new order. A null result means the keys,
+  /// header boundary or table geometry make this sort unavailable.
+  static List<List<WmlTableRow>>? sortedRowGroups(
+    WmlTable table,
+    List<WordTableSortKey> keys, {
+    required int headerRows,
+    String locale = 'en',
+    bool caseSensitive = false,
+  }) => _sortedTableRowGroups(
+    table,
+    keys,
+    headerRows: headerRows,
+    locale: locale,
+    caseSensitive: caseSensitive,
+  );
+
   /// Only the contiguous header rows at the start of a table repeat.
   static int headerRowCount(WmlTable table) =>
       table.rows.takeWhile((row) => row.repeatHeader).length;

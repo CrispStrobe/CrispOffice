@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Conversion and whole-table split and join are implemented for the cases below. Add row sort, heading choices on split, joins across different grids, multi-row and multi-column cell split, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion, whole-table split and join, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, multi-row and multi-column cell split, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | Cell text orientation and fit, theme and conditional table styles, banding, spacing between cells, border precedence and ornate borders, wrapping around floating tables, native column/row size rules, formulas and numeric sorting | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -169,11 +169,42 @@ python3 tool/office-validation/test_writer_table_structure_live.py \
   "$fixture_dir/stock"
 ```
 
+### T1 stable table-row sorting
+
+- Use **Sort Table Rows…** in the Layout ribbon or the cell context menu.
+  Set up to three logical columns as text or number keys and choose a direction
+  for each. Repeating headers stay in place. **Keep top rows** can also protect
+  an unmarked heading, and the command moves vertically merged rows together.
+- Equivalent keys preserve their original order. Blank values sort last in
+  either direction. Numeric keys accept plain decimals in English, German or
+  Arabic notation and put nonnumeric text after numbers. Text sorting can
+  match case and uses Unicode string order. Locale-specific alphabetic order,
+  column sorting and sorting only selected rows remain open.
+- A sort is one undo step and keeps cell formatting, widths and paragraph
+  identity. The editor refuses a sort that would separate an anchored range
+  or that would cut through a vertical merge at the header boundary.
+  [LibreOffice Sort](https://help.libreoffice.org/latest/en-US/text/swriter/01/06100000.html)
+- 32 engine tests, 20 editor tests and two Studio ribbon tests passed.
+  LibreOffice Writer 26.8.2.2 opened the DOCX with all six rows, the original
+  order of tied values and the repeating header intact.
+
+Run the following from the repository root to verify the saved fixture in
+installed LibreOffice Writer.
+
+```bash
+fixture_dir="$(mktemp -d)"
+(cd packages/quds_office_editor &&
+  CRISP_WRITER_TABLE_SORT_FIXTURE="$fixture_dir/sorted.docx" \
+    flutter test test/word_table_sort_test.dart)
+python3 tool/office-validation/test_writer_table_sort_live.py \
+  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
+  "$fixture_dir/sorted.docx"
+```
+
 ### Next table milestones
 
-1. Stable row sorting with an optional header, text and numeric keys, and
-   predictable behavior for empty cells and mixed types. Verify source cells,
-   widths, bookmarks and revisions survive safe operations.
+1. Multi-row and multi-column cell splitting. Verify neighboring cells,
+   merged spans, row heights and DOCX grid geometry after undo and reopen.
 2. Appearance and calculation. Cover rotation and text fit, table styles with
    first/last row and banding rules, then sizing and border conflict resolution
    against generated vendor fixtures. Add table formulas with update on edits,

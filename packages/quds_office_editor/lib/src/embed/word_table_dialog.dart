@@ -100,6 +100,148 @@ Future<void> showWordTableToTextDialog(
   }
 }
 
+/// Chooses up to three columns for a stable row sort.
+Future<void> showWordSortTableDialog(
+  BuildContext context,
+  WordEditorController controller,
+  WmlTable table, {
+  int? column,
+}) async {
+  if (!controller.canSortTableRows(table)) return;
+  final tr = _labels(controller);
+  final count = WordTable.columnCount(table);
+  final repeating = WordTable.headerRowCount(table);
+  final initialColumn = (column ?? 0).clamp(0, count - 1);
+  final columns = [initialColumn, -1, -1];
+  final kinds = List.filled(3, WordTableSortKind.text);
+  final descending = List.filled(3, false);
+  var headerRows = repeating;
+  var caseSensitive = false;
+  var locale = switch (controller.config.strings) {
+    OfficeStrings.german => 'de',
+    OfficeStrings.arabic => 'ar_EG',
+    _ => 'en',
+  };
+  final title = controller.config.strings.sortTableRows;
+  final action = tr('Sort', 'Sortieren', 'فرز');
+  final accepted = await _showForm(
+    context,
+    tr,
+    title: title,
+    action: action,
+    fields: [
+      for (var index = 0; index < columns.length; index++)
+        Row(
+          children: [
+            Expanded(
+              child: _choice(
+                index == 0
+                    ? tr('Sort by', 'Sortieren nach', 'الفرز حسب')
+                    : tr('Then by', 'Dann nach', 'ثم حسب'),
+                '${columns[index]}',
+                {
+                  if (index > 0) '-1': tr('None', 'Keine', 'بلا'),
+                  for (var i = 0; i < count; i++)
+                    '$i': tr(
+                      'Column ${i + 1}',
+                      'Spalte ${i + 1}',
+                      'العمود ${i + 1}',
+                    ),
+                },
+                (value) => columns[index] = int.parse(value),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _choice(
+                tr('Type', 'Typ', 'النوع'),
+                'text',
+                {
+                  'text': tr('Text', 'Text', 'نص'),
+                  'number': tr('Number', 'Zahl', 'رقم'),
+                },
+                (value) =>
+                    kinds[index] = WordTableSortKind.values.byName(value),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child:
+                  _choice(tr('Order', 'Reihenfolge', 'الترتيب'), 'ascending', {
+                    'ascending': tr('Ascending', 'Aufsteigend', 'تصاعدي'),
+                    'descending': tr('Descending', 'Absteigend', 'تنازلي'),
+                  }, (value) => descending[index] = value == 'descending'),
+            ),
+          ],
+        ),
+      _number(
+        tr,
+        tr('Keep top rows', 'Obere Zeilen beibehalten', 'إبقاء الصفوف العليا'),
+        repeating.toDouble(),
+        (value) => headerRows = value!.toInt(),
+        min: repeating.toDouble(),
+        max: (table.rows.length - 1).toDouble(),
+        integer: true,
+      ),
+      _choice(tr('Number format', 'Zahlenformat', 'تنسيق الأرقام'), locale, {
+        'en': tr('English', 'Englisch', 'الإنجليزية'),
+        'de': tr('German', 'Deutsch', 'الألمانية'),
+        'ar_EG': tr('Arabic', 'Arabisch', 'العربية'),
+      }, (value) => locale = value),
+      _check(
+        tr(
+          'Match case',
+          'Groß-/Kleinschreibung beachten',
+          'مطابقة حالة الأحرف',
+        ),
+        caseSensitive,
+        (value) => caseSensitive = value,
+      ),
+    ],
+  );
+  if (!accepted || !context.mounted || controller.isDisposed) return;
+  final result = controller.sortTableRows(
+    table,
+    [
+      for (final (index, selected) in columns.indexed)
+        if (selected >= 0)
+          (column: selected, kind: kinds[index], descending: descending[index]),
+    ],
+    headerRows: headerRows,
+    locale: locale,
+    caseSensitive: caseSensitive,
+  );
+  final message = switch (result) {
+    WordTableSortOutcome.protectedRange => tr(
+      'Sorting would separate a bookmark, comment, field, content control or tracked move.',
+      'Beim Sortieren würde eine Textmarke, ein Kommentar, ein Feld, ein Inhaltssteuerelement oder eine nachverfolgte Verschiebung getrennt.',
+      'سيؤدي الفرز إلى فصل إشارة مرجعية أو تعليق أو حقل أو عنصر تحكم أو نقل متعقب.',
+    ),
+    WordTableSortOutcome.unavailable => tr(
+      'These rows cannot be sorted with the selected header boundary.',
+      'Diese Zeilen können mit der gewählten Kopfzeilengrenze nicht sortiert werden.',
+      'لا يمكن فرز هذه الصفوف مع حد الرأس المحدد.',
+    ),
+    _ => null,
+  };
+  if (message != null && context.mounted) {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tr('OK', 'OK', 'موافق')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Converts the selected paragraphs into a table using the chosen separator.
 Future<void> showWordTextToTableDialog(
   BuildContext context,

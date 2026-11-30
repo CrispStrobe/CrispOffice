@@ -1039,6 +1039,27 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         if ((hit.table, hit.tableRow) case (final table?, final row?)) {
           _c.splitTable(table, row);
         }
+      case 'sortTableRows':
+        if (hit.table case final table?) {
+          final row = hit.tableRow;
+          final column = hit.tableCol;
+          unawaited(
+            showWordSortTableDialog(
+              context,
+              _c,
+              table,
+              column:
+                  row != null &&
+                      row >= 0 &&
+                      row < table.rows.length &&
+                      column != null &&
+                      column >= 0 &&
+                      column < table.rows[row].cells.length
+                  ? WordTable.gridStart(table.rows[row], column)
+                  : null,
+            ),
+          );
+        }
       case 'joinPreviousTable' || 'joinNextTable':
         if (hit.table case final table?) {
           _c.joinTable(table, previous: id == 'joinPreviousTable');

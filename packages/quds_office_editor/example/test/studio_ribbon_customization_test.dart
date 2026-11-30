@@ -84,6 +84,20 @@ List<String> _groupIds(WidgetTester tester) => tester
     .map((group) => group.id)
     .toList();
 
+Future<void> _tapLayoutCommand(WidgetTester tester, String label) async {
+  final button = find.byTooltip(label);
+  final ribbon = find.descendant(
+    of: find.byType(StudioRibbonStrip),
+    matching: find.byType(Scrollable),
+  );
+  if (button.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(button, 180, scrollable: ribbon);
+  }
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  await _frames(tester);
+}
+
 void main() {
   testWidgets(
     'hovering the table grid selects a size and inserts empty cells',
@@ -162,28 +176,41 @@ void main() {
     await tester.tap(_key('ribbon-tab-layout'));
     await _frames(tester);
 
-    Future<void> tapCommand(String label) async {
-      final button = find.byTooltip(label);
-      final ribbon = find.descendant(
-        of: find.byType(StudioRibbonStrip),
-        matching: find.byType(Scrollable),
-      );
-      if (button.evaluate().isEmpty) {
-        await tester.scrollUntilVisible(button, 180, scrollable: ribbon);
-      }
-      await tester.ensureVisible(button);
-      await tester.tap(button);
-      await _frames(tester);
-    }
-
     final tables = word.document.sections.single.blocks.whereType<WmlTable>();
-    await tapCommand('Split Table');
+    await _tapLayoutCommand(tester, 'Split Table');
     expect(tables.map((table) => table.rows.length), [1, 2]);
     expect(word.tableAtCaret?.table, same(tables.last));
-    await tapCommand('Join with Previous Table');
+    await _tapLayoutCommand(tester, 'Join with Previous Table');
     expect(tables.single.rows, hasLength(3));
     word.undo();
     expect(tables.map((table) => table.rows.length), [1, 2]);
+  });
+
+  testWidgets('Documents Layout ribbon sorts rows under a chosen header', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    word.insertTable(
+      rows: 3,
+      columns: 1,
+      focusFirstCell: true,
+      cellText: (row, _) => ['Name', 'Zulu', 'Amber'][row],
+    );
+    await _frames(tester);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+    await _tapLayoutCommand(tester, 'Sort Table Rows…');
+    final header = find.widgetWithText(TextFormField, 'Keep top rows');
+    await tester.ensureVisible(header);
+    await tester.enterText(header, '1');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _frames(tester);
+    List<String> values() => WordTree.paragraphs([
+      word.document.sections.single.blocks.whereType<WmlTable>().single,
+    ]).map((p) => p.text).toList();
+    expect(values(), ['Name', 'Amber', 'Zulu']);
+    word.undo();
+    expect(values(), ['Name', 'Zulu', 'Amber']);
   });
 
   testWidgets(
