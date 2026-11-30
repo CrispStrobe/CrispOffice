@@ -677,6 +677,44 @@ class OfficePieLayout {
   late final double radius;
 }
 
+/// Bottom legend shared by the worksheet preview and PDF line chart.
+class OfficeLineLegendLayout {
+  OfficeLineLegendLayout(
+    OfficeLineChart chart,
+    ChartDisplay display, {
+    required double width,
+    required double height,
+    ChartTextMeasure? measure,
+  }) : worksheet = chart.usesWorksheetLayout(display),
+       size = display.legendSize ?? 8 {
+    grid = OfficeChartLegend(
+      display.showLegend
+          ? chart.series.map((series) => series.name).toList()
+          : [],
+      width: width - 24,
+      maxHeight: height * .28,
+      size: size,
+      family: display.legendFamily,
+      measure: measure,
+      keyWidth: worksheet ? size * 3.76 : 22,
+    );
+  }
+
+  final bool worksheet;
+  final double size;
+  late final OfficeChartLegend grid;
+
+  double get leftInset => worksheet ? size * 2.215 : 12;
+  double get bottomInset => worksheet ? size : 5;
+  double get keyStart => worksheet ? 0 : 2;
+  double get keyEnd => worksheet ? size * 1.92 : 15;
+  double get keyCenter => worksheet ? size * .94 : 8;
+  double get keyY => grid.rowHeight / 2 + (worksheet ? size * .15 : 0);
+  double get keyWidth => worksheet ? size * .2 : 1.2;
+  double get markerRadius => worksheet ? size * .3 : 2;
+  double get textInset => worksheet ? size * 2.12 : 17;
+}
+
 /// Read-only line-chart data projected from an imported DrawingML cache.
 class OfficeLineChart {
   /// Creates a chart whose point X values are zero-based category indices.
@@ -778,6 +816,14 @@ class OfficeLineChart {
     axisFormat ?? (value.abs() >= 1 || value == 0 ? '#,##0' : '0.###'),
   );
 
+  /// Standard spreadsheet arrangements with a bottom legend and centered slots.
+  bool usesWorksheetLayout(ChartDisplay display) =>
+      spreadsheetAxis &&
+      betweenCategories &&
+      display.showAxes &&
+      display.legendPos == ChartLegendPos.bottom &&
+      axisLabelSize != null;
+
   /// Plot insets used by standard worksheets with centered category slots.
   ({double left, double top, double right, double bottom})? worksheetInsets(
     ChartDisplay display, {
@@ -786,13 +832,7 @@ class OfficeLineChart {
     required double widestAxisLabel,
     required bool signed,
   }) {
-    if (!spreadsheetAxis ||
-        !betweenCategories ||
-        !display.showAxes ||
-        display.legendPos != ChartLegendPos.bottom ||
-        axisLabelSize == null) {
-      return null;
-    }
+    if (!usesWorksheetLayout(display)) return null;
     final labels = axisLabelSize!;
     return (
       left: widestAxisLabel + labels * (display.valueTitle.isEmpty ? 1.6 : 3.4),

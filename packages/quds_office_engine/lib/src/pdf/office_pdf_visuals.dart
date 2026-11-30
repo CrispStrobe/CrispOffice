@@ -485,17 +485,14 @@ abstract final class OfficePdfVisuals {
         family,
       );
     }
-    final legend = OfficeChartLegend(
-      visual.chart.showLegend
-          ? chart.series.map((series) => series.name).toList()
-          : [],
-      width: w - 24,
-      maxHeight: h * .28,
-      size: visual.chart.legendSize ?? 8,
-      family: visual.chart.legendFamily,
+    final legendLayout = OfficeLineLegendLayout(
+      chart,
+      visual.chart,
+      width: w,
+      height: h,
       measure: measure,
-      keyWidth: 22,
     );
+    final legend = legendLayout.grid;
     final ticks = chart.axisTicks;
     final limits = (min: ticks.first, max: ticks.last);
     final axisSize = chart.axisLabelSize ?? 7;
@@ -597,9 +594,9 @@ abstract final class OfficePdfVisuals {
         bottom +
             (insets == null
                 ? 21
-                : signed
-                ? 17
-                : 38),
+                : chart.labelsAtZero && signed
+                ? 11.5
+                : 31.5),
         insets == null ? 7 : axisSize,
         '444444',
         insets != null,
@@ -607,7 +604,7 @@ abstract final class OfficePdfVisuals {
       );
       final valueTitle = visual.chart.valueTitle;
       if (valueTitle.isNotEmpty) {
-        final axisX = x + (insets == null ? 11 : 15);
+        final axisX = x + (insets == null ? 11 : 22.5);
         final axisY = top + plotH / 2;
         canvas.save();
         canvas.rotateAround(axisX, axisY, -90);
@@ -674,7 +671,8 @@ abstract final class OfficePdfVisuals {
           drawText(
             label,
             px - label.runes.length * 1.8,
-            ordinate(point.value) - 4,
+            ordinate(point.value) -
+                (insets == null ? 4 : chart.markerSize(index) / 2 + 6),
             7,
             '222222',
           );
@@ -683,23 +681,31 @@ abstract final class OfficePdfVisuals {
     }
     for (final entry in legend.entries) {
       final series = chart.series[entry.index];
-      final lx = x + 12 + entry.x;
-      final ly = y + h - legend.height - 5 + entry.y;
-      final mid = ly + legend.rowHeight / 2;
+      final lx = x + legendLayout.leftInset + entry.x;
+      final ly = y + h - legend.height - legendLayout.bottomInset + entry.y;
+      final mid = ly + legendLayout.keyY;
       final color = series.color ?? series.points.first.color;
       canvas.save();
       canvas.clipRect(lx, ly, entry.width, legend.rowHeight);
       canvas.setStrokeColor(color);
-      canvas.setLineWidth(1.2);
-      canvas.moveTo(lx + 2, mid);
-      canvas.lineTo(lx + 15, mid);
+      canvas.setLineWidth(legendLayout.keyWidth);
+      canvas.moveTo(lx + legendLayout.keyStart, mid);
+      canvas.lineTo(lx + legendLayout.keyEnd, mid);
       canvas.stroke();
-      canvas.setFillColor(color);
-      canvas.ellipse(lx + 6, mid - 2, 4, 4);
-      canvas.fill();
+      if (!legendLayout.worksheet || chart.markerSize(entry.index) > 0) {
+        final radius = legendLayout.markerRadius;
+        canvas.setFillColor(color);
+        canvas.ellipse(
+          lx + legendLayout.keyCenter - radius,
+          mid - radius,
+          radius * 2,
+          radius * 2,
+        );
+        canvas.fill();
+      }
       chartText(
         series.name,
-        lx + 17,
+        lx + legendLayout.textInset,
         ly + legend.fontSize + 1,
         legend.fontSize,
         '333333',

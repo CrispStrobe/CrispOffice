@@ -168,6 +168,19 @@ void main() {
         expect(line.axisLabelSize, 10);
         expect(line.lineWidth(0, 1.5), 2);
         expect(line.markerSize(0), 7);
+        final legend = OfficeLineLegendLayout(
+          line,
+          visual.chart.copy()..legendSize = 10,
+          width: 420,
+          height: 230,
+          measure: (_, _, _, _) => 20,
+        );
+        expect(legend.grid.entries, hasLength(2));
+        expect(
+          legend.grid.entries.last.x - legend.grid.entries.first.x,
+          closeTo(57.6, .01),
+        );
+        expect(legend.keyEnd - legend.keyStart, closeTo(19.2, .01));
         expect(visual.chart.categoryTitle, 'Month');
         expect(line.categories, ['April', 'May', 'June']);
         expect(line.series.map((series) => series.name), [
