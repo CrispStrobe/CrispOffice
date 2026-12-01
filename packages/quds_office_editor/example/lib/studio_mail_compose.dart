@@ -64,6 +64,7 @@ class StudioMailComposeDialog extends StatefulWidget {
     this.initialDraft,
     this.previousSubmissionUncertain = false,
     this.onSaveDraft,
+    this.onDiscardDraft,
     this.onQueueDraft,
     this.onClearMailCache,
     this.canSend = true,
@@ -98,6 +99,9 @@ class StudioMailComposeDialog extends StatefulWidget {
   /// Persists an immutable editor snapshot, including unfinished recipients.
   /// A failed save keeps the composer open and prevents submission.
   final Future<void> Function(StudioMailDraft draft)? onSaveDraft;
+
+  /// Clears only the draft owned by this composer, including autosaved edits.
+  final Future<void> Function()? onDiscardDraft;
 
   /// Atomically transfers the saved draft to the account's local Outbox.
   final Future<void> Function(StudioMailDraft draft)? onQueueDraft;
@@ -143,6 +147,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   bool _cacheClearFailed = false;
   MailCacheCleanupReport? _cacheCleanupReport;
   bool _finishing = false;
+  bool _discarding = false;
+  bool _discardFailed = false;
   bool _allowPop = false;
   StudioMailComposeToolsStore? _toolsOwner;
   MailAccountId? _toolsAccount;
@@ -334,6 +340,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         _savedRevision == _editRevision ||
         _saveFailed ||
         _recoveringCache ||
+        _discarding ||
         _finishing ||
         _allowPop) {
       return;
@@ -355,6 +362,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     bool background = false,
     bool fromCacheRecovery = false,
   }) async {
+    if (_discarding) return false;
     _cancelAutosave();
     if (_recoveringCache && !fromCacheRecovery) {
       return await _pendingSave ?? false;
@@ -416,6 +424,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       return;
     }
     if (_finishing ||
+        _discarding ||
         _recoveringCache ||
         _initialToolsPending ||
         _editingTools ||
@@ -498,8 +507,79 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     Navigator.pop(context, send && !queue ? finalSnapshot : null);
   }
 
+  bool get _preserveSavedDraft =>
+      widget.previousSubmissionUncertain ||
+      (widget.onSaveDraft != null && widget.onDiscardDraft == null);
+
+  Future<void> _discardDraft() async {
+    if (_finishing ||
+        _discarding ||
+        _recoveringCache ||
+        _editingTools ||
+        _editingLink ||
+        _allowPop) {
+      return;
+    }
+    final hasContent = widget.initialDraft != null || _editRevision != 0;
+    final preserve = _preserveSavedDraft;
+    final strings = widget.strings;
+    final label = preserve
+        ? strings.mailDraftCloseUnsaved
+        : strings.mailComposeDiscard;
+    setState(() {
+      _discarding = true;
+      _discardFailed = false;
+    });
+    _cancelAutosave();
+    try {
+      if (hasContent) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(label),
+            content: Text(
+              preserve
+                  ? strings.mailDraftCloseUnsavedExplanation
+                  : strings.mailComposeDiscardExplanation,
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(strings.cancel),
+              ),
+              FilledButton(
+                key: const ValueKey('studio-mail-compose-confirm-discard'),
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(label),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+      }
+      FocusScope.of(context).unfocus();
+      _attachmentLoader?.cancel();
+      // A completed autosave must never recreate a draft after it is cleared.
+      await _pendingSave;
+      if (!mounted) return;
+      if (hasContent && !preserve) await widget.onDiscardDraft?.call();
+      if (!mounted) return;
+      setState(() => _allowPop = true);
+      Navigator.pop(context);
+    } on Object {
+      if (mounted) setState(() => _discardFailed = true);
+    } finally {
+      if (mounted && !_allowPop) {
+        setState(() => _discarding = false);
+        _scheduleAutosave();
+      }
+    }
+  }
+
   Future<void> _closeWithoutSaving() async {
-    if (_finishing || _recoveringCache || _pendingSave != null) return;
+    if (_finishing || _discarding || _recoveringCache || _pendingSave != null) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -528,6 +608,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     if (!mounted ||
         !_saveFailed ||
         _finishing ||
+        _discarding ||
         _recoveringCache ||
         widget.onSaveDraft == null ||
         widget.onClearMailCache == null) {
@@ -1718,6 +1799,15 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
                 ),
               ),
             ),
+            IconButton(
+              key: const ValueKey('studio-mail-compose-discard'),
+              tooltip: _preserveSavedDraft
+                  ? strings.mailDraftCloseUnsaved
+                  : strings.mailComposeDiscard,
+              style: _compactButtonStyle,
+              icon: const Icon(Icons.close, size: 19),
+              onPressed: _discardDraft,
+            ),
           ],
         ),
         row(StudioMailReaderLabels(strings.language).from, _senderControl()),
@@ -2066,6 +2156,11 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
                 Text(strings.mailCacheProtected(report.retainedBodies)),
             ],
           ),
+        if (_discardFailed)
+          Text(
+            strings.mailComposeDiscardFailed,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
         if (_queueFailed)
           Text(
             strings.mailQueueFailed,
@@ -2108,6 +2203,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       children: [
         PopScope<StudioMailDraft>(
           canPop:
+              !_discarding &&
               !_recoveringCache &&
               !_initialToolsPending &&
               !_editingTools &&
@@ -2120,7 +2216,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             insetPadding: const EdgeInsets.all(12),
             child: DropTarget(
               onDragEntered: (_) {
-                if (_finishing || _recoveringCache || _initialToolsPending) {
+                if (_finishing ||
+                    _discarding ||
+                    _recoveringCache ||
+                    _initialToolsPending) {
                   return;
                 }
                 if (mounted) setState(() => _dragActive = true);
@@ -2130,14 +2229,20 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
               },
               onDragDone: (details) {
                 if (mounted && _dragActive) setState(() => _dragActive = false);
-                if (_finishing || _recoveringCache || _initialToolsPending) {
+                if (_finishing ||
+                    _discarding ||
+                    _recoveringCache ||
+                    _initialToolsPending) {
                   return;
                 }
                 unawaited(_addDroppedFiles(details.files));
               },
               child: AbsorbPointer(
                 absorbing:
-                    _finishing || _recoveringCache || _initialToolsPending,
+                    _finishing ||
+                    _discarding ||
+                    _recoveringCache ||
+                    _initialToolsPending,
                 child: SizedBox(
                   width: 720,
                   height: 760,

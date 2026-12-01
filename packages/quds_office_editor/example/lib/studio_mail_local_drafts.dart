@@ -210,6 +210,14 @@ class _StudioMailLocalDraftsDialogState
                     }
                     return mailbox.clearCache();
                   },
+            onDiscardDraft: () async {
+              if (!currentDraft() || selected.submissionUncertain) {
+                throw const StudioMailDraftStoreException(
+                  MailProblemCode.unavailable,
+                );
+              }
+              await store.clear();
+            },
             onSaveDraft: (snapshot) async {
               if (!currentDraft()) {
                 throw const StudioMailDraftStoreException(

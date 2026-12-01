@@ -3058,6 +3058,21 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 }
               }
             : null,
+        onDiscardDraft: () async {
+          if (!currentDraft() || _submissionUncertain) {
+            throw const StudioMailDraftStoreException(
+              MailProblemCode.unavailable,
+            );
+          }
+          await store.clear();
+          if (_current(provider, lease) && identical(store, _draftStore)) {
+            setState(() {
+              _draft = null;
+              _error = null;
+              _notice = null;
+            });
+          }
+        },
         onSaveDraft: (snapshot) async {
           if (!currentDraft()) {
             throw const StudioMailDraftStoreException(

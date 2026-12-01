@@ -11,6 +11,114 @@ import 'package:quds_office_studio/studio_strings.dart';
 const _strings = StudioStrings(StudioLanguage.en);
 
 void main() {
+  testWidgets('the X closes an empty composer without a write', (tester) async {
+    var writes = 0;
+    await _open(
+      tester,
+      save: (_) async => writes++,
+      discard: () async => writes++,
+    );
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    expect(find.byType(StudioMailComposeDialog), findsNothing);
+    expect(writes, 0);
+  });
+
+  testWidgets('discard waits for an active autosave before clearing', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final actions = <String>[];
+    StudioMailDraft? durable;
+    await _open(
+      tester,
+      save: (draft) async {
+        actions.add('save');
+        await gate.future;
+        durable = draft;
+      },
+      discard: () async {
+        expect(durable?.body, 'Keep until discard is confirmed');
+        actions.add('discard');
+        durable = null;
+      },
+    );
+    _body(tester).insertText('Keep until discard is confirmed');
+    await tester.pump(const Duration(seconds: 20));
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    expect(find.text(_strings.mailComposeDiscardExplanation), findsOneWidget);
+    await _tap(tester, _confirmDiscard);
+    await _routePump(tester);
+    expect(actions, ['save']);
+    expect(find.byType(StudioMailComposeDialog), findsOneWidget);
+    gate.complete();
+    await _routePump(tester);
+    expect(actions, ['save', 'discard']);
+    expect(durable, isNull);
+    expect(find.byType(StudioMailComposeDialog), findsNothing);
+    await tester.pump(const Duration(seconds: 21));
+    expect(actions, ['save', 'discard']);
+  });
+
+  testWidgets('cancel and failed deletion leave the editor intact', (
+    tester,
+  ) async {
+    var attempts = 0;
+    await _open(
+      tester,
+      save: (_) async {},
+      discard: () async {
+        attempts++;
+        throw StateError('private delete failure');
+      },
+    );
+    final editor = _body(tester)..insertText('Keep my edits');
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    await _tap(tester, find.widgetWithText(TextButton, _strings.cancel));
+    await _routePump(tester);
+    expect(attempts, 0);
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    await _tap(tester, _confirmDiscard);
+    await _routePump(tester);
+    expect(attempts, 1);
+    expect(_body(tester), same(editor));
+    expect(editor.document.paragraphs.single.text, 'Keep my edits');
+    expect(find.text(_strings.mailComposeDiscardFailed), findsOneWidget);
+    expect(find.textContaining('private delete failure'), findsNothing);
+    await _close(tester);
+  });
+
+  testWidgets('discard preserves the durable record of an uncertain send', (
+    tester,
+  ) async {
+    var writes = 0;
+    await _open(
+      tester,
+      initial: const StudioMailDraft(
+        to: 'reader@example.test',
+        subject: '',
+        body: 'Saved',
+      ),
+      uncertain: true,
+      save: (_) async => writes++,
+      discard: () async => writes++,
+    );
+    _body(tester).insertText(' newer edits');
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    expect(
+      find.text(_strings.mailDraftCloseUnsavedExplanation),
+      findsOneWidget,
+    );
+    await _tap(tester, _confirmDiscard);
+    await _routePump(tester);
+    expect(find.byType(StudioMailComposeDialog), findsNothing);
+    expect(writes, 0);
+  });
+
   testWidgets('compose body autofocuses and keeps a caret after Enter', (
     tester,
   ) async {
@@ -416,6 +524,13 @@ void main() {
   );
 }
 
+final _discardButton = find.byKey(
+  const ValueKey('studio-mail-compose-discard'),
+);
+final _confirmDiscard = find.byKey(
+  const ValueKey('studio-mail-compose-confirm-discard'),
+);
+
 Finder _field(String label) => find.byWidgetPredicate(
   (widget) => widget is TextField && widget.decoration?.labelText == label,
 );
@@ -426,6 +541,8 @@ WordEditorController _body(WidgetTester tester) =>
 Future<void> _open(
   WidgetTester tester, {
   required Future<void> Function(StudioMailDraft) save,
+  Future<void> Function()? discard,
+  bool uncertain = false,
   ValueChanged<StudioMailDraft?>? result,
   StudioMailDraft? initial,
 }) async {
@@ -445,6 +562,8 @@ Future<void> _open(
                   from: 'writer@example.test',
                   initialDraft: initial,
                   onSaveDraft: save,
+                  onDiscardDraft: discard,
+                  previousSubmissionUncertain: uncertain,
                 ),
               );
               result?.call(draft);

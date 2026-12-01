@@ -286,6 +286,18 @@ extension StudioMailFeedback on StudioStrings {
     'Zum Prüfen des gespeicherten Entwurfs „Verfassen“ öffnen oder den Entwurf vor dem Antworten oder Weiterleiten verwerfen.',
     'افتح إنشاء رسالة لمراجعة المسودة المحفوظة، أو احذفها قبل بدء الرد أو إعادة التوجيه.',
   );
+  String get mailComposeDiscard =>
+      _mailText('Discard draft', 'Entwurf verwerfen', 'حذف المسودة');
+  String get mailComposeDiscardExplanation => _mailText(
+    'Discard this draft and its attachments?',
+    'Diesen Entwurf und seine Anhänge verwerfen?',
+    'هل تريد حذف هذه المسودة ومرفقاتها؟',
+  );
+  String get mailComposeDiscardFailed => _mailText(
+    'Could not discard the draft. Try again.',
+    'Der Entwurf konnte nicht verworfen werden. Erneut versuchen.',
+    'تعذر حذف المسودة. حاول مجددًا.',
+  );
   String get mailDiscardDraft => _mailText(
     'Discard retained draft',
     'Gespeicherten Entwurf verwerfen',

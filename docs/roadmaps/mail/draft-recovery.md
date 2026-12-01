@@ -22,6 +22,12 @@ unsaved changes, active saving, saved drafts and save failures. A failed save le
 and a separately confirmed **Close without saving** is available if the user
 chooses to leave unsaved changes behind.
 
+The compose header’s **X** closes an empty message immediately. For an
+ordinary draft it asks before removing the draft and its attachments, including
+an autosaved copy. An active write finishes before the draft is removed. If
+delivery is uncertain, the X offers to close without saving further edits and
+keeps the saved draft and its delivery warning.
+
 The existing **Discard retained draft** command now clears the local stored
 draft and releases unreferenced attachment bytes. Closing Mail or disconnecting
 does not discard it. Recovery requires reconnecting with the same provider,
