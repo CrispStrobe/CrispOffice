@@ -201,10 +201,22 @@ void main() {
         .whereType<WmlTable>()
         .single;
     expect(contentFit.properties.fixedLayout, isFalse);
+    expect(contentFit.properties.reflowsToContents, isTrue);
     expect(
       WordTable.gridWidth(contentFit),
       closeTo(WordTable.gridWidth(table), 0.05),
     );
+    final narrow = WordTable.gridWidth(table);
+    word.caret
+      ..paragraphIndex = 0
+      ..logicalIndex = 0
+      ..collapseSelection();
+    word.insertText('Quarterly sales overview ');
+    await _frames(tester);
+    expect(WordTable.gridWidth(table), greaterThan(narrow));
+    word.undo();
+    await _frames(tester);
+    expect(WordTable.gridWidth(table), closeTo(narrow, .05));
     word.undo();
     expect(table.properties.fixedLayout, isTrue);
 

@@ -1591,6 +1591,7 @@ abstract final class OdtDocumentWriter {
               32767,
             ),
         collapseUnspacedRows: borders.collapseUnspacedRows,
+        contentAutoFit: props.reflowsToContents,
         rightToLeft: props.rightToLeft,
       ),
     );
@@ -3032,6 +3033,7 @@ class _OdtLayout {
     String? borderModel,
     int? cellSpacingTwips,
     bool collapseUnspacedRows = false,
+    bool contentAutoFit = false,
     bool rightToLeft = false,
   }) {
     final name = 'Tab${tableCount + 1}';
@@ -3078,6 +3080,9 @@ class _OdtLayout {
       }
       if (collapseUnspacedRows) {
         buffer.write(' crisp:$odtCollapseUnspacedRows="true"');
+      }
+      if (contentAutoFit) {
+        buffer.write(' crisp:$odtContentAutoFit="true"');
       }
       if (sectionStart?.breakBefore == true) {
         buffer.write(' fo:break-before="page"');

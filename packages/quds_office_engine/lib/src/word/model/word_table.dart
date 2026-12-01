@@ -192,6 +192,7 @@ abstract final class WordTable {
         a.fillColor == b.fillColor &&
         a.preferredWidthPercent == b.preferredWidthPercent &&
         a.fixedLayout == b.fixedLayout &&
+        a.contentAutoFit == b.contentAutoFit &&
         a.leadingIndent == b.leadingIndent &&
         a.cellSpacingTwips == b.cellSpacingTwips &&
         a.title == b.title &&
@@ -949,6 +950,9 @@ abstract final class WordTable {
         autoFitFixed(table);
     }
     table.properties.fixedLayout = mode == WordTableAutoFit.fixed;
+    if (mode != WordTableAutoFit.contents) {
+      table.properties.contentAutoFit = false;
+    }
   }
 
   /// Materializes the content widths on the existing logical grid.
@@ -957,9 +961,24 @@ abstract final class WordTable {
     double contentWidth = double.infinity,
     double? Function(WmlBlock)? measureBlock,
   }) {
+    final fitted = contentFitGrid(
+      table,
+      contentWidth: contentWidth,
+      measureBlock: measureBlock,
+    );
+    if (fitted.isNotEmpty) applyContentFitGrid(table, fitted);
+  }
+
+  /// Measures a content-fit grid without changing the table.
+  static List<double> contentFitGrid(
+    WmlTable table, {
+    required double contentWidth,
+    double? Function(WmlBlock)? measureBlock,
+  }) {
     _assertNoRowOmissions(table);
     final columns = columnCount(table);
-    if (columns == 0 || contentWidth <= 0 || contentWidth.isNaN) return;
+    if (columns == 0 || contentWidth <= 0 || contentWidth.isNaN)
+      return const [];
     final minimum = List<double>.filled(columns, 36);
     final preferred = List<double>.filled(columns, 36);
     final spans =
@@ -1039,9 +1058,14 @@ abstract final class WordTable {
         }
       }
     }
+    return preferred;
+  }
+
+  /// Records a measured grid and its cell widths for document exchange.
+  static void applyContentFitGrid(WmlTable table, List<double> fitted) {
     table.grid
       ..clear()
-      ..addAll(preferred);
+      ..addAll(fitted);
     autoFitFixed(table);
   }
 

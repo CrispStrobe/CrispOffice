@@ -3238,6 +3238,13 @@ class WordDeserializer {
           'autofit' => false,
           _ => null,
         };
+        table.properties.contentAutoFit =
+            table.properties.fixedLayout == false &&
+            reader.getAttribute(
+                  WordTablePropertyIo.contentAutoFitAttribute,
+                  namespaceUri: WordTablePropertyIo.contentAutoFitNamespace,
+                ) ==
+                '1';
       } else if (nativeContainer &&
           reader.namespaceUri == OfficeNamespaces.w &&
           reader.localName == 'tblCellSpacing') {

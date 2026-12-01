@@ -1530,6 +1530,13 @@ void main() {
         File(
           '$dir/crisp-autofit-contents.pdf',
         ).writeAsBytesSync(OfficePdfExport.word(document));
+        table.properties.contentAutoFit = true;
+        File(
+          '$dir/continuous-autofit.docx',
+        ).writeAsBytesSync(WordSerializer().writeBytes(document));
+        File(
+          '$dir/continuous-autofit.odt',
+        ).writeAsBytesSync(OdtDocumentWriter.writeBytes(document));
       }
     },
   );
@@ -1575,6 +1582,97 @@ void main() {
       expect(engine.layout(WmlDocument(sections: [section])).pages, isNotEmpty);
     },
   );
+
+  test('continuous table fit is pure and agrees across incremental layout', () {
+    final run = WmlRun(text: 'Short');
+    final p = WmlParagraph(inlines: [run]);
+    final table = WmlTable(
+      grid: [110, 110],
+      properties: WmlTableProps(
+        fixedLayout: false,
+        contentAutoFit: true,
+        borders: false,
+      ),
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(blocks: [p]),
+            WmlTableCell(),
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlParagraph(inlines: [WmlRun(text: 'Before table')]),
+            table,
+            WmlParagraph(inlines: [WmlRun(text: 'After table')]),
+          ],
+        ),
+      ],
+    );
+    final engine = WordLayoutEngine(
+      font: null,
+      measure: (_, point, _) => point,
+    );
+    final initial = engine.layout(doc);
+    final original = initial.contentFitGrids[table]!;
+    expect(original, [63, 36]);
+    run.text = 'Significantly longer';
+    final changed = engine.layout(
+      doc,
+      updateFields: false,
+      reuse: initial,
+      dirtyParagraphs: {p},
+    );
+    final again = WordLayoutEngine(
+      font: null,
+      measure: (_, point, _) => point,
+    ).layout(doc, updateFields: false);
+    expect(changed.contentFitGrids[table], again.contentFitGrids[table]);
+    expect(changed.contentFitGrids[table]!.first, greaterThan(original.first));
+    expect(table.grid, [110, 110]);
+
+    run.text = 'A';
+    final smaller = engine.layout(
+      doc,
+      updateFields: false,
+      reuse: changed,
+      dirtyParagraphs: {p},
+    );
+    expect(smaller.contentFitGrids[table], [36, 36]);
+  });
+
+  test('an unmarked native AutoFit layout keeps its authored grid', () {
+    final table = WmlTable(
+      grid: [90],
+      properties: WmlTableProps(fixedLayout: false),
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(
+              blocks: [
+                WmlParagraph(inlines: [WmlRun(text: 'W' * 40)]),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    final reopened = WordDeserializer().readBytes(
+      WordSerializer().writeBytes(doc),
+    );
+    final layout = WordLayoutEngine(font: null).layout(reopened);
+    expect(layout.contentFitGrids, isEmpty);
+    expect(_cells(reopened).single.width, 90);
+  });
 
   test('relative layout scales the grid and DOCX preserves table metadata', () {
     final document = _relativeDocument();

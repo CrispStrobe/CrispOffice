@@ -6,13 +6,16 @@ import 'word_property_io.dart';
 
 /// Preserve direct table properties separately from resolved style values.
 abstract final class WordTablePropertyIo {
+  static const contentAutoFitNamespace = 'urn:crispoffice:xmlns:word-table:1.0';
+  static const contentAutoFitAttribute = 'fit-contents';
+
   static Map<String, String> values(
     WmlTableProps properties,
   ) => <String, String>{
     'tblStyle': '${properties.styleId}',
     'tblLook': '${properties.styleLook.nativeMask}',
     'tblW': '${properties.preferredWidthPercent}',
-    'tblLayout': '${properties.fixedLayout}',
+    'tblLayout': '${properties.fixedLayout}|${properties.reflowsToContents}',
     'tblCaption': '${properties.title}',
     'tblDescription': '${properties.description}',
     'bidiVisual': '${properties.rightToLeft}',
@@ -357,11 +360,21 @@ abstract final class WordTablePropertyIo {
     }
     // Fresh native tables own their scalar value, including zero. Imported
     // values are emitted only when changed by the sparse merge in write().
-    if (properties.fixedLayout case final fixed?) {
+    if ((properties.reflowsToContents ? false : properties.fixedLayout)
+        case final fixed?) {
       writer.writeEmptyElement(
         'tblLayout',
         prefix: 'w',
-        attributes: {'w:type': fixed ? 'fixed' : 'autofit'},
+        attributes: {
+          'w:type': fixed ? 'fixed' : 'autofit',
+          if (properties.reflowsToContents) ...{
+            'xmlns:crisp': contentAutoFitNamespace,
+            'xmlns:mc':
+                'http://schemas.openxmlformats.org/markup-compatibility/2006',
+            'mc:Ignorable': 'crisp',
+            'crisp:$contentAutoFitAttribute': '1',
+          },
+        },
       );
     }
     writer.writeStartElement('tblCellMar', prefix: 'w');

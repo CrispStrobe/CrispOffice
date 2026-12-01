@@ -856,6 +856,7 @@ final class _OdtReader {
           odtCrispTableNamespace: {
             odtCellSpacingTwips,
             odtCollapseUnspacedRows,
+            odtContentAutoFit,
           },
         });
         _empty(props);
@@ -871,6 +872,11 @@ final class _OdtReader {
             case final collapse?) {
           if (collapse != 'true' && collapse != 'false') _unsupported(props);
           collapseUnspacedRows = collapse == 'true';
+        }
+        if (_attr(props, odtContentAutoFit, odtCrispTableNamespace)
+            case final fit?) {
+          if (fit != 'true' && fit != 'false') _unsupported(props);
+          table.properties.contentAutoFit = fit == 'true';
         }
         if (_attr(props, 'writing-mode', _style) case final mode?) {
           switch (mode) {
@@ -1182,7 +1188,7 @@ final class _OdtReader {
     if (tableWidth != null &&
         !fillWidth &&
         table.properties.preferredWidthPercent == null) {
-      table.properties.fixedLayout = true;
+      table.properties.fixedLayout = !table.properties.contentAutoFit;
     }
     OdtTableBorder? border;
     var mixedBorders = false;

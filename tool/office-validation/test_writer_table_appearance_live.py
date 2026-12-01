@@ -82,12 +82,14 @@ def main():
         docx_pdf = work / "docx-pdf"
         odt_pdf = work / "odt-pdf"
         if args.autofit:
-            convert(docx_pdf, "pdf", "autofit-contents.docx")
-            convert(odt_pdf, "pdf", "autofit-contents.odt")
+            convert(docx_pdf, "pdf", "autofit-contents.docx", "continuous-autofit.docx")
+            convert(odt_pdf, "pdf", "autofit-contents.odt", "continuous-autofit.odt")
             for path in [
                 fixtures / "crisp-autofit-contents.pdf",
                 docx_pdf / "autofit-contents.pdf",
                 odt_pdf / "autofit-contents.pdf",
+                docx_pdf / "continuous-autofit.pdf",
+                odt_pdf / "continuous-autofit.pdf",
             ]:
                 check_autofit(path)
             return

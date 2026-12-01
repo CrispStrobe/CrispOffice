@@ -800,7 +800,11 @@ class LaidOutDocument {
     required List<LaidOutPage> pages,
     required this.pageSize,
     this.isPreview = false,
+    this.contentFitGrids = const {},
   }) : pages = List.unmodifiable(pages);
+
+  /// Grids measured during this pass. Reused pages keep the prior grid.
+  final Map<WmlTable, List<double>> contentFitGrids;
 
   /// A published prefix of an opening layout. Its metrics are still in use
   /// by the paginator and must not be modified for painting.
@@ -1736,6 +1740,12 @@ class WordLayoutEngine {
   /// Last line breaks per paragraph (see [_BreakCache]).
   final Expando<_BreakCache> _breakCache = Expando<_BreakCache>();
 
+  final _contentFitGrids = <WmlTable, (double, List<double>)>{};
+  var _contentWidths =
+      Expando<
+        ({String text, double limit, double page, double tab, double width})
+      >();
+
   /// True while laying out a block an incremental layout proved unchanged.
   bool _breakCacheReadable = false;
 
@@ -1885,7 +1895,15 @@ class WordLayoutEngine {
     }
   }
 
-  void _prepareLayout(WmlDocument document, {required bool updateFields}) {
+  void _prepareLayout(
+    WmlDocument document, {
+    required bool updateFields,
+    bool retainContentMetrics = false,
+  }) {
+    if (!retainContentMetrics || !identical(_layoutDoc, document)) {
+      _contentWidths = Expando();
+    }
+    _contentFitGrids.clear();
     _layoutDoc = document;
     _footnotesById.clear();
     for (final note in document.footnotes) {
@@ -2043,6 +2061,11 @@ class WordLayoutEngine {
     return LaidOutDocument(
       pages: pages,
       pageSize: document.sections.first.pageSize,
+      contentFitGrids: _contentFitGrids.isEmpty
+          ? const {}
+          : Map.unmodifiable(
+              _contentFitGrids.map((table, fit) => MapEntry(table, fit.$2)),
+            ),
     ).._incremental = state;
   }
 
@@ -2119,7 +2142,10 @@ class WordLayoutEngine {
       lastCandidate = n - suffix;
       lastOffset = n - m;
     }
-    _prepareLayout(document, updateFields: false);
+    _prepareLayout(document, updateFields: false, retainContentMetrics: true);
+    for (final paragraph in dirtyParagraphs) {
+      _contentWidths[paragraph] = null;
+    }
     final _NoteState? oldNotes = old.notes;
     if (oldNotes != null) {
       // Labels in the body, note stories and their placement are valid only
@@ -2799,28 +2825,56 @@ class WordLayoutEngine {
       table,
       WordTableAutoFit.contents,
       contentWidth: contentWidth,
-      measureBlock: (block) {
-        if (block is! WmlParagraph) return null;
-        var width = 0.0;
-        _layoutParagraph(
-          block,
-          section,
-          [],
-          [],
-          [],
-          0,
-          0,
-          0,
-          originX: 0,
-          maxWidthOverride: contentWidth,
-          allowBreak: false,
-          measureBody: true,
-          wrapText: false,
-          onIntrinsicWidth: (value) => width = value,
-        );
-        return width;
-      },
+      measureBlock: (block) => block is WmlParagraph
+          ? _measureContentWidth(block, section, contentWidth)
+          : null,
     );
+  }
+
+  double _measureContentWidth(
+    WmlParagraph paragraph,
+    WmlSection section,
+    double contentWidth, {
+    bool memoize = false,
+  }) {
+    final text = memoize ? paragraph.text : '';
+    final tab = _defaultTabWidth;
+    final page = section.pageSize.width;
+    final cached = memoize ? _contentWidths[paragraph] : null;
+    if (cached != null &&
+        cached.text == text &&
+        cached.limit == contentWidth &&
+        cached.page == page &&
+        cached.tab == tab) {
+      return cached.width;
+    }
+    var width = 0.0;
+    _layoutParagraph(
+      paragraph,
+      section,
+      [],
+      [],
+      [],
+      0,
+      0,
+      0,
+      originX: 0,
+      maxWidthOverride: contentWidth,
+      allowBreak: false,
+      measureBody: true,
+      wrapText: false,
+      onIntrinsicWidth: (value) => width = value,
+    );
+    if (memoize) {
+      _contentWidths[paragraph] = (
+        text: text,
+        limit: contentWidth,
+        page: page,
+        tab: tab,
+        width: width,
+      );
+    }
+    return width;
   }
 
   List<double> _columnWidths(
@@ -2828,11 +2882,31 @@ class WordLayoutEngine {
     WmlSection section, [
     double? maxWidth,
   ]) {
-    final int columns = WordTable.columnCount(
-      table,
-      includeOmitted: true,
-    ).clamp(1, 64);
+    final authoredColumns = WordTable.columnCount(table, includeOmitted: true);
+    final columns = authoredColumns.clamp(1, 64);
     final storyWidth = maxWidth ?? section.contentWidth;
+    if (table.properties.reflowsToContents &&
+        authoredColumns == columns &&
+        !identical(table, _captureTallCells?.table) &&
+        !WordTable.hasRowOmissions(table)) {
+      final previous = _contentFitGrids[table];
+      if (previous != null && previous.$1 == storyWidth) {
+        return previous.$2;
+      }
+      final widths = List<double>.unmodifiable(
+        WordTable.contentFitGrid(
+          table,
+          contentWidth: storyWidth,
+          measureBlock: (block) => block is WmlParagraph
+              ? _measureContentWidth(block, section, storyWidth, memoize: true)
+              : null,
+        ),
+      );
+      if (widths.isNotEmpty) {
+        _contentFitGrids[table] = (storyWidth, widths);
+        return widths;
+      }
+    }
     final relative = table.properties.preferredWidthPercent;
     final available = relative == null
         ? storyWidth

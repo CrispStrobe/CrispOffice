@@ -997,6 +997,7 @@ class WmlTableProps {
     this.styleId,
     this.preferredWidthPercent,
     this.fixedLayout,
+    this.contentAutoFit = false,
     this.leadingIndent,
     this.title,
     this.description,
@@ -1057,6 +1058,12 @@ class WmlTableProps {
   /// Native layout mode. Null leaves the declaration absent.
   bool? fixedLayout;
 
+  /// Recompute the grid when this explicitly fitted table's content changes.
+  bool contentAutoFit;
+
+  bool get reflowsToContents =>
+      contentAutoFit && fixedLayout != true && preferredWidthPercent == null;
+
   /// Direct DOCX indent from the table's leading margin, in points.
   double? leadingIndent;
 
@@ -1084,6 +1091,7 @@ class WmlTableProps {
           styleId: styleId,
           preferredWidthPercent: preferredWidthPercent,
           fixedLayout: fixedLayout,
+          contentAutoFit: contentAutoFit,
           leadingIndent: leadingIndent,
           title: title,
           description: description,

@@ -1077,6 +1077,15 @@ class WordEditorController extends OfficeController {
     LaidOutDocument value, {
     bool sourceParagraphsAreLive = true,
   }) {
+    if (sourceParagraphsAreLive) {
+      for (final entry in value.contentFitGrids.entries) {
+        final table = entry.key;
+        if (table.properties.reflowsToContents &&
+            !listEquals(table.grid, entry.value)) {
+          WordTable.applyContentFitGrid(table, entry.value);
+        }
+      }
+    }
     _documentLaidOut = value;
     _layoutSourceParagraphsAreLive = sourceParagraphsAreLive;
     _bodyVisualNavigation = null;
@@ -3552,20 +3561,15 @@ class WordEditorController extends OfficeController {
     if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
       return;
     }
-    if (table.properties.preferredWidthPercent != null) {
-      _setTableGridWidths(table, displayedTableGridWidths(table));
-      table.properties.preferredWidthPercent = null;
-    }
-    while (table.grid.length <= col) {
-      table.grid.add(120);
-    }
-    table.grid[col] = width.clamp(24, 900);
-    for (final WmlTableRow row in table.rows) {
-      final int? i = WordTable.cellIndexAtGrid(row, col);
-      if (i != null && WordTable.spanOf(row.cells[i]) == 1) {
-        row.cells[i].width = table.grid[col];
-      }
-    }
+    final widths =
+        table.properties.preferredWidthPercent != null ||
+            table.properties.reflowsToContents
+        ? displayedTableGridWidths(table)
+        : _tableGridWidths(table);
+    if (col < 0 || col >= widths.length || !width.isFinite) return;
+    widths[col] = width.clamp(24, 900);
+    _setTableGridWidths(table, widths);
+    table.properties.preferredWidthPercent = null;
     relayout();
     notifyListeners();
   }
@@ -3709,9 +3713,9 @@ class WordEditorController extends OfficeController {
       } else {
         WordTable.autoFit(target, mode, contentWidth: available);
       }
-      target.properties.preferredWidthPercent = mode == WordTableAutoFit.window
-          ? 100
-          : null;
+      target.properties
+        ..preferredWidthPercent = mode == WordTableAutoFit.window ? 100 : null
+        ..contentAutoFit = mode == WordTableAutoFit.contents;
     }, (_) {});
   }
 
@@ -3807,6 +3811,9 @@ class WordEditorController extends OfficeController {
           ..rightToLeft = rightToLeft;
         if (styleLook != null) table.properties.styleLook = styleLook;
         if (relativeWidth != null || width != null) {
+          if (width == null && percent != null) {
+            table.properties.contentAutoFit = false;
+          }
           table.properties.preferredWidthPercent =
               width == null && percent != null
               ? (percent * 50).round() / 50
@@ -4026,6 +4033,11 @@ class WordEditorController extends OfficeController {
   }
 
   void _setTableGridWidths(WmlTable table, List<double> widths) {
+    if (table.properties.contentAutoFit) {
+      table.properties
+        ..contentAutoFit = false
+        ..fixedLayout = true;
+    }
     final previous = _tableGridWidths(table);
     table.grid
       ..clear()

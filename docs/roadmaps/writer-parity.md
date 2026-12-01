@@ -1373,15 +1373,32 @@ PDF through `test/word_table_appearance_test.dart` with
 `CRISP_WRITER_AUTOFIT_DIR`. Run
 `tool/office-validation/test_writer_table_appearance_live.py --autofit`.
 
+### Continuous AutoFit to Contents
+
+- Selecting AutoFit to Contents keeps the body table responsive to edits.
+  Columns can grow and shrink within the story width. Incremental layout
+  reuses measured widths for unchanged paragraphs in the table.
+- Manual column sizing freezes the displayed widths. Undo restores the prior
+  sizing mode. AutoFit to Window keeps its separate percentage-based sizing.
+- DOCX and ordinary ODT retain the latest grid and the CrispOffice setting.
+  Imported DOCX with native AutoFit and no CrispOffice setting keeps its
+  authored grid. Matching more native preferred-width behavior remains open.
+- Passed 649 engine tests, 65 editor tests, and the native macOS ribbon
+  test, including reflow while typing and undo. LibreOffice rendered the
+  marked DOCX and ODT fixture at 231 and 230 points respectively, matching
+  the corresponding unmarked exports.
+- The fixture generator writes both marked files alongside the original
+  fixture. The AutoFit live harness validates all four external renderings.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Audit the remaining `nil`, authored covered
    stroke, and right-to-left continuation differences across renderers.
-   Validate numeric spacing exchange with external writers. Implement
-   continuous content-driven AutoFit and refine the native preferred-width
-   and mixed-spacing rules across apps.
+   Validate numeric spacing exchange with external writers. Refine native
+   preferred-width and mixed-spacing rules across apps, including fitting
+   nested tables together with their parent and tables with omitted columns.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, Boolean values inside general arithmetic,

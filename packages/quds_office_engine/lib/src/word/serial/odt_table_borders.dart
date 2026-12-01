@@ -4,6 +4,7 @@ import '../model/word_table_double_border.dart';
 const odtCrispTableNamespace = 'urn:crispoffice:xmlns:odf-table:1.0';
 const odtCellSpacingTwips = 'cell-spacing-twips';
 const odtCollapseUnspacedRows = 'collapse-unspaced-rows';
+const odtContentAutoFit = 'fit-contents';
 
 /// One stroke shared by ODF and native Word cells.
 ///

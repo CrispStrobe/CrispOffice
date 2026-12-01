@@ -175,6 +175,89 @@ void main() {
     expect(inner.grid, [50, 60]);
   });
 
+  test('contents fit follows edits and survives DOCX and ODT reopen', () async {
+    final text = _paragraph('A');
+    final table = WmlTable(
+      grid: [120, 110],
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(blocks: [text]),
+            WmlTableCell(blocks: [_paragraph('B')]),
+          ],
+        ),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    controller.autoFitTable(WordTableAutoFit.contents, table: table);
+    expect(table.properties.reflowsToContents, isTrue);
+    final narrow = table.grid.first;
+    controller.caret
+      ..paragraphIndex = 0
+      ..logicalIndex = 1
+      ..collapseSelection();
+    controller.insertText('Wide label for sales and invoices');
+    final expanded = table.grid.first;
+    expect(expanded, greaterThan(narrow));
+    controller.undo();
+    expect(table.grid.first, closeTo(narrow, .001));
+    controller.redo();
+    expect(table.grid.first, closeTo(expanded, .001));
+
+    final docx = controller.saveBytes();
+    final odt = OdtDocumentWriter.writeBytes(controller.document);
+    final docxModel = WordDeserializer().readBytes(docx);
+    final odtModel = await OdtDocumentReader.readBytes(odt);
+    for (final doc in [docxModel, odtModel]) {
+      final loaded = doc.sections.single.blocks.whereType<WmlTable>().single;
+      expect(loaded.properties.reflowsToContents, isTrue);
+      expect(loaded.grid.first, closeTo(expanded, .051));
+      final editor = WordEditorController(document: doc);
+      addTearDown(editor.dispose);
+      final before = loaded.grid.first;
+      editor.caret
+        ..paragraphIndex = 0
+        ..logicalIndex = 0
+        ..collapseSelection();
+      editor.insertText('Quarterly ');
+      expect(loaded.grid.first, greaterThan(before));
+    }
+
+    controller.beginTableResize(table);
+    controller.previewTableRowHeight(table, 0, 100);
+    controller.commitTableResize(table);
+    expect(table.properties.reflowsToContents, isTrue);
+    expect(table.grid.first, closeTo(expanded, .001));
+    controller.undo();
+
+    controller.beginTableResize(table);
+    controller.previewTableColumnWidth(table, 0, expanded + 10);
+    controller.commitTableResize(table);
+    expect(table.properties.reflowsToContents, isFalse);
+    expect(table.properties.fixedLayout, isTrue);
+    final fixed = table.grid.first;
+    controller.insertText(' Costs');
+    expect(table.grid.first, fixed);
+    final fixedDocx = WordDeserializer().readBytes(controller.saveBytes());
+    final fixedTable = fixedDocx.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(fixedTable.properties.reflowsToContents, isFalse);
+    expect(fixedTable.properties.fixedLayout, isTrue);
+    expect(fixedTable.grid.first, closeTo(fixed, .051));
+    controller.undo();
+    controller.undo();
+    expect(table.properties.reflowsToContents, isTrue);
+    expect(table.grid.first, closeTo(expanded, .001));
+  });
+
   test(
     'omitted-grid edits reject before dirty state, selection or history',
     () {
