@@ -11,10 +11,14 @@ extension StudioMailAccountNavigationStrings on StudioStrings {
       _text('IMAP Inbox', 'IMAP-Posteingang', 'بريد IMAP الوارد');
   String get mailExchangeInboxTab =>
       _text('Exchange Inbox', 'Exchange-Posteingang', 'بريد Exchange الوارد');
-  String get mailAddInboxTab => _text(
-    'Add inbox tab',
-    'Posteingang-Tab hinzufügen',
-    'إضافة علامة تبويب للبريد',
+  String get mailChooseInboxAccount =>
+      _text('Mail accounts', 'E-Mail-Konten', 'حسابات البريد');
+  String get mailAddInboxAccount =>
+      _text('Add account', 'Konto hinzufügen', 'إضافة حساب');
+  String get mailUnlockSavedSignIns => _text(
+    'Unlock saved sign-ins',
+    'Gespeicherte Anmeldedaten entsperren',
+    'فتح بيانات تسجيل الدخول المحفوظة',
   );
   String get mailCloseInboxTab => _text(
     'Close inbox tab',

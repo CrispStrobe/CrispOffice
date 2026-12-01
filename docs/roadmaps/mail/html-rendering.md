@@ -48,6 +48,8 @@ Safe `<style>` blocks are retained when they contain no external resource.
 - Links call the same host approval path as the text reader.
 - Inline CID images render from validated static PNG/JPEG bytes.
 - Explicitly loaded remote images appear at the original image position.
+  A failed placeholder shows a bounded reason and offers to retry that image.
+  Moving to plain text cancels the formatted view’s outstanding load.
   Use **Load external image** for that URL or **Load all external images**
   for the remaining URLs in the open message. Inline images stay alongside
   text, and pixel dimensions, percentage width limits and centered blocks

@@ -28,6 +28,7 @@ class StudioMailRemoteMessageView extends StatefulWidget {
 class _StudioMailRemoteMessageViewState
     extends State<StudioMailRemoteMessageView> {
   StudioMailRemoteImageLoader? _pending;
+  Uri? _loadingRemoteImage;
 
   @override
   void didUpdateWidget(StudioMailRemoteMessageView oldWidget) {
@@ -35,6 +36,7 @@ class _StudioMailRemoteMessageViewState
     if (!identical(widget.controller, oldWidget.controller)) {
       _pending?.cancel();
       _pending = null;
+      _loadingRemoteImage = null;
     }
   }
 
@@ -58,18 +60,26 @@ class _StudioMailRemoteMessageViewState
         identical(_pending, loader) &&
         identical(widget.controller, reader) &&
         !reader.isDisposed;
-    setState(() => _pending = loader);
+    setState(() {
+      _pending = loader;
+      _loadingRemoteImage = only;
+    });
     try {
       final loaded = await loader.loadInto(
         reader,
         isCurrent: current,
         only: only,
       );
-      if (mounted && current()) {
-        showStudioMailImageResult(context, reader, loaded, only: only);
+      if (mounted && only == null && current() && reader.preferHtml) {
+        showStudioMailImageResult(context, reader, loaded);
       }
     } finally {
-      if (current()) setState(() => _pending = null);
+      if (current()) {
+        setState(() {
+          _pending = null;
+          _loadingRemoteImage = null;
+        });
+      }
     }
   }
 
@@ -80,8 +90,9 @@ class _StudioMailRemoteMessageViewState
     compact: widget.compact,
     messageActions: widget.messageActions,
     messageSubject: widget.messageSubject,
-    onLoadRemoteImages: _pending == null ? _load : null,
-    onLoadRemoteImage: _pending == null ? _load : null,
+    onLoadRemoteImages: _load,
+    onLoadRemoteImage: _load,
+    loadingRemoteImage: _loadingRemoteImage,
     showLoadAllImages: true,
     remoteImagesLoading: _pending != null,
   );

@@ -496,9 +496,20 @@ void main() {
         await _pump(tester);
       }
 
+      Future<void> addAccount(String provider) async {
+        await tap(_field('studio-mail-account-menu'));
+        await tap(_field('studio-mail-add-inbox-account'));
+        await tap(_field('studio-mail-add-$provider-inbox'));
+      }
+
+      Future<void> switchAccount(MailAccountId account) async {
+        await tap(_field('studio-mail-account-menu'));
+        await tap(_field('studio-mail-${account.value}-inbox-account'));
+      }
+
       await _pump(tester);
       expect(gmail.authorizations + graph.authorizations, 0);
-      await tap(_field('studio-mail-gmail-inbox-tab'));
+      await addAccount('gmail');
       await tester.enterText(_field('cloud-client-id'), 'test-google-client');
       await tester.enterText(
         _field('cloud-client-secret'),
@@ -510,7 +521,7 @@ void main() {
           .widget<MailMessageView>(find.byType(MailMessageView))
           .controller;
 
-      await tap(_field('studio-mail-graph-inbox-tab'));
+      await addAccount('graph');
       await tester.enterText(
         _field('cloud-client-id'),
         'test-microsoft-client',
@@ -518,7 +529,7 @@ void main() {
       await _connect(tester);
       expect(graph.authorizations, 1);
       expect(graph.provider, isNull);
-      await tap(_field('studio-mail-gmail-inbox-tab'));
+      await switchAccount(gmail.authLease!.account);
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(gmailReader),
@@ -530,7 +541,7 @@ void main() {
         same(gmailReader),
       );
 
-      await tap(_field('studio-mail-graph-inbox-tab'));
+      await switchAccount(graph.authLease!.account);
       await tap(find.text('Cloud message'));
       final graphReader = tester
           .widget<MailMessageView>(find.byType(MailMessageView))
@@ -541,13 +552,12 @@ void main() {
         MailProviderKind.graph,
       ]);
 
-      await tap(_field('studio-mail-imap-inbox-tab'));
-      await tap(_field('studio-mail-gmail-inbox-tab'));
+      await switchAccount(gmail.authLease!.account);
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(gmailReader),
       );
-      await tap(_field('studio-mail-graph-inbox-tab'));
+      await switchAccount(graph.authLease!.account);
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(graphReader),
@@ -558,7 +568,7 @@ void main() {
       expect(gmail.tokens.disposals, 0);
       expect(gmail.provider!.disposals, 0);
       expect(drafts.closes, 1);
-      await tap(_field('studio-mail-gmail-inbox-tab'));
+      await switchAccount(gmail.authLease!.account);
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(gmailReader),
@@ -566,8 +576,7 @@ void main() {
       expect(gmail.authorizations, 1);
       expect(gmail.provider!.reads, 1);
       expect(graph.authorizations, 1);
-      await tap(_field('studio-mail-add-inbox-tab'));
-      await tap(_field('studio-mail-add-gmail-inbox'));
+      await addAccount('gmail');
       await tester.enterText(
         _field('cloud-client-id'),
         'test-second-google-client',
@@ -593,18 +602,20 @@ void main() {
       expect(extraGmail.authorizations, 1);
       expect(extraGmail.provider!.account, isNot(gmail.provider!.account));
       expect(gmail.provider!.disposals, 0);
-      await tap(_field('studio-mail-gmail-inbox-tab'));
+      await switchAccount(gmail.authLease!.account);
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(gmailReader),
       );
-      await tap(find.widgetWithText(ChoiceChip, 'other@gmail.example'));
+      await switchAccount(extraGmail.authLease!.account);
       await tap(_field('studio-mail-close-inbox-tab'));
       expect(extraGmail.tokens.disposals, 1);
       expect(extraGmail.provider!.disposals, 1);
       expect(gmail.provider!.disposals, 0);
       expect(
-        find.widgetWithText(ChoiceChip, 'other@gmail.example'),
+        _field(
+          'studio-mail-${extraGmail.authLease!.account.value}-inbox-account',
+        ),
         findsNothing,
       );
       expect(

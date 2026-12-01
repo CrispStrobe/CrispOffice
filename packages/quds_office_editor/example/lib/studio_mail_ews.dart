@@ -120,6 +120,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.closeInboxTab = false,
     this.inboxActive = true,
     this.claimWorkspaceAccount,
+    this.workspaceAccountHeader,
   }) : cloudService = null,
        cloudAuthorizer = null,
        cloudProviderFactory = null,
@@ -148,6 +149,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.closeInboxTab = false,
     this.inboxActive = true,
     this.claimWorkspaceAccount,
+    this.workspaceAccountHeader,
   }) : autoConnectShared = false,
        cloudService = service,
        providerFactory = null;
@@ -179,6 +181,7 @@ class StudioMailEwsDialog extends StatefulWidget {
   final bool autoConnectShared;
   final StudioCredentialStorage? sharedCredentialStorage;
   final ValueChanged<StudioMailAccountNavigationTarget>? onAccountNavigation;
+  final Widget Function(String)? workspaceAccountHeader;
 
   @override
   State<StudioMailEwsDialog> createState() => _StudioMailEwsDialogState();
@@ -302,6 +305,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       storage.addListener(_sharedAccountsChanged);
       _savedExchangeAccounts = StudioMailAccountNavigationTarget.savedExchange(
         storage,
+        allowKeychainPrompt: false,
       );
     }
     if (widget.autoConnectShared &&
@@ -320,7 +324,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final storage = _sharedStorage;
     if (storage == null) return;
     final revision = storage.revision;
-    final accounts = StudioMailAccountNavigationTarget.savedExchange(storage);
+    final accounts = StudioMailAccountNavigationTarget.savedExchange(
+      storage,
+      allowKeychainPrompt: false,
+    );
     setState(() {
       _savedExchangeAccounts = accounts;
     });
@@ -4251,6 +4258,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.workspaceAccountHeader case final header?)
+              header(_email.text),
+
             if (_localAccounts != null) _localAccountsButton(),
             const Icon(Icons.cloud_outlined, size: 44),
             const SizedBox(height: 12),
@@ -4347,6 +4357,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.workspaceAccountHeader case final header?)
+              header(_email.text),
+
             if (_localAccounts != null) _localAccountsButton(),
             if (_sharedStorage != null &&
                 _localAccounts != null &&
@@ -4664,11 +4677,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                           child: Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  _sender,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                                child:
+                                    widget.workspaceAccountHeader?.call(
+                                      _sender,
+                                    ) ??
+                                    Text(
+                                      _sender,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                               ),
                               _folderArchiveButton(),
                             ],
@@ -4782,6 +4799,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final cancellation = _bulkCancellation;
     return Column(
       children: [
+        if (compact && widget.workspaceAccountHeader != null)
+          widget.workspaceAccountHeader!(_sender),
         if (compact)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),

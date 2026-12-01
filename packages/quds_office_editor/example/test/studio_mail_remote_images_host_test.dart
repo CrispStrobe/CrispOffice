@@ -131,10 +131,10 @@ final class _ImageClient extends http.BaseClient {
 
   @override
   void close() => closed = true;
-  void complete() => pending.complete(
+  void complete({int status = 200}) => pending.complete(
     http.StreamedResponse(
       Stream.value(_png),
-      200,
+      status,
       headers: {'content-type': 'image/png'},
     ),
   );
@@ -152,7 +152,7 @@ Future<void> _pump(WidgetTester tester) async {
 
 void main() {
   testWidgets(
-    'provider and saved reader load one image or all remaining images',
+    'provider and saved reader retry one failed image and load remaining images',
     (tester) async {
       final reader = MailReaderController(
         result: MailParseResult(
@@ -189,21 +189,42 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(clients, isEmpty);
-      await tester.tap(
-        find.byKey(
-          const ValueKey('mail-load-remote-https://images.invalid/second'),
-        ),
+      final second = find.byKey(
+        const ValueKey('mail-load-remote-https://images.invalid/second'),
       );
+      await tester.tap(second);
       await tester.pump();
       expect(clients.single.requests.single.url.path, '/second');
-      clients.single.complete();
-      await tester.pumpAndSettle();
-      expect(reader.presentation.images, hasLength(1));
+      expect(find.text('Loading images…'), findsOneWidget);
       expect(find.text('Load external image'), findsOneWidget);
+      clients.single.complete(status: 404);
+      await tester.pumpAndSettle();
+      expect(find.text('Image unavailable'), findsOneWidget);
+      expect(find.text('Retry external image'), findsOneWidget);
+
+      await tester.tap(second);
+      await tester.pump();
+      expect(clients.last.requests.single.url.path, '/second');
+      reader.setPreferHtml(false);
+      await tester.pumpAndSettle();
+      expect(clients.last.closed, isTrue);
+      reader.setPreferHtml(true);
+      await tester.pumpAndSettle();
+      expect(find.text('Retry external image'), findsOneWidget);
+      await tester.tap(second);
+      await tester.pump();
+      final cancelled = clients[1];
+      cancelled.complete();
+      await tester.pump();
+      expect(reader.presentation.images, isEmpty);
+      clients.last.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Retry external image'), findsNothing);
+      expect(reader.presentation.images, hasLength(1));
 
       await tester.tap(find.byTooltip('Load all external images'));
       await tester.pump();
-      expect(clients, hasLength(2));
+      expect(clients, hasLength(4));
       expect(clients.last.requests.single.url.path, '/first');
       clients.last.complete();
       await tester.pumpAndSettle();

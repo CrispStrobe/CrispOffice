@@ -5,6 +5,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart' show TaskAccountId;
 
+import 'credentials/secure_storage_macos_keychain.dart';
 import 'studio_credential_storage.dart';
 import 'studio_mail_account_navigation_strings.dart';
 import 'studio_mail_draft_store.dart';
@@ -116,6 +117,13 @@ final class StudioMailAccountNavigationTarget {
   }
 
   static Future<List<StudioMailAccountNavigationTarget>> savedExchange(
+    StudioCredentialStorage? storage, {
+    bool allowKeychainPrompt = true,
+  }) => allowKeychainPrompt
+      ? _readSavedExchange(storage)
+      : withoutStudioKeychainPrompt(() => _readSavedExchange(storage));
+
+  static Future<List<StudioMailAccountNavigationTarget>> _readSavedExchange(
     StudioCredentialStorage? storage,
   ) async {
     if (storage == null) return const [];

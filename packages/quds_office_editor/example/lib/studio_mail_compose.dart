@@ -41,6 +41,17 @@ typedef _MailToolbarState = ({
   bool canRedo,
 });
 
+typedef _MailEditState = ({
+  int body,
+  String to,
+  String cc,
+  String bcc,
+  String subject,
+  StudioMailSender? sender,
+  StudioMailThread thread,
+  StudioMailAttachments attachments,
+});
+
 /// Recipient/subject fields are host chrome. The body uses the shared Word
 /// RenderBox surface, including its IME, selection, accessibility and undo.
 class StudioMailComposeDialog extends StatefulWidget {
@@ -121,7 +132,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   StudioMailDraftProblem? _problem;
   Timer? _autosave;
   Future<bool>? _pendingSave;
-  StudioMailDraft? _lastObserved;
+  late _MailEditState _lastObserved;
   int _editRevision = 0;
   int _savedRevision = 0;
   bool _saveFailed = false;
@@ -193,8 +204,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     );
     _body.proofing.enabled = false;
     try {
-      _lastObserved = _snapshot();
-      _bodyUnsupported = !_lastObserved!.hasConsistentBody;
+      _bodyUnsupported = !_snapshot().hasConsistentBody;
     } on Object {
       _bodyUnsupported = true;
     }
@@ -202,6 +212,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       _problem = StudioMailDraftProblem.body;
       _saveFailed = widget.onSaveDraft != null;
     }
+    _lastObserved = _editState;
     for (final controller in [_to, _cc, _bcc, _subject, _body]) {
       controller.addListener(_edited);
     }
@@ -263,6 +274,12 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     try {
       final draft = _snapshot();
       if (!draft.hasConsistentBody) throw const FormatException();
+      if (_bodyUnsupported) {
+        setState(() {
+          _bodyUnsupported = false;
+          if (_problem == StudioMailDraftProblem.body) _problem = null;
+        });
+      }
       return draft;
     } on Object {
       if (mounted) {
@@ -276,40 +293,35 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     }
   }
 
+  _MailEditState get _editState => (
+    body: _body.contentRevision,
+    to: _to.text,
+    cc: _cc.text,
+    bcc: _bcc.text,
+    subject: _subject.text,
+    sender: _sender,
+    thread: _thread,
+    attachments: _attachments,
+  );
+
   void _edited() {
     if (!mounted || _replacingTemplate) return;
-    final next = _snapshotOrReport();
-    if (next == null) {
-      _autosave?.cancel();
-      _editRevision++;
-      return;
-    }
-    final recovered = _bodyUnsupported;
-    _bodyUnsupported = false;
-    final previous = _lastObserved;
-    if (!recovered &&
-        previous != null &&
-        next.to == previous.to &&
-        next.cc == previous.cc &&
-        next.bcc == previous.bcc &&
-        next.subject == previous.subject &&
-        next.body == previous.body &&
-        next.richBody?.html == previous.richBody?.html &&
-        next.sender == previous.sender &&
-        next.thread.inReplyTo == previous.thread.inReplyTo &&
-        next.thread.references == previous.thread.references &&
-        identical(next.attachments, previous.attachments)) {
-      // Selection changes still update formatting and Undo/Redo controls.
-      _refreshToolbar();
-      return;
-    }
+    _refreshToolbar();
+    final next = _editState;
+    if (next == _lastObserved) return;
+    final wasSaved = _savedRevision == _editRevision;
     _lastObserved = next;
     _editRevision++;
-    setState(() {
-      _richFeedback = null;
-      if (_problem == StudioMailDraftProblem.body) _problem = null;
-      _saveFailed = false;
-    });
+    // Typing, selection and viewport notifications must not traverse the
+    // document or rebuild dialog chrome for every keystroke.
+    if (_richFeedback != null ||
+        _saveFailed ||
+        (wasSaved && widget.onSaveDraft != null)) {
+      setState(() {
+        _richFeedback = null;
+        _saveFailed = false;
+      });
+    }
     if (widget.onSaveDraft == null) return;
     _autosave?.cancel();
     // A late IME/editor notification remains part of the next immutable save,
@@ -326,11 +338,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       return _pendingSave ?? Future<bool>.value(false);
     }
     final save = widget.onSaveDraft;
-    if (_bodyUnsupported) return Future.value(false);
     if (save == null) return Future.value(true);
     final pending = _pendingSave;
     if (pending != null) return pending;
-    if (_savedRevision == _editRevision) return Future.value(true);
+    if (_savedRevision == _editRevision) return Future.value(!_bodyUnsupported);
     final future = _saveLatest(save);
     _pendingSave = future;
     if (mounted) setState(() {});
@@ -345,7 +356,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       while (mounted && _savedRevision != _editRevision) {
         _body.commitPendingEdits();
         final revision = _editRevision;
-        final snapshot = _snapshot();
+        final snapshot = _snapshotOrReport();
+        if (snapshot == null) return false;
         await save(snapshot);
         _savedRevision = revision;
       }
@@ -1936,6 +1948,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     );
   }
 
+  static void _viewportChanged() {}
+
   Widget _composeEditor() => DecoratedBox(
     decoration: BoxDecoration(
       border: Border.all(color: Theme.of(context).dividerColor),
@@ -1949,6 +1963,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
           focusNode: _bodyFocus,
           enableLiveProofing: false,
           showReviewStatus: false,
+          trimTrailingPageWhitespace: true,
+          // Word's viewport changes repaint the canvas. Mail has no page or
+          // zoom chrome to rebuild in response.
+          onViewportChanged: _viewportChanged,
           onPasteOverride: _pasteBody,
           toolbarBuilder: (_, _) => const SizedBox.shrink(),
           statusBarBuilder: (_, _) => const SizedBox.shrink(),

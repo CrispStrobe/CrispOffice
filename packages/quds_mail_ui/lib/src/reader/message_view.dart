@@ -43,6 +43,7 @@ class MailMessageView extends StatefulWidget {
     this.onLoadRemoteImage,
     this.showLoadAllImages = false,
     this.remoteImagesLoading = false,
+    this.loadingRemoteImage,
     this.richHtml = false,
     this.messageActions = const [],
     this.messageSubject,
@@ -62,6 +63,7 @@ class MailMessageView extends StatefulWidget {
   final ValueChanged<Uri>? onLoadRemoteImage;
   final bool showLoadAllImages;
   final bool remoteImagesLoading;
+  final Uri? loadingRemoteImage;
 
   /// Render the sanitized HTML body with the bounded rich renderer. Hosts opt
   /// in explicitly; the default text surface remains available for find/copy.
@@ -494,7 +496,9 @@ class _MailMessageViewState extends State<MailMessageView> {
                     size: 20,
                   ),
                   label: labels.loadAllExternalImages,
-                  onPressed: widget.onLoadRemoteImages,
+                  onPressed: widget.remoteImagesLoading
+                      ? null
+                      : widget.onLoadRemoteImages,
                 ),
               if (!rich)
                 MailReaderAction(
@@ -723,6 +727,9 @@ class _MailMessageViewState extends State<MailMessageView> {
                                       : _openLink,
                                   onLoadRemoteImages: widget.onLoadRemoteImages,
                                   onLoadRemoteImage: widget.onLoadRemoteImage,
+                                  remoteImageFailures:
+                                      controller.remoteImageFailures,
+                                  loadingRemoteImage: widget.loadingRemoteImage,
                                   remoteImagesLoading:
                                       widget.remoteImagesLoading,
                                   labels: labels,

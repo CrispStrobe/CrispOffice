@@ -212,6 +212,8 @@ abstract final class PaintRunText {
     LaidOutLine line,
     String paragraph, {
     String? themeFamily,
+    // If supplied, returns an already laid-out painter owned by the caller.
+    TextPainter Function(String text, LaidOutGlyph first)? reusePainter,
   }) {
     // Fitted lines already use the host shaper's advances at the cell scale.
     if (line.glyphs.isEmpty || line.horizontalScale != 1) {
@@ -238,17 +240,16 @@ abstract final class PaintRunText {
         start = end;
         continue;
       }
-      final TextPainter painter = painterFor(
-        text: text,
-        first: first,
-        themeFamily: themeFamily,
-      );
+      final cached = reusePainter?.call(text, first);
+      final painter =
+          cached ??
+          painterFor(text: text, first: first, themeFamily: themeFamily);
       try {
-        painter.layout();
+        if (cached == null) painter.layout();
         _placeRun(run, painter, text, paragraph, x);
         x += painter.width;
       } finally {
-        painter.dispose();
+        if (cached == null) painter.dispose();
       }
       start = end;
     }

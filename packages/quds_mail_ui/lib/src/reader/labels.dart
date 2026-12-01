@@ -1,5 +1,14 @@
 import 'package:quds_mail_core/quds_mail_core.dart';
 
+/// Safe categories a host can report without exposing a URL or server reply.
+enum MailRemoteImageFailure {
+  unavailable,
+  timedOut,
+  unsupported,
+  limitExceeded,
+  redirectBlocked,
+}
+
 /// User-visible text and formatting of the reader.
 ///
 /// The defaults are English. Hosts with other UI languages subclass this
@@ -50,6 +59,16 @@ class MailReaderLabels {
   };
 
   String get loadExternalImage => 'Load external image';
+  String get retryExternalImage => 'Retry external image';
+  String externalImageFailure(MailRemoteImageFailure failure) =>
+      switch (failure) {
+        MailRemoteImageFailure.unavailable => 'Image unavailable',
+        MailRemoteImageFailure.timedOut => 'Image request timed out',
+        MailRemoteImageFailure.unsupported => 'Unsupported or damaged image',
+        MailRemoteImageFailure.limitExceeded =>
+          'Image exceeds the reader limits',
+        MailRemoteImageFailure.redirectBlocked => 'Image redirect blocked',
+      };
   String get loadAllExternalImages => 'Load all external images';
   String get loadingExternalImages => 'Loading images…';
   String get externalImageBlocked => 'External image blocked';

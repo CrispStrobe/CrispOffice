@@ -91,6 +91,43 @@ class StudioMailReaderLabels extends MailReaderLabels {
   String get loadExternalImage =>
       _t('Load external image', 'Externes Bild laden', 'تحميل الصورة الخارجية');
   @override
+  String get retryExternalImage => _t(
+    'Retry external image',
+    'Externes Bild erneut laden',
+    'إعادة تحميل الصورة الخارجية',
+  );
+
+  @override
+  String externalImageFailure(MailRemoteImageFailure failure) =>
+      switch (failure) {
+        MailRemoteImageFailure.unavailable => _t(
+          'Image unavailable',
+          'Bild nicht verfügbar',
+          'الصورة غير متاحة',
+        ),
+        MailRemoteImageFailure.timedOut => _t(
+          'Image request timed out',
+          'Zeitlimit beim Laden des Bildes erreicht',
+          'انتهت مهلة تحميل الصورة',
+        ),
+        MailRemoteImageFailure.unsupported => _t(
+          'Unsupported or damaged image',
+          'Nicht unterstütztes oder beschädigtes Bild',
+          'الصورة غير مدعومة أو تالفة',
+        ),
+        MailRemoteImageFailure.limitExceeded => _t(
+          'Image exceeds the reader limits',
+          'Bild überschreitet die Anzeigegrenzen',
+          'تتجاوز الصورة حدود العرض',
+        ),
+        MailRemoteImageFailure.redirectBlocked => _t(
+          'Image redirect blocked',
+          'Bildweiterleitung blockiert',
+          'تم حظر إعادة توجيه الصورة',
+        ),
+      };
+
+  @override
   String get loadAllExternalImages => _t(
     'Load all external images',
     'Alle externen Bilder laden',

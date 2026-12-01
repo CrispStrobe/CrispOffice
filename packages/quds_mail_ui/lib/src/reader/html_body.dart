@@ -24,6 +24,8 @@ class MailHtmlMessageBody extends StatelessWidget {
     this.onLoadRemoteImages,
     this.onLoadRemoteImage,
     this.remoteImagesLoading = false,
+    this.loadingRemoteImage,
+    this.remoteImageFailures = const {},
     this.selectionProvidedByAncestor = false,
     this.labels = const MailReaderLabels(),
   });
@@ -34,6 +36,8 @@ class MailHtmlMessageBody extends StatelessWidget {
   final VoidCallback? onLoadRemoteImages;
   final ValueChanged<Uri>? onLoadRemoteImage;
   final bool remoteImagesLoading;
+  final Uri? loadingRemoteImage;
+  final Map<Uri, MailRemoteImageFailure> remoteImageFailures;
 
   /// Use an ancestor selection region so it can also register the scroll view.
   final bool selectionProvidedByAncestor;
@@ -51,9 +55,14 @@ class MailHtmlMessageBody extends StatelessWidget {
       // replaced instead of keeping the widget captured on first paint.
       rebuildTriggers: [
         remoteImagesLoading,
+        loadingRemoteImage,
+        remoteImageFailures,
+        presentation.remoteImageUrls,
         onLoadRemoteImages,
         onLoadRemoteImage,
         labels.loadExternalImage,
+        labels.retryExternalImage,
+        ...MailRemoteImageFailure.values.map(labels.externalImageFailure),
         labels.externalImageBlocked,
         labels.loadingExternalImages,
         for (final image in presentation.images) image.attachment,
@@ -83,14 +92,25 @@ class MailHtmlMessageBody extends StatelessWidget {
                 colon + 1,
               );
             }
+            final source = element.attributes['data-mail-remote'];
+            final uri = source == null ? null : Uri.tryParse(source);
+            final eligible = presentation.remoteImageUrls.contains(uri);
             final image = _MailHtmlImage(
               element: element,
               style: style,
               images: images,
               textStyle: textStyle,
-              onLoadRemoteImages: onLoadRemoteImages,
-              onLoadRemoteImage: onLoadRemoteImage,
-              remoteImagesLoading: remoteImagesLoading,
+              onLoad: !eligible
+                  ? null
+                  : onLoadRemoteImage == null
+                  ? onLoadRemoteImages
+                  : () => onLoadRemoteImage!(uri!),
+              loading:
+                  eligible &&
+                  remoteImagesLoading &&
+                  (loadingRemoteImage == null || loadingRemoteImage == uri),
+              enabled: !remoteImagesLoading,
+              failure: remoteImageFailures[uri],
               labels: labels,
             );
             final centered =
@@ -151,9 +171,10 @@ class _MailHtmlImage extends StatelessWidget {
     required this.style,
     required this.images,
     this.textStyle,
-    this.onLoadRemoteImages,
-    this.onLoadRemoteImage,
-    this.remoteImagesLoading = false,
+    required this.onLoad,
+    required this.loading,
+    required this.enabled,
+    required this.failure,
     this.labels = const MailReaderLabels(),
   });
 
@@ -161,9 +182,10 @@ class _MailHtmlImage extends StatelessWidget {
   final Map<String, String> style;
   final _MailHtmlImages images;
   final TextStyle? textStyle;
-  final VoidCallback? onLoadRemoteImages;
-  final ValueChanged<Uri>? onLoadRemoteImage;
-  final bool remoteImagesLoading;
+  final VoidCallback? onLoad;
+  final bool loading;
+  final bool enabled;
+  final MailRemoteImageFailure? failure;
   final MailReaderLabels labels;
 
   @override
@@ -182,18 +204,22 @@ class _MailHtmlImage extends StatelessWidget {
     final image = images.find(cid, remote);
     if (image == null) {
       final isRemote = remote != null;
-      final uri = isRemote ? Uri.tryParse(remote) : null;
-      final onLoad = uri != null && onLoadRemoteImage != null
-          ? () => onLoadRemoteImage!(uri)
-          : onLoadRemoteImages;
+      final reason = failure == null
+          ? null
+          : labels.externalImageFailure(failure!);
       final label = isRemote
-          ? remoteImagesLoading
+          ? loading
                 ? labels.loadingExternalImages
                 : onLoad == null
                 ? labels.externalImageBlocked
-                : labels.loadExternalImage
+                : reason == null
+                ? labels.loadExternalImage
+                : labels.retryExternalImage
           : (alt == null || alt.isEmpty ? 'Inline image unavailable' : alt);
-      final placeholder = Container(
+      final style = textStyle?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      );
+      Widget placeholder = Container(
         constraints: const BoxConstraints(maxWidth: 420),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
@@ -214,17 +240,22 @@ class _MailHtmlImage extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             Flexible(
-              child: Text(
-                label,
-                style: textStyle?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (reason != null && !loading) Text(reason, style: style),
+                  Text(label, style: style),
+                ],
               ),
             ),
           ],
         ),
       );
-      if (isRemote && onLoad != null && !remoteImagesLoading) {
+      if (isRemote && alt != null && alt.isNotEmpty) {
+        placeholder = Tooltip(message: alt, child: placeholder);
+      }
+      if (onLoad != null && enabled && !loading) {
         return InkWell(
           key: ValueKey<String>('mail-load-remote-$remote'),
           onTap: onLoad,

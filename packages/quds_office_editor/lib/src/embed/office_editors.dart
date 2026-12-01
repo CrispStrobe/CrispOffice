@@ -226,6 +226,7 @@ class QudsWordEditor extends StatefulWidget {
     this.enableImageDrop = false,
     this.fileDropBuilder,
     this.onViewportChanged,
+    this.trimTrailingPageWhitespace = false,
     this.onImageDropRejected,
     this.onSelectionChanged,
     this.onCommentContextMenuRequested,
@@ -290,6 +291,9 @@ class QudsWordEditor extends StatefulWidget {
 
   /// Handles pointer-driven page and zoom changes independently of edits.
   final VoidCallback? onViewportChanged;
+
+  /// Limit scrolling past the final line on a disposable compose surface.
+  final bool trimTrailingPageWhitespace;
 
   /// Called when a drop contains an image the editor cannot embed.
   final VoidCallback? onImageDropRejected;
@@ -1693,6 +1697,8 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                                       _c.zoteroFieldContext?.sourceRanges ??
                                       const <WordZoteroFieldSelectionRange>[],
                                   viewport: _c.viewport,
+                                  trimTrailingPageWhitespace:
+                                      widget.trimTrailingPageWhitespace,
                                   config: config,
                                   hasFocus:
                                       !_c.isEditingComment &&

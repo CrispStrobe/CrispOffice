@@ -9,9 +9,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 ## Current behavior
 
 - Native Studio Mail can open multiple accounts for each of IMAP/SMTP,
-  Exchange, Gmail and Microsoft 365. Use **+** in the tab strip to configure
-  another account or the saved account chooser to open an existing account.
-  Each tab retains its own folder, query, reader, drafts and Outbox.
+  Exchange, Gmail and Microsoft 365. The account menu in the folder pane
+  lists open and configured accounts, including accounts outside the restored
+  layout. **Add account** opens provider setup. Each open account retains its
+  own folder, query, reader, drafts and Outbox.
 - IMAP/SMTP has a remembered credential catalog. Exchange can save a
   Mail-entered password with explicit consent after a verified sign-in.
   Choose an Exchange account, select its authentication method and use
@@ -38,9 +39,9 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   images and more layout combinations with representative mail.
 - Implemented separate commands to load one image or all outstanding images
   in the open message. The reader shows a placeholder while blocked or
-  loading, and the host reports failures. Add per-image failure details and
-  direct retry for the affected image. Keep authorization scoped to the open
-  message. A future sender override needs an explicit, reversible setting
+  loading. Each failed placeholder shows its reason and offers a retry for
+  that URL. Switching to plain text cancels its pending image request. Keep
+  authorization scoped to the open message. A future sender override needs an explicit, reversible setting
   and a separate privacy decision.
 - Continue to pass only inert HTML and validated bytes to the renderer.
   Keep bounded downloads, deadlines, redirect and destination checks,
@@ -68,6 +69,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   Exchange setup screen. Switching to it still requires an explicit Connect
   action. Choosing or forgetting an entry does not remove drafts, server
   mail or the shortcut.
+- Opening Mail and listing configured accounts use an already unlocked
+  custom keychain. If macOS locked it, **Unlock saved sign-ins** in the
+  account menu opens the system prompt. The selected storage and native
+  lock policy still govern access.
 - Keep provider-specific OAuth handling separate. Persist only permitted
   credential material through the secure store and recover with browser
   authorization on expiration or revocation. Scoped refresh and logout
@@ -84,7 +89,8 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   identity before authenticating to keep a second tab from acquiring its
   connection or draft owner. Extra tabs can close after saving and releasing
   their account. A cloud sign-in completion stays with its original tab.
-- The tab strip scrolls horizontally. There is no per-provider tab limit.
+- The sidebar account menu scrolls within its popup. There is no per-provider
+  limit on open accounts.
   Resource use grows with connected accounts. The saved account directory and
   IMAP credential catalog still hold up to 100 and 20 entries respectively.
   IMAP owns the inbox, and SMTP provides outgoing delivery for that account.

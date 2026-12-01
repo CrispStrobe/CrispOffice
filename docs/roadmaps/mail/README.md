@@ -74,8 +74,9 @@ Microsoft 365. Exact account routes lead to explicit sign-in. Closing or
 replacing an account drains observers, journal writes and owners and preserves
 drafts and uncertain submissions. Atomic selected-record refresh prevents a
 late sign-in from recreating a forgotten shortcut. Native Studio retains
-multiple accounts per provider in Inbox tabs. On restart, it restores saved
-tabs in order and returns to the selected account’s sign-in screen. A unified
+multiple inbox sessions per provider. The account menu in the folder pane
+also lists configured accounts beyond the restored workspace. After restart,
+the active saved account opens at its sign-in screen. A unified
 Inbox remains open. Failed observer or owner release is retained for explicit
 close recovery before another account is admitted.
 

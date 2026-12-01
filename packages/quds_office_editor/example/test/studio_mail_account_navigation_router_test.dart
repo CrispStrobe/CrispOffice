@@ -407,6 +407,20 @@ Future<void> _press(WidgetTester tester, Finder finder) async {
   await _pump(tester);
 }
 
+Finder _inboxAccount(StudioMailDraftAccount account) =>
+    _key('studio-mail-${account.account.value}-inbox-account');
+
+Future<void> _openInboxMenu(WidgetTester tester) =>
+    _press(tester, _key('studio-mail-account-menu'));
+
+Future<void> _switchInbox(
+  WidgetTester tester,
+  StudioMailDraftAccount account,
+) async {
+  await _openInboxMenu(tester);
+  await _press(tester, _inboxAccount(account));
+}
+
 Future<void> _show(
   WidgetTester tester,
   _RouterFixture fixture, {
@@ -560,21 +574,22 @@ void main() {
       expect((await store.load())!.active, second.account.value);
       await open();
       expect(fixture.directory.loads, 1);
-      expect(find.widgetWithText(ChoiceChip, second.sender), findsOneWidget);
       expect(field('ews-mailbox'), second.sender);
-      final secondaryTab = find.widgetWithText(ChoiceChip, second.sender);
-      final gmailTab = find.widgetWithText(ChoiceChip, gmail.sender);
-      expect(
-        tester.getTopLeft(gmailTab).dx,
-        lessThan(tester.getTopLeft(secondaryTab).dx),
-      );
-      await _press(tester, _key('studio-mail-imap-inbox-tab'));
-      expect(tester.widget<TextField>(_email).controller!.text, imap.sender);
-      await _press(tester, secondaryTab);
-      await _press(tester, _key('studio-mail-close-inbox-tab'));
+      final secondaryTab = _inboxAccount(second);
+      final gmailTab = _inboxAccount(gmail);
       expect(secondaryTab, findsNothing);
+      await _openInboxMenu(tester);
+      expect(secondaryTab, findsOneWidget);
+      expect(
+        tester.getTopLeft(gmailTab).dy,
+        lessThan(tester.getTopLeft(secondaryTab).dy),
+      );
+      await _press(tester, _inboxAccount(imap));
+      expect(tester.widget<TextField>(_email).controller!.text, imap.sender);
+      await _switchInbox(tester, second);
+      await _press(tester, _key('studio-mail-close-inbox-tab'));
       expect(field('ews-mailbox'), exchange.sender);
-      await _press(tester, gmailTab);
+      await _switchInbox(tester, gmail);
       expect(field('cloud-mailbox'), gmail.sender);
       await close();
 
@@ -585,19 +600,39 @@ void main() {
 
       await open();
       expect(field('cloud-mailbox'), gmail.sender);
-      expect(secondaryTab, findsNothing);
+      await _openInboxMenu(tester);
+      // Closing removes a session from the layout. Its configured account
+      // remains available from the same dropdown.
+      expect(secondaryTab, findsOneWidget);
+      expect(find.byType(SubmenuButton), findsOneWidget);
       await close();
 
-      // A shortcut forgotten since the previous run cannot restore a tab.
       fixture.directory.records.remove(gmail.account.value);
       await open();
-      expect(gmailTab, findsNothing);
       expect(tester.widget<TextField>(_email).controller!.text, imap.sender);
+      await _openInboxMenu(tester);
+      expect(gmailTab, findsNothing);
+      await close();
+
+      // An existing Exchange shortcut can be opened even if the last layout
+      // recorded only the IMAP account.
+      await store.save(
+        StudioMailInboxLayout(
+          primary: [imap.account.value],
+          additional: [],
+          active: imap.account.value,
+        ),
+      );
+      await open();
+      await _switchInbox(tester, exchange);
+      expect(field('ews-mailbox'), exchange.sender);
+      expect(signInAttempts, 0);
       await close();
 
       fixture.directory.records.clear();
       await open();
-      expect(find.widgetWithText(ChoiceChip, imap.sender), findsNothing);
+      await _openInboxMenu(tester);
+      expect(_inboxAccount(imap), findsNothing);
       await close();
 
       final prefs = await SharedPreferences.getInstance();
@@ -606,14 +641,12 @@ void main() {
         '{"invalid": true}',
       );
       await open();
+      await _openInboxMenu(tester);
       expect(
-        find.byTooltip('The saved inbox tabs could not be read or updated.'),
+        find.text('The saved inbox tabs could not be read or updated.'),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('studio-mail-add-inbox-tab')),
-        findsOneWidget,
-      );
+      expect(_key('studio-mail-add-inbox-account'), findsOneWidget);
     },
   );
 
@@ -731,11 +764,11 @@ void main() {
       expect(owners, {_identity('imap').account, _identity('ews').account});
 
       for (final (tab, query, reader) in [
-        ('studio-mail-imap-inbox-tab', 'IMAP Inbox', imapReader),
-        ('studio-mail-exchange-inbox-tab', 'Exchange Inbox', ewsReader),
-        ('studio-mail-imap-inbox-tab', 'IMAP Inbox', imapReader),
+        (_identity('imap'), 'IMAP Inbox', imapReader),
+        (_identity('ews'), 'Exchange Inbox', ewsReader),
+        (_identity('imap'), 'IMAP Inbox', imapReader),
       ]) {
-        await _press(tester, _key(tab));
+        await _switchInbox(tester, tab);
         expect(
           tester
               .widget<MailMessageView>(find.byType(MailMessageView))
@@ -795,7 +828,7 @@ void main() {
         _identity('ews').account,
         second.account,
       });
-      await _press(tester, _key('studio-mail-imap-inbox-tab'));
+      await _switchInbox(tester, _identity('imap'));
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(imapReader),
@@ -812,7 +845,7 @@ void main() {
       expect(otherEws.lastLease!.isCurrent, isTrue);
       expect(ews.lastLease!.isCurrent, isFalse);
       expect(native.disconnections, 0);
-      await _press(tester, _key('studio-mail-imap-inbox-tab'));
+      await _switchInbox(tester, _identity('imap'));
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(imapReader),
@@ -852,23 +885,17 @@ void main() {
         second.account,
         secondImap.account,
       });
-      await _press(tester, _key('studio-mail-imap-inbox-tab'));
+      await _switchInbox(tester, _identity('imap'));
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(imapReader),
       );
       expect(native.disconnections, 0);
-      await _press(
-        tester,
-        find.widgetWithText(ChoiceChip, secondCredentials.email),
-      );
+      await _switchInbox(tester, secondImap);
       await _press(tester, _key('studio-mail-close-inbox-tab'));
       expect(fixture.nativeClients.last.disconnections, 1);
       expect(owners, {_identity('imap').account, second.account});
-      expect(
-        find.widgetWithText(ChoiceChip, secondCredentials.email),
-        findsNothing,
-      );
+      expect(_inboxAccount(secondImap), findsNothing);
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(imapReader),

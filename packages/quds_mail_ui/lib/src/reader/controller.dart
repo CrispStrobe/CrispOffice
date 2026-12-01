@@ -80,6 +80,9 @@ final class MailReaderController extends ChangeNotifier {
   bool _moreMatches = false;
   int _activeMatch = -1;
   final Map<String, MailInlineImage> _externalImages = {};
+  Map<Uri, MailRemoteImageFailure> _remoteImageFailures = const {};
+  Map<Uri, MailRemoteImageFailure> get remoteImageFailures =>
+      _remoteImageFailures;
 
   MailParseResult get result => _result;
   MailReaderPresentation get presentation => _presentation;
@@ -99,6 +102,7 @@ final class MailReaderController extends ChangeNotifier {
     if (_disposed) return;
     _result = value;
     _externalImages.clear();
+    _remoteImageFailures = const {};
     _revision++;
     _presentation = buildMailPresentation(
       value,
@@ -186,6 +190,25 @@ final class MailReaderController extends ChangeNotifier {
     _revision++;
     notifyListeners();
     return count;
+  }
+
+  /// Keep failures only for the current message's authorized placeholders.
+  /// The same URL can appear more than once in the message.
+  void reportRemoteImageFailures(
+    Map<Uri, MailRemoteImageFailure> failures, {
+    required MailParseResult expectedResult,
+  }) {
+    if (_disposed || !identical(expectedResult, _result)) return;
+    final remaining = _presentation.remoteImageUrls;
+    final updated = {
+      for (final entry in _remoteImageFailures.entries)
+        if (remaining.contains(entry.key)) entry.key: entry.value,
+      for (final entry in failures.entries)
+        if (remaining.contains(entry.key)) entry.key: entry.value,
+    };
+    if (mapEquals(_remoteImageFailures, updated)) return;
+    _remoteImageFailures = Map.unmodifiable(updated);
+    notifyListeners();
   }
 
   /// Offsets use UTF-16 like Flutter. Selection snaps to grapheme boundaries.

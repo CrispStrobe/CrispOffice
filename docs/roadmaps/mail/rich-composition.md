@@ -56,7 +56,10 @@ colors are not admitted. Its versioned canonical HTML is the
 durable representation. Arbitrary received or pasted HTML is not a trusted
 editable representation.
 
-Studio uses its existing Word RenderBox editor and undo commands. Snapshots
+Studio uses the Documents Word canvas, input and undo. The composer tracks
+the Word content revision and draft fields during editing. It serializes
+rich content for autosave, explicit save or send. The canvas scrolls to the
+last content line and repaints without rebuilding Mail's dialog. Snapshots
 detect formatting-only changes and preserve supported formatting through
 autosave, close/reopen, signatures/Quick Text, MIME and Outbox edit-copy. Template
 replacement remains an explicit whole-message replacement. Saving a formatted
@@ -127,7 +130,12 @@ reported explicitly. It cannot change exact EML or private-envelope exports.
 
 ## Remaining work
 
-Lists, tables, inline images, arbitrary HTML import, background delivery and
+The shared Word clipboard imports supported character and paragraph
+formatting from HTML or RTF. The formatted reader displays received HTML
+tables after sanitizing the message. Standalone RTF messages and RTF table
+display still need a bounded reader path.
+
+Lists, outgoing tables, inline images, arbitrary HTML import, background delivery and
 provider Drafts synchronization and exact-message Sent reconciliation remain
 outside this increment. Inherited native Sent-copy filing is retained; it is
 not a recipient-delivery receipt or resolution of an uncertain send. No
@@ -138,6 +146,31 @@ next increments are image/CID authoring with deterministic multipart/related MIM
 explicit read-only Sent observations. A Sent observation must not be described
 as recipient delivery or permission to resend an uncertain message. Retained
 multi-account sessions require separate storage-owner and cancellation work.
+
+## Compose input benchmark, 1 December 2026
+
+The macOS Flutter debug widget benchmark runs the composer from
+`d1c4bd5f4` and the current composer on the same shared Word code, alternating
+which runs first. It sends identical controller insertions and trackpad scroll
+events at a 1,280 × 900 logical-pixel viewport. Each result uses 120 samples
+after warm-up on an Apple M1 with 16 GB of RAM. The rich fixture uses 72
+paragraphs with alternating inline styles. The elapsed time includes Dart
+editor work and the test frame. Native IME, GPU raster and compositor time
+are outside this measurement.
+
+| Operation | Previous median / p95 | Current median / p95 |
+| --- | ---: | ---: |
+| Short draft typing and frame | 32.75 / 120.25 ms | 6.91 / 14.44 ms |
+| Formatted draft typing and frame | 44.93 / 89.70 ms | 14.36 / 23.54 ms |
+| Formatted draft scroll and frame | 1.94 / 8.68 ms | 0.96 / 4.50 ms |
+
+The short draft previously moved through 692 pixels of blank paper. Its
+scroll offset now stays at zero. The same gesture batch moved 3,496 pixels
+in both formatted runs. The split between editing and frame work identified
+rendering as the larger cost in the formatted fixture, so the shared Word
+canvas now reuses its laid-out painters for glyph placement and drawing.
+Both variants in the table benefit from that shared painter change.
+Run the probe with `tool/benchmark_mail_compose.sh` from the Studio example.
 
 ## Qualification
 

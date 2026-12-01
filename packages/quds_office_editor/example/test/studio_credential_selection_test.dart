@@ -184,8 +184,47 @@ void main() {
       expect(calls, ['initialize']);
     },
   );
+  test('passive custom keychain reads do not request an unlock', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const channel = MethodChannel(MacOsCustomKeychainStorage.methodChannelName);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var locked = true;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'unlock') {
+        locked = false;
+        return null;
+      }
+      if (locked) throw PlatformException(code: 'custom_keychain_locked');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final store = MacOsCustomKeychainStorage(
+      path: '/fixture/locked.keychain-db',
+    );
+    await expectLater(
+      withoutStudioKeychainPrompt(store.initialize),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(calls, ['initialize']);
+    await store.initialize();
+    expect(calls, ['initialize', 'initialize', 'unlock', 'initialize']);
+    locked = true;
+    await expectLater(
+      withoutStudioKeychainPrompt(() => store.read('fixture-account')),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(calls.last, 'read');
+    expect(calls.where((method) => method == 'unlock'), hasLength(1));
+  });
+
   test('missing entitlement never opens the default file keychain', () async {
-    const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    const channel = MethodChannel(
+      'plugins.it_nomads.com/flutter_secure_storage',
+    );
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final optionsSeen = <String?>[];

@@ -90,6 +90,7 @@ class WordCanvas extends LeafRenderObjectWidget {
     this.onPreviewRulerEdit,
     this.onCommitRulerEdit,
     this.compact = false,
+    this.trimTrailingPageWhitespace = false,
     this.findHits = const <OfficeFindHit>[],
     this.zoteroFieldRanges = const <WordZoteroFieldSelectionRange>[],
     this.proofingFindings = const <WmlParagraph, List<OfficeProofingFinding>>{},
@@ -299,6 +300,7 @@ class WordCanvas extends LeafRenderObjectWidget {
 
   /// compact API.
   final bool compact;
+  final bool trimTrailingPageWhitespace;
 
   /// findHits API.
   final List<OfficeFindHit> findHits;
@@ -380,6 +382,7 @@ class WordCanvas extends LeafRenderObjectWidget {
       onPreviewRulerEdit: onPreviewRulerEdit,
       onCommitRulerEdit: onCommitRulerEdit,
       compact: compact,
+      trimTrailingPageWhitespace: trimTrailingPageWhitespace,
       findHits: findHits,
       zoteroFieldRanges: zoteroFieldRanges,
       proofingFindings: proofingFindings,
@@ -393,7 +396,10 @@ class WordCanvas extends LeafRenderObjectWidget {
   void updateRenderObject(BuildContext context, RenderWordCanvas renderObject) {
     final layoutChanged = !identical(renderObject.laidOut, laidOut);
     final documentChanged = !identical(renderObject.document, document);
-    var needsLayout = layoutChanged || renderObject.compact != compact;
+    var needsLayout =
+        layoutChanged ||
+        renderObject.compact != compact ||
+        renderObject.trimTrailingPageWhitespace != trimTrailingPageWhitespace;
     if (layoutChanged || documentChanged) {
       renderObject._selectionPaths.clear();
     }
@@ -465,6 +471,7 @@ class WordCanvas extends LeafRenderObjectWidget {
       ..onPreviewRulerEdit = onPreviewRulerEdit
       ..onCommitRulerEdit = onCommitRulerEdit
       ..compact = compact
+      ..trimTrailingPageWhitespace = trimTrailingPageWhitespace
       ..findHits = findHits
       ..zoteroFieldRanges = zoteroFieldRanges
       ..proofingFindings = proofingFindings
@@ -599,6 +606,7 @@ class RenderWordCanvas extends RenderBox
     this.onPreviewRulerEdit,
     this.onCommitRulerEdit,
     this.compact = false,
+    this.trimTrailingPageWhitespace = false,
     this.findHits = const <OfficeFindHit>[],
     this.zoteroFieldRanges = const <WordZoteroFieldSelectionRange>[],
     this.proofingFindings = const <WmlParagraph, List<OfficeProofingFinding>>{},
@@ -806,6 +814,8 @@ class RenderWordCanvas extends RenderBox
 
   /// compact API.
   bool compact;
+  bool trimTrailingPageWhitespace;
+  double? _lastPageContentBottom;
 
   /// findHits API.
   List<OfficeFindHit> findHits;
@@ -1347,6 +1357,21 @@ class RenderWordCanvas extends RenderBox
   @override
   /// performLayout API.
   void performLayout() {
+    _lastPageContentBottom = null;
+    if (trimTrailingPageWhitespace && laidOut.pages.isNotEmpty) {
+      final lastPage = laidOut.pages.last;
+      if (lastPage.header.isEmpty &&
+          lastPage.footer.isEmpty &&
+          lastPage.notes.isEmpty &&
+          lastPage.frames.isEmpty) {
+        _lastPageContentBottom =
+            lastPage.lines.fold<double>(
+              24,
+              (bottom, line) => math.max(bottom, line.y + line.height),
+            ) +
+            18;
+      }
+    }
     final double scale = compact ? 1 : _viewScale;
     final Size content;
     if (compact) {
@@ -1389,10 +1414,18 @@ class RenderWordCanvas extends RenderBox
 
   Size get _contentSize {
     final double scale = _viewScale;
-    final stackH = laidOut.pageStackTop(
+    final fullHeight = laidOut.pageStackTop(
       math.max(1, laidOut.pages.length),
       scale,
     );
+    final lastPageBottom = _lastPageContentBottom;
+    final stackH = lastPageBottom == null
+        ? fullHeight
+        : math.min(
+            fullHeight,
+            laidOut.pageStackTop(laidOut.pages.length - 1, scale) +
+                lastPageBottom * scale,
+          );
     return Size(
       _maxPageWidthPt * scale + _pageSideGutter * 2 + _scrollBar,
       stackH,
@@ -1466,7 +1499,7 @@ class RenderWordCanvas extends RenderBox
   }
 
   void _paintScrollBar(Canvas canvas) {
-    if (compact) {
+    if (compact || trimTrailingPageWhitespace && _maxScrollY == 0) {
       return;
     }
     canvas.drawRect(_vTrack, Paint()..color = const Color(0xFFE8E8E8));
@@ -1709,6 +1742,12 @@ class RenderWordCanvas extends RenderBox
       return;
     }
     if (event is PointerScrollEvent) {
+      if (trimTrailingPageWhitespace &&
+          !_zoomKeys &&
+          _maxScrollY == 0 &&
+          _contentSize.width <= size.width) {
+        return;
+      }
       GestureBinding.instance.pointerSignalResolver.register(event, (
         PointerSignalEvent signal,
       ) {
@@ -3838,6 +3877,11 @@ class RenderWordCanvas extends RenderBox
     _fitPage(laidOut.pages[pageIndex]);
   }
 
+  static const _reuseLayoutTextPainters = bool.fromEnvironment(
+    'QUDS_WORD_REUSE_LAYOUT_PAINTERS',
+    defaultValue: true,
+  );
+
   void _fitPage(LaidOutPage page) {
     if (laidOut.isPreview) return;
     _resetPaintFit();
@@ -3851,6 +3895,17 @@ class RenderWordCanvas extends RenderBox
             line.sourceParagraph?.text ??
             _paragraphTextAt(line.paragraphIndex, line: line),
         themeFamily: _theme.fontFamily,
+        reusePainter: !_reuseLayoutTextPainters
+            ? null
+            : (text, first) => _runPainterFor(
+                text: text,
+                first: first,
+                ink: _documentInk(
+                  line,
+                  _colorFromHex(first.color),
+                  glyph: first,
+                ),
+              ),
       );
     }
 

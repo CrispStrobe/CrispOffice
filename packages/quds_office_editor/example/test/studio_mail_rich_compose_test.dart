@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -105,6 +106,92 @@ MailComposeBody _rich() => MailComposeBody(
 );
 
 void main() {
+  testWidgets(
+    'short messages do not scroll an empty sheet or autosave on wheel input',
+    (tester) async {
+      final saved = <StudioMailDraft>[];
+      await _open(
+        tester,
+        initial: const StudioMailDraft(
+          to: 'reader@example.test',
+          subject: 'Empty',
+          body: '',
+        ),
+        save: (draft) async => saved.add(draft),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      final priorSaves = saved.length;
+      final controller = _body(tester);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(_key('compose-body')),
+          scrollDelta: const Offset(0, 400),
+          kind: PointerDeviceKind.trackpad,
+        ),
+      );
+      await _pump(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(controller.viewport.origin.dy, 0);
+      expect(saved, hasLength(priorSaves));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final (label, payload) in [
+    (
+      'HTML',
+      OfficeClipboardPayload.fromWordClipboard(
+        html: '<p><strong>Pasted</strong> <em>format</em></p>',
+      ),
+    ),
+    (
+      'RTF',
+      OfficeClipboardPayload.fromWordClipboard(
+        rtf: r'{\rtf1\ansi {\b Pasted} {\i format}}',
+      ),
+    ),
+  ]) {
+    testWidgets(
+      '$label clipboard formatting uses the Word surface and survives autosave',
+      (tester) async {
+        const channel = MethodChannel('crispoffice/mail_pasteboard');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => const []);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final clipboard = OfficeClipboard.instance;
+        final prior = clipboard.useSystem;
+        clipboard.useSystem = false;
+        clipboard.writeLocal(payload);
+        addTearDown(() {
+          clipboard.clear();
+          clipboard.useSystem = prior;
+        });
+        final saved = <StudioMailDraft>[];
+        await _open(tester, save: (draft) async => saved.add(draft));
+        final editor = tester.widget<QudsWordEditor>(_key('compose-body'));
+        final paste = editor.onPasteOverride!(keepTextOnly: false);
+        await _pump(tester);
+        await paste;
+        await tester.pump(const Duration(milliseconds: 250));
+        final body = saved.last.richBody!;
+        expect(body.plainText, contains('Pasted format'));
+        final runs = body.paragraphs.expand((paragraph) => paragraph.runs);
+        expect(
+          runs.any((run) => run.bold && run.text.contains('Pasted')),
+          isTrue,
+        );
+        expect(
+          runs.any((run) => run.italic && run.text.contains('format')),
+          isTrue,
+        );
+        expect(body.html, contains('font-weight:bold'));
+        expect(body.html, contains('font-style:italic'));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'conflicting initial alternatives are displayed without overwriting the saved draft',
     (tester) async {
