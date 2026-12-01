@@ -4261,13 +4261,23 @@ abstract final class OfficePdfExport {
                             (merge == null || merge.r0 == merge.r1)
                       ? y + spanH - math.max(cellInset, rowBottomInset)
                       : null;
+                  final fittedPlainLabel =
+                      nativeFitFloor &&
+                      fittedHelveticaGrid &&
+                      family == 'helvetica neue' &&
+                      stored.fontSize == 10 &&
+                      textVertical == SmlVAlign.top &&
+                      !wrap &&
+                      rich.isEmpty;
                   // Explicit vertical centering still uses Aptos's
                   // native horizontal inset and glyph advances.
-                  final native = wrap
-                      ? nativeWrappedLabel(stored, shown.text, family)
-                      : vertical == SmlVAlign.center &&
-                            family == 'aptos' &&
-                            nativeWesternLabel(shown.text);
+                  final native =
+                      fittedPlainLabel ||
+                      (wrap
+                          ? nativeWrappedLabel(stored, shown.text, family)
+                          : vertical == SmlVAlign.center &&
+                                family == 'aptos' &&
+                                nativeWesternLabel(shown.text));
                   final centeredMixedArial =
                       nativeScaledArialRows &&
                       native &&
@@ -4340,7 +4350,9 @@ abstract final class OfficePdfExport {
                   sink.drawText(
                     shown.text,
                     x + leftInset,
-                    centeredMixedArial
+                    fittedPlainLabel
+                        ? y + size
+                        : centeredMixedArial
                         ? y
                         : textVertical != null
                         ? y + cellInset
@@ -4368,7 +4380,7 @@ abstract final class OfficePdfExport {
                     bold: stored.fontBold,
                     family: book.styles?.familyAt(stored.styleIndex),
                     italic: book.styles?.italicAt(stored.styleIndex) ?? false,
-                    cellBox: textVertical == null
+                    cellBox: textVertical == null || fittedPlainLabel
                         ? null
                         : (
                             alignment: textVertical,

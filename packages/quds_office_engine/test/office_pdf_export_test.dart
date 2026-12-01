@@ -1119,6 +1119,9 @@ void main() {
       '<rPr><sz val="10"/><u/></rPr><t>Row 1</t></r></si></sst>',
     );
     sheet.cellA1('A1').sourceRichString = rich.richAt(0);
+    sheet.cellA1('A2')
+      ..styleIndex = 0
+      ..value = 'Text 🇺🇦';
     final fittedHelvetica = OfficePrint.workbook(
       SmlWorkbook(sheets: [sheet], styles: styles),
       font: font,
@@ -1128,6 +1131,7 @@ void main() {
       matches(RegExp(r'^56\.900 356\.300 [\d.]+ [\d.]+ re$', multiLine: true)),
     );
     expect(_inflated(fittedHelvetica).join(), contains('305.600 773.500 Tm'));
+    expect(_inflated(fittedHelvetica).join(), contains('56.900 377.100 Tm'));
     final fittedPage = PdfFile.open(fittedHelvetica).displayList(0);
     final glyph = fittedPage.ops.whereType<PdfDrawText>().firstWhere(
       (mark) => mark.text == 'R',
