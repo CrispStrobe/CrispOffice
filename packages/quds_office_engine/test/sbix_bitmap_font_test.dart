@@ -31,6 +31,19 @@ void main() {
     expect(SbixBitmapFont.open(MemoryByteSource(badTable)), isNull);
   });
 
+  test('resolves a named flag and bounds malformed PostScript names', () {
+    final font = _testFontWithFlag();
+    final reader = SbixBitmapFont.open(MemoryByteSource(font))!;
+    expect(reader.flag(0x1f1e9, 0x1f1ea)?.png, reader.glyph(0x270d)!.png);
+    expect(reader.flag(0x1f1ea, 0x1f1e9), isNull);
+
+    // Mark the final Pascal string as having more bytes than its table.
+    font[font.length - 14] = 63;
+    final malformed = SbixBitmapFont.open(MemoryByteSource(font))!;
+    expect(malformed.flag(0x1f1e9, 0x1f1ea), isNull);
+    expect(malformed.glyph(0x270d), isNotNull);
+  });
+
   test('shared image and mask paint on both pages using one object each', () {
     final glyph = PdfEmbeddedImage(
       name: 'Glyph',
@@ -113,6 +126,31 @@ Uint8List _testFont() {
   data.setInt16(160, 1);
   data.setUint32(162, 0x706e6720);
   font.setAll(166, png);
+  return font;
+}
+
+Uint8List _testFontWithFlag() {
+  final base = _testFont();
+  final postOffset = base.length + 16;
+  final name = ascii.encode('u1F1E9_u1F1EA');
+  final postLength = 38 + 1 + name.length;
+  // Make room for a fourth SFNT directory entry.
+  final font = Uint8List(postOffset + postLength)
+    ..setAll(0, base.take(84))
+    ..setAll(100, base.skip(84));
+  final data = ByteData.sublistView(font);
+  data.setUint16(28, 4);
+  for (final offset in [44, 60, 76]) {
+    data.setUint32(offset, data.getUint32(offset) + 16);
+  }
+  data.setUint32(84, 0x706f7374);
+  data.setUint32(92, postOffset);
+  data.setUint32(96, postLength);
+  data.setUint32(postOffset, 0x00020000);
+  data.setUint16(postOffset + 32, 2);
+  data.setUint16(postOffset + 36, 258);
+  data.setUint8(postOffset + 38, name.length);
+  font.setAll(postOffset + 39, name);
   return font;
 }
 

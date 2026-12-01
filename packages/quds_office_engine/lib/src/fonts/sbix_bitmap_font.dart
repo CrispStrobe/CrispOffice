@@ -20,6 +20,7 @@ class SbixBitmapFont {
     this._strike,
     this._strikeEnd,
     this._pixelsPerEm,
+    this._post,
   );
 
   final ByteSource _source;
@@ -28,6 +29,14 @@ class SbixBitmapFont {
   final int _strike;
   final int _strikeEnd;
   final int _pixelsPerEm;
+  final ({int offset, int size})? _post;
+  Map<String, int>? _flagGlyphs;
+
+  static final _flagName = RegExp(
+    r'^(?:u1F1[E-F][0-9A-F]_u1F1[E-F][0-9A-F]|'
+    r'u1F3F3_u(?:1F308|26A7)|u1F3F4_u2620)$',
+  );
+  static const _maxPostBytes = 512 * 1024;
 
   static const _ttc = 0x74746366;
   static const _maxBitmapDimension = 256;
@@ -106,6 +115,7 @@ class SbixBitmapFont {
         bestStart,
         bestEnd,
         bestPpem,
+        ranges[0x706f7374],
       );
     } on RangeError {
       return null;
@@ -116,8 +126,52 @@ class SbixBitmapFont {
 
   /// Returns an exact scalar glyph. Ligatures and variation sequences use
   /// shaping outside this reader.
-  SbixGlyph? glyph(int codePoint) {
-    var id = _cmap.glyphId(codePoint);
+  SbixGlyph? glyph(int codePoint) => _bitmap(_cmap.glyphId(codePoint));
+
+  /// Looks up the two symbols of a supported flag in the font's glyph names.
+  SbixGlyph? flag(int first, int second) {
+    final names = _flagGlyphs ??= _readFlagNames();
+    final a = first.toRadixString(16).toUpperCase();
+    final b = second.toRadixString(16).toUpperCase();
+    return _bitmap(names['u${a}_u$b'] ?? 0);
+  }
+
+  Map<String, int> _readFlagNames() {
+    final post = _post;
+    if (post == null || post.size < 34 || post.size > _maxPostBytes) {
+      return const {};
+    }
+    try {
+      final data = _read(_source, post.offset, post.size);
+      final count = data.getUint16(32);
+      var offset = 34 + count * 2;
+      if (data.getUint32(0) != 0x00020000 ||
+          count != _glyphCount ||
+          offset > post.size) {
+        return const {};
+      }
+      final names = <int, String>{};
+      for (var index = 258; offset < post.size; index++) {
+        final length = data.getUint8(offset++);
+        if (length > 63 || length > post.size - offset) return const {};
+        if (length == 11 || length == 13) {
+          final name = String.fromCharCodes(
+            Uint8List.sublistView(data, offset, offset + length),
+          );
+          if (_flagName.hasMatch(name)) names[index] = name;
+        }
+        offset += length;
+      }
+      return {
+        for (var id = 1; id < count; id++)
+          ?names[data.getUint16(34 + id * 2)]: id,
+      };
+    } on RangeError {
+      return const {};
+    }
+  }
+
+  SbixGlyph? _bitmap(int id) {
     int? offsetX;
     int? offsetY;
     try {

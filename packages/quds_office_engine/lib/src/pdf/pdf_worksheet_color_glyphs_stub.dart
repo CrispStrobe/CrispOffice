@@ -1,3 +1,3 @@
 import '../fonts/sbix_bitmap_font.dart';
 
-SbixGlyph? Function(int)? worksheetColorGlyphs() => null;
+SbixGlyph? Function(int, int?)? worksheetColorGlyphs() => null;

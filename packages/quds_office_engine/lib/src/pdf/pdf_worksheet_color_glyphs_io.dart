@@ -4,19 +4,19 @@ import 'dart:typed_data';
 import '../fonts/sbix_bitmap_font.dart';
 import '../io/byte_source.dart';
 
-SbixGlyph? Function(int)? worksheetColorGlyphs() {
+SbixGlyph? Function(int, int?)? worksheetColorGlyphs() {
   if (!Platform.isMacOS) return null;
   const path = '/System/Library/Fonts/Apple Color Emoji.ttc';
   SbixBitmapFont? font;
   var initialized = false;
-  return (codePoint) {
+  return (first, second) {
     try {
       if (!initialized) {
         initialized = true;
         final file = File(path);
         font = SbixBitmapFont.open(_FontFile(file, file.lengthSync()));
       }
-      return font?.glyph(codePoint);
+      return second == null ? font?.glyph(first) : font?.flag(first, second);
     } on FileSystemException {
       font = null;
       return null;

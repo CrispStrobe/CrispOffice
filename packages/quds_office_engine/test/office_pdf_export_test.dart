@@ -1180,6 +1180,36 @@ void main() {
         !File('/System/Library/Fonts/Apple Color Emoji.ttc').existsSync(),
   );
 
+  test(
+    'worksheet PDF combines adjacent regional and joined flags',
+    () {
+      final diagnostics = OfficeFontDiagnostics();
+      final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1')
+        ..setColumnWidth(0, 100);
+      sheet.cellA1('A1')
+        ..value = '🇩🇪🇪🇺🏳️‍🌈A'
+        ..fontSize = 10;
+      final bytes = OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet]),
+        fonts: OfficeFontSet(primary: font, diagnostics: diagnostics),
+      );
+      final images = PdfFile.open(
+        bytes,
+      ).displayList(0).ops.whereType<PdfDrawImage>();
+      expect(images, hasLength(3));
+      expect(diagnostics.missingCodePoints, isEmpty);
+      final content = _inflated(bytes).join();
+      expect(content, contains('/ActualText <FEFFd83cdde9d83cddea>'));
+      expect(content, contains('/ActualText <FEFFd83cddead83cddfa>'));
+      expect(content, contains('/ActualText <FEFFd83cdff3fe0f200dd83cdf08>'));
+    },
+    skip:
+        !Platform.isMacOS ||
+        !File('/System/Library/Fonts/Apple Color Emoji.ttc').existsSync(),
+  );
+
   test('worksheet PDF keeps a separate underline run next to emoji', () {
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
       ..pageSetup = SmlPageSetup()

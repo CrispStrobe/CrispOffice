@@ -6359,6 +6359,8 @@ typedef _ColorGlyphImage = ({
   int offsetY,
 });
 
+typedef _FlagGlyph = ({String text, _ColorGlyphImage image});
+
 class _PdfImageBank {
   _PdfImageBank() : worksheet = false, resolveColorGlyph = null;
   _PdfImageBank.worksheet()
@@ -6367,8 +6369,8 @@ class _PdfImageBank {
 
   final bool worksheet;
 
-  final SbixGlyph? Function(int)? resolveColorGlyph;
-  final _glyphImages = <int, _ColorGlyphImage?>{};
+  final SbixGlyph? Function(int, int?)? resolveColorGlyph;
+  final _glyphImages = <(int, int?), _ColorGlyphImage?>{};
   var _glyphPixels = 0;
   var _n = 0;
 
@@ -6381,11 +6383,11 @@ class _PdfImageBank {
           (_mayUseColorGlyph(codePoint) &&
               (codePoint <= 0x27bf || codePoint >= 0x1f300)));
 
-  _ColorGlyphImage? colorGlyph(int codePoint) {
-    return _glyphImages.putIfAbsent(codePoint, () {
+  _ColorGlyphImage? colorGlyph(int first, [int? second]) {
+    return _glyphImages.putIfAbsent((first, second), () {
       const maxGlyphPixels = 4 * 1024 * 1024;
       if (_glyphPixels >= maxGlyphPixels) return null;
-      final glyph = resolveColorGlyph?.call(codePoint);
+      final glyph = resolveColorGlyph?.call(first, second);
       if (glyph == null) return null;
       final raster = PdfImageCodec.decodePng(glyph.png);
       if (raster == null) return null;
@@ -6569,6 +6571,56 @@ class _PageSink {
     return _isWorksheetPresentationSelector(selector) ? selector : null;
   }
 
+  static final _flagSequences = RegExp(
+    r'[\u{1F1E6}-\u{1F1FF}]{2}|'
+    r'\u{1F3F3}\uFE0F?\u200D(?:\u{1F308}|\u26A7\uFE0F?)|'
+    r'\u{1F3F4}\u200D\u2620\uFE0F?',
+    unicode: true,
+  );
+
+  // Null entries consume the rest of the sequence, retaining source offsets
+  // for wrapping and extraction.
+  Map<int, _FlagGlyph?> _flagRuns(String text) {
+    if (_images.resolveColorGlyph == null || text.length < 4) return const {};
+    Map<int, _FlagGlyph?>? result;
+    for (final match in _flagSequences.allMatches(text)) {
+      final flag = match[0]!;
+      final codes = flag.runes.where((cp) => cp != 0xfe0f && cp != 0x200d);
+      final glyph = _images.colorGlyph(codes.first, codes.last);
+      if (glyph == null) continue;
+      final runs = result ??= {};
+      runs[match.start] = (text: flag, image: glyph);
+      var offset = match.start + 2;
+      for (final code in flag.runes.skip(1)) {
+        runs[offset] = null;
+        offset += code > 0xffff ? 2 : 1;
+      }
+    }
+    return result ?? const {};
+  }
+
+  void _drawColorGlyph(
+    _ColorGlyphImage glyph,
+    String text,
+    double x,
+    double y,
+    double size,
+  ) {
+    final image = glyph.image;
+    if (!images.contains(image)) images.add(image);
+    final pixelSize = size / glyph.pixelsPerEm;
+    canvas.beginActualText(text);
+    canvas.anchorActualText(x, y, size);
+    canvas.drawImage(
+      image.name,
+      x + glyph.offsetX * pixelSize,
+      y - (image.height + glyph.offsetY) * pixelSize,
+      image.width * pixelSize,
+      image.height * pixelSize,
+    );
+    canvas.endActualText();
+  }
+
   /// drawText API.
   void drawText(
     String text,
@@ -6598,7 +6650,9 @@ class _PageSink {
     if (text.isEmpty || size <= 0) {
       return;
     }
-    if (pack.layoutFont != null ||
+    final flags = _flagRuns(text);
+    if (flags.isNotEmpty ||
+        pack.layoutFont != null ||
         _needsAuthoredLtr(text, baseLevel) ||
         lineAdvance != null ||
         cellBox != null ||
@@ -6625,6 +6679,7 @@ class _PageSink {
         baseLevel: baseLevel,
         justify: cellBox == null,
         runStyles: styles,
+        flags: flags,
         nativeScale: nativeScale,
         preserveFinalEmptyLine: cellBox?.wrap == true,
         fitTrailingSpaces: fitTrailingSpaces,
@@ -6796,7 +6851,11 @@ class _PageSink {
         _SheetLabelRun? active;
         var runStart = cx;
         for (final g in line.glyphs) {
-          if (g.codePoint < 32) continue;
+          if (g.codePoint < 32 ||
+              (flags.containsKey(g.logicalIndex) &&
+                  flags[g.logicalIndex] == null)) {
+            continue;
+          }
           final style = styles.isEmpty ? null : styles[g.logicalIndex];
           if (style != active) {
             if (active != null) {
@@ -6813,19 +6872,34 @@ class _PageSink {
           }
           final advance = paintAdvance(g, style);
           if (hidden?.contains(g) != true) {
-            _emit(
-              oldGid: g.glyphId,
-              codePoint: g.codePoint,
-              presentation: _presentationAt(text, g.logicalIndex, g.codePoint),
-              x: cx + g.paintDx,
-              y: cy - g.paintDy + (style?.baselineOffset ?? 0),
-              size: style?.size ?? size,
-              color: style?.color ?? color,
-              bold: style?.bold ?? bold,
-              italic: style?.italic ?? italic,
-              family: style?.family ?? family,
-              advance: advance,
-            );
+            final flag = flags[g.logicalIndex];
+            if (flag != null) {
+              _drawColorGlyph(
+                flag.image,
+                flag.text,
+                cx + g.paintDx,
+                cy - g.paintDy + (style?.baselineOffset ?? 0),
+                style?.size ?? size,
+              );
+            } else {
+              _emit(
+                oldGid: g.glyphId,
+                codePoint: g.codePoint,
+                presentation: _presentationAt(
+                  text,
+                  g.logicalIndex,
+                  g.codePoint,
+                ),
+                x: cx + g.paintDx,
+                y: cy - g.paintDy + (style?.baselineOffset ?? 0),
+                size: style?.size ?? size,
+                color: style?.color ?? color,
+                bold: style?.bold ?? bold,
+                italic: style?.italic ?? italic,
+                family: style?.family ?? family,
+                advance: advance,
+              );
+            }
           }
           cx += advance;
         }
@@ -6909,21 +6983,13 @@ class _PageSink {
           ? _images.colorGlyph(codePoint)
           : null;
       if (glyph != null) {
-        final image = glyph.image;
-        if (!images.contains(image)) images.add(image);
-        final pixelSize = size / glyph.pixelsPerEm;
-        canvas.beginActualText(
+        _drawColorGlyph(
+          glyph,
           String.fromCharCodes([codePoint, ?presentation]),
+          x,
+          y,
+          size,
         );
-        canvas.anchorActualText(x, y, size);
-        canvas.drawImage(
-          image.name,
-          x + glyph.offsetX * pixelSize,
-          y - (image.height + glyph.offsetY) * pixelSize,
-          image.width * pixelSize,
-          image.height * pixelSize,
-        );
-        canvas.endActualText();
         return;
       }
     }
@@ -7097,6 +7163,7 @@ class _PageSink {
     bool preserveFinalEmptyLine = false,
     bool fitTrailingSpaces = false,
     double hardHyphenOverhang = 0,
+    Map<int, _FlagGlyph?>? flags,
   }) {
     final bool anchor = runStyles.isEmpty && _needsAuthoredLtr(text, baseLevel);
     final SfntFont? layoutFont = pack.layoutFont;
@@ -7131,31 +7198,45 @@ class _PageSink {
       return (fractionalWrap ? width : width.roundToDouble()) * nativeScale;
     }
 
+    final flagRuns = flags ?? _flagRuns(text);
+    final offsetCorrection = anchor ? 1 : 0;
+    int glyphId(int cp) =>
+        cp == 0x09 && nativeScale != null ||
+            _isWorksheetPresentationSelector(cp)
+        ? 0
+        : pack.glyphIdOf(
+            cp,
+            family: family,
+            weight: bold ? 700 : 400,
+            italic: italic,
+          );
+
     final List<BrokenLine> lines = LineBreaker.breakLines(
       text: anchor ? '\u202d$text' : text,
       baseLevel: baseLevel,
       maxWidth: maxWidth,
       widthOf: (cp) => advance(cp, size, family, bold, italic),
-      glyphIdOf: (int cp) =>
-          cp == 0x09 && nativeScale != null ||
-              _isWorksheetPresentationSelector(cp)
-          ? 0
-          : pack.glyphIdOf(
-              cp,
-              family: family,
-              weight: bold ? 700 : 400,
-              italic: italic,
-            ),
-      widthAt: runStyles.isEmpty
+      glyphIdOf: glyphId,
+      glyphIdAt: flagRuns.isEmpty
+          ? null
+          : (cp, offset) => flagRuns.containsKey(offset - offsetCorrection)
+                ? 0
+                : glyphId(cp),
+      widthAt: runStyles.isEmpty && flagRuns.isEmpty
           ? null
           : (cp, offset) {
-              final style = runStyles[offset];
+              final style = runStyles.isEmpty ? null : runStyles[offset];
+              final sourceOffset = offset - offsetCorrection;
+              final glyphSize = style?.size ?? size;
+              if (flagRuns.containsKey(sourceOffset)) {
+                return flagRuns[sourceOffset] == null ? 0 : glyphSize;
+              }
               return advance(
                 cp,
-                style.size,
-                style.family,
-                style.bold,
-                style.italic,
+                glyphSize,
+                style == null ? family : style.family,
+                style?.bold ?? bold,
+                style?.italic ?? italic,
               );
             },
       // These slide paragraphs are left/center/right aligned, not justified.
