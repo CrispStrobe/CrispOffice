@@ -66,6 +66,123 @@ void main() {
     expect(parsed.message!.attachments, isEmpty);
   });
 
+  test('RTF table cells retain text, widths, formatting and headers', () {
+    final raw = eml(
+      _rtf(
+        r'{\rtf1\ansi{\colortbl;\red32\green64\blue96;}'
+        r'Before\par'
+        r'{\trowd\trleft-120\trhdr\clcbpat1\clvertalc'
+        r'\clbrdrb\brdrs\brdrw30\brdrcf1\cellx1080\cellx2880'
+        r'\pard\intbl {\b Name}\cell Details\cell\row}'
+        r'{\trowd\cellx1200\cellx3000'
+        r'\pard\intbl Ada\cell First paragraph\par Second paragraph\cell\row}'
+        r'\pard After}',
+      ),
+    );
+    final message = _codec.parse(raw).message!;
+
+    expect(message.raw.copyBytes(), orderedEquals(raw));
+    expect(message.attachments, isEmpty);
+    expect(
+      message.body.plainText,
+      'Before\nName\tDetails\nAda\tFirst paragraph\nSecond paragraph\nAfter',
+    );
+    expect(message.body.html, startsWith('<p>Before</p><table'));
+    expect(message.body.html, contains('<tr><th style="width:80px'));
+    expect(message.body.html, contains('vertical-align:middle'));
+    expect(message.body.html, contains('background-color:#204060'));
+    expect(message.body.html, contains('border-bottom:1.50pt solid #204060'));
+    expect(message.body.html, contains('<strong>Name</strong>'));
+    expect(message.body.html, contains('<td style="width:120px'));
+    expect(
+      message.body.html,
+      contains('<p>First paragraph</p><p>Second paragraph</p>'),
+    );
+    expect(message.body.html, endsWith('</table><p>After</p>'));
+  });
+
+  test('RTF definitions can trail cells, repeat, and be inherited', () {
+    final parsed = _codec.parse(
+      eml(
+        _rtf(
+          r'{\rtf1\ansi'
+          r'\pard\intbl A\cell B\cell\trowd\cellx1200\cellx2400\row '
+          r'C\cell D\cell\row'
+          r'{\trowd\cellx1200\cellx2400'
+          r'\pard\intbl E\cell F\cell\trowd\cellx1500\cellx3000\lastrow\row}'
+          r'{\trowd\cellx800\pard\intbl G\cell\row}}',
+        ),
+      ),
+    );
+    expect(parsed.status, MailParseStatus.complete);
+    final body = parsed.message!.body;
+    expect(body.plainText, 'A\tB\nC\tD\nE\tF\nG');
+    expect('<table'.allMatches(body.html!), hasLength(2));
+    expect('<tr>'.allMatches(body.html!), hasLength(4));
+    expect('width:80px'.allMatches(body.html!), hasLength(4));
+    expect('width:100px'.allMatches(body.html!), hasLength(2));
+  });
+
+  test('malformed, nested and merged RTF tables keep their text', () {
+    for (final definition in [
+      r'\cellx1200\cellx1100',
+      r'\cellx1200',
+      r'\clmgf\cellx1200\clmrg\cellx2400',
+      r'\cellx1200\cellx2400\itap2',
+      r'\trleft-9223372036854775808\cellx1200\cellx2400',
+    ]) {
+      final result = _codec.parse(
+        eml(
+          _rtf(
+            r'{\rtf1\trowd'
+            '$definition'
+            r'\intbl Left\cell Right\cell\row}',
+          ),
+        ),
+      );
+      expect(result.status, MailParseStatus.complete);
+      expect(result.message!.body.plainText, 'Left\tRight\t');
+      expect(result.message!.body.html, isNot(contains('<table')));
+      expect(result.message!.attachments, isEmpty);
+    }
+  });
+
+  test('RTF tables keep empty cells and bound very wide grids', () {
+    final withEmpty = _codec.parse(
+      eml(_rtf(r'{\rtf1\trowd\cellx1200\cellx2400\intbl\cell Value\cell\row}')),
+    );
+    expect(withEmpty.message!.body.plainText, '\tValue');
+    expect(withEmpty.message!.body.html, contains('padding:2px 4px"></td>'));
+
+    final sizes = List.generate(65, (index) => '\\cellx${(index + 1) * 120}');
+    final contents = List.generate(65, (index) => 'Value $index\\cell ');
+    final wide = _codec.parse(
+      eml(
+        _rtf(
+          r'{\rtf1\trowd'
+          '${sizes.join()}'
+          r'\intbl '
+          '${contents.join()}'
+          r'\row}',
+        ),
+      ),
+    );
+    expect(wide.status, MailParseStatus.complete);
+    expect(wide.message!.body.plainText, contains('Value 63\tValue 64'));
+    expect(wide.message!.body.html, isNot(contains('<table')));
+  });
+
+  test('RTF table markup is charged to the node budget', () {
+    final result = _codec.parse(
+      eml(_rtf(r'{\rtf1\trowd\cellx1200\intbl Cell\cell\row}')),
+      budget: const MailReadBudget(maxHtmlNodes: 3),
+    );
+    expect(result.status, MailParseStatus.partial);
+    expect(result.diagnostics.single.code, MailDiagnosticCode.renderLimit);
+    expect(result.message!.body.html, isNull);
+    expect(result.message!.attachments.single.mediaType, 'text/rtf');
+  });
+
   test('RTF supplies formatting without replacing the declared plain body', () {
     final parsed = _codec.parse(
       eml(

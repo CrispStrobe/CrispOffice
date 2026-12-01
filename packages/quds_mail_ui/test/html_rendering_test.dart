@@ -95,14 +95,19 @@ void main() {
     );
   });
 
-  testWidgets('standalone RTF displays in the formatted mail reader', (
+  testWidgets('standalone RTF renders formatted text and a table grid', (
     tester,
   ) async {
     final result = const QudsMimeCodec().parse(
       Uint8List.fromList(
         ascii.encode(
           'Subject: RTF fixture\r\nContent-Type: text/rtf\r\n\r\n'
-          r'{\rtf1\ansi {\b Formatted RTF}\par A second paragraph}',
+          r'{\rtf1\ansi {\b Formatted RTF}\par'
+          r'{\trowd\trhdr\cellx1800\cellx3600'
+          r'\pard\intbl Item\cell Total\cell\row}'
+          r'{\trowd\cellx1800\cellx3600'
+          r'\pard\intbl Apples\cell 25.00\cell\row}'
+          r'\pard A closing paragraph}',
         ),
       ),
     );
@@ -123,9 +128,16 @@ void main() {
       contains('<strong>Formatted RTF</strong>'),
     );
     expect(
-      find.textContaining('A second paragraph', findRichText: true),
+      find.textContaining('A closing paragraph', findRichText: true),
       findsWidgets,
     );
+    expect(controller.presentation.safeHtml, contains('<table'));
+    final item = tester.getTopLeft(find.text('Item', findRichText: true));
+    final total = tester.getTopLeft(find.text('Total', findRichText: true));
+    final apples = tester.getTopLeft(find.text('Apples', findRichText: true));
+    expect(total.dx, greaterThan(item.dx));
+    expect(total.dy, closeTo(item.dy, 1));
+    expect(apples.dy, greaterThan(item.dy));
     expect(result.message!.attachments, isEmpty);
   });
 

@@ -19,8 +19,13 @@ projection and source views remain available through **Show plain text**.
 Standalone `text/rtf` and `application/rtf` body parts can supply formatted mail
 and a plain-text fallback. Existing HTML takes precedence, and a supplied
 plain-text alternative remains the source for quotes. The projection preserves
-basic text and paragraph styles and separates table cell and row text. Images
-and embedded objects are ignored. Unsupported or oversized RTF remains
+basic text and paragraph styles. Standard RTF tables use the same inert grid
+renderer as HTML mail. Rows can supply their dimensions before or after their
+cells or inherit them from the previous row. The reader uses authored column
+widths as layout hints within the reading pane and preserves header cells,
+cell alignment, solid fills and supported cell borders. Messages containing
+unsupported table layouts keep a text projection with cell and row separators.
+Images and embedded objects are ignored. Unsupported or oversized RTF remains
 available as an attachment, and the original message bytes are preserved.
 
 The rich view is not a browser and has no network port:

@@ -23,7 +23,7 @@ extension _RtfFallback on _Reader {
         );
         return body;
       }
-      final blocks = readWordRtf(source);
+      final blocks = readWordRtf(source, preserveTables: true);
       if (blocks.isEmpty) throw const FormatException();
       final remaining = [
         budget.maxBodyBytes - bodyBytes,
@@ -36,10 +36,7 @@ extension _RtfFallback on _Reader {
         nodesRemaining: budget.maxHtmlNodes,
         includePlain: body.plain == null,
       );
-      for (final paragraph in blocks.whereType<WmlParagraph>()) {
-        cancellation?.throwIfCancelled();
-        writer.addParagraph(paragraph);
-      }
+      writer.write(blocks, cancellation);
       attachments.remove(rtf);
       return _Body(
         plain: body.plain ?? writer.plain.toString(),
@@ -81,11 +78,71 @@ final class _RtfBodyWriter {
   final html = StringBuffer();
   int _bytesRemaining;
   int _nodesRemaining;
-  bool _firstParagraph = true;
+  void write(List<WmlBlock> blocks, MailCancellationToken? cancellation) {
+    for (final (index, block) in blocks.indexed) {
+      cancellation?.throwIfCancelled();
+      if (index > 0) _addPlain('\n');
+      switch (block) {
+        case WmlParagraph():
+          _addParagraph(block);
+        case WmlTable():
+          _addTable(block, cancellation);
+        default:
+          throw const FormatException('Unsupported RTF body block');
+      }
+    }
+  }
 
-  void addParagraph(WmlParagraph paragraph) {
-    if (!_firstParagraph) _addPlain('\n');
-    _firstParagraph = false;
+  void _addTable(WmlTable table, MailCancellationToken? cancellation) {
+    _addHtml('<table style="border-collapse:collapse"><tbody>', nodes: 2);
+    for (final (rowIndex, row) in table.rows.indexed) {
+      cancellation?.throwIfCancelled();
+      if (rowIndex > 0) _addPlain('\n');
+      _addHtml('<tr>', nodes: 1);
+      final tag = row.repeatHeader ? 'th' : 'td';
+      for (final (columnIndex, cell) in row.cells.indexed) {
+        if (columnIndex > 0) _addPlain('\t');
+        final width = cell.width!;
+        final verticalAlignment = switch (cell.verticalAlignment) {
+          WmlCellVerticalAlignment.center => 'middle',
+          WmlCellVerticalAlignment.bottom => 'bottom',
+          _ => 'top',
+        };
+        final fill = cell.fillColor;
+        final styles = [
+          'width:${(width * 4 / 3).round().clamp(1, 9999)}px',
+          'vertical-align:$verticalAlignment',
+          'padding:2px 4px',
+          if (row.repeatHeader) ...['text-align:left', 'font-weight:normal'],
+          if (fill != null && _rgbPattern.hasMatch(fill))
+            'background-color:#$fill',
+          for (final entry in cell.borders.entries)
+            'border-${entry.key.name}:${_borderCss(entry.value.style, entry.value.width, entry.value.color)}',
+        ];
+        _addHtml('<$tag style="${styles.join(';')}">', nodes: 1);
+        for (final (index, paragraph)
+            in cell.blocks.whereType<WmlParagraph>().indexed) {
+          if (index > 0) _addPlain('\n');
+          _addParagraph(paragraph);
+        }
+        _addHtml('</$tag>');
+      }
+      _addHtml('</tr>');
+    }
+    _addHtml('</tbody></table>');
+  }
+
+  String _borderCss(String style, double? width, String? color) {
+    if (!const {'solid', 'double', 'dotted', 'dashed'}.contains(style)) {
+      return 'none';
+    }
+    final ink = color != null && _rgbPattern.hasMatch(color)
+        ? '#$color'
+        : 'currentColor';
+    return '${(width ?? 0.75).toStringAsFixed(2)}pt $style $ink';
+  }
+
+  void _addParagraph(WmlParagraph paragraph) {
     final props = paragraph.properties;
     final direction = switch (props.rightToLeft) {
       true => ' dir="rtl"',

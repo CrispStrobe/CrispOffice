@@ -1,14 +1,26 @@
 import '../model/wml_document.dart';
 import '../properties/wml_properties.dart';
 
+part 'word_rtf_tables.dart';
+
 const wordRtfInputLimit = 2 * 1024 * 1024;
 
 final _rtfHeader = RegExp(r'^\{\\rtf1(?=[\\{}\s])');
 
 /// Reads bounded RTF text and formatting into the Word document model.
-List<WmlBlock> readWordRtf(String source) {
+///
+/// [preserveTables] imports supported table rows as Word table blocks.
+/// Other table layouts fall back to text and cell separators.
+List<WmlBlock> readWordRtf(String source, {bool preserveTables = false}) {
   if (source.length > wordRtfInputLimit || !_rtfHeader.hasMatch(source)) {
     return [];
+  }
+  if (preserveTables) {
+    try {
+      return _WordRtf(source, preserveTables: true).read();
+    } on _UnsupportedRtfTable {
+      // Retry with the original text-only table handling.
+    }
   }
   return _WordRtf(source).read();
 }
@@ -18,6 +30,7 @@ class _RtfState {
     WmlRunProps? run,
     WmlParagraphProps? paragraph,
     this.skip = false,
+    this.inTable = false,
     this.unicodeFallback = 1,
   }) : run = run ?? WmlRunProps(),
        paragraph = paragraph ?? WmlParagraphProps();
@@ -25,18 +38,20 @@ class _RtfState {
   WmlRunProps run;
   WmlParagraphProps paragraph;
   bool skip;
+  bool inTable;
   int unicodeFallback;
 
   _RtfState copy() => _RtfState(
     run: run.copy(),
     paragraph: paragraph.copy(),
     skip: skip,
+    inTable: inTable,
     unicodeFallback: unicodeFallback,
   );
 }
 
 class _WordRtf {
-  _WordRtf(this.source) {
+  _WordRtf(this.source, {this.preserveTables = false}) {
     final fonts = _destination('fonttbl');
     final colors = _destination('colortbl');
     for (final font in _fontEntry.allMatches(fonts ?? '')) {
@@ -130,6 +145,10 @@ class _WordRtf {
   ];
 
   final String source;
+  final bool preserveTables;
+  _RtfTableRow? _tableRow;
+  _RtfTableDefinition? _previousRowDefinition;
+  WmlTable? _table;
   final _fonts = <int, String>{};
   final _colors = <String?>[];
   final _blocks = <WmlBlock>[];
@@ -190,7 +209,13 @@ class _WordRtf {
     _flushText();
     _reserveNode();
     _paragraph.properties = _state.paragraph.copy();
-    _blocks.add(_paragraph);
+    final row = _tableRow;
+    if (row == null) {
+      _detachTable();
+      _blocks.add(_paragraph);
+    } else {
+      row.paragraphs.add(_paragraph);
+    }
     _paragraph = WmlParagraph();
   }
 
@@ -200,6 +225,7 @@ class _WordRtf {
       _fallback--;
       return;
     }
+    _openInheritedTableRow();
     _text.writeCharCode(
       !unicode && code >= 0x80 && code <= 0x9f
           ? _windows1252[code - 0x80]
@@ -224,6 +250,7 @@ class _WordRtf {
           }
           _state = _stack.removeLast();
           if (_stack.isEmpty) {
+            if (_tableRow != null) throw const _UnsupportedRtfTable();
             return source.substring(_index).trim().isEmpty ? _blocks : [];
           }
         case 92:
@@ -278,6 +305,7 @@ class _WordRtf {
     }
     if (_ignored.contains(word)) _state.skip = true;
     if (_state.skip) return;
+    if (preserveTables && _readTableControl(word, value)) return;
     switch (word) {
       case 'u':
         if (value != null) _character(value & 0xffff, unicode: true);
@@ -313,11 +341,15 @@ class _WordRtf {
         _character(0x201d);
         return;
       case 'par':
+        _openInheritedTableRow();
+        _finishParagraph();
+        return;
       case 'row':
       case 'nestrow':
         _finishParagraph();
         return;
       case 'line':
+        _openInheritedTableRow();
         _flushText();
         _reserveNode();
         _paragraph.inlines.add(WmlBreak(WmlBreakType.textWrapping));
@@ -375,6 +407,7 @@ class _WordRtf {
         _flushText();
         run.highlight = _color(value);
       case 'pard':
+        _state.inTable = false;
         _state.paragraph = WmlParagraphProps();
       case 'rtlpar':
         _state.paragraph.rightToLeft = true;
