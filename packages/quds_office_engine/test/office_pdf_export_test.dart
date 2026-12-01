@@ -1914,6 +1914,52 @@ void main() {
     expect(String.fromCharCodes(content), contains('1 0 0 -1 11 '));
   });
 
+  test('wrapped Calibri print text keeps rich styles around a right arrow', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellXfs count="1"><xf fontId="0" applyAlignment="1">
+    <alignment wrapText="1" vertical="center"/>
+  </xf></cellXfs>
+</styleSheet>""");
+    final strings = SharedStringTable.parse("""
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><t>From</t></r>
+  <r><rPr><rFont val="Calibri"/><sz val="11"/><color rgb="FFFF0000"/></rPr>
+    <t xml:space="preserve"> → </t></r>
+  <r><t>To</t></r>
+</si></sst>""");
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 100);
+    sheet.cellA1('A1')
+      ..value = strings[0]
+      ..sourceRichString = strings.richAt(0)
+      ..fontSize = 11
+      ..wrapText = true;
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SheetDeserializer().readBytes(
+          SheetSerializer().writeBytes(
+            SmlWorkbook(sheets: [sheet], styles: styles),
+          ),
+        ),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    expect(marks.singleWhere((mark) => mark.text == '→').color, 0xFFFF0000);
+    expect(marks.singleWhere((mark) => mark.text == 'T').color, 0xFF222222);
+  });
+
   test('workbook print respects the authored order of page bands', () {
     final setup = SmlPageSetup(paperWidthIn: 3, paperHeightIn: 3);
     final sheet = SmlWorksheet(
@@ -3786,14 +3832,17 @@ void main() {
     );
   });
 
-  test('multi-band Calibri prints refit short and capped automatic rows', () {
+  test('Calibri print bands refit cached automatic rows', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf fontId="0" xfId="0"/>
     <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment wrapText="1" vertical="center"/>
+    </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
@@ -3842,6 +3891,14 @@ void main() {
     final fixed = marks(382, automatic: false);
     expect(origin(capped, 'N'), closeTo(origin(fixed, 'N'), .001));
     expect(origin(fixed, 'L') - origin(capped, 'L'), closeTo(14, .001));
+    wrap
+      ..styleIndex = 2
+      ..value = List<String>.filled(7, 'Line').join('\n');
+    final centered = marks(115.2, automatic: true);
+    expect(
+      origin(centered, 'N'),
+      closeTo(origin(marks(104, automatic: false), 'N'), .001),
+    );
   });
 
   test('automatic row height survives save and refits wrapped print text', () {

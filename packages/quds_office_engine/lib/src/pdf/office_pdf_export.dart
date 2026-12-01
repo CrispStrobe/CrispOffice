@@ -1587,6 +1587,16 @@ abstract final class OfficePdfExport {
           .toDouble();
     }
 
+    // Calibri has a native arrow glyph outside WinAnsi. Keep its rich runs
+    // and worksheet advances when the surrounding label uses this grid.
+    bool calibriArrowLabel(SmlCell cell, String text) =>
+        authoredRows &&
+        cell.fontSize == 11 &&
+        book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() ==
+            'calibri' &&
+        text.contains('→') &&
+        _PageSink._winAnsiOnly(text.replaceAll('→', ''), allowTabs: true);
+
     bool nativeWesternLabel(String text) =>
         authoredRows && _PageSink._winAnsiOnly(text, allowTabs: true);
 
@@ -1642,7 +1652,8 @@ abstract final class OfficePdfExport {
 
     bool canUseNativeRichMetrics(SmlCell cell, String label) =>
         wraps(cell, label)
-        ? _PageSink._winAnsiOnly(label, allowTabs: true)
+        ? _PageSink._winAnsiOnly(label, allowTabs: true) ||
+              calibriArrowLabel(cell, label)
         : simpleInlineLabel(cell, label);
 
     final fittedHelvetica =
@@ -1995,6 +2006,7 @@ abstract final class OfficePdfExport {
     // the surrounding text on this grid.
     bool nativeWrappedLabel(SmlCell cell, String text, String? family) =>
         nativeWesternLabel(text) ||
+        calibriArrowLabel(cell, text) ||
         (authoredRows &&
             usesArialWrapInset(cell, family) &&
             text.runes.every(
@@ -2046,6 +2058,12 @@ abstract final class OfficePdfExport {
         usesNativeCalibriCache(row) &&
         sheet.hasImportedAutomaticRowHeight(row) &&
         _sheetPxToPt(sheet.rowHeightAt(row)) >= 409.5;
+
+    bool usesTallCalibriCache(int row, double height) =>
+        usesNativeCalibriCache(row) &&
+        sheet.hasImportedAutomaticRowHeight(row) &&
+        height > 4 * gridDefault &&
+        height < 409.5;
 
     double automaticRowHeight(int row, double stored) {
       final sourceRow = sheet.rows[row];
@@ -2273,13 +2291,18 @@ abstract final class OfficePdfExport {
                     sheet.mergeAtRef(cell.ref) == null),
           );
       final cappedCalibri = stored >= 409.5;
-      var canRefitCalibri =
+      final uniformCalibri =
           nativeCalibriCache &&
           !hasThickBorder &&
-          (cappedCalibri || stored <= 4 * gridDefault + 1e-8) &&
           cells.values.every(
             (cell) => !cell.hasContent || isPrintFont11(cell, 'calibri'),
           );
+      var canRefitCalibri =
+          uniformCalibri && (cappedCalibri || stored <= 4 * gridDefault + 1e-8);
+      final canCenterRefitCalibri =
+          uniformCalibri && usesTallCalibriCache(row, stored);
+      var centeredCalibriLines = 0;
+      var tallestCalibriLines = 0;
       var refittedCalibriHeight = 0.0;
       var refittedHeight = 0.0;
       for (final cell in cells.values) {
@@ -2322,6 +2345,11 @@ abstract final class OfficePdfExport {
             rich.isEmpty &&
             shown.number == null &&
             usesArialWrapInset(cell, family);
+        final fitCalibriBreakSpace =
+            canCenterRefitCalibri &&
+            native &&
+            shown.number == null &&
+            alignment == SmlVAlign.center;
         final padding = native
             ? (fitTrailingSpaces || cell.horizontalAlign == SmlHAlign.right
                   ? 5
@@ -2341,7 +2369,7 @@ abstract final class OfficePdfExport {
           forceLayout: true,
           richRuns: rich,
           preserveFinalEmptyLine: true,
-          fitTrailingSpaces: fitTrailingSpaces,
+          fitTrailingSpaces: fitTrailingSpaces || fitCalibriBreakSpace,
         );
         var lineHeight = rowMeasure.lineHeight(
           cell.fontSize,
@@ -2418,6 +2446,21 @@ abstract final class OfficePdfExport {
             : explicitLines
             ? lineBox + (lines - 1) * nativeLineAdvance(largest)
             : lines * lineBox;
+        if (canCenterRefitCalibri) {
+          tallestCalibriLines = math.max(tallestCalibriLines, lines);
+          if (native &&
+              shown.number == null &&
+              alignment == SmlVAlign.center &&
+              !shown.text.startsWith('\n') &&
+              rich.every(
+                (run) =>
+                    run.size == 11 &&
+                    run.baselineOffset == 0 &&
+                    run.family?.toLowerCase() == 'calibri',
+              )) {
+            centeredCalibriLines = math.max(centeredCalibriLines, lines);
+          }
+        }
         if (canRefitCalibri) {
           canRefitCalibri =
               native &&
@@ -2446,6 +2489,16 @@ abstract final class OfficePdfExport {
           );
         }
         needed = math.max(needed, (measured + thickAllowance).toDouble());
+      }
+      if (canCenterRefitCalibri &&
+          centeredCalibriLines == tallestCalibriLines &&
+          centeredCalibriLines >= 5) {
+        // Fit the padded grid pitch around a uniform centered paragraph.
+        // The last line shares the bottom boundary with the row.
+        return math.min(
+          409.5,
+          centeredCalibriLines * (nativeLineAdvance(11) + 1) - 1.0,
+        );
       }
       return math.min(
         409.5,
@@ -4487,6 +4540,16 @@ abstract final class OfficePdfExport {
                       rich.isEmpty &&
                       shown.number == null &&
                       usesArialWrapInset(stored, family);
+                  final fitCalibriBreakSpace =
+                      native &&
+                      merge == null &&
+                      usesTallCalibriCache(
+                        r,
+                        _sheetPxToPt(sheet.rowHeightAt(r)),
+                      ) &&
+                      textVertical == SmlVAlign.center &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11;
                   if (scaledArialBottom) {
                     sink.canvas.clipRect(
                       cellLeft,
@@ -4565,7 +4628,8 @@ abstract final class OfficePdfExport {
                         : rich,
                     sheetClip: clip,
                     wrapText: !authoredRows || wrap,
-                    fitTrailingSpaces: fitTrailingSpaces,
+                    fitTrailingSpaces:
+                        fitTrailingSpaces || fitCalibriBreakSpace,
                     // A break after an authored hyphen can use the inset point.
                     hardHyphenOverhang: scaledRichWrap ? scale : 0,
                     bold: stored.fontBold,
