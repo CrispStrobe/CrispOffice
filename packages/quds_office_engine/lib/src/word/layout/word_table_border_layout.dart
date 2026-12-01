@@ -183,6 +183,7 @@ void _resolveSharedCellBorders(
               cell.borderTop != null ||
               cell.borderRight != null ||
               cell.borderBottom != null ||
+              cell.topBorderSections.isNotEmpty ||
               cell.bottomBorderSections.isNotEmpty ||
               cell.borderLeft != null,
         ),

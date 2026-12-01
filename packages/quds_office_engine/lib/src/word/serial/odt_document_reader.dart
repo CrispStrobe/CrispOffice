@@ -1193,8 +1193,8 @@ final class _OdtReader {
         uniformPadding &= (margin - commonPadding).abs() <= 0.000001;
       }
     }
-    final continuationBorders = <(int, int), Map<int, OdtTableBorder?>>{};
-    final bottomCandidates = <(int, int), _OdtTableCell>{};
+    final coveredBorders = <(int, int), Map<int, OdtTableBorder?>>{};
+    final partitionCandidates = <(int, int, int), _OdtTableCell>{};
     final rtl = table.properties.rightToLeft;
     for (final MapEntry(key: at, value: (owner, style))
         in coveredStyles.entries) {
@@ -1210,11 +1210,17 @@ final class _OdtReader {
             style.borders[side] != owner.style.borders[side]) {
           final leading = rtl ? WmlCellEdge.right : WmlCellEdge.left;
           final trailing = rtl ? WmlCellEdge.left : WmlCellEdge.right;
-          if (at.$1 == owner.row ||
-              !OdtTableBorder.canOverrideCoveredEdge(
-                edge,
-                terminal: at.$1 == owner.row + owner.rowSpan - 1,
-              ) ||
+          final opening = at.$1 == owner.row;
+          final terminal = at.$1 == owner.row + owner.rowSpan - 1;
+          final partition =
+              (edge == WmlCellEdge.top && opening) ||
+              (edge == WmlCellEdge.bottom && terminal);
+          if ((!partition &&
+                  (opening ||
+                      !OdtTableBorder.canOverrideCoveredEdge(
+                        edge,
+                        terminal: terminal,
+                      ))) ||
               (edge == leading && at.$2 != owner.column) ||
               (edge == trailing &&
                   at.$2 != owner.column + owner.columnSpan - 1)) {
@@ -1224,22 +1230,25 @@ final class _OdtReader {
           }
           final stroke = style.borders[side];
           final position = (at.$1, owner.column);
-          continuationBorders.putIfAbsent(position, () => {})[side] = stroke;
-          if (edge == WmlCellEdge.bottom) bottomCandidates[position] = owner;
+          coveredBorders.putIfAbsent(position, () => {})[side] = stroke;
+          if (partition) {
+            partitionCandidates[(at.$1, owner.column, side)] = owner;
+          }
           includeStroke(stroke);
         }
       }
     }
-    final bottomSections = <(int, int), List<WordTableBorderSection>>{};
-    for (final MapEntry(key: at, value: owner) in bottomCandidates.entries) {
+    final edgeSections = <(int, int, int), List<WordTableBorderSection>>{};
+    for (final MapEntry(key: (row, column, side), value: owner)
+        in partitionCandidates.entries) {
       final strokes = [
         for (var offset = 0; offset < owner.columnSpan; offset++)
-          switch (coveredStyles[(at.$1, at.$2 + offset)]!.$2) {
-            final style when style.hasBorders[2] => style.borders[2],
-            _ => owner.style.borders[2],
+          switch (coveredStyles[(row, column + offset)]?.$2) {
+            final style? when style.hasBorders[side] => style.borders[side],
+            _ => owner.style.borders[side],
           },
       ];
-      continuationBorders[at]![2] = strokes.first;
+      coveredBorders[(row, column)]![side] = strokes.first;
       if (strokes.every((stroke) => stroke == strokes.first)) continue;
       final sections = <WordTableBorderSection>[];
       var start = 0;
@@ -1252,7 +1261,7 @@ final class _OdtReader {
         ));
         start = end;
       }
-      bottomSections[at] = List.unmodifiable(sections);
+      edgeSections[(row, column, side)] = List.unmodifiable(sections);
     }
     if (border != null && borderModel != 'collapsing') {
       throw UnsupportedError(
@@ -1339,7 +1348,7 @@ final class _OdtReader {
             'ODT cell padding consumes its content width.',
           );
         }
-        final overrides = continuationBorders[(rowIndex, column)];
+        final overrides = coveredBorders[(rowIndex, column)];
         final strokes = [
           for (var side = 0; side < 4; side++)
             overrides?.containsKey(side) == true
@@ -1381,8 +1390,9 @@ final class _OdtReader {
                 else if (flags[index] == false)
                   edge: const WmlCellBorder(style: 'none'),
             },
+            topBorderSections: edgeSections[(rowIndex, column, 0)] ?? const [],
             bottomBorderSections:
-                bottomSections[(rowIndex, column)] ?? const [],
+                edgeSections[(rowIndex, column, 2)] ?? const [],
             width: width,
           ),
         );

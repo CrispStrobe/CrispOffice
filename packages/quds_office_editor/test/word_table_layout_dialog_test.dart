@@ -1435,6 +1435,54 @@ void main() {
     controller.dispose();
   }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
 
+  test('editing a split top leaves the bottom and supports undo', () {
+    const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 1);
+    const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2);
+    const sections = [
+      (start: 0, end: 1, border: red),
+      (start: 1, end: 2, border: blue),
+    ];
+    final cell = WmlTableCell(
+      gridSpan: 2,
+      blocks: [WmlParagraph()],
+      borderTop: true,
+      borders: const {WmlCellEdge.top: red},
+      topBorderSections: sections,
+      bottomBorderSections: sections,
+    );
+    final table = WmlTable(
+      grid: [70, 90],
+      properties: WmlTableProps(borders: false),
+      rows: [
+        WmlTableRow(cells: [cell]),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    controller.applyTableCellLayout(
+      table,
+      cell,
+      rowHeight: null,
+      exactHeight: false,
+      allowRowBreak: true,
+      updateAppearance: (value) => value.borderTop = false,
+    );
+    expect(cell.topBorderSections, isEmpty);
+    expect(cell.bottomBorderSections, sections);
+    controller.undo();
+    expect(cell.topBorderSections, sections);
+    expect(cell.bottomBorderSections, sections);
+    controller.redo();
+    expect(cell.topBorderSections, isEmpty);
+    expect(cell.bottomBorderSections, sections);
+  });
+
   test(
     'editing a merged cell border replaces its split edge and is undoable',
     () {

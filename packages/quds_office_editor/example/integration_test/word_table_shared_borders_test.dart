@@ -161,11 +161,16 @@ void main() {
     );
   });
 
-  testWidgets('native canvas paints a split merge bottom after ODT reopen', (
+  testWidgets('native canvas paints both split merge edges after ODT reopen', (
     tester,
   ) async {
     const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 2.31);
     const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2.76);
+    const sections = [
+      (start: 0, end: 1, border: red),
+      (start: 1, end: 2, border: WmlCellBorder(style: 'none')),
+      (start: 2, end: 3, border: blue),
+    ];
     final document = WmlDocument(
       sections: [
         WmlSection(
@@ -180,6 +185,7 @@ void main() {
                     WmlTableCell(
                       gridSpan: 3,
                       vMerge: WmlVMerge.restart,
+                      topBorderSections: sections,
                       blocks: [
                         WmlParagraph(inlines: [WmlRun(text: 'Compound merge')]),
                       ],
@@ -192,15 +198,7 @@ void main() {
                     WmlTableCell(
                       gridSpan: 3,
                       vMerge: WmlVMerge.cont,
-                      bottomBorderSections: const [
-                        (start: 0, end: 1, border: red),
-                        (
-                          start: 1,
-                          end: 2,
-                          border: WmlCellBorder(style: 'none'),
-                        ),
-                        (start: 2, end: 3, border: blue),
-                      ],
+                      bottomBorderSections: sections,
                     ),
                   ],
                 ),
@@ -214,7 +212,12 @@ void main() {
     final reopened = (await tester.runAsync(
       () => OdtDocumentReader.readBytes(bytes),
     ))!;
-    await _expectPaintedGap(tester, reopened, roundTripDocx: false);
+    await _expectPaintedGap(
+      tester,
+      reopened,
+      minimumBands: 2,
+      roundTripDocx: false,
+    );
   });
 
   testWidgets('native canvas paints compound ODT continuation borders', (

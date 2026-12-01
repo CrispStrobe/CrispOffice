@@ -1294,6 +1294,108 @@ void main() {
     },
   );
 
+  for (final rtl in [false, true]) {
+    test(
+      'ODT preserves different top and bottom breaks in one span, RTL=$rtl',
+      () async {
+        const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 2);
+        const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 3);
+        const green = WmlCellBorder(style: 'single', color: '006600', width: 2);
+        const off = WmlCellBorder(style: 'none');
+        final table = WmlTable(
+          grid: [30, 50, 70, 90],
+          properties: WmlTableProps(
+            borders: false,
+            fixedLayout: true,
+            rightToLeft: rtl,
+          ),
+          rows: [
+            WmlTableRow(
+              cells: [
+                WmlTableCell(
+                  gridSpan: 4,
+                  blocks: [
+                    WmlParagraph(inlines: [WmlRun(text: 'Span')]),
+                  ],
+                  topBorderSections: const [
+                    (start: 0, end: 1, border: red),
+                    (start: 1, end: 3, border: off),
+                    (start: 3, end: 4, border: blue),
+                  ],
+                  bottomBorderSections: const [
+                    (start: 0, end: 2, border: green),
+                    (start: 2, end: 4, border: red),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+        final source = WmlDocument(
+          sections: [
+            WmlSection(blocks: [table]),
+          ],
+        );
+        final odt = OdtDocumentWriter.writeBytes(source);
+        final doc = await OdtDocumentReader.readBytes(odt);
+        final reexported = OdtDocumentWriter.writeBytes(doc);
+        for (final reopened in [
+          doc,
+          await OdtDocumentReader.readBytes(reexported),
+        ]) {
+          final cell = _tables(reopened).single.rows.single.cells.single;
+          expect(cell.topBorderSections.map((part) => part.end), [1, 3, 4]);
+          expect(cell.bottomBorderSections.map((part) => part.end), [2, 4]);
+          final box = WordLayoutEngine(font: null)
+              .layout(reopened)
+              .pages
+              .single
+              .frames
+              .firstWhere((box) => box.kind == LaidOutBoxKind.tableCell);
+          final top = box
+              .tableBorderSegments()
+              .where((edge) => edge.y1 == box.y)
+              .toList();
+          expect(
+            top.map((edge) => edge.color),
+            rtl ? ['0000FF', 'FF0000'] : ['FF0000', '0000FF'],
+          );
+          expect(
+            top.map((edge) => edge.x2 - edge.x1),
+            rtl ? [90, 30] : [30, 90],
+          );
+          expect(top.last.x1 - top.first.x2, 120);
+          final bottom = box
+              .tableBorderSegments()
+              .where((edge) => edge.y1 > box.y)
+              .toList();
+          expect(
+            bottom.map((edge) => edge.color),
+            rtl ? ['FF0000', '006600'] : ['006600', 'FF0000'],
+          );
+          expect(
+            bottom.map((edge) => edge.x2 - edge.x1),
+            rtl ? [160, 80] : [80, 160],
+          );
+        }
+        final docx = _tables(_docx(doc)).single.rows.single.cells.single;
+        expect(docx.borders[WmlCellEdge.top]?.color, 'FF0000');
+        expect(docx.borders[WmlCellEdge.bottom]?.color, '006600');
+        expect(
+          () => OdtDocumentWriter.writeEditableZoteroBytes(doc),
+          throwsUnsupportedError,
+        );
+        if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+            case final dir? when !rtl) {
+          File('$dir/split-horizontal.odt').writeAsBytesSync(reexported);
+          File(
+            '$dir/crisp-split-horizontal.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(doc));
+        }
+      },
+    );
+  }
+
   test(
     'split bottom edges preserve logical order and gaps in RTL ODT',
     () async {

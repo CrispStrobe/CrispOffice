@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../odf/odf_text.dart';
@@ -1709,7 +1710,7 @@ abstract final class OdtDocumentWriter {
         }
         w.writeEndElement();
         final extraBorders = borders.coveredTail[cell];
-        final splitBottom = borders.coveredBottomRuns[cell];
+        final split = borders.coveredRuns[cell];
         String? coveredStyle(List<_OdtBorderAttribute?>? sides) => sides == null
             ? null
             : layout.cellStyle(fillColor: null, borders: sides);
@@ -1719,10 +1720,10 @@ abstract final class OdtDocumentWriter {
           explicitPositions: layout.zotero != null && placement.columns <= 32,
           middleStyle: coveredStyle(extraBorders?.middle),
           lastStyle: coveredStyle(extraBorders?.last),
-          partition: splitBottom == null
+          partition: split == null
               ? null
               : [
-                  for (final run in splitBottom)
+                  for (final run in split)
                     (length: run.length, style: coveredStyle(run.sides)),
                 ],
         );
@@ -2146,6 +2147,10 @@ final class _OdtTableBorderStyles {
         placement.row == owner.row + owner.rows - 1;
     var visible = false;
     final borderCascade = WordTableBorderCascade(table);
+    final spaced = table.rows.any(
+      (row) => WordTable.cellSpacingTwips(table, row: row) != 0,
+    );
+    final projectConditional = !editable && !spaced && borderCascade.active;
     final continuationStyles =
         <WmlTableCell, Map<WmlCellEdge, WmlCellBorder>>{};
     final terminalStyle = <WmlTableCell, WmlCellBorder>{};
@@ -2187,41 +2192,103 @@ final class _OdtTableBorderStyles {
           styled = {...styled, WmlCellEdge.bottom: bottom};
         }
         var sides = cellSides(cell, defaults, styled);
-        if (terminal && cell.bottomBorderSections.isNotEmpty) {
+        final terminalEdge = owner == null ? placement.rows == 1 : terminal;
+        List<WordTableBorderSection> sections(bool top) {
+          if (placement.columns < 2 || (top ? owner != null : !terminalEdge)) {
+            return const [];
+          }
+          final authored = top
+              ? cell.topBorderSections
+              : cell.bottomBorderSections;
+          if (authored.isNotEmpty) return authored;
+          if (!projectConditional) return const [];
+          if (!top &&
+              owner != null &&
+              owner.cell.borderBottom != null &&
+              owner.cell.borders[WmlCellEdge.bottom]?.style != 'none') {
+            return const [];
+          }
+          return borderCascade.horizontalSections(
+            placement.row,
+            placement.column,
+            top: top,
+          );
+        }
+
+        final topSections = sections(true);
+        final bottomSections = sections(false);
+        if (topSections.isNotEmpty || bottomSections.isNotEmpty) {
           if (editable) {
             throw UnsupportedError(
-              'Editable ODT cannot carry split bottom strokes through DOCX.',
+              'Editable ODT cannot carry split border strokes through DOCX.',
             );
           }
           final tailSide = props.rightToLeft ? 3 : 1;
-          final tail = (sides[tailSide] ?? _off) != (defaults[tailSide] ?? _off)
+          final tail =
+              owner != null &&
+                  (sides[tailSide] ?? _off) != (defaults[tailSide] ?? _off)
               ? sides[tailSide]
               : null;
+          _OdtBorderAttribute stroke(WmlCellBorder? ink, bool top) {
+            final visible =
+                WordTableBorderCascade.visible(ink) ??
+                (top ? cell.borderTop : cell.borderBottom) ??
+                props.borders;
+            return visible
+                ? explicitStroke(
+                    ink ??
+                        cell.borders[top
+                            ? WmlCellEdge.top
+                            : WmlCellEdge.bottom],
+                  )
+                : _off;
+          }
+
           final runs = <_OdtCoveredBorderRun>[];
-          _OdtBorderAttribute stroke(WmlCellBorder? ink) =>
-              WordTableBorderCascade.visible(ink) == false
-              ? _off
-              : explicitStroke(ink);
-          for (final section in cell.bottomBorderSections) {
-            final bottom = stroke(section.border);
-            final start = section.start == 0 ? 1 : section.start;
-            final last = tail != null && section.end == placement.columns;
-            final count = section.end - start - (last ? 1 : 0);
-            if (count > 0) {
-              runs.add((length: count, sides: [null, null, bottom, null]));
+          var topIndex = 0;
+          var bottomIndex = 0;
+          var start = 0;
+          final tailStart = placement.columns - 1;
+          while (start < placement.columns) {
+            final top = topSections.isEmpty ? null : topSections[topIndex];
+            final bottom = bottomSections.isEmpty
+                ? null
+                : bottomSections[bottomIndex];
+            var end = math.min(
+              top?.end ?? placement.columns,
+              bottom?.end ?? placement.columns,
+            );
+            if (tail != null && start < tailStart) {
+              end = math.min(end, tailStart);
             }
-            if (last) {
+            final topStroke = top == null ? null : stroke(top.border, true);
+            final bottomStroke = bottom == null
+                ? null
+                : stroke(bottom.border, false);
+            final coveredStart = math.max(start, 1);
+            if (end > coveredStart) {
               runs.add((
-                length: 1,
-                sides: [null, null, bottom, null]..[tailSide] = tail,
+                length: end - coveredStart,
+                sides: [topStroke, null, bottomStroke, null]
+                  ..[tailSide] = start == tailStart ? tail : null,
               ));
             }
-            visible |= bottom != _off;
+            visible |=
+                topStroke != null && topStroke != _off ||
+                bottomStroke != null && bottomStroke != _off;
+            if (top?.end == end) topIndex++;
+            if (bottom?.end == end) bottomIndex++;
+            start = end;
           }
-          coveredBottomRuns[cell] = runs;
-          sides = List<_OdtBorderAttribute?>.of(sides)
-            ..[2] = stroke(cell.bottomBorderSections.first.border)
-            ..[tailSide] = defaults[tailSide];
+          coveredRuns[cell] = runs;
+          sides = List<_OdtBorderAttribute?>.of(sides);
+          if (topSections.isNotEmpty) {
+            sides[0] = stroke(topSections.first.border, true);
+          }
+          if (bottomSections.isNotEmpty) {
+            sides[2] = stroke(bottomSections.first.border, false);
+          }
+          if (owner != null) sides[tailSide] = defaults[tailSide];
         } else if (owner != null) {
           bool differs(int index) =>
               (sides[index] ?? _off) != (defaults[index] ?? _off);
@@ -2260,12 +2327,7 @@ final class _OdtTableBorderStyles {
         if (sides.any((side) => side != null)) styles[cell] = sides;
       }
     }
-    collapsing =
-        visible &&
-        (editable ||
-            table.rows.every(
-              (row) => WordTable.cellSpacingTwips(table, row: row) == 0,
-            ));
+    collapsing = visible && (editable || !spaced);
   }
 
   static const _OdtBorderAttribute _off = (border: 'none', lineWidths: null);
@@ -2296,8 +2358,7 @@ final class _OdtTableBorderStyles {
 
   late final bool collapsing;
   final styles = Map<WmlTableCell, List<_OdtBorderAttribute?>>.identity();
-  final coveredBottomRuns =
-      Map<WmlTableCell, List<_OdtCoveredBorderRun>>.identity();
+  final coveredRuns = Map<WmlTableCell, List<_OdtCoveredBorderRun>>.identity();
   final coveredTail =
       Map<
         WmlTableCell,

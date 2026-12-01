@@ -4581,11 +4581,15 @@ class WordLayoutEngine {
           }
           if (span > 1 &&
               (rowBorderCascade.active ||
+                  cell.topBorderSections.isNotEmpty ||
                   cell.bottomBorderSections.isNotEmpty)) {
             _HorizontalBorderPartition? partition(bool top) {
-              final authored = !top && cell.bottomBorderSections.isNotEmpty;
+              final directSections = top
+                  ? cell.topBorderSections
+                  : cell.bottomBorderSections;
+              final authored = directSections.isNotEmpty;
               final sections = authored
-                  ? cell.bottomBorderSections
+                  ? directSections
                   : rowBorderCascade.horizontalSections(
                       capture?.sourceRow ?? rowIndex,
                       c,

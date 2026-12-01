@@ -579,6 +579,7 @@ class WmlTableCell {
     this.noWrap,
     this.padding,
     this.borders = const {},
+    this.topBorderSections = const [],
     this.bottomBorderSections = const [],
     this.nativeTextDirection,
     this.nativeFitText,
@@ -599,7 +600,10 @@ class WmlTableCell {
 
   int get gridSpan => _gridSpan;
   set gridSpan(int value) {
-    if (_gridSpan != value) bottomBorderSections = const [];
+    if (_gridSpan != value) {
+      topBorderSections = const [];
+      bottomBorderSections = const [];
+    }
     _gridSpan = value;
   }
 
@@ -643,8 +647,10 @@ class WmlTableCell {
   WmlCellPadding? padding;
   Map<WmlCellEdge, WmlCellBorder> borders;
 
-  /// Authored strokes across the bottom of a compound ODT continuation.
-  /// Logical column offsets cover this cell's span in order.
+  /// Authored strokes along the top edge, in logical column order.
+  List<WordTableBorderSection> topBorderSections;
+
+  /// Authored strokes along the bottom edge, in logical column order.
   List<WordTableBorderSection> bottomBorderSections;
 
   /// Native settings retained for Word when its text flow is unsupported here.

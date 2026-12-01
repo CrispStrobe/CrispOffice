@@ -3881,10 +3881,17 @@ class WordEditorController extends OfficeController {
           for (final paragraph in paragraphs) {
             paragraph.properties.justification = textAlignment!;
           }
+          const top = WmlCellEdge.top;
           const bottom = WmlCellEdge.bottom;
+          final oldTop = cell.topBorderSections.isEmpty
+              ? null
+              : (cell.borderTop, cell.borders[top]);
           final oldBottom = cell.borderBottom;
           final oldInk = cell.borders[bottom];
           updateAppearance?.call(cell);
+          if (oldTop != null && oldTop != (cell.borderTop, cell.borders[top])) {
+            cell.topBorderSections = const [];
+          }
           if (cell.borderBottom != oldBottom ||
               !identical(cell.borders[bottom], oldInk)) {
             cell.bottomBorderSections = const [];

@@ -358,13 +358,37 @@ def check_irregular_style_borders(fixtures, output):
             print(f"{path.name} conditional strokes {strokes}")
 
 
-def check_split_style_borders(fixtures, output):
+def check_split_style_borders(fixtures, output, *, odt=False):
     crisp = fixtures / "crisp-split-style.pdf"
     libreoffice = output / "split-style.pdf"
-    for path in (crisp, libreoffice):
+    split_pdfs = [crisp]
+    if odt:
+        split_pdfs += [
+            fixtures / "crisp-split-style-odt.pdf",
+            output / "split-style-odt.pdf",
+        ]
+    for path in [*split_pdfs, libreoffice]:
         assert "".join(pdf_text(path).split()) == "WideInset", path
 
-    width, height, pixels = raster(crisp, 72)
+    for path in split_pdfs:
+        check_split_style_widths(path)
+    print(f"{libreoffice.name} conditional strokes {stroke_extents(libreoffice, False)}")
+    if odt:
+        for index, path in enumerate([
+            fixtures / "crisp-split-horizontal.pdf",
+            output / "split-horizontal.pdf",
+        ]):
+            assert "".join(pdf_text(path).split()) == "Span", path
+            colors = stroke_extents(path, False)
+            if index == 0:
+                assert set(colors) == {"red", "green", "blue"}, (path, colors)
+                assert colors["blue"][1] - colors["blue"][0] + 1 == 90, colors
+                assert colors["green"][1] - colors["green"][0] + 1 == 80, colors
+            print(f"{path.name} authored split strokes {colors}")
+
+
+def check_split_style_widths(pdf):
+    width, height, pixels = raster(pdf, 72)
     red = bytes.fromhex("FF0000")
     blue = bytes.fromhex("0000FF")
     for row in range(height):
@@ -383,11 +407,9 @@ def check_split_style_borders(fixtures, output):
             widths = [end - start for _, start, end in runs]
             if all(abs(a - b) <= 1 for a, b in zip(widths, (60, 85, 110))):
                 assert all(a[2] == b[1] for a, b in zip(runs, runs[1:])), runs
-                print(f"{crisp.name} red, blue, red stroke widths {widths}pt")
-                break
-    else:
-        raise AssertionError(f"Missing partitioned stroke in {crisp}")
-    print(f"{libreoffice.name} conditional strokes {stroke_extents(libreoffice, False)}")
+                print(f"{pdf.name} red, blue, red stroke widths {widths}pt")
+                return
+    raise AssertionError(f"Missing partitioned stroke in {pdf}")
 
 
 def check_custom_odt_borders(fixtures, output, soffice):
@@ -443,6 +465,7 @@ def main():
     group.add_argument("--style-regions", action="store_true")
     group.add_argument("--irregular-styles", action="store_true")
     group.add_argument("--split-style", action="store_true")
+    group.add_argument("--odt-span-styles", action="store_true")
     group.add_argument("--odt-custom-borders", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
@@ -453,6 +476,8 @@ def main():
             names = ["compound-ink.odt", "compound-ink-docx.docx"]
         elif args.odt_custom_borders:
             names = ["custom-width.odt", "split-covered.odt"]
+        elif args.odt_span_styles:
+            names = ["split-style.docx", "split-style-odt.odt", "split-horizontal.odt"]
         elif args.split_style:
             names = ["split-style.docx"]
         elif args.irregular_styles:
@@ -518,8 +543,8 @@ def main():
         if args.odt_custom_borders:
             check_custom_odt_borders(fixtures, output, args.soffice)
             return
-        if args.split_style:
-            check_split_style_borders(fixtures, output)
+        if args.split_style or args.odt_span_styles:
+            check_split_style_borders(fixtures, output, odt=args.odt_span_styles)
             return
         if args.irregular_styles:
             check_irregular_style_borders(fixtures, output)

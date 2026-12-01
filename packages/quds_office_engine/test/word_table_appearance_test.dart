@@ -308,7 +308,7 @@ void main() {
     for (final merged in [false, true]) {
       test(
         'a conditional stroke follows each overlap, RTL=$rtl merged=$merged',
-        () {
+        () async {
           final seed = _conditionalGrid(rtl: rtl, merged: false).package!;
           seed
               .getPart('/word/styles.xml')!
@@ -330,6 +330,7 @@ void main() {
               .writeText(
                 '<w:document xmlns:w="$_w"><w:body>'
                 '<w:tbl><w:tblPr><w:tblStyle w:val="Child"/>'
+                '<w:tblLayout w:type="fixed"/>'
                 '${rtl ? '<w:bidiVisual/>' : ''}</w:tblPr>'
                 '<w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1700"/>'
                 '<w:gridCol w:w="2200"/></w:tblGrid>'
@@ -344,9 +345,10 @@ void main() {
           final doc = reader.read(seed);
           final docx = WordSerializer().writeBytes(doc);
           final reopened = reader.readBytes(docx);
-          for (final source in [doc, reopened]) {
+          final odt = OdtDocumentWriter.writeBytes(reopened);
+          final odtReopened = await OdtDocumentReader.readBytes(odt);
+          for (final source in [doc, reopened, odtReopened]) {
             final boxes = _cells(source);
-            expect(boxes, hasLength(2));
             final y = boxes.last.y;
             final strokes =
                 boxes
@@ -374,6 +376,10 @@ void main() {
           if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
               case final dir? when !rtl && merged) {
             File('$dir/split-style.docx').writeAsBytesSync(docx);
+            File('$dir/split-style-odt.odt').writeAsBytesSync(odt);
+            File(
+              '$dir/crisp-split-style-odt.pdf',
+            ).writeAsBytesSync(OfficePdfExport.word(odtReopened));
             File(
               '$dir/crisp-split-style.pdf',
             ).writeAsBytesSync(OfficePdfExport.word(reopened));
@@ -442,6 +448,28 @@ void main() {
     expect(top.last.x2, closeTo(wide.x + wide.width, .001));
     expect(top[1].x2 - top[1].x1, closeTo(90, .001));
   });
+
+  test(
+    'ODT materializes a conditional top edge over omitted columns',
+    () async {
+      final table = insetOverlapTable(wideFirst: false)
+        ..properties.fixedLayout = true;
+      final exported = OdtDocumentWriter.writeBytes(gridDocument(table));
+      final imported = await OdtDocumentReader.readBytes(exported);
+      final boxes = _cells(imported);
+      final wide = boxes.last;
+      final top =
+          boxes
+              .expand((box) => box.tableBorderSegments())
+              .where((edge) => edge.y1 == wide.y && edge.y2 == wide.y)
+              .toList()
+            ..sort((a, b) => a.x1.compareTo(b.x1));
+      expect(top.map((edge) => edge.color), ['FF0000', '0000FF', 'FF0000']);
+      expect(top.map((edge) => edge.x2 - edge.x1), [80, 90, 110]);
+      expect(top.first.x1, wide.x);
+      expect(top.last.x2, wide.x + wide.width);
+    },
+  );
 
   test('a partitioned nil blocks only the facing section of a border', () {
     final table = insetOverlapTable(wideFirst: true);

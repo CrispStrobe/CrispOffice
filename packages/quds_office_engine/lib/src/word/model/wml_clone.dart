@@ -152,6 +152,7 @@ abstract final class WmlClone {
       noWrap: cell.noWrap,
       padding: cell.padding,
       borders: Map.of(cell.borders),
+      topBorderSections: List.unmodifiable(cell.topBorderSections),
       bottomBorderSections: List.unmodifiable(cell.bottomBorderSections),
       nativeTextDirection: cell.nativeTextDirection,
       nativeFitText: cell.nativeFitText,
