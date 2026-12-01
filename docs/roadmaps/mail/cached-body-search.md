@@ -71,8 +71,10 @@ the chosen save location. Save All resolves duplicate names and preserves
 files already in the destination.
 
 The per-message local index covers filenames and bounded plain text, CSV, TSV,
-Markdown, JSON, XML, inert HTML, and supported OOXML and OpenDocument files.
+Markdown, JSON, XML, inert HTML, supported OOXML and OpenDocument files, and
+PDFs with embedded text.
 Newly cached messages update the index
 with the cached body. An attachment search can also read a bounded set of
 eligible text parts from older caches. Queries do not download missing parts.
-PDF text extraction and OCR remain roadmap items.
+PDF indexing reads bounded page text. Scanned, encrypted, damaged, and
+out-of-budget PDFs remain searchable by name. OCR remains on the roadmap.

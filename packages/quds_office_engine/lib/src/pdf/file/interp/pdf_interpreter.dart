@@ -6,6 +6,7 @@ import '../../../fonts/sfnt_parser.dart';
 import '../cos/pdf_cos.dart';
 import '../cos/pdf_cos_reader.dart';
 import '../cos/pdf_open_error.dart';
+import '../cos/pdf_search_budget.dart';
 import '../cos/pdf_store.dart';
 import '../decode/pdf_dct.dart';
 import '../decode/pdf_filters.dart';
@@ -29,6 +30,34 @@ class PdfInterpreter {
 
   /// store API.
   final PdfCosStore store;
+  PdfSearchBudget? get _searchBudget => store.reader.searchBudget;
+
+  static const _textOperators = {
+    'q',
+    'Q',
+    'cm',
+    'BT',
+    'ET',
+    'Td',
+    'TD',
+    'Tm',
+    'T*',
+    'Tc',
+    'Tw',
+    'Tz',
+    'TL',
+    'Ts',
+    'Tr',
+    'Tf',
+    'Tj',
+    'TJ',
+    "'",
+    '"',
+    'Do',
+    'BMC',
+    'BDC',
+    'EMC',
+  };
 
   /// maxFormDepth API.
   final int maxFormDepth;
@@ -47,10 +76,12 @@ class PdfInterpreter {
         store.asDict(pageDict['Resources']) ?? PdfCosDict();
     final Uint8List content = _pageContent(pageDict, frame.issues);
     _run(content, resources, frame, 0);
-    try {
-      _paintAnnotAppearances(pageDict, frame, 0);
-    } on Exception catch (error) {
-      frame.recordFailure('Annotations: $error');
+    if (_searchBudget == null) {
+      try {
+        _paintAnnotAppearances(pageDict, frame, 0);
+      } on Exception catch (error) {
+        frame.recordFailure('Annotations: $error');
+      }
     }
     return PdfDisplayList(
       page: page,
@@ -184,11 +215,13 @@ class PdfInterpreter {
   }
 
   void _run(Uint8List data, PdfCosDict resources, _Frame frame, int depth) {
+    final budget = _searchBudget;
     if (depth > maxFormDepth) {
+      budget?.exceeded();
       return;
     }
     final List<Object> stack = <Object>[];
-    final _Lexer lex = _Lexer(data);
+    final _Lexer lex = _Lexer(data, searchBudget: budget);
     final int initialGraphicsDepth = frame._stack.length;
     while (true) {
       final _Tok? tok = lex.next();
@@ -208,6 +241,13 @@ class PdfInterpreter {
         continue;
       }
       if (tok.op != null) {
+        if (budget != null) {
+          if (_textOperators.contains(tok.op)) {
+            _exec(tok.op!, stack, resources, frame, depth);
+          }
+          stack.clear();
+          continue;
+        }
         try {
           _exec(tok.op!, stack, resources, frame, depth);
         } on Exception catch (error) {
@@ -568,6 +608,7 @@ class PdfInterpreter {
           try {
             _doXObject((stack.last as _Name).value, resources, frame, depth);
           } on Exception catch (error) {
+            if (_searchBudget != null) rethrow;
             frame.recordFailure('Do ${(stack.last as _Name).value}: $error');
           }
         }
@@ -648,7 +689,7 @@ class PdfInterpreter {
       }
       return;
     }
-    if (subtype != 'Image') {
+    if (subtype != 'Image' || _searchBudget != null) {
       return;
     }
     _paintImage(raw, frame);
@@ -1157,7 +1198,7 @@ class PdfInterpreter {
     PdfToUnicode? cmap;
     final Uint8List? tu = store.streamBytes(font['ToUnicode']);
     if (tu != null) {
-      cmap = PdfToUnicode.parse(tu);
+      cmap = PdfToUnicode.parse(tu, searchBudget: _searchBudget);
     } else {
       final PdfCos? desc = store.deref(font['DescendantFonts']);
       if (desc is PdfCosArray && desc.items.isNotEmpty) {
@@ -1166,7 +1207,7 @@ class PdfInterpreter {
             ? null
             : store.streamBytes(cid['ToUnicode']);
         if (inner != null) {
-          cmap = PdfToUnicode.parse(inner);
+          cmap = PdfToUnicode.parse(inner, searchBudget: _searchBudget);
         }
       }
     }
@@ -1180,7 +1221,7 @@ class PdfInterpreter {
       final PdfCosDict? cid = store.asDict(kids.items.first);
       desc = cid == null ? null : store.asDict(cid['FontDescriptor']);
     }
-    final Uint8List? fileBytes = desc == null
+    final Uint8List? fileBytes = desc == null || _searchBudget != null
         ? null
         : store.streamBytes(desc['FontFile2']) ??
               store.streamBytes(desc['FontFile3']) ??
@@ -1223,7 +1264,7 @@ class PdfInterpreter {
     }
     final String encoding = _encodingName(font, simpleOrCid);
     final Map<int, int> widths = _readWidths(simpleOrCid, cid, family);
-    final Map<int, String> type3 = subtype == 'Type3'
+    final Map<int, String> type3 = subtype == 'Type3' && _searchBudget == null
         ? _type3Names(font)
         : const <int, String>{};
     if (family.isEmpty) {
@@ -1242,7 +1283,7 @@ class PdfInterpreter {
       dw: pdfCosInt(simpleOrCid['DW']) ?? 1000,
       cid: cid,
       type3: type3,
-      type3Procs: subtype == 'Type3' ? font : null,
+      type3Procs: subtype == 'Type3' && _searchBudget == null ? font : null,
     );
   }
 
@@ -1273,6 +1314,7 @@ class PdfInterpreter {
           }
           final PdfCos next = w.items[i];
           if (next is PdfCosArray) {
+            _searchBudget?.steps(next.items.length);
             for (int k = 0; k < next.items.length; k++) {
               out[c0 + k] = pdfCosInt(next.items[k]) ?? 0;
             }
@@ -1280,6 +1322,11 @@ class PdfInterpreter {
           } else if (i + 1 < w.items.length) {
             final int c1 = pdfCosInt(next) ?? c0;
             final int ww = pdfCosInt(w.items[i + 1]) ?? 0;
+            final budget = _searchBudget;
+            if (budget != null) {
+              if (c0 < 0 || c1 > 0xffff || c1 < c0) budget.exceeded();
+              budget.steps(c1 - c0 + 1);
+            }
             for (int c = c0; c <= c1; c++) {
               out[c] = ww;
             }
@@ -1294,11 +1341,13 @@ class PdfInterpreter {
     final int first = pdfCosInt(font['FirstChar']) ?? 0;
     final PdfCos? arr = store.deref(font['Widths']);
     if (arr is PdfCosArray) {
+      _searchBudget?.steps(arr.items.length);
       for (int i = 0; i < arr.items.length; i++) {
         out[first + i] = pdfCosInt(arr.items[i]) ?? 0;
       }
     }
     if (out.isEmpty) {
+      _searchBudget?.steps(95);
       for (int c = 32; c < 127; c++) {
         out[c] = PdfStd14.width(family, c);
       }
@@ -1362,8 +1411,14 @@ class PdfInterpreter {
     final bits = pdfCosInt(dict['BitsPerComponent']) ?? (isMask ? 1 : 8);
     final colorSpace = dict['ColorSpace'];
     if (colorSpace is PdfCosName &&
-        !const {'DeviceGray', 'G', 'DeviceRGB', 'RGB', 'DeviceCMYK', 'CMYK'}
-            .contains(colorSpace.value)) {
+        !const {
+          'DeviceGray',
+          'G',
+          'DeviceRGB',
+          'RGB',
+          'DeviceCMYK',
+          'CMYK',
+        }.contains(colorSpace.value)) {
       final resolved = store.asDict(resources['ColorSpace'])?[colorSpace.value];
       if (resolved == null) return false;
       dict['ColorSpace'] = resolved;
@@ -1385,7 +1440,7 @@ class PdfInterpreter {
     final outer = filter is PdfCosArray ? filter.items.firstOrNull : filter;
     final ({PdfFilterResult result, int consumed})? flate;
     if (const {'FlateDecode', 'Fl'}.contains(pdfCosName(outer))) {
-      if (sampleBytes == null) return false;
+      if (sampleBytes == null || _searchBudget != null) return false;
       flate = PdfFilters.decodeInlineFlatePrefix(
         lex.inlineImageBytes,
         dict,
@@ -1404,7 +1459,7 @@ class PdfInterpreter {
       flateBytes: flate?.consumed,
     );
     if (raw == null) return false;
-    if (frame.hidden) return true;
+    if (frame.hidden || _searchBudget != null) return true;
 
     final stream = PdfCosStream(dict, raw);
     final decoded = flate?.result ?? store.streamResult(stream, decodeDct: true);
@@ -2214,6 +2269,18 @@ class _Frame {
         ? totalW
         : totalW * (start.size / fontSize.abs());
     final double angle = _screenAngle();
+    if (interp._searchBudget != null) {
+      textMatrix.multiply(1, 0, 0, 1, totalW, 0);
+      _recordText(
+        text,
+        x: start.x,
+        y: start.y,
+        width: renderedW,
+        height: start.size,
+        angle: angle,
+      );
+      return;
+    }
     if (angle.abs() > 0.02) {
       final marked = _actualText;
       // Generic ActualText is extraction metadata, never a drawing command.
@@ -2364,6 +2431,7 @@ class _Frame {
       );
       return;
     }
+    interp._searchBudget?.text(extract.length + (runs.isEmpty ? 0 : 1));
     if (marked != null) marked.runIndex = runs.length;
     runs.add(
       PdfTextRun(
@@ -2442,6 +2510,7 @@ class _Frame {
       _ => null,
     };
     if (bytes != null) {
+      final budget = interp._searchBudget;
       final PdfToUnicode? cmap = font?.cmap;
       final StringBuffer buf = StringBuffer();
       final List<int> codes = <int>[];
@@ -2453,6 +2522,9 @@ class _Frame {
           final String g = _mapCid(cmap, cid);
           glyphs.add(g);
           buf.write(g);
+          if (budget != null && buf.length > budget.textUnits) {
+            budget.exceeded();
+          }
         }
         if (bytes.length.isOdd) {
           final int cid = bytes.last;
@@ -2460,6 +2532,9 @@ class _Frame {
           final String g = _mapCid(cmap, cid);
           glyphs.add(g);
           buf.write(g);
+          if (budget != null && buf.length > budget.textUnits) {
+            budget.exceeded();
+          }
         }
       } else {
         for (final int b in bytes) {
@@ -2467,6 +2542,9 @@ class _Frame {
           final String g = _mapCid(cmap, b, encoding: font?.encoding);
           glyphs.add(g);
           buf.write(g);
+          if (budget != null && buf.length > budget.textUnits) {
+            budget.exceeded();
+          }
         }
       }
       return (text: buf.toString(), codes: codes, glyphs: glyphs);
@@ -2569,8 +2647,9 @@ class _Tok {
 }
 
 class _Lexer {
-  _Lexer(this.bytes);
+  _Lexer(this.bytes, {this.searchBudget});
   final Uint8List bytes;
+  final PdfSearchBudget? searchBudget;
   var _i = 0;
 
   PdfCosDict? readInlineDictionary() {
@@ -2682,10 +2761,19 @@ class _Lexer {
   }
 
   static bool _white(int value) =>
-      value == 0 || value == 9 || value == 10 || value == 12 ||
-      value == 13 || value == 32;
+      value == 0 ||
+      value == 9 ||
+      value == 10 ||
+      value == 12 ||
+      value == 13 ||
+      value == 32;
 
-  _Tok? next() {
+  _Tok? next([int depth = 0]) {
+    final budget = searchBudget;
+    if (budget != null) {
+      if (depth > PdfSearchBudget.maxDepth) budget.exceeded();
+      budget.steps();
+    }
     _skip();
     if (_i >= bytes.length) {
       return null;
@@ -2703,7 +2791,7 @@ class _Lexer {
           _i++;
           return _Tok.val(items);
         }
-        final _Tok? t = next();
+        final _Tok? t = next(depth + 1);
         if (t == null) {
           break;
         }
@@ -2724,7 +2812,7 @@ class _Lexer {
     if (b == 0x3C) {
       if (_i + 1 < bytes.length && bytes[_i + 1] == 0x3C) {
         _i += 2;
-        return _Tok.val(_parseDict());
+        return _Tok.val(_parseDict(depth));
       }
       _i++;
       final int start = _i;
@@ -2774,15 +2862,19 @@ class _Lexer {
         }
         break;
       }
-      return _Tok.val(
-        double.tryParse(String.fromCharCodes(bytes.sublist(start, _i))) ?? 0,
-      );
+      final value =
+          double.tryParse(String.fromCharCodes(bytes.sublist(start, _i))) ??
+          0.0;
+      if (budget != null && !value.isFinite) {
+        throw const FormatException('Invalid PDF text operand');
+      }
+      return _Tok.val(value);
     }
     _i++;
-    return next();
+    return next(depth + 1);
   }
 
-  _Dict _parseDict() {
+  _Dict _parseDict(int depth) {
     final Map<String, Object> values = <String, Object>{};
     while (true) {
       _skip();
@@ -2793,7 +2885,7 @@ class _Lexer {
       if (_i >= bytes.length) {
         return _Dict(values);
       }
-      final _Tok? key = next();
+      final _Tok? key = next(depth + 1);
       if (key == null) {
         return _Dict(values);
       }
@@ -2805,7 +2897,7 @@ class _Lexer {
         _i += 2;
         return _Dict(values);
       }
-      final _Tok? value = next();
+      final _Tok? value = next(depth + 1);
       if (value?.value != null) {
         values[(key.value as _Name).value] = value!.value!;
       }

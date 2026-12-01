@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart'
-    show canExtractMailAttachmentText, extractMailAttachmentText;
+    show
+        canExtractMailAttachmentText,
+        extractMailAttachmentText,
+        isMailPdfAttachment;
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_engine/quds_office_engine.dart'
     show isSearchableOfficeDocument;
@@ -78,7 +81,7 @@ class _StudioMailMessageViewState extends State<StudioMailMessageView> {
         attachment.displayName,
         attachment.content.bytes,
       );
-      if (text != null && current()) {
+      if (text != null && mounted && current()) {
         await showDialog<void>(
           context: context,
           builder: (context) => AlertDialog(
@@ -128,13 +131,13 @@ class _StudioMailMessageViewState extends State<StudioMailMessageView> {
         }
       });
 
-  static bool _textPreviewAvailable(MailAttachment attachment) =>
-      attachment.content.length <= 256 * 1024 &&
-      !isSearchableOfficeDocument(attachment.displayName) &&
-      canExtractMailAttachmentText(
-        attachment.mediaType.split(';').first.trim().toLowerCase(),
-        attachment.displayName,
-      );
+  static bool _textPreviewAvailable(MailAttachment attachment) {
+    final type = attachment.mediaType.split(';').first.trim().toLowerCase();
+    return attachment.content.length <= 256 * 1024 &&
+        !isMailPdfAttachment(type, attachment.displayName) &&
+        !isSearchableOfficeDocument(attachment.displayName) &&
+        canExtractMailAttachmentText(type, attachment.displayName);
+  }
 
   @override
   Widget build(BuildContext context) => MailMessageView(

@@ -5,7 +5,8 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
-import 'package:quds_office_engine/quds_office_engine.dart' show ZipWriter;
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show PdfCanvas, PdfDocument, PdfPage, ZipWriter;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
@@ -583,6 +584,17 @@ void main() {
                 '<w:body><w:p><w:r><w:t>Office contract clause</w:t></w:r></w:p></w:body></w:document>'
             .codeUnits,
       );
+    final canvas = PdfCanvas(612, 792)
+      ..showLatin(
+        x: 20,
+        y: 30,
+        fontSize: 12,
+        text: 'Ledger PDF reference',
+        color: '000000',
+      )
+      ..endText();
+    final pdf = PdfDocument()
+      ..addPage(PdfPage(width: 612, height: 792, content: canvas.toStream()));
     await cache(1, [
       part('Budget.csv', 'text/csv', 'Operations Aurora'),
       part(
@@ -590,6 +602,13 @@ void main() {
         'text/html',
         '<script>Invisible</script>Written &amp; ready',
       ),
+      MailAttachment(
+        partPath: '5',
+        displayName: 'Ledger.pdf',
+        mediaType: 'application/octet-stream',
+        content: MailBytes(pdf.save()),
+      ),
+      part('Broken.pdf', 'application/pdf', 'Unindexedbroken'),
       part('Photo.png', 'image/png', 'Binarysecret'),
       MailAttachment(
         partPath: '4',
@@ -600,6 +619,12 @@ void main() {
       ),
     ]);
     expect(await matches('filename:budget'), [header.id.value]);
+    expect(await matches('filename:ledger.pdf'), [header.id.value]);
+    expect(await matches('filename:broken.pdf'), [header.id.value]);
+    expect(await matches('attachment:"ledger pdf reference"'), [
+      header.id.value,
+    ]);
+    expect(await matches('attachment:unindexedbroken'), isEmpty);
     expect(await matches('filename:photo.png'), [header.id.value]);
     expect(await matches('attachment:"office contract clause"'), [
       header.id.value,
@@ -619,6 +644,14 @@ void main() {
       hasLength(1),
     );
 
+    // A projection from the previous build still restores PDF matches.
+    database.execute(
+      "UPDATE cached_attachment_search SET raw_hash=substr(raw_hash,4), content=''",
+    );
+    expect(await matches('filename:ledger.pdf'), [header.id.value]);
+    expect(await matches('attachment:"ledger pdf reference"'), [
+      header.id.value,
+    ]);
     database.execute('DELETE FROM cached_attachment_search');
     await store.close();
     store = await open();

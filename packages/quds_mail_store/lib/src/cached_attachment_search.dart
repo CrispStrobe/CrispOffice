@@ -14,6 +14,8 @@ class _CachedAttachmentProjection {
   final names = StringBuffer();
   final text = StringBuffer();
   int remainingBytes = maxInputBytes;
+  int _remainingPdfs = 4;
+  static const indexPrefix = 'v2:';
 
   void addName(String name) => _append(names, name, maxNameUnits);
   Future<void> addContent(
@@ -23,6 +25,7 @@ class _CachedAttachmentProjection {
     String? expectedHash,
   }) async {
     remainingBytes -= bytes.length;
+    if (isMailPdfAttachment(type, name)) _remainingPdfs--;
     if (expectedHash != null && bytes.sha256 != expectedHash) return;
     final extracted = await extractMailAttachmentText(type, name, bytes.bytes);
     if (extracted != null) _append(text, extracted, maxTextUnits);
@@ -31,6 +34,7 @@ class _CachedAttachmentProjection {
   bool canRead(String type, String name, int bytes) =>
       bytes <= remainingBytes &&
       text.length < maxTextUnits &&
+      (_remainingPdfs > 0 || !isMailPdfAttachment(type, name)) &&
       canExtractMailAttachmentText(type, name);
 
   _AttachmentProjection finish({bool readLegacy = false}) => (
@@ -68,7 +72,7 @@ extension _CachedAttachmentSearch on SqliteMailRepository {
       [
         account.value,
         id.value,
-        message.raw.sha256,
+        '${_CachedAttachmentProjection.indexPrefix}${message.raw.sha256}',
         result.names,
         result.content,
       ],
@@ -81,16 +85,21 @@ extension _CachedAttachmentSearch on SqliteMailRepository {
     required bool includeContent,
   }) async {
     final arguments = [account.value, id.value];
+    final legacyMatch = includeContent ? '' : ' OR a.raw_hash=c.raw_hash';
+    final contentColumn = includeContent
+        ? "CASE WHEN typeof(a.content)='text' AND length(CAST(a.content AS BLOB))<=196608 "
+              'THEN a.content END'
+        : "CASE WHEN a.names IS NOT NULL THEN '' END";
     final rows = await _rows(
       'SELECT '
       "CASE WHEN typeof(a.names)='text' AND length(CAST(a.names AS BLOB))<=98304 "
       'THEN a.names END AS names, '
-      "CASE WHEN typeof(a.content)='text' AND length(CAST(a.content AS BLOB))<=196608 "
-      'THEN a.content END AS content '
+      '$contentColumn AS content '
       'FROM cached_messages c LEFT JOIN cached_attachment_search a '
-      'ON a.account=c.account AND a.message=c.message AND a.raw_hash=c.raw_hash '
+      'ON a.account=c.account AND a.message=c.message '
+      'AND (a.raw_hash=? || c.raw_hash$legacyMatch) '
       'WHERE c.account=? AND c.message=?',
-      arguments,
+      [_CachedAttachmentProjection.indexPrefix, ...arguments],
     );
     if (rows.isEmpty) return (names: '', content: '', readLegacy: false);
     final indexed = rows.single;
@@ -119,8 +128,9 @@ extension _CachedAttachmentSearch on SqliteMailRepository {
     for (final part in references) {
       projection.addName(part.name);
       final type = part.mediaType.split(';').first.trim().toLowerCase();
-      if (!includeContent || !projection.canRead(type, part.name, part.bytes))
+      if (!includeContent || !projection.canRead(type, part.name, part.bytes)) {
         continue;
+      }
       final rows = await _rows(
         'SELECT b.data FROM blobs b JOIN blob_refs r '
         'ON r.account=b.account AND r.hash=b.hash '

@@ -5,6 +5,7 @@ import '../../../fonts/sfnt_parser.dart';
 import '../cos/pdf_cos.dart';
 import '../cos/pdf_cos_reader.dart';
 import '../cos/pdf_open_error.dart';
+import '../cos/pdf_search_budget.dart';
 import '../cos/pdf_store.dart';
 import '../cos/pdf_xref.dart';
 import '../crypto/pdf_security.dart';
@@ -193,6 +194,55 @@ class PdfFile {
       );
     }
     return file;
+  }
+
+  /// Extracts embedded page text for search without loading display media,
+  /// actions, annotations, attachments or embedded font programs.
+  ///
+  /// Password-protected and out-of-budget files have no search projection.
+  static String searchText(Uint8List bytes, {int maxTextCodeUnits = 65536}) {
+    final budget = PdfSearchBudget(maxTextCodeUnits.clamp(1, 65536));
+    if (bytes.length > 1024 * 1024 || maxTextCodeUnits < 1) budget.exceeded();
+    final reader = PdfCosReader(bytes, searchBudget: budget);
+    reader.readHeaderVersion();
+    final xref = PdfXref.parse(bytes, reader);
+    if (xref.trailer['Encrypt'] != null) {
+      throw const PdfOpenException(PdfOpenError.encrypted);
+    }
+    final store = PdfCosStore(bytes: bytes, xref: xref, reader: reader);
+    final catalog = store.asDict(xref.trailer['Root']);
+    if (catalog == null || pdfCosName(catalog['Type']) != 'Catalog') {
+      throw const PdfOpenException(PdfOpenError.badXref, 'Missing catalog');
+    }
+    final pages = <PdfPageRec>[];
+    _walkPages(store, catalog['Pages'], pages, _Inherit.empty, 0);
+    final interpreter = PdfInterpreter(
+      store,
+      maxFormDepth: 8,
+      layers: _readLayers(store, catalog),
+    );
+    final out = StringBuffer();
+    for (final page in pages) {
+      final display = interpreter.interpret(
+        page: page.info,
+        pageDict: page.dict,
+        hotspots: const [],
+      );
+      if (display.failed) {
+        throw const PdfOpenException(
+          PdfOpenError.badXref,
+          'Unsupported page content',
+        );
+      }
+      final text = display.plainText;
+      if (text.isEmpty) continue;
+      if (out.isNotEmpty) {
+        budget.text(1);
+        out.writeln();
+      }
+      out.write(text);
+    }
+    return out.toString();
   }
 
   /// pageCount API.
@@ -610,8 +660,11 @@ class PdfFile {
     PdfCos? node,
     List<PdfPageRec> out,
     _Inherit inherit,
-    int depth,
-  ) {
+    int depth, {
+    PdfCos? resources,
+  }) {
+    final budget = store.reader.searchBudget;
+    budget?.steps();
     if (depth > 64 || out.length > 10000) {
       throw const PdfOpenException(PdfOpenError.limit);
     }
@@ -623,6 +676,9 @@ class PdfFile {
     final String type = pdfCosName(dict['Type']) ?? '';
     if (type == 'Page' ||
         (type.isEmpty && dict['Kids'] == null && dict['MediaBox'] != null)) {
+      if (budget != null && out.length >= PdfSearchBudget.maxPages) {
+        budget.exceeded();
+      }
       final PdfBox media =
           next.media ?? const PdfBox(llx: 0, lly: 0, urx: 595.28, ury: 841.89);
       final PdfBox crop = next.crop ?? media;
@@ -637,7 +693,11 @@ class PdfFile {
             artBox: next.art,
             rotate: next.rotate,
           ),
-          dict: dict,
+          dict: budget != null && dict['Resources'] == null && resources != null
+              ? (PdfCosDict()
+                  ..values.addAll(dict.values)
+                  ..['Resources'] = resources)
+              : dict,
           annots: <PdfAnnot>[],
           objectId: node is PdfCosRef ? node.id : null,
         ),
@@ -649,7 +709,14 @@ class PdfFile {
       return;
     }
     for (final PdfCos kid in kids.items) {
-      _walkPages(store, kid, out, next, depth + 1);
+      _walkPages(
+        store,
+        kid,
+        out,
+        next,
+        depth + 1,
+        resources: budget == null ? null : dict['Resources'] ?? resources,
+      );
     }
   }
 

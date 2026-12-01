@@ -639,7 +639,7 @@ Read limits, quotas, session leases, cancellation, redacted structured logs,
 corruption handling and real process-crash tests are part of this increment.
 The [local validation record](../../validation/mail-archive-search-20261119/README.md)
 binds the fresh checks to their source and runtime. Full MailStore parity,
-PST/MSG ingestion, general PDF/Office attachment extraction, automatic schedules,
+PST/MSG ingestion, OCR for scanned PDFs and images, automatic schedules,
 recursive collection and enterprise retention/legal-hold/access controls remain
 open. Browser archive persistence and live account interoperability are separate
 qualification boundaries.

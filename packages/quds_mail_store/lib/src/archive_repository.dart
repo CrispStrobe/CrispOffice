@@ -510,9 +510,12 @@ final class SqliteMailArchive {
     var indexed = 0;
     var skipped = 0;
     var decodedWork = 0;
+    var remainingPdfs = 4;
     for (final part in message.attachments) {
       final type = part.mediaType.split(';').first.trim().toLowerCase();
+      final isPdf = isMailPdfAttachment(type, part.displayName);
       if (!attachmentText ||
+          (isPdf && remainingPdfs == 0) ||
           !canExtractMailAttachmentText(type, part.displayName) ||
           part.content.length > limits.maxAttachmentTextBytes ||
           decodedWork + part.content.length > limits.maxAttachmentTextBytes ||
@@ -521,6 +524,7 @@ final class SqliteMailArchive {
         continue;
       }
       decodedWork += part.content.length;
+      if (isPdf) remainingPdfs--;
       final value = await extractMailAttachmentText(
         type,
         part.displayName,

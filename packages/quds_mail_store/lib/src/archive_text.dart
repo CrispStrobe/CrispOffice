@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:quds_office_engine/pdf_file.dart'
+    show PdfFile, PdfOpenException;
 import 'package:quds_office_engine/quds_office_engine.dart'
     show isSearchableOfficeDocument, officeSearchText;
 
@@ -160,13 +162,19 @@ bool canExtractMailAttachmentText(String type, String name) {
   }.contains(type)) {
     return true;
   }
-  return _isOfficeAttachment(type, name) ||
+  return isMailPdfAttachment(type, name) ||
+      _isOfficeAttachment(type, name) ||
       (type == 'application/octet-stream' &&
           RegExp(
             r'\.(?:txt|csv|tsv|md|json|xml)$',
             caseSensitive: false,
           ).hasMatch(name));
 }
+
+/// Recognizes PDF MIME parts, including PDF files sent as generic binary data.
+bool isMailPdfAttachment(String type, String name) =>
+    type == 'application/pdf' ||
+    (type == 'application/octet-stream' && name.toLowerCase().endsWith('.pdf'));
 
 bool _isOfficeAttachment(String type, String name) =>
     isSearchableOfficeDocument(name) &&
@@ -186,6 +194,10 @@ Future<String?> extractMailAttachmentText(
     return null;
   }
   try {
+    if (isMailPdfAttachment(type, name)) {
+      final text = PdfFile.searchText(bytes, maxTextCodeUnits: maxBytes);
+      return text.trim().isEmpty ? null : text;
+    }
     if (_isOfficeAttachment(type, name)) {
       return await officeSearchText(
         bytes,
@@ -198,6 +210,10 @@ Future<String?> extractMailAttachmentText(
     final decoded = decodeArchiveTextAttachment(bytes);
     if (_attachmentControl.hasMatch(decoded)) return null;
     return type == 'text/html' ? archiveHtmlText(decoded) : decoded;
+  } on PdfOpenException {
+    return null;
+  } on ArgumentError {
+    return null;
   } on FormatException {
     return null;
   }
