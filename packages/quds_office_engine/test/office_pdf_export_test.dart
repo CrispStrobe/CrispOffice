@@ -3786,6 +3786,64 @@ void main() {
     );
   });
 
+  test('multi-band Calibri prints refit short and capped automatic rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = (SmlPageSetup()..setExcelPaperSize(9))
+      ..printArea = SmlRange.parse('A1:B2')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.4)
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 650);
+    sheet.row(0).nativeBaselineDescentPx = .3;
+    final wrap = sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 11
+      ..wrapText = true;
+    sheet.cellA1('A2')
+      ..fontSize = 11
+      ..value = 'Next';
+
+    List<PdfDrawText> marks(double height, {required bool automatic}) {
+      sheet.importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: automatic,
+      );
+      return PdfFile.open(
+        OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+      ).displayList(0).ops.whereType<PdfDrawText>().toList();
+    }
+
+    double origin(List<PdfDrawText> marks, String prefix) =>
+        marks.firstWhere((mark) => mark.text.startsWith(prefix)).y;
+
+    wrap.value = 'AAAAAAAA BBBBBBBB CCCCCCCC';
+    final short = marks(57.6, automatic: true);
+    expect(short.where((mark) => mark.text.startsWith('C')), isNotEmpty);
+    expect(
+      origin(marks(57.6, automatic: false), 'N') - origin(short, 'N'),
+      closeTo(13, .001),
+    );
+    wrap.value = [
+      '',
+      ...List<String>.filled(24, 'Line'),
+      'AAAAAAAA BBBBBBBB',
+    ].join('\n');
+    final capped = marks(409.6, automatic: true);
+    final fixed = marks(382, automatic: false);
+    expect(origin(capped, 'N'), closeTo(origin(fixed, 'N'), .001));
+    expect(origin(fixed, 'L') - origin(capped, 'L'), closeTo(14, .001));
+  });
+
   test('automatic row height survives save and refits wrapped print text', () {
     final sheet = SmlWorksheet(name: 'Auto rows', sheetId: 1)
       ..printArea = SmlRange.parse('A1:A2')

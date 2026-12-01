@@ -2025,9 +2025,32 @@ abstract final class OfficePdfExport {
         family?.trim().toLowerCase() == 'arial' &&
         (cell.fontSize == 10 || cell.fontSize == 11);
 
+    // The fractional screen cache uses its own row pitch when the native
+    // print job lays the same rows out across multiple column bands.
+    final nativeCalibriBands =
+        calibri11Grid &&
+        fractionalCalibriGrid &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        setup?.paperSize == 9 &&
+        setup?.orientation == SmlPageOrientation.portrait &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        colPts.fold<double>(0, (total, width) => total + width) >
+            pageW - left - right - gutter;
+
+    bool usesNativeCalibriCache(int row) =>
+        nativeCalibriBands && sheet.rows[row]?.nativeBaselineDescentPx != null;
+
+    bool nativeRowsAtCalibriLimit(int row) =>
+        usesNativeCalibriCache(row) &&
+        sheet.hasImportedAutomaticRowHeight(row) &&
+        _sheetPxToPt(sheet.rowHeightAt(row)) >= 409.5;
+
     double automaticRowHeight(int row, double stored) {
       final sourceRow = sheet.rows[row];
       final layout = sourceRow?.nativeLayout;
+      final nativeCalibriCache = usesNativeCalibriCache(row);
       final hasThickBorder =
           (layout?.thickTop ?? false) || (layout?.thickBottom ?? false);
       // Fractional thick-bordered rows round up. Whole-point Calibri 12
@@ -2156,13 +2179,17 @@ abstract final class OfficePdfExport {
               (stored - count * gridDefault).abs() < 1e-8) {
             // For multi-cell rows, Excel fits each cached grid line to a
             // whole print line. A single-cell row keeps the rounded total.
-            needed = count * nativeLineAdvance(size).toDouble();
+            needed = nativeCalibriCache && count <= 4
+                ? stored.ceilToDouble()
+                : count * nativeLineAdvance(size).toDouble();
           } else if (size == 14 && stored == 18) {
             needed = 17;
           } else if (size == 16 && stored == 21) {
             // Excel prints a single-line heading at 19 points and a
             // blank row styled with the same font at 20 points.
-            needed = largestPopulatedFont == size ? 19 : 20;
+            needed = nativeCalibriCache || largestPopulatedFont == size
+                ? 19
+                : 20;
           }
         }
       }
@@ -2245,6 +2272,15 @@ abstract final class OfficePdfExport {
                     !sheet.isColumnHidden(cell.ref.col) &&
                     sheet.mergeAtRef(cell.ref) == null),
           );
+      final cappedCalibri = stored >= 409.5;
+      var canRefitCalibri =
+          nativeCalibriCache &&
+          !hasThickBorder &&
+          (cappedCalibri || stored <= 4 * gridDefault + 1e-8) &&
+          cells.values.every(
+            (cell) => !cell.hasContent || isPrintFont11(cell, 'calibri'),
+          );
+      var refittedCalibriHeight = 0.0;
       var refittedHeight = 0.0;
       for (final cell in cells.values) {
         final col = cell.ref.col;
@@ -2382,6 +2418,26 @@ abstract final class OfficePdfExport {
             : explicitLines
             ? lineBox + (lines - 1) * nativeLineAdvance(largest)
             : lines * lineBox;
+        if (canRefitCalibri) {
+          canRefitCalibri =
+              native &&
+              shown.number == null &&
+              (cappedCalibri
+                  ? rich.every(
+                      (run) => run.size == 11 && run.baselineOffset == 0,
+                    )
+                  : rich.isEmpty);
+          // Reflow on the print width before rounding the cached pitch.
+          // Rows at the worksheet limit use a whole-point line advance
+          // and reserve two points at each edge of the printed row.
+          final height = cappedCalibri
+              ? lines * nativeLineAdvance(largest) + 4
+              : (lines * gridDefault).ceil();
+          refittedCalibriHeight = math.max(
+            refittedCalibriHeight,
+            height.toDouble(),
+          );
+        }
         if (refitTopAlignedArial) {
           refittedHeight = math.max(
             refittedHeight,
@@ -2391,7 +2447,14 @@ abstract final class OfficePdfExport {
         }
         needed = math.max(needed, (measured + thickAllowance).toDouble());
       }
-      return math.min(409.5, refittedHeight > 0 ? refittedHeight : needed);
+      return math.min(
+        409.5,
+        canRefitCalibri && refittedCalibriHeight > 0
+            ? refittedCalibriHeight
+            : refittedHeight > 0
+            ? refittedHeight
+            : needed,
+      );
     }
 
     double? columnDefaultRowHeight() {
@@ -2574,6 +2637,12 @@ abstract final class OfficePdfExport {
               true)) {
         // Blank grid rows use the unpadded line pitch in the print band.
         return nativeLineAdvance(11).toDouble();
+      }
+      if (usesSheetDefault &&
+          !explicitHeight &&
+          usesNativeCalibriCache(row) &&
+          (sheet.rows[row]?.cells.values.any(hasWrappedCalibri11) ?? false)) {
+        return automaticRowHeight(row, points);
       }
       // Excel rounds the automatic worksheet default to whole print points.
       if (usesSheetDefault &&
@@ -4318,6 +4387,14 @@ abstract final class OfficePdfExport {
                       stored.fontSize == 10 &&
                       merge == null;
                   final topRule = styles?.bordersAt(stored.styleIndex)?.top;
+                  final cappedCalibriLeadingBlank =
+                      spanH < 409.5 &&
+                      merge == null &&
+                      nativeRowsAtCalibriLimit(r) &&
+                      textVertical == SmlVAlign.bottom &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      shown.text.startsWith('\n');
                   final fittedRichHeading =
                       singlePageArialLandscapeFit &&
                       wrap &&
@@ -4466,6 +4543,8 @@ abstract final class OfficePdfExport {
                         ? y + size
                         : centeredMixedArial
                         ? y
+                        : cappedCalibriLeadingBlank
+                        ? y + cellInset - lineAdvance
                         : textVertical != null
                         ? y + cellInset
                         : wrap
