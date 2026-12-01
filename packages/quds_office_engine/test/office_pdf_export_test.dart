@@ -5171,6 +5171,43 @@ void main() {
     expect(overridden.pageCount, 1);
   });
 
+  test('workbook PDF prints only visible sheets in the requested range', () {
+    final first = SmlWorksheet(name: 'First', sheetId: 1)
+      ..cellA1('A1').value = 'First marker';
+    final hidden = SmlWorksheet(name: 'Hidden', sheetId: 2)
+      ..hidden = true
+      ..cellA1('A1').value = 'Hidden marker';
+    final last = SmlWorksheet(name: 'Last', sheetId: 3)
+      ..cellA1('A1').value = 'Last marker';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [first, hidden, last])),
+    );
+    expect(book.sheets.map((sheet) => sheet.hidden), [false, true, false]);
+
+    final native = PdfFile.open(OfficePrint.workbook(book));
+    expect(native.pageCount, 2);
+    expect(native.displayList(0).plainText, contains('First marker'));
+    expect(native.displayList(1).plainText, contains('Last marker'));
+
+    final range = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        settings: const OfficePrintSettings(pageFrom: 2, landscape: true),
+      ),
+    );
+    expect(range.pageCount, 1);
+    expect(range.displayList(0).plainText, contains('Last marker'));
+
+    final hiddenOnly = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        settings: const OfficePrintSettings(pageFrom: 2, pageTo: 2),
+      ),
+    );
+    expect(hiddenOnly.pageCount, 1);
+    expect(hiddenOnly.displayList(0).plainText, isEmpty);
+  });
+
   test('trailing blank print pages are omitted from an inferred range', () {
     final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
       ..pageSetup = SmlPageSetup()

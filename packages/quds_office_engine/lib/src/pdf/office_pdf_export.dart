@@ -238,6 +238,8 @@ abstract final class OfficePdfExport {
   /// worksheet headers and footers. [workbookDirectory] explicitly supplies
   /// the directory printed by &Z. [printTime] supplies the date and time
   /// for the whole job. It defaults to the current local time.
+  /// [sheetFrom] and [sheetTo] count workbook positions. Hidden worksheets
+  /// are excluded from the print job.
   static Uint8List workbook(
     SmlWorkbook book, {
     SfntFont? font,
@@ -254,8 +256,16 @@ abstract final class OfficePdfExport {
     final OfficeFontSet set = fonts ?? OfficeFontSet.single(font);
     final jobPrintTime = printTime ?? DateTime.now();
     final baseFileName = workbookFileName?.split(RegExp(r'[\\/]')).last ?? '';
+    final sheetCount = math.max(1, book.sheets.length);
+    final from = sheetFrom.clamp(1, sheetCount);
+    final to = (sheetTo ?? sheetCount).clamp(from, sheetCount);
+    final printSheets = book.sheets
+        .skip(from - 1)
+        .take(to - from + 1)
+        .where((sheet) => !sheet.hidden)
+        .toList();
     final Set<int> cps = <int>{0x2b, 0x2d, 0x2e, 0x2c};
-    for (final SmlWorksheet sheet in book.sheets) {
+    for (final sheet in printSheets) {
       _collectShaped(sheet.name, cps);
       for (final SmlCell cell in sheet.allCells) {
         _collectShaped(_sheetDisplay(book, sheet, cell).text, cps);
@@ -282,7 +292,7 @@ abstract final class OfficePdfExport {
     for (int i = 0x30; i <= 0x39; i++) {
       cps.add(i);
     }
-    for (final SmlWorksheet sheet in book.sheets) {
+    for (final sheet in printSheets) {
       var maxCol = 0;
       for (final SmlCell cell in sheet.allCells) {
         if (cell.ref.col > maxCol) {
@@ -307,13 +317,7 @@ abstract final class OfficePdfExport {
     final plans = <(String, _WorksheetPrintPlan)>[];
     (double, double)? jobPaper;
     var totalPages = 0;
-    final int from = sheetFrom.clamp(1, math.max(1, book.sheets.length));
-    final int to = (sheetTo ?? book.sheets.length).clamp(
-      from,
-      book.sheets.length,
-    );
-    for (int i = from - 1; i < to; i++) {
-      final SmlWorksheet sheet = book.sheets[i];
+    for (final sheet in printSheets) {
       if (options.useWorksheetPageSetup &&
           sheet.allCells.isEmpty &&
           sheet.drawings.isEmpty &&
