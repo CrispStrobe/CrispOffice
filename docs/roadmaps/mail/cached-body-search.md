@@ -162,11 +162,28 @@ points at the staged copy. The caller must persist the key before cutover.
 
 ### Keychain-backed host activation
 
-CrispOffice's native account opener can enable the protected path with
-`--dart-define=CRISPOFFICE_MAIL_ENCRYPTION=true`. The build also needs the
-SQLCipher native asset and signing that permits its private macOS Data
-Protection Keychain. The ordinary debug configuration leaves this option
-off. Cache encryption uses a separate versioned service from provider
+CrispOffice's native account opener can enable the protected path with the
+`--mail-encryption` option in
+`packages/quds_office_editor/example/tool/build_macos_app.sh`. In the release
+checkout, set the following in the workspace root `pubspec.yaml` before
+building with `--sign appstore` or `--sign developer-id` and the matching
+provisioning profile.
+
+```yaml
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
+```
+
+The packaging gate checks Flutter's generated defines, the signed app's
+private Keychain entitlement, and the embedded profile. It follows Flutter's
+native assets manifest, checks for the SQLCipher key API in every executable
+architecture, and runs an FTS5 search on the build host's bundled SQLCipher 4
+slice before creating an installer or submitting for notarization.
+
+The ordinary debug configuration leaves cache encryption off.
+Cache encryption uses a separate versioned service from provider
 passwords. The cache key is device-only and uses the account fingerprint,
 and key creation uses an atomic add followed by a read-back. If another
 process wins, both processes read the same stored key. A locked Keychain or
@@ -175,12 +192,15 @@ SQLCipher and FTS5 before asking for a key or touching the profile.
 
 Native tests exercise protected opens and migration retries with a
 disposable key provider. Flutter tests cover the channel contract and
-error handling. An installed signed build still needs a Keychain and
-SQLCipher packaging check before rollout. The account opener covers the
+error handling. Before rollout, launch an installed, provisioned build with a
+disposable Mail profile. Verify migration, restart the app, and verify that
+the app reopens the encrypted profile through the Data Protection Keychain.
+The account opener covers the
 mail cache, drafts and Outbox. The separate durable archive, plaintext
 exports and historical backups have their own storage lifecycles.
 
 [Apple Keychain accessibility attributes](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly)
+and [macOS Data Protection Keychain provisioning](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains).
 
 Run `packages/quds_mail_store/tool/test_native_cipher.sh` to qualify the
 pinned Dart SQLCipher asset in a disposable package configuration. The macOS

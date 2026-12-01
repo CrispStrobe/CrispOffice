@@ -57,6 +57,9 @@
 # different toolchain yields different bytes, which Studio treats as an
 # unqualified build (analysis only, no grammar suggestions).
 #
+# --mail-encryption enables the SQLCipher and private Keychain packaging gate.
+# See docs/roadmaps/mail/cached-body-search.md for the workspace setup.
+#
 # Flutter 3.47.8 or newer must be on PATH. Rust/Cargo is needed only for
 # Harper, CMake and Git only for spaCy. Cargo's build directory defaults to
 # $HOME/.cache/shared-cargo-target (override with CARGO_TARGET_DIR).
@@ -110,10 +113,13 @@ SPACY_PIN_UNSIGNED_SHA256=f62d2a0cf457a0ac577f45eceba93d8d5f2f450d4fd5a191f0cec6
 
 REBUILD_SPACY=0
 SIGN_MODE=adhoc
+MAIL_ENCRYPTION=0
+MAIL_ENCRYPTION_VERIFIER="$EXAMPLE/tool/verify_macos_mail_encryption.py"
 FLUTTER_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rebuild-spacy) REBUILD_SPACY=1 ;;
+    --mail-encryption) MAIL_ENCRYPTION=1 ;;
     --sign) SIGN_MODE="${2:-}"; shift ;;
     --sign=*) SIGN_MODE="${1#--sign=}" ;;
     *) FLUTTER_ARGS+=("$1") ;;
@@ -124,6 +130,19 @@ case "$SIGN_MODE" in
   adhoc|appstore|developer-id) ;;
   *) echo "--sign must be adhoc, appstore or developer-id" >&2; exit 64 ;;
 esac
+if [[ "$MAIL_ENCRYPTION" == 1 ]]; then
+  [[ "$SIGN_MODE" != adhoc ]] || {
+    echo "--mail-encryption requires --sign appstore or --sign developer-id" >&2; exit 64;
+  }
+  /usr/bin/ruby --disable-gems -ryaml -e '
+    pubspec = YAML.safe_load(File.read(ARGV.fetch(0)))
+    exit(pubspec.dig("hooks", "user_defines", "sqlite3", "source") == "sqlcipher")
+  ' "$PACKAGES/../pubspec.yaml" || {
+    echo "--mail-encryption requires hooks.user_defines.sqlite3.source: sqlcipher in the workspace pubspec.yaml" >&2
+    exit 64
+  }
+  FLUTTER_ARGS+=("--dart-define=CRISPOFFICE_MAIL_ENCRYPTION=true")
+fi
 
 # Downloads the pinned library once into the build directory and verifies
 # its digest and length; prints its path.
@@ -255,6 +274,8 @@ if build_revision="$(git rev-parse --verify --short=12 HEAD 2>/dev/null)"; then
   FLUTTER_ARGS+=("--dart-define=CRISPOFFICE_BUILD_REVISION=$build_revision")
 fi
 flutter build macos "--$BUILD_MODE" ${FLUTTER_ARGS[@]+"${FLUTTER_ARGS[@]}"}
+python3 "$MAIL_ENCRYPTION_VERIFIER" flags \
+  "$EXAMPLE/macos/Flutter/ephemeral/Flutter-Generated.xcconfig" "$MAIL_ENCRYPTION"
 [[ -d "$APP" ]] || { echo "missing $APP" >&2; exit 1; }
 
 FRAMEWORKS="$APP/Contents/Frameworks"
@@ -547,6 +568,11 @@ if [[ "$SIGN_MODE" != adhoc ]]; then
     || { echo "hardened runtime missing" >&2; exit 1; }
   version="$(plutil -extract CFBundleShortVersionString raw -o - "$SIGNED_APP/Contents/Info.plist")"
   build="$(plutil -extract CFBundleVersion raw -o - "$SIGNED_APP/Contents/Info.plist")"
+fi
+
+if [[ "$MAIL_ENCRYPTION" == 1 ]]; then
+  log "Verify Mail encryption package"
+  python3 "$MAIL_ENCRYPTION_VERIFIER" bundle "$SIGNED_APP" "$TEAM_ID"
 fi
 
 if [[ "$SIGN_MODE" == appstore ]]; then
