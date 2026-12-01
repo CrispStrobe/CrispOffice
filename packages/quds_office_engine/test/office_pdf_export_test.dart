@@ -3729,13 +3729,16 @@ void main() {
     final sheet = SmlWorksheet(name: 'Refitted rows', sheetId: 1)
       ..pageSetup = SmlPageSetup(paperSize: 9)
       ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
-      ..setColumnWidth(0, 100)
-      ..setColumnWidth(1, 200);
+      ..importColumnWidth(0, 14)
+      ..importColumnWidth(1, 60);
+    final nearFitLimit = List.filled(59, '0').join();
     for (final (row, value) in [
       'Single',
       'First\nSecond',
       'One\nTwo\nThree',
       'Fixed',
+      nearFitLimit,
+      '$nearFitLimit\n',
     ].indexed) {
       sheet.cellA1('A${row + 1}').value = 'X';
       sheet.cellA1('B${row + 1}')
@@ -3743,7 +3746,7 @@ void main() {
         ..wrapText = true
         ..value = value;
     }
-    sheet.cellA1('A5').value = 'X';
+    sheet.cellA1('A7').value = 'X';
     for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
       sheet.importRowHeight(
         row,
@@ -3757,14 +3760,30 @@ void main() {
         SmlWorkbook(sheets: [sheet], styles: styles),
       ),
     );
-    final markers = PdfFile.open(
-      OfficePrint.workbook(book),
-    ).displayList(0).runs.where((run) => run.text == 'X').toList();
-    expect(markers, hasLength(5));
-    expect(
-      List.generate(4, (i) => markers[i + 1].y - markers[i].y),
-      orderedEquals([15, 29, 44, 70].map((points) => closeTo(points, 0.01))),
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
     );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: face, family: 'Calibri')],
+    );
+    final runs = PdfFile.open(
+      OfficePrint.workbook(book, fonts: fonts),
+    ).displayList(0).runs;
+    final markers = runs.where((run) => run.text == 'X').toList();
+    expect(markers, hasLength(7));
+    expect(
+      List.generate(6, (i) => markers[i + 1].y - markers[i].y),
+      orderedEquals(
+        [15, 29, 44, 70, 29, 44].map((points) => closeTo(points, 0.01)),
+      ),
+    );
+    // The full label paints on one line in both rows. Only the auto-fit
+    // calculation sees an extra wrapped line.
+    final digits = runs.where((run) => run.text.contains('0')).toList();
+    expect(digits.map((run) => run.y).toSet(), hasLength(2));
+    expect(digits.map((run) => run.text).join(), nearFitLimit * 2);
     for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
       expect(book.firstSheet.hasImportedAutomaticRowHeight(row), isTrue);
       expect(

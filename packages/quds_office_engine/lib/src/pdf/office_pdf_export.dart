@@ -2740,8 +2740,12 @@ abstract final class OfficePdfExport {
         }
         final insets = textFormatInsets(cell, cell.fontSize, 1);
         final padding = cell.horizontalAlign == SmlHAlign.right ? 5 : 4;
+        // The native Calibri grid auto-fits against a narrower width than
+        // the printer uses to draw the label. Measurements at column widths
+        // from 30 to 112.57 characters give 29 fitting points for each 30
+        // print points, before the cell's normal insets.
         final available =
-            colPts[column - minCol] -
+            colPts[column - minCol] * 29 / 30 -
             padding -
             indentation(cell) -
             insets.leading -
