@@ -102,7 +102,7 @@ Future<void> _pump(WidgetTester tester) async {
 }
 
 Future<void> _flush(WidgetTester tester) async {
-  await tester.pump(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(seconds: 20));
   await tester.pump();
   await tester.pump();
 }
@@ -320,12 +320,12 @@ void main() {
     await _flush(tester);
     final body = _body(tester);
     final insertSignature = tester
-        .widget<TextButton>(_key('insert-signature'))
+        .widget<IconButton>(_key('insert-signature'))
         .onPressed!;
     final selectText = tester
         .widget<PopupMenuButton<MailQuickText>>(_key('insert-quick-text'))
         .onSelected!;
-    final manage = tester.widget<TextButton>(_key('compose-tools')).onPressed!;
+    final manage = tester.widget<IconButton>(_key('compose-tools')).onPressed!;
     host.current = false;
     insertSignature();
     selectText(tools.settings.quickTexts.single);
@@ -356,7 +356,7 @@ void main() {
     await _pump(tester);
     expect(_text(_body(tester)), isEmpty);
     expect(
-      tester.widget<TextButton>(_key('insert-signature')).onPressed,
+      tester.widget<IconButton>(_key('insert-signature')).onPressed,
       isNull,
     );
     expect(host.drafts, isEmpty);
@@ -374,7 +374,7 @@ void main() {
     expect(_text(_body(tester)), isEmpty);
     expect(find.text(_strings.mailComposeToolsLoading), findsNothing);
     expect(
-      tester.widget<TextButton>(_key('insert-signature')).onPressed,
+      tester.widget<IconButton>(_key('insert-signature')).onPressed,
       isNull,
     );
     await _close(tester, host);
@@ -398,7 +398,7 @@ void main() {
       expect(_text(_body(tester)), 'Handwritten message');
       expect(tools.loads, 2);
       expect(
-        tester.widget<TextButton>(_key('insert-signature')).onPressed,
+        tester.widget<IconButton>(_key('insert-signature')).onPressed,
         isNotNull,
       );
       await _flush(tester);

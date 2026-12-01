@@ -583,7 +583,8 @@ reply-thread metadata and immutable attachment bytes. The optional typed editor
 payload is backward compatible with existing stored drafts; no database schema
 reset or dependency change is required.
 
-Edits autosave after 500 ms, with visible pending/saved/failure feedback. Close
+Drafts autosave at 20-second intervals while dirty, with separate pending,
+saving, saved and failure states. Close
 and Send wait for the latest revision. Storage failure keeps the composer open
 and blocks sending; an explicit confirmed unsaved close remains possible. A
 possible-submission marker commits before transport invocation. Interrupted or

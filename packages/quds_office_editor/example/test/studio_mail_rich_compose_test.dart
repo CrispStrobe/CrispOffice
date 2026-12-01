@@ -119,7 +119,7 @@ void main() {
         ),
         save: (draft) async => saved.add(draft),
       );
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       final priorSaves = saved.length;
       final controller = _body(tester);
       await tester.sendEventToBinding(
@@ -130,7 +130,7 @@ void main() {
         ),
       );
       await _pump(tester);
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(controller.viewport.origin.dy, 0);
       expect(saved, hasLength(priorSaves));
       await tester.pumpWidget(const SizedBox.shrink());
@@ -173,7 +173,7 @@ void main() {
         final paste = editor.onPasteOverride!(keepTextOnly: false);
         await _pump(tester);
         await paste;
-        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pump(const Duration(seconds: 20));
         final body = saved.last.richBody!;
         expect(body.plainText, contains('Pasted format'));
         final runs = body.paragraphs.expand((paragraph) => paragraph.runs);
@@ -208,7 +208,7 @@ void main() {
         save: (draft) async => saved.add(draft),
         finish: (value) => sent = value,
       );
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(
         _body(tester).document.paragraphs.single.text,
         'Original plain text',
@@ -256,15 +256,15 @@ void main() {
     (tester) async {
       final saved = <StudioMailDraft>[];
       await _open(tester, save: (draft) async => saved.add(draft));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.last.richBody, isNull);
       _body(tester).selectAll();
       await _tap(tester, _key('bold'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.last.body, _plain.body);
       expect(saved.last.richBody?.paragraphs.single.runs.single.bold, isTrue);
       await _tap(tester, _key('undo'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.last.body, _plain.body);
       expect(saved.last.richBody, isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -284,7 +284,7 @@ void main() {
       controller.insertText('Next paragraph');
       expect(controller.document.paragraphs, hasLength(2));
       await _pump(tester);
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.last.body, '${_plain.body}\nNext paragraph');
       expect(saved.last.richBody, isNull);
       expect(find.text(_strings.mailRichUnsupported), findsNothing);
@@ -307,12 +307,12 @@ void main() {
         save: (draft) async => saved.add(draft),
       );
       await _tap(tester, _key('bold'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(_body(tester).activeRunProps.bold, isTrue);
       expect(saved.last.body, isEmpty);
       expect(saved.last.richBody?.paragraphs.single.runs.single.bold, isTrue);
       await _tap(tester, _key('undo'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(_body(tester).activeRunProps.bold, isFalse);
       expect(saved.last.richBody, isNull);
       await _tap(tester, _key('bold'));
@@ -320,7 +320,7 @@ void main() {
       _body(tester).insertParagraphBreak();
       expect(_body(tester).document.paragraphs, hasLength(2));
       await _pump(tester);
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       final reopened = saved.last;
       expect(reopened.body, 'First\n');
       expect(reopened.richBody!.paragraphs, hasLength(2));
@@ -370,7 +370,7 @@ void main() {
       controller.insertText('Continuation');
       expect(controller.document.paragraphs, hasLength(2));
       await _pump(tester);
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.last.body, '${rich.plainText}\nContinuation');
       expect(saved.last.richBody!.paragraphs, hasLength(2));
       final continuation = saved.last.richBody!.paragraphs.last.runs.single;
@@ -405,13 +405,15 @@ void main() {
           if (saved.length == 1) await firstWrite.future;
         },
       );
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.length, 1);
       _body(tester).selectAll();
       await _tap(tester, _key('italic'));
       expect(saved.single.richBody, isNull);
       firstWrite.complete();
       await _pump(tester);
+      expect(saved, hasLength(1));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.length, 2);
       expect(saved.first.richBody, isNull);
       expect(saved.last.richBody?.paragraphs.single.runs.single.italic, isTrue);
@@ -560,10 +562,10 @@ void main() {
         save: (draft) async => saved.add(draft),
         finish: (value) => sent = value,
       );
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       final savedBeforeList = saved.length;
       _body(tester).toggleList(numbered: true);
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(_key('rich-unsupported'), findsOneWidget);
       expect(saved.length, savedBeforeList);
       await _tap(
@@ -576,7 +578,7 @@ void main() {
       expect(sent, isNull);
       expect(find.byType(StudioMailComposeDialog), findsOneWidget);
       await _tap(tester, _key('undo'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(_key('rich-unsupported'), findsNothing);
       expect(saved.last.body, _plain.body);
       await _tap(tester, find.widgetWithText(FilledButton, _strings.send));
@@ -691,7 +693,7 @@ void main() {
       await _tap(tester, _key('use-template'));
       await _tap(tester, find.text('Rich template'));
       await _tap(tester, _key('template-replace-confirm'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       expect(saved.last.richBody!.html, rich.html);
       expect(saved.last.to, template.to);
       expect(saved.last.cc, isEmpty);

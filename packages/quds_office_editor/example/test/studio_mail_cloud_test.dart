@@ -1183,7 +1183,7 @@ void main() {
       await _send(
         tester,
         beforeSend: () async {
-          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(seconds: 20));
           await tester.pump();
           expect(drafts.saved.last.submissionUncertain, isFalse);
           drafts.saveGate = markerGate;

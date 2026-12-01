@@ -58,8 +58,8 @@ editable representation.
 
 Studio uses the Documents Word canvas, input and undo. The composer tracks
 the Word content revision and draft fields during editing. It serializes
-rich content for autosave, explicit save or send. The canvas scrolls to the
-last content line and repaints without rebuilding Mail's dialog. Snapshots
+rich content for a 20-second background save or an explicit save or send.
+The canvas scrolls to the last content line and repaints without rebuilding Mail's dialog. Snapshots
 detect formatting-only changes and preserve supported formatting through
 autosave, close/reopen, signatures/Quick Text, MIME and Outbox edit-copy. Template
 replacement remains an explicit whole-message replacement. Saving a formatted

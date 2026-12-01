@@ -2043,7 +2043,7 @@ void main() {
       await _compose(
         tester,
         beforeSend: () async {
-          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(seconds: 20));
           await tester.pump();
           expect(drafts.saved.last.submissionUncertain, isFalse);
           drafts.saveGate = markerGate;
@@ -2918,7 +2918,7 @@ void main() {
         _composerField(_strings.to),
         'forward@example.test',
       );
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(seconds: 20));
       await tester.pump();
       expect(
         drafts.records.values.single.draft.attachments.items,

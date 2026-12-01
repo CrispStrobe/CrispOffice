@@ -13,10 +13,12 @@ Mail store and the shared Word editing surface.
 ## Using local drafts
 
 Connect to the same account and choose **Compose** to resume its saved draft.
-Changes autosave after 500 ms without further edits. **Save and close** flushes the latest revision
-without sending; **Send** validates the draft and waits for persistence before
-contacting the provider. The status shows saving, saved or a fixed localized
-failure. A failed save leaves the editor open; **Retry saving** tries again,
+The first unsaved edit starts a 20-second autosave interval. Further edits
+keep that deadline, and an unchanged draft needs no write. If edits arrive
+during an autosave, another interval starts when the write finishes.
+**Save and close** flushes the latest revision immediately. **Send** and
+**Queue** validate the draft and wait for persistence. The status distinguishes
+unsaved changes, active saving, saved drafts and save failures. A failed save leaves the editor open; **Retry saving** tries again,
 and a separately confirmed **Close without saving** is available if the user
 chooses to leave unsaved changes behind.
 

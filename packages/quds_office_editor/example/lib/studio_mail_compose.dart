@@ -30,6 +30,8 @@ import 'studio_strings.dart';
 
 export 'studio_mail_draft.dart';
 
+const _draftAutosaveInterval = Duration(seconds: 20);
+
 typedef _MailToolbarState = ({
   bool bold,
   bool italic,
@@ -227,14 +229,14 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     // A new reply/forward is already meaningful work before the first edit.
     if (widget.onSaveDraft != null && widget.initialDraft != null) {
       _editRevision++;
-      _autosave = Timer(const Duration(milliseconds: 500), _saveInBackground);
+      _scheduleAutosave();
     }
   }
 
   @override
   void dispose() {
     _toolsEpoch++;
-    _autosave?.cancel();
+    _cancelAutosave();
     _attachmentLoader?.cancel();
     for (final controller in [_to, _cc, _bcc, _subject, _body]) {
       controller.removeListener(_edited);
@@ -322,37 +324,65 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         _saveFailed = false;
       });
     }
-    if (widget.onSaveDraft == null) return;
-    _autosave?.cancel();
-    // A late IME/editor notification remains part of the next immutable save,
-    // but cannot start a write while cleanup owns the recovery flow.
-    if (_recoveringCache) return;
-    _autosave = Timer(const Duration(milliseconds: 500), _saveInBackground);
+    _scheduleAutosave();
   }
 
-  void _saveInBackground() => unawaited(_save());
+  void _scheduleAutosave() {
+    if (widget.onSaveDraft == null ||
+        _autosave != null ||
+        _pendingSave != null ||
+        _savedRevision == _editRevision ||
+        _saveFailed ||
+        _recoveringCache ||
+        _finishing ||
+        _allowPop) {
+      return;
+    }
+    // Start the interval on the first unsaved edit. Continued typing keeps
+    // this deadline, so we save even during a long uninterrupted session.
+    _autosave = Timer(
+      _draftAutosaveInterval,
+      () => unawaited(_save(background: true)),
+    );
+  }
 
-  Future<bool> _save({bool fromCacheRecovery = false}) {
+  void _cancelAutosave() {
     _autosave?.cancel();
+    _autosave = null;
+  }
+
+  Future<bool> _save({
+    bool background = false,
+    bool fromCacheRecovery = false,
+  }) async {
+    _cancelAutosave();
     if (_recoveringCache && !fromCacheRecovery) {
-      return _pendingSave ?? Future<bool>.value(false);
+      return await _pendingSave ?? false;
     }
     final save = widget.onSaveDraft;
-    if (save == null) return Future.value(true);
+    if (save == null) return true;
     final pending = _pendingSave;
-    if (pending != null) return pending;
-    if (_savedRevision == _editRevision) return Future.value(!_bodyUnsupported);
-    final future = _saveLatest(save);
+    if (pending != null) {
+      if (!await pending || !mounted) return false;
+      // An explicit save may join a background write that captured an older
+      // revision. Flush any remaining edits before returning to the caller.
+      if (background) return true;
+      return _save(fromCacheRecovery: fromCacheRecovery);
+    }
+    if (_savedRevision == _editRevision) return !_bodyUnsupported;
+    final future = _saveLatest(save, background: background);
     _pendingSave = future;
     if (mounted) setState(() {});
     return future;
   }
 
-  Future<bool> _saveLatest(Future<void> Function(StudioMailDraft) save) async {
+  Future<bool> _saveLatest(
+    Future<void> Function(StudioMailDraft) save, {
+    required bool background,
+  }) async {
     try {
       // Install _pendingSave before an injected saver can throw synchronously.
       await Future<void>.value();
-      // An edit arriving during a write gets its own later immutable revision.
       while (mounted && _savedRevision != _editRevision) {
         _body.commitPendingEdits();
         final revision = _editRevision;
@@ -360,6 +390,9 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         if (snapshot == null) return false;
         await save(snapshot);
         _savedRevision = revision;
+        // A background write captures one snapshot. Edits arriving during it
+        // get another interval. Explicit saves drain the remaining revisions.
+        if (background) break;
       }
       if (!mounted) return false;
       _saveFailed = false;
@@ -369,7 +402,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       return false;
     } finally {
       _pendingSave = null;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        _scheduleAutosave();
+      }
     }
   }
 
@@ -482,7 +518,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       ),
     );
     if (!mounted || confirmed != true) return;
-    _autosave?.cancel();
+    _cancelAutosave();
     _attachmentLoader?.cancel();
     setState(() => _allowPop = true);
     Navigator.pop(context);
@@ -498,7 +534,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       return;
     }
     setState(() => _recoveringCache = true);
-    _autosave?.cancel();
+    _cancelAutosave();
     _body.commitPendingEdits();
     _edited();
     FocusScope.of(context).unfocus();
@@ -555,12 +591,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     } finally {
       if (mounted) {
         setState(() => _recoveringCache = false);
-        if (!_saveFailed && _savedRevision != _editRevision) {
-          _autosave = Timer(
-            const Duration(milliseconds: 500),
-            _saveInBackground,
-          );
-        }
+        _scheduleAutosave();
       }
     }
   }
@@ -1831,8 +1862,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
           ? strings.mailCacheClearing
           : _saveFailed
           ? strings.mailDraftSaveFailed
-          : _pendingSave != null || _savedRevision != _editRevision
+          : _pendingSave != null
           ? strings.mailDraftSaving
+          : _savedRevision != _editRevision
+          ? strings.mailDraftPending
           : _savedRevision == 0 && widget.initialDraft == null
           ? strings.mailDraftAutosave
           : strings.mailDraftSaved;
@@ -2050,7 +2083,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             child: TextButton(
               onPressed: _finishing || _recoveringCache
                   ? null
-                  : _saveInBackground,
+                  : () => unawaited(_save()),
               child: Text(strings.mailDraftRetrySave),
             ),
           ),

@@ -306,7 +306,7 @@ Future<void> _saveAndCloseCompose(WidgetTester tester) async {
 }
 
 Future<void> _autosave(WidgetTester tester) async {
-  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(seconds: 20));
   await _pump(tester);
 }
 

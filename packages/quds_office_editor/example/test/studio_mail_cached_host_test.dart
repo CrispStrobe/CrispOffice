@@ -894,7 +894,7 @@ Future<void> _recoverUnsavedEditor(
   final body = editor.document.paragraphs
       .map((paragraph) => paragraph.text)
       .join('\n');
-  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(seconds: 20));
   await _until(
     tester,
     () => find.text(_strings.mailDraftSaveFailed).evaluate().isNotEmpty,

@@ -80,6 +80,11 @@ extension StudioMailFeedback on StudioStrings {
     'يحفظ هذا الجهاز بالفعل 20 حساب IMAP. الاتصال الحالي متاح لهذه الجلسة. انسَ أحد الحسابات قبل حفظ حساب آخر.',
   );
 
+  String get mailDraftPending => _mailText(
+    'Unsaved changes',
+    'Ungespeicherte Änderungen',
+    'تعديلات غير محفوظة',
+  );
   String get mailDraftSaving => _mailText(
     'Saving draft…',
     'Entwurf wird gespeichert…',
