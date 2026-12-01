@@ -2119,6 +2119,38 @@ abstract final class OfficePdfExport {
           thickAllowance;
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
+      if (useGridOrigin &&
+          calibri11Grid &&
+          gridDefault == 15 &&
+          stored >= 15.75 &&
+          stored <= 17.25 &&
+          cells.values.every(
+            (cell) =>
+                cell.fontSize <= 11 &&
+                (!cell.hasContent ||
+                    (!wraps(cell, cell.asString) &&
+                        (cell.richString?.runs.every(
+                              (run) => (run.size ?? cell.fontSize) <= 11,
+                            ) ??
+                            true))),
+          ) &&
+          (hasThickBorder ||
+              cells.values.any(
+                (cell) =>
+                    cell.hasContent &&
+                    (isPrintFont11(cell, 'segoe ui') ||
+                        (isPrintFont11(cell, 'calibri') &&
+                            cell.richString?.runs.any(
+                                  (run) =>
+                                      run.verticalPosition ==
+                                      SmlRunVerticalPosition.superscript,
+                                ) ==
+                                true)),
+              ))) {
+        // The native Calibri grid caches border and script allowances for
+        // screen layout. These short single-line rows print at 15 points.
+        return 15;
+      }
       bool canRefitText(SmlCell cell) =>
           cell.value is String &&
           cell.richString == null &&

@@ -3785,6 +3785,78 @@ void main() {
     expect(_pageCount(printSheet()), 1);
   });
 
+  test('short Calibri automatic caches use the native 15-point print row', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="11"/><name val="Segoe UI"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Short print rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 200);
+    for (var row = 1; row <= 7; row++) {
+      sheet.cellA1('A$row').value = 'X';
+    }
+    const borders = (
+      styleIndex: null,
+      customFormat: false,
+      thickTop: true,
+      thickBottom: true,
+    );
+    sheet.row(1).nativeLayout = borders;
+    sheet.row(2).nativeLayout = borders;
+    sheet.row(5).nativeLayout = borders;
+    sheet.cellA1('B4')
+      ..styleIndex = 1
+      ..value = 'Mixed font';
+    final strings = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si><r><t>Text</t></r>'
+      '<r><rPr><rFont val="Calibri"/><sz val="11"/>'
+      '<vertAlign val="superscript"/></rPr><t>1</t></r></si></sst>',
+    );
+    sheet.cellA1('B5')
+      ..value = strings[0]
+      ..sourceRichString = strings.richAt(0);
+    for (final (row, points) in [
+      (1, 15.75),
+      (2, 16.5),
+      (3, 16.5),
+      (4, 17.25),
+    ]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(points),
+        automatic: true,
+      );
+    }
+    sheet.setRowHeight(5, SmlWorksheet.rowHeightFromExcel(17));
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final markers = PdfFile.open(
+      OfficePrint.workbook(book),
+    ).displayList(0).runs.where((run) => run.text == 'X').toList();
+    expect(markers, hasLength(7));
+    expect(
+      List.generate(6, (i) => markers[i + 1].y - markers[i].y),
+      orderedEquals(
+        [14, 15, 15, 15, 15, 17].map((points) => closeTo(points, 0.01)),
+      ),
+    );
+  });
+
   test('Calibri automatic row caches convert to printer line heights', () {
     final face = SfntFont.parse(
       File(
