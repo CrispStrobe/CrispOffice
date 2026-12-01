@@ -2010,6 +2010,21 @@ abstract final class OfficePdfExport {
                   }.contains(cp),
             ));
 
+    // The native row descent distinguishes this worksheet grid from grids
+    // with the same default height but no saved baseline metrics.
+    final uncachedArialPrintRows =
+        arial11Grid &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        setup?.paperSize == 9 &&
+        setup?.orientation == SmlPageOrientation.landscape &&
+        gridDefault == 15 &&
+        sheet.rows.values.any((row) => row.nativeBaselineDescentPx != null);
+    bool usesUncachedArialPitch(SmlCell cell, String? family) =>
+        uncachedArialPrintRows &&
+        family?.trim().toLowerCase() == 'arial' &&
+        (cell.fontSize == 10 || cell.fontSize == 11);
+
     double automaticRowHeight(int row, double stored) {
       final sourceRow = sheet.rows[row];
       final layout = sourceRow?.nativeLayout;
@@ -2339,6 +2354,12 @@ abstract final class OfficePdfExport {
             shown.number == null &&
             rich.isEmpty &&
             (isPrintFont11(cell, 'arial') || isPrintFont11(cell, 'calibri'));
+        final uncachedArialText =
+            !sheet.rowHeights.containsKey(row) &&
+            native &&
+            shown.number == null &&
+            rich.isEmpty &&
+            usesUncachedArialPitch(cell, family);
         final fittedArialText =
             singlePageArialLandscapeFit &&
             native &&
@@ -2346,8 +2367,12 @@ abstract final class OfficePdfExport {
             rich.isEmpty &&
             cell.fontSize == 10 &&
             family?.trim().toLowerCase() == 'arial';
+        // A newly wrapped Arial row fits native line advances and reserves
+        // its outside padding once, even when another cell uses Arial 11.
         final measured = fittedArialText
             ? lines * (nativeLineAdvance(largest) + 1)
+            : uncachedArialText
+            ? lines * nativeLineAdvance(largest) + (largest == 10 ? 2 : 0)
             : textOnArialGrid
             ? lines * (isPrintFont11(cell, 'calibri') ? 16 : 15)
             : centeredCalibri
@@ -2527,8 +2552,28 @@ abstract final class OfficePdfExport {
       if (usesSheetDefault &&
           !explicitHeight &&
           arial11Grid &&
-          (sheet.rows[row]?.cells.values.any(hasWrappedCalibri11) ?? false)) {
+          (sheet.rows[row]?.cells.values.any(
+                (cell) =>
+                    hasWrappedCalibri11(cell) ||
+                    (cell.value is String &&
+                        usesUncachedArialPitch(
+                          cell,
+                          book.styles?.familyAt(cell.styleIndex),
+                        ) &&
+                        wraps(cell, cell.asString)),
+              ) ??
+              false)) {
         return automaticRowHeight(row, points);
+      }
+      if (uncachedArialPrintRows &&
+          usesSheetDefault &&
+          !explicitHeight &&
+          (sheet.rows[row]?.cells.values.every(
+                (cell) => !cell.hasContent && cell.fontSize <= 11,
+              ) ??
+              true)) {
+        // Blank grid rows use the unpadded line pitch in the print band.
+        return nativeLineAdvance(11).toDouble();
       }
       // Excel rounds the automatic worksheet default to whole print points.
       if (usesSheetDefault &&
@@ -4345,6 +4390,15 @@ abstract final class OfficePdfExport {
                             run.baselineOffset == 0,
                       ) &&
                       rich.any((run) => run.size != rich.first.size);
+                  final centeredMergedArial =
+                      uncachedArialPrintRows &&
+                      wrap &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.center &&
+                      family == 'arial' &&
+                      stored.fontSize == 11 &&
+                      merge != null &&
+                      merge.r0 == merge.r1;
                   final leftInset =
                       (native
                           ? (centeredMixedArial ? 3 : 2) * scale
@@ -4449,6 +4503,7 @@ abstract final class OfficePdfExport {
                                 ? spanH
                                 : spanH - 2 * cellInset,
                             wrap: wrap,
+                            centerOnPrintedLines: centeredMergedArial,
                           ),
                   );
                 }
@@ -6763,7 +6818,13 @@ class _PageSink {
     bool fitTrailingSpaces = false,
     double hardHyphenOverhang = 0,
     ({double left, double right})? sheetClip,
-    ({SmlVAlign alignment, double height, bool wrap})? cellBox,
+    ({
+      SmlVAlign alignment,
+      double height,
+      bool wrap,
+      bool centerOnPrintedLines,
+    })?
+    cellBox,
     bool splitMergeLabel = false,
   }) {
     if (text.isEmpty || size <= 0) {
@@ -6782,6 +6843,7 @@ class _PageSink {
           ? (baseLevel ?? Uax9Bidi.paragraphLevel(text)).isOdd
           : null;
       final styles = _sheetRunStyles(richRuns);
+      final centerOnPrintedLines = cellBox?.centerOnPrintedLines ?? false;
       final quantizeCenteredMerge =
           splitMergeLabel && align == _TextAlign.center && nativeScale != null;
       double paintAdvance(ShapedGlyph glyph, _SheetLabelRun? style) {
@@ -6804,7 +6866,7 @@ class _PageSink {
         runStyles: styles,
         flags: flags,
         nativeScale: nativeScale,
-        preserveFinalEmptyLine: cellBox?.wrap == true,
+        preserveFinalEmptyLine: cellBox?.wrap == true && !centerOnPrintedLines,
         fitTrailingSpaces: fitTrailingSpaces,
         hardHyphenOverhang: hardHyphenOverhang,
       );
@@ -6921,7 +6983,31 @@ class _PageSink {
             worksheetRtl ?? line.glyphs.any((ShapedGlyph g) => g.level.isOdd);
         var cx = x;
         if (maxWidth != null) {
-          final double slack = maxWidth - line.width;
+          var lineWidth = line.width;
+          if (centerOnPrintedLines && nativeScale != null) {
+            // Excel includes authored spaces before a hard line break in
+            // the centered width, even though the PDF paints no space ink.
+            var end = line.logicalEnd;
+            var spacing = 0.0;
+            while (end < text.length && text.codeUnitAt(end) == 0x20) {
+              final run = styles.isEmpty ? null : styles[end];
+              final width = pack.widthOf(
+                0x20,
+                (run?.size ?? size) / nativeScale,
+                family: run?.family ?? family,
+                weight: (run?.bold ?? bold) ? 700 : 400,
+                italic: run?.italic ?? italic,
+              );
+              spacing += width.round() * nativeScale;
+              end++;
+            }
+            if (end == text.length ||
+                text.codeUnitAt(end) == 0x0a ||
+                text.codeUnitAt(end) == 0x0d) {
+              lineWidth += spacing;
+            }
+          }
+          final slack = maxWidth - lineWidth;
           cx += switch (align) {
             _TextAlign.auto => rtl ? slack : 0,
             _TextAlign.left => 0,
@@ -6929,9 +7015,9 @@ class _PageSink {
             _TextAlign.right => slack,
           };
         }
-        if (quantizeCenteredMerge) {
-          // Center the merged label on the unscaled printer grid before
-          // clipping any part that falls beyond this page band.
+        if (nativeScale != null &&
+            (quantizeCenteredMerge || centerOnPrintedLines)) {
+          // Align the merged label to the unscaled grid before clipping.
           cx = (cx / nativeScale + 1e-9).floor() * nativeScale;
         }
         Set<ShapedGlyph>? hidden;

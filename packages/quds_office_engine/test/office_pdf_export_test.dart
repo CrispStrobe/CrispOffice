@@ -3683,6 +3683,109 @@ void main() {
     expect(fixed.y - automatic.y, closeTo(automatic.size / 11, .01));
   });
 
+  test('Arial print rows refit uncached wraps and blank spacers', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Arial"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Print grid', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(orientation: SmlPageOrientation.landscape)
+        ..setExcelPaperSize(9))
+      ..printArea = SmlRange.parse('A1:A3')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 90);
+    sheet.row(0).nativeBaselineDescentPx = .25;
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = 'AAAAAAAA BBBBBBBB';
+    sheet.cellA1('A3')
+      ..fontSize = 11
+      ..value = 'Next';
+
+    List<PdfDrawText> marks() => PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    ).displayList(0).ops.whereType<PdfDrawText>().toList();
+    double next(List<PdfDrawText> marks) =>
+        marks.firstWhere((mark) => mark.text.startsWith('N')).y;
+
+    final automatic = marks();
+    expect(automatic.where((mark) => mark.text.startsWith('B')), isNotEmpty);
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(15),
+      automatic: false,
+    );
+    final fixedText = marks();
+    expect(next(automatic) - next(fixedText), closeTo(13, .001));
+    sheet.importRowHeight(
+      1,
+      SmlWorksheet.rowHeightFromExcel(15),
+      automatic: false,
+    );
+    expect(next(marks()) - next(fixedText), closeTo(1, .001));
+  });
+
+  test('centered Arial print merges account for authored spacing', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Title', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(orientation: SmlPageOrientation.landscape)
+        ..setExcelPaperSize(9))
+      ..printArea = SmlRange.parse('A1:B1')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(53.65));
+    sheet.merges.add(SmlMerge.parse('A1:B1'));
+    sheet.row(0).nativeBaselineDescentPx = .25;
+    final title = sheet.cellA1('A1')
+      ..fontSize = 11
+      ..horizontalAlign = SmlHAlign.center
+      ..wrapText = true;
+    List<PdfDrawText> marks(String text) {
+      title.value = text;
+      return PdfFile.open(
+        OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+      ).displayList(0).ops.whereType<PdfDrawText>().toList();
+    }
+
+    const text = 'Heading\nSecond\nThird';
+    final withoutBlank = marks(text);
+    expect(withoutBlank.map((mark) => mark.y).toSet(), hasLength(3));
+    final withBlank = marks('$text\n');
+    expect(withBlank.map((mark) => mark.y), withoutBlank.map((mark) => mark.y));
+    PdfDrawText thirdLine(List<PdfDrawText> marks) =>
+        marks.firstWhere((mark) => mark.text.startsWith('T'));
+    final withSpaces = thirdLine(marks('$text  \n'));
+    expect(withSpaces.x, closeTo(thirdLine(withBlank).x - 3, .001));
+
+    sheet.row(0).nativeBaselineDescentPx = null;
+    expect(
+      thirdLine(marks('$text\n')).y,
+      closeTo(thirdLine(withBlank).y - 7, .001),
+    );
+  });
+
   test('automatic row height survives save and refits wrapped print text', () {
     final sheet = SmlWorksheet(name: 'Auto rows', sheetId: 1)
       ..printArea = SmlRange.parse('A1:A2')
