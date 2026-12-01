@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:enough_mail/mime_core.dart' as mime;
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_office_engine/quds_word_rtf.dart';
 
+part 'rtf_body.dart';
 part 'scan.dart';
 part 'transfer.dart';
 
@@ -55,7 +58,9 @@ final class QudsMimeCodec implements MailCodec {
       try {
         final root = reader.scan(0, raw.length, '1', 1);
         final envelope = reader.envelope(root);
-        final body = reader.project(root, allowBody: true);
+        final body = reader.withRtfFallback(
+          reader.project(root, allowBody: true),
+        );
         cancellation?.throwIfCancelled();
         final message = MailMessage(
           raw: raw,
@@ -170,6 +175,7 @@ final class _Reader {
   final MailCancellationToken? cancellation;
   final List<MailDiagnostic> diagnostics = [];
   final List<MailAttachment> attachments = [];
+  MailAttachment? rtfBody;
   int partCount = 0;
   int headerBytes = 0;
   int decodedBytes = 0;
@@ -394,19 +400,23 @@ final class _Reader {
           : _Body(html: text, htmlPath: part.path);
     }
     final disposition = part.headers.getHeaderContentDisposition();
-    attachments.add(
-      MailAttachment(
-        partPath: part.path,
-        mediaType: media,
-        displayName: safeFileName(part.headers.decodeFileName(), part.path),
-        content: MailBytes(data),
-        contentId: part.cid,
-        declaredSize: disposition?.size,
-        inline:
-            disposition?.disposition == mime.ContentDisposition.inline ||
-            part.cid != null,
-      ),
+    final attachment = MailAttachment(
+      partPath: part.path,
+      mediaType: media,
+      displayName: safeFileName(part.headers.decodeFileName(), part.path),
+      content: MailBytes(data),
+      contentId: part.cid,
+      declaredSize: disposition?.size,
+      inline:
+          disposition?.disposition == mime.ContentDisposition.inline ||
+          part.cid != null,
     );
+    attachments.add(attachment);
+    if (allowBody &&
+        !part.isAttachment &&
+        (media == 'text/rtf' || media == 'application/rtf')) {
+      rtfBody ??= attachment;
+    }
     return const _Body();
   }
 

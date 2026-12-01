@@ -16,6 +16,13 @@ Studio opts into `MailMessageView(richHtml: true)`. The reader then uses a
 bounded Flutter HTML renderer for the admitted HTML body. The existing text
 projection and source views remain available through **Show plain text**.
 
+Standalone `text/rtf` and `application/rtf` body parts can supply formatted mail
+and a plain-text fallback. Existing HTML takes precedence, and a supplied
+plain-text alternative remains the source for quotes. The projection preserves
+basic text and paragraph styles and separates table cell and row text. Images
+and embedded objects are ignored. Unsupported or oversized RTF remains
+available as an attachment, and the original message bytes are preserved.
+
 The rich view is not a browser and has no network port:
 
 - scripts, stylesheets with external resources, forms, frames, objects, SVG,

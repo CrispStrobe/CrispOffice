@@ -1,0 +1,8 @@
+/// Portable RTF text and formatting import.
+library;
+
+export 'src/word/model/wml_document.dart'
+    show WmlBlock, WmlBreak, WmlParagraph, WmlRun;
+export 'src/word/properties/wml_properties.dart'
+    show WmlJustification, WmlUnderline, WmlVertAlign;
+export 'src/word/rtf/word_rtf.dart' show readWordRtf, wordRtfInputLimit;

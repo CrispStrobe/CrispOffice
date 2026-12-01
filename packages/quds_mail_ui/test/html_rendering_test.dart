@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_mime/quds_mail_mime.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
 import 'fixtures/mail_fixture.dart';
@@ -92,6 +93,40 @@ void main() {
       ),
       isEmpty,
     );
+  });
+
+  testWidgets('standalone RTF displays in the formatted mail reader', (
+    tester,
+  ) async {
+    final result = const QudsMimeCodec().parse(
+      Uint8List.fromList(
+        ascii.encode(
+          'Subject: RTF fixture\r\nContent-Type: text/rtf\r\n\r\n'
+          r'{\rtf1\ansi {\b Formatted RTF}\par A second paragraph}',
+        ),
+      ),
+    );
+    final controller = MailReaderController(result: result, preferHtml: true);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MailMessageView(controller: controller, richHtml: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MailHtmlMessageBody), findsOneWidget);
+    expect(
+      controller.presentation.safeHtml,
+      contains('<strong>Formatted RTF</strong>'),
+    );
+    expect(
+      find.textContaining('A second paragraph', findRichText: true),
+      findsWidgets,
+    );
+    expect(result.message!.attachments, isEmpty);
   });
 
   testWidgets('an admitted remote image replaces its placeholder', (

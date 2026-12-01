@@ -134,8 +134,9 @@ The shared Word clipboard imports supported character and paragraph
 formatting from HTML or RTF. The formatted reader displays received HTML
 tables after sanitizing the message. A new reply or forward offers the
 formatted source body through **View original message**. Its draft uses a
-plain-text quote. Standalone RTF messages and RTF table display still need
-a bounded reader path.
+plain-text quote. The bounded reader also displays standalone RTF body parts.
+RTF table cell text remains available. Full RTF table layout and inline image
+rendering for RTF remain open.
 
 Lists, outgoing tables, inline images, arbitrary HTML import, background delivery and
 provider Drafts synchronization and exact-message Sent reconciliation remain

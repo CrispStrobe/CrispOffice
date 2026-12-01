@@ -1,13 +1,16 @@
-import 'package:quds_office_engine/quds_office_engine.dart';
+import '../model/wml_document.dart';
+import '../properties/wml_properties.dart';
 
-import 'word_html_clipboard.dart' show wordClipboardLimit;
+const wordRtfInputLimit = 2 * 1024 * 1024;
 
-/// Reads the character and paragraph formatting of a clipboard RTF fragment.
-List<WmlBlock> readWordClipboardRtf(String source) {
-  if (!source.startsWith(r'{\rtf') || source.length > wordClipboardLimit) {
+final _rtfHeader = RegExp(r'^\{\\rtf1(?=[\\{}\s])');
+
+/// Reads bounded RTF text and formatting into the Word document model.
+List<WmlBlock> readWordRtf(String source) {
+  if (source.length > wordRtfInputLimit || !_rtfHeader.hasMatch(source)) {
     return [];
   }
-  return _RtfClipboard(source).read();
+  return _WordRtf(source).read();
 }
 
 class _RtfState {
@@ -32,8 +35,8 @@ class _RtfState {
   );
 }
 
-class _RtfClipboard {
-  _RtfClipboard(this.source) {
+class _WordRtf {
+  _WordRtf(this.source) {
     final fonts = _destination('fonttbl');
     final colors = _destination('colortbl');
     for (final font in _fontEntry.allMatches(fonts ?? '')) {
@@ -138,7 +141,7 @@ class _RtfClipboard {
   var _fallback = 0;
   var _index = 0;
   var _groups = 0;
-  var _runs = 0;
+  var _nodes = 0;
 
   String? _destination(String name) {
     final begin = source.indexOf('{\\$name');
@@ -168,11 +171,15 @@ class _RtfClipboard {
     );
   }
 
+  void _reserveNode() {
+    if (++_nodes > 20000) {
+      throw const FormatException('RTF exceeds structural limits');
+    }
+  }
+
   void _flushText() {
     if (_text.isEmpty) return;
-    if (++_runs > 20000) {
-      throw const FormatException('Clipboard RTF exceeds structural limits');
-    }
+    _reserveNode();
     _paragraph.inlines.add(
       WmlRun(text: _text.toString(), properties: _state.run.copy()),
     );
@@ -181,6 +188,7 @@ class _RtfClipboard {
 
   void _finishParagraph() {
     _flushText();
+    _reserveNode();
     _paragraph.properties = _state.paragraph.copy();
     _blocks.add(_paragraph);
     _paragraph = WmlParagraph();
@@ -215,6 +223,9 @@ class _RtfClipboard {
             _finishParagraph();
           }
           _state = _stack.removeLast();
+          if (_stack.isEmpty) {
+            return source.substring(_index).trim().isEmpty ? _blocks : [];
+          }
         case 92:
           _readControl();
         case 0:
@@ -225,7 +236,7 @@ class _RtfClipboard {
           _character(code);
       }
     }
-    return _stack.isEmpty ? _blocks : [];
+    return [];
   }
 
   void _readControl() {
@@ -276,6 +287,8 @@ class _RtfClipboard {
         _state.unicodeFallback = (value ?? 1).clamp(0, 16);
         return;
       case 'tab':
+      case 'cell':
+      case 'nestcell':
         _character(9);
         return;
       case 'emdash':
@@ -300,10 +313,13 @@ class _RtfClipboard {
         _character(0x201d);
         return;
       case 'par':
+      case 'row':
+      case 'nestrow':
         _finishParagraph();
         return;
       case 'line':
         _flushText();
+        _reserveNode();
         _paragraph.inlines.add(WmlBreak(WmlBreakType.textWrapping));
         return;
     }
@@ -347,7 +363,13 @@ class _RtfClipboard {
         run.asciiFont = run.csFont = _fonts[value]!;
       case 'cf':
         _flushText();
-        run.color = _color(value) ?? '000000';
+        final color = _color(value);
+        run.color = color ?? '000000';
+        if (color == null) {
+          run.explicitProperties.remove('color');
+        } else {
+          run.explicitProperties.add('color');
+        }
       case 'highlight':
       case 'chcbpat':
         _flushText();
