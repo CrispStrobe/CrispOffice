@@ -691,7 +691,7 @@ abstract final class StudioFiles {
   }
 
   /// A separate ODT copy never becomes the active Word document's save path.
-  static String zoteroOdtExportName(String name) {
+  static String odtExportName(String name) {
     final clean = name.trim();
     final dot = clean.lastIndexOf('.');
     final stem = dot > 0 ? clean.substring(0, dot) : clean;

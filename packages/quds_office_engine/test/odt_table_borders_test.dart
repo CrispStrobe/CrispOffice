@@ -535,7 +535,6 @@ void main() {
       '1pt groove #123456',
       '0pt solid #123456',
       '0.1pt solid #123456',
-      '0.3pt solid #123456',
       '13pt solid #123456',
       '1pt solid red',
       '1pt solid #12345678',
@@ -566,6 +565,68 @@ void main() {
       expect(bytes, original);
     });
   }
+
+  test('ordinary ODT preserves custom widths, and DOCX uses eighths', () async {
+    final doc = await OdtDocumentReader.readBytes(
+      _input(
+        child: 'fo:border-top="0.012cm solid #FF0000"',
+        second: 'fo:border-top="1.07pt dashed #0000FF"',
+      ),
+    );
+    List<(String?, double?)> ink(WmlDocument document) => [
+      for (final cell in _tables(document).single.rows.single.cells)
+        (
+          cell.borders[WmlCellEdge.top]?.color,
+          cell.borders[WmlCellEdge.top]?.width,
+        ),
+    ];
+    final before = ink(doc);
+    expect(before.first.$2, closeTo(0.012 * 72 / 2.54, 0.000001));
+    expect(before.last, ('0000FF', 1.07));
+    final odt = OdtDocumentWriter.writeBytes(doc);
+    final reopened = await OdtDocumentReader.readBytes(odt);
+    expect(ink(reopened).first.$1, 'FF0000');
+    expect(ink(reopened).first.$2, closeTo(before.first.$2!, 0.000001));
+    expect(ink(reopened).last, before.last);
+    final docx = WordSerializer().writeBytes(doc);
+    expect(ink(WordDeserializer().readBytes(docx)), [
+      ('FF0000', 0.375),
+      ('0000FF', 1.125),
+    ]);
+    if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+        case final dir?) {
+      File('$dir/custom-width.odt').writeAsBytesSync(odt);
+      File('$dir/custom-width.docx').writeAsBytesSync(docx);
+      File(
+        '$dir/crisp-custom-width.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(doc));
+    }
+  });
+
+  test(
+    'custom widths survive equal and asymmetric double ODT borders',
+    () async {
+      final doc = await OdtDocumentReader.readBytes(
+        _input(
+          child: 'fo:border-top="1.07pt double #FF0000"',
+          second:
+              'fo:border-top="4.58pt double #0000FF" '
+              'style:border-line-width-top="1.145pt 1.145pt 2.29pt"',
+        ),
+      );
+      final odt = OdtDocumentWriter.writeBytes(doc);
+      final reopened = await OdtDocumentReader.readBytes(odt);
+      final strokes = _tables(reopened).single.rows.single.cells
+          .map((cell) => cell.borders[WmlCellEdge.top]!)
+          .toList();
+      expect(strokes.map((stroke) => stroke.style), [
+        'double',
+        'thinThickMediumGap',
+      ]);
+      expect(strokes.first.width, closeTo(1.07, 0.000001));
+      expect(strokes.last.width, closeTo(2.29, 0.000001));
+    },
+  );
 
   test('cell alignment inherits and can reset to top', () async {
     final document = await OdtDocumentReader.readBytes(
@@ -1177,10 +1238,47 @@ void main() {
       );
       expect(changed, isNot(original));
       part.writeText(changed);
-      await expectLater(
-        OdtDocumentReader.readBytes(altered.save()),
+      final split = await OdtDocumentReader.readBytes(altered.save());
+      final splitOdt = OdtDocumentWriter.writeBytes(split);
+      expect(
+        () => OdtDocumentWriter.writeEditableZoteroBytes(split),
         throwsUnsupportedError,
       );
+      for (final doc in [split, await OdtDocumentReader.readBytes(splitOdt)]) {
+        final table = _tables(doc).single;
+        final continuation = table.rows.last.cells.single;
+        expect(
+          continuation.bottomBorderSections.map(
+            (part) => (part.start, part.end, part.border?.color),
+          ),
+          [(0, 3, 'FF00FF'), (3, 4, 'FF0000')],
+        );
+        final box = WordLayoutEngine(font: null)
+            .layout(doc)
+            .pages
+            .expand((page) => page.frames)
+            .firstWhere(
+              (frame) =>
+                  frame.kind == LaidOutBoxKind.tableCell && frame.height > 0,
+            );
+        final bottom = box.y + box.height;
+        final strokes = box
+            .tableBorderSegments()
+            .where((edge) => edge.y1 == bottom && edge.y2 == bottom)
+            .toList();
+        expect(strokes.map((line) => line.color), ['FF00FF', 'FF0000']);
+        expect(strokes.map((line) => line.x2 - line.x1), [100, 40]);
+      }
+      final first = _tables(_docx(split)).single.rows.last.cells.single;
+      expect(first.borders[WmlCellEdge.bottom]?.color, 'FF00FF');
+
+      if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+          case final dir?) {
+        File('$dir/split-covered.odt').writeAsBytesSync(splitOdt);
+        File(
+          '$dir/crisp-split-covered.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(split));
+      }
 
       if (Platform.environment['CRISP_WRITER_COMPOUND_BORDER_DIR']
           case final dir?) {
@@ -1193,6 +1291,68 @@ void main() {
           '$dir/crisp-compound-ink.pdf',
         ).writeAsBytesSync(OfficePdfExport.word(reopened));
       }
+    },
+  );
+
+  test(
+    'split bottom edges preserve logical order and gaps in RTL ODT',
+    () async {
+      const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 2);
+      const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 3);
+      final table = WmlTable(
+        grid: [30, 50, 70],
+        properties: WmlTableProps(
+          borders: false,
+          fixedLayout: true,
+          rightToLeft: true,
+        ),
+        rows: [
+          WmlTableRow(
+            cells: [WmlTableCell(gridSpan: 3, vMerge: WmlVMerge.restart)],
+          ),
+          WmlTableRow(
+            cells: [
+              WmlTableCell(
+                gridSpan: 3,
+                vMerge: WmlVMerge.cont,
+                bottomBorderSections: const [
+                  (start: 0, end: 1, border: red),
+                  (start: 1, end: 2, border: WmlCellBorder(style: 'none')),
+                  (start: 2, end: 3, border: blue),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final source = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      final saved = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(source),
+      );
+      final imported = _tables(saved).single;
+      expect(imported.properties.rightToLeft, isTrue);
+      final copy = WmlClone.table(imported);
+      expect(copy.rows.last.cells.single.bottomBorderSections, hasLength(3));
+      final box = WordLayoutEngine(font: null)
+          .layout(saved)
+          .pages
+          .single
+          .frames
+          .firstWhere(
+            (frame) =>
+                frame.kind == LaidOutBoxKind.tableCell && frame.height > 0,
+          );
+      final strokes = box.tableBorderSegments().toList()
+        ..sort((a, b) => a.x1.compareTo(b.x1));
+      expect(strokes.map((line) => line.color), ['0000FF', 'FF0000']);
+      expect(strokes.map((line) => line.x2 - line.x1), [70, 30]);
+      expect(strokes.last.x1 - strokes.first.x2, 50);
+      copy.rows.last.cells.single.gridSpan = 2;
+      expect(copy.rows.last.cells.single.bottomBorderSections, isEmpty);
     },
   );
 

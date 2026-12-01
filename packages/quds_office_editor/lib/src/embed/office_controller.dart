@@ -3854,7 +3854,7 @@ class WordEditorController extends OfficeController {
         (columnWidth != null && (!columnWidth.isFinite || columnWidth <= 0))) {
       return;
     }
-    for (final row in table.rows) {
+    for (final (rowIndex, row) in table.rows.indexed) {
       final index = row.cells.indexOf(cell);
       if (index == -1) continue;
       final paragraphs = textAlignment == null
@@ -3881,7 +3881,38 @@ class WordEditorController extends OfficeController {
           for (final paragraph in paragraphs) {
             paragraph.properties.justification = textAlignment!;
           }
+          const bottom = WmlCellEdge.bottom;
+          final oldBottom = cell.borderBottom;
+          final oldInk = cell.borders[bottom];
           updateAppearance?.call(cell);
+          if (cell.borderBottom != oldBottom ||
+              !identical(cell.borders[bottom], oldInk)) {
+            cell.bottomBorderSections = const [];
+            if (cell.vMerge == WmlVMerge.restart) {
+              final column =
+                  WordTable.omittedBefore(row) +
+                  WordTable.gridStart(row, index);
+              for (final candidateRow in table.rows.skip(rowIndex + 1)) {
+                final local = column - WordTable.omittedBefore(candidateRow);
+                final col = WordTable.cellIndexAtGrid(candidateRow, local);
+                if (col == null ||
+                    WordTable.gridStart(candidateRow, col) != local)
+                  break;
+                final candidate = candidateRow.cells[col];
+                if (candidate.vMerge != WmlVMerge.cont ||
+                    candidate.gridSpan != cell.gridSpan)
+                  break;
+                if (candidate.bottomBorderSections.isEmpty) continue;
+                final borders = Map.of(candidate.borders)..remove(bottom);
+                if (cell.borders[bottom] case final ink?) borders[bottom] = ink;
+                candidate
+                  ..bottomBorderSections = const []
+                  ..borderBottom = cell.borderBottom
+                  ..borders = borders;
+                break;
+              }
+            }
+          }
         },
         (_) {},
         alignmentTargets: paragraphs,

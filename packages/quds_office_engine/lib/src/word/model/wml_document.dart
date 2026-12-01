@@ -557,12 +557,14 @@ class WmlCellBorder {
   final Map<String, String>? nativeAttributes;
 }
 
+typedef WordTableBorderSection = ({int start, int end, WmlCellBorder? border});
+
 class WmlTableCell {
   /// WmlTableCell API.
   WmlTableCell({
     List<WmlBlock>? blocks,
     List<WmlContentControlData>? contentControlWrappers,
-    this.gridSpan = 1,
+    this._gridSpan = 1,
     this.vMerge = WmlVMerge.none,
     this.width,
     this.sourceWidthXml,
@@ -577,6 +579,7 @@ class WmlTableCell {
     this.noWrap,
     this.padding,
     this.borders = const {},
+    this.bottomBorderSections = const [],
     this.nativeTextDirection,
     this.nativeFitText,
     this.nativeShadingXml,
@@ -592,8 +595,13 @@ class WmlTableCell {
   /// Native cell-level content controls, ordered outermost first.
   final List<WmlContentControlData> contentControlWrappers;
 
-  /// gridSpan API.
-  int gridSpan;
+  int _gridSpan;
+
+  int get gridSpan => _gridSpan;
+  set gridSpan(int value) {
+    if (_gridSpan != value) bottomBorderSections = const [];
+    _gridSpan = value;
+  }
 
   /// vMerge API.
   WmlVMerge vMerge;
@@ -634,6 +642,10 @@ class WmlTableCell {
   bool? noWrap;
   WmlCellPadding? padding;
   Map<WmlCellEdge, WmlCellBorder> borders;
+
+  /// Authored strokes across the bottom of a compound ODT continuation.
+  /// Logical column offsets cover this cell's span in order.
+  List<WordTableBorderSection> bottomBorderSections;
 
   /// Native settings retained for Word when its text flow is unsupported here.
   String? nativeTextDirection;

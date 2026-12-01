@@ -161,6 +161,62 @@ void main() {
     );
   });
 
+  testWidgets('native canvas paints a split merge bottom after ODT reopen', (
+    tester,
+  ) async {
+    const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 2.31);
+    const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2.76);
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlTable(
+              grid: [80, 80, 80],
+              properties: WmlTableProps(borders: false, fixedLayout: true),
+              rows: [
+                WmlTableRow(
+                  height: 32,
+                  cells: [
+                    WmlTableCell(
+                      gridSpan: 3,
+                      vMerge: WmlVMerge.restart,
+                      blocks: [
+                        WmlParagraph(inlines: [WmlRun(text: 'Compound merge')]),
+                      ],
+                    ),
+                  ],
+                ),
+                WmlTableRow(
+                  height: 32,
+                  cells: [
+                    WmlTableCell(
+                      gridSpan: 3,
+                      vMerge: WmlVMerge.cont,
+                      bottomBorderSections: const [
+                        (start: 0, end: 1, border: red),
+                        (
+                          start: 1,
+                          end: 2,
+                          border: WmlCellBorder(style: 'none'),
+                        ),
+                        (start: 2, end: 3, border: blue),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final bytes = OdtDocumentWriter.writeBytes(document);
+    final reopened = (await tester.runAsync(
+      () => OdtDocumentReader.readBytes(bytes),
+    ))!;
+    await _expectPaintedGap(tester, reopened, roundTripDocx: false);
+  });
+
   testWidgets('native canvas paints compound ODT continuation borders', (
     tester,
   ) async {
@@ -288,11 +344,12 @@ Future<void> _expectPaintedGap(
   WmlDocument document, {
   bool vertical = false,
   int minimumBands = 1,
+  bool roundTripDocx = true,
 }) async {
   final controller = WordEditorController(
-    document: WordDeserializer().readBytes(
-      WordSerializer().writeBytes(document),
-    ),
+    document: roundTripDocx
+        ? WordDeserializer().readBytes(WordSerializer().writeBytes(document))
+        : document,
     config: const OfficeSurfaceConfig(showRulers: false),
   );
   addTearDown(controller.dispose);

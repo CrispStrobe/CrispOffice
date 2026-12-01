@@ -35,8 +35,32 @@ enum WordTableDoubleBorder {
   };
 
   static ({WordTableDoubleBorder style, double width})? fromComponents(
-    WordTableDoubleBorderWidths ink,
-  ) {
+    WordTableDoubleBorderWidths ink, {
+    double? totalWidth,
+  }) {
+    bool matches(WordTableDoubleBorderWidths expected, double tolerance) =>
+        (ink.inner - expected.inner).abs() <= tolerance &&
+        (ink.gap - expected.gap).abs() <= tolerance &&
+        (ink.outer - expected.outer).abs() <= tolerance;
+
+    if (totalWidth != null) {
+      // Prefer the declared width when the three authored components agree.
+      // This keeps custom ODT widths without changing the preset matching
+      // used for documents that round total and component widths separately.
+      for (final style in values) {
+        final width = switch (style) {
+          equal => totalWidth,
+          thinThickSmall || thickThinSmall => totalWidth - 1.5,
+          thinThickMedium || thickThinMedium => totalWidth / 2,
+          thinThickLarge || thickThinLarge => totalWidth - 2.25,
+        };
+        if (width >= 0.25 &&
+            width <= 12 &&
+            matches(style.components(width), 0.000002)) {
+          return (style: style, width: width);
+        }
+      }
+    }
     for (final style in values) {
       final approximate = switch (style) {
         equal => ink.inner + ink.gap + ink.outer,
@@ -49,9 +73,7 @@ enum WordTableDoubleBorder {
       final expected = style.components(width);
       // Writer rounds the serialized component widths independently.
       const tolerance = 0.017;
-      if ((ink.inner - expected.inner).abs() <= tolerance &&
-          (ink.gap - expected.gap).abs() <= tolerance &&
-          (ink.outer - expected.outer).abs() <= tolerance) {
+      if (matches(expected, tolerance)) {
         return (style: style, width: width);
       }
     }

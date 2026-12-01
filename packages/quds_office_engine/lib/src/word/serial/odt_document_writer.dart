@@ -1709,6 +1709,7 @@ abstract final class OdtDocumentWriter {
         }
         w.writeEndElement();
         final extraBorders = borders.coveredTail[cell];
+        final splitBottom = borders.coveredBottomRuns[cell];
         String? coveredStyle(List<_OdtBorderAttribute?>? sides) => sides == null
             ? null
             : layout.cellStyle(fillColor: null, borders: sides);
@@ -1718,6 +1719,12 @@ abstract final class OdtDocumentWriter {
           explicitPositions: layout.zotero != null && placement.columns <= 32,
           middleStyle: coveredStyle(extraBorders?.middle),
           lastStyle: coveredStyle(extraBorders?.last),
+          partition: splitBottom == null
+              ? null
+              : [
+                  for (final run in splitBottom)
+                    (length: run.length, style: coveredStyle(run.sides)),
+                ],
         );
       }
       _writeOmittedCells(
@@ -1819,6 +1826,7 @@ abstract final class OdtDocumentWriter {
     bool explicitPositions = false,
     String? middleStyle,
     String? lastStyle,
+    List<({int length, String? style})>? partition,
   }) {
     if (count <= 0) return;
     void positions(int length, String? style) {
@@ -1837,7 +1845,11 @@ abstract final class OdtDocumentWriter {
       }
     }
 
-    if (middleStyle == lastStyle) {
+    if (partition != null) {
+      for (final run in partition) {
+        positions(run.length, run.style);
+      }
+    } else if (middleStyle == lastStyle) {
       positions(count, middleStyle);
     } else {
       positions(count - 1, middleStyle);
@@ -2073,6 +2085,7 @@ class _OdtTableCell {
 }
 
 typedef _OdtBorderAttribute = ({String border, String? lineWidths});
+typedef _OdtCoveredBorderRun = ({int length, List<_OdtBorderAttribute?> sides});
 
 /// The visible stroke and explicit off state on each physical cell side.
 final class _OdtTableBorderStyles {
@@ -2174,7 +2187,42 @@ final class _OdtTableBorderStyles {
           styled = {...styled, WmlCellEdge.bottom: bottom};
         }
         var sides = cellSides(cell, defaults, styled);
-        if (owner != null) {
+        if (terminal && cell.bottomBorderSections.isNotEmpty) {
+          if (editable) {
+            throw UnsupportedError(
+              'Editable ODT cannot carry split bottom strokes through DOCX.',
+            );
+          }
+          final tailSide = props.rightToLeft ? 3 : 1;
+          final tail = (sides[tailSide] ?? _off) != (defaults[tailSide] ?? _off)
+              ? sides[tailSide]
+              : null;
+          final runs = <_OdtCoveredBorderRun>[];
+          _OdtBorderAttribute stroke(WmlCellBorder? ink) =>
+              WordTableBorderCascade.visible(ink) == false
+              ? _off
+              : explicitStroke(ink);
+          for (final section in cell.bottomBorderSections) {
+            final bottom = stroke(section.border);
+            final start = section.start == 0 ? 1 : section.start;
+            final last = tail != null && section.end == placement.columns;
+            final count = section.end - start - (last ? 1 : 0);
+            if (count > 0) {
+              runs.add((length: count, sides: [null, null, bottom, null]));
+            }
+            if (last) {
+              runs.add((
+                length: 1,
+                sides: [null, null, bottom, null]..[tailSide] = tail,
+              ));
+            }
+            visible |= bottom != _off;
+          }
+          coveredBottomRuns[cell] = runs;
+          sides = List<_OdtBorderAttribute?>.of(sides)
+            ..[2] = stroke(cell.bottomBorderSections.first.border)
+            ..[tailSide] = defaults[tailSide];
+        } else if (owner != null) {
           bool differs(int index) =>
               (sides[index] ?? _off) != (defaults[index] ?? _off);
           for (final (index, edge) in OdtTableBorder.edges.indexed) {
@@ -2237,6 +2285,7 @@ final class _OdtTableBorderStyles {
             ? 'double'
             : OdtTableBorder.fromNativePattern(pattern),
         doubleLine: doubleLine ?? WordTableDoubleBorder.equal,
+        exactNativeWidth: editable,
       );
       return (border: stroke.odf, lineWidths: stroke.odfLineWidths);
     } on UnsupportedError {
@@ -2247,6 +2296,8 @@ final class _OdtTableBorderStyles {
 
   late final bool collapsing;
   final styles = Map<WmlTableCell, List<_OdtBorderAttribute?>>.identity();
+  final coveredBottomRuns =
+      Map<WmlTableCell, List<_OdtCoveredBorderRun>>.identity();
   final coveredTail =
       Map<
         WmlTableCell,

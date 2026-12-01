@@ -88,6 +88,7 @@ class _CellState {
       _noWrap = cell.noWrap,
       _fitText = cell.nativeFitText,
       _borders = Map.of(cell.borders),
+      _bottomBorderSections = List.unmodifiable(cell.bottomBorderSections),
       _top = cell.borderTop,
       _bottom = cell.borderBottom,
       _left = cell.borderLeft,
@@ -107,6 +108,7 @@ class _CellState {
   final bool? _noWrap;
   final String? _fitText;
   final Map<WmlCellEdge, WmlCellBorder> _borders;
+  final List<WordTableBorderSection> _bottomBorderSections;
   final bool? _top;
   final bool? _bottom;
   final bool? _left;
@@ -128,6 +130,7 @@ class _CellState {
       ..borders = Map.of(_borders)
       ..borderTop = _top
       ..borderBottom = _bottom
+      ..bottomBorderSections = _bottomBorderSections
       ..borderLeft = _left
       ..borderRight = _right;
     cell.blocks

@@ -1230,21 +1230,29 @@ final class _OdtReader {
         }
       }
     }
-    // ODF can vary a bottom stroke within the final covered row. A single
-    // native continuation can only carry one stroke across its full width.
+    final bottomSections = <(int, int), List<WordTableBorderSection>>{};
     for (final MapEntry(key: at, value: owner) in bottomCandidates.entries) {
-      final expected = continuationBorders[at]![2];
-      for (var offset = 0; offset < owner.columnSpan; offset++) {
-        final style = coveredStyles[(at.$1, at.$2 + offset)]!.$2;
-        final stroke = style.hasBorders[2]
-            ? style.borders[2]
-            : owner.style.borders[2];
-        if (stroke != expected) {
-          throw UnsupportedError(
-            'ODT terminal covered-cell borders vary across the merge.',
-          );
-        }
+      final strokes = [
+        for (var offset = 0; offset < owner.columnSpan; offset++)
+          switch (coveredStyles[(at.$1, at.$2 + offset)]!.$2) {
+            final style when style.hasBorders[2] => style.borders[2],
+            _ => owner.style.borders[2],
+          },
+      ];
+      continuationBorders[at]![2] = strokes.first;
+      if (strokes.every((stroke) => stroke == strokes.first)) continue;
+      final sections = <WordTableBorderSection>[];
+      var start = 0;
+      for (var end = 1; end <= strokes.length; end++) {
+        if (end < strokes.length && strokes[end] == strokes[start]) continue;
+        sections.add((
+          start: start,
+          end: end,
+          border: strokes[start]?.native ?? const WmlCellBorder(style: 'none'),
+        ));
+        start = end;
       }
+      bottomSections[at] = List.unmodifiable(sections);
     }
     if (border != null && borderModel != 'collapsing') {
       throw UnsupportedError(
@@ -1373,6 +1381,8 @@ final class _OdtReader {
                 else if (flags[index] == false)
                   edge: const WmlCellBorder(style: 'none'),
             },
+            bottomBorderSections:
+                bottomSections[(rowIndex, column)] ?? const [],
             width: width,
           ),
         );
@@ -1568,7 +1578,7 @@ final class _OdtReader {
         inner: lines[0],
         gap: lines[1],
         outer: lines[2],
-      ));
+      ), totalWidth: width);
       if (native == null) {
         throw UnsupportedError('Unsupported ODT double border widths.');
       }

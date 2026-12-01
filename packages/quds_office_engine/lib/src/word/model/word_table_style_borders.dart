@@ -2,7 +2,6 @@ import 'wml_document.dart';
 import 'word_table.dart';
 
 typedef _StyleCell = ({int start, int end, Set<String> regions});
-typedef WordTableBorderSection = ({int start, int end, WmlCellBorder? border});
 
 /// Projects active style regions onto the physical sides of native cells.
 /// DOCX retains the authored style declarations. Layout and ODT export

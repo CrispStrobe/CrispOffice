@@ -11,6 +11,7 @@ typedef _CellBorderSpan = ({
 
 typedef _HorizontalBorderPartition = ({
   List<WordTableBorderSection> sections,
+  bool authored,
   bool? direct,
 });
 
@@ -182,6 +183,7 @@ void _resolveSharedCellBorders(
               cell.borderTop != null ||
               cell.borderRight != null ||
               cell.borderBottom != null ||
+              cell.bottomBorderSections.isNotEmpty ||
               cell.borderLeft != null,
         ),
       )) {

@@ -4579,17 +4579,23 @@ class WordLayoutEngine {
               ),
             );
           }
-          if (span > 1 && rowBorderCascade.active) {
+          if (span > 1 &&
+              (rowBorderCascade.active ||
+                  cell.bottomBorderSections.isNotEmpty)) {
             _HorizontalBorderPartition? partition(bool top) {
-              final sections = rowBorderCascade.horizontalSections(
-                capture?.sourceRow ?? rowIndex,
-                c,
-                top: top,
-              );
+              final authored = !top && cell.bottomBorderSections.isNotEmpty;
+              final sections = authored
+                  ? cell.bottomBorderSections
+                  : rowBorderCascade.horizontalSections(
+                      capture?.sourceRow ?? rowIndex,
+                      c,
+                      top: top,
+                    );
               return sections.isEmpty
                   ? null
                   : (
                       sections: sections,
+                      authored: authored,
                       direct: top ? cell.borderTop : cell.borderBottom,
                     );
             }
@@ -5119,7 +5125,9 @@ class WordLayoutEngine {
             origin.cell.borders[WmlCellEdge.bottom]?.style == 'none';
         final splitBottom =
             terminalSlice &&
-                (last.tableRow == origin.row || continuationBottomAllowed)
+                (last.tableRow == origin.row ||
+                    continuationBottomAllowed ||
+                    last._bottomBorderPartition?.authored == true)
             ? last._bottomBorderPartition
             : null;
         if (!firstSlice || first.tableRow != origin.row) {

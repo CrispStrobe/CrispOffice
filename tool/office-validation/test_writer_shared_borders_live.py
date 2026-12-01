@@ -390,6 +390,42 @@ def check_split_style_borders(fixtures, output):
     print(f"{libreoffice.name} conditional strokes {stroke_extents(libreoffice, False)}")
 
 
+def check_custom_odt_borders(fixtures, output, soffice):
+    def colors(path, expected_text):
+        assert "".join(pdf_text(path).split()) == expected_text, path
+        return stroke_extents(path, False)
+
+    source_pdf = fixtures / "crisp-custom-width.pdf"
+    rendered_pdf = output / "custom-width.pdf"
+    for path in (source_pdf, rendered_pdf):
+        assert set(colors(path, "FirstcellSecondcell")) == {"red", "blue"}, path
+    crisp = colors(fixtures / "crisp-split-covered.pdf", "Compoundmerge")
+    assert set(crisp) == {"red", "blue", "green", "magenta"}, crisp
+    split = colors(output / "split-covered.pdf", "Compoundmerge")
+    print(f"LibreOffice split-bottom fixture strokes {split}")
+
+    resaved = output / "resaved"
+    resaved.mkdir()
+    subprocess.run([
+        soffice, f"-env:UserInstallation={(output / 'profile').as_uri()}",
+        "--headless", "--convert-to", "odt", "--outdir", str(resaved),
+        str(fixtures / "custom-width.odt"),
+    ], check=True, timeout=120)
+    ns = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}"
+    with zipfile.ZipFile(resaved / "custom-width.odt") as package:
+        root = ET.fromstring(package.read("content.xml"))
+    widths = {}
+    for props in root.findall(".//{*}table-cell-properties"):
+        parts = props.get(ns + "border-top", "").lower().split()
+        if len(parts) == 3 and parts[2] in ("#ff0000", "#0000ff"):
+            assert parts[0].endswith("pt"), parts
+            widths[parts[2]] = float(parts[0][:-2])
+    expected = {"#ff0000": 0.340157, "#0000ff": 1.07}
+    assert set(widths) == set(expected), widths
+    assert all(abs(widths[color] - width) <= .03 for color, width in expected.items()), widths
+    print(f"LibreOffice ODT resave border widths {widths}pt")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -407,6 +443,7 @@ def main():
     group.add_argument("--style-regions", action="store_true")
     group.add_argument("--irregular-styles", action="store_true")
     group.add_argument("--split-style", action="store_true")
+    group.add_argument("--odt-custom-borders", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
@@ -414,6 +451,8 @@ def main():
         output = Path(folder)
         if args.odt_compound:
             names = ["compound-ink.odt", "compound-ink-docx.docx"]
+        elif args.odt_custom_borders:
+            names = ["custom-width.odt", "split-covered.odt"]
         elif args.split_style:
             names = ["split-style.docx"]
         elif args.irregular_styles:
@@ -475,6 +514,9 @@ def main():
             return
         if args.odt_padding:
             check_local_padding(fixtures, output)
+            return
+        if args.odt_custom_borders:
+            check_custom_odt_borders(fixtures, output, args.soffice)
             return
         if args.split_style:
             check_split_style_borders(fixtures, output)

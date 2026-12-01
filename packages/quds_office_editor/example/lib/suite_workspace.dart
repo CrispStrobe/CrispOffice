@@ -1801,6 +1801,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ),
         if (_app == SuiteApp.word)
           StudioMenuAction(
+            id: 'export-odt',
+            label: _t('Export ODT…', 'ODT exportieren…', 'تصدير ODT…'),
+            icon: Icons.file_download_outlined,
+            onSelected: _canExportOdt ? _exportOdt : null,
+          ),
+        if (_app == SuiteApp.word)
+          StudioMenuAction(
             id: 'export-zotero-odt',
             label: _t(
               'Export Zotero ODT…',
@@ -1808,7 +1815,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               'تصدير ODT مع بيانات Zotero…',
             ),
             icon: Icons.file_download_outlined,
-            onSelected: _canExportZoteroOdt ? _exportZoteroOdt : null,
+            onSelected: _canExportOdt
+                ? () => _exportOdt(editableZotero: true)
+                : null,
           ),
       ],
       <StudioMenuAction>[
@@ -4437,12 +4446,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           if (_app == SuiteApp.word)
             _cmd(
               Icons.file_download_outlined,
+              _t('Export ODT', 'ODT exportieren', 'تصدير ODT'),
+              _canExportOdt ? _exportOdt : null,
+            ),
+          if (_app == SuiteApp.word)
+            _cmd(
+              Icons.file_download_outlined,
               _t(
                 'Export Zotero ODT',
                 'Zotero-ODT exportieren',
                 'تصدير ODT مع بيانات Zotero',
               ),
-              _canExportZoteroOdt ? _exportZoteroOdt : null,
+              _canExportOdt ? () => _exportOdt(editableZotero: true) : null,
             ),
           _cmd(
             Icons.refresh,
@@ -8656,21 +8671,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
   }
 
-  bool get _canExportZoteroOdt =>
+  bool get _canExportOdt =>
       _app == SuiteApp.word && _fileActionsAvailable && !_zoteroOpen;
 
-  Future<void> _exportZoteroOdt() async {
-    if (!_canExportZoteroOdt) return;
+  Future<void> _exportOdt({bool editableZotero = false}) async {
+    if (!_canExportOdt) return;
     final document = _word.document;
-    final fileName = StudioFiles.zoteroOdtExportName(_wordName);
+    final fileName = StudioFiles.odtExportName(_wordName);
     setState(() => _savePhase = _SavePhase.saving);
     try {
       // The worker receives a detached snapshot. Edits made while the file
       // picker is open remain dirty in the active DOCX document.
       final bytes = await compute(
-        OdtDocumentWriter.writeEditableZoteroBytes,
+        editableZotero
+            ? OdtDocumentWriter.writeEditableZoteroBytes
+            : OdtDocumentWriter.writeBytes,
         document,
-        debugLabel: 'Export Zotero ODT',
+        debugLabel: editableZotero ? 'Export Zotero ODT' : 'Export ODT',
       );
       if (!mounted) return;
       final exported = await StudioFiles.save(
@@ -8688,20 +8705,28 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       );
       if (exported && mounted) {
         _toast(
-          _t(
-            'Exported ODT with Zotero fields.',
-            'ODT mit Zotero-Feldern exportiert.',
-            'تم تصدير ODT مع حقول Zotero.',
-          ),
+          editableZotero
+              ? _t(
+                  'Exported ODT with Zotero fields.',
+                  'ODT mit Zotero-Feldern exportiert.',
+                  'تم تصدير ODT مع حقول Zotero.',
+                )
+              : _t('Exported ODT.', 'ODT exportiert.', 'تم تصدير ODT.'),
         );
       }
     } catch (error) {
       if (mounted) {
-        final message = _t(
-          'Could not export Zotero ODT.',
-          'Zotero-ODT konnte nicht exportiert werden.',
-          'تعذر تصدير ODT مع بيانات Zotero.',
-        );
+        final message = editableZotero
+            ? _t(
+                'Could not export Zotero ODT.',
+                'Zotero-ODT konnte nicht exportiert werden.',
+                'تعذر تصدير ODT مع بيانات Zotero.',
+              )
+            : _t(
+                'Could not export ODT.',
+                'ODT konnte nicht exportiert werden.',
+                'تعذر تصدير ODT.',
+              );
         final detail = error is FormatException
             ? error.message
             : error is UnsupportedError

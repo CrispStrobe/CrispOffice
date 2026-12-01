@@ -1435,6 +1435,63 @@ void main() {
     controller.dispose();
   }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
 
+  test(
+    'editing a merged cell border replaces its split edge and is undoable',
+    () {
+      const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 1);
+      const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2);
+      final opening = WmlTableCell(
+        gridSpan: 2,
+        vMerge: WmlVMerge.restart,
+        blocks: [WmlParagraph()],
+      );
+      final terminal = WmlTableCell(
+        gridSpan: 2,
+        vMerge: WmlVMerge.cont,
+        borderBottom: true,
+        borders: const {WmlCellEdge.bottom: red},
+        bottomBorderSections: const [
+          (start: 0, end: 1, border: red),
+          (start: 1, end: 2, border: blue),
+        ],
+      );
+      final table = WmlTable(
+        grid: [70, 90],
+        properties: WmlTableProps(borders: false),
+        rows: [
+          WmlTableRow(cells: [opening]),
+          WmlTableRow(cells: [terminal]),
+        ],
+      );
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [table]),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      controller.applyTableCellLayout(
+        table,
+        opening,
+        rowHeight: null,
+        exactHeight: false,
+        allowRowBreak: true,
+        updateAppearance: (cell) => cell
+          ..borderBottom = true
+          ..borders = const {WmlCellEdge.bottom: blue},
+      );
+      expect(terminal.bottomBorderSections, isEmpty);
+      expect(terminal.borders[WmlCellEdge.bottom], same(blue));
+      controller.undo();
+      expect(terminal.bottomBorderSections, hasLength(2));
+      expect(terminal.borders[WmlCellEdge.bottom], same(red));
+      controller.redo();
+      expect(terminal.bottomBorderSections, isEmpty);
+      expect(terminal.borders[WmlCellEdge.bottom], same(blue));
+    },
+  );
+
   test('table and cell layout survive undo, redo, and DOCX round trip', () {
     final controller = WordEditorController()..insertTable(rows: 2, columns: 2);
     final table = _table(controller);
