@@ -2700,7 +2700,9 @@ abstract final class OfficePdfExport {
       return worksheetRunWidth(run, 1) <= available;
     }
 
-    double? refitTopAlignedCalibriRow(int row) {
+    final refittedCalibriRows = <int>{};
+
+    double? refitCalibriPrintRow(int row) {
       final sourceRow = sheet.rows[row];
       final borders = sourceRow?.nativeLayout;
       if (sourceRow == null ||
@@ -2713,8 +2715,13 @@ abstract final class OfficePdfExport {
         if (cell.fontSize > 11) return null;
         if (!cell.hasContent) continue;
         final column = cell.ref.col;
-        if (!isPrintFont11(cell, 'calibri') ||
-            book.styles?.verticalAlignAt(cell.styleIndex) != SmlVAlign.top ||
+        final alignment = book.styles?.verticalAlignAt(cell.styleIndex);
+        final calibri = isPrintFont11(cell, 'calibri');
+        final shortArial =
+            cell.fontSize == 10 &&
+            book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() ==
+                'arial';
+        if ((!calibri && !shortArial) ||
             column < minCol ||
             column > maxCol ||
             sheet.isColumnHidden(column) ||
@@ -2723,7 +2730,11 @@ abstract final class OfficePdfExport {
         }
         final shown = _sheetDisplay(book, sheet, cell);
         if (shown.text.isEmpty || !wraps(cell, shown.text)) continue;
-        const family = 'Calibri';
+        if (alignment != SmlVAlign.top &&
+            _sheetPxToPt(sheet.rowHeightAt(row)) >= 409.5) {
+          return null;
+        }
+        final family = calibri ? 'Calibri' : 'Arial';
         if (shown.number != null ||
             !nativeWrappedLabel(cell, shown.text, family)) {
           return null;
@@ -2750,21 +2761,25 @@ abstract final class OfficePdfExport {
             indentation(cell) -
             insets.leading -
             insets.trailing;
-        tallest = math.max(
-          tallest,
-          rowMeasure.lineCount(
-            shown.text,
-            11,
-            maxWidth: math.max(1.0, available),
-            nativeScale: 1,
-            family: family,
-            bold: cell.fontBold,
-            italic: book.styles?.italicAt(cell.styleIndex) ?? false,
-            forceLayout: true,
-            richRuns: rich,
-            preserveFinalEmptyLine: true,
-          ),
+        final lines = rowMeasure.lineCount(
+          shown.text,
+          cell.fontSize,
+          maxWidth: math.max(1.0, available),
+          nativeScale: 1,
+          family: family,
+          bold: cell.fontBold,
+          italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+          forceLayout: true,
+          richRuns: rich,
+          preserveFinalEmptyLine: true,
         );
+        // Shorter Arial cells and single-line centered Calibri cells can
+        // share this row. Their multiline blocks use separate print metrics.
+        if (shortArial || alignment == SmlVAlign.center) {
+          if (lines > 1) return null;
+          continue;
+        }
+        tallest = math.max(tallest, lines);
       }
       if (tallest == 0) return null;
       // The printed row reserves 15 points per wrapped line, with a
@@ -2804,8 +2819,11 @@ abstract final class OfficePdfExport {
           fixedPrintPercent == 100 &&
           !sheet.importedDefaultRowHeightIsCustom &&
           (automaticHeight || !explicitHeight)) {
-        final refitted = refitTopAlignedCalibriRow(row);
-        if (refitted != null) return refitted;
+        final refitted = refitCalibriPrintRow(row);
+        if (refitted != null) {
+          refittedCalibriRows.add(row);
+          return refitted;
+        }
       }
       final projectCachedHeight =
           projectCachedCalibriRows &&
@@ -4713,8 +4731,17 @@ abstract final class OfficePdfExport {
                       !sheet.hasImportedAutomaticRowHeight(r) &&
                       spanH < 2 * (nativeLineAdvance(10) + 1) * scale &&
                       shown.text.contains('\n');
+                  final refittedCalibriBottom =
+                      wrap &&
+                      family == 'calibri' &&
+                      textVertical == SmlVAlign.bottom &&
+                      refittedCalibriRows.contains(r);
+                  // The last line of an auto-fitted Calibri bottom label
+                  // uses the same three-point baseline inset as the grid.
                   final authoredLineBottom =
-                      fittedRichHeading || compactFittedHeading
+                      refittedCalibriBottom ||
+                          fittedRichHeading ||
+                          compactFittedHeading
                       ? y + spanH - 3 * scale
                       : scaledArialBottom
                       ? y +
@@ -4919,7 +4946,8 @@ abstract final class OfficePdfExport {
                     lineAdvance: wrap ? lineAdvance : null,
                     firstLineBaseline: fittedWrappedBaseline ? y + size : null,
                     authoredLineBottom: authoredLineBottom,
-                    anchorWrappedBottom: scaledArialBottom,
+                    anchorWrappedBottom:
+                        refittedCalibriBottom || scaledArialBottom,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
                     snapBitmapX: fittedTopLabel,
                     richRuns: plainUnderline

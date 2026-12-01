@@ -3715,14 +3715,19 @@ void main() {
     expect(book.firstSheet.rowHeights, isEmpty);
   });
 
-  test('print refits stale automatic heights for top-aligned Calibri', () {
+  test('print refits stale automatic heights for wrapped Calibri', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
-  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="4">
     <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
     <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
@@ -3746,7 +3751,30 @@ void main() {
         ..wrapText = true
         ..value = value;
     }
-    sheet.cellA1('A7').value = 'X';
+    for (final (offset, value) in [
+      'Alpha\n\nGamma',
+      nearFitLimit,
+      '$nearFitLimit\n',
+    ].indexed) {
+      final row = offset + 7;
+      sheet.cellA1('A$row').value = 'X';
+      sheet.cellA1('B$row')
+        ..styleIndex = 2
+        ..wrapText = true
+        ..value = value;
+      sheet.importRowHeight(
+        row - 1,
+        SmlWorksheet.rowHeightFromExcel(80),
+        automatic: true,
+      );
+    }
+    sheet.cellA1('C7')
+      ..styleIndex = 3
+      ..fontFamily = 'Arial'
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = 'Center';
+    sheet.cellA1('A10').value = 'X';
     for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
       sheet.importRowHeight(
         row,
@@ -3760,30 +3788,54 @@ void main() {
         SmlWorkbook(sheets: [sheet], styles: styles),
       ),
     );
+    expect(book.firstSheet.cellA1('C7').fontSize, 10);
     final face = SfntFont.parse(
       File(
         '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
       ).readAsBytesSync(),
     );
     final fonts = OfficeFontSet(
-      faces: [OfficeFontFace(font: face, family: 'Calibri')],
+      faces: [
+        OfficeFontFace(font: face, family: 'Calibri'),
+        OfficeFontFace(font: face, family: 'Arial'),
+      ],
     );
-    final runs = PdfFile.open(
+    final display = PdfFile.open(
       OfficePrint.workbook(book, fonts: fonts),
-    ).displayList(0).runs;
+    ).displayList(0);
+    final runs = display.runs;
     final markers = runs.where((run) => run.text == 'X').toList();
-    expect(markers, hasLength(7));
+    expect(markers, hasLength(10));
     expect(
-      List.generate(6, (i) => markers[i + 1].y - markers[i].y),
+      List.generate(9, (i) => markers[i + 1].y - markers[i].y),
       orderedEquals(
-        [15, 29, 44, 70, 29, 44].map((points) => closeTo(points, 0.01)),
+        [
+          15,
+          29,
+          44,
+          70,
+          29,
+          44,
+          44,
+          29,
+          44,
+        ].map((points) => closeTo(points, 0.01)),
       ),
     );
     // The full label paints on one line in both rows. Only the auto-fit
     // calculation sees an extra wrapped line.
     final digits = runs.where((run) => run.text.contains('0')).toList();
-    expect(digits.map((run) => run.y).toSet(), hasLength(2));
-    expect(digits.map((run) => run.text).join(), nearFitLimit * 2);
+    final digitBaselines = digits.map((run) => run.y).toSet().toList()..sort();
+    expect(digitBaselines, hasLength(4));
+    expect(digits.map((run) => run.text).join(), nearFitLimit * 4);
+    final glyphs = display.ops.whereType<PdfDrawText>();
+    final alpha = glyphs.singleWhere((glyph) => glyph.text == 'A');
+    final gamma = glyphs.singleWhere((glyph) => glyph.text == 'G');
+    expect(gamma.y - alpha.y, closeTo(28, 0.01));
+    expect(markers[7].y - gamma.y, closeTo(14, 0.01));
+    expect(markers[8].y - digitBaselines[2], closeTo(14, 0.01));
+    // The final hard break reserves one advance below the visible label.
+    expect(markers[9].y - digitBaselines[3], closeTo(28, 0.01));
     for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
       expect(book.firstSheet.hasImportedAutomaticRowHeight(row), isTrue);
       expect(
