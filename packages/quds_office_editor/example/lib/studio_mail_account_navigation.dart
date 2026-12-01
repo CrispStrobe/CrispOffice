@@ -353,6 +353,7 @@ Future<StudioMailAccountNavigationTarget?> showStudioMailAccountNavigation({
   required bool Function() isCurrent,
   StudioMailDraftAccount? currentAccount,
   StudioCredentialStorage? sharedCredentialStorage,
+  MailProviderKind? provider,
 }) async {
   if (!context.mounted || !isCurrent()) return null;
   final target = await showDialog<StudioMailAccountNavigationTarget>(
@@ -368,6 +369,7 @@ Future<StudioMailAccountNavigationTarget?> showStudioMailAccountNavigation({
         isCurrent: isCurrent,
         currentAccount: currentAccount,
         sharedCredentialStorage: sharedCredentialStorage,
+        provider: provider,
       ),
     ),
   );
@@ -381,6 +383,7 @@ class _StudioMailAccountNavigationDialog extends StatefulWidget {
     required this.isCurrent,
     required this.currentAccount,
     required this.sharedCredentialStorage,
+    required this.provider,
   });
 
   final StudioStrings strings;
@@ -388,6 +391,7 @@ class _StudioMailAccountNavigationDialog extends StatefulWidget {
   final bool Function() isCurrent;
   final StudioMailDraftAccount? currentAccount;
   final StudioCredentialStorage? sharedCredentialStorage;
+  final MailProviderKind? provider;
 
   @override
   State<_StudioMailAccountNavigationDialog> createState() =>
@@ -427,10 +431,17 @@ class _StudioMailAccountNavigationDialogState
       final shared = await StudioMailAccountNavigationTarget.savedExchange(
         widget.sharedCredentialStorage,
       );
-      final targets = {
-        for (final target in local) target.identity.account: target,
-        for (final target in shared) target.identity.account: target,
-      }.values.toList(growable: false);
+      final targets =
+          {
+                for (final target in local) target.identity.account: target,
+                for (final target in shared) target.identity.account: target,
+              }.values
+              .where(
+                (target) =>
+                    widget.provider == null ||
+                    target.provider == widget.provider,
+              )
+              .toList(growable: false);
       if (!_isCurrent(generation)) return;
       setState(() => _targets = targets);
     } on Object {

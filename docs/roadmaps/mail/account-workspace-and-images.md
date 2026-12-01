@@ -11,11 +11,12 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 - Connected navigation retires the previous foreground account. It preserves
   its draft, drains repository observers and waits for account-owned writes
   before admitting the next account.
-- IMAP/SMTP has a remembered credential catalog. A manually entered EWS
-  password lives only in the current connection. EWS can explicitly reuse
-  an exact saved Exchange configuration from the shared Calendar/Tasks store
-  when one already exists. The local Mail account directory stores routes and
-  identities separately from credentials.
+- IMAP/SMTP has a remembered credential catalog. Exchange can save a
+  Mail-entered password with explicit consent after a verified sign-in.
+  Choose an Exchange account, select its authentication method and use
+  **Connect with saved password**. Existing shared Calendar/Tasks routes
+  can still reuse their own credentials. The local Mail directory stores
+  only routing data and account identity.
 - The rich reader admits CID images from supported message attachments.
   Remote images require an explicit load action. The host owns the bounded
   request and cancels it when its reader is retired.
@@ -52,21 +53,20 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 
 ## 2. Remembered sign-in and account settings
 
-- Extend the existing selectable secure-store boundary to manually configured
-  EWS Mail accounts. Offer per-account Remember and Forget actions and a
-  session-only choice. Save only after successful sign-in with explicit
-  consent. Store only opaque references in the Mail directory.
-- Key a saved EWS credential to the verified account, exact HTTPS endpoint,
-  username, domain and authentication method. Preserve NTLM and Basic
-  independently and reuse shared Calendar/Tasks records through their
-  existing explicit route. Validate again after vault unlock and after the
-  provider verifies the account. Never silently substitute credentials for
-  a changed route.
-- Reconnect using the selected secure backend. Support locked and missing
-  credentials, password rotation and a manually entered replacement without
-  overwriting the saved record unless requested. Distinguish disconnect,
-  removing a shortcut, forgetting a credential and removing local data.
-  Confirm the results of writes and fence save, change and Forget races.
+- Implemented Remember, Connect with saved password and Forget on the
+  Exchange setup screen. Choose the selected system store, custom keychain,
+  encrypted vault or session store. A locked vault uses the existing
+  unlock dialog. A storage failure leaves a verified manual sign-in usable.
+- Passwords are scoped to the exact HTTPS endpoint, domain, login, mailbox
+  address and authentication method. Basic and NTLM can be saved and
+  forgotten independently. Manual replacement rotates the saved password
+  only after verification and a new opt-in. A write is checked against the
+  selected backend and the previously read revision. Forget leaves only a
+  non-secret revision so an earlier connection cannot restore the password.
+- A Mail-created account can be chosen from the verified directory on the
+  Exchange setup screen. Switching to it still requires an explicit Connect
+  action. Choosing or forgetting an entry does not remove drafts, server
+  mail or the shortcut.
 - Keep provider-specific OAuth handling separate. Persist only permitted
   credential material through the secure store and recover with browser
   authorization on expiration or revocation. Scoped refresh and logout

@@ -19,7 +19,7 @@ admission and owner release have settled; it does not perform an account switch.
 | Provider | Exact route retained by the chooser | Sign-in boundary |
 | --- | --- | --- |
 | IMAP/SMTP | Incoming server scheme, host and port, login and sender | Reuse one matching existing saved sign-in when available; otherwise choose matching credentials or complete explicit server setup. The local directory does not contain the SMTP route or password. |
-| Exchange EWS | HTTPS endpoint, domain/login and sender | Review those settings and sign in explicitly. |
+| Exchange EWS | HTTPS endpoint, domain/login and sender | Review the route and sign in explicitly. Mail-created accounts can use an opt-in password from the selected secure store for the exact route and authentication method. |
 | Gmail | Canonical Gmail API endpoint and mailbox identity | Explicit browser authorization with the required application registration. |
 | Microsoft 365 | Canonical Graph endpoint, tenant and mailbox identity | Explicit browser authorization for the selected tenant/account. |
 

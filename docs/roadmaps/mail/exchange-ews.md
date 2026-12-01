@@ -19,10 +19,18 @@ refresh and authorization UI belong to that host. No Entra tenant, Microsoft 365
 account, Graph endpoint, IMAP/SMTP service or hosted Quds relay is required for
 the default on-premises path.
 
-The Studio host keeps its credentials and draft in memory for the foreground
-session. It does not yet persist these through the durable mail repository or
-provide an OS credential vault. The shared provider supports those host-owned
-ports independently. Closing the session invalidates pending work.
+Credentials are session-only by default. Select **Remember this Exchange
+password** before signing in to save it after verification. **Credential
+storage** chooses the system store, custom macOS keychain, encrypted vault or
+session-only memory. On a later visit, choose the Exchange account, select the
+same authentication method, and use **Connect with saved password**. **Forget
+saved password** clears that account and authentication method in the selected
+store. It preserves the account shortcut, drafts and server mail.
+
+Passwords stay in the selected credential backend. Drafts and retained mail
+use their account-scoped repository. Closing a connection invalidates its
+pending work. See the [Mail workspace roadmap](account-workspace-and-images.md)
+for simultaneous inboxes and provider qualification.
 
 For a read-only endpoint check, after resolving the workspace with the pinned
 Flutter SDK, run from `packages/quds_mail_transport`:

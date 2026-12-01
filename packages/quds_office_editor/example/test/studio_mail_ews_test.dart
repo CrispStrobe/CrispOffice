@@ -16,6 +16,11 @@ import 'package:quds_office_studio/studio_mail_compose.dart';
 import 'package:quds_office_studio/studio_mail_bulk_status.dart';
 import 'package:quds_office_studio/studio_mail_draft_store.dart';
 import 'package:quds_office_studio/studio_mail_ews.dart';
+import 'package:quds_office_studio/credentials/secure_storage_service.dart';
+import 'package:quds_office_studio/studio_credential_storage.dart';
+import 'package:quds_office_studio/studio_mail_ews_credentials.dart';
+import 'package:quds_office_studio/studio_mail_local_accounts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quds_office_studio/studio_mail_native.dart';
 import 'package:quds_office_studio/studio_mail_strings.dart';
 import 'package:quds_office_studio/studio_mail_workspace_strings.dart';
@@ -26,6 +31,7 @@ import 'package:quds_office_studio/studio_mail_archive_strings.dart';
 
 import 'support/mail_attachment_picker.dart';
 import 'support/mail_draft_store.dart';
+import 'support/mail_local_accounts.dart';
 
 const _strings = StudioStrings(StudioLanguage.en);
 
@@ -303,6 +309,8 @@ Future<void> _show(
   StudioMailArchiveFolderWriter? archiveFolderWriter,
   MemoryStudioMailDrafts? drafts,
   StudioMailDraftStoreFactory? draftStoreFactory,
+  StudioCredentialStorage? credentialStorage,
+  StudioMailLocalAccountStore? directory,
 }) async {
   final draftStorage = drafts ?? MemoryStudioMailDrafts();
   tester.view
@@ -321,6 +329,8 @@ Future<void> _show(
                 draftStoreFactory: draftStoreFactory ?? draftStorage.open,
                 strings: _strings,
                 providerFactory: factory,
+                sharedCredentialStorage: credentialStorage,
+                localAccountStore: directory,
                 archiveWriter: archiveWriter,
                 archiveFolderWriter: archiveFolderWriter,
               ),
@@ -484,6 +494,136 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
 }
 
 void main() {
+  testWidgets(
+    'Exchange password can be remembered, reused after reopening, and forgotten',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final backend = InMemorySecureStorage();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => backend,
+      );
+      addTearDown(storage.dispose);
+      final directory = MemoryMailLocalAccounts();
+      final account = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://mail.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['', r'EXAMPLE\reader']),
+        sender: 'reader@example.test',
+      );
+      final providers = <_Provider>[];
+      _Provider factory(
+        MailEwsConfiguration config,
+        MailCredentialStore credentials,
+      ) {
+        final result = _Provider(config, credentials);
+        providers.add(result);
+        return result;
+      }
+
+      Future<void> tapKey(String key) async {
+        final button = _field(key);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await _pump(tester);
+      }
+
+      await _show(
+        tester,
+        factory,
+        credentialStorage: storage,
+        directory: directory,
+      );
+      await _settings(tester);
+      expect(
+        tester.widget<CheckboxListTile>(_field('ews-remember-password')).value,
+        isFalse,
+      );
+      await tapKey('ews-remember-password');
+      await tapKey('ews-connect');
+      expect(providers.single.connects, 1);
+      expect(find.byType(MailMessageList), findsOneWidget);
+      final repository = StudioMailEwsCredentials(storage);
+      final saved = await repository.open(account, MailEwsAuthentication.ntlm);
+      expect(saved.password, 'ephemeral-test-password');
+
+      directory.seed(account);
+      await tester.tap(find.byTooltip(_strings.close));
+      await _waitForHostDismissal(tester);
+      await tester.tap(find.text('Open Exchange'));
+      await _pump(tester);
+      await tapKey('ews-choose-account');
+      await tapKey('studio-mail-navigation-account-${account.account.value}');
+      await tapKey('studio-mail-account-navigation-continue');
+      expect(
+        tester.widget<TextField>(_field('ews-password')).controller!.text,
+        isEmpty,
+      );
+      await tapKey('ews-connect-saved');
+      expect(providers, hasLength(2));
+      expect(providers.last.configuration.account, account.account);
+      final loaded = await providers.last.credentials.load(
+        providers.last.configuration.credential,
+      );
+      expect(loaded, isA<MailSuccess<MailCredentialRecord?>>());
+      expect(
+        utf8.decode(
+          (loaded as MailSuccess<MailCredentialRecord?>)
+              .value!
+              .opaqueData
+              .bytes,
+        ),
+        'ephemeral-test-password',
+      );
+
+      await tester.tap(find.byTooltip(_strings.disconnect));
+      await _pump(tester);
+      await tapKey('ews-forget-password');
+      await tapKey('ews-confirm-forget-password');
+      expect(
+        (await repository.open(account, MailEwsAuthentication.ntlm)).password,
+        isNull,
+      );
+      expect(directory.records, contains(account.account.value));
+      await tapKey('ews-connect-saved');
+      expect(find.text(_strings.ewsSavedCredentialUnavailable), findsOneWidget);
+      expect(providers, hasLength(2));
+    },
+  );
+
+  testWidgets('Exchange opt-in never saves a rejected sign-in', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final backend = InMemorySecureStorage();
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => backend,
+    );
+    addTearDown(storage.dispose);
+    await _show(
+      tester,
+      (config, credentials) =>
+          _Provider(config, credentials)..failConnection = true,
+      credentialStorage: storage,
+    );
+    await _settings(tester);
+    await tester.ensureVisible(_field('ews-remember-password'));
+    await tester.tap(_field('ews-remember-password'));
+    await tester.ensureVisible(_field('ews-connect'));
+    await tester.tap(_field('ews-connect'));
+    await _pump(tester);
+    final identity = StudioMailDraftAccount(
+      provider: 'ews',
+      endpoint: 'https://mail.example.test/EWS/Exchange.asmx',
+      login: jsonEncode(['', r'EXAMPLE\reader']),
+      sender: 'reader@example.test',
+    );
+    expect(
+      (await StudioMailEwsCredentials(
+        storage,
+      ).open(identity, MailEwsAuthentication.ntlm)).password,
+      isNull,
+    );
+    expect(find.text(_strings.mailConnectionFailed), findsOneWidget);
+  });
+
   testWidgets(
     'provider search opens a result outside the loaded mailbox page',
     (tester) async {

@@ -412,6 +412,18 @@ class StudioCredentialStorage extends ChangeNotifier {
     return result;
   }
 
+  /// Commits a credential operation without a backend change between its
+  /// last selection check and the write. Keep network work outside this lease.
+  Future<T> withSelectionRevision<T>(
+    int expected,
+    Future<T> Function() operation,
+  ) => _selectionOperations.synchronized(() async {
+    if (expected != revision) {
+      throw StateError('The selected credential store changed.');
+    }
+    return operation();
+  });
+
   Future<void> select(StudioCredentialMode next, {String? path}) =>
       _selectionOperations.synchronized(() async {
         await loadSelection();

@@ -21,7 +21,9 @@ import 'package:quds_tasks_core/quds_tasks_core.dart' show TaskAccountId;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'studio_live_productivity.dart';
+import 'studio_credential_settings.dart';
 import 'studio_credential_storage.dart';
+import 'studio_credential_vault_unlock.dart';
 import 'studio_chrome.dart';
 import 'studio_productivity_accounts.dart';
 import 'studio_mcp_mail_actions.dart';
@@ -47,6 +49,7 @@ import 'studio_mail_outbox.dart';
 import 'studio_mail_outbox_dialog.dart';
 import 'studio_mail_outbox_strings.dart';
 import 'studio_mail_draft_store.dart';
+import 'studio_mail_ews_credentials.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_mailbox_session.dart';
@@ -181,6 +184,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   final _domain = TextEditingController();
   final _password = TextEditingController();
   bool _useSavedPassword = true;
+  bool _rememberEwsPassword = false;
   final _messageListKey = GlobalKey(debugLabel: 'mail-provider-list');
   final _usedHeaderCursors = <String>{};
   // A confirmed mutation observes only its target flag. Keep that observation
@@ -353,6 +357,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _initialAccountSource = widget.initialAccount;
     _expectedAccount = target;
     _useSavedPassword = true;
+    _rememberEwsPassword = false;
     _password.clear();
     _email.clear();
     _endpoint.clear();
@@ -625,7 +630,213 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     super.dispose();
   }
 
-  Future<void> _connect() => runStudioMailOperation(() async {
+  StudioMailDraftAccount _ewsIdentity() {
+    final sender = _email.text.trim();
+    if (!StudioMailDraft.isSupportedAddress(sender)) {
+      throw const FormatException();
+    }
+    return StudioMailDraftAccount(
+      provider: 'ews',
+      endpoint: Uri.parse(_endpoint.text.trim()).toString(),
+      login: jsonEncode([
+        _domain.text.trim(),
+        _login.text.trim().isEmpty ? sender : _login.text.trim(),
+      ]),
+      sender: sender,
+    );
+  }
+
+  MailEwsConfiguration _ewsConfiguration(StudioMailDraftAccount identity) =>
+      MailEwsConfiguration(
+        account: identity.account,
+        endpoint: Uri.parse(identity.endpoint),
+        username: _login.text.trim().isEmpty
+            ? identity.sender
+            : _login.text.trim(),
+        domain: _domain.text.trim(),
+        mailboxAddress: identity.sender,
+        authentication: _expectedAccount?.sharedExchangeId == null
+            ? _authentication
+            : MailEwsAuthentication.ntlm,
+        credential: MailCredentialReference(
+          account: identity.account,
+          key: 'session-password',
+        ),
+      );
+
+  Future<StudioMailEwsCredentialSnapshot> _openEwsCredential(
+    StudioCredentialStorage storage,
+    StudioMailDraftAccount identity,
+    MailEwsAuthentication authentication, {
+    required bool Function() current,
+    bool forRemoval = false,
+  }) async {
+    await storage.loadSelection();
+    final revision = storage.revision;
+    if (!mounted || !current()) throw StateError('Exchange setup changed.');
+    if (storage.mode == StudioCredentialMode.encryptedVault &&
+        !storage.vaultUnlocked) {
+      final unlocked = await unlockStudioCredentialVault(
+        context,
+        manager: storage,
+        strings: widget.strings,
+      );
+      if (unlocked == StudioVaultUnlockOutcome.cancelled) {
+        throw StateError('Exchange credential use cancelled.');
+      }
+    }
+    if (!current() || storage.revision != revision) {
+      throw StateError('Exchange credential selection changed.');
+    }
+    return StudioMailEwsCredentials(
+      storage,
+    ).open(identity, authentication, forRemoval: forRemoval);
+  }
+
+  Future<void> _forgetEwsCredential() async {
+    final storage = _sharedStorage;
+    if (_blocked ||
+        storage == null ||
+        _expectedAccount?.sharedExchangeId != null) {
+      return;
+    }
+    final StudioMailDraftAccount identity;
+    final MailEwsConfiguration configuration;
+    try {
+      identity = _ewsIdentity();
+      _expectedAccount?.requireMatches(identity);
+      configuration = _ewsConfiguration(identity);
+    } on Object {
+      setState(() => _error = widget.strings.ewsInvalidSettings);
+      return;
+    }
+    final epoch = _accountEpoch;
+    final source = widget.initialAccount;
+    final revision = storage.revision;
+    bool current() =>
+        mounted &&
+        epoch == _accountEpoch &&
+        identical(source, widget.initialAccount) &&
+        identical(storage, _sharedStorage);
+    setState(() {
+      _dialogOpen = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(widget.strings.ewsForgetSavedPassword),
+          content: Text(
+            [
+              identity.sender,
+              identity.endpoint,
+              [
+                if (configuration.domain.isNotEmpty) configuration.domain,
+                configuration.username,
+              ].join(' · '),
+              configuration.authentication == MailEwsAuthentication.basic
+                  ? widget.strings.ewsBasic
+                  : widget.strings.ewsNtlm,
+            ].join('\n'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(widget.strings.cancel),
+            ),
+            FilledButton(
+              key: const ValueKey('ews-confirm-forget-password'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(widget.strings.ewsForgetSavedPassword),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !current()) return;
+      if (revision != storage.revision) {
+        throw StateError('Credential store changed.');
+      }
+      final snapshot = await _openEwsCredential(
+        storage,
+        identity,
+        configuration.authentication,
+        current: current,
+        forRemoval: true,
+      );
+      if (!current()) return;
+      await snapshot.forget(isCurrent: current);
+      if (current()) {
+        setState(() {
+          _rememberEwsPassword = false;
+          _notice = widget.strings.ewsSavedPasswordForgotten;
+        });
+      }
+    } on Object {
+      if (current()) {
+        setState(() => _error = widget.strings.mailKeychainClearFailed);
+      }
+    } finally {
+      if (current()) setState(() => _dialogOpen = false);
+    }
+  }
+
+  Future<void> _chooseEwsAccount() async {
+    final directory = _localAccounts;
+    if (_blocked || directory == null || widget.initialAccount != null) return;
+    final epoch = _accountEpoch;
+    bool current() =>
+        mounted &&
+        epoch == _accountEpoch &&
+        widget.initialAccount == null &&
+        identical(directory, _localAccounts);
+    setState(() => _dialogOpen = true);
+    try {
+      final target = await showStudioMailAccountNavigation(
+        context: context,
+        strings: widget.strings,
+        store: directory,
+        isCurrent: current,
+        provider: MailProviderKind.ews,
+      );
+      if (target != null && current()) {
+        setState(() {
+          _prefillAccount(target);
+          _error = null;
+          _notice = null;
+        });
+      }
+    } finally {
+      if (current()) setState(() => _dialogOpen = false);
+    }
+  }
+
+  Future<void> _openEwsCredentialSettings() async {
+    final storage = _sharedStorage;
+    if (_blocked || storage == null) return;
+    final epoch = _accountEpoch;
+    bool current() =>
+        mounted && epoch == _accountEpoch && identical(storage, _sharedStorage);
+    setState(() => _dialogOpen = true);
+    try {
+      await showStudioCredentialSettings(
+        context,
+        manager: storage,
+        strings: widget.strings,
+      );
+    } on Object {
+      if (current()) {
+        setState(() => _error = widget.strings.ewsSavedCredentialUnavailable);
+      }
+    } finally {
+      if (current()) setState(() => _dialogOpen = false);
+    }
+  }
+
+  Future<void> _connect({
+    bool useRemembered = false,
+  }) => runStudioMailOperation(() async {
     if (_blocked || _connected) return;
     if (_cloud) {
       await _connectCloud();
@@ -635,44 +846,62 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final sharedAccount = _useSavedPassword ? target?.sharedExchangeId : null;
     final sharedStorage = _sharedStorage;
     final sharedRevision = sharedStorage?.revision;
-    final sender = _email.text.trim();
+    final remember =
+        _rememberEwsPassword &&
+        !useRemembered &&
+        target?.sharedExchangeId == null;
     var password = _password.text;
-    late final StudioMailDraftAccount identity;
-    MailEwsConfiguration configuration;
+    final StudioMailDraftAccount identity;
+    final MailEwsConfiguration configuration;
     try {
-      if (!StudioMailDraft.isSupportedAddress(sender) ||
-          (sharedAccount == null && password.isEmpty)) {
+      identity = _ewsIdentity();
+      configuration = _ewsConfiguration(identity);
+      if (sharedAccount == null &&
+          !useRemembered &&
+          !StudioMailEwsCredentials.validPassword(password)) {
         throw const FormatException();
       }
-      identity = StudioMailDraftAccount(
-        provider: 'ews',
-        endpoint: Uri.parse(_endpoint.text.trim()).toString(),
-        login: jsonEncode([
-          _domain.text.trim(),
-          _login.text.trim().isEmpty ? sender : _login.text.trim(),
-        ]),
-        sender: sender,
-      );
-      final account = identity.account;
-      configuration = MailEwsConfiguration(
-        account: account,
-        endpoint: Uri.parse(_endpoint.text.trim()),
-        username: _login.text.trim().isEmpty ? sender : _login.text.trim(),
-        domain: _domain.text.trim(),
-        mailboxAddress: sender,
-        authentication: target?.sharedExchangeId == null
-            ? _authentication
-            : MailEwsAuthentication.ntlm,
-        credential: MailCredentialReference(
-          account: account,
-          key: 'session-password',
-        ),
-      );
     } on Object {
       setState(() => _error = widget.strings.ewsInvalidSettings);
       return;
     }
     if (!await _prepareConnection(identity)) return;
+    StudioMailEwsCredentialSnapshot? savedCredential;
+    if (useRemembered || remember) {
+      final epoch = _accountEpoch;
+      bool current() =>
+          mounted &&
+          epoch == _accountEpoch &&
+          identical(sharedStorage, _sharedStorage) &&
+          identical(_expectedAccount, target) &&
+          identical(_initialAccountSource, widget.initialAccount);
+      try {
+        if (sharedStorage == null || sharedRevision != sharedStorage.revision) {
+          throw StateError('Credential store changed.');
+        }
+        final opened = await _openEwsCredential(
+          sharedStorage,
+          identity,
+          configuration.authentication,
+          current: current,
+        );
+        if (!current()) return;
+        if (useRemembered) {
+          password =
+              opened.password ?? (throw StateError('No saved credential.'));
+        }
+        savedCredential = opened;
+      } on Object {
+        if (!current()) return;
+        if (useRemembered) {
+          setState(() {
+            _busy = false;
+            _error = widget.strings.ewsSavedCredentialUnavailable;
+          });
+          return;
+        }
+      }
+    }
     if (sharedAccount != null) {
       final epoch = _accountEpoch;
       bool current() =>
@@ -740,17 +969,38 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _error = null;
       _notice = null;
     });
-    await _establish(provider, session, lease, sender);
+    final snapshot = savedCredential;
+    await _establish(
+      provider,
+      session,
+      lease,
+      identity.sender,
+      validateCredential: useRemembered ? snapshot!.checkCurrent : null,
+      saveCredential: remember
+          ? (current) async {
+              try {
+                if (snapshot == null) return false;
+                await snapshot.save(password, isCurrent: current);
+                return true;
+              } on Object {
+                return false;
+              }
+            }
+          : null,
+    );
   });
 
   Future<void> _establish(
     MailProvider provider,
     MailAccountSession session,
     MailOperationLease lease,
-    String sender,
-  ) async {
+    String sender, {
+    Future<void> Function()? validateCredential,
+    Future<bool> Function(bool Function())? saveCredential,
+  }) async {
     try {
       await _validateActiveAccount();
+      await validateCredential?.call();
       if (!_current(provider, lease)) return;
       final capabilities = await provider.capabilities(lease);
       if (!_current(provider, lease)) return;
@@ -789,6 +1039,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       final page = _value(response);
       _validateHeaderPage(page, inbox.id, limit: _pageSize);
       await _validateActiveAccount();
+      await validateCredential?.call();
       if (!_current(provider, lease)) return;
       setState(() {
         _usedHeaderCursors.clear();
@@ -804,6 +1055,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _next = page.next;
         _password.clear();
         _clientSecret.clear();
+        _rememberEwsPassword = false;
       });
       await _restoreDraftStore(provider, session, lease);
       await _validateActiveAccount();
@@ -814,7 +1066,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _expectedAccount = null;
         _connectionTarget = null;
         _connectionDirectory = null;
-        setState(() => _busy = false);
+        bool current() => _current(provider, lease);
+        final saved = await saveCredential?.call(current);
+        if (!current()) return;
+        setState(() {
+          _busy = false;
+          if (saved == false) _notice = widget.strings.mailKeychainSaveFailed;
+        });
       }
     } on Object catch (error) {
       if (!_current(provider, lease)) return;
@@ -4051,6 +4309,25 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (_localAccounts != null) _localAccountsButton(),
+            if (_sharedStorage != null &&
+                _localAccounts != null &&
+                widget.initialAccount == null)
+              TextButton(
+                key: const ValueKey('ews-choose-account'),
+                onPressed: _blocked ? null : _chooseEwsAccount,
+                child: Text(widget.strings.ewsChooseAccount),
+              ),
+            if (widget.initialAccount == null && _expectedAccount != null)
+              TextButton(
+                onPressed: _blocked
+                    ? null
+                    : () => setState(() {
+                        _prefillAccount();
+                        _error = null;
+                        _notice = null;
+                      }),
+                child: Text(widget.strings.ewsNewAccount),
+              ),
             if (widget.initialAccount == null && _savedExchangeAccounts != null)
               FutureBuilder<List<StudioMailAccountNavigationTarget>>(
                 future: _savedExchangeAccounts,
@@ -4151,6 +4428,20 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                       },
               ),
             ],
+            if (_sharedStorage != null &&
+                _expectedAccount?.sharedExchangeId == null)
+              CheckboxListTile(
+                key: const ValueKey('ews-remember-password'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(widget.strings.ewsRememberPassword),
+                value: _rememberEwsPassword,
+                onChanged: _blocked
+                    ? null
+                    : (value) => setState(() {
+                        _rememberEwsPassword = value == true;
+                      }),
+              ),
+            if (_notice case final notice?) Text(notice),
             const SizedBox(height: 16),
             if (_error != null)
               Padding(
@@ -4172,10 +4463,35 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                   : const Icon(Icons.login),
               label: Text(widget.strings.connect),
             ),
+            if (_sharedStorage != null &&
+                _expectedAccount?.sharedExchangeId == null)
+              Wrap(
+                alignment: WrapAlignment.center,
+                children: [
+                  TextButton(
+                    key: const ValueKey('ews-connect-saved'),
+                    onPressed: _blocked
+                        ? null
+                        : () => _connect(useRemembered: true),
+                    child: Text(widget.strings.ewsConnectSavedPassword),
+                  ),
+                  TextButton(
+                    key: const ValueKey('ews-forget-password'),
+                    onPressed: _blocked ? null : _forgetEwsCredential,
+                    child: Text(widget.strings.ewsForgetSavedPassword),
+                  ),
+                  TextButton(
+                    onPressed: _blocked ? null : _openEwsCredentialSettings,
+                    child: Text(widget.strings.ewsCredentialStorage),
+                  ),
+                ],
+              ),
             const SizedBox(height: 12),
             Text(
               _expectedAccount?.sharedExchangeId != null
                   ? widget.strings.ewsSharedSessionNotice
+                  : _sharedStorage != null
+                  ? widget.strings.ewsRememberedSessionNotice
                   : widget.strings.ewsSessionNotice,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,

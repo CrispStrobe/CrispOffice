@@ -363,6 +363,51 @@ extension StudioMailFeedback on StudioStrings {
       _mailText('Windows (NTLMv2)', 'Windows (NTLMv2)', 'Windows ‏(NTLMv2)');
   String get ewsBasic =>
       _mailText('Basic over HTTPS', 'Basic über HTTPS', 'Basic عبر HTTPS');
+  String get ewsRememberPassword => _mailText(
+    'Remember this Exchange password',
+    'Dieses Exchange-Passwort speichern',
+    'حفظ كلمة مرور Exchange هذه',
+  );
+  String get ewsConnectSavedPassword => _mailText(
+    'Connect with saved password',
+    'Mit gespeichertem Passwort verbinden',
+    'الاتصال بكلمة المرور المحفوظة',
+  );
+  String get ewsForgetSavedPassword => _mailText(
+    'Forget saved password',
+    'Gespeichertes Passwort entfernen',
+    'نسيان كلمة المرور المحفوظة',
+  );
+  String get ewsSavedPasswordForgotten => _mailText(
+    'Saved password removed for this account and authentication method.',
+    'Das gespeicherte Passwort für dieses Konto und dieses Anmeldeverfahren wurde entfernt.',
+    'أُزيلت كلمة المرور المحفوظة لهذا الحساب وطريقة المصادقة هذه.',
+  );
+  String get ewsSavedCredentialUnavailable => _mailText(
+    'No saved password is available for this Exchange account and authentication method. Check credential storage or enter the password.',
+    'Für dieses Exchange-Konto und dieses Anmeldeverfahren ist kein gespeichertes Passwort verfügbar. Prüfen Sie den Passwortspeicher oder geben Sie das Passwort ein.',
+    'لا تتوفر كلمة مرور محفوظة لحساب Exchange وطريقة المصادقة المحددين. تحقق من مخزن بيانات الاعتماد أو أدخل كلمة المرور.',
+  );
+  String get ewsCredentialStorage => _mailText(
+    'Credential storage',
+    'Passwortspeicher',
+    'مخزن بيانات الاعتماد',
+  );
+  String get ewsRememberedSessionNotice => _mailText(
+    'Passwords are kept for this connection unless you choose Remember. Saved passwords belong to the selected store and authentication method.',
+    'Passwörter bleiben nur für diese Verbindung verfügbar, außer Sie wählen „Speichern“. Gespeicherte Passwörter gehören zum gewählten Speicher und Anmeldeverfahren.',
+    'تبقى كلمات المرور متاحة لهذا الاتصال فقط ما لم تختر حفظها. ترتبط كلمات المرور المحفوظة بالمخزن وطريقة المصادقة المحددين.',
+  );
+  String get ewsChooseAccount => _mailText(
+    'Choose an Exchange account',
+    'Exchange-Konto auswählen',
+    'اختر حساب Exchange',
+  );
+  String get ewsNewAccount => _mailText(
+    'Enter a different Exchange account',
+    'Anderes Exchange-Konto eingeben',
+    'أدخل حساب Exchange مختلفًا',
+  );
   String get ewsSessionNotice => _mailText(
     'Session only: credentials, downloaded messages and unsent drafts are kept in memory and cleared when you disconnect or close this window.',
     'Nur für diese Sitzung: Zugangsdaten, geladene Nachrichten und ungesendete Entwürfe bleiben im Arbeitsspeicher und werden beim Trennen oder Schließen gelöscht.',
