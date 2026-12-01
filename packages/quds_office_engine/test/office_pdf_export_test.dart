@@ -1960,6 +1960,35 @@ void main() {
     expect(marks.singleWhere((mark) => mark.text == 'T').color, 0xFF222222);
   });
 
+  test('native print centers typed errors in General alignment', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Errors', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:A3')
+      ..setColumnWidth(0, 160);
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    sheet.cellA1('A1').value = '#N/A';
+    FormulaEvaluator.applyInput(book, sheet, sheet.cellA1('A2'), '=NA()');
+    final right = sheet.cellA1('A3')..horizontalAlign = SmlHAlign.right;
+    FormulaEvaluator.applyInput(book, sheet, right, '=NA()');
+    final page = PdfFile.open(OfficePrint.workbook(book)).displayList(0);
+    final origins = page.ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text.startsWith('#'))
+        .map((mark) => mark.x)
+        .toList();
+    expect(origins, hasLength(3));
+    expect(origins[1], greaterThan(origins[0]));
+    expect(origins[1], lessThan(origins[2]));
+    expect(origins[1], closeTo((origins[0] + origins[2]) / 2, 1));
+  });
+
   test('workbook print respects the authored order of page bands', () {
     final setup = SmlPageSetup(paperWidthIn: 3, paperHeightIn: 3);
     final sheet = SmlWorksheet(

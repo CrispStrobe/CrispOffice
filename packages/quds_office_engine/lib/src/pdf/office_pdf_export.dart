@@ -1562,6 +1562,7 @@ abstract final class OfficePdfExport {
     bool canOverflow(SmlCell cell, bool numeric, bool wrap) =>
         !rtl &&
         !numeric &&
+        (!authoredRows || cell.type != SmlCellType.error) &&
         !wrap &&
         (cell.horizontalAlign == SmlHAlign.general ||
             cell.horizontalAlign == SmlHAlign.left);
@@ -3894,6 +3895,9 @@ abstract final class OfficePdfExport {
                 SmlHAlign.left => _TextAlign.left,
                 SmlHAlign.center => _TextAlign.center,
                 SmlHAlign.right => _TextAlign.right,
+                SmlHAlign.general
+                    when authoredRows && stored.type == SmlCellType.error =>
+                  _TextAlign.center,
                 SmlHAlign.general =>
                   shown.number != null ? _TextAlign.right : _TextAlign.auto,
               };
