@@ -2,6 +2,7 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
@@ -10,11 +11,13 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'src/errors.dart';
 import 'src/models.dart';
+import 'src/native_cipher.dart';
 import 'src/owner_locked_executor.dart';
 import 'src/platform_configuration.dart';
 import 'src/repository.dart';
 
 export 'quds_mail_store.dart';
+export 'src/native_cipher.dart' show nativeMailCipherKeyBytes;
 
 /// Open one profile in the host's explicitly supplied application container.
 ///
@@ -22,18 +25,36 @@ export 'quds_mail_store.dart';
 /// This function never chooses a global path, stores credentials, or logs SQL.
 /// A sibling SQLite transaction enforces a single live owner across connections,
 /// isolates and processes. The operating system releases it after a crash.
+///
+/// A 32-byte [encryptionKey] requires SQLCipher 4 with FTS5. This opens a
+/// keyed database or creates one in a new profile. A legacy plaintext
+/// database requires a separate migration.
 Future<MailResult<SqliteMailRepository>> openNativeMailStore({
   required Directory appDirectory,
   required MailProfileId profile,
   MailStoreLimits limits = const MailStoreLimits(),
+  Uint8List? encryptionKey,
   DateTime Function()? clock,
   MailStoreFaultInjector? faultInjector,
 }) async {
   sqlite.Database? owner;
   OwnerLockedMailExecutor? executor;
+  Uint8List? key;
   try {
-    if (!appDirectory.isAbsolute || !limits.isValid) {
+    if (!appDirectory.isAbsolute ||
+        !limits.isValid ||
+        (encryptionKey != null &&
+            encryptionKey.length != nativeMailCipherKeyBytes)) {
       throw const MailStoreStorageException(MailProblemCode.invalidInput);
+    }
+    if (encryptionKey != null) {
+      final probe = sqlite.sqlite3.openInMemory();
+      try {
+        requireNativeMailCipher(probe);
+      } finally {
+        probe.close();
+      }
+      key = Uint8List.fromList(encryptionKey);
     }
     final namespace = mailStoreNamespace(profile);
     final directory = Directory(
@@ -47,12 +68,8 @@ Future<MailResult<SqliteMailRepository>> openNativeMailStore({
     executor = OwnerLockedMailExecutor(
       NativeDatabase.createInBackground(
         File(p.join(directory.path, 'mail.sqlite3')),
-        setup: (database) {
-          database.execute('PRAGMA journal_mode = WAL');
-          database.execute('PRAGMA synchronous = FULL');
-          database.execute('PRAGMA busy_timeout = 5000');
-          database.execute('PRAGMA foreign_keys = ON');
-        },
+        setup: _configureMailDatabase(key),
+        readPool: 0,
       ),
       () async => heldOwner.close(),
     );
@@ -89,5 +106,21 @@ Future<MailResult<SqliteMailRepository>> openNativeMailStore({
       );
     }
     return MailFailure(mailStoreProblem(error));
+  } finally {
+    key?.fillRange(0, key.length, 0);
   }
 }
+
+DatabaseSetup _configureMailDatabase(Uint8List? key) => (database) {
+  if (key != null) {
+    try {
+      keyNativeMailDatabase(database, key);
+    } finally {
+      key.fillRange(0, key.length, 0);
+    }
+  }
+  database.execute('PRAGMA journal_mode = WAL');
+  database.execute('PRAGMA synchronous = FULL');
+  database.execute('PRAGMA busy_timeout = 5000');
+  database.execute('PRAGMA foreign_keys = ON');
+};

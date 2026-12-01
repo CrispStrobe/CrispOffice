@@ -135,8 +135,29 @@ Community on macOS. The encrypted copy retained drafts, Outbox bytes, FTS5
 matches and an explicitly copied schema version. Correct-key integrity and
 reopen checks passed. Missing and wrong keys failed, and the synthetic body
 markers were absent from the encrypted database and an active WAL. This
-qualifies the export approach on the local CLI. The bundled engine, the full
-Mail schema, migration recovery and signing channels still need qualification.
+qualified the export approach on the local CLI.
+
+### Native keyed stores and migration staging
+
+The native Mail store accepts a 32-byte key when opened with SQLCipher 4 and
+FTS5. The keyed connection uses memory-only temporary storage and rejects a
+wrong key. A stock SQLite build rejects a keyed request before creating any
+profile files.
+
+The staging API acquires the normal exclusive profile lock and reads the
+plaintext source through a read-only attachment. It writes a separate
+encrypted snapshot, copies the schema version, and reopens the snapshot to
+check its profile identity, page integrity, foreign keys and FTS. Other
+operations can resume after the lock is released, so cutover must check for
+changes since the snapshot. Activation, atomic cutover and recovery, and
+retirement of the plaintext files remain part of the Keychain integration.
+
+Run `packages/quds_mail_store/tool/test_native_cipher.sh` to qualify the
+pinned Dart SQLCipher asset in a disposable package configuration. The macOS
+tests cover the full Mail schema, including message bytes, cached attachments,
+body and attachment text search, drafts, Outbox bytes, encrypted WAL,
+wrong and missing keys, and an unchanged plaintext source. This test config
+is independent of the app's packaging and signing channels.
 
 Received attachments now expose their actions directly on short lists. Image
 and PDF previews use decoded MIME bytes in the message reader. Original

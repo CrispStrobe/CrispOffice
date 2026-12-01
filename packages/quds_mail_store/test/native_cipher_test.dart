@@ -1,0 +1,343 @@
+@TestOn('vm')
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store_cipher_migration.dart';
+import 'package:quds_mail_store/quds_mail_store_native.dart';
+import 'package:quds_mail_store/src/platform_configuration.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
+import 'package:test/test.dart';
+
+final _profile = MailProfileId('cipher-fixture', hostId: 'office-test');
+final _account = MailAccountId('account', profile: _profile);
+final _inbox = MailMailboxId('inbox', account: _account);
+final _key = Uint8List.fromList(List.generate(32, (index) => index + 10));
+const _subject = 'confidentialsubjectmarker';
+const _body = 'confidentialbodymarker';
+const _attachmentText = 'confidentialattachmentmarker';
+const _draftText = 'confidentialdraftmarker';
+const _wire = 'From: me@example.invalid\r\n\r\nconfidentialwiremarker';
+
+T _value<T>(MailResult<T> result) {
+  expect(
+    result,
+    isA<MailSuccess<T>>(),
+    reason: switch (result) {
+      MailFailure(:final problem) => problem.code.name,
+      _ => null,
+    },
+  );
+  return (result as MailSuccess<T>).value;
+}
+
+void _problem<T>(MailResult<T> result, MailProblemCode expected) {
+  expect(result, isA<MailFailure<T>>());
+  expect((result as MailFailure<T>).problem.code, expected);
+}
+
+MailBytes _bytes(String value) => MailBytes(utf8.encode(value));
+
+String _databasePath(Directory appDirectory) => p.join(
+  appDirectory.path,
+  'quds_mail',
+  mailStoreNamespace(_profile),
+  'mail.sqlite3',
+);
+
+Future<void> _populate(SqliteMailRepository store) async {
+  _value(
+    await store.createAccount(
+      MailStoreAccount(
+        id: _account,
+        provider: MailProviderKind.ews,
+        displayName: 'Synthetic account',
+      ),
+    ),
+  );
+  final header = MailHeaderRecord(
+    id: MailMessageId('message'),
+    remote: MailOpaqueIdentity(
+      account: _account,
+      provider: MailProviderKind.ews,
+      value: 'server-message',
+    ),
+    envelope: MailEnvelope(subject: _subject),
+  );
+  final session = MailAccountSession(_account);
+  final lease = session.begin();
+  _value(
+    await store.saveMailboxView(
+      MailMailbox(id: _inbox, displayName: 'Inbox'),
+      [header],
+      expectedRevision: null,
+      hasMore: false,
+      lease: lease,
+    ),
+  );
+  _value(
+    await store.cacheMessage(
+      _account,
+      header.id,
+      MailMessage(
+        raw: _bytes('Subject: $_subject\r\n\r\n$_body'),
+        envelope: header.envelope,
+        body: const MailBody(plainText: _body),
+        localId: header.id,
+        remoteIdentity: header.remote,
+        attachments: [
+          MailAttachment(
+            partPath: '2',
+            mediaType: 'text/plain',
+            displayName: 'invoice.txt',
+            content: _bytes(_attachmentText),
+          ),
+        ],
+      ),
+      lease: lease,
+    ),
+  );
+  session.dispose();
+  _value(
+    await store.saveDraft(
+      MailDraft(
+        id: 'draft',
+        account: _account,
+        revision: 0,
+        envelope: MailEnvelope(),
+        body: const MailBody(plainText: _draftText),
+      ),
+      expectedRevision: null,
+    ),
+  );
+  _value(
+    await store.saveOutbox(
+      MailOutboxEntry.queued(
+        id: 'queued',
+        prepared: MailPreparedMessage(
+          account: _account,
+          draftId: 'outgoing-draft',
+          draftRevision: 0,
+          wire: _bytes(_wire),
+          envelope: MailTransportEnvelope(
+            sender: 'me@example.invalid',
+            recipients: ['you@example.invalid'],
+          ),
+        ),
+        now: DateTime.utc(2026, 12, 1),
+      ),
+      expectedState: null,
+      expectedAttemptId: null,
+    ),
+  );
+}
+
+Future<void> _checkContents(SqliteMailRepository store) async {
+  final view = _value(await store.loadMailboxView(_inbox))!;
+  expect(view.headers.single.envelope.subject, _subject);
+  final message = _value(
+    await store.loadCachedMessage(_account, view.headers.single.id),
+  )!;
+  expect(utf8.decode(message.raw.bytes), 'Subject: $_subject\r\n\r\n$_body');
+  expect(message.body.plainText, _body);
+  expect(
+    utf8.decode(message.attachments.single.content.bytes),
+    _attachmentText,
+  );
+  expect(_value(await store.search(_account, _body)), hasLength(1));
+  final matches = _value(
+    await store.searchCachedHeaders(_account, 'attachment:$_attachmentText'),
+  );
+  expect(matches.hits, hasLength(1));
+  expect(
+    _value(await store.loadDraft(_account, 'draft'))!.body.plainText,
+    _draftText,
+  );
+  final entries = _value(await store.recoverOutbox(_account));
+  expect(utf8.decode(entries.single.prepared.wire.bytes), _wire);
+}
+
+void _expectEncrypted(File file) {
+  final data = latin1.decode(file.readAsBytesSync());
+  expect(data.startsWith('SQLite format 3'), isFalse);
+  for (final marker in [_subject, _body, _attachmentText, _draftText, _wire]) {
+    expect(data.contains(marker), isFalse);
+  }
+}
+
+void main() {
+  final probe = sqlite.sqlite3.openInMemory();
+  final hasCipher = probe.select('PRAGMA cipher_version').isNotEmpty;
+  probe.close();
+  final required = Platform.environment['CRISP_MAIL_REQUIRE_SQLCIPHER'] == '1';
+  test(
+    'qualification runner loads SQLCipher',
+    () => expect(hasCipher, isTrue),
+    skip: !required,
+  );
+
+  late Directory directory;
+  setUp(
+    () async =>
+        directory = await Directory.systemTemp.createTemp('mail-cipher-test-'),
+  );
+  tearDown(() async => directory.delete(recursive: true));
+
+  test('rejects malformed keys before creating a profile', () async {
+    _problem(
+      await openNativeMailStore(
+        appDirectory: directory,
+        profile: _profile,
+        encryptionKey: Uint8List(31),
+      ),
+      MailProblemCode.invalidInput,
+    );
+    expect(directory.listSync(), isEmpty);
+  });
+
+  test('stock SQLite rejects encryption before creating any files', () async {
+    _problem(
+      await openNativeMailStore(
+        appDirectory: directory,
+        profile: _profile,
+        encryptionKey: _key,
+      ),
+      MailProblemCode.unsupported,
+    );
+    _problem(
+      await stageNativeMailStoreEncryption(
+        appDirectory: directory,
+        profile: _profile,
+        encryptionKey: _key,
+      ),
+      MailProblemCode.unsupported,
+    );
+    expect(directory.listSync(), isEmpty);
+  }, skip: hasCipher);
+
+  test(
+    'keyed repository persists full data and rejects wrong and missing keys',
+    () async {
+      final store = _value(
+        await openNativeMailStore(
+          appDirectory: directory,
+          profile: _profile,
+          encryptionKey: _key,
+        ),
+      );
+      final file = File(_databasePath(directory));
+      try {
+        await _populate(store);
+        final wal = File('${file.path}-wal');
+        expect(wal.lengthSync(), greaterThan(32));
+        expect(latin1.decode(wal.readAsBytesSync()), isNot(contains(_body)));
+        expect(
+          latin1.decode(wal.readAsBytesSync()),
+          isNot(contains(_attachmentText)),
+        );
+      } finally {
+        await store.close();
+      }
+      _expectEncrypted(file);
+      _problem(
+        await openNativeMailStore(
+          appDirectory: directory,
+          profile: _profile,
+          encryptionKey: Uint8List(32),
+        ),
+        MailProblemCode.permissionDenied,
+      );
+      expect(
+        await openNativeMailStore(appDirectory: directory, profile: _profile),
+        isA<MailFailure<SqliteMailRepository>>(),
+      );
+      final reopened = _value(
+        await openNativeMailStore(
+          appDirectory: directory,
+          profile: _profile,
+          encryptionKey: _key,
+        ),
+      );
+      try {
+        await _checkContents(reopened);
+      } finally {
+        await reopened.close();
+      }
+    },
+    skip: !hasCipher,
+  );
+
+  test(
+    'stages the real schema without changing the source and honors its owner',
+    () async {
+      final source = _value(
+        await openNativeMailStore(appDirectory: directory, profile: _profile),
+      );
+      try {
+        await _populate(source);
+        _problem(
+          await stageNativeMailStoreEncryption(
+            appDirectory: directory,
+            profile: _profile,
+            encryptionKey: _key,
+          ),
+          MailProblemCode.conflict,
+        );
+      } finally {
+        await source.close();
+      }
+      final original = File(_databasePath(directory));
+      final before = original.readAsBytesSync();
+      _problem(
+        await openNativeMailStore(
+          appDirectory: directory,
+          profile: _profile,
+          encryptionKey: _key,
+        ),
+        MailProblemCode.permissionDenied,
+      );
+      final staged = _value(
+        await stageNativeMailStoreEncryption(
+          appDirectory: directory,
+          profile: _profile,
+          encryptionKey: _key,
+        ),
+      );
+      expect(original.readAsBytesSync(), before);
+      expect(staged.parent.listSync().map((entry) => p.basename(entry.path)), [
+        'mail.sqlite3',
+      ]);
+      _expectEncrypted(staged);
+
+      final destination = Directory(p.join(directory.path, 'restored'));
+      final moved = File(_databasePath(destination));
+      moved.parent.createSync(recursive: true);
+      staged.copySync(moved.path);
+      final restored = _value(
+        await openNativeMailStore(
+          appDirectory: destination,
+          profile: _profile,
+          encryptionKey: _key,
+        ),
+      );
+      try {
+        await _checkContents(restored);
+      } finally {
+        await restored.close();
+      }
+      final plain = _value(
+        await openNativeMailStore(appDirectory: directory, profile: _profile),
+      );
+      try {
+        await _checkContents(plain);
+      } finally {
+        await plain.close();
+      }
+    },
+    skip: !hasCipher,
+  );
+}
