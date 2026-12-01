@@ -19,7 +19,7 @@ def main():
                        help="Verify the currency and percentage fixture")
     group.add_argument(
         "--formula-case",
-        choices=("vertical", "horizontal", "merge-logic", "wide", "sqrt", "compare"),
+        choices=("vertical", "horizontal", "merge-logic", "nested", "wide", "sqrt", "compare"),
     )
     args = parser.parse_args()
     source = args.fixture.resolve(strict=True)
@@ -49,6 +49,12 @@ def main():
         original_text = " ".join(map(str, [*range(1, 29), 81, 81]))
         changed_text = " ".join(map(str, [*range(1, 27), 30, 28, 84, 84]))
         field_count = 2
+    elif args.formula_case == "nested":
+        filename = "nested-changed.odt"
+        before, after = b">4</text:span>", b">25</text:span>"
+        original_text = "4 3 1 2 3"
+        changed_text = "25 3 0 5 5"
+        field_count = 3
     elif args.formula_case == "sqrt":
         filename = "sqrt-changed.odt"
         before, after = b">4</text:span>", b">25</text:span>"

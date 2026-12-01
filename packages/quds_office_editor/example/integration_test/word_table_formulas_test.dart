@@ -174,7 +174,7 @@ void main() {
     },
   );
 
-  testWidgets('a Boolean formula can reference a compound merge in ODT', (
+  testWidgets('nested Boolean formulas can reference a compound merge in ODT', (
     tester,
   ) async {
     WmlTableCell cell(String text, {WmlVMerge merge = WmlVMerge.none}) =>
@@ -237,7 +237,7 @@ void main() {
     await _frames(tester);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Formula'),
-      '=AND(C1+2<3*3,B2=2)',
+      '=AND(OR(C1+2<3*3,0),NOT(B2<>2))',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
     await _frames(tester);
@@ -251,7 +251,7 @@ void main() {
     expect(saved.rows.last.cells.first.vMerge, WmlVMerge.cont);
     expect(
       WordTableFormulas.field(saved.rows.last.cells.last)?.fieldInstruction,
-      '=AND((C1 + 2)<(3 * 3),(A1)=(2))',
+      '=AND(OR((C1 + 2)<(3 * 3),0),NOT((A1)<>(2)))',
     );
     final source = saved.rows.first.cells.last.blocks.single as WmlParagraph;
     (source.inlines.single as WmlRun).text = '12';

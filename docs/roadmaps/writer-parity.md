@@ -1139,7 +1139,7 @@ compound merge.
   LibreOffice probe. Ranges in merged tables still export as cached text.
 - Standalone Word `AND`, `OR`, and `NOT` fields exchange as Writer logical
   operators. Grouping preserves the order of arithmetic and comparisons
-  inside each operand. Nested logical operations remain outside this subset.
+  inside each operand.
   [LibreOffice Writer formula operators](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
 - LibreOffice Writer 26.8.2.2 recalculated and resaved six active fields
   in the combined fixture and five in the vertical reference fixture.
@@ -1154,6 +1154,28 @@ Generate `merge-logic.odt` with `test/odt_table_formulas_test.dart` using
 `CRISP_LIBREOFFICE_ODT_MERGE_LOGIC_RESULT`. All 353 focused engine tests
 and both macOS ribbon tests passed.
 
+### Nested Boolean formulas and native square roots
+
+- Nested `AND`, `OR`, and `NOT` calls retain their grouping through Writer's
+  infix and prefix operators. Import reads the logical operator at the
+  outermost level and then translates each parenthesized operand. Ambiguous
+  ungrouped operator chains stay outside the supported subset.
+- Standalone half-power fields with an explicit group, a cell reference,
+  or a nonnegative literal export as Writer's `SQRT`. Writer square roots
+  import as Word fractional powers, also inside grouped Boolean operands.
+  [LibreOffice Writer formula operators](https://help.libreoffice.org/latest/en-US/text/swriter/02/14020000.html)
+- LibreOffice recalculated and resaved both fixtures. CrispOffice kept the
+  formulas active when reopening each resave and recalculated after a
+  second edit. All 354 focused engine tests passed.
+
+Generate `nested.odt` and `sqrt.odt` with `test/odt_table_formulas_test.dart`
+using `CRISP_WRITER_ODT_NESTED_FORMULA_FIXTURE` and
+`CRISP_WRITER_ODT_SQRT_FIXTURE`. Run
+`tool/office-validation/test_writer_number_formats_live.py` with
+`--formula-case nested` or `sqrt` and replay its resave with
+`CRISP_LIBREOFFICE_ODT_NESTED_FORMULA_RESULT` or
+`CRISP_LIBREOFFICE_ODT_SQRT_RESULT`.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
@@ -1166,5 +1188,5 @@ and both macOS ribbon tests passed.
    remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
-   localized formula separators, nested logical expressions, and ranges
-   in merged tables.
+   localized formula separators, Boolean values inside general arithmetic,
+   and ranges in merged tables.

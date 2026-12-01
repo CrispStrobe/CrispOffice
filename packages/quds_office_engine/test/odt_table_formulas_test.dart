@@ -71,6 +71,20 @@ Uint8List _change(Uint8List original, String Function(String) transform) {
 }
 
 void main() {
+  if (Platform.environment['CRISP_LIBREOFFICE_ODT_NESTED_FORMULA_RESULT']
+      case final path?) {
+    test('Writer resaves nested logic and a native square root', () async {
+      final doc = await OdtDocumentReader.readBytes(
+        File(path).readAsBytesSync(),
+      );
+      final table = _table(doc);
+      expect(_run(table, 0, 4).text, '5');
+      _run(table, 0, 0).text = '9';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      expect(_run(table, 0, 4).text, '3');
+    });
+  }
+
   if (Platform.environment['CRISP_LIBREOFFICE_ODT_MERGE_LOGIC_RESULT']
       case final path?) {
     test(
@@ -353,6 +367,16 @@ void main() {
         isNull,
       );
       expect(WordTableOdtFormulas.importExpression('1 AND 2 OR 0'), isNull);
+      expect(
+        WordTableOdtFormulas.importExpression('NOT ( ( 1 AND 2 ) OR 0 )'),
+        '=NOT(OR(AND(1,2),0))',
+      );
+      expect(
+        WordTableOdtFormulas.importExpression('NOT ( SQRT ( <A1> ) )'),
+        '=NOT((A1)^0.5)',
+      );
+      final deep = '${'NOT ( ' * 34}0${' )' * 34}';
+      expect(WordTableOdtFormulas.importExpression(deep), isNull);
     },
   );
 
@@ -469,6 +493,56 @@ void main() {
     }
   });
 
+  test(
+    'nested Boolean and square-root fields stay editable in DOCX and ODT',
+    () async {
+      final table = WmlTable(
+        grid: [80, 80, 80, 80, 80],
+        rows: [
+          WmlTableRow(
+            cells: [
+              _cell('4'),
+              _cell('3'),
+              _cell('0', code: '=AND(OR(A1>8,B1=3),NOT(A1>8))'),
+              _cell('0', code: '=(A1+0)^0.5'),
+              _cell('0', code: '=C1+D1'),
+            ],
+          ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      final ordinary = OdtDocumentWriter.writeBytes(doc);
+      for (final bytes in [
+        ordinary,
+        OdtDocumentWriter.writeEditableZoteroBytes(doc),
+      ]) {
+        final xml = _content(bytes);
+        expect('table:formula='.allMatches(xml), hasLength(3));
+        expect(xml, contains(' ) OR ( '));
+        expect(xml, contains(' ) AND ( NOT ( '));
+        expect(xml, contains('SQRT ( &lt;A1&gt; + 0 )'));
+        final imported = await OdtDocumentReader.readBytes(bytes);
+        final reopened = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(imported),
+        );
+        final native = _table(reopened);
+        expect(_run(native, 0, 4).text, '3');
+        _run(native, 0, 0).text = '25';
+        expect(WordTableFormulas.refresh(reopened), isTrue);
+        expect(_run(native, 0, 4).text, '5');
+      }
+      if (Platform.environment['CRISP_WRITER_ODT_NESTED_FORMULA_FIXTURE']
+          case final path?) {
+        File(path).writeAsBytesSync(ordinary);
+      }
+    },
+  );
+
   test('Writer square-root syntax imports as a native power field', () async {
     final doc = _fixture();
     final table = _table(doc);
@@ -503,11 +577,11 @@ void main() {
     }
     if (Platform.environment['CRISP_WRITER_ODT_SQRT_FIXTURE']
         case final path?) {
-      final changed = _change(
-        bytes,
-        (xml) => xml.replaceFirst(powerSource, 'SQRT &lt;A1&gt;'),
-      );
-      File(path).writeAsBytesSync(changed);
+      _run(table, 0, 2).fieldInstruction = '=A1^0.5';
+      expect(WordTableFormulas.refresh(doc), isTrue);
+      final exported = OdtDocumentWriter.writeBytes(doc);
+      expect(_content(exported), contains('SQRT ( &lt;A1&gt; )'));
+      File(path).writeAsBytesSync(exported);
     }
   });
 

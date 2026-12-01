@@ -88,9 +88,10 @@ abstract final class WordTableOdtFormulas {
     r'^SQRT(?=\s|\()\s*(.+)$',
     caseSensitive: false,
   );
+  static final _wordSquareRoot = RegExp(r'^(.+?)\s*\^\s*(?:0\.50*|\.50*)$');
   static final _wordLogicalCall = RegExp(r'^(AND|OR|NOT)\s*\((.*)\)$');
   static final _writerLogical = RegExp(
-    r'^(.+?)\s+(AND|OR)\s+(.+)$',
+    r'[()]|\b(?:AND|OR)\b',
     caseSensitive: false,
   );
   static final _writerNot = RegExp(
@@ -98,6 +99,25 @@ abstract final class WordTableOdtFormulas {
     caseSensitive: false,
   );
   static final _parenthesis = RegExp(r'[()]');
+  static const _translationDepth = 32;
+
+  static RegExpMatch? _topLevelLogicalOperator(String source) {
+    var depth = 0;
+    RegExpMatch? operator;
+    for (final match in _writerLogical.allMatches(source)) {
+      switch (match[0]) {
+        case '(':
+          depth++;
+        case ')':
+          depth--;
+        default:
+          if (depth != 0) continue;
+          if (operator != null) return null;
+          operator = match;
+      }
+    }
+    return operator;
+  }
 
   static List<String> _wordArguments(String source, _FormulaSyntax syntax) {
     final parts = <String>[];
@@ -287,10 +307,11 @@ abstract final class WordTableOdtFormulas {
     int column, {
     bool allowRound = true,
     bool allowRanges = true,
-    bool allowLogical = true,
+    int nesting = 0,
   }) {
+    if (nesting >= _translationDepth) return null;
     final syntax = _FormulaSyntax.forExpression(source, calculation.separators);
-    if (allowLogical && allowRound) {
+    if (allowRound) {
       final logical = _wordLogicalCall.firstMatch(source);
       if (logical != null) {
         final operator = logical[1]!;
@@ -311,12 +332,31 @@ abstract final class WordTableOdtFormulas {
             row,
             column,
             allowRanges: allowRanges,
-            allowLogical: false,
+            nesting: nesting + 1,
           );
           if (operand == null) return null;
           operands.add('( $operand )');
         }
         return unary ? 'NOT ${operands.single}' : operands.join(' $operator ');
+      }
+    }
+    if (_wordSquareRoot.firstMatch(source) case final root?) {
+      final base = root[1]!.trimRight();
+      final grouped = _singleGroup(base);
+      // An ungrouped unary minus applies after the power in Word.
+      final unsignedNumber =
+          !base.startsWith('-') && _Calculation._number(base) != null;
+      if (grouped || unsignedNumber || calculation._cell(base) != null) {
+        final argument = _toOdt(
+          grouped ? base.substring(1, base.length - 1).trim() : base,
+          calculation,
+          row,
+          column,
+          allowRound: false,
+          allowRanges: allowRanges,
+          nesting: nesting + 1,
+        );
+        if (argument != null) return 'SQRT ( $argument )';
       }
     }
     final round = allowRound ? _wordRound.firstMatch(source) : null;
@@ -330,6 +370,7 @@ abstract final class WordTableOdtFormulas {
         column,
         allowRound: false,
         allowRanges: allowRanges,
+        nesting: nesting + 1,
       );
       return argument == null ? null : '( $argument ) ROUND $places';
     }
@@ -428,40 +469,29 @@ abstract final class WordTableOdtFormulas {
   static String? importExpression(String expression) {
     if (expression.length > 4096) return null;
     final source = expression.trim();
-    final root = _writerSquareRoot.firstMatch(source);
-    final body = root == null ? _fromOdt(source) : _squareRoot(root[1]!);
+    final body = _fromOdt(source);
     if (body == null) return null;
     final code = '=$body';
     return _FormulaInstruction.parse(code) == null ? null : code;
   }
 
-  static String? _squareRoot(String source) {
-    final String argument;
-    if (_singleGroup(source)) {
-      argument = source.substring(1, source.length - 1);
-    } else if (_Calculation._number(source) != null ||
-        (_reference.stringMatch(source) == source && !source.contains(':'))) {
-      argument = source;
-    } else {
-      return null;
-    }
-    final translated = _fromOdt(argument, allowRound: false);
-    // Word fields express square roots with a fractional power.
-    return translated == null ? null : '($translated)^0.5';
-  }
-
-  static String? _writerLogicalOperand(String source) {
+  static String? _writerOperand(
+    String source,
+    int nesting, {
+    bool allowRound = true,
+  }) {
     final operand = source.trim();
     if (_singleGroup(operand)) {
       return _fromOdt(
         operand.substring(1, operand.length - 1).trim(),
-        allowLogical: false,
+        allowRound: allowRound,
+        nesting: nesting + 1,
       );
     }
     if (_Calculation._number(operand) != null ||
         (_reference.stringMatch(operand) == operand &&
             !operand.contains(':'))) {
-      return _fromOdt(operand, allowLogical: false);
+      return _fromOdt(operand, allowRound: allowRound, nesting: nesting + 1);
     }
     return null;
   }
@@ -469,35 +499,34 @@ abstract final class WordTableOdtFormulas {
   static String? _fromOdt(
     String source, {
     bool allowRound = true,
-    bool allowLogical = true,
+    int nesting = 0,
   }) {
-    if (allowLogical && allowRound) {
-      if (_writerLogical.firstMatch(source) case final logical?) {
-        final left = _writerLogicalOperand(logical[1]!);
-        final right = _writerLogicalOperand(logical[3]!);
+    if (nesting >= _translationDepth) return null;
+    if (allowRound) {
+      if (_topLevelLogicalOperator(source) case final logical?) {
+        final left = _writerOperand(
+          source.substring(0, logical.start),
+          nesting,
+        );
+        final right = _writerOperand(source.substring(logical.end), nesting);
         if (left == null || right == null) return null;
-        return '${logical[2]!.toUpperCase()}($left,$right)';
+        return '${logical[0]!.toUpperCase()}($left,$right)';
       }
       if (_writerNot.firstMatch(source) case final not?) {
-        final operand = _writerLogicalOperand(not[1]!);
+        final operand = _writerOperand(not[1]!, nesting);
         return operand == null ? null : 'NOT($operand)';
       }
+    }
+    if (_writerSquareRoot.firstMatch(source) case final root?) {
+      final operand = _writerOperand(root[1]!, nesting, allowRound: false);
+      return operand == null ? null : '($operand)^0.5';
     }
     final round = allowRound ? _writerRound.firstMatch(source) : null;
     if (round != null) {
       final places = _roundPlaces(round[1]!);
       if (places == null) return null;
       final base = source.substring(0, round.start).trimRight();
-      String argument;
-      if (_singleGroup(base)) {
-        argument = base.substring(1, base.length - 1);
-      } else if (_Calculation._number(base) != null ||
-          (_reference.stringMatch(base) == base && !base.contains(':'))) {
-        argument = base;
-      } else {
-        return null;
-      }
-      final translated = _fromOdt(argument, allowRound: false);
+      final translated = _writerOperand(base, nesting, allowRound: false);
       return translated == null ? null : 'ROUND($translated,$places)';
     }
     final shorthand = RegExp(
