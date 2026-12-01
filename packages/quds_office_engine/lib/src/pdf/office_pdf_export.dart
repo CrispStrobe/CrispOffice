@@ -4751,11 +4751,14 @@ abstract final class OfficePdfExport {
       // immediately below the one-point clearance from the baseline.
       final top = baseline + run.baselineOffset + step;
       if (run.segmentedUnderline && to - from > step) {
-        sink.canvas.endText();
+        // A text run can start between printer grid lines after font layout.
+        // Excel anchors the hairline to the grid point before that baseline.
+        final anchor = ((baseline + run.baselineOffset) / step + 1e-9).floor();
+        final strokeY = (anchor + 1.5) * step;
         sink.canvas.save();
         sink.canvas.setStrokeColor(run.color);
         sink.canvas.setLineWidth(step);
-        sink.canvas.rect(from + step / 2, top + step / 2, to - from - step, 0);
+        sink.canvas.rect(from + step / 2, strokeY, to - from - step, 0);
         sink.canvas.stroke();
         sink.canvas.restore();
       } else {

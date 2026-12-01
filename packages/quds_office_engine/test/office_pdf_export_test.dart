@@ -1104,8 +1104,9 @@ void main() {
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="10"/><name val="Helvetica Neue"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="1">
+  <cellXfs count="2">
     <xf fontId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
@@ -1134,6 +1135,12 @@ void main() {
       ..value = 'Flag 🇺🇦 $url'
       ..hyperlink = url
       ..sourceRichString = label.richAt(0);
+    sheet.cellA1('A4')
+      ..styleIndex = 1
+      ..wrapText = true
+      ..value = 'Flag 🇺🇦 $url'
+      ..hyperlink = url
+      ..sourceRichString = label.richAt(0);
     final fittedHelvetica = OfficePrint.workbook(
       SmlWorkbook(sheets: [sheet], styles: styles),
       font: font,
@@ -1147,6 +1154,20 @@ void main() {
     final fittedStream = _inflated(fittedHelvetica).join();
     expect(fittedStream, contains('56.900 397.100 Tm'));
     expect(RegExp(r' 0 re\nS').allMatches(fittedStream).length, greaterThan(1));
+    // The wrapped label has a typographic baseline, while its link strokes
+    // are anchored to the unscaled printer grid.
+    final wrappedPage = PdfFile.open(fittedHelvetica).displayList(1);
+    final linkStart = wrappedPage.ops.whereType<PdfDrawText>().firstWhere(
+      (mark) => mark.text == 'h',
+    );
+    final stroke = wrappedPage.ops.whereType<PdfStrokePath>().firstWhere(
+      (path) => (path.points.first.x - linkStart.x - .05).abs() < .001,
+    );
+    final baseline = linkStart.y + linkStart.size;
+    expect(
+      stroke.points.first.y,
+      closeTo(((baseline * 10 + 1e-9).floor() + 1.5) / 10, .001),
+    );
     final fittedPage = PdfFile.open(fittedHelvetica).displayList(0);
     final glyph = fittedPage.ops.whereType<PdfDrawText>().firstWhere(
       (mark) => mark.text == 'R',
