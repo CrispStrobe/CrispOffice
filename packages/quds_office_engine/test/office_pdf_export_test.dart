@@ -1254,6 +1254,20 @@ void main() {
       ..fontSize = 10
       ..wrapText = true
       ..value = 'ΑΓ\nΔ';
+    final link = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t>Read&#10;</t></r><r><rPr><u/></rPr><t>Details</t></r>'
+      '</si></sst>',
+    );
+    sheet.cellA1('A3')
+      ..fontSize = 10
+      ..value = 'Sample';
+    sheet.cellA1('B3')
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = 'Read\nDetails'
+      ..hyperlink = 'https://example.test/guide'
+      ..sourceRichString = link.richAt(0);
     final face = SfntFont.parse(
       File(
         '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
@@ -1274,6 +1288,9 @@ void main() {
     expect(top('W'), closeTo(top('F'), .001));
     expect(top('N') - top('W'), closeTo(1.3, .001));
     expect(top('A') - top('F'), closeTo(20, .001));
+    expect(top('R'), closeTo(top('S'), .001));
+    expect(top('D') - top('R'), closeTo(1.3, .001));
+    expect(pdf.annotsOn(0).single.uri, 'https://example.test/guide');
 
     double left(String glyph) =>
         marks.firstWhere((mark) => mark.text == glyph).x;

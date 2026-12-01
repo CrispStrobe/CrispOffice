@@ -4551,10 +4551,15 @@ abstract final class OfficePdfExport {
                   final fittedWrappedBaseline =
                       onFittedTopGrid &&
                       wrap &&
-                      rich.every(
-                        (run) =>
-                            run.underline == 'none' || run.segmentedUnderline,
-                      ) &&
+                      // A native text-only link uses the row baseline
+                      // even when its underline is painted as a single rule.
+                      (webLink != null &&
+                              !shown.text.runes.any(_mayUseColorGlyph) ||
+                          rich.every(
+                            (run) =>
+                                run.underline == 'none' ||
+                                run.segmentedUnderline,
+                          )) &&
                       (styles?.underlineAt(stored.styleIndex) ?? 'none') ==
                           'none';
                   // Greek text on this fitted grid uses whole-point
