@@ -1144,6 +1144,73 @@ void main() {
         !File('/System/Library/Fonts/Apple Color Emoji.ttc').existsSync(),
   );
 
+  test(
+    'worksheet emoji selectors choose presentation without extra advance',
+    () {
+      final diagnostics = OfficeFontDiagnostics();
+      final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1:A3');
+      sheet.cellA1('A1').value = '\u270dA';
+      sheet.cellA1('A2').value = '\u270d\ufe0fA';
+      sheet.cellA1('A3').value = '\u270d\ufe0eA';
+      final bytes = OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet]),
+        fonts: OfficeFontSet(diagnostics: diagnostics),
+      );
+      final ops = PdfFile.open(bytes).displayList(0).ops;
+      expect(ops.whereType<PdfDrawImage>(), hasLength(2));
+      final following = ops
+          .whereType<PdfDrawText>()
+          .where((op) => op.text == 'A')
+          .toList();
+      expect(following, hasLength(3));
+      expect(
+        following.map((op) => op.x),
+        everyElement(closeTo(following.first.x, .001)),
+      );
+      expect(
+        diagnostics.missingCodePoints,
+        isNot(contains(anyOf(0xfe0e, 0xfe0f))),
+      );
+      expect(_inflated(bytes).join(), contains('/ActualText <FEFF270dfe0f>'));
+    },
+    skip:
+        !Platform.isMacOS ||
+        !File('/System/Library/Fonts/Apple Color Emoji.ttc').existsSync(),
+  );
+
+  test('worksheet PDF keeps a separate underline run next to emoji', () {
+    final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 160);
+    final strings = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t xml:space="preserve">✍️ </t></r>'
+      '<r><rPr><u/></rPr><t>Link</t></r>'
+      '</si></sst>',
+    );
+    sheet.cellA1('A1')
+      ..value = strings[0]
+      ..sourceRichString = strings.richAt(0);
+    final workbook = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final page = PdfFile.open(
+      OfficePrint.workbook(workbook, font: font),
+    ).displayList(0);
+    final firstLinkGlyph = page.ops.whereType<PdfDrawText>().firstWhere(
+      (mark) => mark.text == 'L',
+    );
+    final underline = page.ops.whereType<PdfStrokePath>().singleWhere(
+      (path) =>
+          path.points.length == 2 && path.points.first.y == path.points.last.y,
+    );
+    expect(underline.points.first.x, closeTo(firstLinkGlyph.x, .01));
+    expect(underline.points.last.x, greaterThan(underline.points.first.x));
+  });
+
   test('XLSX PDF links only visible cells with web targets', () {
     final sheet = SmlWorksheet(
       name: 'Links',

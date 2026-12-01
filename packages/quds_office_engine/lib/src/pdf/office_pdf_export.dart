@@ -302,7 +302,7 @@ abstract final class OfficePdfExport {
         (measuredPixels > 0 ? measuredPixels : null);
     final _FontPack pack = _FontPack.build(set, cps);
     final PdfDocument pdf = PdfDocument(title: title);
-    final _PdfImageBank images = _PdfImageBank(worksheetColorGlyphs());
+    final _PdfImageBank images = _PdfImageBank.worksheet();
     final plans = <(String, _WorksheetPrintPlan)>[];
     (double, double)? jobPaper;
     var totalPages = 0;
@@ -1638,6 +1638,11 @@ abstract final class OfficePdfExport {
       baselineOffset: 0,
     );
 
+    bool canUseNativeRichMetrics(SmlCell cell, String label) =>
+        wraps(cell, label)
+        ? _PageSink._winAnsiOnly(label, allowTabs: true)
+        : simpleInlineLabel(cell, label);
+
     List<_SheetLabelRun> richLabelRuns(
       SmlCell cell,
       String text,
@@ -1648,9 +1653,8 @@ abstract final class OfficePdfExport {
       final rich = cell.richString;
       if (rich == null ||
           rich.runs.isEmpty ||
-          (wraps(cell, text)
-              ? !_PageSink._winAnsiOnly(text, allowTabs: true)
-              : !simpleInlineLabel(cell, text)) ||
+          (!canUseNativeRichMetrics(cell, text) &&
+              !text.runes.any(_mayUseColorGlyph)) ||
           rich.runs.map((run) => run.text).join() != text) {
         return const [];
       }
@@ -3828,7 +3832,9 @@ abstract final class OfficePdfExport {
                     align == _TextAlign.right;
                 var runs = nativePlain
                     ? [plainLabelRun(stored, shown.text, size, color)]
-                    : rich;
+                    : canUseNativeRichMetrics(stored, shown.text)
+                    ? rich
+                    : const <_SheetLabelRun>[];
                 if (!wrap && runs.isNotEmpty) {
                   final blankDigits = nativeNumeric && shown.number == 0
                       ? styles?.zeroDigitSpacingAt(stored.styleIndex)
@@ -6342,6 +6348,10 @@ class _FontPack {
   }
 }
 
+bool _mayUseColorGlyph(int codePoint) =>
+    codePoint >= 0x2600 && codePoint <= 0x27bf ||
+    codePoint >= 0x1f1e6 && codePoint <= 0x1faff;
+
 typedef _ColorGlyphImage = ({
   PdfEmbeddedImage image,
   int pixelsPerEm,
@@ -6350,7 +6360,12 @@ typedef _ColorGlyphImage = ({
 });
 
 class _PdfImageBank {
-  _PdfImageBank([this.resolveColorGlyph]);
+  _PdfImageBank() : worksheet = false, resolveColorGlyph = null;
+  _PdfImageBank.worksheet()
+    : worksheet = true,
+      resolveColorGlyph = worksheetColorGlyphs();
+
+  final bool worksheet;
 
   final SbixGlyph? Function(int)? resolveColorGlyph;
   final _glyphImages = <int, _ColorGlyphImage?>{};
@@ -6359,10 +6374,12 @@ class _PdfImageBank {
 
   String next() => 'Im${++_n}';
 
-  bool canPaintColorGlyph(int codePoint) =>
+  bool canPaintColorGlyph(int codePoint, int? presentation) =>
       resolveColorGlyph != null &&
-      (codePoint >= 0x2600 && codePoint <= 0x27bf ||
-          codePoint >= 0x1f300 && codePoint <= 0x1faff);
+      presentation != 0xfe0e &&
+      (presentation == 0xfe0f ||
+          (_mayUseColorGlyph(codePoint) &&
+              (codePoint <= 0x27bf || codePoint >= 0x1f300)));
 
   _ColorGlyphImage? colorGlyph(int codePoint) {
     return _glyphImages.putIfAbsent(codePoint, () {
@@ -6540,6 +6557,16 @@ class _PageSink {
       family: g.fontFamily,
       advance: g.advance,
     );
+  }
+
+  bool _isWorksheetPresentationSelector(int codePoint) =>
+      _images.worksheet && (codePoint == 0xfe0e || codePoint == 0xfe0f);
+
+  int? _presentationAt(String text, int start, int codePoint) {
+    final end = start + (codePoint > 0xffff ? 2 : 1);
+    if (!_images.worksheet || end >= text.length) return null;
+    final selector = text.codeUnitAt(end);
+    return _isWorksheetPresentationSelector(selector) ? selector : null;
   }
 
   /// drawText API.
@@ -6789,6 +6816,7 @@ class _PageSink {
             _emit(
               oldGid: g.glyphId,
               codePoint: g.codePoint,
+              presentation: _presentationAt(text, g.logicalIndex, g.codePoint),
               x: cx + g.paintDx,
               y: cy - g.paintDy + (style?.baselineOffset ?? 0),
               size: style?.size ?? size,
@@ -6820,8 +6848,11 @@ class _PageSink {
       return;
     }
     var cx = x;
+    var offset = 0;
     for (final int cp in text.runes) {
-      if (cp < 32) continue;
+      final start = offset;
+      offset += cp > 0xffff ? 2 : 1;
+      if (cp < 32 || _isWorksheetPresentationSelector(cp)) continue;
       final advance = pack.widthOf(
         cp,
         size,
@@ -6832,6 +6863,7 @@ class _PageSink {
       _emit(
         oldGid: 0,
         codePoint: cp,
+        presentation: _presentationAt(text, start, cp),
         x: cx,
         y: y,
         size: size,
@@ -6856,11 +6888,12 @@ class _PageSink {
     bool bold = false,
     String? family,
     double? advance,
+    int? presentation,
   }) {
     // Controls and lam-alef's zero-width shaping placeholder are not missing
     // printable characters.
-    if (codePoint < 32) return;
-    if (_images.canPaintColorGlyph(codePoint)) {
+    if (codePoint < 32 || _isWorksheetPresentationSelector(codePoint)) return;
+    if (_images.canPaintColorGlyph(codePoint, presentation)) {
       final face = pack.set.resolve(
         codePoint,
         family: family,
@@ -6868,14 +6901,20 @@ class _PageSink {
         italic: italic,
       );
       // Keep symbols authored in an available outline face.
-      final glyph = face == null || family == null || !face.matches(family)
+      final glyph =
+          presentation == 0xfe0f ||
+              face == null ||
+              family == null ||
+              !face.matches(family)
           ? _images.colorGlyph(codePoint)
           : null;
       if (glyph != null) {
         final image = glyph.image;
         if (!images.contains(image)) images.add(image);
         final pixelSize = size / glyph.pixelsPerEm;
-        canvas.beginActualText(String.fromCharCode(codePoint));
+        canvas.beginActualText(
+          String.fromCharCodes([codePoint, ?presentation]),
+        );
         canvas.anchorActualText(x, y, size);
         canvas.drawImage(
           image.name,
@@ -7076,8 +7115,11 @@ class _PageSink {
       bool bold,
       bool italic,
     ) {
-      // Worksheet print text does not paint or advance a tab character.
-      if (cp == 0x09 && nativeScale != null) return 0;
+      // Native print tabs and worksheet presentation selectors add no advance.
+      if (cp == 0x09 && nativeScale != null ||
+          _isWorksheetPresentationSelector(cp)) {
+        return 0;
+      }
       final width = pack.widthOf(
         cp,
         size / (nativeScale ?? 1),
@@ -7094,7 +7136,9 @@ class _PageSink {
       baseLevel: baseLevel,
       maxWidth: maxWidth,
       widthOf: (cp) => advance(cp, size, family, bold, italic),
-      glyphIdOf: (int cp) => cp == 0x09 && nativeScale != null
+      glyphIdOf: (int cp) =>
+          cp == 0x09 && nativeScale != null ||
+              _isWorksheetPresentationSelector(cp)
           ? 0
           : pack.glyphIdOf(
               cp,
