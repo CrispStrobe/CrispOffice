@@ -149,15 +149,33 @@ plaintext source through a read-only attachment. It writes a separate
 encrypted snapshot, copies the schema version, and reopens the snapshot to
 check its profile identity, page integrity, foreign keys and FTS. Other
 operations can resume after the lock is released, so cutover must check for
-changes since the snapshot. Activation, atomic cutover and recovery, and
-retirement of the plaintext files remain part of the Keychain integration.
+changes since the snapshot.
+
+The macOS cutover holds this same lock from the source checkpoint through
+the atomic replacement. It settles the plaintext WAL and rollback journal,
+exports a fresh verified copy beside the original, syncs the encrypted
+database through SQLite, replaces the canonical filename, then syncs the
+directory. A retry with the same key checks the canonical file. It exports
+again from a plaintext source or validates the already-encrypted database.
+There is no intermediate canonical path that contains an empty database or
+points at the staged copy. The caller must persist the key before cutover.
+
+This library operation is ready for Keychain-backed host activation. The
+shipping app's SQLite selection, signed Keychain access, and cleanup policy
+for historical plaintext exports and backups are separate release steps.
 
 Run `packages/quds_mail_store/tool/test_native_cipher.sh` to qualify the
 pinned Dart SQLCipher asset in a disposable package configuration. The macOS
 tests cover the full Mail schema, including message bytes, cached attachments,
 body and attachment text search, drafts, Outbox bytes, encrypted WAL,
-wrong and missing keys, and an unchanged plaintext source. This test config
-is independent of the app's packaging and signing channels.
+wrong and missing keys, and an unchanged plaintext source for staging. The
+runner also compiles a separate macOS process that exits immediately before
+or after the rename. Recovery validates both outcomes and retains a draft
+written after a pre-rename interruption. These are process interruption
+checks. Physical power-loss behavior and app signing remain release checks.
+
+References: [SQLite checkpoint modes](https://www.sqlite.org/pragma.html#pragma_wal_checkpoint)
+and [Darwin atomic rename](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/rename.2.html).
 
 Received attachments now expose their actions directly on short lists. Image
 and PDF previews use decoded MIME bytes in the message reader. Original

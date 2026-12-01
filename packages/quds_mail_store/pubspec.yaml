@@ -10,6 +10,7 @@ environment:
 dependencies:
   crypto: ^3.0.7
   drift: 2.35.4
+  ffi: ^2.2.0
   path: ^1.9.1
   quds_mail_core:
     path: ../quds_mail_core

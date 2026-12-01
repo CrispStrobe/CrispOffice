@@ -4,7 +4,7 @@ set -euo pipefail
 
 packages="$(cd "$(dirname "$0")/../.." && pwd)"
 workspace="$(mktemp -d "${TMPDIR:-/tmp}/quds-mail-cipher.XXXXXX")"
-trap 'rm -rf -- "$workspace"' EXIT
+trap 'find "$workspace" -depth -delete' EXIT
 
 for package in quds_mail_store quds_mail_core quds_office_engine legacy_doc_parser; do
   mkdir "$workspace/$package"
@@ -25,4 +25,10 @@ YAML
 
 cd "$workspace/quds_mail_store"
 "${DART_BIN:-dart}" pub get
+if [[ "$(uname -s)" == Darwin ]]; then
+  mkdir bin
+  cp "$packages/quds_mail_store/tool/cipher_cutover_fixture.dart" bin/
+  "${DART_BIN:-dart}" build cli --target bin/cipher_cutover_fixture.dart     --output "$workspace/crash-fixture"
+  export CRISP_MAIL_CIPHER_CRASH_FIXTURE="$workspace/crash-fixture/bundle/bin/cipher_cutover_fixture"
+fi
 CRISP_MAIL_REQUIRE_SQLCIPHER=1 "${DART_BIN:-dart}" test test/native_cipher_test.dart

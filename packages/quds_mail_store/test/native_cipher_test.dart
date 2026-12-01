@@ -340,4 +340,170 @@ void main() {
     },
     skip: !hasCipher,
   );
+
+  test(
+    'macOS cutover holds the profile lock and promotes a fresh encrypted copy',
+    () async {
+      final path = _databasePath(directory);
+      final source = _value(
+        await openNativeMailStore(appDirectory: directory, profile: _profile),
+      );
+      try {
+        await _populate(source);
+        _problem(
+          await cutoverNativeMailStoreEncryption(
+            appDirectory: directory,
+            profile: _profile,
+            encryptionKey: _key,
+          ),
+          MailProblemCode.conflict,
+        );
+      } finally {
+        await source.close();
+      }
+      final diagnostic = File('$path.cipher-next')..writeAsBytesSync([1, 2, 3]);
+      expect(
+        _value(
+          await cutoverNativeMailStoreEncryption(
+            appDirectory: directory,
+            profile: _profile,
+            encryptionKey: _key,
+          ),
+        ),
+        NativeMailCipherCutoverResult.promoted,
+      );
+      expect(diagnostic.existsSync(), isFalse);
+      final file = File(path);
+      _expectEncrypted(file);
+      final committed = await file.readAsBytes();
+      _problem(
+        await cutoverNativeMailStoreEncryption(
+          appDirectory: directory,
+          profile: _profile,
+          encryptionKey: Uint8List(32),
+        ),
+        MailProblemCode.permissionDenied,
+      );
+      expect(await file.readAsBytes(), committed);
+      expect(
+        _value(
+          await cutoverNativeMailStoreEncryption(
+            appDirectory: directory,
+            profile: _profile,
+            encryptionKey: _key,
+          ),
+        ),
+        NativeMailCipherCutoverResult.alreadyEncrypted,
+      );
+      expect(
+        await openNativeMailStore(appDirectory: directory, profile: _profile),
+        isA<MailFailure<SqliteMailRepository>>(),
+      );
+      final reopened = _value(
+        await openNativeMailStore(
+          appDirectory: directory,
+          profile: _profile,
+          encryptionKey: _key,
+        ),
+      );
+      try {
+        await _checkContents(reopened);
+      } finally {
+        await reopened.close();
+      }
+    },
+    skip: !hasCipher || !Platform.isMacOS,
+  );
+
+  final crashFixture = Platform.environment['CRISP_MAIL_CIPHER_CRASH_FIXTURE'];
+  for (final checkpoint in NativeMailCipherCutoverCheckpoint.values) {
+    test(
+      'macOS cutover resumes after the process stops ${checkpoint.name}',
+      () async {
+        final source = _value(
+          await openNativeMailStore(appDirectory: directory, profile: _profile),
+        );
+        try {
+          await _populate(source);
+        } finally {
+          await source.close();
+        }
+        final child = await Process.run(crashFixture!, [
+          directory.path,
+          checkpoint.name,
+        ]).timeout(const Duration(seconds: 30));
+        expect(
+          child.exitCode,
+          70 + checkpoint.index,
+          reason: '${child.stderr}',
+        );
+        final before =
+            checkpoint == NativeMailCipherCutoverCheckpoint.beforeRename;
+        final path = _databasePath(directory);
+        if (before) {
+          expect(File('$path.cipher-next').existsSync(), isTrue);
+          final old = _value(
+            await openNativeMailStore(
+              appDirectory: directory,
+              profile: _profile,
+            ),
+          );
+          try {
+            await _checkContents(old);
+            _value(
+              await old.saveDraft(
+                MailDraft(
+                  id: 'later',
+                  account: _account,
+                  revision: 0,
+                  envelope: MailEnvelope(),
+                  body: const MailBody(plainText: 'Created after interruption'),
+                ),
+                expectedRevision: null,
+              ),
+            );
+          } finally {
+            await old.close();
+          }
+        } else {
+          _expectEncrypted(File(path));
+        }
+
+        expect(
+          _value(
+            await cutoverNativeMailStoreEncryption(
+              appDirectory: directory,
+              profile: _profile,
+              encryptionKey: _key,
+            ),
+          ),
+          before
+              ? NativeMailCipherCutoverResult.promoted
+              : NativeMailCipherCutoverResult.alreadyEncrypted,
+        );
+        final recovered = _value(
+          await openNativeMailStore(
+            appDirectory: directory,
+            profile: _profile,
+            encryptionKey: _key,
+          ),
+        );
+        try {
+          await _checkContents(recovered);
+          if (before) {
+            expect(
+              _value(
+                await recovered.loadDraft(_account, 'later'),
+              )?.body.plainText,
+              'Created after interruption',
+            );
+          }
+        } finally {
+          await recovered.close();
+        }
+        expect(File('$path.cipher-next').existsSync(), isFalse);
+      },
+      skip: !hasCipher || !Platform.isMacOS || crashFixture == null,
+    );
+  }
 }
