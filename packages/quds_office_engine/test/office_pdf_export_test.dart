@@ -1141,6 +1141,17 @@ void main() {
       ..value = 'Flag 🇺🇦 $url'
       ..hyperlink = url
       ..sourceRichString = label.richAt(0);
+    final wrappedLabel = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t xml:space="preserve">Flag 🇺🇦&#10;</t></r>'
+      '<r><rPr><sz val="10"/><u/></rPr><t>$url</t></r></si></sst>',
+    );
+    sheet.cellA1('A5')
+      ..styleIndex = 0
+      ..wrapText = true
+      ..value = 'Flag 🇺🇦\n$url'
+      ..hyperlink = url
+      ..sourceRichString = wrappedLabel.richAt(0);
     final fittedHelvetica = OfficePrint.workbook(
       SmlWorkbook(sheets: [sheet], styles: styles),
       font: font,
@@ -1168,6 +1179,8 @@ void main() {
       stroke.points.first.y,
       closeTo(((baseline * 10 + 1e-9).floor() + 1.5) / 10, .001),
     );
+    expect(fittedStream, contains('56.900 377.100 Tm\n(F) Tj'));
+    expect(fittedStream, contains('56.900 378.400 Tm\n(h) Tj'));
     final fittedPage = PdfFile.open(fittedHelvetica).displayList(0);
     final glyph = fittedPage.ops.whereType<PdfDrawText>().firstWhere(
       (mark) => mark.text == 'R',
