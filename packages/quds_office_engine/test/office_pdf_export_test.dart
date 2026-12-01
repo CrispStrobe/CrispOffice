@@ -3569,6 +3569,56 @@ void main() {
     expect(rowGap(), closeTo(16.5, 0.01));
   });
 
+  test('automatic Calibri print rows grow for Arial Unicode MS styles', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial Unicode MS"/></font>
+    <font><sz val="12"/><name val="Arial Unicode MS"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="2" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Automatic rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setRowHeight(3, SmlWorksheet.rowHeightFromExcel(21));
+    for (var row = 1; row <= 5; row++) {
+      sheet.cellA1('A$row').value = 'X';
+    }
+    sheet.cellA1('B2')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..value = 'Text';
+    sheet.cellA1('B3')
+      ..styleIndex = 2
+      ..fontSize = 12;
+    sheet.cellA1('B4')
+      ..styleIndex = 2
+      ..fontSize = 12
+      ..value = 'Fixed';
+    final workbook = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final rows = PdfFile.open(
+      OfficePrint.workbook(workbook),
+    ).displayList(0).runs.where((run) => run.text == 'X').toList();
+    expect(rows, hasLength(5));
+    expect(
+      List.generate(4, (i) => rows[i + 1].y - rows[i].y),
+      orderedEquals([14, 15, 16, 21].map((points) => closeTo(points, 0.01))),
+    );
+    expect(workbook.firstSheet.rowHeights.keys, [3]);
+  });
+
   test('native Calibri print uses whole-point row heights and baselines', () {
     final face = SfntFont.parse(
       File(

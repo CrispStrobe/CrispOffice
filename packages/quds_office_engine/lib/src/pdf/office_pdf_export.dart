@@ -2741,9 +2741,28 @@ abstract final class OfficePdfExport {
             sheet.importedDefaultRowHeightPx != null) {
           return gridDefault.roundToDouble();
         }
-        return styledDefaultRowHeight ??
+        var height =
+            styledDefaultRowHeight ??
             normalDefaultRowHeight ??
             points.roundToDouble();
+        if (useGridOrigin && calibri11Grid && gridDefault == 15) {
+          // Excel's automatic Calibri grid grows for Arial Unicode MS
+          // cells, including explicitly styled blanks. Printed advances
+          // are shorter than the cached heights saved to the worksheet.
+          for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
+            if (book.styles?.familyAt(cell.styleIndex)?.toLowerCase() !=
+                'arial unicode ms') {
+              continue;
+            }
+            final advance = switch (cell.fontSize) {
+              10 || 11 => 15.0,
+              12 => 16.0,
+              _ => 0.0,
+            };
+            height = math.max(height, advance);
+          }
+        }
+        return height;
       }
       if (explicitHeight && arial12Grid && points >= 16.5 && points <= 36) {
         // Convert the fixed worksheet height to whole print points.
