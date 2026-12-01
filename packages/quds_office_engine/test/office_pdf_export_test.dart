@@ -1114,6 +1114,11 @@ void main() {
       footerCenter: '&"Helvetica Neue,Regular"&12&P',
       scaleWithDocument: true,
     );
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si><r>'
+      '<rPr><sz val="10"/><u/></rPr><t>Row 1</t></r></si></sst>',
+    );
+    sheet.cellA1('A1').sourceRichString = rich.richAt(0);
     final fittedHelvetica = OfficePrint.workbook(
       SmlWorkbook(sheets: [sheet], styles: styles),
       font: font,
@@ -1123,6 +1128,16 @@ void main() {
       matches(RegExp(r'^56\.900 356\.300 [\d.]+ [\d.]+ re$', multiLine: true)),
     );
     expect(_inflated(fittedHelvetica).join(), contains('305.600 773.500 Tm'));
+    final fittedPage = PdfFile.open(fittedHelvetica).displayList(0);
+    final glyph = fittedPage.ops.whereType<PdfDrawText>().firstWhere(
+      (mark) => mark.text == 'R',
+    );
+    final underline = fittedPage.ops.whereType<PdfFillPath>().firstWhere(
+      (path) =>
+          (path.points.first.x - glyph.x).abs() < .001 &&
+          (path.points.first.y - glyph.y - glyph.size - .1).abs() < .001,
+    );
+    expect(underline.points[2].y - underline.points.first.y, closeTo(.1, .001));
   });
 
   test(
@@ -1239,6 +1254,31 @@ void main() {
     );
     expect(underline.points.first.x, closeTo(firstLinkGlyph.x, .01));
     expect(underline.points.last.x, greaterThan(underline.points.first.x));
+  });
+
+  test('worksheet PDF aligns mixed text by its paragraph direction', () {
+    final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:A3')
+      ..setColumnWidth(0, 250);
+    sheet.cellA1('A1').value = 'Title ābc';
+    sheet.cellA1('A2').value = 'Title العربية';
+    sheet.cellA1('A3').value = 'العربية Title';
+    final workbook = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final page = PdfFile.open(
+      OfficePrint.workbook(workbook, font: font),
+    ).displayList(0);
+    final titles =
+        page.ops
+            .whereType<PdfDrawText>()
+            .where((mark) => mark.text.startsWith('T'))
+            .toList()
+          ..sort((a, b) => a.y.compareTo(b.y));
+    expect(titles, hasLength(3));
+    expect(titles[1].x, closeTo(titles[0].x, .01));
+    expect(titles[2].x, greaterThan(titles[0].x + 50));
   });
 
   test('XLSX PDF links only visible cells with web targets', () {

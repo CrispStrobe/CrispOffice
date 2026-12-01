@@ -1643,6 +1643,11 @@ abstract final class OfficePdfExport {
         ? _PageSink._winAnsiOnly(label, allowTabs: true)
         : simpleInlineLabel(cell, label);
 
+    final fittedHelvetica =
+        authoredFit &&
+        normalFontFamily == 'helvetica neue' &&
+        normalFont?.sizePoints == 10;
+
     List<_SheetLabelRun> richLabelRuns(
       SmlCell cell,
       String text,
@@ -1654,7 +1659,9 @@ abstract final class OfficePdfExport {
       if (rich == null ||
           rich.runs.isEmpty ||
           (!canUseNativeRichMetrics(cell, text) &&
-              !text.runes.any(_mayUseColorGlyph)) ||
+              !text.runes.any(_mayUseColorGlyph) &&
+              !(fittedHelvetica &&
+                  rich.runs.any((run) => run.underline != 'none'))) ||
           rich.runs.map((run) => run.text).join() != text) {
         return const [];
       }
@@ -2848,9 +2855,7 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.landscapeOverride == null;
     final fittedHelveticaGrid =
-        (nativeFitFloor || fitInferredOversizedColumns) &&
-        normalFontFamily == 'helvetica neue' &&
-        normalFont?.sizePoints == 10;
+        fittedHelvetica && (nativeFitFloor || fitInferredOversizedColumns);
     // The scaled printer grid excludes the trailing boundary point from
     // the row's content clip. A row may fit up to that last grid point.
     final rowBudget = switch (scale) {
@@ -3047,7 +3052,15 @@ abstract final class OfficePdfExport {
         final pageNo = startPage + pageIndex;
         final rb = acrossThenDown ? outer : inner;
         final cb = acrossThenDown ? inner : outer;
-        final _PageSink sink = _PageSink(pageW, pageH, pack, images);
+        final sink = _PageSink(
+          pageW,
+          pageH,
+          pack,
+          images,
+          worksheetUnderlineGrid: nativeFitFloor && fittedHelveticaGrid
+              ? scale
+              : null,
+        );
         sink.canvas.fillRect(0, 0, pageW, pageH, 'FFFFFF');
         for (final picture in placedPictures) {
           sink.images.add(picture.image);
@@ -4691,6 +4704,14 @@ abstract final class OfficePdfExport {
       _ => 0,
     };
     if (lines == 0 || to <= from) return;
+    if (sink.worksheetUnderlineGrid case final step?
+        when lines == 1 && run.size == 10 * step) {
+      // The native minimum-size printer grid fills one unscaled point
+      // immediately below the one-point clearance from the baseline.
+      final top = baseline + run.baselineOffset + step;
+      sink.canvas.fillRect(from, top, to - from, step, run.color);
+      return;
+    }
     sink.canvas.endText();
     sink.canvas.setStrokeColor(run.color);
     sink.canvas.setLineWidth(math.max(0.3, run.size / 18));
@@ -6413,8 +6434,15 @@ class _PdfImageBank {
 }
 
 class _PageSink {
-  _PageSink(this.width, this.height, this.pack, this._images)
-    : canvas = PdfCanvas(width, height);
+  _PageSink(
+    this.width,
+    this.height,
+    this.pack,
+    this._images, {
+    this.worksheetUnderlineGrid,
+  }) : canvas = PdfCanvas(width, height);
+
+  final double? worksheetUnderlineGrid;
 
   /// width API.
   final double width;
@@ -6658,6 +6686,10 @@ class _PageSink {
         cellBox != null ||
         sheetClip != null ||
         richRuns.isNotEmpty) {
+      // Embedded RTL words do not change the direction of a cell's paragraph.
+      final worksheetRtl = _images.worksheet && align == _TextAlign.auto
+          ? (baseLevel ?? Uax9Bidi.paragraphLevel(text)).isOdd
+          : null;
       final styles = _sheetRunStyles(richRuns);
       final quantizeCenteredMerge =
           splitMergeLabel && align == _TextAlign.center && nativeScale != null;
@@ -6794,7 +6826,8 @@ class _PageSink {
           cy += advance;
           continue;
         }
-        final bool rtl = line.glyphs.any((ShapedGlyph g) => g.level.isOdd);
+        final rtl =
+            worksheetRtl ?? line.glyphs.any((ShapedGlyph g) => g.level.isOdd);
         var cx = x;
         if (maxWidth != null) {
           final double slack = maxWidth - line.width;
