@@ -738,6 +738,35 @@ void main() {
     expect(_inflated(actual), _inflated(OfficePrint.workbook(imported)));
   });
 
+  test('unwrapped rich text prints CRLF across styled runs inline', () {
+    SmlWorkbook imported(String first, String second) {
+      final strings = SharedStringTable.parse(
+        '<sst xmlns="${OfficeNamespaces.x}"><si>'
+        '<r><rPr><b/><color rgb="FFFF0000"/></rPr><t>$first</t></r>'
+        '<r><t>$second</t></r></si></sst>',
+      );
+      final sheet = SmlWorksheet(name: 'Rich labels', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..setColumnWidth(0, 170)
+        ..cellA1('A2').value = 'Next row';
+      sheet.cellA1('A1')
+        ..value = strings[0]
+        ..sourceRichString = strings.richAt(0);
+      return SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+    }
+
+    final withBreak = imported('Heading_x000D_', '\nContinued');
+    expect(withBreak.firstSheet.cellA1('A1').value, 'Heading\r\nContinued');
+    final printed = _inflated(OfficePrint.workbook(withBreak));
+    final inline = _inflated(
+      OfficePrint.workbook(imported('Heading', 'Continued')),
+    );
+    expect(printed, inline);
+    expect(printed.join(), contains('1 0 0 rg'));
+  });
+
   test('whole-row print area limits a full-width merged row to the sheet', () {
     final sheet = SmlWorksheet(name: "Year's report", sheetId: 1)
       ..pageSetup = SmlPageSetup(fitToPage: true)
@@ -6144,7 +6173,8 @@ void main() {
     sheet.cellA1('A1')
       ..value = rich[0]
       ..sourceRichString = rich.richAt(0)
-      ..styleIndex = 1;
+      ..styleIndex = 1
+      ..wrapText = true;
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
         SmlWorkbook(sheets: [sheet], styles: styles),

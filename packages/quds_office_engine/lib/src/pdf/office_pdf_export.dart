@@ -1557,8 +1557,7 @@ abstract final class OfficePdfExport {
         !rtl;
     bool wraps(SmlCell cell, String text) =>
         _wrapsSheetCell(book.styles, cell) ||
-        (text.contains('\n') &&
-            (book.package == null || cell.richString != null));
+        (text.contains('\n') && book.package == null);
 
     bool canOverflow(SmlCell cell, bool numeric, bool wrap) =>
         !rtl &&
@@ -1671,13 +1670,20 @@ abstract final class OfficePdfExport {
       String? conditionalColor,
     }) {
       final rich = cell.richString;
-      if (rich == null ||
-          rich.runs.isEmpty ||
+      if (rich == null || rich.runs.isEmpty) return const [];
+      final sourceText = rich.runs.map((run) => run.text).join();
+      final inlineBreaks =
+          book.package != null &&
+          !_wrapsSheetCell(book.styles, cell) &&
+          sourceText.contains('\n');
+      final richText = inlineBreaks
+          ? sourceText.replaceAll(_cellLineBreaks, '')
+          : sourceText;
+      if (richText != text ||
           (!canUseNativeRichMetrics(cell, text) &&
               !text.runes.any(_mayUseColorGlyph) &&
               !(fittedHelvetica &&
-                  rich.runs.any((run) => run.underline != 'none'))) ||
-          rich.runs.map((run) => run.text).join() != text) {
+                  rich.runs.any((run) => run.underline != 'none')))) {
         return const [];
       }
       final family = book.styles?.familyAt(cell.styleIndex);
@@ -1690,8 +1696,22 @@ abstract final class OfficePdfExport {
           text.runes.any(_mayUseColorGlyph) &&
           _worksheetWebLink(cell.hyperlink) != null;
       final runs = <_SheetLabelRun>[];
-      for (final run in rich.runs) {
-        if (run.text.isEmpty) continue;
+      final visibleRuns = inlineBreaks
+          ? rich.runs.where((run) => run.text.isNotEmpty).toList()
+          : rich.runs;
+      for (var index = 0; index < visibleRuns.length; index++) {
+        final run = visibleRuns[index];
+        var runText = run.text;
+        if (inlineBreaks) {
+          // A CRLF can straddle differently formatted runs.
+          if (runText.endsWith('\r') &&
+              index + 1 < visibleRuns.length &&
+              visibleRuns[index + 1].text.startsWith('\n')) {
+            runText = runText.substring(0, runText.length - 1);
+          }
+          runText = runText.replaceAll(_cellLineBreaks, '');
+        }
+        if (runText.isEmpty) continue;
         final familyName = run.family ?? family;
         final authoredSize = run.size ?? cell.fontSize;
         // The fitted Arial grid paints half-point headings at 10 points.
@@ -1716,9 +1736,9 @@ abstract final class OfficePdfExport {
             segmentsFittedCaption && underline == 'single';
         final pieces = segmentedUnderline
             ? _sheetUnderlineSegments
-                  .allMatches(run.text)
+                  .allMatches(runText)
                   .map((part) => part[0]!)
-            : [run.text];
+            : [runText];
         for (final piece in pieces) {
           runs.add((
             text: piece,
@@ -5232,15 +5252,13 @@ abstract final class OfficePdfExport {
     String text, {
     required bool nativeSource,
   }) {
-    if (!text.contains('\n') ||
-        cell.richString != null ||
-        _wrapsSheetCell(styles, cell)) {
+    if (!text.contains('\n') || _wrapsSheetCell(styles, cell)) {
       return text;
     }
     // Excel lays out an authored unwrapped cell as one print line, omitting
     // the line feeds from the label without changing the worksheet value.
     if (nativeSource) return text.replaceAll(_cellLineBreaks, '');
-    if (text.endsWith('\n')) {
+    if (cell.richString == null && text.endsWith('\n')) {
       final trimmed = text.replaceFirst(_trailingLineBreaks, '');
       if (!trimmed.contains('\n')) return trimmed;
     }
