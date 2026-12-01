@@ -4715,6 +4715,7 @@ abstract final class OfficePdfExport {
                     authoredLineBottom: authoredLineBottom,
                     anchorWrappedBottom: scaledArialBottom,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
+                    snapBitmapX: fittedTopLabel,
                     richRuns: plainUnderline
                         ? [plainLabelRun(stored, shown.text, size, color)]
                         : rich,
@@ -7015,16 +7016,20 @@ class _PageSink {
     String text,
     double x,
     double y,
-    double size,
-  ) {
+    double size, {
+    bool snapX = false,
+  }) {
     final image = glyph.image;
     if (!images.contains(image)) images.add(image);
     final pixelSize = size / glyph.pixelsPerEm;
     canvas.beginActualText(text);
     canvas.anchorActualText(x, y, size);
+    // The fitted single-line printer path snaps bitmap ink independently
+    // of the text anchor and its advance to the following glyph.
+    final left = x + glyph.offsetX * pixelSize;
     canvas.drawImage(
       image.name,
-      x + glyph.offsetX * pixelSize,
+      snapX ? (left + 1e-9).roundToDouble() : left,
       y - (image.height + glyph.offsetY) * pixelSize,
       image.width * pixelSize,
       image.height * pixelSize,
@@ -7050,6 +7055,7 @@ class _PageSink {
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
     bool centeredMixedWorksheetMetrics = false,
+    bool snapBitmapX = false,
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
     bool wrapText = true,
@@ -7330,6 +7336,7 @@ class _PageSink {
                 cx + g.paintDx,
                 cy - g.paintDy + (style?.baselineOffset ?? 0),
                 style?.size ?? size,
+                snapX: snapBitmapX,
               );
             } else {
               _emit(
@@ -7348,6 +7355,7 @@ class _PageSink {
                 italic: style?.italic ?? italic,
                 family: style?.family ?? family,
                 advance: advance,
+                snapBitmapX: snapBitmapX,
               );
             }
           }
@@ -7438,6 +7446,7 @@ class _PageSink {
     String? family,
     double? advance,
     int? presentation,
+    bool snapBitmapX = false,
   }) {
     // Controls and lam-alef's zero-width shaping placeholder are not missing
     // printable characters.
@@ -7456,6 +7465,7 @@ class _PageSink {
         x,
         y,
         size,
+        snapX: snapBitmapX,
       );
       return;
     }

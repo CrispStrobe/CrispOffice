@@ -1419,6 +1419,56 @@ void main() {
         !File('/System/Library/Fonts/Apple Color Emoji.ttc').existsSync(),
   );
 
+  test(
+    'minimum fitted worksheet snaps bitmap ink without moving text',
+    () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Helvetica Neue"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0" applyAlignment="1">
+    <alignment vertical="top"/>
+  </xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
+        ..pageSetup = (SmlPageSetup(
+          marginTopIn: 356 / 72,
+          marginBottomIn: 356 / 72,
+          fitToPage: true,
+        )..setExcelPaperSize(1))
+        ..printArea = SmlRange.parse('A1:A5')
+        ..setColumnWidth(0, 100);
+      for (var row = 0; row < 5; row++) {
+        sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(200));
+      }
+      sheet.cellA1('A1')
+        ..fontSize = 10
+        ..value = 'A🦆🇩🇪A';
+      final bytes = OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      );
+      final marks = PdfFile.open(bytes).displayList(0).ops;
+      final images = marks.whereType<PdfDrawImage>().toList();
+      expect(images, hasLength(2));
+      final letters = marks.whereType<PdfDrawText>().where(
+        (op) => op.text == 'A',
+      );
+      final firstBitmapAnchor = letters.first.x + .7;
+      expect(images.first.x, closeTo(firstBitmapAnchor.round(), .001));
+      expect(images.last.x - images.first.x, closeTo(1, .001));
+      expect(letters.last.x - firstBitmapAnchor, closeTo(2, .001));
+      expect(_inflated(bytes).join(), contains('/ActualText <FEFFd83edd86>'));
+      expect(
+        _inflated(bytes).join(),
+        contains('/ActualText <FEFFd83cdde9d83cddea>'),
+      );
+    },
+    skip:
+        !Platform.isMacOS ||
+        !File('/System/Library/Fonts/Apple Color Emoji.ttc').existsSync(),
+  );
+
   test('worksheet PDF keeps a separate underline run next to emoji', () {
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
       ..pageSetup = SmlPageSetup()
