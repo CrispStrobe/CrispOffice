@@ -27,8 +27,10 @@ Native Studio can keep multiple IMAP, Exchange, Gmail and Microsoft 365 accounts
 mounted together. Selecting another tab preserves the current session. The
 release rules below apply when closing an extra tab, disconnecting, replacing
 an account in a pane, or running the original single-pane host. The
-[workspace roadmap](account-workspace-and-images.md) tracks workspace restoration
-and a unified Inbox.
+workspace restores the saved tabs and their selection from local account IDs.
+Each restored account opens at setup and uses the existing explicit sign-in
+flow. The [workspace roadmap](account-workspace-and-images.md) tracks the
+unified Inbox and per-account folder views.
 
 ## Identity, ownership and recovery
 
@@ -122,7 +124,7 @@ workflow targets, rather than identical behavior across product editions:
 | --- | --- |
 | [Outlook adds and manages accounts through account settings](https://support.microsoft.com/en-us/outlook/getstarted/add-an-email-account-to-outlook-for-windows) | A shared remembered-account entry now reaches all four supported native provider setups with explicit sign-in. Full account/profile management remains broader work. |
 | [Thunderbird offers account-folder and unified-folder views](https://support.mozilla.org/en-US/kb/switching-folder-pane-view) | Exact account navigation and retained-folder browsing are available. A live cross-account unified Inbox remains open. |
-| [eM Client groups accounts and exposes a combined Inbox for a group](https://www.emclient.com/blog/declutter-your-sidebar-with-account-groups-821) | This increment handles one foreground account at a time. Account groups and concurrently maintained combined views remain open. |
+| [eM Client groups accounts and exposes a combined Inbox for a group](https://www.emclient.com/blog/declutter-your-sidebar-with-account-groups-821) | Independent account tabs can stay connected while a single tab is in the foreground. Account groups and combined views remain open. |
 
 The [remembered Archive destination continuation](remembered-archive.md) now
 delivers exact account/folder preferences, explicit change/clear controls and

@@ -12,7 +12,7 @@ clients are references, not compatibility claims.
 
 | Area | State | Remaining gap |
 | --- | --- | --- |
-| Accounts | Remembered-account chooser and multiple simultaneous account tabs per IMAP/SMTP, EWS, Gmail and Microsoft 365 provider | Workspace restoration, provider OAuth qualification and broader discovery |
+| Accounts | Remembered-account chooser, multiple simultaneous account tabs per provider, and tab restoration to each account’s sign-in screen | Per-account folder tabs, provider OAuth qualification and broader discovery |
 | Mailbox | Browse, cached views, resumable sync, persistent cross-folder conversation keys, search | Complete shared workspace, unified inbox, provider thread discovery |
 | Organization | Read/flag, Move/Delete, Archive, remembered destinations, durable journal, local tags/categories with `tag:` search and row metadata, ordered local tag rules with preview | Tag colors/shared tags, server keyword mapping, scheduled/background rules |
 | Compose | Word surface with bounded rich formatting and matching plain/HTML alternatives, local rich recovery, inert Outbox review, signatures, Quick Text, attachments, durable sender snapshots, identities and plain full-message templates | New rich-control Flutter runtime acceptance, inline images, richer templates, cloud/EWS alias authorization, per-identity signatures |

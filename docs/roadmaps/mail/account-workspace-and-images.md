@@ -93,8 +93,11 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   polls. Hiding an armed Outbox pauses its schedule. Returning preserves its
   saved deadline and requires explicit Resume. An operation already dispatched
   still records its outcome under the original account.
-- Workspace restoration across app restarts remains open. Cloud authorization
-  follows its existing explicit sign-in flow.
+- Native Mail restores saved inbox tabs in their previous order and selects
+  the last active saved account. The layout stores only local account IDs.
+  Removed accounts are skipped. Additional restored tabs initialize on first
+  selection. Reconnect from each account’s setup with its existing saved
+  sign-in or provider authorization.
 
 - Continue extracting reusable account-owned session and subscription logic
   from the native host. Add more than one folder tab per account and share
@@ -106,10 +109,9 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   refresh shared views from repository events. Resume visible sessions
   after offline periods or sleep with independent status per account.
 - Preserve exact account attribution for sending, reply, move, drafts and
-  Outbox, even if a different tab becomes active mid-operation. Restore
-  tab layout after restart using non-secret IDs. Reconnection follows the
-  saved choice and provider authorization. Protect uncertain sends and
-  pending journal entries through logout, account removal and shutdown.
+  Outbox, even if a different tab becomes active mid-operation. Extend
+  restoration to per-account folder views once they exist. Protect uncertain
+  sends and pending journal entries through logout, account removal and shutdown.
 - Test race cases with concurrent fake IMAP and EWS sessions and native
   UI tests. Installed acceptance opens mailbox.org (IMAP for the Inbox,
   SMTP for sending) and Exchange EWS, switches repeatedly without

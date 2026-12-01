@@ -21,6 +21,16 @@ extension StudioMailAccountNavigationStrings on StudioStrings {
     'Posteingang-Tab schließen',
     'إغلاق علامة تبويب البريد',
   );
+  String get mailRestoringInboxLayout => _text(
+    'Restoring inbox tabs',
+    'Posteingang-Tabs werden wiederhergestellt',
+    'استعادة علامات تبويب البريد',
+  );
+  String get mailInboxLayoutFailed => _text(
+    'The saved inbox tabs could not be read or updated.',
+    'Die gespeicherten Posteingang-Tabs konnten nicht gelesen oder aktualisiert werden.',
+    'تعذرت قراءة علامات تبويب البريد المحفوظة أو تحديثها.',
+  );
   String get mailAccountAlreadyOpen => _text(
     'This mailbox already has a tab. Use its existing tab to connect.',
     'Für dieses Postfach gibt es bereits einen Tab. Verbinden Sie sich dort.',

@@ -239,7 +239,7 @@ final class StudioMailAccountNavigationTarget {
       await loadSharedExchangePassword();
       return;
     }
-    final targets = _targets(await store.load());
+    final targets = targetsFromRecords(await store.load());
     final current = targets.where((target) => target.record.id == record.id);
     if (current.length != 1 ||
         !current.single.record.hasSameIdentity(record) ||
@@ -316,7 +316,7 @@ final class StudioMailAccountNavigationTarget {
     return (first, second);
   }
 
-  static List<StudioMailAccountNavigationTarget> _targets(
+  static List<StudioMailAccountNavigationTarget> targetsFromRecords(
     List<MailLocalAccountRecord> records,
   ) {
     if (records.length > 100) {
@@ -425,7 +425,7 @@ class _StudioMailAccountNavigationDialogState
       _selected = null;
     });
     try {
-      final local = StudioMailAccountNavigationTarget._targets(
+      final local = StudioMailAccountNavigationTarget.targetsFromRecords(
         await widget.store.load(),
       );
       final shared = await StudioMailAccountNavigationTarget.savedExchange(

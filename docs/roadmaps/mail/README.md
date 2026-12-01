@@ -70,14 +70,14 @@ records the reconciled source and actual results.
 The [account-navigation workflow](account-navigation.md) and
 [connected-account continuation](connected-account-navigation.md) provide one
 verified remembered-account chooser across IMAP/SMTP, Exchange EWS, Gmail and
-Microsoft 365. Exact non-secret routes lead to explicit sign-in. Switching saves
-the retained draft and uncertain-submission state, drains observers, journal
-writes and owners, and fences stale routes and late acquisitions. Atomic
-selected-record refresh cannot recreate a forgotten shortcut. Native Studio
-retains multiple accounts per provider across IMAP, Exchange, Gmail and
-Microsoft 365 Inbox tabs. Workspace restoration and a unified Inbox remain open. Failed observer/owner release is retained for explicit
-close recovery before another account is admitted. The linked work records
-identify actual qualification.
+Microsoft 365. Exact account routes lead to explicit sign-in. Closing or
+replacing an account drains observers, journal writes and owners and preserves
+drafts and uncertain submissions. Atomic selected-record refresh prevents a
+late sign-in from recreating a forgotten shortcut. Native Studio retains
+multiple accounts per provider in Inbox tabs. On restart, it restores saved
+tabs in order and returns to the selected account’s sign-in screen. A unified
+Inbox remains open. Failed observer or owner release is retained for explicit
+close recovery before another account is admitted.
 
 The [explicit Archive continuation](provider-archive.md) adds reviewed single and
 checked-selection Archive to connected mail. Gmail removes only Inbox membership;
