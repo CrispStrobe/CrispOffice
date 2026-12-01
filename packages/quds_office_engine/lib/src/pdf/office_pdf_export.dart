@@ -7422,16 +7422,20 @@ class _PageSink {
     if (_images.resolveColorGlyph == null) return false;
     var offset = 0;
     for (final cp in text.runes) {
-      final style = runStyles[offset];
-      if (_scalarColorGlyph(
-            cp,
-            _presentationAt(text, offset, cp),
-            style.family,
-            style.bold,
-            style.italic,
-          ) !=
-          null) {
-        return true;
+      // An explicitly painted geometric symbol can use bitmap ink
+      // while the surrounding text still follows the worksheet grid.
+      if (_mayUseColorGlyph(cp)) {
+        final style = runStyles[offset];
+        if (_scalarColorGlyph(
+              cp,
+              _presentationAt(text, offset, cp),
+              style.family,
+              style.bold,
+              style.italic,
+            ) !=
+            null) {
+          return true;
+        }
       }
       offset += cp > 0xffff ? 2 : 1;
     }
