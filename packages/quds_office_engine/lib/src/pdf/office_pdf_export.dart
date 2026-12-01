@@ -1556,8 +1556,9 @@ abstract final class OfficePdfExport {
         options.landscapeOverride == null &&
         !rtl;
     bool wraps(SmlCell cell, String text) =>
-        text.contains('\n') ||
-        (cell.wrapText ?? book.styles?.wrapAt(cell.styleIndex) ?? false);
+        _wrapsSheetCell(book.styles, cell) ||
+        (text.contains('\n') &&
+            (book.package == null || cell.richString != null));
 
     bool canOverflow(SmlCell cell, bool numeric, bool wrap) =>
         !rtl &&
@@ -2620,7 +2621,12 @@ abstract final class OfficePdfExport {
                 final value = cell.value;
                 return value is! String ||
                     sheet.mergeAtRef(cell.ref) != null ||
-                    !_printLabel(book.styles, cell, value).contains('\n');
+                    !_printLabel(
+                      book.styles,
+                      cell,
+                      value,
+                      nativeSource: book.package != null,
+                    ).contains('\n');
               }) ??
               false)) {
         // Grid height estimates count newlines in merged cells and trailing
@@ -5214,12 +5220,27 @@ abstract final class OfficePdfExport {
     return '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
   }
 
+  static final _cellLineBreaks = RegExp(r'\r?\n');
   static final _trailingLineBreaks = RegExp(r'(?:\r?\n)+$');
 
-  static String _printLabel(SmlStyleSheet? styles, SmlCell cell, String text) {
-    if (text.endsWith('\n') &&
-        cell.richString == null &&
-        !(cell.wrapText ?? styles?.wrapAt(cell.styleIndex) ?? false)) {
+  static bool _wrapsSheetCell(SmlStyleSheet? styles, SmlCell cell) =>
+      cell.wrapText ?? styles?.wrapAt(cell.styleIndex) ?? false;
+
+  static String _printLabel(
+    SmlStyleSheet? styles,
+    SmlCell cell,
+    String text, {
+    required bool nativeSource,
+  }) {
+    if (!text.contains('\n') ||
+        cell.richString != null ||
+        _wrapsSheetCell(styles, cell)) {
+      return text;
+    }
+    // Excel lays out an authored unwrapped cell as one print line, omitting
+    // the line feeds from the label without changing the worksheet value.
+    if (nativeSource) return text.replaceAll(_cellLineBreaks, '');
+    if (text.endsWith('\n')) {
       final trimmed = text.replaceFirst(_trailingLineBreaks, '');
       if (!trimmed.contains('\n')) return trimmed;
     }
@@ -5253,7 +5274,12 @@ abstract final class OfficePdfExport {
         return (text: formatted.substring(4), color: 'FF0000', number: number);
       }
       return (
-        text: _printLabel(book.styles, cell, formatted),
+        text: _printLabel(
+          book.styles,
+          cell,
+          formatted,
+          nativeSource: book.package != null,
+        ),
         color: ink,
         number: number,
       );
@@ -5265,7 +5291,12 @@ abstract final class OfficePdfExport {
       return (text: value.toStringAsFixed(2), color: ink, number: value);
     }
     return (
-      text: _printLabel(null, cell, value.toString()),
+      text: _printLabel(
+        null,
+        cell,
+        value.toString(),
+        nativeSource: book.package != null,
+      ),
       color: ink,
       number: null,
     );

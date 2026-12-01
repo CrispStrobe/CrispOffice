@@ -710,6 +710,34 @@ void main() {
     expect(_pageCount(printSheet()), 2);
   });
 
+  test('authored unwrapped line feeds do not grow the print row', () {
+    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 170)
+      ..setColumnWidth(1, 170)
+      ..cellA1('A1').value = 'First\nSecond'
+      ..cellA1('B1').value = 'Reference'
+      ..cellA1('A2').value = 'Next row';
+    final wrapped = sheet.cellA1('A3')
+      ..value = 'Wrapped\nLabel'
+      ..wrapText = true;
+    final original = SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet]));
+    final imported = SheetDeserializer().readBytes(original);
+    final importedCell = imported.sheets.single.cellA1('A1');
+    expect(importedCell.value, 'First\nSecond');
+    expect(imported.sheets.single.cellA1('A3').value, wrapped.value);
+
+    final actual = OfficePrint.workbook(imported);
+    final pdf = PdfFile.open(actual);
+    final text = pdf.displayList(0).runs.map((run) => run.text).join(' ');
+    expect(text, contains('FirstSecond'));
+    expect(text.replaceAll(' ', ''), contains('WrappedLabel'));
+
+    importedCell.value = 'FirstSecond';
+    // The line feed must affect neither the painted labels nor their positions.
+    expect(_inflated(actual), _inflated(OfficePrint.workbook(imported)));
+  });
+
   test('whole-row print area limits a full-width merged row to the sheet', () {
     final sheet = SmlWorksheet(name: "Year's report", sheetId: 1)
       ..pageSetup = SmlPageSetup(fitToPage: true)
@@ -5047,6 +5075,7 @@ void main() {
         sheet.cellA1('A2'),
         'First\nSecond',
       );
+      sheet.cellA1('A2').wrapText = true;
       final reopened = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(book),
       );
@@ -5121,8 +5150,12 @@ void main() {
         ..setColumnWidth(0, 100)
         ..setColumnWidth(1, 100)
         ..setRowHeight(0, 96);
-      sheet.cellA1('A1').value = 'Alpha\nBeta';
-      sheet.cellA1('B1').value = 'Gamma\nDelta\n';
+      sheet.cellA1('A1')
+        ..value = 'Alpha\nBeta'
+        ..wrapText = true;
+      sheet.cellA1('B1')
+        ..value = 'Gamma\nDelta\n'
+        ..wrapText = true;
       final book = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
       );
@@ -6045,7 +6078,8 @@ void main() {
     for (final (label, lines) in [('Heading', 1), ('Heading\nContinued', 2)]) {
       sheet.cellA1('A1')
         ..value = label
-        ..styleIndex = 1;
+        ..styleIndex = 1
+        ..wrapText = lines > 1;
       final book = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(
           SmlWorkbook(sheets: [sheet], styles: styles),
