@@ -682,8 +682,9 @@ class SmlWorksheet {
       jsonEncode([
         for (final rule in conditionalFormats)
           [
-            rule.range.start.a1,
-            rule.range.end.a1,
+            [
+              for (final area in rule.ranges) [area.start.a1, area.end.a1],
+            ],
             rule.kind.name,
             rewrite?.call(rule.formula) ?? rule.formula,
             rewrite?.call(rule.formula2) ?? rule.formula2,

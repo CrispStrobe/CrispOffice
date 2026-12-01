@@ -495,7 +495,7 @@ class SheetDeserializer {
     SmlPageSetup? pageSetup;
     var foundPageSetup = false;
     SmlPageSetup ensurePageSetup() => pageSetup ??= SmlPageSetup();
-    SmlRange? conditionalRange;
+    var conditionalRanges = const <SmlRange>[];
     SmlConditionalRule? conditionalRule;
     var conditionalColorIndex = 0;
     var readingView = false;
@@ -698,14 +698,15 @@ class SheetDeserializer {
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'conditionalFormatting') {
-        final String? sqref = reader.getAttribute('sqref');
-        conditionalRange = sqref == null || sqref.isEmpty
-            ? null
-            : SmlRange.parse(sqref.split(' ').first);
+        conditionalRanges = _conditionalRanges(reader.getAttribute('sqref'));
+      }
+      if (reader.eventType == XmlEventType.endElement &&
+          reader.localName == 'conditionalFormatting') {
+        conditionalRanges = const [];
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'cfRule' &&
-          conditionalRange != null) {
+          conditionalRanges.isNotEmpty) {
         final type = reader.getAttribute('type') ?? '';
         final operator = reader.getAttribute('operator') ?? '';
         SmlConditionalKind? kind;
@@ -777,7 +778,8 @@ class SheetDeserializer {
             ? styles.dxfFonts[dxfId]
             : '';
         conditionalRule = SmlConditionalRule(
-          range: conditionalRange,
+          range: conditionalRanges.first,
+          additionalRanges: conditionalRanges.sublist(1),
           kind: kind,
           formula: type == 'timePeriod'
               ? (reader.getAttribute('timePeriod') ?? '')
@@ -1243,6 +1245,25 @@ class SheetDeserializer {
     return value != null && value.isFinite && value == value.truncateToDouble()
         ? value.toInt()
         : 0;
+  }
+
+  static final _sqrefWhitespace = RegExp(r'\s+');
+  static const _sqrefCell = r'\$?[A-Za-z]{1,3}\$?\d{1,7}';
+  static final _sqrefAddress = RegExp('^$_sqrefCell(?::$_sqrefCell)?\$');
+
+  static List<SmlRange> _conditionalRanges(String? sqref) {
+    if (sqref == null || sqref.isEmpty) return const [];
+    final ranges = <SmlRange>[];
+    for (final address in sqref.split(_sqrefWhitespace)) {
+      if (!_sqrefAddress.hasMatch(address)) continue;
+      final range = SmlRange.parse(address);
+      if (range.minRow >= 0 &&
+          range.maxRow < SmlWorksheet.excelRowCount &&
+          range.maxCol < SmlWorksheet.excelColumnCount) {
+        ranges.add(range);
+      }
+    }
+    return ranges;
   }
 
   static SmlRange? _sharedFormulaRange(String? address, SmlCellRef master) {
@@ -2437,7 +2458,9 @@ class SheetSerializer {
         w.writeStartElement('conditionalFormatting');
         w.writeAttribute(
           'sqref',
-          '${rule.range.start.a1}:${rule.range.end.a1}',
+          rule.ranges
+              .map((area) => '${area.start.a1}:${area.end.a1}')
+              .join(' '),
         );
         w.writeStartElement('cfRule');
         w.writeAttribute('priority', '${priorities[i]}');

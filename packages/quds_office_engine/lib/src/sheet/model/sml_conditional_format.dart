@@ -92,7 +92,7 @@ class SmlConditionalResolver {
         String? iconSetType;
         final cell = sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
         for (final rule in _rules) {
-          if (!rule.range.containsRef(ref)) continue;
+          if (!rule.appliesTo(ref)) continue;
           if (rule.kind == SmlConditionalKind.dataBar) {
             final fraction = _dataBarFraction(rule, cell);
             if (fraction != null) {
@@ -317,7 +317,7 @@ class SmlConditionalResolver {
         final counts = <String, int>{};
         final numbers = <double>[];
         for (final cell in sheet.allCells) {
-          if (!rule.range.containsRef(cell.ref)) continue;
+          if (!rule.appliesTo(cell.ref)) continue;
           final value = _formulas.cellValue(sheet, cell);
           if (value is FormulaErrorValue) continue;
           final text = value?.toString() ?? '';

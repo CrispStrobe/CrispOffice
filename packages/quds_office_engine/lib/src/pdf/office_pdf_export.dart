@@ -3285,12 +3285,16 @@ abstract final class OfficePdfExport {
         }
       }
       for (final rule in sheet.conditionalFormats) {
-        final range = rule.range;
-        if (range.maxCol >= minCol &&
-            range.minCol <= maxCol &&
-            range.maxRow >= minRow &&
-            range.minRow <= maxRow) {
-          mark(math.min(range.maxCol, maxCol), math.min(range.maxRow, maxRow));
+        for (final range in rule.ranges) {
+          if (range.maxCol >= minCol &&
+              range.minCol <= maxCol &&
+              range.maxRow >= minRow &&
+              range.minRow <= maxRow) {
+            mark(
+              math.min(range.maxCol, maxCol),
+              math.min(range.maxRow, maxRow),
+            );
+          }
         }
       }
       pageCount = lastMarkedPage + 1;

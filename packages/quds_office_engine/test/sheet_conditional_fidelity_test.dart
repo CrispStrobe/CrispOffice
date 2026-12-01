@@ -726,6 +726,64 @@ void main() {
     });
   });
 
+  test('disjoint XLSX rule keeps a single priority and relative anchor', () {
+    final book = _native(
+      '<cfRule type="expression" priority="7" stopIfTrue="1">'
+      '<formula>B2&gt;10</formula></cfRule>',
+      sqref: 'A2:A3&#x9;C5:C6 A0 XFE1 BAD',
+    );
+    final sheet = book.sheets[1]
+      ..cellA1('B2').value = 20
+      ..cellA1('B3').value = 0
+      ..cellA1('D5').value = 0
+      ..cellA1('D6').value = 20;
+    final rule = sheet.conditionalFormats.single..fillRgb = 'FFFFCC';
+    void expectStyle(SmlWorkbook workbook, String fill) {
+      final rules = workbook.sheets[1];
+      final resolver = SmlConditionalResolver(sheet: rules, workbook: workbook);
+      expect(
+        [
+          for (final address in ['A2', 'A3', 'B2', 'C5', 'C6'])
+            resolver.resolve(SmlCellRef.parse(address)).fillRgb,
+        ],
+        [fill, null, null, null, fill],
+      );
+    }
+
+    expectStyle(book, 'FFFFCC');
+    rule.fillRgb = 'AAFF33';
+    final package = SheetSerializer().write(book, recalculate: false);
+    final xml = XmlDocument.parse(package.getPart(_worksheetUri)!.readText());
+    final native = xml.root!.childrenNamed('conditionalFormatting').single;
+    expect(native.getAttribute('sqref'), 'A2:A3 C5:C6');
+    final savedRule = native.childrenNamed('cfRule').single;
+    expect(savedRule.getAttribute('priority'), '7');
+    expect(savedRule.getAttribute('stopIfTrue'), '1');
+    expectStyle(SheetDeserializer().read(package), 'AAFF33');
+  });
+
+  test('disjoint rule aggregates only covered cells once', () {
+    final book = _native(
+      '<cfRule type="top10" rank="2" priority="7"/>',
+      sqref: 'A1:A2 A2:A3 C1:C1048576',
+    );
+    final sheet = book.sheets[1]
+      ..cellA1('A2').value = 8
+      ..cellA1('A3').value = 1
+      ..cellA1('B1').value = 100
+      ..cellA1('C1').value = 7;
+    sheet.conditionalFormats.single.fillRgb = 'FFFFCC';
+    final resolver = SmlConditionalResolver(sheet: sheet, workbook: book);
+    expect(resolver.resolve(SmlCellRef.parse('A2')).fillRgb, 'FFFFCC');
+    expect(resolver.resolve(SmlCellRef.parse('A3')).fillRgb, isNull);
+    expect(resolver.resolve(SmlCellRef.parse('B1')).fillRgb, isNull);
+    expect(resolver.resolve(SmlCellRef.parse('C1')).fillRgb, 'FFFFCC');
+    final originalCount = sheet.allCells.length;
+    SmlAnalysis.applyConditional(sheet);
+    expect(sheet.allCells.length, originalCount);
+    expect(sheet.cellA1('C1').fillRgb, 'FFFFCC');
+  });
+
   test('no-edit saves preserve native rule attributes and disjoint ranges', () {
     var book = _native(
       '<cfRule type="cellIs" operator="between" priority="7" '
