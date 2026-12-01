@@ -165,6 +165,7 @@ List<List<_SheetPrintRun>> _wrapSheetPrintLines(
           italic: run.style.italic,
           color: run.style.color,
           underline: 'none',
+          segmentedUnderline: false,
           baselineOffset: 0.0,
         ),
     ]);

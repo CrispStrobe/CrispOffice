@@ -1122,6 +1122,18 @@ void main() {
     sheet.cellA1('A2')
       ..styleIndex = 0
       ..value = 'Text 🇺🇦';
+    const url = 'https://example.test/a12';
+    final label = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t xml:space="preserve">Flag 🇺🇦 </t></r>'
+      '<r><rPr><sz val="10"/><u/></rPr><t>$url</t></r></si></sst>',
+    );
+    sheet.setColumnWidth(0, 200);
+    sheet.cellA1('A3')
+      ..styleIndex = 0
+      ..value = 'Flag 🇺🇦 $url'
+      ..hyperlink = url
+      ..sourceRichString = label.richAt(0);
     final fittedHelvetica = OfficePrint.workbook(
       SmlWorkbook(sheets: [sheet], styles: styles),
       font: font,
@@ -1132,6 +1144,9 @@ void main() {
     );
     expect(_inflated(fittedHelvetica).join(), contains('305.600 773.500 Tm'));
     expect(_inflated(fittedHelvetica).join(), contains('56.900 377.100 Tm'));
+    final fittedStream = _inflated(fittedHelvetica).join();
+    expect(fittedStream, contains('56.900 397.100 Tm'));
+    expect(RegExp(r' 0 re\nS').allMatches(fittedStream).length, greaterThan(1));
     final fittedPage = PdfFile.open(fittedHelvetica).displayList(0);
     final glyph = fittedPage.ops.whereType<PdfDrawText>().firstWhere(
       (mark) => mark.text == 'R',

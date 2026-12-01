@@ -57,6 +57,7 @@ typedef _SheetLabelRun = ({
   bool italic,
   String color,
   String underline,
+  bool segmentedUnderline,
   double baselineOffset,
 });
 
@@ -1635,6 +1636,7 @@ abstract final class OfficePdfExport {
       bold: cell.fontBold,
       italic: book.styles?.italicAt(cell.styleIndex) ?? false,
       underline: book.styles?.underlineAt(cell.styleIndex) ?? 'none',
+      segmentedUnderline: false,
       baselineOffset: 0,
     );
 
@@ -1667,6 +1669,13 @@ abstract final class OfficePdfExport {
       }
       final family = book.styles?.familyAt(cell.styleIndex);
       final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
+      // At the minimum fit scale, native mixed emoji labels paint an
+      // explicitly underlined hyperlink in separate letter, number and
+      // punctuation spans. Ordinary rich text keeps its original runs.
+      final shapedLink =
+          fittedHelvetica && scale == .1 && text.runes.any(_mayUseColorGlyph)
+          ? _worksheetWebLink(cell.hyperlink)
+          : null;
       final runs = <_SheetLabelRun>[];
       for (final run in rich.runs) {
         if (run.text.isEmpty) continue;
@@ -1687,24 +1696,37 @@ abstract final class OfficePdfExport {
           SmlRunVerticalPosition.subscript => (base / 5).floorToDouble(),
           SmlRunVerticalPosition.baseline => 0.0,
         };
-        runs.add((
-          text: run.text,
-          size:
-              (position == SmlRunVerticalPosition.baseline
-                  ? base
-                  : scriptSize) *
-              scale,
-          family: familyName,
-          // A run with its own face has its own font style. An absent
-          // bold or italic flag on such a run means regular, not inherited.
-          bold: run.bold ?? (run.family == null && cell.fontBold),
-          italic: run.italic ?? (run.family == null && italic),
-          color: conditionalColor ?? (run.rgb.isEmpty ? color : run.rgb),
-          underline: run.inheritsCellFont
-              ? book.styles?.underlineAt(cell.styleIndex) ?? 'none'
-              : run.underline,
-          baselineOffset: offset * scale,
-        ));
+        final underline = run.inheritsCellFont
+            ? book.styles?.underlineAt(cell.styleIndex) ?? 'none'
+            : run.underline;
+        final segmentedUnderline =
+            shapedLink != null &&
+            run.text == shapedLink &&
+            underline == 'single';
+        final pieces = segmentedUnderline
+            ? _sheetUnderlineSegments
+                  .allMatches(run.text)
+                  .map((part) => part[0]!)
+            : [run.text];
+        for (final piece in pieces) {
+          runs.add((
+            text: piece,
+            size:
+                (position == SmlRunVerticalPosition.baseline
+                    ? base
+                    : scriptSize) *
+                scale,
+            family: familyName,
+            // A run with its own face has its own font style. An absent
+            // bold or italic flag on such a run means regular, not inherited.
+            bold: run.bold ?? (run.family == null && cell.fontBold),
+            italic: run.italic ?? (run.family == null && italic),
+            color: conditionalColor ?? (run.rgb.isEmpty ? color : run.rgb),
+            underline: underline,
+            segmentedUnderline: segmentedUnderline,
+            baselineOffset: offset * scale,
+          ));
+        }
       }
       return runs;
     }
@@ -4261,18 +4283,20 @@ abstract final class OfficePdfExport {
                             (merge == null || merge.r0 == merge.r1)
                       ? y + spanH - math.max(cellInset, rowBottomInset)
                       : null;
-                  final fittedPlainLabel =
+                  final fittedTopLabel =
                       nativeFitFloor &&
                       fittedHelveticaGrid &&
                       family == 'helvetica neue' &&
                       stored.fontSize == 10 &&
                       textVertical == SmlVAlign.top &&
                       !wrap &&
-                      rich.isEmpty;
+                      rich.every(
+                        (run) => run.size == size && run.baselineOffset == 0,
+                      );
                   // Explicit vertical centering still uses Aptos's
                   // native horizontal inset and glyph advances.
                   final native =
-                      fittedPlainLabel ||
+                      fittedTopLabel ||
                       (wrap
                           ? nativeWrappedLabel(stored, shown.text, family)
                           : vertical == SmlVAlign.center &&
@@ -4350,7 +4374,7 @@ abstract final class OfficePdfExport {
                   sink.drawText(
                     shown.text,
                     x + leftInset,
-                    fittedPlainLabel
+                    fittedTopLabel
                         ? y + size
                         : centeredMixedArial
                         ? y
@@ -4380,7 +4404,7 @@ abstract final class OfficePdfExport {
                     bold: stored.fontBold,
                     family: book.styles?.familyAt(stored.styleIndex),
                     italic: book.styles?.italicAt(stored.styleIndex) ?? false,
-                    cellBox: textVertical == null || fittedPlainLabel
+                    cellBox: textVertical == null || fittedTopLabel
                         ? null
                         : (
                             alignment: textVertical,
@@ -4703,6 +4727,11 @@ abstract final class OfficePdfExport {
         : null;
   }
 
+  static final _sheetUnderlineSegments = RegExp(
+    r'\p{L}+|\p{N}+|[^\p{L}\p{N}]+',
+    unicode: true,
+  );
+
   static void _paintSheetRunUnderline(
     _PageSink sink,
     _SheetLabelRun run,
@@ -4721,7 +4750,17 @@ abstract final class OfficePdfExport {
       // The native minimum-size printer grid fills one unscaled point
       // immediately below the one-point clearance from the baseline.
       final top = baseline + run.baselineOffset + step;
-      sink.canvas.fillRect(from, top, to - from, step, run.color);
+      if (run.segmentedUnderline && to - from > step) {
+        sink.canvas.endText();
+        sink.canvas.save();
+        sink.canvas.setStrokeColor(run.color);
+        sink.canvas.setLineWidth(step);
+        sink.canvas.rect(from + step / 2, top + step / 2, to - from - step, 0);
+        sink.canvas.stroke();
+        sink.canvas.restore();
+      } else {
+        sink.canvas.fillRect(from, top, to - from, step, run.color);
+      }
       return;
     }
     sink.canvas.endText();
