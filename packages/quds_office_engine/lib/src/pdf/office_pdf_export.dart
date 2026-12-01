@@ -3036,9 +3036,26 @@ abstract final class OfficePdfExport {
     // it across the print area. Fit-to-page replaces manual pagination.
     final useManualBreaks = options.useWorksheetPageSetup && !fit;
     final firstPackedRow = dataRowPts.isEmpty ? minRow : dataMinRow;
+    final nativePrintLeft = (left + 1e-9).floorToDouble() + 1;
+    // Native A4 packing uses the printable span after snapping both
+    // horizontal boundaries. A column touching the far margin moves to
+    // the next page because the grid starts one point inside the near one.
+    final nativeColumnBudget =
+        useGridOrigin &&
+            !setup.centerHorizontally &&
+            !rtl &&
+            !fit &&
+            scale == 1 &&
+            setup.paperSize == 9 &&
+            setup.orientation == SmlPageOrientation.portrait &&
+            options.marginOverride == null &&
+            options.paperOverride == null &&
+            options.landscapeOverride == null
+        ? (pageW - right + 1e-9).floorToDouble() - nativePrintLeft - gutter
+        : fittedPageWidth;
     final List<({int start, int end})> colBands = _packSheetAxis(
       colPts,
-      fittedPageWidth,
+      nativeColumnBudget,
       breaksBefore: useManualBreaks
           ? sheet.importedColumnPageBreaks
                 .map((column) => column - minCol)
@@ -3522,7 +3539,7 @@ abstract final class OfficePdfExport {
           if (scale == 1) {
             // Excel starts the grid at the first whole point inside the
             // margin, even when the margin already lands on a whole point.
-            printLeft = (left + 1e-9).floorToDouble() + 1;
+            printLeft = nativePrintLeft;
           } else if (fittedHelveticaGrid) {
             // Snap the fitted origin inside the margin in unscaled points.
             printLeft = ((left / scale + 1e-9).floor() + 1) * scale;

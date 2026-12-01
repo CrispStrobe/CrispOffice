@@ -4674,6 +4674,38 @@ void main() {
     expect(export(56.9, 56.9, marginOverride: 56.9).pageCount, 2);
   });
 
+  test('native A4 column bands pack inside the snapped print boundaries', () {
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        marginLeftIn: .75,
+        marginRightIn: .75,
+      )
+      ..printArea = SmlRange.parse('A1:B1')
+      ..setColumnWidth(0, 400)
+      ..setColumnWidth(1, 187 * 4 / 3)
+      ..cellA1('A1').value = 'First'
+      ..cellA1('B1').value = 'Next';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final native = PdfFile.open(OfficePrint.workbook(book));
+    expect(native.pageCount, 2);
+    expect(native.displayList(0).plainText, 'First');
+    expect(native.displayList(1).plainText, 'Next');
+
+    final overridden = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          marginOverride: 54,
+        ),
+      ),
+    );
+    expect(overridden.pageCount, 1);
+  });
+
   test('trailing blank print pages are omitted from an inferred range', () {
     final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
       ..pageSetup = SmlPageSetup()
