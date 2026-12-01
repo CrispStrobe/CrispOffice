@@ -4557,10 +4557,26 @@ abstract final class OfficePdfExport {
                       ) &&
                       (styles?.underlineAt(stored.styleIndex) ?? 'none') ==
                           'none';
+                  // Greek text on this fitted grid uses whole-point
+                  // advances and the same two-point inset as Western text.
+                  final fittedGreekLabel =
+                      fittedWrappedBaseline &&
+                      rich.isEmpty &&
+                      (align == _TextAlign.left || align == _TextAlign.auto) &&
+                      shown.text.runes.any(
+                        (cp) => cp >= 0x370 && cp <= 0x3ff,
+                      ) &&
+                      shown.text.runes.every(
+                        (cp) =>
+                            _PageSink._isWinAnsi(cp) ||
+                            cp < 32 ||
+                            cp >= 0x370 && cp <= 0x3ff,
+                      );
                   // Explicit vertical centering still uses Aptos's
                   // native horizontal inset and glyph advances.
                   final native =
                       fittedTopLabel ||
+                      fittedGreekLabel ||
                       (wrap
                           ? nativeWrappedLabel(stored, shown.text, family)
                           : vertical == SmlVAlign.center &&

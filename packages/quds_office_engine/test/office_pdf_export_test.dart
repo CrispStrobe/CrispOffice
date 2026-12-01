@@ -1250,6 +1250,10 @@ void main() {
       ..fontSize = 10
       ..wrapText = true
       ..value = 'Wrap\nNext';
+    sheet.cellA1('B2')
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = 'ΑΓ\nΔ';
     final face = SfntFont.parse(
       File(
         '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
@@ -1270,6 +1274,17 @@ void main() {
     expect(top('W'), closeTo(top('F'), .001));
     expect(top('N') - top('W'), closeTo(1.3, .001));
     expect(top('A') - top('F'), closeTo(20, .001));
+
+    double left(String glyph) =>
+        marks.firstWhere((mark) => mark.text == glyph).x;
+    expect(top('Α'), closeTo(top('A'), .001));
+    expect(top('Δ') - top('Α'), closeTo(1.3, .001));
+    expect(left('Α'), closeTo(left('W'), .001));
+    final alphaAdvance = FontMetrics(
+      font: face,
+      fontSizePoints: 10,
+    ).advanceWidth(face.glyphIdFor(0x391));
+    expect(left('Γ') - left('Α'), closeTo(alphaAdvance.round() / 10, .001));
   });
 
   test('fitted merged headings use whole-point placement and advances', () {
