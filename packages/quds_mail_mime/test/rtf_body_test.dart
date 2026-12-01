@@ -123,11 +123,77 @@ void main() {
     expect('width:100px'.allMatches(body.html!), hasLength(2));
   });
 
-  test('malformed, nested and merged RTF tables keep their text', () {
+  test('horizontal and vertical RTF merges share the grid across rows', () {
+    final raw = eml(
+      _rtf(
+        r'{\rtf1\ansi'
+        r'{\trowd\trhdr\clmgf\clvmgf\cellx1200'
+        r'\clmrg\clvmgf\clbrdrr\brdrdash\cellx2400\cellx3600'
+        r'\pard\intbl {\b Group}\cell Second line\cell Upper\cell\row}'
+        r'{\trowd\clvmrg\clbrdrb\brdrdb\cellx2400\cellx3600'
+        r'\pard\intbl\cell Lower\cell\row}'
+        r'{\trowd\cellx1200\cellx2400\cellx3600'
+        r'\pard\intbl A\cell B\cell C\cell\row}}',
+      ),
+    );
+    final message = _codec.parse(raw).message!;
+    final html = message.body.html!;
+
+    expect(message.raw.copyBytes(), orderedEquals(raw));
+    expect(message.attachments, isEmpty);
+    expect(
+      message.body.plainText,
+      'Group\nSecond line\tUpper\n\tLower\nA\tB\tC',
+    );
+    expect(html, contains('<th colspan="2" rowspan="2" style="width:160px'));
+    expect(html, contains('border-right:0.75pt dashed currentColor'));
+    expect(html, contains('border-bottom:0.75pt double currentColor'));
+    expect(html, contains('<p><strong>Group</strong></p><p>Second line</p>'));
+    expect('<td'.allMatches(html), hasLength(4));
+  });
+
+  test('an RTF cell covering two authored columns gets the right colspan', () {
+    final parsed = _codec.parse(
+      eml(
+        _rtf(
+          r'{\rtf1'
+          r'{\trowd\cellx2400\cellx3600\intbl Wide\cell Right\cell\row}'
+          r'{\trowd\cellx1200\cellx2400\cellx3600\intbl A\cell B\cell C\cell\row}}',
+        ),
+      ),
+    );
+    final body = parsed.message!.body;
+    expect(body.plainText, 'Wide\tRight\nA\tB\tC');
+    expect(body.html, contains('<td colspan="2" style="width:160px'));
+    expect('colspan'.allMatches(body.html!), hasLength(1));
+  });
+
+  test('an unsafe vertical continuation leaves the table text readable', () {
+    for (final (edge, continuation) in [(2400, ''), (1200, 'Kept ')]) {
+      final result = _codec.parse(
+        eml(
+          _rtf(
+            r'{\rtf1{\trowd\clvmgf\cellx1200\intbl Origin\cell\row}'
+            r'{\trowd\clvmrg\cellx'
+            '$edge'
+            r'\intbl '
+            '$continuation'
+            r'\cell\row}}',
+          ),
+        ),
+      );
+      expect(result.status, MailParseStatus.complete);
+      expect(result.message!.body.html, isNot(contains('<table')));
+      expect(result.message!.body.plainText, 'Origin\t\n$continuation\t');
+    }
+  });
+
+  test('malformed and nested RTF tables keep their text', () {
     for (final definition in [
       r'\cellx1200\cellx1100',
       r'\cellx1200',
-      r'\clmgf\cellx1200\clmrg\cellx2400',
+      r'\clmrg\cellx1200\cellx2400',
+      r'\clvmrg\cellx1200\cellx2400',
       r'\cellx1200\cellx2400\itap2',
       r'\trleft-9223372036854775808\cellx1200\cellx2400',
     ]) {
@@ -170,6 +236,32 @@ void main() {
     expect(wide.status, MailParseStatus.complete);
     expect(wide.message!.body.plainText, contains('Value 63\tValue 64'));
     expect(wide.message!.body.html, isNot(contains('<table')));
+  });
+
+  test('RTF logical grids and merge chains keep their display limits', () {
+    final unevenRows = List.generate(
+      65,
+      (index) =>
+          r'{\trowd\cellx'
+          '${100 + index}'
+          r'\intbl Value\cell\row}',
+    ).join();
+    final longMerge =
+        r'{\trowd\clvmgf\cellx1200\intbl Value\cell\row}' +
+        r'{\trowd\clvmrg\cellx1200\intbl\cell\row}' * 1000;
+    for (final table in [unevenRows, longMerge]) {
+      final result = _codec.parse(
+        eml(
+          _rtf(
+            r'{\rtf1 '
+            '$table}',
+          ),
+        ),
+      );
+      expect(result.status, MailParseStatus.complete);
+      expect(result.message!.body.plainText, contains('Value'));
+      expect(result.message!.body.html, isNot(contains('<table')));
+    }
   });
 
   test('RTF table markup is charged to the node budget', () {

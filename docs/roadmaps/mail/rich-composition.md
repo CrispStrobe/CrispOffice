@@ -136,9 +136,9 @@ tables after sanitizing the message. A new reply or forward offers the
 formatted source body through **View original message**. Its draft uses a
 plain-text quote. The bounded reader also displays standalone RTF body parts.
 The reader shows standard RTF table rows and cells with widths, headers,
-solid fills, vertical alignment and common cell borders. Nested and merged
-tables retain their text. Rich layout for those tables and inline images in
-RTF remain open.
+solid fills, vertical alignment, common cell borders, and horizontal and
+vertical merges. Nested tables retain their text. Nested table layout and
+inline images in RTF remain open.
 
 Lists, outgoing tables, inline images, arbitrary HTML import, background delivery and
 provider Drafts synchronization and exact-message Sent reconciliation remain

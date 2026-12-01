@@ -141,6 +141,45 @@ void main() {
     expect(result.message!.attachments, isEmpty);
   });
 
+  testWidgets('RTF row and column spans align with the following cells', (
+    tester,
+  ) async {
+    final result = const QudsMimeCodec().parse(
+      Uint8List.fromList(
+        ascii.encode(
+          'Subject: Merged cells\r\nContent-Type: text/rtf\r\n\r\n'
+          r'{\rtf1'
+          r'{\trowd\clvmgf\cellx3600\cellx5400\intbl Group\cell Upper\cell\row}'
+          r'{\trowd\clvmrg\cellx3600\cellx5400\intbl\cell Lower\cell\row}'
+          r'{\trowd\cellx1800\cellx3600\cellx5400\intbl Left\cell Middle\cell Right\cell\row}}',
+        ),
+      ),
+    );
+    final controller = MailReaderController(result: result, preferHtml: true);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MailMessageView(controller: controller, richHtml: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      controller.presentation.safeHtml,
+      contains('colspan="2" rowspan="2"'),
+    );
+    Offset location(String text) =>
+        tester.getTopLeft(find.text(text, findRichText: true));
+    expect(location('Upper').dx, closeTo(location('Lower').dx, 1));
+    expect(location('Upper').dx, closeTo(location('Right').dx, 1));
+    expect(location('Middle').dx, lessThan(location('Upper').dx));
+    expect(location('Lower').dy, greaterThan(location('Upper').dy));
+    expect(location('Right').dy, greaterThan(location('Lower').dy));
+    expect(find.text('Group', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('an admitted remote image replaces its placeholder', (
     tester,
   ) async {

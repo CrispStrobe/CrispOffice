@@ -8,7 +8,8 @@ export 'src/word/model/wml_document.dart'
         WmlCellVerticalAlignment,
         WmlParagraph,
         WmlRun,
-        WmlTable;
+        WmlTable,
+        WmlTableCell;
 export 'src/word/properties/wml_properties.dart'
-    show WmlJustification, WmlUnderline, WmlVertAlign;
+    show WmlJustification, WmlUnderline, WmlVertAlign, WmlVMerge;
 export 'src/word/rtf/word_rtf.dart' show readWordRtf, wordRtfInputLimit;

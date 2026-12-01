@@ -94,6 +94,7 @@ final class _RtfBodyWriter {
   }
 
   void _addTable(WmlTable table, MailCancellationToken? cancellation) {
+    final rowSpans = _rtfRowSpans(table, cancellation);
     _addHtml('<table style="border-collapse:collapse"><tbody>', nodes: 2);
     for (final (rowIndex, row) in table.rows.indexed) {
       cancellation?.throwIfCancelled();
@@ -102,6 +103,12 @@ final class _RtfBodyWriter {
       final tag = row.repeatHeader ? 'th' : 'td';
       for (final (columnIndex, cell) in row.cells.indexed) {
         if (columnIndex > 0) _addPlain('\t');
+        if (cell.vMerge == WmlVMerge.cont) continue;
+        final rowSpan = rowSpans[cell];
+        final spans = [
+          if (cell.gridSpan > 1) ' colspan="${cell.gridSpan}"',
+          if (rowSpan != null) ' rowspan="$rowSpan"',
+        ].join();
         final width = cell.width!;
         final verticalAlignment = switch (cell.verticalAlignment) {
           WmlCellVerticalAlignment.center => 'middle',
@@ -119,7 +126,7 @@ final class _RtfBodyWriter {
           for (final entry in cell.borders.entries)
             'border-${entry.key.name}:${_borderCss(entry.value.style, entry.value.width, entry.value.color)}',
         ];
-        _addHtml('<$tag style="${styles.join(';')}">', nodes: 1);
+        _addHtml('<$tag$spans style="${styles.join(';')}">', nodes: 1);
         for (final (index, paragraph)
             in cell.blocks.whereType<WmlParagraph>().indexed) {
           if (index > 0) _addPlain('\n');
@@ -130,6 +137,36 @@ final class _RtfBodyWriter {
       _addHtml('</tr>');
     }
     _addHtml('</tbody></table>');
+  }
+
+  Map<WmlTableCell, int> _rtfRowSpans(
+    WmlTable table,
+    MailCancellationToken? cancellation,
+  ) {
+    final spans = <WmlTableCell, int>{};
+    var above = <int, WmlTableCell>{};
+    var current = <int, WmlTableCell>{};
+    for (final row in table.rows) {
+      cancellation?.throwIfCancelled();
+      var column = row.gridBefore;
+      for (final cell in row.cells) {
+        switch (cell.vMerge) {
+          case WmlVMerge.restart:
+            current[column] = cell;
+          case WmlVMerge.cont:
+            // The RTF importer has already checked the complete extent.
+            final origin = above[column]!;
+            spans[origin] = (spans[origin] ?? 1) + 1;
+            current[column] = origin;
+          case WmlVMerge.none:
+            break;
+        }
+        column += cell.gridSpan;
+      }
+      (above, current) = (current, above);
+      current.clear();
+    }
+    return spans;
   }
 
   String _borderCss(String style, double? width, String? color) {

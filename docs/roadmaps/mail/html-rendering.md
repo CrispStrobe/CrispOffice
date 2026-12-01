@@ -23,8 +23,10 @@ basic text and paragraph styles. Standard RTF tables use the same inert grid
 renderer as HTML mail. Rows can supply their dimensions before or after their
 cells or inherit them from the previous row. The reader uses authored column
 widths as layout hints within the reading pane and preserves header cells,
-cell alignment, solid fills and supported cell borders. Messages containing
-unsupported table layouts keep a text projection with cell and row separators.
+cell alignment, solid fills and supported cell borders. It builds a common grid
+from cell boundaries across rows and preserves horizontal and vertical merges.
+Nested tables, inconsistent merge continuations and grids with more than 64
+columns fall back to a text projection with cell and row separators.
 Images and embedded objects are ignored. Unsupported or oversized RTF remains
 available as an attachment, and the original message bytes are preserved.
 

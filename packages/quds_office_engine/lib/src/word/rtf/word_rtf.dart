@@ -149,6 +149,7 @@ class _WordRtf {
   _RtfTableRow? _tableRow;
   _RtfTableDefinition? _previousRowDefinition;
   WmlTable? _table;
+  final _tableEdges = <int>{0};
   final _fonts = <int, String>{};
   final _colors = <String?>[];
   final _blocks = <WmlBlock>[];
@@ -251,6 +252,7 @@ class _WordRtf {
           _state = _stack.removeLast();
           if (_stack.isEmpty) {
             if (_tableRow != null) throw const _UnsupportedRtfTable();
+            _detachTable();
             return source.substring(_index).trim().isEmpty ? _blocks : [];
           }
         case 92:

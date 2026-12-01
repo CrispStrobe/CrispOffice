@@ -19,9 +19,13 @@ final class _RtfTableDefinition {
   _RtfCellDefinition nextCell = _RtfCellDefinition();
 }
 
+enum _RtfHorizontalMerge { none, restart, continuation }
+
 final class _RtfCellDefinition {
   int rightTwips = 0;
   String? fill;
+  _RtfHorizontalMerge horizontal = _RtfHorizontalMerge.none;
+  WmlVMerge vertical = WmlVMerge.none;
   WmlCellVerticalAlignment? verticalAlignment;
   final borders = <WmlCellEdge, _RtfCellBorder>{};
   _RtfCellBorder? activeBorder;
@@ -56,12 +60,7 @@ extension _RtfTableImport on _WordRtf {
         _finishTableRow();
       case 'lastrow':
         _startTableRow().lastRow = true;
-      case 'nestcell' ||
-          'nestrow' ||
-          'clmgf' ||
-          'clmrg' ||
-          'clvmgf' ||
-          'clvmrg':
+      case 'nestcell' || 'nestrow':
         throw const _UnsupportedRtfTable();
       case 'itap' when value != null && value > 1:
         throw const _UnsupportedRtfTable();
@@ -83,6 +82,14 @@ extension _RtfTableImport on _WordRtf {
         definition.leftTwips = value;
       case 'trhdr':
         definition.header = value != 0;
+      case 'clmgf':
+        definition.nextCell.horizontal = _RtfHorizontalMerge.restart;
+      case 'clmrg':
+        definition.nextCell.horizontal = _RtfHorizontalMerge.continuation;
+      case 'clvmgf':
+        definition.nextCell.vertical = WmlVMerge.restart;
+      case 'clvmrg':
+        definition.nextCell.vertical = WmlVMerge.cont;
       case 'clcbpat':
         definition.nextCell.fill = _color(value);
       case 'clvertalt' || 'clvertalc' || 'clvertalb':
@@ -147,6 +154,13 @@ extension _RtfTableImport on _WordRtf {
   }
 
   void _detachTable() {
+    final table = _table;
+    if (table != null) {
+      _finalizeTableGrid(table);
+      _tableEdges
+        ..clear()
+        ..add(0);
+    }
     _table = null;
     _previousRowDefinition = null;
   }
@@ -164,39 +178,13 @@ extension _RtfTableImport on _WordRtf {
       throw const _UnsupportedRtfTable();
     }
 
-    var left = definition.leftTwips;
-    final cells = <WmlTableCell>[];
-    for (var index = 0; index < row.cells.length; index++) {
-      final column = definition.cells[index];
-      // Check coordinates before subtracting them to avoid integer overflow.
-      const maxCoordinate = 100000;
-      if (left < -maxCoordinate ||
-          left > maxCoordinate ||
-          column.rightTwips < -maxCoordinate ||
-          column.rightTwips > maxCoordinate ||
-          column.rightTwips <= left) {
-        throw const _UnsupportedRtfTable();
-      }
-      cells.add(
-        WmlTableCell(
-          blocks: row.cells[index],
-          width: (column.rightTwips - left) / 20,
-          fillColor: column.fill,
-          verticalAlignment: column.verticalAlignment,
-          borders: {
-            for (final entry in column.borders.entries)
-              entry.key: WmlCellBorder(
-                style: entry.value.style,
-                color: entry.value.color,
-                width: entry.value.width,
-              ),
-          },
-        ),
-      );
-      left = column.rightTwips;
-    }
+    final cells = _buildRowCells(row, definition);
     _reserveNode();
-    final table = _table ??= _newTable(cells);
+    final table = _table ??= WmlTable();
+    if (table.rows.isEmpty) {
+      _reserveNode();
+      _blocks.add(table);
+    }
     table.rows.add(WmlTableRow(cells: cells, repeatHeader: definition.header));
     _tableRow = null;
     if (row.lastRow) {
@@ -207,10 +195,112 @@ extension _RtfTableImport on _WordRtf {
     }
   }
 
-  WmlTable _newTable(List<WmlTableCell> cells) {
-    _reserveNode();
-    final table = WmlTable(grid: [for (final cell in cells) cell.width!]);
-    _blocks.add(table);
-    return table;
+  List<WmlTableCell> _buildRowCells(
+    _RtfTableRow row,
+    _RtfTableDefinition definition,
+  ) {
+    var left = definition.leftTwips;
+    final cells = <WmlTableCell>[];
+    WmlTableCell? horizontalOrigin;
+    for (final (index, column) in definition.cells.indexed) {
+      // Check coordinates before subtracting them to avoid integer overflow.
+      const maxCoordinate = 100000;
+      final right = column.rightTwips;
+      if (left < -maxCoordinate ||
+          left > maxCoordinate ||
+          right < -maxCoordinate ||
+          right > maxCoordinate ||
+          right <= left) {
+        throw const _UnsupportedRtfTable();
+      }
+
+      _tableEdges.add(right - definition.leftTwips);
+      if (_tableEdges.length > _RtfTableDefinition.maxColumns + 1) {
+        throw const _UnsupportedRtfTable();
+      }
+      final width = (right - left) / 20;
+      final borders = {
+        for (final entry in column.borders.entries)
+          entry.key: WmlCellBorder(
+            style: entry.value.style,
+            color: entry.value.color,
+            width: entry.value.width,
+          ),
+      };
+      final content = row.cells[index];
+      if (column.horizontal == _RtfHorizontalMerge.continuation) {
+        final origin = horizontalOrigin;
+        if (origin == null ||
+            (column.vertical != WmlVMerge.none &&
+                column.vertical != origin.vMerge)) {
+          throw const _UnsupportedRtfTable();
+        }
+        origin.width = origin.width! + width;
+        origin.blocks.addAll(content);
+        origin.borders.remove(WmlCellEdge.right);
+        final rightEdge = borders[WmlCellEdge.right];
+        if (rightEdge != null) origin.borders[WmlCellEdge.right] = rightEdge;
+      } else {
+        final cell = WmlTableCell(
+          blocks: List.of(content),
+          vMerge: column.vertical,
+          width: width,
+          fillColor: column.fill,
+          verticalAlignment: column.verticalAlignment,
+          borders: borders,
+        );
+        cells.add(cell);
+        horizontalOrigin = column.horizontal == _RtfHorizontalMerge.restart
+            ? cell
+            : null;
+      }
+      left = right;
+    }
+    return cells;
+  }
+
+  void _finalizeTableGrid(WmlTable table) {
+    final edges = _tableEdges.toList()..sort();
+    final columns = {for (final (index, edge) in edges.indexed) edge: index};
+    table.grid = [
+      for (var index = 1; index < edges.length; index++)
+        (edges[index] - edges[index - 1]) / 20,
+    ];
+    var above = <(int, int), ({WmlTableCell cell, int row})>{};
+    var current = <(int, int), ({WmlTableCell cell, int row})>{};
+    for (final (rowIndex, row) in table.rows.indexed) {
+      var right = 0;
+      var start = 0;
+      for (final cell in row.cells) {
+        right += (cell.width! * 20).round();
+        final end = columns[right]!;
+        cell.gridSpan = end - start;
+        final extent = (start, end);
+        switch (cell.vMerge) {
+          case WmlVMerge.restart:
+            current[extent] = (cell: cell, row: rowIndex);
+          case WmlVMerge.cont:
+            final origin = above[extent];
+            if (origin == null ||
+                rowIndex - origin.row >= 1000 ||
+                cell.blocks.whereType<WmlParagraph>().any(
+                  (paragraph) => paragraph.inlines.isNotEmpty,
+                )) {
+              throw const _UnsupportedRtfTable();
+            }
+            final bottomEdge = cell.borders[WmlCellEdge.bottom];
+            if (bottomEdge != null) {
+              origin.cell.borders[WmlCellEdge.bottom] = bottomEdge;
+            }
+            current[extent] = origin;
+          case WmlVMerge.none:
+            break;
+        }
+        start = end;
+      }
+      row.gridAfter = table.grid.length - start;
+      (above, current) = (current, above);
+      current.clear();
+    }
   }
 }
