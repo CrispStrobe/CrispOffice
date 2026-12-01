@@ -851,7 +851,7 @@ final class _OdtReader {
         _attributes(props, {
           odfTableNamespace: {'align', 'border-model'},
           _fo: {'margin-left', 'margin-right'},
-          _style: {'width', 'rel-width'},
+          _style: {'width', 'rel-width', 'writing-mode'},
         });
         _empty(props);
         final model = _attr(props, 'border-model', odfTableNamespace);
@@ -859,6 +859,18 @@ final class _OdtReader {
           _unsupported(props);
         }
         borderModel = model ?? borderModel;
+        if (_attr(props, 'writing-mode', _style) case final mode?) {
+          switch (mode) {
+            case 'lr':
+            case 'lr-tb':
+              table.properties.rightToLeft = false;
+            case 'rl':
+            case 'rl-tb':
+              table.properties.rightToLeft = true;
+            default:
+              _unsupported(props);
+          }
+        }
         // Borderless tables retain both models. Visible strokes require the
         // collapsing model so shared edges map to native Word borders.
         final width = _attr(props, 'width', _style);
@@ -1183,6 +1195,7 @@ final class _OdtReader {
     }
     final continuationBorders = <(int, int), Map<int, OdtTableBorder?>>{};
     final bottomCandidates = <(int, int), _OdtTableCell>{};
+    final rtl = table.properties.rightToLeft;
     for (final MapEntry(key: at, value: (owner, style))
         in coveredStyles.entries) {
       for (final (side, edge) in OdtTableBorder.edges.indexed) {
@@ -1195,13 +1208,15 @@ final class _OdtReader {
         }
         if (style.hasBorders[side] &&
             style.borders[side] != owner.style.borders[side]) {
+          final leading = rtl ? WmlCellEdge.right : WmlCellEdge.left;
+          final trailing = rtl ? WmlCellEdge.left : WmlCellEdge.right;
           if (at.$1 == owner.row ||
               !OdtTableBorder.canOverrideCoveredEdge(
                 edge,
                 terminal: at.$1 == owner.row + owner.rowSpan - 1,
               ) ||
-              (edge == WmlCellEdge.left && at.$2 != owner.column) ||
-              (edge == WmlCellEdge.right &&
+              (edge == leading && at.$2 != owner.column) ||
+              (edge == trailing &&
                   at.$2 != owner.column + owner.columnSpan - 1)) {
             throw UnsupportedError(
               'ODT covered-cell border has no native continuation edge.',

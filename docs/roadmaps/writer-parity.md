@@ -1226,16 +1226,45 @@ using `CRISP_WRITER_ODT_NESTED_FORMULA_FIXTURE` and
 `CRISP_LIBREOFFICE_ODT_NESTED_FORMULA_RESULT` or
 `CRISP_LIBREOFFICE_ODT_SQRT_RESULT`.
 
+### Conditional borders on merged and inset grids
+
+- Rows with omitted grid columns keep their logical offset and cell widths in
+  the editor and PDF. Conditional borders follow the cells at those positions,
+  including horizontal spans and right-to-left tables. Shared borders collapse
+  along the physical overlap between rows.
+- Vertical merges reevaluate the styled side on every continuation and use
+  the terminal row for the bottom edge. A gap in the region restores the table
+  default. Tall body rows retain the source table's conditional borders across
+  page slices. DOCX keeps the native table style.
+  [Word conditional table cell properties](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/348cf5dd-492c-4e2b-9fe3-c4996f8c52e5)
+- Ordinary ODT retains right-to-left column order and materializes supported
+  cell strokes. A uniform conditional bottom stroke is written on the spanning
+  owner so LibreOffice paints it across the full width. The editable Zotero
+  export still rejects right-to-left table order.
+- LibreOffice matched the three stroke colors in the left-to-right ODT
+  fixtures and the full bottom stroke in both merged ODT directions. It omitted
+  the inner conditional color from the source DOCX in these fixtures and
+  rendered the right-to-left ODT continuation side at a different position.
+  CrispOffice kept the native placement through its own DOCX and ODT reopen.
+- Passed 572 focused engine tests, 59 editor tests, and four native macOS
+  canvas tests. The native run checked for the gap between the first and
+  last styled sections of an inset vertical merge.
+
+Generate the three grid fixtures through `test/word_table_appearance_test.dart`
+with `CRISP_WRITER_SHARED_BORDER_DIR`. Run
+`tool/office-validation/test_writer_shared_borders_live.py --irregular-styles`
+to compare CrispOffice PDF with LibreOffice rendering of the DOCX and ODT files.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Extend conditional borders to merged and
-   irregular grids. Audit the remaining `nil` differences between engines
-   and extend ODT exchange to custom border widths and varying bottom
-   strokes in compound spans. Match
-   AutoFit and mixed-spacing geometry in native tables and validate the
-   remaining sizing rules across apps.
+2. Table styles and geometry. Resolve conditional border changes along
+   individual sections of a horizontal span when neighboring regions differ.
+   Audit the remaining `nil` and right-to-left continuation differences
+   across renderers. Extend ODT exchange to custom border widths and varying
+   bottom strokes in compound spans. Match AutoFit and mixed-spacing geometry
+   in native tables and validate the remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, Boolean values inside general arithmetic,

@@ -545,7 +545,7 @@ class LaidOutBox {
   Map<WmlCellEdge, WmlCellBorder> cellBorders;
   String strokePattern;
   List<_CellBorderSpan>? _partialCellBorders;
-  Map<WmlCellEdge, List<_CellBorderOverride>>? _mergedCellBorders;
+  Map<WmlCellEdge, List<_CellBorderOverride>>? _cellBorderOverrides;
 
   /// Physical table edges as straight strokes for both canvas and PDF.
   Iterable<
@@ -1247,7 +1247,13 @@ class WordLayoutEngine {
   Map<WmlFrame, ({double y, int paragraphIndex})>? _deferredContainedFrames;
   int _containedMeasureDepth = 0;
   Map<WmlVisual, double>? _deferredContainedVisuals;
-  ({WmlTable table, List<_TallCellContent> cells, _TableSpacing spacing})?
+  ({
+    WmlTable table,
+    List<_TallCellContent> cells,
+    _TableSpacing spacing,
+    WordTableBorderCascade borderCascade,
+    int sourceRow,
+  })?
   _captureTallCells;
   WmlSection? _containedPhysicalSection;
   int _containedTableDepth = 0;
@@ -2772,7 +2778,10 @@ class WordLayoutEngine {
     WmlSection section, [
     double? maxWidth,
   ]) {
-    final int columns = WordTable.columnCount(table).clamp(1, 64);
+    final int columns = WordTable.columnCount(
+      table,
+      includeOmitted: true,
+    ).clamp(1, 64);
     final storyWidth = maxWidth ?? section.contentWidth;
     final relative = table.properties.preferredWidthPercent;
     final available = relative == null
@@ -4025,6 +4034,11 @@ class WordLayoutEngine {
     final capture = identical(table, _captureTallCells?.table)
         ? _captureTallCells
         : null;
+    Map<WmlCellEdge, WmlCellBorder> styleEdges(int row, int col) =>
+        (capture?.borderCascade ?? borderCascade).at(
+          capture?.sourceRow ?? row,
+          col,
+        );
     _TableSpacing spacingOf(int index) {
       if (capture != null) return capture.spacing;
       final half = math.min(
@@ -4187,6 +4201,7 @@ class WordLayoutEngine {
           tableWidth,
           flow?.sectionIndex ?? 0,
           spacing: spacing,
+          borderCascade: borderCascade,
           repeatHeader: repeatHeader,
         );
         cursorY = laid.y;
@@ -4345,8 +4360,11 @@ class WordLayoutEngine {
         }
         final double rowStartY = cursorY;
         var rowBottom = rowStartY + rowSpacing;
-        var x = rtl ? tableX + tableWidth : tableX;
-        var gridCol = 0;
+        var gridCol = WordTable.omittedBefore(row);
+        final omittedWidth = cols.take(gridCol).fold(0.0, (a, b) => a + b);
+        var x = rtl
+            ? tableX + tableWidth - omittedWidth
+            : tableX + omittedWidth;
         final int rowFrameStart = currentFrames.length;
         final List<LaidOutBox> rowFrames = <LaidOutBox>[];
         final verticalOffsets =
@@ -4494,7 +4512,7 @@ class WordLayoutEngine {
           }
           final bool firstSlice = sliceStart;
           final bool lastSlice = bi >= rowBlocks[c].length;
-          final styled = borderCascade.at(rowIndex, c);
+          final styled = styleEdges(rowIndex, c);
           // Empty cells still have visible borders. Their absent paragraph
           // span must not claim the next sibling's text identity.
           {
@@ -4512,7 +4530,7 @@ class WordLayoutEngine {
                         table,
                         cell,
                         rowIndex,
-                        gridCol + row.gridBefore,
+                        gridCol,
                         cols.length,
                       ),
                 strokeColor: cell.vMerge == WmlVMerge.cont
@@ -4615,7 +4633,7 @@ class WordLayoutEngine {
                 frame.tableCol != null && frame.tableCol! < row.cells.length
                 ? row.cells[frame.tableCol!]
                 : null;
-            final styledBottom = borderCascade.at(
+            final styledBottom = styleEdges(
               rowIndex,
               frame.tableCol ?? 0,
             )[WmlCellEdge.bottom];
@@ -4659,13 +4677,10 @@ class WordLayoutEngine {
         pages[page].frames.skip(page == firstPage ? firstFrame : 0),
       currentFrames.skip(pages.length == firstPage ? firstFrame : 0),
     ];
-    _applyVerticalMerges(table, tablePages);
-    _resolveSharedCellBorders(
-      table,
-      tablePages,
-      collapse: !identical(table, _captureTallCells?.table),
-      borderCascade: borderCascade,
-    );
+    if (capture == null) {
+      _applyVerticalMerges(table, tablePages, borderCascade);
+      _resolveSharedCellBorders(table, tablePages, borderCascade);
+    }
     return (y: cursorY + (imported ? 0 : 4), pageIndex: idx);
   }
 
@@ -4785,7 +4800,7 @@ class WordLayoutEngine {
     final rowSpacing = spacing.vertical;
     if (row.exactHeight case final height?) return height + rowSpacing;
     var rowBottom = 0.0;
-    var gridCol = 0;
+    var gridCol = WordTable.omittedBefore(row);
     for (int c = 0; c < row.cells.length; c++) {
       final WmlTableCell cell = row.cells[c];
       final int span = WordTable.spanOf(cell);
@@ -4969,6 +4984,7 @@ class WordLayoutEngine {
   void _applyVerticalMerges(
     WmlTable table,
     List<Iterable<LaidOutBox>> pageFrames,
+    WordTableBorderCascade borderCascade,
   ) {
     // Resolve chains once by exact logical start and span. An orphan, shifted
     // continuation or mismatched native span cannot consume a neighboring cell.
@@ -4978,17 +4994,21 @@ class WordLayoutEngine {
     var above = <int, ({int row, int col, int grid, WmlTableCell cell})>{};
     for (var r = 0; r < table.rows.length; r++) {
       final row = table.rows[r];
-      // Omitted grid positions are not yet placed by the table renderer.
-      // Do not infer a merge owner at a different physical x coordinate.
-      if (row.gridBefore != 0 ||
-          row.gridAfter != 0 ||
-          row.cells.any((cell) => cell.gridSpan < 1)) {
+      final omitted = row.gridBefore + row.gridAfter;
+      final invalidOmissions =
+          row.gridBefore < 0 ||
+          row.gridAfter < 0 ||
+          (omitted > 0 &&
+              table.grid.isNotEmpty &&
+              row.cells.fold(omitted, (width, cell) => width + cell.gridSpan) >
+                  table.grid.length);
+      if (invalidOmissions || row.cells.any((cell) => cell.gridSpan < 1)) {
         above = {};
         continue;
       }
       final current =
           <int, ({int row, int col, int grid, WmlTableCell cell})>{};
-      var grid = 0;
+      var grid = WordTable.omittedBefore(row);
       for (var c = 0; c < row.cells.length; c++) {
         final cell = row.cells[c];
         ({int row, int col, int grid, WmlTableCell cell})? origin;
@@ -5073,37 +5093,57 @@ class WordLayoutEngine {
         final lastSlice =
             last.isRepeatedTableHeader ||
             identical(lastSlices[(last.tableRow, last.tableCol)], last);
+        final terminalSlice =
+            lastSlice && finalRows[origin.cell] == last.tableRow;
+        final styled = borderCascade.at(origin.row, origin.col);
         _applyMergeBorderOverrides(
           table,
           fragments,
           first,
-          lastSlice && finalRows[origin.cell] == last.tableRow,
+          terminalSlice,
+          origin.row,
+          origin.col,
+          borderCascade,
         );
         first
           ..height = bottom - first.y
           ..fillColor = master.fillColor
           ..strokeColor = table.properties.borderColor ?? '000000'
           ..strokeWidth = table.properties.borderWidth
-          ..cellBorders = origin.cell.borders
+          ..cellBorders = styled.isEmpty
+              ? origin.cell.borders
+              : {...origin.cell.borders, ...styled}
           ..strokePattern = table.properties.borderStyle
           ..strokeTop =
               firstSlice &&
               _cellEdge(
-                origin.cell.borderTop,
+                (first.tableRow == origin.row
+                        ? WordTableBorderCascade.visible(
+                            styled[WmlCellEdge.top],
+                          )
+                        : null) ??
+                    origin.cell.borderTop,
                 inherit: table.properties.borders,
               )
           ..strokeBottom =
               lastSlice &&
               _cellEdge(
-                origin.cell.borderBottom,
+                (terminalSlice
+                        ? WordTableBorderCascade.visible(
+                            styled[WmlCellEdge.bottom],
+                          )
+                        : null) ??
+                    origin.cell.borderBottom,
                 inherit: table.properties.borders,
               )
           ..strokeLeft = _cellEdge(
-            origin.cell.borderLeft,
+            WordTableBorderCascade.visible(styled[WmlCellEdge.left]) ??
+                origin.cell.borderLeft,
             inherit: table.properties.borders,
           )
           ..strokeRight = _cellEdge(
-            origin.cell.borderRight,
+            WordTableBorderCascade.visible(styled[WmlCellEdge.right]) ??
+                origin.cell.borderRight,
             inherit: table.properties.borders,
           )
           ..tableRow = origin.row

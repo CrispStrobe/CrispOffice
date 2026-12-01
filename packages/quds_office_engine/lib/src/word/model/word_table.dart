@@ -99,9 +99,9 @@ abstract final class WordTable {
       table.properties.fillColor;
 
   static void refreshCellStyleFills(WmlTable table) {
-    final columns = columnCount(table);
+    final columns = columnCount(table, includeOmitted: true);
     for (final (row, record) in table.rows.indexed) {
-      var column = record.gridBefore;
+      var column = omittedBefore(record);
       for (final cell in record.cells) {
         final span = spanOf(cell);
         cell.importedStyleFill = conditionalFill(
@@ -556,10 +556,10 @@ abstract final class WordTable {
   }
 
   /// columnCount API.
-  static int columnCount(WmlTable table) {
+  static int columnCount(WmlTable table, {bool includeOmitted = false}) {
     var max = table.grid.length;
     for (final WmlTableRow row in table.rows) {
-      var cols = 0;
+      var cols = includeOmitted ? omittedBefore(row) + omittedAfter(row) : 0;
       for (final WmlTableCell cell in row.cells) {
         cols += spanOf(cell);
       }
@@ -569,6 +569,12 @@ abstract final class WordTable {
     }
     return max;
   }
+
+  static int omittedBefore(WmlTableRow row) =>
+      row.gridBefore < 0 ? 0 : row.gridBefore;
+
+  static int omittedAfter(WmlTableRow row) =>
+      row.gridAfter < 0 ? 0 : row.gridAfter;
 
   /// Accepts an independent cell, including horizontal spans.
   static bool canConfigureCellSplit(WmlTable table, int row, int col) =>

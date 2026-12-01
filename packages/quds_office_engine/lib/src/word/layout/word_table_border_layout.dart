@@ -65,16 +65,19 @@ void _applyMergeBorderOverrides(
   List<LaidOutBox> fragments,
   LaidOutBox merged,
   bool terminalSlice,
+  int originRow,
+  int originColumn,
+  WordTableBorderCascade borderCascade,
 ) {
   void add(
-    WmlTableCell cell,
     WmlCellEdge side,
     bool? enabled,
+    WmlCellBorder? border,
     double start,
     double end,
   ) {
     if (enabled == null || end <= start) return;
-    final sections = (merged._mergedCellBorders ??= {}).putIfAbsent(
+    final sections = (merged._cellBorderOverrides ??= {}).putIfAbsent(
       side,
       () => [],
     );
@@ -82,20 +85,37 @@ void _applyMergeBorderOverrides(
       start: _borderCoordinate(start),
       end: _borderCoordinate(end),
       enabled: enabled,
-      border: cell.borders[side],
+      border: border,
     ));
   }
 
   for (final fragment in fragments) {
     final cell = table.rows[fragment.tableRow!].cells[fragment.tableCol!];
     if (cell.vMerge != WmlVMerge.cont) continue;
-    final start = fragment.y;
-    final end = start + fragment.height;
-    add(cell, WmlCellEdge.left, cell.borderLeft, start, end);
-    add(cell, WmlCellEdge.right, cell.borderRight, start, end);
-    if (terminalSlice && identical(fragment, fragments.last)) {
+    final terminal = terminalSlice && identical(fragment, fragments.last);
+    final styled = borderCascade.continuationAt(
+      fragment.tableRow!,
+      fragment.tableCol!,
+      originRow: originRow,
+      originColumn: originColumn,
+      terminal: terminal,
+    );
+    void edge(WmlCellEdge side, bool? direct, double start, double end) {
+      final border = styled[side];
       add(
-        cell,
+        side,
+        WordTableBorderCascade.visible(border) ?? direct,
+        border ?? cell.borders[side],
+        start,
+        end,
+      );
+    }
+
+    final end = fragment.y + fragment.height;
+    edge(WmlCellEdge.left, cell.borderLeft, fragment.y, end);
+    edge(WmlCellEdge.right, cell.borderRight, fragment.y, end);
+    if (terminal) {
+      edge(
         WmlCellEdge.bottom,
         cell.borderBottom,
         merged.x,
@@ -107,13 +127,11 @@ void _applyMergeBorderOverrides(
 
 void _resolveSharedCellBorders(
   WmlTable table,
-  List<Iterable<LaidOutBox>> pageFrames, {
-  required bool collapse,
-  required WordTableBorderCascade borderCascade,
-}) {
+  List<Iterable<LaidOutBox>> pageFrames,
+  WordTableBorderCascade borderCascade,
+) {
   var hasDirectEdges = borderCascade.active;
   for (final row in table.rows) {
-    if (row.gridBefore != 0 || row.gridAfter != 0) collapse = false;
     for (final cell in row.cells) {
       hasDirectEdges |=
           cell.borderTop != null ||
@@ -137,12 +155,10 @@ void _resolveSharedCellBorders(
         continue;
       }
       final shared =
-          collapse &&
-          box.tableCellInsetLeft == 0 &&
-          box.tableCellInsetRight == 0;
-      final overrides = box._mergedCellBorders;
+          box.tableCellInsetLeft == 0 && box.tableCellInsetRight == 0;
+      final overrides = box._cellBorderOverrides;
       if (!shared && overrides == null) continue;
-      box._mergedCellBorders = null;
+      box._cellBorderOverrides = null;
       final cell = table.rows[box.tableRow!].cells[box.tableCol!];
       final styled = borderCascade.at(box.tableRow!, box.tableCol!);
       final left = _borderCoordinate(box.x);

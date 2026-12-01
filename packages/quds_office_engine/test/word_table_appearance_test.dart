@@ -106,7 +106,159 @@ WmlDocument _relativeDocument() => WmlDocument(
   ],
 );
 
+WmlDocument _conditionalGrid({required bool rtl, required bool merged}) {
+  final package = _styledDocument(rtl: rtl).package!;
+  String region(String name, String edge, String color) =>
+      '<w:tblStylePr w:type="$name"><w:tcPr><w:tcBorders>'
+      '<w:$edge w:val="single" w:sz="24" w:color="$color"/>'
+      '</w:tcBorders></w:tcPr></w:tblStylePr>';
+  package
+      .getPart('/word/styles.xml')!
+      .writeText(
+        '<w:styles xmlns:w="$_w"><w:style w:type="table" w:styleId="Child">'
+        '<w:name w:val="Conditional grid"/>'
+        '${region('firstCol', 'start', 'FF0000')}'
+        '${region('lastCol', 'end', '0000FF')}'
+        '${merged ? region('lastRow', 'bottom', '0000FF') : ''}'
+        '${merged ? region('band1Horz', 'insideV', '006600') : region('wholeTable', 'insideH', '006600')}'
+        '</w:style></w:styles>',
+      );
+  String cell(String text, {int span = 1, String merge = ''}) =>
+      '<w:tc><w:tcPr>'
+      '${span > 1 ? '<w:gridSpan w:val="$span"/>' : ''}'
+      '${merge.isNotEmpty ? '<w:vMerge w:val="$merge"/>' : ''}'
+      '</w:tcPr><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:tc>';
+  const omissions =
+      '<w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/></w:trPr>';
+  package
+      .getPart('/word/document.xml')!
+      .writeText(
+        '<w:document xmlns:w="$_w"><w:body>'
+        '<w:tbl><w:tblPr><w:tblStyle w:val="Child"/>'
+        '${rtl ? '<w:bidiVisual/>' : ''}'
+        '<w:tblLook w:val="05E0"/></w:tblPr>'
+        '<w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1700"/>'
+        '<w:gridCol w:w="2200"/><w:gridCol w:w="1300"/></w:tblGrid>'
+        '${merged ? '<w:tr>${cell('Lead', span: 2, merge: 'restart')}${cell('Header', span: 2)}</w:tr>'
+                  '<w:tr>${cell('', span: 2, merge: 'continue')}${cell('Middle', span: 2)}</w:tr>'
+                  '<w:tr>${cell('', span: 2, merge: 'continue')}${cell('Foot', span: 2)}</w:tr>' : '<w:tr>${cell('Lead', span: 2)}${cell('Header', span: 2)}</w:tr>'
+                  '<w:tr>$omissions${cell('Inset', span: 2)}</w:tr>'
+                  '<w:tr>$omissions${cell('Left')}${cell('Right')}</w:tr>'}'
+        '</w:tbl></w:body></w:document>',
+      );
+  return WordDeserializer().read(package);
+}
+
 void main() {
+  for (final rtl in [false, true]) {
+    test(
+      'conditional edges align on omitted grid positions, RTL=$rtl',
+      () async {
+        final doc = _conditionalGrid(rtl: rtl, merged: false);
+        final docx = WordSerializer().writeBytes(doc);
+        final odt = OdtDocumentWriter.writeBytes(doc);
+        final reopened = WordDeserializer().readBytes(docx);
+        for (final source in [doc, reopened]) {
+          final boxes = _cells(source);
+          final header = boxes.first;
+          final inset = boxes.singleWhere((box) => box.tableRow == 1);
+          expect(inset.tableGridCol, 1);
+          expect(inset.width, closeTo(195, .001));
+          final offset = rtl
+              ? header.x + header.width - inset.x - inset.width
+              : inset.x - header.x;
+          expect(offset, closeTo(60, .001));
+          expect(
+            inset.tableBorderSegments().where((edge) => edge.x1 == edge.x2),
+            isEmpty,
+          );
+          final strokes = boxes.expand((box) => box.tableBorderSegments());
+          expect(strokes.where((edge) => edge.color == 'FF0000'), hasLength(1));
+          expect(strokes.where((edge) => edge.color == '0000FF'), hasLength(1));
+          expect(
+            strokes
+                .where((edge) => edge.color == '006600')
+                .map((edge) => edge.x2 - edge.x1),
+            unorderedEquals([195.0, 85.0, 110.0]),
+          );
+        }
+        final odtDoc = await OdtDocumentReader.readBytes(odt);
+        expect(
+          WordTree.paragraphs([
+            _table(odtDoc),
+          ]).map((p) => p.text).where((text) => text.isNotEmpty),
+          ['Lead', 'Header', 'Inset', 'Left', 'Right'],
+        );
+        expect(
+          _cells(odtDoc)
+              .expand((box) => box.tableBorderSegments())
+              .map((edge) => edge.color)
+              .toSet(),
+          {'FF0000', '0000FF', '006600'},
+        );
+        if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+            case final dir? when !rtl) {
+          File('$dir/irregular-style.docx').writeAsBytesSync(docx);
+          File('$dir/irregular-style-odt.odt').writeAsBytesSync(odt);
+          File(
+            '$dir/crisp-irregular-style.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(reopened));
+        }
+      },
+    );
+
+    test(
+      'conditional edges follow a vertical merge and terminal row, RTL=$rtl',
+      () async {
+        final doc = _conditionalGrid(rtl: rtl, merged: true);
+        final docx = WordSerializer().writeBytes(doc);
+        final odt = OdtDocumentWriter.writeBytes(doc);
+        final reopened = WordDeserializer().readBytes(docx);
+        for (final source in [
+          doc,
+          reopened,
+          await OdtDocumentReader.readBytes(odt),
+        ]) {
+          final boxes = _cells(source);
+          final master = boxes.first;
+          final middle = boxes.singleWhere((box) => box.tableRow == 1);
+          final foot = boxes.singleWhere((box) => box.tableRow == 2);
+          final strokes = boxes
+              .expand((box) => box.tableBorderSegments())
+              .toList();
+          expect(master.height, closeTo(foot.y + foot.height - master.y, .001));
+          final start = strokes.singleWhere((edge) => edge.color == 'FF0000');
+          expect(start.y2 - start.y1, closeTo(master.height, .001));
+          expect(
+            start.x1,
+            closeTo(rtl ? master.x + master.width : master.x, .001),
+          );
+          final inner = strokes.singleWhere((edge) => edge.color == '006600');
+          expect(inner.y1, closeTo(middle.y, .001));
+          expect(inner.y2, closeTo(middle.y + middle.height, .001));
+          final bottom = strokes
+              .where((edge) => edge.color == '0000FF' && edge.x1 != edge.x2)
+              .toList();
+          expect(bottom, hasLength(2));
+          expect(
+            bottom.map((edge) => edge.y1),
+            everyElement(closeTo(foot.y + foot.height, .001)),
+          );
+        }
+        expect(_table(reopened).rows.last.cells.first.borderBottom, isNull);
+        if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+            case final dir?) {
+          final name = rtl ? 'merged-style-rtl' : 'merged-style';
+          File('$dir/$name.docx').writeAsBytesSync(docx);
+          File('$dir/$name-odt.odt').writeAsBytesSync(odt);
+          File(
+            '$dir/crisp-$name.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(reopened));
+        }
+      },
+    );
+  }
+
   for (final rtl in [false, true]) {
     test(
       'column-region borders follow logical start and insideH, RTL=$rtl',
@@ -151,6 +303,44 @@ void main() {
       },
     );
   }
+
+  test('tall body rows retain the source table style across page slices', () {
+    final package = _conditionalGrid(rtl: false, merged: false).package!;
+    String region(String name, String color) =>
+        '<w:tblStylePr w:type="$name"><w:tcPr><w:tcBorders>'
+        '<w:top w:val="single" w:sz="24" w:color="$color"/>'
+        '</w:tcBorders></w:tcPr></w:tblStylePr>';
+    package
+        .getPart('/word/styles.xml')!
+        .writeText(
+          '<w:styles xmlns:w="$_w"><w:style w:type="table" w:styleId="Child">'
+          '<w:name w:val="Conditional grid"/>'
+          '${region('firstRow', 'FF00FF')}${region('band1Horz', '009999')}'
+          '</w:style></w:styles>',
+        );
+    final doc = WordDeserializer().read(package);
+    _table(doc).rows[1].cells.single.blocks.addAll([
+      for (var i = 1; i <= 105; i++)
+        WmlParagraph(inlines: [WmlRun(text: 'Line $i')]),
+    ]);
+    final boxes = _cells(doc);
+    final fragments = boxes.where((box) => box.tableRow == 1).toList();
+    expect(fragments.length, greaterThan(1));
+    expect(fragments.first.tableBorderSegments().map((edge) => edge.color), [
+      '009999',
+    ]);
+    expect(
+      fragments.skip(1).expand((box) => box.tableBorderSegments()),
+      isEmpty,
+    );
+    expect(
+      boxes
+          .where((box) => box.tableRow == 0)
+          .expand((box) => box.tableBorderSegments())
+          .map((edge) => edge.color),
+      ['FF00FF', 'FF00FF'],
+    );
+  });
 
   test('conditional edges inherit per side and survive DOCX and ODT', () async {
     final seed = _styledDocument(look: '<w:tblLook w:val="0420"/>');

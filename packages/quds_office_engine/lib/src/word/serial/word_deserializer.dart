@@ -3513,23 +3513,7 @@ class WordDeserializer {
           ..styleColumnBandSize ??= style.columnBandSize
           ..styleFills = Map.unmodifiable(style.fills)
           ..styleRegionBorders = style.regionBorders;
-        if (style.fills.isNotEmpty) {
-          final columns = WordTable.columnCount(table);
-          for (final (r, row) in table.rows.indexed) {
-            var grid = row.gridBefore;
-            for (final cell in row.cells) {
-              final span = WordTable.spanOf(cell);
-              cell.importedStyleFill = WordTable.conditionalFill(
-                table,
-                r,
-                grid,
-                span,
-                columns,
-              );
-              grid += span;
-            }
-          }
-        }
+        if (style.fills.isNotEmpty) WordTable.refreshCellStyleFills(table);
         styledTables.add(table);
       }
       table.properties.importedValues = WordTablePropertyIo.values(

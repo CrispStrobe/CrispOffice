@@ -1583,6 +1583,7 @@ abstract final class OdtDocumentWriter {
             ? props.alignment
             : null,
         collapsingBorders: borders.collapsing,
+        rightToLeft: props.rightToLeft,
       ),
     );
     for (final width in table.grid) {
@@ -1610,7 +1611,7 @@ abstract final class OdtDocumentWriter {
     if (headers > 0) {
       w.writeStartElement('table-header-rows', prefix: 'table');
     }
-    final columns = WordTable.columnCount(table);
+    final columns = WordTable.columnCount(table, includeOmitted: true);
     final formulas = WordTableOdtFormulas.export(
       table,
       separators: layout.document.fieldNumberSeparators,
@@ -1625,7 +1626,7 @@ abstract final class OdtDocumentWriter {
         w,
         BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0),
       );
-      var gridColumn = row.gridBefore;
+      var gridColumn = WordTable.omittedBefore(row);
       for (var index = 0; index < row.cells.length; index++) {
         final cell = row.cells[index];
         final placement = cells.rows[rowIndex][index];
@@ -2024,7 +2025,12 @@ class _OdtTableCells {
       var column = BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0);
       for (final cell in row.cells) {
         final span = cell.gridSpan > 0 ? cell.gridSpan : 1;
-        final placement = _OdtTableCell(span, cell, rowIndex);
+        final placement = _OdtTableCell(
+          span,
+          cell,
+          rowIndex,
+          placements.length,
+        );
         placements.add(placement);
         final key = (column, span);
         if (valid) {
@@ -2055,11 +2061,12 @@ class _OdtTableCells {
 }
 
 class _OdtTableCell {
-  _OdtTableCell(this.columns, this.cell, this.row);
+  _OdtTableCell(this.columns, this.cell, this.row, this.column);
 
   final int columns;
   final WmlTableCell cell;
   final int row;
+  final int column;
   _OdtTableCell? owner;
   int rows = 1;
   bool covered = false;
@@ -2122,23 +2129,52 @@ final class _OdtTableBorderStyles {
       ];
     }
 
+    bool isTerminal(_OdtTableCell placement, _OdtTableCell owner) =>
+        placement.row == owner.row + owner.rows - 1;
     var visible = false;
     final borderCascade = WordTableBorderCascade(table);
+    final continuationStyles =
+        <WmlTableCell, Map<WmlCellEdge, WmlCellBorder>>{};
+    final terminalStyle = <WmlTableCell, WmlCellBorder>{};
+    if (borderCascade.active) {
+      for (final row in placements.rows) {
+        for (final placement in row) {
+          final owner = placement.owner;
+          if (owner == null) continue;
+          final resolved = borderCascade.continuationAt(
+            placement.row,
+            placement.column,
+            originRow: owner.row,
+            originColumn: owner.column,
+            terminal: isTerminal(placement, owner),
+          );
+          if (resolved.isEmpty) continue;
+          continuationStyles[placement.cell] = resolved;
+          // A uniform ODF bottom stroke belongs on the spanning owner.
+          if (resolved[WmlCellEdge.bottom] case final bottom?) {
+            terminalStyle[owner.cell] = bottom;
+          }
+        }
+      }
+    }
+
     for (final row in placements.rows) {
-      for (final (col, placement) in row.indexed) {
+      for (final placement in row) {
         final cell = placement.cell;
         final owner = placement.owner;
         final defaults = owner == null
             ? inheritedSides
             : styles[owner.cell] ??
                   cellSides(owner.cell, inheritedSides, const {});
-        var sides = cellSides(
-          cell,
-          defaults,
-          borderCascade.at(placement.row, col),
-        );
+        final terminal = owner != null && isTerminal(placement, owner);
+        var styled = owner == null
+            ? borderCascade.at(placement.row, placement.column)
+            : continuationStyles[cell] ?? const <WmlCellEdge, WmlCellBorder>{};
+        if (terminalStyle[cell] case final bottom?) {
+          styled = {...styled, WmlCellEdge.bottom: bottom};
+        }
+        var sides = cellSides(cell, defaults, styled);
         if (owner != null) {
-          final terminal = placement.row == owner.row + owner.rows - 1;
           bool differs(int index) =>
               (sides[index] ?? _off) != (defaults[index] ?? _off);
           for (final (index, edge) in OdtTableBorder.edges.indexed) {
@@ -2154,19 +2190,21 @@ final class _OdtTableBorderStyles {
             }
           }
           if (placement.columns > 1) {
-            final right = differs(1) ? sides[1] : null;
+            final tailSide = props.rightToLeft ? 3 : 1;
+            final tail = differs(tailSide) ? sides[tailSide] : null;
             final bottom = terminal && differs(2) ? sides[2] : null;
-            if (right != null || bottom != null) {
+            if (tail != null || bottom != null) {
               coveredTail[cell] = (
                 middle: bottom == null ? null : [null, null, bottom, null],
-                last: [null, right, bottom, null],
+                last: [null, null, bottom, null]..[tailSide] = tail,
               );
               visible |= [
-                right,
+                tail,
                 bottom,
               ].any((stroke) => stroke != null && stroke != _off);
-              // The first covered position owns the left side only.
-              sides = List<_OdtBorderAttribute?>.of(sides)..[1] = defaults[1];
+              // The first covered position owns the logical leading side.
+              sides = List<_OdtBorderAttribute?>.of(sides)
+                ..[tailSide] = defaults[tailSide];
             }
           }
         }
@@ -2867,6 +2905,7 @@ class _OdtLayout {
     double? relativeWidth,
     WmlJustification? alignment,
     bool collapsingBorders = false,
+    bool rightToLeft = false,
   }) {
     final name = 'Tab${tableCount + 1}';
     String styleXml() {
@@ -2903,6 +2942,7 @@ class _OdtLayout {
         ),
       };
       buffer.write(' table:align="$align"');
+      if (rightToLeft) buffer.write(' style:writing-mode="rl-tb"');
       if (collapsingBorders) {
         buffer.write(' table:border-model="collapsing"');
       }

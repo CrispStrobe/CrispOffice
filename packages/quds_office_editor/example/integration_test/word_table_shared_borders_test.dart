@@ -78,6 +78,47 @@ void main() {
     await _expectPaintedGap(tester, document);
   });
 
+  testWidgets('native canvas paints conditional borders on an inset merge', (
+    tester,
+  ) async {
+    const w = OfficeNamespaces.w;
+    final package = OpcPackage.create(OpcPackageKind.word);
+    String region(String name, String color) =>
+        '<w:tblStylePr w:type="$name"><w:tcPr><w:tcBorders>'
+        '<w:insideV w:val="single" w:sz="24" w:color="$color"/>'
+        '</w:tcBorders></w:tcPr></w:tblStylePr>';
+    package
+        .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+        .writeText(
+          '<w:styles xmlns:w="$w"><w:style w:type="table" w:styleId="Inset">'
+          '<w:name w:val="Inset"/>'
+          '${region('firstRow', 'FF0000')}${region('lastRow', '0000FF')}'
+          '</w:style></w:styles>',
+        );
+    package
+        .relationshipsFor('/word/document.xml')
+        .add(type: RelationshipTypes.styles, target: 'styles.xml');
+    package
+        .getPart('/word/document.xml')!
+        .writeText(
+          '<w:document xmlns:w="$w"><w:body>'
+          '<w:tbl><w:tblPr><w:tblStyle w:val="Inset"/>'
+          '<w:tblLook w:val="0660"/></w:tblPr>'
+          '<w:tblGrid>${List.filled(5, '<w:gridCol w:w="1100"/>').join()}</w:tblGrid>'
+          '${[for (var row = 0; row < 3; row++) '<w:tr><w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/>'
+                '<w:trHeight w:val="760" w:hRule="exact"/></w:trPr>'
+                '<w:tc><w:tcPr><w:gridSpan w:val="2"/>'
+                '<w:vMerge w:val="${row == 0 ? 'restart' : 'continue'}"/>'
+                '</w:tcPr><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr>'].join()}'
+          '</w:tbl></w:body></w:document>',
+        );
+    await _expectPaintedGap(
+      tester,
+      WordDeserializer().read(package),
+      vertical: true,
+    );
+  });
+
   testWidgets('native canvas paints compound ODT continuation borders', (
     tester,
   ) async {

@@ -329,6 +329,35 @@ def check_style_region_borders(fixtures, output, word_pdf_dir):
         print(f"{path.name} conditional strokes {strokes}")
 
 
+def check_irregular_style_borders(fixtures, output):
+    for stem, words in [
+        ("irregular-style", ["Lead", "Header", "Inset", "Left", "Right"]),
+        ("merged-style", ["Lead", "Header", "Middle", "Foot"]),
+        ("merged-style-rtl", ["Lead", "Header", "Middle", "Foot"]),
+    ]:
+        paths = [
+            fixtures / f"crisp-{stem}.pdf",
+            output / f"{stem}-odt.pdf",
+            output / f"{stem}.pdf",
+        ]
+        for index, path in enumerate(paths):
+            text = "".join(pdf_text(path).split())
+            assert len(text) == sum(map(len, words)), (path, text)
+            assert all(text.count(word) == 1 for word in words), (path, text)
+            strokes = stroke_extents(path, False)
+            if index == 0 or (index == 1 and stem != "merged-style-rtl"):
+                assert set(strokes) == {"red", "green", "blue"}, (path, strokes)
+                red, green, blue = (strokes[color] for color in ("red", "green", "blue"))
+                if stem == "merged-style-rtl":
+                    assert blue[0] < green[0] < red[0], (path, strokes)
+                else:
+                    assert red[0] < green[0] < blue[1], (path, strokes)
+            if index < 2 and stem.startswith("merged-style"):
+                bands = colored_bands(path, 72, 300)["blue"]
+                assert len(bands) == 1 and len(bands[0]) >= 2, (path, bands)
+            print(f"{path.name} conditional strokes {strokes}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -344,6 +373,7 @@ def main():
     group.add_argument("--odt-asymmetric", action="store_true")
     group.add_argument("--odt-padding", action="store_true")
     group.add_argument("--style-regions", action="store_true")
+    group.add_argument("--irregular-styles", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
@@ -351,6 +381,12 @@ def main():
         output = Path(folder)
         if args.odt_compound:
             names = ["compound-ink.odt", "compound-ink-docx.docx"]
+        elif args.irregular_styles:
+            names = [
+                f"{stem}{suffix}"
+                for stem in ("irregular-style", "merged-style", "merged-style-rtl")
+                for suffix in (".docx", "-odt.odt")
+            ]
         elif args.style_regions:
             names = ["region-ink.docx", "region-ink-odt.odt"]
         elif args.odt_covered:
@@ -404,6 +440,9 @@ def main():
             return
         if args.odt_padding:
             check_local_padding(fixtures, output)
+            return
+        if args.irregular_styles:
+            check_irregular_style_borders(fixtures, output)
             return
         if args.style_regions:
             check_style_region_borders(fixtures, output, args.word_pdf_dir)

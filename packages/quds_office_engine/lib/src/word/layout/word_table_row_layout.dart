@@ -74,6 +74,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   double width,
   int sectionIndex, {
   required _TableSpacing spacing,
+  required WordTableBorderCascade borderCascade,
   required double Function(int page, double top, double bodyHeight)
   repeatHeader,
 }) {
@@ -124,7 +125,13 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
         )
         .._deferredContainedFrames = deferredFrames
         .._deferredContainedVisuals = deferredVisuals
-        .._captureTallCells = (table: rowTable, cells: cells, spacing: spacing)
+        .._captureTallCells = (
+          table: rowTable,
+          cells: cells,
+          spacing: spacing,
+          borderCascade: borderCascade,
+          sourceRow: rowIndex,
+        )
         .._inheritedNoteNumbering = owner._noteNumbering
         .._containedPhysicalSection = owner._containedPhysicalSection ?? section
         .._containedTableDepth = math.max(0, owner._containedTableDepth - 1)
