@@ -6366,7 +6366,7 @@ class _PdfImageBank {
 
   _ColorGlyphImage? colorGlyph(int codePoint) {
     return _glyphImages.putIfAbsent(codePoint, () {
-      const maxGlyphPixels = 2 * 1024 * 1024;
+      const maxGlyphPixels = 4 * 1024 * 1024;
       if (_glyphPixels >= maxGlyphPixels) return null;
       final glyph = resolveColorGlyph?.call(codePoint);
       if (glyph == null) return null;
