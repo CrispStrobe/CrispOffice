@@ -1626,6 +1626,9 @@ abstract final class OfficePdfExport {
     bool isFranklinGothicBook(String? family) =>
         family?.trim().toLowerCase() == 'franklin gothic book';
 
+    bool usesArialTopOnCalibriGrid(SmlCell cell, String? family) =>
+        native15PointCalibriGrid && family == 'arial' && cell.fontSize == 10;
+
     bool nativeInlineLabel(SmlCell cell, String text) {
       if (!authoredRows || !simpleInlineLabel(cell, text)) return false;
       final vertical = book.styles?.verticalAlignAt(cell.styleIndex);
@@ -1639,8 +1642,8 @@ abstract final class OfficePdfExport {
       return vertical == null ||
           (native15PointCalibriGrid &&
               vertical == SmlVAlign.top &&
-              family == 'calibri' &&
-              cell.fontSize == 11 &&
+              (family == 'calibri' && cell.fontSize == 11 ||
+                  usesArialTopOnCalibriGrid(cell, family)) &&
               cell.value is String &&
               (cell.horizontalAlign == SmlHAlign.general ||
                   cell.horizontalAlign == SmlHAlign.left)) ||
@@ -4547,7 +4550,11 @@ abstract final class OfficePdfExport {
                   final baseline =
                       y +
                       switch (vertical) {
-                        SmlVAlign.top => largest,
+                        SmlVAlign.top =>
+                          nativePlain &&
+                                  usesArialTopOnCalibriGrid(stored, family)
+                              ? 11 * scale
+                              : largest,
                         SmlVAlign.center => (spanH + largest * 0.65) / 2,
                         _ =>
                           spanH -

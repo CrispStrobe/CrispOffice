@@ -3723,19 +3723,21 @@ void main() {
     <font><sz val="10"/><name val="Arial"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="4">
+  <cellXfs count="5">
     <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
     <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
     <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
     <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
     final sheet = SmlWorksheet(name: 'Refitted rows', sheetId: 1)
       ..pageSetup = SmlPageSetup(paperSize: 9)
       ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
-      ..importColumnWidth(0, 14)
-      ..importColumnWidth(1, 60);
+      ..importColumnWidth(0, 10)
+      ..importColumnWidth(1, 60)
+      ..importColumnWidth(2, 8);
     final nearFitLimit = List.filled(59, '0').join();
     for (final (row, value) in [
       'Single',
@@ -3800,6 +3802,11 @@ void main() {
       );
     }
     sheet.cellA1('A15').value = 'X';
+    sheet.cellA1('C10')
+      ..styleIndex = 4
+      ..fontFamily = 'Arial'
+      ..fontSize = 10
+      ..value = 'QWW';
     sheet.row(3).nativeLayout = (
       styleIndex: null,
       customFormat: false,
@@ -3872,6 +3879,14 @@ void main() {
     expect(markers[8].y - digitBaselines[2], closeTo(14, 0.01));
     // The final hard break reserves one advance below the visible label.
     expect(markers[9].y - digitBaselines[3], closeTo(28, 0.01));
+    final arial = glyphs.singleWhere((glyph) => glyph.text == 'Q');
+    final ws = glyphs.where((glyph) => glyph.text == 'W').toList();
+    expect(arial.x - markers[9].x, closeTo(420, 0.01));
+    expect(
+      arial.y + arial.size,
+      closeTo(markers[9].y + markers[9].height, 0.01),
+    );
+    expect(ws[1].x - ws[0].x, closeTo(9, 0.01));
     final lastBorderedBaseline = glyphs.singleWhere(
       (glyph) => glyph.text == 'z',
     );
