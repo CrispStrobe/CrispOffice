@@ -3899,6 +3899,12 @@ void main() {
       origin(centered, 'N'),
       closeTo(origin(marks(104, automatic: false), 'N'), .001),
     );
+    wrap.value = ['', ...List<String>.filled(6, 'Line')].join('\n');
+    final leadingBlank = marks(115.2, automatic: true);
+    expect(
+      origin(leadingBlank, 'N'),
+      closeTo(origin(marks(117, automatic: false), 'N'), .001),
+    );
   });
 
   test('automatic row height survives save and refits wrapped print text', () {

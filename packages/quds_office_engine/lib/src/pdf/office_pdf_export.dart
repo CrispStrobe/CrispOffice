@@ -2302,6 +2302,7 @@ abstract final class OfficePdfExport {
       final canCenterRefitCalibri =
           uniformCalibri && usesTallCalibriCache(row, stored);
       var centeredCalibriLines = 0;
+      var centeredCalibriHeight = 0.0;
       var tallestCalibriLines = 0;
       var refittedCalibriHeight = 0.0;
       var refittedHeight = 0.0;
@@ -2350,8 +2351,12 @@ abstract final class OfficePdfExport {
             native &&
             shown.number == null &&
             alignment == SmlVAlign.center;
+        final centeredCalibriLeadingBreak =
+            fitCalibriBreakSpace && shown.text.startsWith('\n');
         final padding = native
-            ? (fitTrailingSpaces || cell.horizontalAlign == SmlHAlign.right
+            ? (fitTrailingSpaces ||
+                      centeredCalibriLeadingBreak ||
+                      cell.horizontalAlign == SmlHAlign.right
                   ? 5
                   : 4)
             : 6;
@@ -2451,7 +2456,6 @@ abstract final class OfficePdfExport {
           if (native &&
               shown.number == null &&
               alignment == SmlVAlign.center &&
-              !shown.text.startsWith('\n') &&
               rich.every(
                 (run) =>
                     run.size == 11 &&
@@ -2459,6 +2463,12 @@ abstract final class OfficePdfExport {
                     run.family?.toLowerCase() == 'calibri',
               )) {
             centeredCalibriLines = math.max(centeredCalibriLines, lines);
+            final advance = nativeLineAdvance(11);
+            // The centered paragraph's initial blank occupies a line in
+            // the content and reserves its leading spacing in the row box.
+            final leadingSpace = centeredCalibriLeadingBreak ? advance - 1 : 0;
+            final height = lines * (advance + 1) - 1.0 + leadingSpace;
+            centeredCalibriHeight = math.max(centeredCalibriHeight, height);
           }
         }
         if (canRefitCalibri) {
@@ -2495,10 +2505,7 @@ abstract final class OfficePdfExport {
           centeredCalibriLines >= 5) {
         // Fit the padded grid pitch around a uniform centered paragraph.
         // The last line shares the bottom boundary with the row.
-        return math.min(
-          409.5,
-          centeredCalibriLines * (nativeLineAdvance(11) + 1) - 1.0,
-        );
+        return math.min(409.5, centeredCalibriHeight);
       }
       return math.min(
         409.5,
@@ -4589,9 +4596,26 @@ abstract final class OfficePdfExport {
                       3,
                     _ => 2,
                   };
+                  final reflowCappedCalibriRich =
+                      cappedCalibriLeadingBlank && native && rich.isNotEmpty;
+                  final calibriLeadingBreak =
+                      reflowCappedCalibriRich ||
+                      (fitCalibriBreakSpace && shown.text.startsWith('\n'));
+                  // Reserve the trailing boundary when fitting a paragraph
+                  // that starts with an empty line.
+                  final trailingNativeInset = calibriLeadingBreak
+                      ? math.max(nativeRightInset, 3)
+                      : nativeRightInset;
                   final rightInset =
-                      (native ? nativeRightInset * scale : 3 * cellInset) +
+                      (native ? trailingNativeInset * scale : 3 * cellInset) +
                       trailingIndent;
+                  // A capped rich paragraph can wrap beyond its printed
+                  // height. Keep the top inset while its final lines clip.
+                  final leadingBlankOrigin =
+                      y +
+                      cellInset -
+                      lineAdvance +
+                      (reflowCappedCalibriRich ? 4 * scale : 0);
                   final plainUnderline =
                       rich.isEmpty &&
                       (styles?.underlineAt(stored.styleIndex) ?? 'none') !=
@@ -4607,7 +4631,7 @@ abstract final class OfficePdfExport {
                         : centeredMixedArial
                         ? y
                         : cappedCalibriLeadingBlank
-                        ? y + cellInset - lineAdvance
+                        ? leadingBlankOrigin
                         : textVertical != null
                         ? y + cellInset
                         : wrap
@@ -4629,7 +4653,9 @@ abstract final class OfficePdfExport {
                     sheetClip: clip,
                     wrapText: !authoredRows || wrap,
                     fitTrailingSpaces:
-                        fitTrailingSpaces || fitCalibriBreakSpace,
+                        fitTrailingSpaces ||
+                        fitCalibriBreakSpace ||
+                        calibriLeadingBreak,
                     // A break after an authored hyphen can use the inset point.
                     hardHyphenOverhang: scaledRichWrap ? scale : 0,
                     bold: stored.fontBold,
