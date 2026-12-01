@@ -6,6 +6,83 @@ import Security
 class AppDelegate: FlutterAppDelegate {
   private var terminationPending = false
 
+  private var mailCacheKeychainChannel: FlutterMethodChannel?
+  private let mailCacheKeychainQueue = DispatchQueue(label: "com.crispoffice.mail-cache-keychain")
+
+  func registerMailCacheKeychainChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard mailCacheKeychainChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/mail_cache_keychain", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "load" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let self,
+            let args = call.arguments as? [String: Any],
+            let profile = args["profile"] as? String,
+            profile.utf8.count == 64,
+            profile.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+            let create = args["createIfMissing"] as? Bool else {
+        result(FlutterError(code: "mail_cache_key_invalid", message: nil, details: nil))
+        return
+      }
+      self.mailCacheKeychainQueue.async {
+        let response = AppDelegate.loadMailCacheKey(profile: profile, create: create)
+        DispatchQueue.main.async { result(response) }
+      }
+    }
+    mailCacheKeychainChannel = channel
+  }
+
+  private static func loadMailCacheKey(profile: String, create: Bool) -> Any? {
+    let attributes: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.crispstrobe.crispoffice.mail-cache-key.v1",
+      kSecAttrAccount as String: profile,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecAttrSynchronizable as String: false,
+    ]
+    var read = attributes
+    read[kSecReturnData as String] = true
+    read[kSecMatchLimit as String] = kSecMatchLimitOne
+    func unavailable() -> FlutterError {
+      FlutterError(code: "mail_cache_key_unavailable", message: nil, details: nil)
+    }
+
+    var stored: CFTypeRef?
+    let initial = SecItemCopyMatching(read as CFDictionary, &stored)
+    if initial == errSecSuccess {
+      guard let key = stored as? Data, key.count == 32 else { return unavailable() }
+      return FlutterStandardTypedData(bytes: key)
+    }
+    guard initial == errSecItemNotFound else { return unavailable() }
+    guard create else { return nil }
+
+    var key = Data(count: 32)
+    defer { key.resetBytes(in: 0..<key.count) }
+    guard key.withUnsafeMutableBytes({ bytes in
+      SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
+    }) == errSecSuccess else { return unavailable() }
+    var insert = attributes
+    insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    insert[kSecValueData as String] = key
+    let write = SecItemAdd(insert as CFDictionary, nil)
+    insert.removeValue(forKey: kSecValueData as String)
+    // An independent app process may have created the key first. Always read
+    // the canonical item back, and never replace the winner's key.
+    guard write == errSecSuccess || write == errSecDuplicateItem else {
+      return unavailable()
+    }
+    stored = nil
+    guard SecItemCopyMatching(read as CFDictionary, &stored) == errSecSuccess,
+          let verified = stored as? Data, verified.count == 32,
+          write == errSecDuplicateItem || verified == key else {
+      return unavailable()
+    }
+    return FlutterStandardTypedData(bytes: verified)
+  }
+
   private var fontCatalogChannel: FlutterMethodChannel?
 
   func registerFontCatalogChannel(binaryMessenger: FlutterBinaryMessenger) {

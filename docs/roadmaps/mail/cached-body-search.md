@@ -160,9 +160,27 @@ again from a plaintext source or validates the already-encrypted database.
 There is no intermediate canonical path that contains an empty database or
 points at the staged copy. The caller must persist the key before cutover.
 
-This library operation is ready for Keychain-backed host activation. The
-shipping app's SQLite selection, signed Keychain access, and cleanup policy
-for historical plaintext exports and backups are separate release steps.
+### Keychain-backed host activation
+
+CrispOffice's native account opener can enable the protected path with
+`--dart-define=CRISPOFFICE_MAIL_ENCRYPTION=true`. The build also needs the
+SQLCipher native asset and signing that permits its private macOS Data
+Protection Keychain. The ordinary debug configuration leaves this option
+off. Cache encryption uses a separate versioned service from provider
+passwords. The cache key is device-only and uses the account fingerprint,
+and key creation uses an atomic add followed by a read-back. If another
+process wins, both processes read the same stored key. A locked Keychain or
+an encrypted profile with a missing key fails closed. The opener checks
+SQLCipher and FTS5 before asking for a key or touching the profile.
+
+Native tests exercise protected opens and migration retries with a
+disposable key provider. Flutter tests cover the channel contract and
+error handling. An installed signed build still needs a Keychain and
+SQLCipher packaging check before rollout. The account opener covers the
+mail cache, drafts and Outbox. The separate durable archive, plaintext
+exports and historical backups have their own storage lifecycles.
+
+[Apple Keychain accessibility attributes](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly)
 
 Run `packages/quds_mail_store/tool/test_native_cipher.sh` to qualify the
 pinned Dart SQLCipher asset in a disposable package configuration. The macOS

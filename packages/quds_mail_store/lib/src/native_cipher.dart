@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -16,6 +17,24 @@ void requireNativeMailCipher(sqlite.Database database) {
   final options = database.select('PRAGMA compile_options');
   if (!options.any((row) => row.values.single == 'ENABLE_FTS5')) {
     throw const MailStoreStorageException(MailProblemCode.unsupported);
+  }
+}
+
+void requireNativeMailCipherCapability() {
+  final probe = sqlite.sqlite3.openInMemory();
+  try {
+    requireNativeMailCipher(probe);
+  } finally {
+    probe.close();
+  }
+}
+
+bool nativeMailDatabaseHasPlaintextHeader(File file) {
+  final input = file.openSync();
+  try {
+    return String.fromCharCodes(input.readSync(16)) == 'SQLite format 3\x00';
+  } finally {
+    input.closeSync();
   }
 }
 

@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store_cipher_migration.dart';
 import 'package:quds_mail_store/quds_mail_store_native.dart';
+import 'package:quds_mail_store/quds_mail_store_protected.dart';
 import 'package:quds_mail_store/src/platform_configuration.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
@@ -411,6 +412,116 @@ void main() {
       } finally {
         await reopened.close();
       }
+    },
+    skip: !hasCipher || !Platform.isMacOS,
+  );
+
+  test(
+    'stock builds reject protected opening before requesting a key',
+    () async {
+      _problem(
+        await openProtectedNativeMailStore(
+          appDirectory: directory,
+          profile: _profile,
+          keyProvider: ({required createIfMissing}) async {
+            fail('An unsupported runtime must not request a vault key');
+          },
+        ),
+        MailProblemCode.unsupported,
+      );
+      expect(directory.listSync(), isEmpty);
+    },
+    skip: hasCipher,
+  );
+
+  test(
+    'protected open creates one durable key and never replaces a missing key',
+    () async {
+      Uint8List? stored;
+      final requests = <bool>[];
+      final issued = <Uint8List>[];
+      Future<MailResult<Uint8List?>> keyProvider({
+        required bool createIfMissing,
+      }) async {
+        requests.add(createIfMissing);
+        if (createIfMissing && stored == null) {
+          stored = Uint8List.fromList(_key);
+        }
+        final copy = stored == null ? null : Uint8List.fromList(stored!);
+        if (copy != null) issued.add(copy);
+        return MailSuccess(copy);
+      }
+
+      Future<MailResult<SqliteMailRepository>> open() =>
+          openProtectedNativeMailStore(
+            appDirectory: directory,
+            profile: _profile,
+            keyProvider: keyProvider,
+          );
+      final fresh = _value(await open());
+      try {
+        await _populate(fresh);
+      } finally {
+        await fresh.close();
+      }
+      final file = File(_databasePath(directory));
+      _expectEncrypted(file);
+      final reopened = _value(await open());
+      try {
+        await _checkContents(reopened);
+      } finally {
+        await reopened.close();
+      }
+      final before = file.readAsBytesSync();
+      stored = null;
+      _problem(await open(), MailProblemCode.permissionDenied);
+      expect(file.readAsBytesSync(), before);
+      expect(requests, [true, false, false]);
+      expect(issued.every((key) => key.every((byte) => byte == 0)), isTrue);
+    },
+    skip: !hasCipher || !Platform.isMacOS,
+  );
+
+  test(
+    'protected open uses the persisted key to resume conversion after the owner closes',
+    () async {
+      final original = _value(
+        await openNativeMailStore(appDirectory: directory, profile: _profile),
+      );
+      var persisted = false;
+      var creations = 0;
+      final requests = <bool>[];
+      Future<MailResult<SqliteMailRepository>> open() =>
+          openProtectedNativeMailStore(
+            appDirectory: directory,
+            profile: _profile,
+            keyProvider: ({required createIfMissing}) async {
+              requests.add(createIfMissing);
+              if (!persisted && createIfMissing) {
+                persisted = true;
+                creations++;
+              }
+              return MailSuccess(persisted ? Uint8List.fromList(_key) : null);
+            },
+          );
+      try {
+        await _populate(original);
+        _problem(await open(), MailProblemCode.conflict);
+        expect(persisted, isTrue);
+        await _checkContents(original);
+      } finally {
+        await original.close();
+      }
+
+      final converted = _value(await open());
+      try {
+        await _checkContents(converted);
+      } finally {
+        await converted.close();
+      }
+      _expectEncrypted(File(_databasePath(directory)));
+      expect(creations, 1);
+      expect(requests, [true, true]);
     },
     skip: !hasCipher || !Platform.isMacOS,
   );

@@ -29,6 +29,8 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     (NSApplication.shared.delegate as? AppDelegate)?.registerMailPasteboardChannel(
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    (NSApplication.shared.delegate as? AppDelegate)?.registerMailCacheKeychainChannel(
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
 
     (NSApplication.shared.delegate as? AppDelegate)?.registerFontCatalogChannel(
       binaryMessenger: flutterViewController.engine.binaryMessenger)

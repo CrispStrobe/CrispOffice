@@ -14,7 +14,6 @@ import 'src/native_cipher.dart';
 import 'src/native_cipher_cutover.dart';
 import 'src/platform_configuration.dart';
 
-const _currentName = 'mail.sqlite3';
 const _candidateName = 'mail.sqlite3.cipher-next';
 const _sidecarSuffixes = ['-wal', '-shm', '-journal'];
 
@@ -98,15 +97,9 @@ MailResult<T> _withProfileOwner<T>(
 ) {
   sqlite.Database? owner;
   try {
-    final probe = sqlite.sqlite3.openInMemory();
-    try {
-      requireNativeMailCipher(probe);
-    } finally {
-      probe.close();
-    }
-
-    final profilePath = p.join(path, 'quds_mail', mailStoreNamespace(profile));
-    final legacy = File(p.join(profilePath, _currentName));
+    requireNativeMailCipherCapability();
+    final profilePath = nativeMailProfileDirectory(path, profile);
+    final legacy = File(p.join(profilePath, nativeMailDatabaseName));
     if (FileSystemEntity.typeSync(legacy.path, followLinks: false) !=
         FileSystemEntityType.file) {
       throw const MailStoreStorageException(MailProblemCode.unavailable);
@@ -143,7 +136,7 @@ File _stage(
   Uint8List key,
 ) {
   final staging = Directory(directory).createTempSync('mail-cipher-stage-');
-  final file = File(p.join(staging.path, _currentName));
+  final file = File(p.join(staging.path, nativeMailDatabaseName));
   try {
     _writeEncryptedSnapshot(file, legacy, profile, key);
     return file;
@@ -165,7 +158,7 @@ NativeMailCipherCutoverResult _cutover(
   void Function(NativeMailCipherCutoverCheckpoint)? faultInjector,
 ) {
   _checkSidecars(source);
-  if (!_isPlaintext(source)) {
+  if (!nativeMailDatabaseHasPlaintextHeader(source)) {
     final check = sqlite.sqlite3.open(
       source.path,
       mode: sqlite.OpenMode.readOnly,
@@ -191,7 +184,8 @@ NativeMailCipherCutoverResult _cutover(
     followLinks: false,
   );
   if (candidateType != FileSystemEntityType.notFound &&
-      (candidateType != FileSystemEntityType.file || _isPlaintext(candidate))) {
+      (candidateType != FileSystemEntityType.file ||
+          nativeMailDatabaseHasPlaintextHeader(candidate))) {
     _conflict();
   }
   for (final suffix in _sidecarSuffixes) {
@@ -208,20 +202,11 @@ NativeMailCipherCutoverResult _cutover(
   replaceNativeMailDatabase(
     directory,
     candidate: _candidateName,
-    current: _currentName,
+    current: nativeMailDatabaseName,
     afterRename: () =>
         faultInjector?.call(NativeMailCipherCutoverCheckpoint.afterRename),
   );
   return NativeMailCipherCutoverResult.promoted;
-}
-
-bool _isPlaintext(File file) {
-  final input = file.openSync();
-  try {
-    return String.fromCharCodes(input.readSync(16)) == 'SQLite format 3\x00';
-  } finally {
-    input.closeSync();
-  }
 }
 
 void _settleLegacy(File file, MailProfileId profile) {

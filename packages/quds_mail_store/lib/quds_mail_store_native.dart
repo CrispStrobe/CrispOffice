@@ -48,17 +48,11 @@ Future<MailResult<SqliteMailRepository>> openNativeMailStore({
       throw const MailStoreStorageException(MailProblemCode.invalidInput);
     }
     if (encryptionKey != null) {
-      final probe = sqlite.sqlite3.openInMemory();
-      try {
-        requireNativeMailCipher(probe);
-      } finally {
-        probe.close();
-      }
+      requireNativeMailCipherCapability();
       key = Uint8List.fromList(encryptionKey);
     }
-    final namespace = mailStoreNamespace(profile);
     final directory = Directory(
-      p.join(appDirectory.path, 'quds_mail', namespace),
+      nativeMailProfileDirectory(appDirectory.path, profile),
     );
     await directory.create(recursive: true);
     owner = sqlite.sqlite3.open(p.join(directory.path, 'owner.sqlite3'));
@@ -67,7 +61,7 @@ Future<MailResult<SqliteMailRepository>> openNativeMailStore({
     final heldOwner = owner;
     executor = OwnerLockedMailExecutor(
       NativeDatabase.createInBackground(
-        File(p.join(directory.path, 'mail.sqlite3')),
+        File(p.join(directory.path, nativeMailDatabaseName)),
         setup: _configureMailDatabase(key),
         readPool: 0,
       ),
