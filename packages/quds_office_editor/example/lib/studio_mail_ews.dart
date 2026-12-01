@@ -117,8 +117,9 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.sharedCredentialStorage,
     this.onAccountNavigation,
     this.inboxTab = false,
+    this.closeInboxTab = false,
     this.inboxActive = true,
-    this.onSessionIdentityChanged,
+    this.claimWorkspaceAccount,
   }) : cloudService = null,
        cloudAuthorizer = null,
        cloudProviderFactory = null,
@@ -144,18 +145,19 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.sharedCredentialStorage,
     this.onAccountNavigation,
     this.inboxTab = false,
+    this.closeInboxTab = false,
     this.inboxActive = true,
-    this.onSessionIdentityChanged,
+    this.claimWorkspaceAccount,
   }) : autoConnectShared = false,
        cloudService = service,
        providerFactory = null;
 
   final bool inboxTab;
+  final bool closeInboxTab;
   final bool inboxActive;
 
-  /// Reports only a verified account identity. Used by the workspace to reuse
-  /// its existing tab when that exact account is selected again.
-  final ValueChanged<MailAccountId?>? onSessionIdentityChanged;
+  /// Reserves the exact account before creating a provider or authenticating.
+  final bool Function(StudioMailDraftAccount)? claimWorkspaceAccount;
 
   final ValueChanged<VoidCallback?>? registerNewItem;
   final StudioStrings strings;
@@ -515,7 +517,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         }
         await target.validateCurrent(directory);
       }
-      return current();
+      if (!current()) return false;
+      if (widget.claimWorkspaceAccount?.call(identity) == false) {
+        setState(() {
+          _busy = false;
+          _error = widget.strings.mailAccountAlreadyOpen;
+        });
+        return false;
+      }
+      return true;
     } on Object catch (error) {
       if (current()) {
         setState(() {
@@ -1075,7 +1085,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _restoreDraftStore(provider, session, lease);
       await _validateActiveAccount();
       if (_current(provider, lease)) {
-        widget.onSessionIdentityChanged?.call(session.account);
         // The selected sign-in intent is fulfilled. Remembering this successful
         // connection may advance its directory revision; later explicit
         // reconnects must not reject that revision as a stale pending choice.
@@ -1274,7 +1283,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final draftStore = _draftStore;
     _draftStore = null;
     _draftIdentity = null;
-    widget.onSessionIdentityChanged?.call(null);
     _connectionTarget = null;
     _connectionDirectory = null;
     _session?.dispose();
@@ -3503,11 +3511,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         isCurrent: current,
         currentAccount: _connected ? _draftIdentity : null,
         sharedCredentialStorage: _sharedStorage,
-        provider: widget.inboxTab ? _providerKind : null,
       );
       if (target == null || !current()) return;
       await target.validateCurrent(directory);
       if (!current()) return;
+      if (widget.inboxTab) {
+        navigate(target);
+        return;
+      }
       saving = true;
       await _saveRetainedDraft();
       saving = false;
@@ -4124,9 +4135,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               ? null
               : _forCurrentConnection(_disconnectFromUi),
         ),
-      if (widget.onClose == null)
+      if (widget.onClose == null || widget.closeInboxTab)
         IconButton(
-          tooltip: widget.strings.close,
+          key: widget.closeInboxTab
+              ? const ValueKey('studio-mail-close-inbox-tab')
+              : null,
+          tooltip: widget.closeInboxTab
+              ? widget.strings.mailCloseInboxTab
+              : widget.strings.close,
           icon: const Icon(Icons.close),
           onPressed: _dialogOpen || _navigating || _routeRetired
               ? null

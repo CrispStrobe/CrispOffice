@@ -157,6 +157,12 @@ class StudioMailDialog extends StatefulWidget {
     this.cloudAuthorizer,
     this.cloudProviderFactory,
     this.enableInboxTabs = false,
+    this.inboxPane = false,
+    this.inboxPaneActive = true,
+    this.inboxPaneGeneration = 0,
+    this.claimWorkspaceAccount,
+    this.openWorkspaceAccount,
+    this.openWorkspaceProvider,
   });
 
   final ValueChanged<VoidCallback?>? registerNewItem;
@@ -197,6 +203,14 @@ class StudioMailDialog extends StatefulWidget {
 
   /// Studio keeps one account host per provider mounted in Inbox tabs.
   final bool enableInboxTabs;
+
+  final bool inboxPane;
+  final bool inboxPaneActive;
+  final int inboxPaneGeneration;
+  final bool Function(StudioMailDraftAccount)? claimWorkspaceAccount;
+  final ValueChanged<StudioMailAccountNavigationTarget>? openWorkspaceAccount;
+  final void Function(MailProviderKind, StudioMailAccountNavigationTarget?)?
+  openWorkspaceProvider;
   final StudioMailRemoteImageLoader Function()? remoteImageLoaderFactory;
 
   /// Creates a fresh client for each connection attempt. Tests use this seam
@@ -251,13 +265,15 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     MailProviderKind.gmail,
     MailProviderKind.graph,
   ];
-  final _providerInboxes = <MailProviderKind, _ProviderInbox>{};
-  MailProviderKind _activeInbox = MailProviderKind.imap;
+  late final _primaryInbox = _ProviderInbox(MailProviderKind.imap);
+  late final _providerInboxes = {MailProviderKind.imap: _primaryInbox};
+  final _extraInboxes = <_ProviderInbox>[];
+  late _ProviderInbox _activeInbox = _primaryInbox;
   int _inboxActivation = 0;
 
   bool get _inboxTabs => widget.enableInboxTabs;
   bool get _imapPaneActive =>
-      !_inboxTabs || _activeInbox == MailProviderKind.imap;
+      widget.inboxPaneActive && (!_inboxTabs || _activeInbox == _primaryInbox);
 
   Widget? _embeddedExchange;
   Completer<StudioMailAccountNavigationTarget?>? _embeddedExchangeResult;
@@ -466,6 +482,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (_navigationTarget case final target?) {
         if (!_credentialMatchesTarget(saved, target)) return;
       }
+      if (widget.inboxPane && _navigationTarget == null) return;
       _applyCredentials(saved);
       adopted = true;
     });
@@ -619,7 +636,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                   )
                   .toList();
         final saved = target == null
-            ? result.catalog!.selectedAccount
+            ? (widget.inboxPane ? null : result.catalog!.selectedAccount)
             : matches.length == 1
             ? matches.single
             : null;
@@ -1633,9 +1650,19 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           userName: email,
         );
       }
-      target?.requireMatches(_imapLocalIdentity(account));
+      final identity = _imapLocalIdentity(account);
+      target?.requireMatches(identity);
       await validateNavigation();
       if (!_currentAttempt(generation)) return;
+      final claim = widget.claimWorkspaceAccount;
+      if ((claim != null && !claim(identity)) ||
+          (_inboxTabs && !_claimInbox(_primaryInbox, identity))) {
+        setState(() {
+          _connecting = false;
+          _error = widget.strings.mailAccountAlreadyOpen;
+        });
+        return;
+      }
       final client =
           widget.clientFactory?.call(account) ??
           mail.MailClient(account, isLogEnabled: false);
@@ -1797,7 +1824,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (identical(_pendingLoader, candidateLoader)) _pendingLoader = null;
       if (!adopted) {
         candidateLoader?.dispose();
-        await _disconnectQuietly(candidate);
+        _transportClosing = Future.wait<void>([
+          _transportClosing,
+          _disconnectQuietly(candidate),
+        ]).then<void>((_) {});
+        await _transportClosing;
       }
     }
   });
@@ -4285,8 +4316,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (!current() || target == null) return;
       await target.validateCurrent(directory);
       if (!current()) return;
-      if (_inboxTabs && target.provider != MailProviderKind.imap) {
-        _activateInbox(target.provider, target: target);
+      if (widget.openWorkspaceAccount case final open?) {
+        open(target);
+        return;
+      }
+      if (_inboxTabs) {
+        _openInbox(target.provider, target: target);
         return;
       }
       final draft = _draft;
@@ -4913,8 +4948,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     while (mounted) {
       final chosenProvider = nextProvider;
       final chosenTarget = nextTarget;
-      if (_inboxTabs && chosenProvider != MailProviderKind.imap) {
-        _activateInbox(chosenProvider, target: chosenTarget);
+      if (widget.openWorkspaceProvider case final open?) {
+        open(chosenProvider, chosenTarget);
+        return false;
+      }
+      if (_inboxTabs) {
+        _openInbox(chosenProvider, target: chosenTarget);
         return false;
       }
       var routeRetired = false;
@@ -5249,6 +5288,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   void _closeMail() {
     if (!mounted || _mailCloseBlocked) return;
+    if (widget.inboxPane) {
+      unawaited(_closeInboxPane());
+      return;
+    }
     final close = widget.onClose;
     if (close != null) {
       close();
@@ -5257,50 +5300,153 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   }
 
-  void _activateInbox(
-    MailProviderKind provider, {
-    StudioMailAccountNavigationTarget? target,
-  }) {
-    if (!_inboxProviders.contains(provider)) {
-      throw StateError('Unsupported Mail workspace inbox.');
-    }
-    if (_activeInbox == provider) return;
-    final existing = _providerInboxes[provider];
-    if (existing != null &&
-        target != null &&
-        target.identity.account != existing.identity) {
-      setState(() => _notice = widget.strings.mailProviderTabInUse);
+  Future<void> _closeInboxPane() async {
+    if (_busy || _dialogOpen || _connecting || _navigationOwnerPending) return;
+    final generation = _sessionGeneration;
+    final draft = _draft;
+    setState(() => _busy = true);
+    try {
+      if (draft != null) {
+        final store = _draftStore;
+        if (store == null) {
+          throw const StudioMailDraftStoreException(
+            MailProblemCode.unavailable,
+          );
+        }
+        await store.save(draft, submissionUncertain: _submissionUncertain);
+      }
+    } on Object {
+      if (_currentAttempt(generation)) {
+        setState(() => _error = widget.strings.mailDraftSaveFailed);
+      }
       return;
+    } finally {
+      if (_currentAttempt(generation)) setState(() => _busy = false);
     }
+    if (!_currentAttempt(generation)) return;
+    await _disconnectFromUi();
+    await _transportClosing;
+    if (mounted &&
+        _sessionGeneration == generation + 1 &&
+        !_mailCloseBlocked &&
+        _client == null &&
+        _pendingClient == null &&
+        _error == null) {
+      widget.onClose?.call();
+    }
+  }
+
+  Iterable<_ProviderInbox> get _openInboxes => [
+    ..._providerInboxes.values,
+    ..._extraInboxes,
+  ];
+
+  _ProviderInbox? _findInbox(MailAccountId account) =>
+      _openInboxes.where((inbox) => inbox.account == account).firstOrNull;
+
+  bool _claimInbox(_ProviderInbox inbox, StudioMailDraftAccount identity) {
+    final existing = _findInbox(identity.account);
+    if (!mounted || existing != null && existing != inbox) return false;
+    if (inbox.account != identity.account) {
+      setState(() => inbox.identity = identity);
+    }
+    return true;
+  }
+
+  void _selectInbox(_ProviderInbox inbox) {
+    if (_activeInbox == inbox) return;
     widget.registerNewItem?.call(null);
     setState(() {
-      if (provider != MailProviderKind.imap && existing == null) {
-        _providerInboxes[provider] = _ProviderInbox(target);
-      }
-      _activeInbox = provider;
+      _activeInbox = inbox;
       _inboxActivation++;
+    });
+    _revealInbox(inbox);
+  }
+
+  void _revealInbox(_ProviderInbox inbox) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _activeInbox != inbox) return;
+      final context = inbox.chipKey.currentContext;
+      if (context == null) return;
+      unawaited(Scrollable.ensureVisible(context, alignment: .5));
     });
   }
 
-  Widget _providerInbox(MailProviderKind provider, _ProviderInbox inbox) {
-    final active = provider == _activeInbox;
-    void close() {
-      if (identical(_providerInboxes[provider], inbox) &&
-          _activeInbox == provider) {
-        _activateInbox(MailProviderKind.imap);
+  void _openInbox(
+    MailProviderKind provider, {
+    StudioMailAccountNavigationTarget? target,
+    bool additional = false,
+  }) {
+    if (!_inboxProviders.contains(provider) ||
+        (target != null && target.provider != provider))
+      return;
+    final primary = _providerInboxes[provider];
+    final existing = target == null
+        ? (additional ? null : primary)
+        : _findInbox(target.identity.account);
+    if (existing != null) {
+      _selectInbox(existing);
+      return;
+    }
+    final inbox = _ProviderInbox(provider, target: target);
+    widget.registerNewItem?.call(null);
+    setState(() {
+      if (primary == null) {
+        _providerInboxes[provider] = inbox;
+      } else {
+        _extraInboxes.add(inbox);
       }
+      _activeInbox = inbox;
+      _inboxActivation++;
+    });
+    _revealInbox(inbox);
+  }
+
+  void _openSavedInbox(StudioMailAccountNavigationTarget target) =>
+      _openInbox(target.provider, target: target);
+
+  Widget _providerInbox(_ProviderInbox inbox) {
+    final active = inbox == _activeInbox;
+    final extra = _extraInboxes.contains(inbox);
+    void close() {
+      if (_activeInbox == inbox) {
+        _selectInbox(_providerInboxes[inbox.provider] ?? _primaryInbox);
+      }
+      if (extra) setState(() => _extraInboxes.remove(inbox));
     }
 
-    void navigate(StudioMailAccountNavigationTarget target) {
-      if (!identical(_providerInboxes[provider], inbox) ||
-          target.provider != provider)
-        return;
-      // The pane has released its session and durable owner before replacement.
-      setState(() => _providerInboxes[provider] = _ProviderInbox(target));
-    }
-
-    void identify(MailAccountId? account) => inbox.identity = account;
+    bool claim(StudioMailDraftAccount identity) => _claimInbox(inbox, identity);
     final register = active ? widget.registerNewItem : null;
+    final provider = inbox.provider;
+    if (provider == MailProviderKind.imap) {
+      return StudioMailDialog(
+        key: ObjectKey(inbox),
+        strings: widget.strings,
+        registerNewItem: register,
+        initialAccount: inbox.target,
+        autoConnectSavedAccount: false,
+        inboxPane: true,
+        inboxPaneActive: active,
+        inboxPaneGeneration: _inboxActivation,
+        claimWorkspaceAccount: claim,
+        openWorkspaceAccount: _openSavedInbox,
+        openWorkspaceProvider: (provider, target) =>
+            _openInbox(provider, target: target),
+        onClose: close,
+        sharedCredentialStorage: _sharedStorage,
+        openConnections: widget.openConnections,
+        credentialStore: widget.credentialStore,
+        credentialSettingsOpener: widget.credentialSettingsOpener,
+        clientFactory: widget.clientFactory,
+        messageLoaderFactory: widget.messageLoaderFactory,
+        accountDiscovery: widget.accountDiscovery,
+        draftStoreFactory: widget.draftStoreFactory,
+        localAccountStore: _localAccounts,
+        archiveWriter: widget.archiveWriter,
+        archiveFolderWriter: widget.archiveFolderWriter,
+        remoteImageLoaderFactory: widget.remoteImageLoaderFactory,
+      );
+    }
     if (provider == MailProviderKind.ews) {
       return StudioMailEwsDialog(
         key: ObjectKey(inbox),
@@ -5309,10 +5455,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         initialAccount: inbox.target,
         autoConnectShared: inbox.target?.sharedExchangeId != null,
         inboxTab: true,
+        closeInboxTab: extra,
         inboxActive: active,
-        onSessionIdentityChanged: identify,
+        claimWorkspaceAccount: claim,
         onClose: close,
-        onAccountNavigation: navigate,
+        onAccountNavigation: _openSavedInbox,
         sharedCredentialStorage: _sharedStorage,
         openConnections: widget.openConnections,
         draftStoreFactory: widget.draftStoreFactory,
@@ -5329,10 +5476,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       registerNewItem: register,
       initialAccount: inbox.target,
       inboxTab: true,
+      closeInboxTab: extra,
       inboxActive: active,
-      onSessionIdentityChanged: identify,
+      claimWorkspaceAccount: claim,
       onClose: close,
-      onAccountNavigation: navigate,
+      onAccountNavigation: _openSavedInbox,
       sharedCredentialStorage: _sharedStorage,
       openConnections: widget.openConnections,
       draftStoreFactory: widget.draftStoreFactory,
@@ -5353,61 +5501,113 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   String _inboxKey(MailProviderKind provider) =>
       provider == MailProviderKind.ews ? 'exchange' : provider.name;
 
-  Widget _inboxPane(MailProviderKind provider) {
-    final active = provider == _activeInbox;
-    final inbox = _providerInboxes[provider];
+  Widget _inboxPane(_ProviderInbox? inbox) {
+    final active = inbox == _activeInbox;
     return ExcludeFocus(
+      key: ObjectKey(inbox),
       excluding: !active,
       child: TickerMode(
         enabled: active,
-        child: provider == MailProviderKind.imap
+        child: inbox == _primaryInbox
             ? _accountPane(context, includeChrome: false)
             : inbox == null
             ? const SizedBox.shrink()
-            : _providerInbox(provider, inbox),
+            : _providerInbox(inbox),
       ),
     );
   }
 
-  Widget _inboxWorkspace(BuildContext context) => Scaffold(
-    backgroundColor: Theme.of(context).colorScheme.surface,
-    body: Column(
-      children: [
-        if (widget.chromeBuilder != null)
-          widget.chromeBuilder!(context)
-        else if (Theme.of(context).platform == TargetPlatform.macOS)
-          const SizedBox(height: 32),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: Wrap(
-              spacing: 6,
-              children: [
-                for (final provider in _inboxProviders)
-                  ChoiceChip(
-                    key: ValueKey(
-                      'studio-mail-${_inboxKey(provider)}-inbox-tab',
-                    ),
-                    label: Text(_inboxLabel(provider)),
-                    selected: provider == _activeInbox,
-                    onSelected: (_) => _activateInbox(provider),
+  Widget _inboxWorkspace(BuildContext context) {
+    final panes = [
+      for (final provider in _inboxProviders) _providerInboxes[provider],
+      ..._extraInboxes,
+    ];
+    return Scaffold(
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      body: Column(
+        children: [
+          if (widget.chromeBuilder != null)
+            widget.chromeBuilder!(context)
+          else if (Theme.of(context).platform == TargetPlatform.macOS)
+            const SizedBox(height: 32),
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
                   ),
+                  child: Row(
+                    spacing: 6,
+                    children: [
+                      for (final provider in _inboxProviders)
+                        KeyedSubtree(
+                          key: _providerInboxes[provider]?.chipKey,
+                          child: ChoiceChip(
+                            key: ValueKey(
+                              'studio-mail-${_inboxKey(provider)}-inbox-tab',
+                            ),
+                            label: Text(
+                              _providerInboxes[provider]?.sender ??
+                                  _inboxLabel(provider),
+                            ),
+                            tooltip: _inboxLabel(provider),
+                            selected:
+                                _providerInboxes[provider] == _activeInbox,
+                            onSelected: (_) => _openInbox(provider),
+                          ),
+                        ),
+                      for (final inbox in _extraInboxes)
+                        ChoiceChip(
+                          key: inbox.chipKey,
+                          label: Text(
+                            inbox.sender ?? _inboxLabel(inbox.provider),
+                          ),
+                          tooltip: _inboxLabel(inbox.provider),
+                          selected: inbox == _activeInbox,
+                          onSelected: (_) => _selectInbox(inbox),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              PopupMenuButton<MailProviderKind>(
+                key: const ValueKey('studio-mail-add-inbox-tab'),
+                tooltip: widget.strings.mailAddInboxTab,
+                icon: const Icon(Icons.add),
+                onSelected: (provider) =>
+                    _openInbox(provider, additional: true),
+                itemBuilder: (_) => [
+                  for (final provider in _inboxProviders)
+                    PopupMenuItem(
+                      key: ValueKey(
+                        'studio-mail-add-${_inboxKey(provider)}-inbox',
+                      ),
+                      value: provider,
+                      child: Text(_inboxLabel(provider)),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          Expanded(
+            child: IndexedStack(
+              index: panes.indexOf(_activeInbox),
+              children: [
+                for (final pane in panes)
+                  if (pane != null)
+                    _inboxPane(pane)
+                  else
+                    const SizedBox.shrink(),
               ],
             ),
           ),
-        ),
-        Expanded(
-          child: IndexedStack(
-            index: _inboxProviders.indexOf(_activeInbox),
-            children: [
-              for (final provider in _inboxProviders) _inboxPane(provider),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -5423,7 +5623,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         ),
       );
     }
-    return _accountPane(context, includeChrome: true);
+    return _accountPane(context, includeChrome: !widget.inboxPane);
   }
 
   Widget _accountPane(BuildContext context, {required bool includeChrome}) {
@@ -5691,6 +5891,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           _mailbox!.path,
           _unreadOnly,
           _inboxActivation,
+          widget.inboxPaneGeneration,
           StudioCredentialStorage.instance.revision,
         );
 
@@ -6169,7 +6370,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           if (!_showSavedMessages)
             command(
               icon: Icons.close,
-              tooltip: widget.strings.close,
+              key: widget.inboxPane
+                  ? const ValueKey('studio-mail-close-inbox-tab')
+                  : null,
+              tooltip: widget.inboxPane
+                  ? widget.strings.mailCloseInboxTab
+                  : widget.strings.close,
               onPressed: _mailCloseBlocked ? null : _closeMail,
             ),
         ],
@@ -7587,8 +7793,13 @@ final class _NativeSubmissionStorage {
 }
 
 final class _ProviderInbox {
-  _ProviderInbox(this.target);
+  _ProviderInbox(this.provider, {this.target});
 
+  final MailProviderKind provider;
   final StudioMailAccountNavigationTarget? target;
-  MailAccountId? identity;
+  StudioMailDraftAccount? identity;
+  final chipKey = GlobalKey();
+
+  MailAccountId? get account => (identity ?? target?.identity)?.account;
+  String? get sender => (identity ?? target?.identity)?.sender;
 }

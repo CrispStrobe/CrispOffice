@@ -8,13 +8,13 @@ mailbox and non-secret server/login details, with a current-account indicator
 and English, German and Arabic controls. Choosing or refreshing the catalog
 does not sign in, retrieve messages, or send mail.
 
-Choose an account, then **Continue to sign in**. Studio saves the current draft
-under its existing account, preserves any uncertain-submission warning, retires
-the previous foreground session and opens the selected provider's setup. The
-destination requires an explicit connection/sign-in action. Cancelling the
-chooser leaves the current account in place; a draft-save failure prevents the
-switch. Native **Close** retains its mounted-pane behavior once pending account
-admission and owner release have settled; it does not perform an account switch.
+Choose an account, then **Continue to sign in**. In the native tabbed
+workspace, this opens a new account tab or focuses its existing tab, while
+the current session stays connected. A new connection requires explicit sign-in.
+In the original single-pane host, Studio saves the current draft and retires
+the previous session before opening another account's setup. Cancelling leaves
+the current account in place.
+
 
 | Provider | Exact route retained by the chooser | Sign-in boundary |
 | --- | --- | --- |
@@ -23,11 +23,12 @@ admission and owner release have settled; it does not perform an account switch.
 | Gmail | Canonical Gmail API endpoint and mailbox identity | Explicit browser authorization with the required application registration. |
 | Microsoft 365 | Canonical Graph endpoint, tenant and mailbox identity | Explicit browser authorization for the selected tenant/account. |
 
-Native Studio can keep IMAP, Exchange, Gmail and Microsoft 365 tabs mounted
-together. Selecting another tab preserves the current session. The release
-rules below still apply when switching accounts within a provider pane, or
-when running the original single-pane host. The [workspace roadmap](account-workspace-and-images.md)
-tracks multiple accounts per provider, workspace restoration and a unified Inbox.
+Native Studio can keep multiple IMAP, Exchange, Gmail and Microsoft 365 accounts
+mounted together. Selecting another tab preserves the current session. The
+release rules below apply when closing an extra tab, disconnecting, replacing
+an account in a pane, or running the original single-pane host. The
+[workspace roadmap](account-workspace-and-images.md) tracks workspace restoration
+and a unified Inbox.
 
 ## Identity, ownership and recovery
 
@@ -39,10 +40,10 @@ tracks multiple accounts per provider, workspace restoration and a unified Inbox
   acquisition. A removed, replaced or revised shortcut requires a fresh
   selection. Stale provider completions and retired dialog callbacks cannot
   restore a previous account or open another route.
-- Keep one active account per provider pane. Drain saved-mailbox observers, pending
-  journal writes and draft-owner release before handing control to another
-  provider. A late owner acquisition is fenced and released before another
-  owner is admitted.
+- Keep one active session per mailbox identity. Drain saved-mailbox
+  observers, pending journal writes and the draft owner before replacing the
+  session. A late owner acquisition is fenced and released before another
+  owner can take over the same account.
 - Retain an observer or owner whose cancellation/close failed. An explicit
   release retry must finish that work before a new target can acquire ownership.
   Hidden pointer/keyboard input and duplicate or late route callbacks remain

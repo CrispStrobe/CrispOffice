@@ -439,6 +439,7 @@ void main() {
     'cloud Inbox tabs retain independent OAuth sessions and readers',
     (tester) async {
       final gmail = _Harness();
+      final extraGmail = _Harness();
       final graph = _Harness()
         ..authorizationGate = Completer<MailResult<MailCloudTokenSource>>();
       final drafts = MemoryStudioMailDrafts();
@@ -461,7 +462,10 @@ void main() {
                   log,
                 }) =>
                     (configuration.service == MailCloudService.gmail
-                            ? gmail
+                            ? configuration.clientId ==
+                                      'test-second-google-client'
+                                  ? extraGmail
+                                  : gmail
                             : graph)
                         .authorize(
                           configuration: configuration,
@@ -473,7 +477,10 @@ void main() {
             cloudProviderFactory:
                 ({required configuration, required tokenSource, log}) =>
                     (configuration.service == MailCloudService.gmail
-                            ? gmail
+                            ? configuration.mailboxAddress ==
+                                      'other@gmail.example'
+                                  ? extraGmail
+                                  : gmail
                             : graph)
                         .create(
                           configuration: configuration,
@@ -559,6 +566,51 @@ void main() {
       expect(gmail.authorizations, 1);
       expect(gmail.provider!.reads, 1);
       expect(graph.authorizations, 1);
+      await tap(_field('studio-mail-add-inbox-tab'));
+      await tap(_field('studio-mail-add-gmail-inbox'));
+      await tester.enterText(
+        _field('cloud-client-id'),
+        'test-second-google-client',
+      );
+      await tester.enterText(
+        _field('cloud-client-secret'),
+        'test-google-secret',
+      );
+      await _connect(tester);
+      expect(
+        extraGmail.authorizations,
+        0,
+        reason: 'duplicate account cannot authorize',
+      );
+      expect(
+        find.text(
+          'This mailbox already has a tab. Use its existing tab to connect.',
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(_field('cloud-mailbox'), 'other@gmail.example');
+      await tap(_field('cloud-connect'));
+      expect(extraGmail.authorizations, 1);
+      expect(extraGmail.provider!.account, isNot(gmail.provider!.account));
+      expect(gmail.provider!.disposals, 0);
+      await tap(_field('studio-mail-gmail-inbox-tab'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      await tap(find.widgetWithText(ChoiceChip, 'other@gmail.example'));
+      await tap(_field('studio-mail-close-inbox-tab'));
+      expect(extraGmail.tokens.disposals, 1);
+      expect(extraGmail.provider!.disposals, 1);
+      expect(gmail.provider!.disposals, 0);
+      expect(
+        find.widgetWithText(ChoiceChip, 'other@gmail.example'),
+        findsNothing,
+      );
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
       expect(tester.takeException(), isNull);
     },
   );

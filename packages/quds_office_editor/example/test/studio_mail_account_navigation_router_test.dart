@@ -628,10 +628,25 @@ void main() {
 
       await selectFromImap(second);
       expect(
+        tester.widget<TextField>(_key('ews-mailbox')).controller!.text,
+        'other@example.test',
+      );
+      expect(fixture.ewsProviders, [ews]);
+      await tester.enterText(_key('ews-password'), 'other-ews-password');
+      await _press(tester, _key('ews-connect'));
+      final otherEws = fixture.ewsProviders.last;
+      expect(fixture.ewsProviders, hasLength(2));
+      expect(otherEws.account, second.account);
+      expect(owners, {
+        _identity('imap').account,
+        _identity('ews').account,
+        second.account,
+      });
+      await _press(tester, _key('studio-mail-imap-inbox-tab'));
+      expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(imapReader),
       );
-      expect(fixture.ewsProviders, [ews]);
       await selectFromImap(_identity('ews'));
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
@@ -640,7 +655,8 @@ void main() {
       expect(ews.reads, 1);
       expect(ews.calls, 3);
       await _press(tester, find.byTooltip(_strings.disconnect));
-      expect(owners, {_identity('imap').account});
+      expect(owners, {_identity('imap').account, second.account});
+      expect(otherEws.lastLease!.isCurrent, isTrue);
       expect(ews.lastLease!.isCurrent, isFalse);
       expect(native.disconnections, 0);
       await _press(tester, _key('studio-mail-imap-inbox-tab'));
@@ -655,6 +671,54 @@ void main() {
       expect(
         fixture.drafts.records[_identity('ews').account.value]!.draft.body,
         'ews private working copy',
+      );
+      const secondCredentials = StudioMailCredentials(
+        email: 'other-imap@example.test',
+        password: 'other-imap-password',
+        imapHost: 'imap.example.test',
+        smtpHost: 'smtp.example.test',
+        manual: true,
+        startTls: false,
+      );
+      final secondImap = StudioMailDraftAccount(
+        provider: 'imap',
+        endpoint: 'imaps://imap.example.test:993',
+        login: secondCredentials.email,
+        sender: secondCredentials.email,
+      );
+      fixture.directory.seed(secondImap);
+      await (fixture.credentials as StudioMailAccountCatalogStore).saveAccount(
+        secondCredentials,
+      );
+      await selectFromImap(secondImap);
+      await _press(tester, find.widgetWithText(FilledButton, _strings.connect));
+      expect(fixture.nativeClients, hasLength(2));
+      expect(fixture.nativeClients.last.account.email, secondCredentials.email);
+      expect(owners, {
+        _identity('imap').account,
+        second.account,
+        secondImap.account,
+      });
+      await _press(tester, _key('studio-mail-imap-inbox-tab'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(imapReader),
+      );
+      expect(native.disconnections, 0);
+      await _press(
+        tester,
+        find.widgetWithText(ChoiceChip, secondCredentials.email),
+      );
+      await _press(tester, _key('studio-mail-close-inbox-tab'));
+      expect(fixture.nativeClients.last.disconnections, 1);
+      expect(owners, {_identity('imap').account, second.account});
+      expect(
+        find.widgetWithText(ChoiceChip, secondCredentials.email),
+        findsNothing,
+      );
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(imapReader),
       );
       expect(tester.takeException(), isNull);
     },

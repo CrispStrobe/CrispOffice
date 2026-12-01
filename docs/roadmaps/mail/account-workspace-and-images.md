@@ -8,10 +8,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 
 ## Current behavior
 
-- Native Studio Mail has **IMAP Inbox**, **Exchange Inbox**, **Gmail** and
-  **Microsoft 365** tabs. Selecting a tab keeps the other sessions open.
-  Each tab retains its own folder, query, reader, drafts and Outbox. Changing
-  the account within a provider still runs the draft-preserving release flow.
+- Native Studio Mail can open multiple accounts for each of IMAP/SMTP,
+  Exchange, Gmail and Microsoft 365. Use **+** in the tab strip to configure
+  another account or the saved account chooser to open an existing account.
+  Each tab retains its own folder, query, reader, drafts and Outbox.
 - IMAP/SMTP has a remembered credential catalog. Exchange can save a
   Mail-entered password with explicit consent after a verified sign-in.
   Choose an Exchange account, select its authentication method and use
@@ -79,29 +79,27 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 
 ## 3. Simultaneous account sessions and inboxes
 
-- Delivered one mounted session per supported provider in native Studio.
-  Open a provider from the tab strip or the saved account chooser. Selecting
-  its exact connected account reuses the tab. Choose a different account from
-  within the provider tab. A cloud authorization completion stays with its
-  original tab even when the user has switched away. Disconnect affects only
-  the selected account. Browser Mail stays account-free.
+- Native Studio uses account identity for tabs. Selecting the same saved
+  account focuses its existing tab, and manual sign-in reserves the same
+  identity before authenticating to keep a second tab from acquiring its
+  connection or draft owner. Extra tabs can close after saving and releasing
+  their account. A cloud sign-in completion stays with its original tab.
+- The tab strip scrolls horizontally. There is no per-provider tab limit.
+  Resource use grows with connected accounts. The saved account directory and
+  IMAP credential catalog still hold up to 100 and 20 entries respectively.
+  IMAP owns the inbox, and SMTP provides outgoing delivery for that account.
+  Different SMTP routes for an identical IMAP mailbox share its inbox identity.
 - The inactive tab does not accept keyboard commands or issue scheduled IMAP
   polls. Hiding an armed Outbox pauses its schedule. Returning preserves its
   saved deadline and requires explicit Resume. An operation already dispatched
   still records its outcome under the original account.
-- The remaining increments add multiple accounts per provider and restore
-  the workspace across app restarts. Cloud authorization still follows its
-  existing explicit sign-in flow.
+- Workspace restoration across app restarts remains open. Cloud authorization
+  follows its existing explicit sign-in flow.
 
-- Extract account-owned connection, repository subscription, draft and
-  Outbox lifecycle from the native and provider panes. Use one shared
-  workspace with stable account and mailbox IDs. Keep adapters for existing
-  hosts and a single session per connected account shared by its views.
-- Show a persistent account/folder tree and allow multiple Inbox tabs to
-  coexist. Tab selection restores each view's message, scroll, sorting and
-  search. Switching tabs neither disconnects nor requests credentials for
-  an existing session. Closing a tab preserves the account and its drafts.
-  Disconnecting or switching credentials drains only that account.
+- Continue extracting reusable account-owned session and subscription logic
+  from the native host. Add more than one folder tab per account and share
+  that account's session across those views. Keep independent navigation state
+  for each folder view and preserve drafts when closing it.
 - Bound work across accounts. Prioritize visible folders, pause idle work,
   apply per-provider rate limits and retry/backoff, and cancel retired
   requests. Keep one bounded synchronization schedule per account and

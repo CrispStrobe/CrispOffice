@@ -11,10 +11,20 @@ extension StudioMailAccountNavigationStrings on StudioStrings {
       _text('IMAP Inbox', 'IMAP-Posteingang', 'بريد IMAP الوارد');
   String get mailExchangeInboxTab =>
       _text('Exchange Inbox', 'Exchange-Posteingang', 'بريد Exchange الوارد');
-  String get mailProviderTabInUse => _text(
-    'That provider tab is already open. Choose the account in that tab.',
-    'Die Registerkarte für diesen Anbieter ist bereits geöffnet. Wählen Sie das Konto dort aus.',
-    'علامة تبويب هذا المزوّد مفتوحة بالفعل. اختر الحساب فيها.',
+  String get mailAddInboxTab => _text(
+    'Add inbox tab',
+    'Posteingang-Tab hinzufügen',
+    'إضافة علامة تبويب للبريد',
+  );
+  String get mailCloseInboxTab => _text(
+    'Close inbox tab',
+    'Posteingang-Tab schließen',
+    'إغلاق علامة تبويب البريد',
+  );
+  String get mailAccountAlreadyOpen => _text(
+    'This mailbox already has a tab. Use its existing tab to connect.',
+    'Für dieses Postfach gibt es bereits einen Tab. Verbinden Sie sich dort.',
+    'لهذا الصندوق علامة تبويب بالفعل. استخدمها للاتصال.',
   );
 
   String get mailAccountNavigationTitle =>
