@@ -135,6 +135,10 @@ extension StudioMailFeedback on StudioStrings {
     '1–100 E-Mail-Adressen ohne Anzeigenamen eingeben, durch Kommas oder Semikolons getrennt.',
     'أدخل من 1 إلى 100 عنوان بريد دون أسماء عرض، وافصل بينها بفواصل أو فواصل منقوطة.',
   );
+  String get mailComposeHelp =>
+      _mailText('Compose help', 'Hilfe zum Verfassen', 'مساعدة إنشاء رسالة');
+  String get mailPasteAttachment =>
+      _mailText('Paste attachment', 'Anhang einfügen', 'لصق مرفق');
   String get mailRecipientListHint => _mailText(
     'Separate email addresses with commas or semicolons.',
     'E-Mail-Adressen durch Kommas oder Semikolons trennen.',

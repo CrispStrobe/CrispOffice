@@ -93,7 +93,9 @@ final class StudioMailFollowUpButton extends StatelessWidget {
   final Iterable<String> senders;
 
   @override
-  Widget build(BuildContext context) => IconButton(
+  Widget build(BuildContext context) => button(context);
+
+  IconButton button(BuildContext context) => IconButton(
     tooltip: strings.mailFollowUpTask,
     icon: const Icon(Icons.add_task_outlined),
     onPressed: subject == null

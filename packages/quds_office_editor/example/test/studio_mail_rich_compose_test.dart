@@ -53,8 +53,9 @@ Future<void> _open(
   await tester.pumpWidget(
     MaterialApp(
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
       home: Scaffold(
@@ -294,9 +295,9 @@ void main() {
       final reopened = saved.last;
       await tester.pumpWidget(const SizedBox.shrink());
       await _open(tester, initial: reopened);
-      final run = _body(tester).document.paragraphs.last.inlines
-          .whereType<WmlRun>()
-          .single;
+      final run = _body(
+        tester,
+      ).document.paragraphs.last.inlines.whereType<WmlRun>().single;
       expect(run.hyperlink, isNull);
       expect(run.properties.color, WordLink.color);
       expect(run.properties.italic, isTrue);
@@ -609,7 +610,7 @@ void main() {
       expect(saved.last.cc, isEmpty);
       expect(saved.last.bcc, template.bcc);
       expect(saved.last.thread.inReplyTo, isNull);
-      expect(saved.last.thread.references, isEmpty);
+      expect(saved.last.thread.references, isNull);
       expect(saved.last.attachments.isEmpty, isTrue);
       expect(tester.widget<IconButton>(_key('undo')).onPressed, isNull);
       await _tap(tester, find.widgetWithText(FilledButton, _strings.send));
@@ -698,7 +699,7 @@ void main() {
       await _open(
         tester,
         language: language,
-        size: const Size(420, 760),
+        size: const Size(340, 760),
         textScale: 1.4,
       );
       final strings = StudioStrings(language);

@@ -4293,17 +4293,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                     excluding: _reader != null && _showMessage,
                     child: _messageList(compact: true),
                   ),
-                  if (_reader != null)
-                    Column(
-                      children: [
-                        _actions(compact: true),
-                        Expanded(
-                          child: StudioMailRemoteMessageView(
-                            controller: _reader!,
-                          ),
-                        ),
-                      ],
-                    ),
+                  if (_reader != null) _messageReader(compact: true),
                 ],
               );
             }
@@ -4315,11 +4305,18 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                     child: Column(
                       children: [
                         Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(
-                            _sender,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                          padding: const EdgeInsetsDirectional.only(start: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _sender,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              _folderArchiveButton(),
+                            ],
                           ),
                         ),
                         Expanded(
@@ -4374,16 +4371,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                     Expanded(
                       child: _reader == null
                           ? Center(child: Text(widget.strings.noMessage))
-                          : Column(
-                              children: [
-                                _actions(compact: false),
-                                Expanded(
-                                  child: StudioMailRemoteMessageView(
-                                    controller: _reader!,
-                                  ),
-                                ),
-                              ],
-                            ),
+                          : _messageReader(compact: false),
                     ),
                   ],
                 ],
@@ -4442,31 +4430,38 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         if (compact)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: DropdownButton<MailMailboxId>(
-              isExpanded: true,
-              value: _mailbox?.id,
-              items: [
-                for (final box in _mailboxes)
-                  DropdownMenuItem(
-                    value: box.id,
-                    child: Text(
-                      box.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: _blocked
-                  ? null
-                  : (id) {
-                      if (id != null) {
-                        unawaited(
-                          _loadHeaders(
-                            _mailboxes.firstWhere((box) => box.id == id),
+            child: Row(
+              children: [
+                Expanded(
+                  child: DropdownButton<MailMailboxId>(
+                    isExpanded: true,
+                    value: _mailbox?.id,
+                    items: [
+                      for (final box in _mailboxes)
+                        DropdownMenuItem(
+                          value: box.id,
+                          child: Text(
+                            box.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                        );
-                      }
-                    },
+                        ),
+                    ],
+                    onChanged: _blocked
+                        ? null
+                        : (id) {
+                            if (id != null) {
+                              unawaited(
+                                _loadHeaders(
+                                  _mailboxes.firstWhere((box) => box.id == id),
+                                ),
+                              );
+                            }
+                          },
+                  ),
+                ),
+                _folderArchiveButton(),
+              ],
             ),
           ),
         Expanded(
@@ -4575,170 +4570,203 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     );
   }
 
-  Widget _actions({required bool compact}) {
+  Widget _messageReader({required bool compact}) {
+    final selected = _selected;
+    return StudioArchiveMessageButton(
+      strings: widget.strings,
+      message: _blocked ? null : _reader?.result.message,
+      origin: MailArchiveOrigin(
+        source: '${widget.cloudService?.name ?? 'Exchange'} · $_sender',
+        folder: _mailbox?.displayName ?? '/',
+        sourceMessageId: switch (selected?.remote) {
+          final MailOpaqueIdentity remote => studioArchiveSourceMessageId(
+            remote.value,
+          ),
+          final MailImapIdentity remote =>
+            'imap:${remote.uidValidity}:${remote.uid}',
+          _ => '',
+        },
+      ),
+      writer: widget.archiveWriter,
+
+      buttonBuilder: (archive) => StudioMailRemoteMessageView(
+        controller: _reader!,
+        compact: compact,
+        messageActions: _messageActions(archive, compact: compact),
+        messageSubject: selected?.envelope.subject,
+      ),
+    );
+  }
+
+  List<MailReaderAction> _messageActions(
+    IconButton archive, {
+    required bool compact,
+  }) {
     final selected = _selected;
     final canChange = selected != null && !_blocked && !_needsRefresh;
     final mailboxGeneration = _mailboxGeneration;
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Wrap(
-        children: [
-          if (compact)
-            IconButton(
-              tooltip: widget.strings.backToMessages,
-              icon: const Icon(Icons.arrow_back),
-              onPressed: () => setState(() => _showMessage = false),
-            ),
-          _folderArchiveButton(),
-          StudioArchiveMessageButton(
-            strings: widget.strings,
-            message: _blocked ? null : _reader?.result.message,
-            origin: MailArchiveOrigin(
-              source: '${widget.cloudService?.name ?? 'Exchange'} · $_sender',
-              folder: _mailbox?.displayName ?? '/',
-              sourceMessageId: switch (selected?.remote) {
-                final MailOpaqueIdentity remote => studioArchiveSourceMessageId(
-                  remote.value,
+    return [
+      for (final button in <IconButton>[
+        if (compact)
+          IconButton(
+            tooltip: widget.strings.backToMessages,
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => setState(() => _showMessage = false),
+          ),
+
+        IconButton(
+          tooltip: widget.strings.reply,
+          icon: const Icon(Icons.reply_outlined),
+          onPressed: _blocked || !_canSend
+              ? null
+              : () => _reply(forward: false),
+        ),
+        IconButton(
+          tooltip: widget.strings.replyAll,
+          icon: const Icon(Icons.reply_all_outlined),
+          onPressed: _blocked || !_canSend
+              ? null
+              : () => _reply(forward: false, replyAll: true),
+        ),
+        IconButton(
+          tooltip: widget.strings.forward,
+          icon: const Icon(Icons.forward_outlined),
+          onPressed: _blocked || !_canSend ? null : () => _reply(forward: true),
+        ),
+        IconButton(
+          tooltip: _isRead(selected) == true
+              ? widget.strings.ewsMarkUnread
+              : widget.strings.markRead,
+          icon: Icon(
+            _isRead(selected) == true
+                ? Icons.mark_email_unread_outlined
+                : Icons.mark_email_read_outlined,
+          ),
+          onPressed: !canChange
+              ? null
+              : () => _apply(
+                  MailSetRead(
+                    id: 'read-${++_serial}',
+                    message: selected.remote,
+                    read: _isRead(selected) != true,
+                  ),
                 ),
-                final MailImapIdentity remote =>
-                  'imap:${remote.uidValidity}:${remote.uid}',
-                _ => '',
-              },
-            ),
-            writer: widget.archiveWriter,
+        ),
+        IconButton(
+          tooltip: _isFlagged(selected) == true
+              ? widget.strings.ewsUnflag
+              : widget.strings.ewsFlag,
+          icon: Icon(
+            _isFlagged(selected) == true ? Icons.flag : Icons.outlined_flag,
           ),
-          StudioMailFollowUpButton(
-            strings: widget.strings,
-            subject: _blocked ? null : selected?.envelope.subject,
-            senders:
-                selected?.envelope.from.map((address) => address.address) ??
-                const [],
-          ),
+          onPressed: !canChange
+              ? null
+              : () => _apply(
+                  MailSetFlagged(
+                    id: 'flag-${++_serial}',
+                    message: selected.remote,
+                    flagged: _isFlagged(selected) != true,
+                  ),
+                ),
+        ),
+        if (_canArchive)
           IconButton(
-            tooltip: widget.strings.reply,
-            icon: const Icon(Icons.reply_outlined),
-            onPressed: _blocked || !_canSend
-                ? null
-                : () => _reply(forward: false),
-          ),
-          IconButton(
-            tooltip: widget.strings.replyAll,
-            icon: const Icon(Icons.reply_all_outlined),
-            onPressed: _blocked || !_canSend
-                ? null
-                : () => _reply(forward: false, replyAll: true),
-          ),
-          IconButton(
-            tooltip: widget.strings.forward,
-            icon: const Icon(Icons.forward_outlined),
-            onPressed: _blocked || !_canSend
-                ? null
-                : () => _reply(forward: true),
-          ),
-          IconButton(
-            tooltip: widget.strings.mailForwardWithAttachments,
-            icon: const Icon(Icons.attach_email_outlined),
-            onPressed: _blocked || !_canSend
-                ? null
-                : () => _reply(forward: true, includeAttachments: true),
-          ),
-          IconButton(
-            tooltip: _isRead(selected) == true
-                ? widget.strings.ewsMarkUnread
-                : widget.strings.markRead,
-            icon: Icon(
-              _isRead(selected) == true
-                  ? Icons.mark_email_unread_outlined
-                  : Icons.mark_email_read_outlined,
-            ),
+            key: const ValueKey('studio-mail-archive-message'),
+            tooltip: widget.strings.mailArchiveMessages,
+            icon: const Icon(Icons.archive_outlined),
             onPressed: !canChange
                 ? null
-                : () => _apply(
-                    MailSetRead(
-                      id: 'read-${++_serial}',
-                      message: selected.remote,
-                      read: _isRead(selected) != true,
-                    ),
-                  ),
+                : () {
+                    if (mailboxGeneration != _mailboxGeneration ||
+                        !identical(selected, _selected)) {
+                      return;
+                    }
+                    unawaited(
+                      _applyBulkAction(
+                        MailBulkFlagAction.archive,
+                        ['ews-message-${selected.id.value}'],
+                        mailboxGeneration: mailboxGeneration,
+                        singleMessage: true,
+                      ),
+                    );
+                  },
           ),
-          IconButton(
-            tooltip: _isFlagged(selected) == true
-                ? widget.strings.ewsUnflag
-                : widget.strings.ewsFlag,
-            icon: Icon(
-              _isFlagged(selected) == true ? Icons.flag : Icons.outlined_flag,
-            ),
-            onPressed: !canChange
-                ? null
-                : () => _apply(
-                    MailSetFlagged(
-                      id: 'flag-${++_serial}',
-                      message: selected.remote,
-                      flagged: _isFlagged(selected) != true,
-                    ),
-                  ),
-          ),
-          if (_canArchive)
-            IconButton(
-              key: const ValueKey('studio-mail-archive-message'),
-              tooltip: widget.strings.mailArchiveMessages,
-              icon: const Icon(Icons.archive_outlined),
-              onPressed: !canChange
-                  ? null
-                  : () {
-                      if (mailboxGeneration != _mailboxGeneration ||
-                          !identical(selected, _selected)) {
-                        return;
-                      }
-                      unawaited(
-                        _applyBulkAction(
-                          MailBulkFlagAction.archive,
-                          ['ews-message-${selected.id.value}'],
-                          mailboxGeneration: mailboxGeneration,
-                          singleMessage: true,
-                        ),
-                      );
-                    },
-            ),
-          PopupMenuButton<MailMailbox>(
-            tooltip: widget.strings.ewsMove,
-            enabled:
-                canChange &&
-                widget.cloudService != MailCloudService.gmail &&
-                _capabilities.supports(MailCapability.move),
-            icon: const Icon(Icons.drive_file_move_outline),
-            itemBuilder: (context) => [
-              for (final box in _mailboxes)
-                if (box.id != _mailbox?.id)
-                  PopupMenuItem(value: box, child: Text(box.displayName)),
-            ],
-            onSelected: (box) {
-              if (selected != null &&
-                  mailboxGeneration == _mailboxGeneration &&
-                  identical(selected, _selected)) {
-                unawaited(
-                  _apply(
-                    MailMove(
-                      id: 'move-${++_serial}',
-                      message: selected.remote,
-                      destination: box.id,
-                    ),
-                  ),
-                );
-              }
-            },
-          ),
-          IconButton(
-            tooltip: _cloud
-                ? widget.strings.mailCloudDelete
-                : widget.strings.ewsDelete,
-            icon: const Icon(Icons.delete_outline),
-            onPressed:
-                canChange && _capabilities.supports(MailCapability.delete)
-                ? _delete
-                : null,
-          ),
+
+        IconButton(
+          tooltip: widget.strings.ewsMove,
+          icon: const Icon(Icons.drive_file_move_outline),
+          onPressed:
+              canChange &&
+                  widget.cloudService != MailCloudService.gmail &&
+                  _capabilities.supports(MailCapability.move) &&
+                  _mailboxes.any((box) => box.id != _mailbox?.id)
+              ? () => _pickMoveDestination(selected, mailboxGeneration)
+              : null,
+        ),
+        IconButton(
+          tooltip: _cloud
+              ? widget.strings.mailCloudDelete
+              : widget.strings.ewsDelete,
+          icon: const Icon(Icons.delete_outline),
+          onPressed: canChange && _capabilities.supports(MailCapability.delete)
+              ? _delete
+              : null,
+        ),
+      ])
+        MailReaderAction.fromButton(button),
+      for (final button in [
+        IconButton(
+          tooltip: widget.strings.mailForwardWithAttachments,
+          icon: const Icon(Icons.attach_email_outlined),
+          onPressed: _blocked || !_canSend
+              ? null
+              : () => _reply(forward: true, includeAttachments: true),
+        ),
+        StudioMailFollowUpButton(
+          strings: widget.strings,
+          subject: _blocked ? null : selected?.envelope.subject,
+          senders:
+              selected?.envelope.from.map((address) => address.address) ??
+              const [],
+        ).button(context),
+        archive,
+      ])
+        MailReaderAction.fromButton(button, secondary: true),
+    ];
+  }
+
+  Future<void> _pickMoveDestination(
+    MailHeaderRecord selected,
+    int generation,
+  ) async {
+    if (!identical(selected, _selected) || generation != _mailboxGeneration)
+      return;
+    final box = await showDialog<MailMailbox>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(widget.strings.ewsMove),
+        children: [
+          for (final box in _mailboxes)
+            if (box.id != _mailbox?.id)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, box),
+                child: Text(box.displayName),
+              ),
         ],
+      ),
+    );
+    if (!mounted ||
+        box == null ||
+        _blocked ||
+        _needsRefresh ||
+        generation != _mailboxGeneration ||
+        !identical(selected, _selected))
+      return;
+    await _apply(
+      MailMove(
+        id: 'move-${++_serial}',
+        message: selected.remote,
+        destination: box.id,
       ),
     );
   }

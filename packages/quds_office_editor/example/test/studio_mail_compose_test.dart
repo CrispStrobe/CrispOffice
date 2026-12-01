@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_mail_compose.dart';
+import 'package:quds_office_studio/studio_mail_rich_strings.dart';
 import 'package:quds_office_studio/studio_mail_strings.dart';
 import 'package:quds_office_studio/studio_mail_submission.dart';
 import 'package:quds_office_studio/studio_mail_threading.dart';
@@ -59,6 +60,29 @@ Future<void> _open(
 }
 
 void main() {
+  testWidgets(
+    'normal compose uses the remaining height and hides help behind one button',
+    (tester) async {
+      await _open(tester, (_) {}, size: const Size(900, 620));
+      final editor = find.byType(QudsWordEditor);
+      expect(tester.getSize(editor).height, greaterThan(300));
+      final to = tester.getRect(_field(strings.to));
+      final label = tester.getRect(find.text('${strings.to}:'));
+      expect(label.right, lessThan(to.right));
+      expect(label.center.dy, closeTo(to.center.dy, 1));
+      expect(find.text(strings.mailRecipientListHint), findsNothing);
+      expect(find.text(strings.mailRichHelp), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('studio-mail-compose-help')));
+      await _pump(tester);
+      expect(
+        find.textContaining(strings.mailRecipientListHint),
+        findsOneWidget,
+      );
+      expect(find.textContaining(strings.mailRichHelp), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final address in <String>[
     '',
     'a@example.invalid,,b@example.invalid',

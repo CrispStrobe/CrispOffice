@@ -201,7 +201,7 @@ void main() {
       expect(reader.presentation.images, hasLength(1));
       expect(find.text('Load external image'), findsOneWidget);
 
-      await tester.tap(find.text('Load all external images'));
+      await tester.tap(find.byTooltip('Load all external images'));
       await tester.pump();
       expect(clients, hasLength(2));
       expect(clients.last.requests.single.url.path, '/first');

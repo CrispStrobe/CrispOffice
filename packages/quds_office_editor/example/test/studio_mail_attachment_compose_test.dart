@@ -223,7 +223,7 @@ void main() {
             .onPressed,
         isNull,
       );
-      expect(tester.widget<TextButton>(find.byKey(_add)).onPressed, isNull);
+      expect(tester.widget<IconButton>(find.byKey(_add)).onPressed, isNull);
       await tester.ensureVisible(find.text(_strings.cancel));
       await tester.tap(find.text(_strings.cancel));
       await _pump(tester);
@@ -279,7 +279,7 @@ void main() {
     );
     await _open(tester, (_) {});
     await _attach(tester);
-    expect(find.text(_strings.mailReadingAttachments), findsOneWidget);
+    expect(find.byTooltip(_strings.mailReadingAttachments), findsOneWidget);
     await tester.ensureVisible(find.text(_strings.cancel));
     await tester.tap(find.text(_strings.cancel));
     await _pump(tester);
@@ -484,7 +484,7 @@ void main() {
         strings: strings,
         size: const Size(390, 720),
       );
-      expect(find.text(strings.mailAddAttachments), findsOneWidget);
+      expect(find.byTooltip(strings.mailAddAttachments), findsOneWidget);
       await _send(tester, strings);
       expect(result!.attachments.items, hasLength(10));
       expect(tester.takeException(), isNull);

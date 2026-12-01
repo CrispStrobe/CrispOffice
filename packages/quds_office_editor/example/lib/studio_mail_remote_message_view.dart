@@ -9,9 +9,15 @@ class StudioMailRemoteMessageView extends StatefulWidget {
     super.key,
     required this.controller,
     this.imageLoaderFactory,
+    this.messageActions = const [],
+    this.messageSubject,
+    this.compact = false,
   });
 
   final MailReaderController controller;
+  final List<MailReaderAction> messageActions;
+  final String? messageSubject;
+  final bool compact;
   final StudioMailRemoteImageLoader Function()? imageLoaderFactory;
 
   @override
@@ -71,6 +77,9 @@ class _StudioMailRemoteMessageViewState
   Widget build(BuildContext context) => MailMessageView(
     controller: widget.controller,
     richHtml: true,
+    compact: widget.compact,
+    messageActions: widget.messageActions,
+    messageSubject: widget.messageSubject,
     onLoadRemoteImages: _pending == null ? _load : null,
     onLoadRemoteImage: _pending == null ? _load : null,
     showLoadAllImages: true,

@@ -2214,9 +2214,7 @@ void main() {
     );
     await tester.tap(find.byTooltip(_strings.ewsMove));
     await _pump(tester);
-    await tester.tap(
-      find.widgetWithText(PopupMenuItem<MailMailbox>, 'Archive'),
-    );
+    await tester.tap(find.widgetWithText(SimpleDialogOption, 'Archive'));
     await _pump(tester);
     expect(
       provider.commands.last,
@@ -2313,12 +2311,8 @@ void main() {
         isNull,
       );
       expect(
-        tester
-            .widget<PopupMenuButton<MailMailbox>>(
-              find.byType(PopupMenuButton<MailMailbox>),
-            )
-            .enabled,
-        isFalse,
+        tester.widget<IconButton>(_iconButton(_strings.ewsMove)).onPressed,
+        isNull,
       );
       expect(provider.submissions, isEmpty);
       expect(provider.commands, isEmpty);

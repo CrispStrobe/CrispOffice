@@ -44,6 +44,8 @@ class MailMessageView extends StatefulWidget {
     this.showLoadAllImages = false,
     this.remoteImagesLoading = false,
     this.richHtml = false,
+    this.messageActions = const [],
+    this.messageSubject,
   });
   final MailReaderController controller;
   final bool compact;
@@ -64,6 +66,12 @@ class MailMessageView extends StatefulWidget {
   /// Render the sanitized HTML body with the bounded rich renderer. Hosts opt
   /// in explicitly; the default text surface remains available for find/copy.
   final bool richHtml;
+
+  /// Account commands shown alongside the shared reader controls.
+  final List<MailReaderAction> messageActions;
+
+  /// Subject from the selected mailbox header when it is available.
+  final String? messageSubject;
 
   @override
   State<MailMessageView> createState() => _MailMessageViewState();
@@ -335,10 +343,10 @@ class _MailMessageViewState extends State<MailMessageView> {
         : line('date', labels.date, labels.formatDate(date), right: true);
     return Container(
       key: const ValueKey('mail-metadata'),
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 3),
       padding: EdgeInsets.symmetric(
         horizontal: widget.compact ? 10 : 12,
-        vertical: 6,
+        vertical: 4,
       ),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: .35),
@@ -370,41 +378,80 @@ class _MailMessageViewState extends State<MailMessageView> {
     );
   }
 
-  Widget _actionsBar(BuildContext context, List<_ReaderAction> actions) =>
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final showLabels = !widget.compact && constraints.maxWidth >= 1000;
-          return SingleChildScrollView(
-            key: const ValueKey('mail-reader-actions'),
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final action in actions)
-                  if (showLabels)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 4),
-                      child: TextButton.icon(
+  Widget _actionsBar(BuildContext context, List<MailReaderAction> actions) {
+    final controller = widget.controller;
+    final result = controller.result;
+    final ordered = [...widget.messageActions, ...actions];
+    final prioritized = [
+      ...ordered.where((action) => !action.secondary),
+      ...ordered.where((action) => action.secondary),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const extent = 36.0;
+        final slots = constraints.maxWidth.isFinite
+            ? (constraints.maxWidth / extent).floor()
+            : prioritized.length;
+        final visible = slots >= prioritized.length
+            ? prioritized.length
+            : (slots - 1).clamp(0, prioritized.length);
+        return Row(
+          key: const ValueKey('mail-reader-actions'),
+          children: [
+            for (final action in prioritized.take(visible))
+              SizedBox.square(
+                dimension: extent,
+                child: IconButton(
+                  key: action.key,
+                  tooltip: action.label,
+                  onPressed: action.onPressed,
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  iconSize: 20,
+                  icon: action.icon,
+                ),
+              ),
+            if (visible < prioritized.length)
+              SizedBox(
+                width: constraints.maxWidth.clamp(0, extent),
+                height: extent,
+                child: PopupMenuButton<(MailParseResult, Key?, String)>(
+                  key: const ValueKey('mail-reader-more'),
+                  tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+                  padding: EdgeInsets.zero,
+                  onSelected: (selection) {
+                    final (openedResult, key, label) = selection;
+                    if (!mounted ||
+                        !identical(openedResult, widget.controller.result))
+                      return;
+                    for (final action in prioritized) {
+                      if (action.key == key && action.label == label) {
+                        action.onPressed?.call();
+                        break;
+                      }
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    for (final action in prioritized.skip(visible))
+                      PopupMenuItem(
                         key: action.key,
-                        onPressed: action.onPressed,
-                        icon: Icon(action.icon, size: 19),
-                        label: Text(action.label),
+                        value: (result, action.key, action.label),
+                        enabled: action.onPressed != null,
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: action.icon,
+                          title: Text(action.label),
+                        ),
                       ),
-                    )
-                  else
-                    IconButton(
-                      key: action.key,
-                      tooltip: action.label,
-                      onPressed: action.onPressed,
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 20,
-                      icon: Icon(action.icon),
-                    ),
-              ],
-            ),
-          );
-        },
-      );
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -428,40 +475,64 @@ class _MailMessageViewState extends State<MailMessageView> {
                 .toSet()
                 .toList(growable: false);
             final labels = controller.labels;
-            final padding = widget.compact ? 12.0 : 20.0;
-            final actions = <_ReaderAction>[
+            final subject = widget.messageSubject?.trim().isNotEmpty == true
+                ? widget.messageSubject!
+                : message?.envelope.subject ?? '';
+            final padding = widget.compact ? 8.0 : 10.0;
+            final actions = <MailReaderAction>[
+              if (rich &&
+                  widget.showLoadAllImages &&
+                  (widget.onLoadRemoteImages != null ||
+                      widget.remoteImagesLoading) &&
+                  presentation.remoteImageUrls.isNotEmpty)
+                MailReaderAction(
+                  key: const ValueKey('mail-load-all-images'),
+                  icon: Icon(
+                    widget.remoteImagesLoading
+                        ? Icons.hourglass_top
+                        : Icons.image_outlined,
+                    size: 20,
+                  ),
+                  label: labels.loadAllExternalImages,
+                  onPressed: widget.onLoadRemoteImages,
+                ),
               if (!rich)
-                _ReaderAction(
+                MailReaderAction(
                   key: const ValueKey('mail-select-all'),
-                  icon: Icons.select_all,
+                  icon: const Icon(Icons.select_all, size: 20),
+                  secondary: true,
                   label: labels.selectAll,
                   onPressed: presentation.text.isEmpty
                       ? null
                       : controller.selectAll,
                 ),
               if (!rich)
-                _ReaderAction(
+                MailReaderAction(
                   key: const ValueKey('mail-copy'),
-                  icon: Icons.copy,
+                  icon: const Icon(Icons.copy, size: 20),
                   label: labels.copySelection,
                   onPressed: controller.selection.isCollapsed
                       ? null
                       : () => unawaited(_copy()),
                 ),
               if (!rich)
-                _ReaderAction(
+                MailReaderAction(
                   key: const ValueKey('mail-find'),
-                  icon: Icons.search,
+                  icon: const Icon(Icons.search, size: 20),
                   label: labels.findInMessage,
                   onPressed: _showFind,
                 ),
               if (result.original != null && widget.onOpenSource != null)
                 for (final view in MailSourceView.values)
-                  _ReaderAction(
+                  MailReaderAction(
                     key: ValueKey('mail-${view.name}'),
-                    icon: view == MailSourceView.source
-                        ? Icons.code
-                        : Icons.data_array,
+                    icon: Icon(
+                      view == MailSourceView.source
+                          ? Icons.code
+                          : Icons.data_array,
+                      size: 20,
+                    ),
+                    secondary: true,
                     label: view == MailSourceView.source
                         ? labels.rawSource
                         : labels.hex,
@@ -471,18 +542,23 @@ class _MailMessageViewState extends State<MailMessageView> {
                       ),
                     ),
                   ),
-              _ReaderAction(
+              MailReaderAction(
                 key: const ValueKey('mail-inspect-headers'),
-                icon: Icons.view_headline,
+                icon: const Icon(Icons.view_headline, size: 20),
+                secondary: true,
                 label: labels.inspectHeaders,
                 onPressed: _inspectHeaders,
               ),
               if (message?.body.html != null && message?.body.plainText != null)
-                _ReaderAction(
+                MailReaderAction(
                   key: const ValueKey('mail-toggle-format'),
-                  icon: controller.preferHtml
-                      ? Icons.text_snippet_outlined
-                      : Icons.html,
+                  icon: Icon(
+                    controller.preferHtml
+                        ? Icons.text_snippet_outlined
+                        : Icons.html,
+                    size: 20,
+                  ),
+                  secondary: true,
                   label: controller.preferHtml
                       ? labels.showPlainText
                       : labels.showStaticHtml,
@@ -517,9 +593,29 @@ class _MailMessageViewState extends State<MailMessageView> {
                               ),
                               const SizedBox(height: 8),
                             ],
+                            _actionsBar(context, actions),
+                            if (message != null || subject.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                ),
+                                child: Semantics(
+                                  header: true,
+                                  child: Text(
+                                    subject.trim().isEmpty
+                                        ? labels.noSubject
+                                        : subject,
+                                    key: const ValueKey('mail-reader-subject'),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
+                                  ),
+                                ),
+                              ),
                             if (message != null)
                               _metadata(context, message.envelope, labels),
-                            _actionsBar(context, actions),
                             if ((_findVisible && !rich) ||
                                 controller.searchQuery.isNotEmpty)
                               Padding(
@@ -608,19 +704,6 @@ class _MailMessageViewState extends State<MailMessageView> {
                                 ),
                               ),
                             const Divider(),
-                            if (rich &&
-                                widget.showLoadAllImages &&
-                                (widget.onLoadRemoteImages != null ||
-                                    widget.remoteImagesLoading) &&
-                                presentation.remoteImageUrls.isNotEmpty)
-                              Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: TextButton.icon(
-                                  onPressed: widget.onLoadRemoteImages,
-                                  icon: const Icon(Icons.image_outlined),
-                                  label: Text(labels.loadAllExternalImages),
-                                ),
-                              ),
                             if (!presentation.rejected)
                               if (rich)
                                 MailHtmlMessageBody(
@@ -863,16 +946,30 @@ class _CidImageState extends State<_CidImage> {
   }
 }
 
-final class _ReaderAction {
-  const _ReaderAction({
-    required this.key,
+/// A labeled command that can move from the reader toolbar to its menu.
+final class MailReaderAction {
+  const MailReaderAction({
+    this.key,
     required this.icon,
     required this.label,
-    this.onPressed,
+    required this.onPressed,
+    this.secondary = false,
   });
 
-  final Key key;
-  final IconData icon;
+  factory MailReaderAction.fromButton(
+    IconButton button, {
+    bool secondary = false,
+  }) => MailReaderAction(
+    key: button.key,
+    icon: button.icon,
+    label: button.tooltip!,
+    onPressed: button.onPressed,
+    secondary: secondary,
+  );
+
+  final Key? key;
+  final Widget icon;
   final String label;
   final VoidCallback? onPressed;
+  final bool secondary;
 }

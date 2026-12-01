@@ -6746,21 +6746,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                       Expanded(
                         child: _reader == null
                             ? Center(child: Text(widget.strings.noMessage))
-                            : Column(
-                                children: <Widget>[
-                                  _messageActions(),
-                                  Expanded(
-                                    child: MailMessageView(
-                                      controller: _reader!,
-                                      richHtml: true,
-                                      onLoadRemoteImage: _remoteImagesLoading
-                                          ? null
-                                          : _loadRemoteImages,
-                                      remoteImagesLoading: _remoteImagesLoading,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                            : _messageReader(),
                       ),
                     ],
                   ],
@@ -6983,9 +6969,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   }
 
-  Widget _tagsAction() {
+  IconButton? _tagsAction() {
     if (_selected == null || _mailboxCapture?.store is! StudioMailTagStore) {
-      return const SizedBox.shrink();
+      return null;
     }
     return IconButton(
       key: const ValueKey('studio-mail-tags'),
@@ -6997,7 +6983,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     );
   }
 
-  Widget _archiveMessageAction() {
+  IconButton _archiveMessageAction() {
     final message = _selected;
     final generation = _mailboxGeneration;
     return IconButton(
@@ -7023,117 +7009,135 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     );
   }
 
-  Widget _messageActions() => Align(
-    alignment: AlignmentDirectional.centerEnd,
-    child: Wrap(
-      children: <Widget>[
-        StudioArchiveMessageButton(
-          strings: widget.strings,
-          message: _busy ? null : _reader?.result.message,
-          origin: MailArchiveOrigin(
-            source: _account?.email ?? 'IMAP',
-            folder: _messageMailbox?.path ?? '/',
-            sourceMessageId:
-                'imap:${_messageMailbox?.uidValidity ?? 0}:${_selected?.uid ?? 0}',
-          ),
-          writer: widget.archiveWriter,
-        ),
-        StudioMailFollowUpButton(
-          strings: widget.strings,
-          subject: _busy || _dialogOpen || _selected == null
-              ? null
-              : _selected!.decodeSubject() ?? '',
-          senders: _selected?.from?.map((address) => address.email) ?? const [],
-        ),
-        _tagsAction(),
-        IconButton(
-          onPressed: _busy ? null : _reply,
-          tooltip: widget.strings.reply,
-          icon: const Icon(Icons.reply_outlined),
-        ),
-        IconButton(
-          onPressed: _busy ? null : _replyAll,
-          tooltip: widget.strings.replyAll,
-          icon: const Icon(Icons.reply_all_outlined),
-        ),
-        IconButton(
-          onPressed: _busy ? null : _forward,
-          tooltip: widget.strings.forward,
-          icon: const Icon(Icons.forward_outlined),
-        ),
-        IconButton(
-          onPressed: _busy ? null : _forwardWithAttachments,
-          tooltip: widget.strings.mailForwardWithAttachments,
-          icon: const Icon(Icons.attach_email_outlined),
-        ),
-        if (_messageLoader is StudioMailMessageActions) ...[
-          IconButton(
-            onPressed:
-                _busy || _dialogOpen || _needsRefresh || _selected == null
-                ? null
-                : () => _changeMessageFlags(
-                    read: _observedRead(_selected!) != true,
-                  ),
-            tooltip: _selected != null && _observedRead(_selected!) == true
-                ? widget.strings.ewsMarkUnread
-                : widget.strings.markRead,
-            icon: Icon(
-              _selected != null && _observedRead(_selected!) == true
-                  ? Icons.mark_email_unread_outlined
-                  : Icons.mark_email_read_outlined,
-            ),
-          ),
-          IconButton(
-            onPressed:
-                _busy || _dialogOpen || _needsRefresh || _selected == null
-                ? null
-                : () => _changeMessageFlags(
-                    flagged: _observedFlagged(_selected!) != true,
-                  ),
-            tooltip: _selected != null && _observedFlagged(_selected!) == true
-                ? widget.strings.ewsUnflag
-                : widget.strings.ewsFlag,
-            icon: Icon(
-              _selected != null && _observedFlagged(_selected!) == true
-                  ? Icons.flag
-                  : Icons.outlined_flag,
-            ),
-          ),
-        ] else
-          IconButton(
-            onPressed: _busy || _dialogOpen || (_selected?.isSeen ?? true)
-                ? null
-                : _markRead,
-            tooltip: widget.strings.markRead,
-            icon: const Icon(Icons.mark_email_read_outlined),
-          ),
-        if (_messageLoader is StudioMailMembershipActions &&
-            _messageLoader is StudioMailMailboxRecords) ...[
-          if (_membershipCapabilities.supports(MailCapability.move))
-            _archiveMessageAction(),
-          IconButton(
-            key: const ValueKey('studio-mail-move-message'),
-            tooltip: widget.strings.mailMoveMessage,
-            icon: const Icon(Icons.drive_file_move_outline),
-            onPressed:
-                _busy || _dialogOpen || _needsRefresh || _selected == null
-                ? null
-                : () => _organizeSelected(delete: false),
-          ),
-          IconButton(
-            key: const ValueKey('studio-mail-delete-message'),
-            tooltip: widget.strings.mailMarkDeleted,
-            icon: const Icon(Icons.delete_outline),
-            onPressed:
-                _busy || _dialogOpen || _needsRefresh || _selected == null
-                ? null
-                : () => _organizeSelected(delete: true),
-          ),
-        ],
-        const SizedBox(width: 8),
-      ],
+  Widget _messageReader({bool compact = false}) => StudioArchiveMessageButton(
+    strings: widget.strings,
+    message: _busy ? null : _reader?.result.message,
+    origin: MailArchiveOrigin(
+      source: _account?.email ?? 'IMAP',
+      folder: _messageMailbox?.path ?? '/',
+      sourceMessageId:
+          'imap:${_messageMailbox?.uidValidity ?? 0}:${_selected?.uid ?? 0}',
+    ),
+    writer: widget.archiveWriter,
+    buttonBuilder: (archive) => MailMessageView(
+      controller: _reader!,
+      compact: compact,
+      richHtml: true,
+      messageActions: _messageActions(archive, compact: compact),
+      messageSubject: _selected?.decodeSubject(),
+      onLoadRemoteImage: _remoteImagesLoading ? null : _loadRemoteImages,
+      onLoadRemoteImages: _remoteImagesLoading ? null : _loadRemoteImages,
+      showLoadAllImages: true,
+      remoteImagesLoading: _remoteImagesLoading,
     ),
   );
+
+  List<MailReaderAction> _messageActions(
+    IconButton archive, {
+    required bool compact,
+  }) => [
+    for (final button in <IconButton>[
+      if (compact)
+        IconButton(
+          onPressed: () => setState(() => _showCompactMessage = false),
+          tooltip: widget.strings.backToMessages,
+          icon: const Icon(Icons.arrow_back),
+        ),
+      IconButton(
+        onPressed: _busy ? null : _reply,
+        tooltip: widget.strings.reply,
+        icon: const Icon(Icons.reply_outlined),
+      ),
+      IconButton(
+        onPressed: _busy ? null : _replyAll,
+        tooltip: widget.strings.replyAll,
+        icon: const Icon(Icons.reply_all_outlined),
+      ),
+      IconButton(
+        onPressed: _busy ? null : _forward,
+        tooltip: widget.strings.forward,
+        icon: const Icon(Icons.forward_outlined),
+      ),
+      if (_messageLoader is StudioMailMessageActions) ...[
+        IconButton(
+          onPressed: _busy || _dialogOpen || _needsRefresh || _selected == null
+              ? null
+              : () => _changeMessageFlags(
+                  read: _observedRead(_selected!) != true,
+                ),
+          tooltip: _selected != null && _observedRead(_selected!) == true
+              ? widget.strings.ewsMarkUnread
+              : widget.strings.markRead,
+          icon: Icon(
+            _selected != null && _observedRead(_selected!) == true
+                ? Icons.mark_email_unread_outlined
+                : Icons.mark_email_read_outlined,
+          ),
+        ),
+        IconButton(
+          onPressed: _busy || _dialogOpen || _needsRefresh || _selected == null
+              ? null
+              : () => _changeMessageFlags(
+                  flagged: _observedFlagged(_selected!) != true,
+                ),
+          tooltip: _selected != null && _observedFlagged(_selected!) == true
+              ? widget.strings.ewsUnflag
+              : widget.strings.ewsFlag,
+          icon: Icon(
+            _selected != null && _observedFlagged(_selected!) == true
+                ? Icons.flag
+                : Icons.outlined_flag,
+          ),
+        ),
+      ] else
+        IconButton(
+          onPressed: _busy || _dialogOpen || (_selected?.isSeen ?? true)
+              ? null
+              : _markRead,
+          tooltip: widget.strings.markRead,
+          icon: const Icon(Icons.mark_email_read_outlined),
+        ),
+      if (_messageLoader is StudioMailMembershipActions &&
+          _messageLoader is StudioMailMailboxRecords) ...[
+        if (_membershipCapabilities.supports(MailCapability.move))
+          _archiveMessageAction(),
+        IconButton(
+          key: const ValueKey('studio-mail-move-message'),
+          tooltip: widget.strings.mailMoveMessage,
+          icon: const Icon(Icons.drive_file_move_outline),
+          onPressed: _busy || _dialogOpen || _needsRefresh || _selected == null
+              ? null
+              : () => _organizeSelected(delete: false),
+        ),
+        IconButton(
+          key: const ValueKey('studio-mail-delete-message'),
+          tooltip: widget.strings.mailMarkDeleted,
+          icon: const Icon(Icons.delete_outline),
+          onPressed: _busy || _dialogOpen || _needsRefresh || _selected == null
+              ? null
+              : () => _organizeSelected(delete: true),
+        ),
+      ],
+    ])
+      MailReaderAction.fromButton(button),
+    for (final button in [
+      IconButton(
+        onPressed: _busy ? null : _forwardWithAttachments,
+        tooltip: widget.strings.mailForwardWithAttachments,
+        icon: const Icon(Icons.attach_email_outlined),
+      ),
+      if (_tagsAction() case final tags?) tags,
+      StudioMailFollowUpButton(
+        strings: widget.strings,
+        subject: _busy || _dialogOpen || _selected == null
+            ? null
+            : _selected!.decodeSubject() ?? '',
+        senders: _selected?.from?.map((address) => address.email) ?? const [],
+      ).button(context),
+      archive,
+    ])
+      MailReaderAction.fromButton(button, secondary: true),
+  ];
 
   bool? _observedRead(mail.MimeMessage message) {
     final confirmed = _confirmedFlags[message];
@@ -7373,38 +7377,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           ],
         ),
       ),
-      if (_reader != null)
-        Column(
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  onPressed: () => setState(() => _showCompactMessage = false),
-                  tooltip: widget.strings.backToMessages,
-                  icon: const Icon(Icons.arrow_back),
-                ),
-                Expanded(
-                  child: Text(
-                    _selected?.decodeSubject() ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-            _messageActions(),
-            Expanded(
-              child: MailMessageView(
-                controller: _reader!,
-                richHtml: true,
-                onLoadRemoteImage: _remoteImagesLoading
-                    ? null
-                    : _loadRemoteImages,
-                remoteImagesLoading: _remoteImagesLoading,
-              ),
-            ),
-          ],
-        ),
+      if (_reader != null) _messageReader(compact: true),
     ],
   );
 }

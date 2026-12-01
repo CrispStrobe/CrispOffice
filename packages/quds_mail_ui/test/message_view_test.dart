@@ -156,6 +156,49 @@ void main() {
     );
   }
 
+  testWidgets(
+    'reader shows the subject and moves lower priority commands into More',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(340, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = MailReaderController(result: mailFixture());
+      addTearDown(controller.dispose);
+      var dispatched = 0;
+      await tester.pumpWidget(
+        _app(
+          MailMessageView(
+            controller: controller,
+            messageActions: [
+              MailReaderAction(
+                key: const ValueKey('fixture-secondary'),
+                icon: const Icon(Icons.history),
+                label: 'Fixture history',
+                onPressed: () => dispatched++,
+                secondary: true,
+              ),
+              for (var index = 0; index < 7; index++)
+                MailReaderAction(
+                  icon: const Icon(Icons.reply),
+                  label: 'Primary $index',
+                  onPressed: () {},
+                ),
+            ],
+          ),
+        ),
+      );
+      final subject = find.byKey(const ValueKey('mail-reader-subject'));
+      expect(tester.widget<Text>(subject).data, 'Fixture subject');
+      expect(find.byTooltip('Primary 0'), findsOneWidget);
+      expect(find.byTooltip('Fixture history'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('mail-reader-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('fixture-secondary')));
+      await tester.pumpAndSettle();
+      expect(dispatched, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('shows envelope metadata and opens raw headers', (tester) async {
     final raw = utf8.encode(
       'From: Alice <alice@example.test>\r\n'
