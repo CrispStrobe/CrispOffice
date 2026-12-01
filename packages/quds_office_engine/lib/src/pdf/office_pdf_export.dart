@@ -2704,12 +2704,7 @@ abstract final class OfficePdfExport {
 
     double? refitCalibriPrintRow(int row) {
       final sourceRow = sheet.rows[row];
-      final borders = sourceRow?.nativeLayout;
-      if (sourceRow == null ||
-          borders?.thickTop == true ||
-          borders?.thickBottom == true) {
-        return null;
-      }
+      if (sourceRow == null) return null;
       var tallest = 0;
       for (final cell in sourceRow.cells.values) {
         if (cell.fontSize > 11) return null;
@@ -2782,9 +2777,14 @@ abstract final class OfficePdfExport {
         tallest = math.max(tallest, lines);
       }
       if (tallest == 0) return null;
-      // The printed row reserves 15 points per wrapped line, with a
-      // shared boundary point for a multiline paragraph.
-      return math.min(409.5, (tallest == 1 ? 15 : tallest * 15 - 1).toDouble());
+      // Wrapped rows share a boundary point across the block. Each
+      // thick horizontal edge reserves one point, even on a shorter cell.
+      final borders = sourceRow.nativeLayout;
+      final edgeAllowance =
+          (borders?.thickTop == true ? 1 : 0) +
+          (borders?.thickBottom == true ? 1 : 0);
+      final height = math.max(15, tallest * 15 - 1 + edgeAllowance);
+      return math.min(409.5, height.toDouble());
     }
 
     double printRowHeight(int row) {
@@ -4736,12 +4736,13 @@ abstract final class OfficePdfExport {
                       family == 'calibri' &&
                       textVertical == SmlVAlign.bottom &&
                       refittedCalibriRows.contains(r);
-                  // The last line of an auto-fitted Calibri bottom label
-                  // uses the same three-point baseline inset as the grid.
-                  final authoredLineBottom =
-                      refittedCalibriBottom ||
-                          fittedRichHeading ||
-                          compactFittedHeading
+                  // A thick bottom edge also moves the final wrapped
+                  // baseline two points inward, including neighboring cells.
+                  final calibriBottomInset =
+                      sheet.rows[r]?.nativeLayout?.thickBottom == true ? 5 : 3;
+                  final authoredLineBottom = refittedCalibriBottom
+                      ? y + spanH - calibriBottomInset * scale
+                      : fittedRichHeading || compactFittedHeading
                       ? y + spanH - 3 * scale
                       : scaledArialBottom
                       ? y +

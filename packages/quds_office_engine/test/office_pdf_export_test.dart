@@ -3774,7 +3774,38 @@ void main() {
       ..fontSize = 10
       ..wrapText = true
       ..value = 'Center';
-    sheet.cellA1('A10').value = 'X';
+    for (final (offset, (top, bottom, value, style)) in [
+      (false, true, 'single', 1),
+      (false, true, 'first\nsecond', 1),
+      (true, true, 'double\nedge', 1),
+      (true, false, 'upper\nedge', 1),
+      (false, true, 'lower\nzither', 2),
+    ].indexed) {
+      final row = offset + 10;
+      sheet.row(row - 1).nativeLayout = (
+        styleIndex: null,
+        customFormat: false,
+        thickTop: top,
+        thickBottom: bottom,
+      );
+      sheet.cellA1('A$row').value = 'X';
+      sheet.cellA1('B$row')
+        ..styleIndex = style
+        ..wrapText = true
+        ..value = value;
+      sheet.importRowHeight(
+        row - 1,
+        SmlWorksheet.rowHeightFromExcel(60.75),
+        automatic: true,
+      );
+    }
+    sheet.cellA1('A15').value = 'X';
+    sheet.row(3).nativeLayout = (
+      styleIndex: null,
+      customFormat: false,
+      thickTop: false,
+      thickBottom: true,
+    );
     for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
       sheet.importRowHeight(
         row,
@@ -3805,9 +3836,9 @@ void main() {
     ).displayList(0);
     final runs = display.runs;
     final markers = runs.where((run) => run.text == 'X').toList();
-    expect(markers, hasLength(10));
+    expect(markers, hasLength(15));
     expect(
-      List.generate(9, (i) => markers[i + 1].y - markers[i].y),
+      List.generate(14, (i) => markers[i + 1].y - markers[i].y),
       orderedEquals(
         [
           15,
@@ -3819,6 +3850,11 @@ void main() {
           44,
           29,
           44,
+          15,
+          30,
+          31,
+          30,
+          30,
         ].map((points) => closeTo(points, 0.01)),
       ),
     );
@@ -3836,6 +3872,10 @@ void main() {
     expect(markers[8].y - digitBaselines[2], closeTo(14, 0.01));
     // The final hard break reserves one advance below the visible label.
     expect(markers[9].y - digitBaselines[3], closeTo(28, 0.01));
+    final lastBorderedBaseline = glyphs.singleWhere(
+      (glyph) => glyph.text == 'z',
+    );
+    expect(markers.last.y - lastBorderedBaseline.y, closeTo(16, 0.01));
     for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
       expect(book.firstSheet.hasImportedAutomaticRowHeight(row), isTrue);
       expect(
