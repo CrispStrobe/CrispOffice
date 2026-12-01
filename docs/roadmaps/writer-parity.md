@@ -1323,13 +1323,38 @@ with `CRISP_WRITER_SHARED_BORDER_DIR`. Run
 `tool/office-validation/test_writer_shared_borders_live.py --odt-span-styles`
 to compare CrispOffice PDF with LibreOffice rendering.
 
+### Spaced ODT tables and independent facing borders
+
+- ODT export and reopen keep numeric cell spacing and split border sections
+  together. The CrispOffice spacing extension records the resolved table
+  default and the row overrides, including zero. Rows with zero spacing
+  continue to collapse facing strokes in a mixed-spacing Word table.
+  DOCX conversion retains the effective spacing as native table and row
+  properties.
+- Native ODT tables with the separating model keep both facing strokes
+  inside their respective cells. This works at zero numeric spacing in the
+  editor, the PDF, and ODT export.
+  [ODF 1.3 border model](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+- LibreOffice matched the two facing strokes in the native separating
+  fixture. In the spaced fixture it flattened the spanning stroke and
+  painted the neighboring stroke independently. Its ODT resave kept
+  the numeric table default and dropped the row overrides.
+- Passed 588 engine tests, 61 editor tests, 11 Studio export tests, and six
+  native macOS canvas tests, including pixel checks on a spaced ODT merge.
+
+Generate `independent-edges.odt` and `spaced-conditional.odt` through
+`test/odt_table_borders_test.dart` and `test/word_table_appearance_test.dart`
+with `CRISP_WRITER_SHARED_BORDER_DIR`. Run
+`tool/office-validation/test_writer_shared_borders_live.py --odt-spaced-borders`
+to compare CrispOffice PDF with LibreOffice rendering and resave output.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Audit the remaining `nil`, authored covered
    stroke, and right-to-left continuation differences across renderers.
-   Extend ODT exchange to spaced tables with border sections. Match AutoFit
+   Validate numeric spacing exchange with external writers. Match AutoFit
    and mixed-spacing geometry in native tables and validate the remaining
    sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table

@@ -510,10 +510,6 @@ void main() {
   }
 
   final refused = <String, Uint8List Function()>{
-    'separating visible model': () => _input(
-      borderModel: 'separating',
-      child: 'fo:border="1pt solid #123456"',
-    ),
     'unspecified visible model': () =>
         _input(borderModel: null, child: 'fo:border="1pt solid #123456"'),
     'different covered stroke': () => _input(
@@ -627,6 +623,43 @@ void main() {
       expect(strokes.last.width, closeTo(2.29, 0.000001));
     },
   );
+
+  test('separating ODT draws both facing borders inside their cells', () async {
+    final doc = await OdtDocumentReader.readBytes(
+      _input(
+        borderModel: 'separating',
+        child: 'fo:border-right="2pt solid #FF0000"',
+        second: 'fo:border-left="3pt solid #0000FF"',
+      ),
+    );
+    final odt = OdtDocumentWriter.writeBytes(doc);
+    final reopened = await OdtDocumentReader.readBytes(odt);
+    for (final source in [doc, reopened]) {
+      final table = _tables(source).single;
+      expect(table.properties.separateCellBorders, isTrue);
+      expect(table.properties.cellSpacingTwips, isNull);
+      final boxes = WordLayoutEngine(font: null)
+          .layout(source)
+          .pages
+          .single
+          .frames
+          .where((box) => box.kind == LaidOutBoxKind.tableCell)
+          .toList();
+      final seam = boxes.first.x + boxes.first.width;
+      expect(boxes.last.x, closeTo(seam, .001));
+      final red = boxes.first.tableBorderSegments().single;
+      final blue = boxes.last.tableBorderSegments().single;
+      expect((red.color, red.weight, red.x1), ('FF0000', 2, seam - 1));
+      expect((blue.color, blue.weight, blue.x1), ('0000FF', 3, seam + 1.5));
+    }
+    if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+        case final dir?) {
+      File('$dir/independent-edges.odt').writeAsBytesSync(odt);
+      File(
+        '$dir/crisp-independent-edges.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(reopened));
+    }
+  });
 
   test('cell alignment inherits and can reset to top', () async {
     final document = await OdtDocumentReader.readBytes(

@@ -842,6 +842,7 @@ final class _OdtReader {
     double? tableWidth;
     var fillWidth = false;
     String? borderModel;
+    var collapseUnspacedRows = false;
     final explicitWidths = <bool>[];
     final relativeWidths = <double?>[];
     final tableStyle = _attr(element, 'style-name', odfTableNamespace);
@@ -852,6 +853,10 @@ final class _OdtReader {
           odfTableNamespace: {'align', 'border-model'},
           _fo: {'margin-left', 'margin-right'},
           _style: {'width', 'rel-width', 'writing-mode'},
+          odtCrispTableNamespace: {
+            odtCellSpacingTwips,
+            odtCollapseUnspacedRows,
+          },
         });
         _empty(props);
         final model = _attr(props, 'border-model', odfTableNamespace);
@@ -859,6 +864,14 @@ final class _OdtReader {
           _unsupported(props);
         }
         borderModel = model ?? borderModel;
+        if (_tableCellSpacing(props) case final spacing?) {
+          table.properties.cellSpacingTwips = spacing;
+        }
+        if (_attr(props, odtCollapseUnspacedRows, odtCrispTableNamespace)
+            case final collapse?) {
+          if (collapse != 'true' && collapse != 'false') _unsupported(props);
+          collapseUnspacedRows = collapse == 'true';
+        }
         if (_attr(props, 'writing-mode', _style) case final mode?) {
           switch (mode) {
             case 'lr':
@@ -871,8 +884,6 @@ final class _OdtReader {
               _unsupported(props);
           }
         }
-        // Borderless tables retain both models. Visible strokes require the
-        // collapsing model so shared edges map to native Word borders.
         final width = _attr(props, 'width', _style);
         if (width != null) tableWidth = _length(width);
         if (_attr(props, 'rel-width', _style) case final relative?) {
@@ -904,6 +915,11 @@ final class _OdtReader {
         }
       }
     }
+    if (collapseUnspacedRows && borderModel != 'separating') {
+      _unsupported(element);
+    }
+    table.properties.separateCellBorders =
+        borderModel == 'separating' && !collapseUnspacedRows;
     final sourceRows =
         <({XmlElement source, List<XmlElement> cells, bool header})>[];
     final columnCellStyles = <String?>[];
@@ -1263,9 +1279,9 @@ final class _OdtReader {
       }
       edgeSections[(row, column, side)] = List.unmodifiable(sections);
     }
-    if (border != null && borderModel != 'collapsing') {
+    if (border != null && borderModel == null) {
       throw UnsupportedError(
-        'Visible ODT borders require the collapsing border model.',
+        'Visible ODT borders need an explicit border model.',
       );
     }
     final commonStroke = border;
@@ -1406,6 +1422,14 @@ final class _OdtReader {
     return table;
   }
 
+  int? _tableCellSpacing(XmlElement props) {
+    final raw = _attr(props, odtCellSpacingTwips, odtCrispTableNamespace);
+    if (raw == null) return null;
+    final value = RegExp(r'^\d+$').hasMatch(raw) ? int.tryParse(raw) : null;
+    if (value == null || value > 32767) _unsupported(props);
+    return value;
+  }
+
   WmlTableRow _tableRow(XmlElement element) {
     final row = WmlTableRow();
     for (final style in styles.styleChain(
@@ -1417,8 +1441,12 @@ final class _OdtReader {
         _attributes(props, {
           _style: {'min-row-height', 'row-height'},
           _fo: {'keep-together'},
+          odtCrispTableNamespace: {odtCellSpacingTwips},
         });
         _empty(props);
+        if (_tableCellSpacing(props) case final spacing?) {
+          row.cellSpacingTwips = spacing;
+        }
         final exact = _attr(props, 'row-height', _style);
         final height = exact ?? _attr(props, 'min-row-height', _style);
         if (height != null) {

@@ -603,6 +603,7 @@ abstract final class OdtDocumentWriter {
     w.writeNamespace('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0');
     w.writeNamespace('ooow', WordTableOdtFormulas.namespace);
     w.writeNamespace('number', WordTableOdtFormulas.numberNamespace);
+    w.writeNamespace('crisp', odtCrispTableNamespace);
   }
 
   static void _writeBlocks(
@@ -1583,7 +1584,13 @@ abstract final class OdtDocumentWriter {
         alignment: absoluteWidth != null || props.preferredWidthPercent != null
             ? props.alignment
             : null,
-        collapsingBorders: borders.collapsing,
+        borderModel: borders.model,
+        cellSpacingTwips:
+            (props.cellSpacingTwips ?? props.styleCellSpacingTwips)?.clamp(
+              0,
+              32767,
+            ),
+        collapseUnspacedRows: borders.collapseUnspacedRows,
         rightToLeft: props.rightToLeft,
       ),
     );
@@ -2150,7 +2157,7 @@ final class _OdtTableBorderStyles {
     final spaced = table.rows.any(
       (row) => WordTable.cellSpacingTwips(table, row: row) != 0,
     );
-    final projectConditional = !editable && !spaced && borderCascade.active;
+    final projectConditional = !editable && borderCascade.active;
     final continuationStyles =
         <WmlTableCell, Map<WmlCellEdge, WmlCellBorder>>{};
     final terminalStyle = <WmlTableCell, WmlCellBorder>{};
@@ -2327,7 +2334,12 @@ final class _OdtTableBorderStyles {
         if (sides.any((side) => side != null)) styles[cell] = sides;
       }
     }
-    collapsing = visible && (editable || !spaced);
+    model = props.separateCellBorders || spaced
+        ? 'separating'
+        : visible
+        ? 'collapsing'
+        : null;
+    collapseUnspacedRows = spaced && !props.separateCellBorders;
   }
 
   static const _OdtBorderAttribute _off = (border: 'none', lineWidths: null);
@@ -2356,7 +2368,8 @@ final class _OdtTableBorderStyles {
     }
   }
 
-  late final bool collapsing;
+  late final String? model;
+  late final bool collapseUnspacedRows;
   final styles = Map<WmlTableCell, List<_OdtBorderAttribute?>>.identity();
   final coveredRuns = Map<WmlTableCell, List<_OdtCoveredBorderRun>>.identity();
   final coveredTail =
@@ -2715,7 +2728,7 @@ class _OdtLayout {
   final Map<String, String> _columnStyles = <String, String>{};
   final Map<String, String> _cellStyles = <String, String>{};
   final _numberStyles = <OdtFormulaNumberStyle, String>{};
-  final _rowStyles = <(String?, bool, bool), String>{};
+  final _rowStyles = <(String?, bool, bool, int?), String>{};
   final Map<(String?, String, String, String), String> _listStyles = {};
   late final _listDefinitions = _OdtListDefinitions(document);
   var _listCounters = <int, List<BigInt?>>{};
@@ -3016,7 +3029,9 @@ class _OdtLayout {
     double? width,
     double? relativeWidth,
     WmlJustification? alignment,
-    bool collapsingBorders = false,
+    String? borderModel,
+    int? cellSpacingTwips,
+    bool collapseUnspacedRows = false,
     bool rightToLeft = false,
   }) {
     final name = 'Tab${tableCount + 1}';
@@ -3055,8 +3070,14 @@ class _OdtLayout {
       };
       buffer.write(' table:align="$align"');
       if (rightToLeft) buffer.write(' style:writing-mode="rl-tb"');
-      if (collapsingBorders) {
-        buffer.write(' table:border-model="collapsing"');
+      if (borderModel != null) {
+        buffer.write(' table:border-model="$borderModel"');
+      }
+      if (cellSpacingTwips != null) {
+        buffer.write(' crisp:$odtCellSpacingTwips="$cellSpacingTwips"');
+      }
+      if (collapseUnspacedRows) {
+        buffer.write(' crisp:$odtCollapseUnspacedRows="true"');
       }
       if (sectionStart?.breakBefore == true) {
         buffer.write(' fo:break-before="page"');
@@ -3408,9 +3429,11 @@ class _OdtLayout {
     final value = height == null || height < 0
         ? null
         : _paragraphDecimal(height == 0 ? 0 : height);
-    if (value == null && !row.cantSplit) return null;
+    final spacing = (row.cellSpacingTwips ?? row.tableSpacingExceptionTwips)
+        ?.clamp(0, 32767);
+    if (value == null && !row.cantSplit && spacing == null) return null;
     final exact = row.exactHeight != null && value != null;
-    final key = (value, exact, row.cantSplit);
+    final key = (value, exact, row.cantSplit, spacing);
     return _rowStyles.putIfAbsent(key, () {
       final name = 'Ro${_rowStyles.length + 1}';
       final heightProperty = exact ? 'row-height' : 'min-row-height';
@@ -3418,7 +3441,8 @@ class _OdtLayout {
         '<style:style style:name="$name" style:family="table-row">'
         '<style:table-row-properties'
         '${value == null ? '' : ' style:$heightProperty="${value}pt"'}'
-        '${row.cantSplit ? ' fo:keep-together="always"' : ''}/>'
+        '${row.cantSplit ? ' fo:keep-together="always"' : ''}'
+        '${spacing == null ? '' : ' crisp:$odtCellSpacingTwips="$spacing"'}/>'
         '</style:style>',
       );
       return name;

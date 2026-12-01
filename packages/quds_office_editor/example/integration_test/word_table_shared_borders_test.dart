@@ -161,64 +161,77 @@ void main() {
     );
   });
 
-  testWidgets('native canvas paints both split merge edges after ODT reopen', (
-    tester,
-  ) async {
-    const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 2.31);
-    const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2.76);
-    const sections = [
-      (start: 0, end: 1, border: red),
-      (start: 1, end: 2, border: WmlCellBorder(style: 'none')),
-      (start: 2, end: 3, border: blue),
-    ];
-    final document = WmlDocument(
-      sections: [
-        WmlSection(
-          blocks: [
-            WmlTable(
-              grid: [80, 80, 80],
-              properties: WmlTableProps(borders: false, fixedLayout: true),
-              rows: [
-                WmlTableRow(
-                  height: 32,
-                  cells: [
-                    WmlTableCell(
-                      gridSpan: 3,
-                      vMerge: WmlVMerge.restart,
-                      topBorderSections: sections,
-                      blocks: [
-                        WmlParagraph(inlines: [WmlRun(text: 'Compound merge')]),
-                      ],
-                    ),
-                  ],
+  testWidgets(
+    'native canvas paints spaced split merge edges after ODT reopen',
+    (tester) async {
+      const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 2.31);
+      const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2.76);
+      const sections = [
+        (start: 0, end: 1, border: red),
+        (start: 1, end: 2, border: WmlCellBorder(style: 'none')),
+        (start: 2, end: 3, border: blue),
+      ];
+      final document = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              WmlTable(
+                grid: [80, 80, 80],
+                properties: WmlTableProps(
+                  borders: false,
+                  fixedLayout: true,
+                  cellSpacingTwips: 100,
                 ),
-                WmlTableRow(
-                  height: 32,
-                  cells: [
-                    WmlTableCell(
-                      gridSpan: 3,
-                      vMerge: WmlVMerge.cont,
-                      bottomBorderSections: sections,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
-      ],
-    );
-    final bytes = OdtDocumentWriter.writeBytes(document);
-    final reopened = (await tester.runAsync(
-      () => OdtDocumentReader.readBytes(bytes),
-    ))!;
-    await _expectPaintedGap(
-      tester,
-      reopened,
-      minimumBands: 2,
-      roundTripDocx: false,
-    );
-  });
+                rows: [
+                  WmlTableRow(
+                    height: 32,
+                    cells: [
+                      WmlTableCell(
+                        gridSpan: 3,
+                        vMerge: WmlVMerge.restart,
+                        topBorderSections: sections,
+                        blocks: [
+                          WmlParagraph(
+                            inlines: [WmlRun(text: 'Compound merge')],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  WmlTableRow(
+                    cellSpacingTwips: 0,
+                    height: 32,
+                    cells: [
+                      WmlTableCell(
+                        gridSpan: 3,
+                        vMerge: WmlVMerge.cont,
+                        bottomBorderSections: sections,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final bytes = OdtDocumentWriter.writeBytes(document);
+      final reopened = (await tester.runAsync(
+        () => OdtDocumentReader.readBytes(bytes),
+      ))!;
+      final table = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(table.properties.cellSpacingTwips, 100);
+      expect(table.rows.last.cellSpacingTwips, 0);
+      await _expectPaintedGap(
+        tester,
+        reopened,
+        minimumBands: 2,
+        roundTripDocx: false,
+      );
+    },
+  );
 
   testWidgets('native canvas paints compound ODT continuation borders', (
     tester,

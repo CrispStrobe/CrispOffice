@@ -989,6 +989,7 @@ class WmlTableProps {
     this.cellSpacingTwips,
     this.rightToLeft = false,
     this.borders = true,
+    this.separateCellBorders = false,
     this.borderColor,
     this.borderWidth = 0.5,
     this.borderStyle = 'single',
@@ -1028,6 +1029,9 @@ class WmlTableProps {
   /// Whether table borders are visible. Explicit off edits override a style
   /// with native nil borders; an unchanged imported absence stays absent.
   bool borders;
+
+  /// ODF separating borders are drawn inside each cell, even at zero spacing.
+  bool separateCellBorders;
 
   /// RRGGBB stroke for table borders.
   String? borderColor;
@@ -1072,6 +1076,7 @@ class WmlTableProps {
           cellSpacingTwips: cellSpacingTwips,
           rightToLeft: rightToLeft,
           borders: borders,
+          separateCellBorders: separateCellBorders,
           borderColor: borderColor,
           borderWidth: borderWidth,
           borderStyle: borderStyle,

@@ -554,6 +554,7 @@ class LaidOutBox {
   >
   tableBorderSegments() sync* {
     if (strokeColor == '00000000') return;
+    final separating = table?.properties.separateCellBorders == true;
     final edges = <(WmlCellEdge, double, double, double, bool, _VisibleInk?)>[
       if (strokeTop) (WmlCellEdge.top, x, y, width, true, null),
       if (strokeBottom) (WmlCellEdge.bottom, x, y + height, width, true, null),
@@ -602,6 +603,16 @@ class LaidOutBox {
       if (color.isEmpty || !weight.isFinite || weight <= 0 || length <= 0)
         continue;
       final style = resolved?.style ?? ink?.style ?? strokePattern;
+      final doubleLine = WordTableDoubleBorder.forStyle(style);
+      final widths = doubleLine?.components(weight);
+      final footprint = widths == null
+          ? weight
+          : widths.inner + widths.gap + widths.outer;
+      final inward = !separating
+          ? 0.0
+          : (edge == WmlCellEdge.top || edge == WmlCellEdge.left ? 1 : -1) *
+                footprint /
+                2;
       ({
         double x1,
         double y1,
@@ -612,15 +623,14 @@ class LaidOutBox {
       })
       segment(double start, double end, {double offset = 0, double? stroke}) =>
           (
-            x1: left + (horizontal ? start : offset),
-            y1: top + (horizontal ? offset : start),
-            x2: left + (horizontal ? end : offset),
-            y2: top + (horizontal ? offset : end),
+            x1: left + (horizontal ? start : offset + inward),
+            y1: top + (horizontal ? offset + inward : start),
+            x2: left + (horizontal ? end : offset + inward),
+            y2: top + (horizontal ? offset + inward : end),
             weight: stroke ?? weight,
             color: color,
           );
-      if (WordTableDoubleBorder.forStyle(style) case final doubleLine?) {
-        final widths = doubleLine.components(weight);
+      if (widths != null) {
         final source = resolved?.sourceSide ?? edge;
         final innerFollows =
             source == WmlCellEdge.top || source == WmlCellEdge.left;

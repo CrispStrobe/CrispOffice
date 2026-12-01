@@ -204,7 +204,9 @@ void _resolveSharedCellBorders(
         continue;
       }
       final shared =
-          box.tableCellInsetLeft == 0 && box.tableCellInsetRight == 0;
+          !table.properties.separateCellBorders &&
+          box.tableCellInsetLeft == 0 &&
+          box.tableCellInsetRight == 0;
       final overrides = box._cellBorderOverrides;
       if (!shared &&
           overrides == null &&

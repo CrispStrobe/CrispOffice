@@ -387,7 +387,7 @@ def check_split_style_borders(fixtures, output, *, odt=False):
             print(f"{path.name} authored split strokes {colors}")
 
 
-def check_split_style_widths(pdf):
+def check_split_style_widths(pdf, expected=(60, 85, 110)):
     width, height, pixels = raster(pdf, 72)
     red = bytes.fromhex("FF0000")
     blue = bytes.fromhex("0000FF")
@@ -405,7 +405,7 @@ def check_split_style_widths(pdf):
                 runs.append((color, x, x + 1))
         if [color for color, _, _ in runs] == [red, blue, red]:
             widths = [end - start for _, start, end in runs]
-            if all(abs(a - b) <= 1 for a, b in zip(widths, (60, 85, 110))):
+            if all(abs(a - b) <= 1 for a, b in zip(widths, expected)):
                 assert all(a[2] == b[1] for a, b in zip(runs, runs[1:])), runs
                 print(f"{pdf.name} red, blue, red stroke widths {widths}pt")
                 return
@@ -448,6 +448,45 @@ def check_custom_odt_borders(fixtures, output, soffice):
     print(f"LibreOffice ODT resave border widths {widths}pt")
 
 
+def check_spaced_odt_borders(fixtures, output, soffice):
+    for path in [fixtures / "crisp-independent-edges.pdf", output / "independent-edges.pdf"]:
+        assert "".join(pdf_text(path).split()) == "FirstcellSecondcell", path
+        colors = stroke_extents(path, True)
+        assert set(colors) == {"red", "blue"}, (path, colors)
+        red, blue = colors["red"], colors["blue"]
+        assert red[3] - red[2] + 1 == 2 and blue[3] - blue[2] + 1 == 3, colors
+        assert red[3] + 1 == blue[2], (path, colors)
+        print(f"{path.name} opposing borders painted side by side")
+
+    crisp = fixtures / "crisp-spaced-conditional.pdf"
+    libreoffice = output / "spaced-conditional.pdf"
+    for path in [crisp, libreoffice]:
+        assert "".join(pdf_text(path).split()) == "WideInsetFirstSecond", path
+    check_split_style_widths(crisp, (70, 90, 100))
+    colors = stroke_extents(libreoffice, False)
+    assert {"red", "blue", "green"} <= set(colors), (libreoffice, colors)
+    print(f"{libreoffice.name} spaced table strokes {colors}")
+
+    resaved = output / "resaved"
+    resaved.mkdir()
+    subprocess.run([
+        soffice, f"-env:UserInstallation={(output / 'profile').as_uri()}",
+        "--headless", "--convert-to", "odt", "--outdir", str(resaved),
+        str(fixtures / "spaced-conditional.odt"),
+    ], check=True, timeout=120)
+    ns = "{urn:crispoffice:xmlns:odf-table:1.0}"
+    for path in [fixtures / "spaced-conditional.odt", resaved / "spaced-conditional.odt"]:
+        with zipfile.ZipFile(path) as package:
+            root = ET.fromstring(package.read("content.xml"))
+        observed = [
+            node.attrib[ns + "cell-spacing-twips"]
+            for node in root.iter()
+            if ns + "cell-spacing-twips" in node.attrib
+        ]
+        if path.parent == fixtures:
+            assert set(observed) == {"100", "0", "40"}, (path, observed)
+        print(f"{path} numeric spacing values {observed}")
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -466,6 +505,7 @@ def main():
     group.add_argument("--irregular-styles", action="store_true")
     group.add_argument("--split-style", action="store_true")
     group.add_argument("--odt-span-styles", action="store_true")
+    group.add_argument("--odt-spaced-borders", action="store_true")
     group.add_argument("--odt-custom-borders", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
@@ -476,6 +516,8 @@ def main():
             names = ["compound-ink.odt", "compound-ink-docx.docx"]
         elif args.odt_custom_borders:
             names = ["custom-width.odt", "split-covered.odt"]
+        elif args.odt_spaced_borders:
+            names = ["independent-edges.odt", "spaced-conditional.odt"]
         elif args.odt_span_styles:
             names = ["split-style.docx", "split-style-odt.odt", "split-horizontal.odt"]
         elif args.split_style:
@@ -539,6 +581,9 @@ def main():
             return
         if args.odt_padding:
             check_local_padding(fixtures, output)
+            return
+        if args.odt_spaced_borders:
+            check_spaced_odt_borders(fixtures, output, args.soffice)
             return
         if args.odt_custom_borders:
             check_custom_odt_borders(fixtures, output, args.soffice)

@@ -187,7 +187,7 @@ void main() {
     },
   );
 
-  testWidgets('ordinary ODT export keeps split borders and custom widths', (
+  testWidgets('ordinary ODT export keeps split borders, widths, and spacing', (
     tester,
   ) async {
     final directory = Directory.systemTemp.createTempSync('odt-border-export-');
@@ -200,7 +200,7 @@ void main() {
           blocks: [
             WmlTable(
               grid: [80, 90],
-              properties: WmlTableProps(borders: false),
+              properties: WmlTableProps(borders: false, cellSpacingTwips: 100),
               rows: [
                 WmlTableRow(
                   cells: [
@@ -212,6 +212,7 @@ void main() {
                   ],
                 ),
                 WmlTableRow(
+                  cellSpacingTwips: 0,
                   cells: [
                     WmlTableCell(
                       gridSpan: 2,
@@ -255,14 +256,12 @@ void main() {
     final loaded = WordEditorController();
     addTearDown(loaded.dispose);
     await tester.runAsync(() => loaded.loadBytesAsync(copy.readAsBytesSync()));
-    final strokes = loaded.document.sections.single.blocks
+    final table = loaded.document.sections.single.blocks
         .whereType<WmlTable>()
-        .single
-        .rows
-        .last
-        .cells
-        .single
-        .bottomBorderSections;
+        .single;
+    expect(table.properties.cellSpacingTwips, 100);
+    expect(table.rows.last.cellSpacingTwips, 0);
+    final strokes = table.rows.last.cells.single.bottomBorderSections;
     expect(
       strokes.map((segment) => (segment.border?.color, segment.border?.width)),
       [('FF0000', 0.34), ('0000FF', 1.07)],

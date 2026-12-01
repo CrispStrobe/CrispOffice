@@ -1,6 +1,10 @@
 import '../model/wml_document.dart';
 import '../model/word_table_double_border.dart';
 
+const odtCrispTableNamespace = 'urn:crispoffice:xmlns:odf-table:1.0';
+const odtCellSpacingTwips = 'cell-spacing-twips';
+const odtCollapseUnspacedRows = 'collapse-unspaced-rows';
+
 /// One stroke shared by ODF and native Word cells.
 ///
 /// ODT retains custom widths within the native line-border range. Conversion

@@ -183,6 +183,7 @@ abstract final class WordTable {
         aInsets.bottom == bInsets.bottom &&
         a.rightToLeft == b.rightToLeft &&
         a.borders == b.borders &&
+        a.separateCellBorders == b.separateCellBorders &&
         a.borderColor == b.borderColor &&
         a.borderWidth == b.borderWidth &&
         a.borderStyle == b.borderStyle &&

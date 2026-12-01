@@ -471,6 +471,145 @@ void main() {
     },
   );
 
+  for (final rtl in [false, true]) {
+    test(
+      'ODT preserves split strokes and mixed row spacing, RTL=$rtl',
+      () async {
+        const violet = WmlCellBorder(
+          style: 'single',
+          color: 'FF00FF',
+          width: 2,
+        );
+        const green = WmlCellBorder(style: 'single', color: '006600', width: 3);
+        final table = insetOverlapTable(wideFirst: true)
+          ..properties.fixedLayout = true
+          ..properties.rightToLeft = rtl
+          ..properties.styleCellSpacingTwips = 100;
+        table.rows.first.cells.single.blocks = [
+          WmlParagraph(inlines: [WmlRun(text: 'Wide')]),
+        ];
+        table.rows[1]
+          ..cellSpacingTwips = 0
+          ..cells.single.blocks = [
+            WmlParagraph(inlines: [WmlRun(text: 'Inset')]),
+          ];
+        table.rows.addAll([
+          WmlTableRow(
+            cellSpacingTwips: 0,
+            height: 34,
+            heightIsExact: true,
+            cells: [
+              WmlTableCell(
+                borderLeft: rtl ? true : null,
+                borderRight: rtl ? null : true,
+                borders: {rtl ? WmlCellEdge.left : WmlCellEdge.right: violet},
+                blocks: [
+                  WmlParagraph(inlines: [WmlRun(text: 'First')]),
+                ],
+              ),
+              WmlTableCell(
+                gridSpan: 2,
+                borderLeft: rtl ? null : true,
+                borderRight: rtl ? true : null,
+                borders: {rtl ? WmlCellEdge.right : WmlCellEdge.left: green},
+                blocks: [
+                  WmlParagraph(inlines: [WmlRun(text: 'Second')]),
+                ],
+              ),
+            ],
+          ),
+          WmlTableRow(
+            tableSpacingExceptionTwips: 40,
+            height: 34,
+            heightIsExact: true,
+            cells: [WmlTableCell(gridSpan: 3)],
+          ),
+        ]);
+        final source = gridDocument(table);
+        final odt = OdtDocumentWriter.writeBytes(source);
+        final opened = await OdtDocumentReader.readBytes(odt);
+        for (final doc in [source, opened]) {
+          final grid = _table(doc);
+          expect(grid.properties.separateCellBorders, isFalse);
+          expect(
+            grid.rows.map((row) => WordTable.cellSpacingTwips(grid, row: row)),
+            [100, 0, 0, 40],
+          );
+          final boxes = _cells(doc);
+          final wide = boxes.first;
+          final rowBelow = boxes.firstWhere((box) => box.tableRow == 1);
+          final bottom = wide.y + wide.height;
+          expect(rowBelow.y - bottom, closeTo(5, .001));
+          final strokes = wide
+              .tableBorderSegments()
+              .where((edge) => edge.y1 == bottom)
+              .toList();
+          expect(strokes.map((line) => line.color), [
+            'FF0000',
+            '0000FF',
+            'FF0000',
+          ]);
+          expect(
+            strokes.map((line) => line.x2 - line.x1),
+            rtl ? [100, 90, 70] : [70, 90, 100],
+          );
+          final gridStrokes = boxes
+              .where((box) => box.tableRow == 2)
+              .expand((box) => box.tableBorderSegments());
+          expect(
+            gridStrokes
+                .where((line) => line.x1 == line.x2)
+                .map((line) => line.color),
+            ['006600'],
+          );
+        }
+        final docx = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(opened),
+        );
+        expect(_table(docx).properties.cellSpacingTwips, 100);
+        expect(_table(docx).rows.map((row) => row.cellSpacingTwips), [
+          null,
+          0,
+          0,
+          40,
+        ]);
+        if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+            case final dir? when !rtl) {
+          File('$dir/spaced-conditional.odt').writeAsBytesSync(odt);
+          File(
+            '$dir/crisp-spaced-conditional.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(opened));
+        }
+      },
+    );
+  }
+
+  test('ODT spacing extensions reject values outside native twips', () async {
+    final table = insetOverlapTable(wideFirst: true)
+      ..properties.cellSpacingTwips = 100;
+    table.rows[1].cellSpacingTwips = 0;
+    final bytes = OdtDocumentWriter.writeBytes(gridDocument(table));
+    for (final (valid, invalid) in [
+      ('100', '-1'),
+      ('100', '32768'),
+      ('0', '1.5'),
+    ]) {
+      final package = OpcPackage.openBytes(bytes);
+      final part = package.getPart('/content.xml')!;
+      final xml = part.readText();
+      final updated = xml.replaceFirst(
+        'crisp:cell-spacing-twips="$valid"',
+        'crisp:cell-spacing-twips="$invalid"',
+      );
+      expect(updated, isNot(xml));
+      part.writeText(updated);
+      await expectLater(
+        OdtDocumentReader.readBytes(package.save()),
+        throwsUnsupportedError,
+      );
+    }
+  });
+
   test('a partitioned nil blocks only the facing section of a border', () {
     final table = insetOverlapTable(wideFirst: true);
     table.properties.styleRegionBorders['wholeTable']!['insideH'] = (
