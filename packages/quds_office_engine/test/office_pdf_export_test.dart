@@ -5046,6 +5046,39 @@ void main() {
     );
   });
 
+  test('snapped A4 band edges retain clipped Aptos ink', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Aptos Narrow"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        marginLeftIn: .75,
+        marginRightIn: .75,
+      )
+      ..printArea = SmlRange.parse('A1:B1')
+      ..setColumnWidth(0, 400)
+      ..setColumnWidth(1, 187 * 4 / 3)
+      ..cellA1('B1').value = 'Next';
+    sheet.cellA1('A1')
+      ..value = '${'A' * 50} clipped suffix'
+      ..fontSize = 12;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    );
+    expect(pdf.pageCount, 2);
+    final content = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    expect(
+      String.fromCharCodes(content),
+      matches(RegExp(r'56 [0-9.]+ 298\.250* [0-9.]+ re\nW n')),
+    );
+    expect(pdf.displayList(0).plainText, isNot(contains('clipped suffix')));
+  });
+
   test('a printed overflowing label hides the border it crosses', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

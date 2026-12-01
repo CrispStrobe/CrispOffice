@@ -3580,6 +3580,11 @@ abstract final class OfficePdfExport {
         final lastCol = minCol + cb.end;
         final bandOffset = columnOffsets[cb.start];
         final bandWidth = columnOffsets[cb.end + 1] - bandOffset;
+        final nextColumn = cb.end + 1;
+        final snappedColumnBreak =
+            nextColumn < colPts.length &&
+            bandWidth + colPts[nextColumn] > nativeColumnBudget &&
+            bandWidth + colPts[nextColumn] <= fittedPageWidth;
         final oversizedNativeBand =
             useGridOrigin &&
             !rtl &&
@@ -4250,7 +4255,25 @@ abstract final class OfficePdfExport {
                       );
                     }
                   }
-                  clipTo(inkRight);
+                  final usesAptosPrintAdvances =
+                      nativePlain &&
+                      !rtl &&
+                      scale == 1 &&
+                      family == 'aptos narrow' &&
+                      stored.fontSize == 12 &&
+                      shown.number == null &&
+                      (align == _TextAlign.auto || align == _TextAlign.left);
+                  // The PDF advances can move a sliver of ink over the
+                  // snapped edge. Allow it to paint without widening the
+                  // logical clip used to fit and extract the label.
+                  final preserveEdgeInk =
+                      snappedColumnBreak &&
+                      c == lastCol &&
+                      merge == null &&
+                      !splitLabel &&
+                      usesAptosPrintAdvances &&
+                      runX + paintedWidth > inkRight;
+                  clipTo(inkRight + (preserveEdgeInk ? 0.25 : 0));
                   final inkClip = clip == null || inkRight == cellRight
                       ? clip
                       : (left: clip.left, right: inkRight);
@@ -4334,14 +4357,7 @@ abstract final class OfficePdfExport {
                     );
                   }
                   final quantizeClippedAptosAdvances =
-                      nativePlain &&
-                      !preserveLabel &&
-                      !rtl &&
-                      scale == 1 &&
-                      family == 'aptos narrow' &&
-                      stored.fontSize == 12 &&
-                      shown.number == null &&
-                      (align == _TextAlign.auto || align == _TextAlign.left);
+                      usesAptosPrintAdvances && !preserveLabel;
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
