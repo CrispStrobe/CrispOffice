@@ -6960,17 +6960,21 @@ class _PageSink {
       final start = offset;
       offset += cp > 0xffff ? 2 : 1;
       if (cp < 32 || _isWorksheetPresentationSelector(cp)) continue;
-      final advance = pack.widthOf(
-        cp,
-        size,
-        family: family,
-        weight: bold ? 700 : 400,
-        italic: italic,
-      );
+      final presentation = _presentationAt(text, start, cp);
+      final bitmap = _scalarColorGlyph(cp, presentation, family, bold, italic);
+      final advance = bitmap == null
+          ? pack.widthOf(
+              cp,
+              size,
+              family: family,
+              weight: bold ? 700 : 400,
+              italic: italic,
+            )
+          : size;
       _emit(
         oldGid: 0,
         codePoint: cp,
-        presentation: _presentationAt(text, start, cp),
+        presentation: presentation,
         x: cx,
         y: y,
         size: size,
@@ -6982,6 +6986,27 @@ class _PageSink {
       );
       cx += advance;
     }
+  }
+
+  _ColorGlyphImage? _scalarColorGlyph(
+    int codePoint,
+    int? presentation,
+    String? family,
+    bool bold,
+    bool italic,
+  ) {
+    if (!_images.canPaintColorGlyph(codePoint, presentation)) return null;
+    // Keep symbols authored in an available outline face.
+    if (presentation != 0xfe0f && family != null) {
+      final face = pack.set.resolve(
+        codePoint,
+        family: family,
+        weight: bold ? 700 : 400,
+        italic: italic,
+      );
+      if (face != null && face.matches(family)) return null;
+    }
+    return _images.colorGlyph(codePoint);
   }
 
   void _emit({
@@ -7000,31 +7025,22 @@ class _PageSink {
     // Controls and lam-alef's zero-width shaping placeholder are not missing
     // printable characters.
     if (codePoint < 32 || _isWorksheetPresentationSelector(codePoint)) return;
-    if (_images.canPaintColorGlyph(codePoint, presentation)) {
-      final face = pack.set.resolve(
-        codePoint,
-        family: family,
-        weight: bold ? 700 : 400,
-        italic: italic,
+    final glyph = _scalarColorGlyph(
+      codePoint,
+      presentation,
+      family,
+      bold,
+      italic,
+    );
+    if (glyph != null) {
+      _drawColorGlyph(
+        glyph,
+        String.fromCharCodes([codePoint, ?presentation]),
+        x,
+        y,
+        size,
       );
-      // Keep symbols authored in an available outline face.
-      final glyph =
-          presentation == 0xfe0f ||
-              face == null ||
-              family == null ||
-              !face.matches(family)
-          ? _images.colorGlyph(codePoint)
-          : null;
-      if (glyph != null) {
-        _drawColorGlyph(
-          glyph,
-          String.fromCharCodes([codePoint, ?presentation]),
-          x,
-          y,
-          size,
-        );
-        return;
-      }
+      return;
     }
     final int? nominal = ArabicShaper.nominalOf(codePoint);
     var selected = pack.faceForCodePoint(
@@ -7233,6 +7249,9 @@ class _PageSink {
 
     final flagRuns = flags ?? _flagRuns(text);
     final offsetCorrection = anchor ? 1 : 0;
+    final hasColorGlyphs =
+        _images.resolveColorGlyph != null &&
+        text.runes.any((cp) => cp == 0xfe0f || _mayUseColorGlyph(cp));
     int glyphId(int cp) =>
         cp == 0x09 && nativeScale != null ||
             _isWorksheetPresentationSelector(cp)
@@ -7255,7 +7274,7 @@ class _PageSink {
           : (cp, offset) => flagRuns.containsKey(offset - offsetCorrection)
                 ? 0
                 : glyphId(cp),
-      widthAt: runStyles.isEmpty && flagRuns.isEmpty
+      widthAt: runStyles.isEmpty && flagRuns.isEmpty && !hasColorGlyphs
           ? null
           : (cp, offset) {
               final style = runStyles.isEmpty ? null : runStyles[offset];
@@ -7264,12 +7283,27 @@ class _PageSink {
               if (flagRuns.containsKey(sourceOffset)) {
                 return flagRuns[sourceOffset] == null ? 0 : glyphSize;
               }
+              final glyphFamily = style == null ? family : style.family;
+              final glyphBold = style?.bold ?? bold;
+              final glyphItalic = style?.italic ?? italic;
+              if (hasColorGlyphs &&
+                  _scalarColorGlyph(
+                        cp,
+                        _presentationAt(text, sourceOffset, cp),
+                        glyphFamily,
+                        glyphBold,
+                        glyphItalic,
+                      ) !=
+                      null) {
+                // The installed color glyph has a full-em advance.
+                return glyphSize;
+              }
               return advance(
                 cp,
                 glyphSize,
-                style == null ? family : style.family,
-                style?.bold ?? bold,
-                style?.italic ?? italic,
+                glyphFamily,
+                glyphBold,
+                glyphItalic,
               );
             },
       // These slide paragraphs are left/center/right aligned, not justified.

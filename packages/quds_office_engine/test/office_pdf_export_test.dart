@@ -1165,24 +1165,27 @@ void main() {
       final diagnostics = OfficeFontDiagnostics();
       final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
         ..pageSetup = SmlPageSetup()
-        ..printArea = SmlRange.parse('A1:A3');
+        ..printArea = SmlRange.parse('A1:A4');
       sheet.cellA1('A1').value = '\u270dA';
       sheet.cellA1('A2').value = '\u270d\ufe0fA';
       sheet.cellA1('A3').value = '\u270d\ufe0eA';
+      sheet.cellA1('A4').value = '\u270d\ufe0f\u270d\ufe0fA';
       final bytes = OfficePrint.workbook(
         SmlWorkbook(sheets: [sheet]),
         fonts: OfficeFontSet(diagnostics: diagnostics),
       );
       final ops = PdfFile.open(bytes).displayList(0).ops;
-      expect(ops.whereType<PdfDrawImage>(), hasLength(2));
+      expect(ops.whereType<PdfDrawImage>(), hasLength(4));
       final following = ops
           .whereType<PdfDrawText>()
           .where((op) => op.text == 'A')
           .toList();
-      expect(following, hasLength(3));
+      expect(following, hasLength(4));
+      expect(following[1].x, closeTo(following[0].x, .001));
+      expect(following[2].x, lessThan(following[1].x));
       expect(
-        following.map((op) => op.x),
-        everyElement(closeTo(following.first.x, .001)),
+        following[3].x - following[1].x,
+        closeTo(sheet.cellA1('A4').fontSize, .001),
       );
       expect(
         diagnostics.missingCodePoints,
