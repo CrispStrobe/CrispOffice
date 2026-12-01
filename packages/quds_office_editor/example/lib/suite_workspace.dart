@@ -3089,6 +3089,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             widget.mailBuilder?.call(_strings, (_) => chrome()) ??
             StudioMailDialog(
               strings: _strings,
+              enableInboxTabs: true,
               onClose: _closeMail,
               openConnections: _openConnections,
               registerNewItem: (action) => _newMailItem = action,

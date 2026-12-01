@@ -154,6 +154,7 @@ class StudioMailDialog extends StatefulWidget {
     this.initialAccount,
     this.accountDestinationBuilder,
     this.ewsProviderFactory,
+    this.enableInboxTabs = false,
   });
 
   final ValueChanged<VoidCallback?>? registerNewItem;
@@ -189,6 +190,9 @@ class StudioMailDialog extends StatefulWidget {
   )?
   accountDestinationBuilder;
   final StudioEwsProviderFactory? ewsProviderFactory;
+
+  /// Studio keeps one IMAP and one Exchange account host mounted side by side.
+  final bool enableInboxTabs;
   final StudioMailRemoteImageLoader Function()? remoteImageLoaderFactory;
 
   /// Creates a fresh client for each connection attempt. Tests use this seam
@@ -236,6 +240,16 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _sharedExchangeAccounts = accounts;
     });
   }
+
+  bool _exchangeInboxActive = false;
+  bool _exchangeInboxOpened = false;
+  int _exchangeInboxGeneration = 0;
+  int _inboxActivation = 0;
+  StudioMailAccountNavigationTarget? _exchangeInboxTarget;
+  MailAccountId? _exchangeInboxIdentity;
+
+  bool get _inboxTabs => widget.enableInboxTabs;
+  bool get _imapPaneActive => !_inboxTabs || !_exchangeInboxActive;
 
   Widget? _embeddedExchange;
   Completer<StudioMailAccountNavigationTarget?>? _embeddedExchangeResult;
@@ -4263,6 +4277,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (!current() || target == null) return;
       await target.validateCurrent(directory);
       if (!current()) return;
+      if (_inboxTabs && target.provider == MailProviderKind.ews) {
+        _showExchangeInbox(target: target);
+        return;
+      }
       final draft = _draft;
       if (draft != null) {
         final store = _draftStore;
@@ -4674,6 +4692,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   }
 
   Future<void> _pollInbox({bool manual = false}) async {
+    if (!_imapPaneActive) return;
     final client = _client;
     final account = _account;
     final inbox = _pollInboxMailbox;
@@ -4886,6 +4905,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     while (mounted) {
       final chosenProvider = nextProvider;
       final chosenTarget = nextTarget;
+      if (_inboxTabs && chosenProvider == MailProviderKind.ews) {
+        _showExchangeInbox(target: chosenTarget);
+        return false;
+      }
       var routeRetired = false;
       final embedded =
           chosenProvider == MailProviderKind.ews &&
@@ -5226,8 +5249,119 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   }
 
+  void _activateInbox(bool exchange) {
+    if (_exchangeInboxActive == exchange) return;
+    widget.registerNewItem?.call(null);
+    setState(() {
+      _exchangeInboxActive = exchange;
+      _inboxActivation++;
+    });
+  }
+
+  void _showExchangeInbox({StudioMailAccountNavigationTarget? target}) {
+    if (_exchangeInboxOpened &&
+        target != null &&
+        target.identity.account != _exchangeInboxIdentity) {
+      setState(() => _notice = widget.strings.mailExchangeTabInUse);
+      return;
+    }
+    if (!_exchangeInboxOpened) {
+      _exchangeInboxOpened = true;
+      _exchangeInboxTarget = target;
+    }
+    _activateInbox(true);
+  }
+
+  void _replaceExchangeInbox(StudioMailAccountNavigationTarget target) {
+    // The provider pane calls this only after saving its draft and releasing
+    // its transport and repository owner.
+    setState(() {
+      _exchangeInboxIdentity = null;
+      _exchangeInboxTarget = target;
+      _exchangeInboxGeneration++;
+    });
+  }
+
+  Widget _exchangeInbox() => StudioMailEwsDialog(
+    key: ValueKey(_exchangeInboxGeneration),
+    strings: widget.strings,
+    registerNewItem: _exchangeInboxActive ? widget.registerNewItem : null,
+    initialAccount: _exchangeInboxTarget,
+    autoConnectShared: _exchangeInboxTarget?.sharedExchangeId != null,
+    inboxTab: true,
+    inboxActive: _exchangeInboxActive,
+    onSessionIdentityChanged: (account) => _exchangeInboxIdentity = account,
+    onClose: () => _activateInbox(false),
+    onAccountNavigation: _replaceExchangeInbox,
+    sharedCredentialStorage: _sharedStorage,
+    openConnections: widget.openConnections,
+    draftStoreFactory: widget.draftStoreFactory,
+    localAccountStore: _localAccounts,
+    providerFactory: widget.ewsProviderFactory,
+  );
+
+  Widget _inboxWorkspace(BuildContext context) => Scaffold(
+    backgroundColor: Theme.of(context).colorScheme.surface,
+    body: Column(
+      children: [
+        if (widget.chromeBuilder != null)
+          widget.chromeBuilder!(context)
+        else if (Theme.of(context).platform == TargetPlatform.macOS)
+          const SizedBox(height: 32),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            child: Wrap(
+              spacing: 6,
+              children: [
+                ChoiceChip(
+                  key: const ValueKey('studio-mail-imap-inbox-tab'),
+                  label: Text(widget.strings.mailImapInboxTab),
+                  selected: !_exchangeInboxActive,
+                  onSelected: (_) => _activateInbox(false),
+                ),
+                ChoiceChip(
+                  key: const ValueKey('studio-mail-exchange-inbox-tab'),
+                  label: Text(widget.strings.mailExchangeInboxTab),
+                  selected: _exchangeInboxActive,
+                  onSelected: (_) => _showExchangeInbox(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: IndexedStack(
+            index: _exchangeInboxActive ? 1 : 0,
+            children: [
+              ExcludeFocus(
+                excluding: _exchangeInboxActive,
+                child: TickerMode(
+                  enabled: !_exchangeInboxActive,
+                  child: _accountPane(context, includeChrome: false),
+                ),
+              ),
+              if (_exchangeInboxOpened)
+                ExcludeFocus(
+                  excluding: !_exchangeInboxActive,
+                  child: TickerMode(
+                    enabled: _exchangeInboxActive,
+                    child: _exchangeInbox(),
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    if (_inboxTabs) return _inboxWorkspace(context);
     if (_embeddedExchange case final exchange?) {
       return Scaffold(
         backgroundColor: Theme.of(context).colorScheme.surface,
@@ -5239,9 +5373,17 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         ),
       );
     }
-    widget.registerNewItem?.call(
-      _client != null && !_busy && !_accountNavigationPending ? _compose : null,
-    );
+    return _accountPane(context, includeChrome: true);
+  }
+
+  Widget _accountPane(BuildContext context, {required bool includeChrome}) {
+    if (_imapPaneActive) {
+      widget.registerNewItem?.call(
+        _client != null && !_busy && !_accountNavigationPending
+            ? _compose
+            : null,
+      );
+    }
     return AbsorbPointer(
       absorbing: _accountNavigationPending,
       child: ExcludeFocus(
@@ -5250,10 +5392,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           backgroundColor: Theme.of(context).colorScheme.surface,
           body: Column(
             children: [
-              if (widget.chromeBuilder != null)
-                widget.chromeBuilder!(context)
-              else if (Theme.of(context).platform == TargetPlatform.macOS)
-                const SizedBox(height: 32),
+              if (includeChrome)
+                if (widget.chromeBuilder != null)
+                  widget.chromeBuilder!(context)
+                else if (Theme.of(context).platform == TargetPlatform.macOS)
+                  const SizedBox(height: 32),
               _mailChrome(context),
               if (_navigationReleaseRequired)
                 Padding(
@@ -5490,12 +5633,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     );
   }
 
-  Object? _liveScope() => _mailbox == null || _client == null
+  Object? _liveScope() =>
+      !_imapPaneActive || _mailbox == null || _client == null
       ? null
       : (
           _sessionGeneration,
           _mailbox!.path,
           _unreadOnly,
+          _inboxActivation,
           StudioCredentialStorage.instance.revision,
         );
 

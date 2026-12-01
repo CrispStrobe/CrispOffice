@@ -12,6 +12,7 @@ class StudioMailDialog extends StatelessWidget {
     this.chromeBuilder,
     this.onClose,
     VoidCallback? openConnections,
+    bool enableInboxTabs = false,
   });
 
   final ValueChanged<VoidCallback?>? registerNewItem;

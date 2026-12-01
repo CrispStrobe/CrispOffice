@@ -23,8 +23,11 @@ admission and owner release have settled; it does not perform an account switch.
 | Gmail | Canonical Gmail API endpoint and mailbox identity | Explicit browser authorization with the required application registration. |
 | Microsoft 365 | Canonical Graph endpoint, tenant and mailbox identity | Explicit browser authorization for the selected tenant/account. |
 
-This increment supplies connected navigation in the Studio host. The complete
-reusable `QudsMailWorkspace` milestone remains open.
+Native Studio now keeps an IMAP Inbox tab and an Exchange Inbox tab mounted
+together. Selecting the other tab preserves the current session. The release
+rules below still apply when switching accounts within a provider pane, or
+when running the original single-pane host. The [workspace roadmap](account-workspace-and-images.md)
+tracks arbitrary account tabs, cloud-provider tabs and a unified Inbox.
 
 ## Identity, ownership and recovery
 
@@ -36,7 +39,7 @@ reusable `QudsMailWorkspace` milestone remains open.
   acquisition. A removed, replaced or revised shortcut requires a fresh
   selection. Stale provider completions and retired dialog callbacks cannot
   restore a previous account or open another route.
-- Keep one active foreground account. Drain saved-mailbox observers, pending
+- Keep one active account per provider pane. Drain saved-mailbox observers, pending
   journal writes and draft-owner release before handing control to another
   provider. A late owner acquisition is fenced and released before another
   owner is admitted.

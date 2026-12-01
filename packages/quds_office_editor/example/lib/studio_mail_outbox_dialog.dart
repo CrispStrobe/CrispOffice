@@ -59,6 +59,7 @@ class _StudioMailOutboxDialogState extends State<StudioMailOutboxDialog>
   late final StudioMailOutboxScheduleSession _scheduleSession;
   Timer? _scheduleTimer;
   int _permissionGeneration = 0;
+  bool _paneVisible = true;
 
   DateTime get _now => widget.clock?.call() ?? DateTime.now();
 
@@ -101,6 +102,14 @@ class _StudioMailOutboxDialogState extends State<StudioMailOutboxDialog>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (_paneVisible && !visible) _pauseSchedules();
+    _paneVisible = visible;
+  }
+
+  @override
   void didUpdateWidget(StudioMailOutboxDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.store, widget.store)) _pauseSchedules();
@@ -114,7 +123,8 @@ class _StudioMailOutboxDialogState extends State<StudioMailOutboxDialog>
 
   bool get _foreground {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    return lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    return _paneVisible &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
   }
 
   void _arm(

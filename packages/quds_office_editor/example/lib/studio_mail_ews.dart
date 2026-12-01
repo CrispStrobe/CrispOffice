@@ -116,6 +116,9 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.autoConnectShared = false,
     this.sharedCredentialStorage,
     this.onAccountNavigation,
+    this.inboxTab = false,
+    this.inboxActive = true,
+    this.onSessionIdentityChanged,
   }) : cloudService = null,
        cloudAuthorizer = null,
        cloudProviderFactory = null,
@@ -141,8 +144,18 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.sharedCredentialStorage,
     this.onAccountNavigation,
   }) : autoConnectShared = false,
+       inboxTab = false,
+       inboxActive = true,
+       onSessionIdentityChanged = null,
        cloudService = service,
        providerFactory = null;
+
+  final bool inboxTab;
+  final bool inboxActive;
+
+  /// Reports only a verified account identity. Used by the workspace to reuse
+  /// its existing tab when that exact account is selected again.
+  final ValueChanged<MailAccountId?>? onSessionIdentityChanged;
 
   final ValueChanged<VoidCallback?>? registerNewItem;
   final StudioStrings strings;
@@ -234,6 +247,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   bool _routeRetired = false;
   bool _allowPop = false;
   int _accountEpoch = 0;
+  int _inboxActivation = 0;
   StudioCredentialStorage? get _sharedStorage =>
       widget.sharedCredentialStorage ??
       (widget.providerFactory == null && widget.cloudProviderFactory == null
@@ -379,6 +393,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   @override
   void didUpdateWidget(covariant StudioMailEwsDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.inboxActive != widget.inboxActive) _inboxActivation++;
     if (!identical(oldWidget.initialAccount, widget.initialAccount) ||
         !identical(oldWidget.localAccountStore, widget.localAccountStore) ||
         !identical(oldWidget.draftStoreFactory, widget.draftStoreFactory) ||
@@ -1060,6 +1075,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _restoreDraftStore(provider, session, lease);
       await _validateActiveAccount();
       if (_current(provider, lease)) {
+        widget.onSessionIdentityChanged?.call(session.account);
         // The selected sign-in intent is fulfilled. Remembering this successful
         // connection may advance its directory revision; later explicit
         // reconnects must not reject that revision as a stale pending choice.
@@ -1258,6 +1274,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final draftStore = _draftStore;
     _draftStore = null;
     _draftIdentity = null;
+    widget.onSessionIdentityChanged?.call(null);
     _connectionTarget = null;
     _connectionDirectory = null;
     _session?.dispose();
@@ -3486,6 +3503,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         isCurrent: current,
         currentAccount: _connected ? _draftIdentity : null,
         sharedCredentialStorage: _sharedStorage,
+        provider: widget.inboxTab ? MailProviderKind.ews : null,
       );
       if (target == null || !current()) return;
       await target.validateCurrent(directory);
@@ -3715,9 +3733,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     },
   );
 
-  Object? _liveScope() => _mailbox == null || _session == null || _routeRetired
+  Object? _liveScope() =>
+      !widget.inboxActive ||
+          _mailbox == null ||
+          _session == null ||
+          _routeRetired
       ? null
-      : (_session, _mailbox!.id);
+      : (_session, _mailbox!.id, _inboxActivation);
 
   ProductivityMailSelection? _captureMcpMailbox() {
     final provider = _provider;
@@ -4132,20 +4154,21 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               ),
               child: StudioRibbonStrip(
                 groups: [
-                  StudioRibbonGroup(
-                    id: 'provider-navigation',
-                    title: widget.strings.productivity('Accounts'),
-                    children: [
-                      IconButton(
-                        key: const ValueKey('studio-mail-provider-back'),
-                        tooltip: widget.strings.mailBackToPreviousAccount,
-                        icon: const Icon(Icons.arrow_back),
-                        onPressed: _dialogOpen || _navigating || _routeRetired
-                            ? null
-                            : _requestClose,
-                      ),
-                    ],
-                  ),
+                  if (!widget.inboxTab)
+                    StudioRibbonGroup(
+                      id: 'provider-navigation',
+                      title: widget.strings.productivity('Accounts'),
+                      children: [
+                        IconButton(
+                          key: const ValueKey('studio-mail-provider-back'),
+                          tooltip: widget.strings.mailBackToPreviousAccount,
+                          icon: const Icon(Icons.arrow_back),
+                          onPressed: _dialogOpen || _navigating || _routeRetired
+                              ? null
+                              : _requestClose,
+                        ),
+                      ],
+                    ),
                   StudioRibbonGroup(
                     id: 'provider-actions',
                     title: widget.strings.mail,
