@@ -2944,9 +2944,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (chosen != null && current()) await _compose();
   });
 
-  Future<void> _compose([
+  Future<void> _compose({
     StudioMailDraft? initial,
-  ]) => runStudioMailOperation(() async {
+    MailParseResult? originalMessage,
+  }) => runStudioMailOperation(() async {
     final provider = _provider;
     final session = _session;
     if (provider == null || session == null || !_connected || _blocked) {
@@ -3023,6 +3024,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         from: _sender,
         canSend: _canSend,
         initialDraft: _draft ?? initial,
+        originalMessage: originalMessage,
         previousSubmissionUncertain: _submissionUncertain,
         composeToolsStore: switch (store) {
           StudioMailComposeToolsStore value => value,
@@ -3214,7 +3216,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
     try {
       await _compose(
-        includeAttachments
+        originalMessage: result,
+        initial: includeAttachments
             ? buildStudioMailForwardWithAttachmentsDraft(
                 result,
                 truncationNotice: widget.strings.mailQuotedTextTruncated,
@@ -4024,7 +4027,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       reviewProposal: (proposal, current) async {
         if (current()) {
           await _compose(
-            StudioMailDraft(
+            initial: StudioMailDraft(
               to: '',
               subject: proposal.title,
               body: proposal.text,

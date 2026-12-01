@@ -2437,8 +2437,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   }
 
   Future<void> _openComposer(
-    StudioMailDraft? initial,
-  ) => runStudioMailOperation(() async {
+    StudioMailDraft? initial, {
+    MailParseResult? originalMessage,
+  }) => runStudioMailOperation(() async {
     final client = _client;
     final account = _account;
     if (client == null || account == null || _busy || _dialogOpen) return;
@@ -2527,6 +2528,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               ? StudioMailAttachments.hardMaxTotalBytes
               : StudioMailAttachments.defaultMaxTotalBytes,
           initialDraft: _draft ?? initial,
+          originalMessage: originalMessage,
           previousSubmissionUncertain: _submissionUncertain,
           composeToolsStore: switch (store) {
             StudioMailComposeToolsStore value => value,
@@ -2791,7 +2793,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               truncationNotice: widget.strings.mailQuotedTextTruncated,
               forwardNotice: widget.strings.mailTextOnlyForward,
             );
-      await _openComposer(draft);
+      await _openComposer(draft, originalMessage: result);
     } on StudioMailForwardAttachmentsUnavailable {
       setState(() {
         _error = widget.strings.mailForwardAttachmentsUnavailable;

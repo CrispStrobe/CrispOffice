@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart'
     show MailCacheCleanupReport;
+import 'package:quds_mail_ui/quds_mail_ui.dart'
+    show MailHtmlMessageBody, buildMailPresentation;
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_mail_attachment_loader.dart';
@@ -62,6 +64,7 @@ class StudioMailComposeDialog extends StatefulWidget {
     required this.strings,
     required this.from,
     this.initialDraft,
+    this.originalMessage,
     this.previousSubmissionUncertain = false,
     this.onSaveDraft,
     this.onDiscardDraft,
@@ -77,6 +80,10 @@ class StudioMailComposeDialog extends StatefulWidget {
   final StudioStrings strings;
   final String from;
   final StudioMailDraft? initialDraft;
+
+  /// The message that started this reply or forward. Kept only for this
+  /// compose route so the original body can be read separately.
+  final MailParseResult? originalMessage;
   final bool previousSubmissionUncertain;
 
   /// Local-only workspaces save drafts without producing a transport request.
@@ -226,7 +233,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _focusBodyAtEnd();
+      _focusBody(atStart: widget.originalMessage != null);
     });
     _toolsOwner = widget.composeToolsStore;
     _toolsAccount = _toolsOwner?.account;
@@ -1468,7 +1475,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         _replacingTemplate = false;
       }
       _edited();
-      _focusBodyAtEnd();
+      _focusBody();
     } on Object {
       if (mounted) {
         setState(
@@ -1673,15 +1680,15 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     ];
   }
 
-  void _focusBodyAtEnd() {
+  void _focusBody({bool atStart = false}) {
     final paragraphs = _body.document.paragraphs.toList();
     if (paragraphs.isNotEmpty) {
-      final last = paragraphs.length - 1;
-      final offset = paragraphs[last].text.length;
+      final target = atStart ? 0 : paragraphs.length - 1;
+      final offset = atStart ? 0 : paragraphs[target].text.length;
       _body.documentCaret
-        ..paragraphIndex = last
+        ..paragraphIndex = target
         ..logicalIndex = offset
-        ..selectionAnchorParagraph = last
+        ..selectionAnchorParagraph = target
         ..selectionAnchor = offset
         ..collapseSelection()
         ..resetBlink();
@@ -1720,6 +1727,90 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     visualDensity: VisualDensity.compact,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   );
+
+  void _showOriginalMessage() {
+    final original = widget.originalMessage;
+    if (original == null ||
+        !_canFormatBody ||
+        _discarding ||
+        widget.isComposeToolsCurrent?.call() == false ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final strings = widget.strings;
+    final labels = StudioMailReaderLabels(strings.language);
+    // Build the bounded reader projection only when requested. Use the
+    // body projection so recipients and attachment metadata stay out of the preview.
+    final presentation = buildMailPresentation(
+      original,
+      includeHeaders: false,
+      labels: labels,
+    );
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          key: const ValueKey('studio-mail-compose-original-dialog'),
+          child: SizedBox(
+            width: 720,
+            height: 600,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          strings.mailComposeOriginalTitle,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey(
+                          'studio-mail-compose-original-close',
+                        ),
+                        icon: const Icon(Icons.close),
+                        tooltip: strings.close,
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: SelectionArea(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (original.status != MailParseStatus.complete)
+                            Text(labels.status(original.status)),
+                          if (presentation.rejected)
+                            Text(labels.displayUnavailable)
+                          else if (presentation.safeHtml == null)
+                            Text(presentation.bodyText)
+                          else
+                            MailHtmlMessageBody(
+                              presentation: presentation,
+                              selectionProvidedByAncestor: true,
+                              textStyle: Theme.of(context).textTheme.bodyLarge,
+                              labels: labels,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _composeHeader() {
     final strings = widget.strings;
@@ -1778,6 +1869,14 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
+            if (widget.originalMessage != null)
+              IconButton(
+                key: const ValueKey('studio-mail-compose-view-original'),
+                tooltip: strings.mailComposeViewOriginal,
+                style: _compactButtonStyle,
+                icon: const Icon(Icons.mark_email_read_outlined, size: 19),
+                onPressed: _showOriginalMessage,
+              ),
             IconButton(
               key: const ValueKey('studio-mail-compose-help'),
               tooltip: strings.mailComposeHelp,

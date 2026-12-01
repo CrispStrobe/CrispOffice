@@ -2904,6 +2904,10 @@ void main() {
           .initialDraft!;
       expect(initial.to, isEmpty);
       expect(initial.cc, isEmpty);
+      expect(
+        find.byKey(const ValueKey('studio-mail-compose-view-original')),
+        findsOneWidget,
+      );
       expect(initial.bcc, isEmpty);
       expect(initial.attachments.items.single.name, 'example.txt');
       expect(
@@ -2914,6 +2918,24 @@ void main() {
       expect(initial.thread.references, isNull);
       expect(initial.body, isNot(contains(_strings.mailTextOnlyForward)));
       expect(provider.submissions, isEmpty);
+      await tester.tap(
+        find.byKey(const ValueKey('studio-mail-compose-view-original')),
+      );
+      await _pump(tester);
+      final preview = find.byKey(
+        const ValueKey('studio-mail-compose-original-dialog'),
+      );
+      expect(
+        find.descendant(
+          of: preview,
+          matching: find.textContaining(source.message!.body.plainText!.trim()),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('studio-mail-compose-original-close')),
+      );
+      await _pump(tester);
       await tester.enterText(
         _composerField(_strings.to),
         'forward@example.test',

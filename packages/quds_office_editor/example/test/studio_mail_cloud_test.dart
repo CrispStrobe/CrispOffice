@@ -1955,7 +1955,7 @@ void main() {
     );
 
     testWidgets(
-      '$serviceName Reply all safely quotes an HTML-only provider message',
+      '$serviceName Reply all shows the formatted original above a plain quote',
       (tester) async {
         final harness = _Harness();
         await _show(tester, harness, service: service);
@@ -1969,6 +1969,8 @@ void main() {
             'Message-ID: <html-parent@example.test>\r\n'
             'Content-Type: text/html; charset=utf-8\r\n\r\n'
             '<p>Quoted cloud HTML.</p>'
+            '<table><tr><th>Quantity</th><td>12 boxes</td></tr></table>'
+            '<img src="https://images.example.test/photo.png">'
             '<script>private-script-content</script>',
           ),
         );
@@ -2009,6 +2011,47 @@ void main() {
         expect(draft.thread.inReplyTo, '<html-parent@example.test>');
         expect(draft.attachments.isEmpty, isTrue);
         expect(harness.provider!.submissions, isEmpty);
+        final body = tester
+            .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+            .controller;
+        expect(body.documentCaret.paragraphIndex, 0);
+        expect(body.documentCaret.logicalIndex, 0);
+        body.insertText('My reply');
+        final caret = body.documentCaret.logicalIndex;
+        await tester.tap(_field('studio-mail-compose-view-original'));
+        await _pump(tester);
+        final preview = _field('studio-mail-compose-original-dialog');
+        final original = tester.widget<MailHtmlMessageBody>(
+          find.descendant(
+            of: preview,
+            matching: find.byType(MailHtmlMessageBody),
+          ),
+        );
+        expect(original.presentation.safeHtml, contains('<table>'));
+        expect(original.presentation.bodyText, contains('12 boxes'));
+        expect(original.presentation.bodyText, isNot(contains('My reply')));
+        expect(
+          original.presentation.safeHtml,
+          isNot(contains('private-script')),
+        );
+        expect(
+          original.presentation.text,
+          isNot(contains('hidden@example.test')),
+        );
+        expect(original.onLoadRemoteImage, isNull);
+        expect(original.onLoadRemoteImages, isNull);
+        expect(original.onOpenLink, isNull);
+        expect(harness.provider!.submissions, isEmpty);
+        await tester.tap(_field('studio-mail-compose-original-close'));
+        await _pump(tester);
+        expect(preview, findsNothing);
+        expect(body.documentCaret.logicalIndex, caret);
+        expect(
+          body.document.paragraphs
+              .map((paragraph) => paragraph.text)
+              .join('\n'),
+          'My reply${draft.body}',
+        );
         await tester.ensureVisible(find.text(_strings.mailDraftSaveClose));
         await tester.tap(find.text(_strings.mailDraftSaveClose));
         await _pump(tester);

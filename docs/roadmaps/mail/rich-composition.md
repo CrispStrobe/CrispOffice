@@ -132,8 +132,10 @@ reported explicitly. It cannot change exact EML or private-envelope exports.
 
 The shared Word clipboard imports supported character and paragraph
 formatting from HTML or RTF. The formatted reader displays received HTML
-tables after sanitizing the message. Standalone RTF messages and RTF table
-display still need a bounded reader path.
+tables after sanitizing the message. A new reply or forward offers the
+formatted source body through **View original message**. Its draft uses a
+plain-text quote. Standalone RTF messages and RTF table display still need
+a bounded reader path.
 
 Lists, outgoing tables, inline images, arbitrary HTML import, background delivery and
 provider Drafts synchronization and exact-message Sent reconciliation remain

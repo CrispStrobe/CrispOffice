@@ -140,6 +140,13 @@ extension StudioMailFeedback on StudioStrings {
     '1–100 E-Mail-Adressen ohne Anzeigenamen eingeben, durch Kommas oder Semikolons getrennt.',
     'أدخل من 1 إلى 100 عنوان بريد دون أسماء عرض، وافصل بينها بفواصل أو فواصل منقوطة.',
   );
+  String get mailComposeOriginalTitle =>
+      _mailText('Original message', 'Originalnachricht', 'الرسالة الأصلية');
+  String get mailComposeViewOriginal => _mailText(
+    'View original message',
+    'Originalnachricht anzeigen',
+    'عرض الرسالة الأصلية',
+  );
   String get mailComposeHelp =>
       _mailText('Compose help', 'Hilfe zum Verfassen', 'مساعدة إنشاء رسالة');
   String get mailPasteAttachment =>
