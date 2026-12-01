@@ -212,6 +212,9 @@ final class MailStoreDatabase extends GeneratedDatabase {
       await customStatement('PRAGMA busy_timeout = 5000');
       // Fail explicitly when an injected/host SQLite lacks the required FTS5.
       await customSelect('SELECT rowid FROM mail_fts LIMIT 1').get();
+      // This derived index is additive. Older builds can still open the same
+      // account cache, and their deletes expire entries through the parent FK.
+      await customStatement(_cachedAttachmentSearchSchema);
     },
   );
 
@@ -639,3 +642,12 @@ const schemaV22 = <String>[
     CHECK(body_html IS NULL OR (typeof(body_html) = 'text' AND
       length(CAST(body_html AS BLOB)) <= 262144))''',
 ];
+
+const _cachedAttachmentSearchSchema =
+    """CREATE TABLE IF NOT EXISTS cached_attachment_search (
+      account TEXT NOT NULL, message TEXT NOT NULL, raw_hash TEXT NOT NULL,
+      names TEXT NOT NULL, content TEXT NOT NULL,
+      PRIMARY KEY(account,message),
+      FOREIGN KEY(account,message) REFERENCES cached_messages(account,message)
+        ON DELETE CASCADE
+    )""";

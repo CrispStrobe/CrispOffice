@@ -3,6 +3,7 @@ import 'dart:io' as io;
 
 import 'package:enough_mail/enough_mail.dart' as mail;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:quds_office_engine/quds_productivity_automation.dart'
     show
         ProductivityAction,
@@ -30,6 +31,7 @@ import 'studio_credential_biometric_strings.dart';
 import 'studio_credential_settings.dart';
 import 'studio_credential_storage.dart';
 import 'studio_credential_vault_unlock.dart';
+import 'studio_mail_message_view.dart';
 import 'studio_mail_archive_action.dart';
 import 'studio_mail_archive_destination.dart';
 import 'studio_mail_archive_settings_dialog.dart';
@@ -50,6 +52,7 @@ import 'studio_mail_compose.dart';
 import 'studio_mail_compose_tools.dart';
 import 'studio_mail_credentials.dart';
 import 'credentials/secure_storage_macos_keychain.dart';
+import 'credentials/secure_storage_service.dart' show SecureStorage;
 import 'studio_productivity_accounts.dart';
 import 'studio_mail_draft_store.dart';
 import 'studio_mail_draft_store_native.dart';
@@ -283,7 +286,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   bool _inboxLayoutFailed = false;
   bool _explicitInboxSignIn = false;
   int _inboxLayoutRevision = 0;
-  List<StudioMailAccountNavigationTarget> _workspaceKnownAccounts = const [];
+  List<StudioMailAccountNavigationTarget> _workspaceLocalAccounts = const [];
+  List<StudioMailAccountNavigationTarget> _workspaceSharedAccounts = const [];
+  bool _workspaceSavedSignInsUnavailable = false;
   int _workspaceAccountsRevision = 0;
   bool _workspaceAccountsLoading = false;
   bool _workspaceAccountsFailed = false;
@@ -5433,13 +5438,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _explicitInboxSignIn = true;
       final rows = await directory.load();
       if (!mounted) return;
-      final targets = {
-        for (final target
-            in StudioMailAccountNavigationTarget.targetsFromRecords(rows))
-          target.record.id: target,
-      };
+      final local = StudioMailAccountNavigationTarget.targetsFromRecords(rows);
+      final targets = {for (final target in local) target.record.id: target};
       final primaryProviders = <MailProviderKind>{};
       setState(() {
+        _workspaceLocalAccounts = local;
         for (final id in layout.primary) {
           final target = targets[id];
           if (target == null ||
@@ -5726,32 +5729,37 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _workspaceAccountsLoading = true;
       _workspaceAccountsFailed = false;
     });
-    try {
-      final local = directory == null
-          ? const <StudioMailAccountNavigationTarget>[]
-          : StudioMailAccountNavigationTarget.targetsFromRecords(
-              await directory.load(),
+    // Populate the chooser from the local directory even while the selected
+    // secure store is still opening or waiting for the OS.
+    bool current() => mounted && revision == _workspaceAccountsRevision;
+    final storage = _sharedStorage;
+    await Future.wait([
+      () async {
+        try {
+          final local = directory == null
+              ? const <StudioMailAccountNavigationTarget>[]
+              : StudioMailAccountNavigationTarget.targetsFromRecords(
+                  await directory.load(),
+                );
+          if (current()) setState(() => _workspaceLocalAccounts = local);
+        } on Object {
+          if (current()) setState(() => _workspaceAccountsFailed = true);
+        }
+      }(),
+      () async {
+        final saved =
+            await StudioMailAccountNavigationTarget.savedExchangeStatus(
+              storage,
+              allowKeychainPrompt: false,
             );
-      final shared = await StudioMailAccountNavigationTarget.savedExchange(
-        _sharedStorage,
-        allowKeychainPrompt: false,
-      );
-      if (!mounted || revision != _workspaceAccountsRevision) return;
-      setState(() {
-        _workspaceKnownAccounts = {
-          for (final target in local) target.identity.account: target,
-          for (final target in shared) target.identity.account: target,
-        }.values.toList(growable: false);
-      });
-    } on Object {
-      if (mounted && revision == _workspaceAccountsRevision) {
-        setState(() => _workspaceAccountsFailed = true);
-      }
-    } finally {
-      if (mounted && revision == _workspaceAccountsRevision) {
-        setState(() => _workspaceAccountsLoading = false);
-      }
-    }
+        if (!current() || !identical(storage, _sharedStorage)) return;
+        setState(() {
+          _workspaceSharedAccounts = saved.accounts;
+          _workspaceSavedSignInsUnavailable = saved.unavailable;
+        });
+      }(),
+    ]);
+    if (current()) setState(() => _workspaceAccountsLoading = false);
   }
 
   Future<void> _unlockWorkspaceAccounts() async {
@@ -5760,9 +5768,39 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     if (storage == null) return;
     setState(() => _unlockingWorkspaceAccounts = true);
     try {
-      final selected = await storage.storage;
-      if (selected is MacOsCustomKeychainStorage) await selected.unlock();
+      await storage.loadSelection();
       if (!mounted) return;
+      final revision = storage.revision;
+      if (storage.mode == StudioCredentialMode.encryptedVault &&
+          !storage.vaultUnlocked) {
+        final outcome = await unlockStudioCredentialVault(
+          context,
+          manager: storage,
+          strings: widget.strings,
+        );
+        if (outcome == StudioVaultUnlockOutcome.cancelled) return;
+      }
+      SecureStorage selected;
+      try {
+        selected = await storage.storage;
+      } on PlatformException catch (error) {
+        final path = storage.customPath;
+        if (!mounted ||
+            revision != storage.revision ||
+            error.code != 'custom_keychain_access_required' ||
+            path == null) {
+          rethrow;
+        }
+        if (!await MacOsCustomKeychainStorage.restoreKeychainAccess(path) ||
+            !mounted ||
+            revision != storage.revision) {
+          return;
+        }
+        selected = await storage.storage;
+      }
+      if (!mounted || revision != storage.revision) return;
+      if (selected is MacOsCustomKeychainStorage) await selected.unlock();
+      if (!mounted || revision != storage.revision) return;
       if (_client == null) await _loadCredentials();
       if (!mounted) return;
       // Refresh each account pane's connected/available Exchange list.
@@ -5770,7 +5808,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       studioProductivityAccountChanges.value++;
       await _refreshWorkspaceAccounts();
     } on Object {
-      if (mounted) setState(() => _workspaceAccountsFailed = true);
+      if (mounted) setState(() => _workspaceSavedSignInsUnavailable = true);
     } finally {
       if (mounted) setState(() => _unlockingWorkspaceAccounts = false);
     }
@@ -5783,9 +5821,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         .where((inbox) => inbox.account != null || inbox != _primaryInbox)
         .toList(growable: false);
     final openIds = {for (final inbox in open) inbox.account};
-    final otherAccounts = _workspaceKnownAccounts
-        .where((target) => !openIds.contains(target.identity.account))
-        .toList(growable: false);
+    final otherAccounts = {
+      for (final target in _workspaceLocalAccounts)
+        target.identity.account: target,
+      for (final target in _workspaceSharedAccounts)
+        target.identity.account: target,
+    }.values.where((target) => !openIds.contains(target.identity.account));
     final senderCounts = <String, int>{};
     for (final sender in [
       for (final inbox in open) ?inbox.sender,
@@ -5850,7 +5891,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                   : strings.mailInboxLayoutFailed,
             ),
           ),
-        if (_sharedStorage?.mode == StudioCredentialMode.customKeychain)
+        if (_workspaceSavedSignInsUnavailable)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(strings.mailSavedSignInsUnavailable),
+          ),
+        if (_sharedStorage?.mode == StudioCredentialMode.customKeychain ||
+            _sharedStorage?.mode == StudioCredentialMode.encryptedVault)
           MenuItemButton(
             key: const ValueKey('studio-mail-unlock-saved-sign-ins'),
             leadingIcon: const Icon(Icons.lock_open_outlined),
@@ -7743,10 +7790,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           'imap:${_messageMailbox?.uidValidity ?? 0}:${_selected?.uid ?? 0}',
     ),
     writer: widget.archiveWriter,
-    buttonBuilder: (archive) => MailMessageView(
+    buttonBuilder: (archive) => StudioMailMessageView(
       controller: _reader!,
       compact: compact,
-      richHtml: true,
       messageActions: _messageActions(archive, compact: compact),
       messageSubject: _selected?.decodeSubject(),
       onLoadRemoteImage: _loadRemoteImages,

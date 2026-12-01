@@ -650,6 +650,84 @@ void main() {
     },
   );
 
+  testWidgets(
+    'the existing Exchange inbox is available while its keychain is unavailable',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final layout = StudioMailInboxLayoutStore();
+      final imap = _identity('imap');
+      final exchange = _identity('ews');
+      await layout.save(
+        StudioMailInboxLayout(
+          primary: [imap.account.value],
+          additional: [],
+          active: imap.account.value,
+        ),
+      );
+      final vault = Completer<SecureStorage>();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () => vault.future,
+      );
+      addTearDown(storage.dispose);
+      final fixture = _RouterFixture();
+      await tester.binding.setSurfaceSize(const Size(1280, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var signIns = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioMailDialog(
+            strings: _strings,
+            enableInboxTabs: true,
+            inboxLayoutStore: layout,
+            credentialStore: memoryStudioMailCredentialStore(),
+            sharedCredentialStorage: storage,
+            localAccountStore: fixture.directory,
+            ewsProviderFactory: (_, _) {
+              signIns++;
+              throw StateError('Unexpected Exchange connection');
+            },
+          ),
+        ),
+      );
+      await _pump(tester);
+
+      await _openInboxMenu(tester);
+      final exchangeEntry = _inboxAccount(exchange);
+      expect(exchangeEntry, findsOneWidget);
+      expect(vault.isCompleted, isFalse);
+      await _press(tester, exchangeEntry);
+      expect(
+        tester.widget<TextField>(_key('ews-mailbox')).controller!.text,
+        exchange.sender,
+      );
+      expect(
+        tester.widget<TextField>(_key('ews-endpoint')).controller!.text,
+        exchange.endpoint,
+      );
+      expect(
+        tester.widget<TextField>(_key('ews-password')).controller!.text,
+        isEmpty,
+      );
+
+      vault.completeError(StateError('Credential store unavailable'));
+      await _pump(tester);
+      await _openInboxMenu(tester);
+      expect(
+        find.text('Saved sign-ins are unavailable. Check credential storage.'),
+        findsOneWidget,
+      );
+      expect(exchangeEntry, findsOneWidget);
+      final restored = (await layout.load())!;
+      expect(
+        restored.primary,
+        containsAll([imap.account.value, exchange.account.value]),
+      );
+      expect(restored.active, exchange.account.value);
+      expect(fixture.directory.records, contains(exchange.account.value));
+      expect(signIns, 0);
+    },
+  );
+
   test('inbox layout rejects duplicate, malformed and unknown selections', () {
     final id = _identity('imap').account.value;
     for (final layout in [

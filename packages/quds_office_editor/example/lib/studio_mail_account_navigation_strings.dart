@@ -20,6 +20,11 @@ extension StudioMailAccountNavigationStrings on StudioStrings {
     'Gespeicherte Anmeldedaten entsperren',
     'فتح بيانات تسجيل الدخول المحفوظة',
   );
+  String get mailSavedSignInsUnavailable => _text(
+    'Saved sign-ins are unavailable. Check credential storage.',
+    'Gespeicherte Anmeldedaten sind nicht verfügbar. Prüfen Sie den Passwortspeicher.',
+    'بيانات تسجيل الدخول المحفوظة غير متاحة. تحقق من مخزن بيانات الاعتماد.',
+  );
   String get mailCloseInboxTab => _text(
     'Close inbox tab',
     'Posteingang-Tab schließen',

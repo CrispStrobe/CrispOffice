@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 
+import 'archive_text.dart';
 import 'codec.dart';
 import 'errors.dart';
 import 'flag_journal_models.dart';
@@ -15,6 +16,7 @@ part 'local_accounts.dart';
 part 'mailbox_views.dart';
 part 'sync_mailboxes.dart';
 part 'cached_header_search.dart';
+part 'cached_attachment_search.dart';
 part 'saved_header_searches.dart';
 part 'tags.dart';
 part 'rules.dart';
@@ -843,6 +845,7 @@ final class SqliteMailRepository
       ('blobs', ['hash', 'data']),
       ('blob_refs', ['owner_kind', 'owner_id', 'hash']),
       ('cached_messages', ['message', 'raw_hash', 'data']),
+      ('cached_attachment_search', ['message', 'raw_hash', 'names', 'content']),
       ('drafts', ['id', 'data']),
       (
         'account_compose_settings',

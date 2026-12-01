@@ -355,8 +355,12 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
       }
       final hits = <MailCachedHeaderSearchHit>[];
       var scanned = 0;
+      var legacyAttachmentReads = 0;
       String? last;
       for (final row in await _rows(candidates, arguments)) {
+        // Indexed records are cheap. Bound raw attachment reads for older
+        // caches separately and continue at the last inspected message.
+        if (legacyAttachmentReads == 32) break;
         metadataUnits +=
             row.read<String>('id').length +
             row.read<String>('remote').length +
@@ -404,8 +408,21 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
         final tags = parsed.searchesTags
             ? await _messageTagNames(account, header.id)
             : const <String>[];
+        final attachment = parsed.searchesAttachments
+            ? await _cachedAttachmentsForSearch(
+                account,
+                header.id,
+                includeContent: parsed.searchesAttachmentContents,
+              )
+            : (names: '', content: '', readLegacy: false);
+        if (attachment.readLegacy) legacyAttachmentReads++;
         if (!parsed.matches(
-          _cachedSearchDocument(header, body: body, tags: tags),
+          _cachedSearchDocument(
+            header,
+            body: body,
+            tags: tags,
+            attachment: attachment,
+          ),
         )) {
           continue;
         }
@@ -481,6 +498,11 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
     MailHeaderRecord header, {
     String body = '',
     List<String> tags = const [],
+    _AttachmentProjection attachment = const (
+      names: '',
+      content: '',
+      readLegacy: false,
+    ),
   }) {
     String addresses(List<MailAddress> values) => values
         .map((value) => '${value.displayName ?? ''} ${value.address}')
@@ -491,6 +513,8 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
       to: addresses(header.envelope.to),
       cc: addresses(header.envelope.cc),
       body: body,
+      attachmentNames: attachment.names,
+      attachmentText: attachment.content,
       tags: tags,
       date: header.envelope.sentAt,
       isRead: header.flags?.isRead,

@@ -508,6 +508,45 @@ void main() {
     },
   );
 
+  testWidgets('received attachments expose Open, Save and Save all', (
+    tester,
+  ) async {
+    final first = byteAttachment(partPath: '2');
+    final second = byteAttachment(partPath: '3');
+    final controller = MailReaderController(
+      result: mailFixture(attachments: [first, second]),
+    );
+    addTearDown(controller.dispose);
+    final opened = <MailAttachment>[];
+    final saved = <MailAttachment>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          onOpenAttachment: (attachment) async => opened.add(attachment),
+          onSaveAttachment: (attachment) async => saved.add(attachment),
+          onSaveAllAttachments: (attachments) async =>
+              saved.addAll(attachments),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('mail-attachment-save-all')));
+    await tester.pumpAndSettle();
+    expect(saved, [first, second]);
+
+    await tester.tap(find.text('Attachments (2)'));
+    await tester.pumpAndSettle();
+    final open = find.byKey(const ValueKey('mail-attachment-0'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    final save = find.byKey(const ValueKey('mail-attachment-save-1'));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(opened, [first]);
+    expect(saved, [first, second, second]);
+  });
+
   testWidgets(
     'custom RenderBox supports keyboard select/copy and meaningful semantics',
     (tester) async {

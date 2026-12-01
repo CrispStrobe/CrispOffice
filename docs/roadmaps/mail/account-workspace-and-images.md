@@ -28,6 +28,13 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   includes newly revealed text. Formatted messages use their visible
   selection for Command-C and Command-A.
 
+Saved mailbox routes are available in the account selector while the
+credential store is opening, locked, or temporarily unavailable. The chooser
+reports credential access separately. An already connected shared Exchange
+session stays open during a temporary read failure in the same store. Changing
+the selected store or revoking the connection's Mail access still retires that
+session.
+
 ## 1. Image placement and explicit loading
 
 - Render supported CID and admitted external raster images at the HTML image

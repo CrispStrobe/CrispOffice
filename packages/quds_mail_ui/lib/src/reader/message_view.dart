@@ -17,6 +17,8 @@ enum MailSourceView { source, hex }
 
 typedef MailReadOnlyAttachmentAction =
     Future<void> Function(MailAttachment attachment);
+typedef MailAttachmentBatchAction =
+    Future<void> Function(List<MailAttachment> attachments);
 typedef MailSourceAction =
     Future<void> Function(MailBytes bytes, MailSourceView view);
 typedef MailApprovedLinkAction = Future<void> Function(Uri target);
@@ -36,6 +38,10 @@ class MailMessageView extends StatefulWidget {
     this.externalResources = const MailDenyExternalResources(),
     this.onOpenApprovedLink,
     this.onOpenAttachmentReadOnly,
+    this.onOpenAttachment,
+    this.canOpenAttachment,
+    this.onSaveAttachment,
+    this.onSaveAllAttachments,
     this.onOpenSource,
     this.onCopy,
     this.onFindRequested,
@@ -54,6 +60,10 @@ class MailMessageView extends StatefulWidget {
   final MailExternalResourcePolicy externalResources;
   final MailApprovedLinkAction? onOpenApprovedLink;
   final MailReadOnlyAttachmentAction? onOpenAttachmentReadOnly;
+  final MailReadOnlyAttachmentAction? onOpenAttachment;
+  final bool Function(MailAttachment)? canOpenAttachment;
+  final MailReadOnlyAttachmentAction? onSaveAttachment;
+  final MailAttachmentBatchAction? onSaveAllAttachments;
   final MailSourceAction? onOpenSource;
   final MailCopyAction? onCopy;
   final ValueChanged<MailReaderController>? onFindRequested;
@@ -455,6 +465,73 @@ class _MailMessageViewState extends State<MailMessageView> {
     );
   }
 
+  Widget _attachments(
+    List<MailAttachment> attachments,
+    MailReaderLabels labels,
+  ) => ExpansionTile(
+    key: ValueKey((widget.controller, 'mail-attachments')),
+    tilePadding: EdgeInsets.zero,
+    dense: true,
+    initiallyExpanded: widget.onSaveAttachment == null,
+    leading: const Icon(Icons.attach_file),
+    title: Text('${labels.attachments} (${attachments.length})'),
+    subtitle: widget.onSaveAllAttachments == null || attachments.length < 2
+        ? null
+        : Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const ValueKey('mail-attachment-save-all'),
+              onPressed: () => unawaited(
+                _hostAction(() => widget.onSaveAllAttachments!(attachments)),
+              ),
+              icon: const Icon(Icons.download),
+              label: Text(labels.saveAllAttachments),
+            ),
+          ),
+    children: [
+      for (final (index, attachment) in attachments.indexed)
+        ListTile(
+          dense: true,
+          contentPadding: const EdgeInsetsDirectional.only(start: 12),
+          title: Text(attachment.displayName, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${attachment.mediaType} · ${labels.formatSize(attachment.observedSize)}',
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if ((widget.onOpenAttachment != null ||
+                      widget.onOpenAttachmentReadOnly != null) &&
+                  (widget.canOpenAttachment?.call(attachment) ?? true))
+                IconButton(
+                  key: ValueKey('mail-attachment-$index'),
+                  tooltip: widget.onOpenAttachment == null
+                      ? labels.openReadOnly
+                      : labels.openAttachment,
+                  onPressed: () => unawaited(
+                    _hostAction(
+                      () =>
+                          (widget.onOpenAttachment ??
+                          widget.onOpenAttachmentReadOnly!)(attachment),
+                    ),
+                  ),
+                  icon: const Icon(Icons.visibility_outlined),
+                ),
+              if (widget.onSaveAttachment != null)
+                IconButton(
+                  key: ValueKey('mail-attachment-save-$index'),
+                  tooltip: labels.saveAttachment,
+                  onPressed: () => unawaited(
+                    _hostAction(() => widget.onSaveAttachment!(attachment)),
+                  ),
+                  icon: const Icon(Icons.download_outlined),
+                ),
+            ],
+          ),
+        ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
@@ -707,6 +784,10 @@ class _MailMessageViewState extends State<MailMessageView> {
                                   ),
                                 ),
                               ),
+                            if (!presentation.rejected &&
+                                message != null &&
+                                message.attachments.isNotEmpty)
+                              _attachments(message.attachments, labels),
                             const Divider(),
                             if (!presentation.rejected)
                               if (rich)
@@ -798,58 +879,6 @@ class _MailMessageViewState extends State<MailMessageView> {
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                    if (!presentation.rejected &&
-                        message != null &&
-                        message.attachments.isNotEmpty)
-                      SliverPadding(
-                        padding: EdgeInsets.all(padding),
-                        sliver: SliverList.builder(
-                          itemCount: message.attachments.length,
-                          itemBuilder: (context, index) {
-                            final attachment = message.attachments[index];
-                            return Semantics(
-                              label:
-                                  'Read-only attachment ${attachment.displayName}',
-                              child: Card(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Wrap(
-                                    spacing: 12,
-                                    runSpacing: 8,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: [
-                                      Text(
-                                        '${attachment.displayName} · ${attachment.mediaType} · ${attachment.observedSize} bytes',
-                                      ),
-                                      if (widget.onOpenAttachmentReadOnly !=
-                                          null)
-                                        TextButton.icon(
-                                          key: ValueKey(
-                                            'mail-attachment-$index',
-                                          ),
-                                          onPressed: () => unawaited(
-                                            _hostAction(
-                                              () =>
-                                                  widget
-                                                      .onOpenAttachmentReadOnly!(
-                                                    attachment,
-                                                  ),
-                                            ),
-                                          ),
-                                          icon: const Icon(
-                                            Icons.visibility_outlined,
-                                          ),
-                                          label: Text(labels.openReadOnly),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
                         ),
                       ),
                   ],

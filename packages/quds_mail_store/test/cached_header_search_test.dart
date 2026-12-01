@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
+import 'package:quds_office_engine/quds_office_engine.dart' show ZipWriter;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
@@ -543,6 +544,102 @@ void main() {
       );
     },
   );
+
+  test('searches attachment names and text in current and older caches', () async {
+    final header = _header(1);
+    await saveView([header, _header(2)]);
+    MailAttachment part(String name, String type, String content) =>
+        MailAttachment(
+          partPath: name,
+          displayName: name,
+          mediaType: type,
+          content: MailBytes(Uint8List.fromList(content.codeUnits)),
+        );
+    Future<void> cache(int revision, List<MailAttachment> attachments) async {
+      _value(
+        await store.cacheMessage(
+          _account,
+          header.id,
+          MailMessage(
+            raw: MailBytes(Uint8List.fromList([revision])),
+            envelope: header.envelope,
+            body: const MailBody(plainText: 'Body marker'),
+            localId: header.id,
+            remoteIdentity: header.remote,
+            attachments: attachments,
+          ),
+        ),
+      );
+    }
+
+    Future<List<String>> matches(String query) async => _value(
+      await store.searchCachedHeaders(_account, query),
+    ).hits.map((hit) => hit.header.id.value).toList();
+
+    final zip = ZipWriter()
+      ..addFile(
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>Office contract clause</w:t></w:r></w:p></w:body></w:document>'
+            .codeUnits,
+      );
+    await cache(1, [
+      part('Budget.csv', 'text/csv', 'Operations Aurora'),
+      part(
+        'Readme.html',
+        'text/html',
+        '<script>Invisible</script>Written &amp; ready',
+      ),
+      part('Photo.png', 'image/png', 'Binarysecret'),
+      MailAttachment(
+        partPath: '4',
+        displayName: 'Contract.docx',
+        mediaType:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        content: MailBytes(zip.close()),
+      ),
+    ]);
+    expect(await matches('filename:budget'), [header.id.value]);
+    expect(await matches('filename:photo.png'), [header.id.value]);
+    expect(await matches('attachment:"office contract clause"'), [
+      header.id.value,
+    ]);
+    expect(
+      await matches('attachment:"operations aurora" AND filename:budget'),
+      [header.id.value],
+    );
+    expect(await matches('attachment:"written & ready"'), [header.id.value]);
+    expect(
+      await matches('attachment:invisible OR attachment:binarysecret'),
+      isEmpty,
+    );
+    expect(await matches('aurora OR body:aurora OR filename:aurora'), isEmpty);
+    expect(
+      database.select('SELECT message FROM cached_attachment_search'),
+      hasLength(1),
+    );
+
+    database.execute('DELETE FROM cached_attachment_search');
+    await store.close();
+    store = await open();
+    expect(await matches('filename:budget'), [header.id.value]);
+    expect(await matches('attachment:aurora'), [header.id.value]);
+    expect(await matches('attachment:"office contract clause"'), [
+      header.id.value,
+    ]);
+
+    await cache(2, [part('Replacement.txt', 'text/plain', 'New content')]);
+    expect(await matches('filename:budget OR attachment:aurora'), isEmpty);
+    expect(await matches('filename:replacement AND attachment:"new content"'), [
+      header.id.value,
+    ]);
+    database.execute('DELETE FROM cached_messages');
+    expect(
+      database.select('SELECT message FROM cached_attachment_search'),
+      isEmpty,
+    );
+    expect(await matches('attachment:"new content"'), isEmpty);
+  });
 
   test(
     'searches public address fields and local dates without Bcc or bodies',

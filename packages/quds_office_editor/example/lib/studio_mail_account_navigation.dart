@@ -14,6 +14,11 @@ import 'studio_mail_strings.dart';
 import 'studio_productivity_accounts.dart';
 import 'studio_strings.dart';
 
+typedef StudioSavedExchangeAccounts = ({
+  List<StudioMailAccountNavigationTarget> accounts,
+  bool unavailable,
+});
+
 /// A selected, non-secret account route. It grants no connection or provider
 /// authority; hosts must request sign-in and preserve the selected identity.
 final class StudioMailAccountNavigationTarget {
@@ -119,14 +124,26 @@ final class StudioMailAccountNavigationTarget {
   static Future<List<StudioMailAccountNavigationTarget>> savedExchange(
     StudioCredentialStorage? storage, {
     bool allowKeychainPrompt = true,
+  }) async => (await savedExchangeStatus(
+    storage,
+    allowKeychainPrompt: allowKeychainPrompt,
+  )).accounts;
+
+  static Future<StudioSavedExchangeAccounts> savedExchangeStatus(
+    StudioCredentialStorage? storage, {
+    required bool allowKeychainPrompt,
   }) => allowKeychainPrompt
       ? _readSavedExchange(storage)
       : withoutStudioKeychainPrompt(() => _readSavedExchange(storage));
 
-  static Future<List<StudioMailAccountNavigationTarget>> _readSavedExchange(
+  static Future<StudioSavedExchangeAccounts> _readSavedExchange(
     StudioCredentialStorage? storage,
   ) async {
-    if (storage == null) return const [];
+    if (storage == null)
+      return (
+        accounts: const <StudioMailAccountNavigationTarget>[],
+        unavailable: false,
+      );
     final revision = storage.revision;
     try {
       final vault = await storage.storage;
@@ -172,13 +189,21 @@ final class StudioMailAccountNavigationTarget {
           continue;
         }
       }
-      return revision == storage.revision
-          ? List.unmodifiable(result)
-          : const [];
+      if (revision == storage.revision) {
+        return (
+          accounts: List<StudioMailAccountNavigationTarget>.unmodifiable(
+            result,
+          ),
+          unavailable: false,
+        );
+      }
     } on Object {
-      // An unavailable vault must not hide usable directory rows.
-      return const [];
+      // The selected store may be locked or inaccessible.
     }
+    return (
+      accounts: const <StudioMailAccountNavigationTarget>[],
+      unavailable: true,
+    );
   }
 
   static StudioMailDraftAccount _exchangeIdentity(Map<String, Object?> row) {
@@ -411,6 +436,8 @@ class _StudioMailAccountNavigationDialogState
   List<StudioMailAccountNavigationTarget> _targets = const [];
   StudioMailAccountNavigationTarget? _selected;
   bool _busy = true;
+  bool _checkingSavedSignIns = false;
+  bool _savedSignInsUnavailable = false;
   String? _error;
   int _generation = 0;
 
@@ -426,38 +453,55 @@ class _StudioMailAccountNavigationDialogState
   Future<void> _refresh() async {
     if (!_current) return;
     final generation = ++_generation;
+    final storage = widget.sharedCredentialStorage;
     setState(() {
       _busy = true;
+      _checkingSavedSignIns = storage != null;
+      _savedSignInsUnavailable = false;
       _error = null;
       _targets = const [];
       _selected = null;
     });
+    bool matchesProvider(StudioMailAccountNavigationTarget target) =>
+        widget.provider == null || target.provider == widget.provider;
+
     try {
       final local = StudioMailAccountNavigationTarget.targetsFromRecords(
         await widget.store.load(),
       );
-      final shared = await StudioMailAccountNavigationTarget.savedExchange(
-        widget.sharedCredentialStorage,
-      );
-      final targets =
-          {
-                for (final target in local) target.identity.account: target,
-                for (final target in shared) target.identity.account: target,
-              }.values
-              .where(
-                (target) =>
-                    widget.provider == null ||
-                    target.provider == widget.provider,
-              )
-              .toList(growable: false);
       if (!_isCurrent(generation)) return;
-      setState(() => _targets = targets);
+      setState(() {
+        _targets = local.where(matchesProvider).toList(growable: false);
+        _busy = false;
+      });
+      if (storage == null) return;
+      final shared =
+          await StudioMailAccountNavigationTarget.savedExchangeStatus(
+            storage,
+            allowKeychainPrompt: false,
+          );
+      if (!_isCurrent(generation)) return;
+      setState(() {
+        _savedSignInsUnavailable = shared.unavailable;
+        _targets = {
+          for (final target in _targets) target.identity.account: target,
+          for (final target in shared.accounts.where(matchesProvider))
+            target.identity.account: target,
+          if (_selected case final selected?)
+            selected.identity.account: selected,
+        }.values.toList(growable: false);
+      });
     } on Object {
       if (_isCurrent(generation)) {
         setState(() => _error = widget.strings.mailAccountNavigationFailed);
       }
     } finally {
-      if (_isCurrent(generation)) setState(() => _busy = false);
+      if (_isCurrent(generation)) {
+        setState(() {
+          _busy = false;
+          _checkingSavedSignIns = false;
+        });
+      }
     }
   }
 
@@ -471,7 +515,10 @@ class _StudioMailAccountNavigationDialogState
       return;
     }
     final generation = ++_generation;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _checkingSavedSignIns = false;
+    });
     try {
       await selected.validateCurrent(widget.store);
       if (!mounted ||
@@ -512,7 +559,9 @@ class _StudioMailAccountNavigationDialogState
           children: [
             Text(widget.strings.mailAccountNavigationHelp),
             const SizedBox(height: 12),
-            if (_busy) const LinearProgressIndicator(),
+            if (_busy || _checkingSavedSignIns) const LinearProgressIndicator(),
+            if (_savedSignInsUnavailable)
+              Text(widget.strings.mailSavedSignInsUnavailable),
             if (_error case final error?)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -521,7 +570,11 @@ class _StudioMailAccountNavigationDialogState
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (!_busy && _error == null && _targets.isEmpty)
+            if (!_busy &&
+                !_checkingSavedSignIns &&
+                !_savedSignInsUnavailable &&
+                _error == null &&
+                _targets.isEmpty)
               Text(widget.strings.mailAccountNavigationEmpty),
             for (final target in _targets) _accountTile(target),
           ],

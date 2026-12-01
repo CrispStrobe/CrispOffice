@@ -289,6 +289,31 @@ class StudioMailReaderLabels extends MailReaderLabels {
   String get nextMatch =>
       _t('Next match (F3)', 'Nächster Treffer (F3)', 'النتيجة التالية (F3)');
   @override
+  String get openAttachment =>
+      _t('Open attachment', 'Anhang öffnen', 'فتح المرفق');
+
+  @override
+  String attachmentSaveResult(int saved, int total) => _t(
+    '$saved of $total attachments saved.',
+    '$saved von $total Anhängen gespeichert.',
+    'تم حفظ $saved من $total من المرفقات.',
+  );
+
+  @override
+  String get attachmentOpenFailed => _t(
+    'The attachment could not be opened.',
+    'Der Anhang konnte nicht geöffnet werden.',
+    'تعذر فتح المرفق.',
+  );
+
+  @override
+  String get saveAttachment =>
+      _t('Save attachment', 'Anhang speichern', 'حفظ المرفق');
+
+  @override
+  String get saveAllAttachments => _t('Save all', 'Alle speichern', 'حفظ الكل');
+
+  @override
   String get openReadOnly =>
       _t('Open read only', 'Schreibgeschützt öffnen', 'فتح للقراءة فقط');
 }

@@ -59,3 +59,20 @@ the full parallel run timed out in those process-termination tests. This is
 recorded as a test-harness timing limitation, not evidence for or against body
 search. The unrelated EWS HTTP suite has pre-existing failures in this
 environment and is not used to qualify this local search feature.
+
+
+## Attachment search
+
+Use **Search saved mail** with `filename:invoice.pdf` to search attachment
+names or `attachment:"purchase order"` to include supported extracted text.
+The reader offers **Open**, **Save attachment**, and **Save all** for retained
+MIME parts. Text previews stay in CrispOffice. Native opening uses a copy at
+the chosen save location. Save All resolves duplicate names and preserves
+files already in the destination.
+
+The per-message local index covers filenames and bounded plain text, CSV, TSV,
+Markdown, JSON, XML, inert HTML, and supported OOXML and OpenDocument files.
+Newly cached messages update the index
+with the cached body. An attachment search can also read a bounded set of
+eligible text parts from older caches. Queries do not download missing parts.
+PDF text extraction and OCR remain roadmap items.

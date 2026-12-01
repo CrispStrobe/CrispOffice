@@ -5,6 +5,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_mail_message_view.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_sync_strings.dart';
 import 'studio_mail_workspace_strings.dart';
@@ -715,7 +716,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
 
   Widget _message() {
     if (_reader case final reader?) {
-      return MailMessageView(controller: reader, richHtml: true);
+      return StudioMailMessageView(controller: reader);
     }
     return Center(
       // This is host status/recovery chrome, not the document reader. Keep its

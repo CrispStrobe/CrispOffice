@@ -95,5 +95,11 @@ class MailReaderLabels {
       '$count${more ? '+' : ''} ${count == 1 && !more ? 'match' : 'matches'}';
   String get previousMatch => 'Previous match (Shift+F3)';
   String get nextMatch => 'Next match (F3)';
+  String get openAttachment => 'Open attachment';
+  String attachmentSaveResult(int saved, int total) =>
+      '$saved of $total attachments saved.';
+  String get attachmentOpenFailed => 'The attachment could not be opened.';
+  String get saveAttachment => 'Save attachment';
+  String get saveAllAttachments => 'Save all';
   String get openReadOnly => 'Open read only';
 }

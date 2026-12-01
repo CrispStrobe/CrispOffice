@@ -193,6 +193,29 @@ abstract final class MailStoreCodec {
         return body;
       });
 
+  /// Reads validated attachment names and references without loading payloads.
+  static List<({String name, String mediaType, String hash, int bytes})>
+  decodeAttachmentReferences(String data, {required MailStoreLimits limits}) =>
+      _guard(() {
+        final object = _draftObject(_parse(data));
+        final envelope = _envelopeFromJson(object['envelope']);
+        final body = _bodyFromJson(object['body']);
+        final attachments = [
+          for (final value in _list(object['attachments']))
+            _attachmentObject(value),
+        ];
+        _draftMetadataBudget(object, envelope, body, attachments, limits);
+        return [
+          for (final item in attachments)
+            (
+              name: _string(item['displayName']),
+              mediaType: _string(item['mediaType']),
+              hash: _blobReference(item['blob']).$1,
+              bytes: _blobReference(item['blob']).$2,
+            ),
+        ];
+      });
+
   /// Validates the complete metadata shape without resolving attachment blobs.
   /// Catalog navigation never needs to materialize retained file contents.
   static MailDraftSummary decodeDraftSummary(

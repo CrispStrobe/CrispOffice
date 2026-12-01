@@ -320,7 +320,7 @@ final class SqliteMailArchive {
         );
         final duplicate = existing.isNotEmpty;
         if (!duplicate) {
-          final projection = _projection(message, indexAttachmentText);
+          final projection = await _projection(message, indexAttachmentText);
           _projectionSize(projection);
           final archivedAt = _clock().toUtc().millisecondsSinceEpoch;
           final metadataHash = _metadataHash(
@@ -443,7 +443,10 @@ final class SqliteMailArchive {
     );
   }
 
-  _ArchiveProjection _projection(MailMessage message, bool attachmentText) {
+  Future<_ArchiveProjection> _projection(
+    MailMessage message,
+    bool attachmentText,
+  ) async {
     final envelope = message.envelope;
     if (envelope.references.length > 1024) _fail(MailProblemCode.quotaExceeded);
     var metadataSize = envelope.subject.length;
@@ -510,15 +513,7 @@ final class SqliteMailArchive {
     for (final part in message.attachments) {
       final type = part.mediaType.split(';').first.trim().toLowerCase();
       if (!attachmentText ||
-          !const {
-            'text/plain',
-            'text/csv',
-            'text/tab-separated-values',
-            'text/html',
-            'text/xml',
-            'application/xml',
-            'application/json',
-          }.contains(type) ||
+          !canExtractMailAttachmentText(type, part.displayName) ||
           part.content.length > limits.maxAttachmentTextBytes ||
           decodedWork + part.content.length > limits.maxAttachmentTextBytes ||
           budget.remaining == 0) {
@@ -526,15 +521,19 @@ final class SqliteMailArchive {
         continue;
       }
       decodedWork += part.content.length;
-      try {
-        var value = decodeArchiveTextAttachment(part.content.bytes);
-        if (type == 'text/html') value = archiveHtmlText(value);
-        if (text.isNotEmpty) text.write(budget.take(' '));
-        text.write(budget.take(value));
-        indexed++;
-      } on FormatException {
+      final value = await extractMailAttachmentText(
+        type,
+        part.displayName,
+        part.content.bytes,
+        maxBytes: limits.maxAttachmentTextBytes,
+      );
+      if (value == null) {
         skipped++;
+        continue;
       }
+      if (text.isNotEmpty) text.write(budget.take(' '));
+      text.write(budget.take(value));
+      indexed++;
     }
     fields.add(text.toString());
     return _ArchiveProjection(

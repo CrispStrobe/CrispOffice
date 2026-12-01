@@ -324,27 +324,29 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final storage = _sharedStorage;
     if (storage == null) return;
     final revision = storage.revision;
-    final accounts = StudioMailAccountNavigationTarget.savedExchange(
+    final reading = StudioMailAccountNavigationTarget.savedExchangeStatus(
       storage,
       allowKeychainPrompt: false,
     );
+    final accounts = reading.then((result) => result.accounts);
     setState(() {
       _savedExchangeAccounts = accounts;
     });
     if (active == null) return;
     unawaited(() async {
-      final available = await accounts;
+      final available = await reading;
       if (!mounted ||
           _usingSharedAccount != active ||
           !identical(accounts, _savedExchangeAccounts)) {
         return;
       }
       if (_sharedVaultRevision != revision ||
-          !available.any(
-            (row) =>
-                row.sharedExchangeId == active &&
-                row.identity.account == _draftIdentity?.account,
-          )) {
+          (!available.unavailable &&
+              !available.accounts.any(
+                (row) =>
+                    row.sharedExchangeId == active &&
+                    row.identity.account == _draftIdentity?.account,
+              ))) {
         _usingSharedAccount = null;
         if (_session != null) await _disconnectFromUi();
       }

@@ -244,6 +244,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       );
       await _collectBlobs(account);
       await _index(account, id, header.envelope, message.body.plainText);
+      await _indexCachedAttachments(account, id, message);
       await _quota(account);
       await _db.fault(MailStoreCheckpoint.beforeCommit);
       lease?.checkCurrent();
