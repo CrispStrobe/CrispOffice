@@ -1191,6 +1191,30 @@ void main() {
           (path.points.first.y - glyph.y - glyph.size - .1).abs() < .001,
     );
     expect(underline.points[2].y - underline.points.first.y, closeTo(.1, .001));
+
+    const destination = 'https://example.test/destination';
+    sheet.cellA1('A5').hyperlink = destination;
+    final captionPdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(
+      captionPdf.annotsOn(1).map((annotation) => annotation.uri),
+      contains(destination),
+    );
+    final captionPage = captionPdf.displayList(1);
+    final captionStart = captionPage.ops.whereType<PdfDrawText>().lastWhere(
+      (mark) => mark.text == 'h',
+    );
+    final captionBaseline = captionStart.y + captionStart.size;
+    final captionUnderlineY =
+        ((captionBaseline * 10 + 1e-9).floor() + 1.5) / 10;
+    final captionStrokes = captionPage.ops.whereType<PdfStrokePath>().where(
+      (path) => (path.points.first.y - captionUnderlineY).abs() < .001,
+    );
+    expect(captionStrokes, hasLength(greaterThan(1)));
   });
 
   test('plain wrapped fitted labels align to the printer baseline', () {
@@ -1215,6 +1239,10 @@ void main() {
     for (var row = 0; row < 5; row++) {
       sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(200));
     }
+    sheet.setRowHeight(0, SmlWorksheet.rowHeightFromExcel(199.9));
+    sheet.cellA1('A2')
+      ..fontSize = 10
+      ..value = 'After';
     sheet.cellA1('A1')
       ..fontSize = 10
       ..value = 'First';
@@ -1241,6 +1269,7 @@ void main() {
         marks.firstWhere((mark) => mark.text == firstLetter).y;
     expect(top('W'), closeTo(top('F'), .001));
     expect(top('N') - top('W'), closeTo(1.3, .001));
+    expect(top('A') - top('F'), closeTo(20, .001));
   });
 
   test('fitted merged headings use whole-point placement and advances', () {

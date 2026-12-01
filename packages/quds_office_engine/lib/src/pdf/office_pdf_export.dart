@@ -1681,13 +1681,13 @@ abstract final class OfficePdfExport {
       }
       final family = book.styles?.familyAt(cell.styleIndex);
       final italic = book.styles?.italicAt(cell.styleIndex) ?? false;
-      // At the minimum fit scale, native mixed emoji labels paint an
-      // explicitly underlined hyperlink in separate letter, number and
-      // punctuation spans. Ordinary rich text keeps its original runs.
-      final shapedLink =
-          fittedHelvetica && scale == .1 && text.runes.any(_mayUseColorGlyph)
-          ? _worksheetWebLink(cell.hyperlink)
-          : null;
+      // Mixed fitted link labels paint explicit underlines in segments.
+      // The visible caption and the annotation can carry different text.
+      final segmentsFittedCaption =
+          fittedHelvetica &&
+          scale == .1 &&
+          text.runes.any(_mayUseColorGlyph) &&
+          _worksheetWebLink(cell.hyperlink) != null;
       final runs = <_SheetLabelRun>[];
       for (final run in rich.runs) {
         if (run.text.isEmpty) continue;
@@ -1712,9 +1712,7 @@ abstract final class OfficePdfExport {
             ? book.styles?.underlineAt(cell.styleIndex) ?? 'none'
             : run.underline;
         final segmentedUnderline =
-            shapedLink != null &&
-            run.text == shapedLink &&
-            underline == 'single';
+            segmentsFittedCaption && underline == 'single';
         final pieces = segmentedUnderline
             ? _sheetUnderlineSegments
                   .allMatches(run.text)
@@ -2770,9 +2768,11 @@ abstract final class OfficePdfExport {
         // label spanning two rows in this grid.
         return 25;
       }
-      // Excel can store a fixed row one twip below a whole point
-      // and still lay it out at that whole point in print.
-      final snap = explicitHeight ? 0.05 : 0.0;
+      // Excel can store a fixed row one twip below a whole point and paint
+      // it at that point. The fitted Helvetica grid rounds within two twips.
+      final snap = explicitHeight
+          ? (fittedHelvetica && authoredFit && fitHeight > 0 ? 0.1 : 0.05)
+          : 0.0;
       return (points + snap + 1e-9).floorToDouble();
     }
 
@@ -3951,7 +3951,8 @@ abstract final class OfficePdfExport {
               if (totalIndent > 0 && totalIndent >= textSpan - 2 * cellInset) {
                 continue;
               }
-              if (_worksheetWebLink(stored.hyperlink) case final target?) {
+              final webLink = _worksheetWebLink(stored.hyperlink);
+              if (webLink != null) {
                 final linkLeft = math.max(0.0, math.max(x, printedLeft));
                 final linkRight = math.min(
                   paperW,
@@ -3972,7 +3973,7 @@ abstract final class OfficePdfExport {
                       y: linkTop,
                       width: linkRight - linkLeft,
                       height: linkBottom - linkTop,
-                      uri: target,
+                      uri: webLink,
                     ),
                   );
                 }
@@ -4542,11 +4543,18 @@ abstract final class OfficePdfExport {
                       onFittedTopGrid &&
                       wrap &&
                       rich.any((run) => run.segmentedUnderline) &&
+                      (stored.richString?.runs.any(
+                            (run) => run.text == webLink,
+                          ) ??
+                          false) &&
                       (align == _TextAlign.left || align == _TextAlign.auto);
                   final fittedWrappedBaseline =
                       onFittedTopGrid &&
                       wrap &&
-                      rich.every((run) => run.underline == 'none') &&
+                      rich.every(
+                        (run) =>
+                            run.underline == 'none' || run.segmentedUnderline,
+                      ) &&
                       (styles?.underlineAt(stored.styleIndex) ?? 'none') ==
                           'none';
                   // Explicit vertical centering still uses Aptos's
