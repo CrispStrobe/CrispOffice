@@ -11,6 +11,10 @@ archive, Studio workflows and remaining MailStore parity work.
 
 ## Desktop mail parity: ordered increments
 
+The [Mail workspace roadmap](account-workspace-and-images.md) scopes inline
+and on-demand image rendering, saved EWS sign-in, simultaneous account
+sessions and open Inbox tabs, followed by a unified live Inbox.
+
 The [rich-template continuation](rich-templates.md) extends supported formatting
 through template save, settings recovery, editing and reuse. Additive schema 22
 preserves legacy plain bodies; canonical HTML has explicit per-template and

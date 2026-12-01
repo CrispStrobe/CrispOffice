@@ -54,6 +54,7 @@ final class StudioMailRemoteImageLoader {
   Future<int> loadInto(
     MailReaderController reader, {
     required bool Function() isCurrent,
+    Uri? only,
   }) async {
     final result = reader.result;
     final revision = reader.revision;
@@ -63,6 +64,8 @@ final class StudioMailRemoteImageLoader {
         reader.revision == revision &&
         isCurrent();
     if (!current() || reader.presentation.rejected) return 0;
+    final urls = reader.presentation.remoteImageUrls;
+    if (only != null && !urls.contains(only)) return 0;
     final message = result.message!;
     var usedBytes = 0;
     for (final body in [message.body.plainText, message.body.html]) {
@@ -79,7 +82,7 @@ final class StudioMailRemoteImageLoader {
       }
     }
     final images = await _load(
-      reader.presentation.remoteImageUrls,
+      only == null ? urls : [only],
       isCurrent: current,
       maxImagePixels: reader.budget.maxImagePixels - usedPixels,
       byteLimit: math.min(maxImageBytes, reader.budget.maxAttachmentBytes),
@@ -308,9 +311,11 @@ final class StudioMailRemoteImageLoader {
 void showStudioMailImageResult(
   BuildContext context,
   MailReaderController reader,
-  int loaded,
-) {
-  if (reader.presentation.remoteImageUrls.isEmpty) return;
+  int loaded, {
+  Uri? only,
+}) {
+  final remaining = reader.presentation.remoteImageUrls;
+  if (only == null ? remaining.isEmpty : !remaining.contains(only)) return;
   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
     SnackBar(
       content: Text(

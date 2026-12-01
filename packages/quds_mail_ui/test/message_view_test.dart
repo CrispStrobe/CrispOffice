@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +44,118 @@ Widget _app(
 );
 
 void main() {
+  for (final rich in [false, true]) {
+    testWidgets(
+      'read-only selection shift-click and drag-scroll (HTML: $rich)',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        await tester.binding.setSurfaceSize(const Size(600, 400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final lines = [
+          for (var i = 0; i < 80; i++) 'Mail line $i with more text.',
+        ];
+        final controller = MailReaderController(
+          result: mailFixture(
+            html: rich ? lines.map((line) => '<p>$line</p>').join() : null,
+            plainText: lines.join('\n'),
+          ),
+          preferHtml: rich,
+          includeHeaders: false,
+        );
+        addTearDown(controller.dispose);
+        String? clipboard;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              clipboard = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await tester.pumpWidget(
+          _app(MailMessageView(controller: controller, richHtml: rich)),
+        );
+        await tester.pumpAndSettle();
+        final firstLine = rich
+            ? find.byWidgetPredicate(
+                (widget) =>
+                    widget is RichText &&
+                    widget.text.toPlainText() == lines.first,
+              )
+            : find.byType(MailSelectionSurface);
+        final start = tester.getTopLeft(firstLine) + const Offset(2, 8);
+        Future<String> selection() async {
+          if (!rich) return controller.selectedText;
+          clipboard = null;
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pump();
+          return clipboard ?? '';
+        }
+
+        await tester.tapAt(start, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.tapAt(
+          start + const Offset(170, 0),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+        expect(await selection(), startsWith('Mail line'));
+
+        final scroll = find.byKey(const ValueKey('mail-reader-scroll'));
+        final viewport = tester.getRect(scroll);
+        final position = tester
+            .widget<CustomScrollView>(scroll)
+            .controller!
+            .position;
+        await tester.pump(const Duration(milliseconds: 600));
+        final down = await tester.startGesture(
+          start,
+          kind: PointerDeviceKind.mouse,
+        );
+        await down.moveTo(Offset(start.dx + 100, viewport.bottom + 14));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        expect(position.pixels, greaterThan(60));
+        await down.up();
+        await tester.pumpAndSettle();
+        final forward = await selection();
+        expect(forward, startsWith('Mail line 0'));
+        expect(forward, contains(lines[8]));
+
+        position.jumpTo(600);
+        await tester.pumpAndSettle();
+        final up = await tester.startGesture(
+          viewport.centerLeft + const Offset(55, 30),
+          kind: PointerDeviceKind.mouse,
+        );
+        await up.moveTo(Offset(viewport.left + 42, viewport.top - 14));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        expect(position.pixels, lessThan(540));
+        await up.up();
+        await tester.pumpAndSettle();
+        final stopped = position.pixels;
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(position.pixels, stopped);
+        expect(await selection(), contains('Mail line'));
+      },
+    );
+  }
+
   testWidgets('shows envelope metadata and opens raw headers', (tester) async {
     final raw = utf8.encode(
       'From: Alice <alice@example.test>\r\n'

@@ -50,6 +50,7 @@ class MailReaderLabels {
   };
 
   String get loadExternalImage => 'Load external image';
+  String get loadAllExternalImages => 'Load all external images';
   String get loadingExternalImages => 'Loading images…';
   String get externalImageBlocked => 'External image blocked';
   String get externalImagesUnavailable =>

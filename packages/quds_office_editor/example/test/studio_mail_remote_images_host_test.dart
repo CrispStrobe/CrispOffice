@@ -151,47 +151,67 @@ Future<void> _pump(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('provider and saved reader placeholders load on click', (
-    tester,
-  ) async {
-    final reader = MailReaderController(
-      result: MailParseResult(
-        status: MailParseStatus.complete,
-        message: MailMessage(
-          raw: MailBytes(Uint8List(0)),
-          envelope: MailEnvelope(subject: 'Example'),
-          body: const MailBody(
-            html: '<img src="https://images.invalid/example">',
-          ),
-          attachments: const [],
-        ),
-      ),
-    );
-    addTearDown(reader.dispose);
-    final client = _ImageClient();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: StudioMailRemoteMessageView(
-            controller: reader,
-            imageLoaderFactory: () =>
-                StudioMailRemoteImageLoader(clientFactory: () => client),
+  testWidgets(
+    'provider and saved reader load one image or all remaining images',
+    (tester) async {
+      final reader = MailReaderController(
+        result: MailParseResult(
+          status: MailParseStatus.complete,
+          message: MailMessage(
+            raw: MailBytes(Uint8List(0)),
+            envelope: MailEnvelope(subject: 'Example'),
+            body: const MailBody(
+              html:
+                  '<p><img src="https://images.invalid/first"></p>'
+                  '<p><img src="https://images.invalid/second"></p>',
+            ),
+            attachments: const [],
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(client.requests, isEmpty);
-    await tester.tap(find.text('Load external image'));
-    await tester.pump();
-    expect(find.text('Loading images…'), findsOneWidget);
-    expect(client.requests.single.url.host, 'images.invalid');
-    client.complete();
-    await tester.pumpAndSettle();
-    expect(reader.presentation.images, hasLength(1));
-    expect(find.text('Load external image'), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      );
+      addTearDown(reader.dispose);
+      final clients = <_ImageClient>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioMailRemoteMessageView(
+              controller: reader,
+              imageLoaderFactory: () => StudioMailRemoteImageLoader(
+                clientFactory: () {
+                  final client = _ImageClient();
+                  clients.add(client);
+                  return client;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(clients, isEmpty);
+      await tester.tap(
+        find.byKey(
+          const ValueKey('mail-load-remote-https://images.invalid/second'),
+        ),
+      );
+      await tester.pump();
+      expect(clients.single.requests.single.url.path, '/second');
+      clients.single.complete();
+      await tester.pumpAndSettle();
+      expect(reader.presentation.images, hasLength(1));
+      expect(find.text('Load external image'), findsOneWidget);
+
+      await tester.tap(find.text('Load all external images'));
+      await tester.pump();
+      expect(clients, hasLength(2));
+      expect(clients.last.requests.single.url.path, '/first');
+      clients.last.complete();
+      await tester.pumpAndSettle();
+      expect(reader.presentation.images, hasLength(2));
+      expect(find.text('Load external image'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'retired image loads cannot block or finish a newer reader action',

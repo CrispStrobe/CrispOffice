@@ -38,7 +38,7 @@ class _StudioMailRemoteMessageViewState
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load([Uri? only]) async {
     final reader = widget.controller;
     if (_pending != null ||
         reader.isDisposed ||
@@ -54,9 +54,13 @@ class _StudioMailRemoteMessageViewState
         !reader.isDisposed;
     setState(() => _pending = loader);
     try {
-      final loaded = await loader.loadInto(reader, isCurrent: current);
+      final loaded = await loader.loadInto(
+        reader,
+        isCurrent: current,
+        only: only,
+      );
       if (mounted && current()) {
-        showStudioMailImageResult(context, reader, loaded);
+        showStudioMailImageResult(context, reader, loaded, only: only);
       }
     } finally {
       if (current()) setState(() => _pending = null);
@@ -68,6 +72,8 @@ class _StudioMailRemoteMessageViewState
     controller: widget.controller,
     richHtml: true,
     onLoadRemoteImages: _pending == null ? _load : null,
+    onLoadRemoteImage: _pending == null ? _load : null,
+    showLoadAllImages: true,
     remoteImagesLoading: _pending != null,
   );
 }

@@ -2563,7 +2563,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   });
 
-  Future<void> _loadRemoteImages() async {
+  Future<void> _loadRemoteImages([Uri? only]) async {
     final reader = _reader;
     if (reader == null ||
         reader.isDisposed ||
@@ -2590,9 +2590,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _error = null;
     });
     try {
-      final loaded = await loader.loadInto(reader, isCurrent: current);
+      final loaded = await loader.loadInto(
+        reader,
+        isCurrent: current,
+        only: only,
+      );
       if (mounted && current()) {
-        showStudioMailImageResult(context, reader, loaded);
+        showStudioMailImageResult(context, reader, loaded, only: only);
       }
     } finally {
       if (mounted && identical(loader, _remoteImageLoader)) {
@@ -5741,7 +5745,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       icon: _remoteImagesLoading ? Icons.hourglass_top : Icons.image_outlined,
       tooltip: StudioMailReaderLabels(
         widget.strings.language,
-      ).loadExternalImage,
+      ).loadAllExternalImages,
       onPressed:
           _reader == null ||
               _remoteImagesLoading ||
@@ -6749,7 +6753,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                                     child: MailMessageView(
                                       controller: _reader!,
                                       richHtml: true,
-                                      onLoadRemoteImages: _remoteImagesLoading
+                                      onLoadRemoteImage: _remoteImagesLoading
                                           ? null
                                           : _loadRemoteImages,
                                       remoteImagesLoading: _remoteImagesLoading,
@@ -7393,7 +7397,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               child: MailMessageView(
                 controller: _reader!,
                 richHtml: true,
-                onLoadRemoteImages: _remoteImagesLoading
+                onLoadRemoteImage: _remoteImagesLoading
                     ? null
                     : _loadRemoteImages,
                 remoteImagesLoading: _remoteImagesLoading,

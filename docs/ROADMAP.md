@@ -8,7 +8,7 @@ and detailed acceptance notes are preserved in
 
 | Workstream | Current focus |
 | --- | --- |
-| **Mail** | Live-provider qualification for native IMAP, EWS, Gmail and Microsoft 365; encrypted/local store parity; unified cached search and conversation indexing |
+| **Mail** | [Mail workspace, remembered sign-in and image rendering](roadmaps/mail/account-workspace-and-images.md); live-provider qualification; durable search and conversations |
 | **Proofing** | Installed-desktop and browser acceptance for thesaurus, Arabic providers and optional native models; broader German/English quality review |
 | **Office fidelity** | Close documented ODF and legacy gaps; preserve unknown structures only where the model supports them; keep vendor comparisons reproducible |
 | **Documents Editor** | Follow the [Writer workflow parity roadmap](roadmaps/writer-parity.md), starting with table editing and DOCX/ODT interchange |

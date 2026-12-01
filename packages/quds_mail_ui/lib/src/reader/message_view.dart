@@ -40,6 +40,8 @@ class MailMessageView extends StatefulWidget {
     this.onCopy,
     this.onFindRequested,
     this.onLoadRemoteImages,
+    this.onLoadRemoteImage,
+    this.showLoadAllImages = false,
     this.remoteImagesLoading = false,
     this.richHtml = false,
   });
@@ -55,6 +57,8 @@ class MailMessageView extends StatefulWidget {
 
   /// Explicit host action that may load remote images into this controller.
   final VoidCallback? onLoadRemoteImages;
+  final ValueChanged<Uri>? onLoadRemoteImage;
+  final bool showLoadAllImages;
   final bool remoteImagesLoading;
 
   /// Render the sanitized HTML body with the bounded rich renderer. Hosts opt
@@ -183,17 +187,21 @@ class _MailMessageViewState extends State<MailMessageView> {
     });
   }
 
+  bool _isRich(MailReaderPresentation presentation) =>
+      widget.richHtml && presentation.usedHtml && presentation.safeHtml != null;
+
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final control =
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
     final controller = widget.controller;
-    if (control && event.logicalKey == LogicalKeyboardKey.keyA) {
+    final rich = _isRich(controller.presentation);
+    if (!rich && control && event.logicalKey == LogicalKeyboardKey.keyA) {
       controller.selectAll();
       return KeyEventResult.handled;
     }
-    if (control && event.logicalKey == LogicalKeyboardKey.keyC) {
+    if (!rich && control && event.logicalKey == LogicalKeyboardKey.keyC) {
       unawaited(_copy());
       return KeyEventResult.handled;
     }
@@ -210,7 +218,7 @@ class _MailMessageViewState extends State<MailMessageView> {
       _focus.requestFocus();
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
+    if (!rich && event.logicalKey == LogicalKeyboardKey.escape) {
       controller.select(
         TextSelection.collapsed(offset: controller.selection.extentOffset),
       );
@@ -412,10 +420,7 @@ class _MailMessageViewState extends State<MailMessageView> {
           builder: (context, child) {
             final result = controller.result;
             final presentation = controller.presentation;
-            final rich =
-                widget.richHtml &&
-                presentation.usedHtml &&
-                presentation.safeHtml != null;
+            final rich = _isRich(presentation);
             final message = result.message;
             final links = presentation.runs
                 .map((run) => run.link)
@@ -485,7 +490,7 @@ class _MailMessageViewState extends State<MailMessageView> {
                       controller.setPreferHtml(!controller.preferHtml),
                 ),
             ];
-            return RepaintBoundary(
+            final reader = RepaintBoundary(
               key: const ValueKey('mail-reader-repaint-boundary'),
               child: Material(
                 color: Theme.of(context).colorScheme.surface,
@@ -603,10 +608,24 @@ class _MailMessageViewState extends State<MailMessageView> {
                                 ),
                               ),
                             const Divider(),
+                            if (rich &&
+                                widget.showLoadAllImages &&
+                                (widget.onLoadRemoteImages != null ||
+                                    widget.remoteImagesLoading) &&
+                                presentation.remoteImageUrls.isNotEmpty)
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: TextButton.icon(
+                                  onPressed: widget.onLoadRemoteImages,
+                                  icon: const Icon(Icons.image_outlined),
+                                  label: Text(labels.loadAllExternalImages),
+                                ),
+                              ),
                             if (!presentation.rejected)
                               if (rich)
                                 MailHtmlMessageBody(
                                   key: const ValueKey('mail-rich-body'),
+                                  selectionProvidedByAncestor: true,
                                   presentation: presentation,
                                   textStyle:
                                       (Theme.of(context).textTheme.bodyLarge ??
@@ -620,6 +639,7 @@ class _MailMessageViewState extends State<MailMessageView> {
                                       ? null
                                       : _openLink,
                                   onLoadRemoteImages: widget.onLoadRemoteImages,
+                                  onLoadRemoteImage: widget.onLoadRemoteImage,
                                   remoteImagesLoading:
                                       widget.remoteImagesLoading,
                                   labels: labels,
@@ -746,6 +766,13 @@ class _MailMessageViewState extends State<MailMessageView> {
                 ),
               ),
             );
+            // The region must own the viewport to continue selection as it scrolls.
+            return rich
+                ? SelectionArea(
+                    key: ValueKey((controller, result)),
+                    child: reader,
+                  )
+                : reader;
           },
         ),
       ),

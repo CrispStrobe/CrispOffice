@@ -134,6 +134,87 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('image follows text order and authored size in a table cell', (
+    tester,
+  ) async {
+    final controller = MailReaderController(
+      result: mailFixture(
+        html:
+            '<table><tr><td>Before '
+            '<img src="cid:logo%40example" width="36" alt="Logo"> after.'
+            '</td></tr></table>',
+        attachments: [
+          byteAttachment(
+            cid: 'logo@example',
+            mediaType: 'image/png',
+            bytes: onePixelPng(),
+          ),
+        ],
+      ),
+      preferHtml: true,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MailMessageView(controller: controller, richHtml: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(Image)), const Size(36, 36));
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText &&
+            widget.text.toPlainText().contains('Before \uFFFC after.'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('admitted image scales and centers in a narrow view', (
+    tester,
+  ) async {
+    final controller = MailReaderController(
+      result: mailFixture(
+        html:
+            '<p><img src="cid:logo@example" width="400" '
+            'style="display:block;max-width:50%;height:auto;margin:0 auto" '
+            'alt="Logo"></p>',
+        attachments: [
+          byteAttachment(
+            cid: 'logo@example',
+            mediaType: 'image/png',
+            bytes: onePixelPng(),
+          ),
+        ],
+      ),
+      preferHtml: true,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 320,
+              child: MailMessageView(controller: controller, richHtml: true),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final image = tester.getRect(find.byType(Image));
+    final body = tester.getRect(find.byKey(const ValueKey('mail-rich-body')));
+    expect(image.width, closeTo(body.width / 2, 1));
+    expect(image.height, image.width);
+    expect(image.center.dx, closeTo(body.center.dx, 1));
+  });
+
   testWidgets('rich HTML offers explicit remote-image loading', (tester) async {
     var loaded = 0;
     final controller = MailReaderController(

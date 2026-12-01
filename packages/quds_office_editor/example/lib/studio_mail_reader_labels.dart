@@ -91,6 +91,13 @@ class StudioMailReaderLabels extends MailReaderLabels {
   String get loadExternalImage =>
       _t('Load external image', 'Externes Bild laden', 'تحميل الصورة الخارجية');
   @override
+  String get loadAllExternalImages => _t(
+    'Load all external images',
+    'Alle externen Bilder laden',
+    'تحميل كل الصور الخارجية',
+  );
+
+  @override
   String get loadingExternalImages =>
       _t('Loading images…', 'Bilder werden geladen…', 'جارٍ تحميل الصور…');
   @override

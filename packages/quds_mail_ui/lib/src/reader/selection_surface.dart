@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
 import 'controller.dart';
 import 'presentation.dart';
@@ -41,6 +42,7 @@ class MailSelectionSurface extends LeafRenderObjectWidget {
         ),
         linkColor: linkColor ?? Theme.of(context).colorScheme.primary,
         textScaler: textScaler,
+        scrollable: Scrollable.maybeOf(context, axis: Axis.vertical),
         onLink: onLink,
         onCopy: onCopy,
         onFocusRequest: onFocusRequest,
@@ -59,6 +61,7 @@ class MailSelectionSurface extends LeafRenderObjectWidget {
       )
       ..linkColor = linkColor ?? Theme.of(context).colorScheme.primary
       ..textScaler = textScaler
+      ..scrollable = Scrollable.maybeOf(context, axis: Axis.vertical)
       ..onLink = onLink
       ..onCopy = onCopy
       ..onFocusRequest = onFocusRequest;
@@ -72,6 +75,7 @@ class RenderMailSelectionSurface extends RenderBox {
     required this._style,
     this._linkColor = const Color(0xff1a57a8),
     required TextScaler textScaler,
+    ScrollableState? scrollable,
     this.onLink,
     this.onCopy,
     this.onFocusRequest,
@@ -81,18 +85,23 @@ class RenderMailSelectionSurface extends RenderBox {
          textDirection: direction,
          textScaler: textScaler,
        ) {
+    this.scrollable = scrollable;
     _tap = TapGestureRecognizer()..onTapUp = _onTap;
     _drag = PanGestureRecognizer()
+      ..dragStartBehavior = DragStartBehavior.down
       ..onStart = (details) {
-        _anchor = _position(details.localPosition);
-        _controller.select(TextSelection.collapsed(offset: _anchor));
+        _anchor = _shiftPressed
+            ? _controller.selection.baseOffset
+            : _position(details.localPosition);
+        _extendAt(details.globalPosition);
       }
-      ..onUpdate = (details) => _controller.select(
-        TextSelection(
-          baseOffset: _anchor,
-          extentOffset: _position(details.localPosition),
-        ),
-      );
+      ..onUpdate = (details) {
+        _updateDrag(details.globalPosition);
+      }
+      ..onEnd = (_) {
+        _stopDrag();
+      }
+      ..onCancel = _stopDrag;
     _longPress = LongPressGestureRecognizer()
       ..onLongPressStart = (details) {
         _controller.selectWordAt(_position(details.localPosition));
@@ -125,13 +134,35 @@ class RenderMailSelectionSurface extends RenderBox {
   late final LongPressGestureRecognizer _longPress;
   MailReaderPresentation? _lastPresentation;
   int _anchor = 0;
+  bool _shiftPressed = false;
+  Offset? _dragPosition;
+  EdgeDraggingAutoScroller? _autoScroller;
+  ScrollableState? _scrollable;
   ValueChanged<Uri>? onLink;
   VoidCallback? onCopy;
   VoidCallback? onFocusRequest;
 
+  set scrollable(ScrollableState? value) {
+    if (identical(value, _scrollable)) return;
+    _stopDrag();
+    _scrollable = value;
+    _autoScroller = value == null
+        ? null
+        : EdgeDraggingAutoScroller(
+            value,
+            velocityScalar: 30,
+            onScrollViewScrolled: () {
+              final position = _dragPosition;
+              // Refresh the drag target against the new scroll origin.
+              if (attached && position != null) _updateDrag(position);
+            },
+          );
+  }
+
   MailReaderController get controller => _controller;
   set controller(MailReaderController value) {
     if (identical(value, _controller)) return;
+    _stopDrag();
     if (attached) _controller.removeListener(_changed);
     _controller = value;
     if (attached) _controller.addListener(_changed);
@@ -175,6 +206,7 @@ class RenderMailSelectionSurface extends RenderBox {
 
   @override
   void detach() {
+    _stopDrag();
     _controller.removeListener(_changed);
     super.detach();
   }
@@ -234,8 +266,39 @@ class RenderMailSelectionSurface extends RenderBox {
       .offset
       .clamp(0, _controller.decodedText.length);
 
+  void _extendAt(Offset global) {
+    _controller.select(
+      TextSelection(
+        baseOffset: _anchor,
+        extentOffset: _position(globalToLocal(global)),
+      ),
+    );
+  }
+
+  void _updateDrag(Offset global) {
+    _dragPosition = global;
+    _extendAt(global);
+    final viewport = _scrollable?.context.findRenderObject();
+    if (viewport is RenderBox && viewport.hasSize) {
+      final band = (viewport.size.height / 2).clamp(0.0, 20.0);
+      _autoScroller?.startAutoScrollIfNecessary(
+        Rect.fromCenter(center: global, width: 0, height: band * 2),
+      );
+    }
+  }
+
+  void _stopDrag() {
+    _dragPosition = null;
+    _autoScroller?.stopAutoScroll();
+  }
+
   void _onTap(TapUpDetails details) {
     final position = _position(details.localPosition);
+    if (_shiftPressed) {
+      _anchor = _controller.selection.baseOffset;
+      _extendAt(details.globalPosition);
+      return;
+    }
     _controller.select(TextSelection.collapsed(offset: position));
     for (final run in _controller.presentation.runs) {
       if (position >= run.start && position < run.end && run.link != null) {
@@ -251,6 +314,7 @@ class RenderMailSelectionSurface extends RenderBox {
   @override
   void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
     if (event is PointerDownEvent) {
+      _shiftPressed = HardwareKeyboard.instance.isShiftPressed;
       onFocusRequest?.call();
       _tap.addPointer(event);
       if (event.kind == ui.PointerDeviceKind.mouse ||
@@ -302,6 +366,7 @@ class RenderMailSelectionSurface extends RenderBox {
 
   @override
   void dispose() {
+    _stopDrag();
     _tap.dispose();
     _drag.dispose();
     _longPress.dispose();
