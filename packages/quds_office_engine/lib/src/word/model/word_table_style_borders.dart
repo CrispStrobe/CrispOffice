@@ -2,6 +2,7 @@ import 'wml_document.dart';
 import 'word_table.dart';
 
 typedef _StyleCell = ({int start, int end, Set<String> regions});
+typedef WordTableBorderSection = ({int start, int end, WmlCellBorder? border});
 
 /// Projects active style regions onto the physical sides of native cells.
 /// DOCX retains the authored style declarations. Layout and ODT export
@@ -45,18 +46,7 @@ final class WordTableBorderCascade {
         return aligned.regions;
       }
     }
-    // Find the first cell intersecting the edge. Walk only the spans along
-    // this edge, so neither large grids nor sparse rows require dense storage.
-    var lo = 0;
-    var hi = neighbors.length;
-    while (lo < hi) {
-      final mid = (lo + hi) ~/ 2;
-      if (neighbors[mid].end <= cell.start) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
+    final lo = _firstOverlapping(neighbors, cell.start);
     if (lo == neighbors.length || neighbors[lo].start > cell.start) {
       return const {};
     }
@@ -68,8 +58,105 @@ final class WordTableBorderCascade {
       common = common.intersection(neighbor.regions);
       if (common.isEmpty || neighbor.end >= cell.end) return common;
     }
-    // A partially exposed edge borders the outside of its region.
     return const {};
+  }
+
+  static int _firstOverlapping(List<_StyleCell> neighbors, int start) {
+    var lo = 0;
+    var hi = neighbors.length;
+    while (lo < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (neighbors[mid].end <= start) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  WmlCellBorder? _border(
+    Set<String> current,
+    Set<String> adjacent,
+    String outer,
+    String inner,
+  ) {
+    ({String style, String? color, double? width})? result;
+    for (final region in current) {
+      final declarations = table.properties.styleRegionBorders[region]!;
+      result =
+          declarations[adjacent.contains(region) ? inner : outer] ?? result;
+    }
+    return result == null
+        ? null
+        : WmlCellBorder(
+            style: result.style,
+            color: result.color,
+            width: result.width,
+          );
+  }
+
+  /// Overrides for a spanning horizontal edge, in logical grid coordinates.
+  /// Uniform edges continue to use [at], including when serialized to ODT.
+  List<WordTableBorderSection> horizontalSections(
+    int row,
+    int column, {
+    required bool top,
+  }) {
+    if (!active) return const [];
+    final cell = table.rows[row].cells[column];
+    if (WordTable.spanOf(cell) < 2) return const [];
+    final edge = top ? WmlCellEdge.top : WmlCellEdge.bottom;
+    final direct = top ? cell.borderTop : cell.borderBottom;
+    if (direct != null && cell.borders[edge]?.style != 'none') return const [];
+    final current = _rows[row][column];
+    if (current.regions.isEmpty) return const [];
+    final adjacentRow = row + (top ? -1 : 1);
+    if (adjacentRow < 0 || adjacentRow >= _rows.length) return const [];
+    final neighbors = _rows[adjacentRow];
+    final first = _firstOverlapping(neighbors, current.start);
+    if (first == neighbors.length) return const [];
+    final adjacent = neighbors[first];
+    if (adjacent.start >= current.end ||
+        (adjacent.start <= current.start && adjacent.end >= current.end)) {
+      return const [];
+    }
+    final outer = top ? 'top' : 'bottom';
+    final parts = <WordTableBorderSection>[];
+    bool same(WmlCellBorder? a, WmlCellBorder? b) =>
+        (a?.style, a?.color, a?.width) == (b?.style, b?.color, b?.width);
+
+    void add(int start, int end, Set<String> regions) {
+      if (start >= end) return;
+      final border = _border(current.regions, regions, outer, 'insideH');
+      if (parts.isNotEmpty && same(parts.last.border, border)) {
+        start = parts.removeLast().start;
+      }
+      parts.add((start: start, end: end, border: border));
+    }
+
+    var cursor = current.start;
+    for (var i = first; i < neighbors.length && cursor < current.end; i++) {
+      final neighbor = neighbors[i];
+      if (neighbor.start >= current.end) break;
+      add(cursor, neighbor.start, const {});
+      final start = neighbor.start > cursor ? neighbor.start : cursor;
+      final end = neighbor.end < current.end ? neighbor.end : current.end;
+      add(start, end, neighbor.regions);
+      cursor = end;
+    }
+    add(cursor, current.end, const {});
+    if (parts.length == 1 && same(parts.single.border, at(row, column)[edge])) {
+      return const [];
+    }
+    return [
+      for (final part in parts)
+        (
+          start: part.start - current.start,
+          end: part.end - current.start,
+          border: part.border,
+        ),
+    ];
   }
 
   Map<WmlCellEdge, WmlCellBorder> at(int row, int column) {
@@ -115,16 +202,9 @@ final class WordTableBorderCascade {
         ),
       ]) {
         if (flag != null && cell.borders[edge]?.style != 'none') continue;
-        for (final region in current.regions) {
-          final declarations = table.properties.styleRegionBorders[region]!;
-          final border =
-              declarations[adjacent.contains(region) ? inner : outer];
-          if (border == null) continue;
-          results[edge] = WmlCellBorder(
-            style: border.style,
-            color: border.color,
-            width: border.width,
-          );
+        if (_border(current.regions, adjacent, outer, inner)
+            case final border?) {
+          results[edge] = border;
         }
       }
       return results;

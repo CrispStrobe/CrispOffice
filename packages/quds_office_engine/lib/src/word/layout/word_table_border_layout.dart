@@ -9,12 +9,18 @@ typedef _CellBorderSpan = ({
   _VisibleInk ink,
 });
 
+typedef _HorizontalBorderPartition = ({
+  List<WordTableBorderSection> sections,
+  bool? direct,
+});
+
 typedef _BorderReplacement = ({int start, int end, _VisibleInk? ink});
 
 typedef _CellBorderOverride = ({
   int start,
   int end,
   bool enabled,
+  bool? direct,
   WmlCellBorder? border,
 });
 
@@ -47,7 +53,7 @@ class _CellEdge {
 
   _VisibleInk? get ink => override == null
       ? _visibleEdge(box, side)
-      : direct == true
+      : override!.enabled
       ? _edgeInk(box, side, override!.border)
       : null;
 
@@ -59,6 +65,43 @@ class _CellEdge {
 // Quantize shared coordinates to absorb floating-point layout differences
 // between the two cells meeting at a boundary.
 int _borderCoordinate(double value) => (value * _cellBorderUnits).round();
+
+// Convert against the displayed cell. A terminal continuation may have
+// different row spacing from the merged box that paints its bottom border.
+List<_CellBorderOverride> _layoutHorizontalBorderSections(
+  _HorizontalBorderPartition partition,
+  LaidOutBox box,
+  List<double> columns, {
+  required bool rtl,
+  required bool inherited,
+}) {
+  final result = <_CellBorderOverride>[];
+  final gridColumn = box.tableGridCol!;
+  final leftInset = box.tableCellInsetLeft;
+  final columnWidth = box.width + leftInset + box.tableCellInsetRight;
+  final direct = partition.direct;
+  var leading = 0.0;
+  for (final section in partition.sections) {
+    var trailing = leading;
+    for (var col = section.start; col < section.end; col++) {
+      trailing += columns[(gridColumn + col).clamp(0, columns.length - 1)];
+    }
+    final start = (rtl ? columnWidth - trailing : leading) - leftInset;
+    final end = (rtl ? columnWidth - leading : trailing) - leftInset;
+    final visible = WordTableBorderCascade.visible(section.border);
+    result.add((
+      start: _borderCoordinate(box.x + start.clamp(0, box.width)),
+      end: _borderCoordinate(box.x + end.clamp(0, box.width)),
+      enabled: visible ?? direct ?? inherited,
+      direct: visible ?? direct,
+      border:
+          section.border ??
+          (direct == false ? const WmlCellBorder(style: 'none') : null),
+    ));
+    leading = trailing;
+  }
+  return rtl ? result.reversed.toList() : result;
+}
 
 void _applyMergeBorderOverrides(
   WmlTable table,
@@ -85,6 +128,7 @@ void _applyMergeBorderOverrides(
       start: _borderCoordinate(start),
       end: _borderCoordinate(end),
       enabled: enabled,
+      direct: enabled,
       border: border,
     ));
   }
@@ -114,7 +158,7 @@ void _applyMergeBorderOverrides(
     final end = fragment.y + fragment.height;
     edge(WmlCellEdge.left, cell.borderLeft, fragment.y, end);
     edge(WmlCellEdge.right, cell.borderRight, fragment.y, end);
-    if (terminal) {
+    if (terminal && merged._bottomBorderPartition == null) {
       edge(
         WmlCellEdge.bottom,
         cell.borderBottom,
@@ -129,18 +173,20 @@ void _resolveSharedCellBorders(
   WmlTable table,
   List<Iterable<LaidOutBox>> pageFrames,
   WordTableBorderCascade borderCascade,
+  List<double> columns,
 ) {
-  var hasDirectEdges = borderCascade.active;
-  for (final row in table.rows) {
-    for (final cell in row.cells) {
-      hasDirectEdges |=
-          cell.borderTop != null ||
-          cell.borderRight != null ||
-          cell.borderBottom != null ||
-          cell.borderLeft != null;
-    }
+  if (!borderCascade.active &&
+      !table.rows.any(
+        (row) => row.cells.any(
+          (cell) =>
+              cell.borderTop != null ||
+              cell.borderRight != null ||
+              cell.borderBottom != null ||
+              cell.borderLeft != null,
+        ),
+      )) {
+    return;
   }
-  if (!hasDirectEdges) return;
 
   for (final frames in pageFrames) {
     final lines = <(bool, int), (List<_CellEdge>, List<_CellEdge>)>{};
@@ -157,8 +203,29 @@ void _resolveSharedCellBorders(
       final shared =
           box.tableCellInsetLeft == 0 && box.tableCellInsetRight == 0;
       final overrides = box._cellBorderOverrides;
-      if (!shared && overrides == null) continue;
-      box._cellBorderOverrides = null;
+      if (!shared &&
+          overrides == null &&
+          box._topBorderPartition == null &&
+          box._bottomBorderPartition == null) {
+        continue;
+      }
+      List<_CellBorderOverride>? project(
+        _HorizontalBorderPartition? partition,
+      ) => partition == null
+          ? null
+          : _layoutHorizontalBorderSections(
+              partition,
+              box,
+              columns,
+              rtl: table.properties.rightToLeft,
+              inherited: table.properties.borders,
+            );
+      final topOverrides = project(box._topBorderPartition);
+      final bottomOverrides = project(box._bottomBorderPartition);
+      box
+        .._cellBorderOverrides = null
+        .._topBorderPartition = null
+        .._bottomBorderPartition = null;
       final cell = table.rows[box.tableRow!].cells[box.tableCol!];
       final styled = borderCascade.at(box.tableRow!, box.tableCol!);
       final left = _borderCoordinate(box.x);
@@ -177,7 +244,11 @@ void _resolveSharedCellBorders(
         bool leading,
       ) {
         direct = WordTableBorderCascade.visible(styled[side]) ?? direct;
-        final sections = overrides?[side];
+        final sections = switch (side) {
+          WmlCellEdge.top => topOverrides ?? overrides?[side],
+          WmlCellEdge.bottom => bottomOverrides ?? overrides?[side],
+          _ => overrides?[side],
+        };
         if (!shared && sections == null) return;
         final line = shared
             ? lines.putIfAbsent((horizontal, at), () => ([], []))
@@ -206,7 +277,7 @@ void _resolveSharedCellBorders(
               start: from,
               end: to,
               order: order,
-              direct: override?.enabled ?? direct,
+              direct: override == null ? direct : override.direct,
               override: override,
               partitioned: true,
             ),

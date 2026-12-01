@@ -119,6 +119,48 @@ void main() {
     );
   });
 
+  testWidgets('native canvas paints separate strokes across one span', (
+    tester,
+  ) async {
+    const w = OfficeNamespaces.w;
+    final package = OpcPackage.create(OpcPackageKind.word);
+    String region(String name, String color) =>
+        '<w:tblStylePr w:type="$name"><w:tcPr><w:tcBorders>'
+        '<w:insideH w:val="single" w:sz="24" w:color="$color"/>'
+        '</w:tcBorders></w:tcPr></w:tblStylePr>';
+    package
+        .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
+        .writeText(
+          '<w:styles xmlns:w="$w"><w:style w:type="table" w:styleId="Span">'
+          '<w:name w:val="Span"/>'
+          '${region('firstCol', 'FF0000')}${region('lastCol', '0000FF')}'
+          '</w:style></w:styles>',
+        );
+    package
+        .relationshipsFor('/word/document.xml')
+        .add(type: RelationshipTypes.styles, target: 'styles.xml');
+    package
+        .getPart('/word/document.xml')!
+        .writeText(
+          '<w:document xmlns:w="$w"><w:body>'
+          '<w:tbl><w:tblPr><w:tblStyle w:val="Span"/>'
+          '<w:tblCellSpacing w:w="100" w:type="dxa"/>'
+          '<w:tblLook w:val="0780"/></w:tblPr>'
+          '<w:tblGrid>${List.filled(3, '<w:gridCol w:w="1600"/>').join()}</w:tblGrid>'
+          '<w:tr><w:tc><w:tcPr><w:gridSpan w:val="3"/></w:tcPr>'
+          '<w:p><w:r><w:t>Wide header</w:t></w:r></w:p></w:tc></w:tr>'
+          '<w:tr>${[
+            for (final title in ['Left', 'Middle', 'Right']) '<w:tc><w:p><w:r><w:t>$title</w:t></w:r></w:p></w:tc>',
+          ].join()}'
+          '</w:tr></w:tbl></w:body></w:document>',
+        );
+    await _expectPaintedGap(
+      tester,
+      WordDeserializer().read(package),
+      minimumBands: 2,
+    );
+  });
+
   testWidgets('native canvas paints compound ODT continuation borders', (
     tester,
   ) async {

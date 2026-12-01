@@ -362,6 +362,8 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
         copy.height = math.max(0, height - topGap - bottomGap);
         copy.strokeTop = copy.strokeTop && first;
         copy.strokeBottom = copy.strokeBottom && last;
+        if (!first) copy._topBorderPartition = null;
+        if (!last) copy._bottomBorderPartition = null;
         if (copy.tableRowGeometry case final geometry?) {
           copy.tableRowGeometry = (
             row: geometry.row,

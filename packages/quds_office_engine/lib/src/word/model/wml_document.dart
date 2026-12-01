@@ -704,7 +704,7 @@ class WmlTableRow {
   /// Native grid columns omitted before/after this row's physical cells.
   ///
   /// These are preserved without synthesizing editable cells. Grid surgery and
-  /// grid-addressed edits reject this topology until layout supports omissions.
+  /// grid-addressed edits require a complete grid with editable cells.
   int gridBefore;
   int gridAfter;
 }

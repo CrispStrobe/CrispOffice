@@ -304,6 +304,217 @@ void main() {
     );
   }
 
+  for (final rtl in [false, true]) {
+    for (final merged in [false, true]) {
+      test(
+        'a conditional stroke follows each overlap, RTL=$rtl merged=$merged',
+        () {
+          final seed = _conditionalGrid(rtl: rtl, merged: false).package!;
+          seed
+              .getPart('/word/styles.xml')!
+              .writeText(
+                '<w:styles xmlns:w="$_w"><w:style w:type="table" w:styleId="Child">'
+                '<w:name w:val="Conditional grid"/>'
+                '<w:tblStylePr w:type="wholeTable"><w:tcPr><w:tcBorders>'
+                '<w:bottom w:val="single" w:sz="24" w:color="FF0000"/>'
+                '<w:insideH w:val="single" w:sz="24" w:color="0000FF"/>'
+                '</w:tcBorders></w:tcPr></w:tblStylePr></w:style></w:styles>',
+              );
+          String spanningRow(String label, String? merge) =>
+              '<w:tr><w:trPr><w:trHeight w:val="760" w:hRule="exact"/></w:trPr>'
+              '<w:tc><w:tcPr><w:gridSpan w:val="3"/>'
+              '${merge == null ? '' : '<w:vMerge w:val="$merge"/>'}'
+              '</w:tcPr><w:p><w:r><w:t>$label</w:t></w:r></w:p></w:tc></w:tr>';
+          seed
+              .getPart('/word/document.xml')!
+              .writeText(
+                '<w:document xmlns:w="$_w"><w:body>'
+                '<w:tbl><w:tblPr><w:tblStyle w:val="Child"/>'
+                '${rtl ? '<w:bidiVisual/>' : ''}</w:tblPr>'
+                '<w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1700"/>'
+                '<w:gridCol w:w="2200"/></w:tblGrid>'
+                '${spanningRow('Wide', merged ? 'restart' : null)}'
+                '${merged ? spanningRow('', 'continue') : ''}'
+                '<w:tr><w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/>'
+                '<w:trHeight w:val="760" w:hRule="exact"/></w:trPr>'
+                '<w:tc><w:p><w:r><w:t>Inset</w:t></w:r></w:p></w:tc>'
+                '</w:tr></w:tbl></w:body></w:document>',
+              );
+          final reader = WordDeserializer();
+          final doc = reader.read(seed);
+          final docx = WordSerializer().writeBytes(doc);
+          final reopened = reader.readBytes(docx);
+          for (final source in [doc, reopened]) {
+            final boxes = _cells(source);
+            expect(boxes, hasLength(2));
+            final y = boxes.last.y;
+            final strokes =
+                boxes
+                    .expand((box) => box.tableBorderSegments())
+                    .where(
+                      (edge) =>
+                          (edge.y1 - y).abs() < .001 && edge.y1 == edge.y2,
+                    )
+                    .toList()
+                  ..sort((a, b) => a.x1.compareTo(b.x1));
+            expect(strokes.map((line) => line.color), [
+              'FF0000',
+              '0000FF',
+              'FF0000',
+            ]);
+            expect(
+              strokes.map((line) => line.x2 - line.x1),
+              orderedEquals(
+                (rtl ? [110, 85, 60] : [60, 85, 110]).map(
+                  (width) => closeTo(width, .001),
+                ),
+              ),
+            );
+          }
+          if (Platform.environment['CRISP_WRITER_SHARED_BORDER_DIR']
+              case final dir? when !rtl && merged) {
+            File('$dir/split-style.docx').writeAsBytesSync(docx);
+            File(
+              '$dir/crisp-split-style.pdf',
+            ).writeAsBytesSync(OfficePdfExport.word(reopened));
+          }
+        },
+      );
+    }
+  }
+
+  WmlTable insetOverlapTable({required bool wideFirst, bool merged = false}) {
+    WmlTableRow wide({WmlVMerge merge = WmlVMerge.none}) => WmlTableRow(
+      height: 34,
+      heightIsExact: true,
+      cells: [WmlTableCell(gridSpan: 3, vMerge: merge)],
+    );
+    WmlTableRow inset() => WmlTableRow(
+      gridBefore: 1,
+      gridAfter: 1,
+      height: 34,
+      heightIsExact: true,
+      cells: [WmlTableCell()],
+    );
+    final table = WmlTable(
+      grid: [80, 90, 110],
+      properties: WmlTableProps(borders: false)
+        ..styleRegionBorders = {
+          'wholeTable': {
+            'top': (style: 'single', color: 'FF0000', width: 3),
+            'bottom': (style: 'single', color: 'FF0000', width: 3),
+            'insideH': (style: 'single', color: '0000FF', width: 3),
+          },
+        },
+      rows: wideFirst
+          ? [
+              wide(merge: merged ? WmlVMerge.restart : WmlVMerge.none),
+              if (merged) wide(merge: WmlVMerge.cont),
+              inset(),
+            ]
+          : [inset(), wide()],
+    );
+    return table;
+  }
+
+  WmlDocument gridDocument(WmlTable table) => WmlDocument(
+    sections: [
+      WmlSection(
+        pageSize: const WmlPageSize(width: 440, height: 224),
+        margins: const WmlPageMargins(left: 30, right: 30, top: 26, bottom: 26),
+        blocks: [table],
+      ),
+    ],
+  );
+
+  test('spaced cells clip a partitioned top edge to the wide cell', () {
+    final table = insetOverlapTable(wideFirst: false)
+      ..properties.cellSpacingTwips = 100;
+    final wide = _cells(gridDocument(table)).last;
+    final top =
+        wide
+            .tableBorderSegments()
+            .where((edge) => edge.y1 == wide.y && edge.y2 == wide.y)
+            .toList()
+          ..sort((a, b) => a.x1.compareTo(b.x1));
+    expect(top.map((edge) => edge.color), ['FF0000', '0000FF', 'FF0000']);
+    expect(top.first.x1, closeTo(wide.x, .001));
+    expect(top.last.x2, closeTo(wide.x + wide.width, .001));
+    expect(top[1].x2 - top[1].x1, closeTo(90, .001));
+  });
+
+  test('a partitioned nil blocks only the facing section of a border', () {
+    final table = insetOverlapTable(wideFirst: true);
+    table.properties.styleRegionBorders['wholeTable']!['insideH'] = (
+      style: 'nil',
+      color: null,
+      width: null,
+    );
+    final inset = table.rows.last.cells.single;
+    inset
+      ..borderTop = true
+      ..borders = {
+        WmlCellEdge.top: const WmlCellBorder(
+          style: 'single',
+          color: '0000FF',
+          width: 3,
+        ),
+      };
+    final boxes = _cells(gridDocument(table));
+    final y = boxes.last.y;
+    final seam = boxes
+        .expand((box) => box.tableBorderSegments())
+        .where((edge) => edge.y1 == y && edge.y2 == y)
+        .toList();
+    expect(seam.map((edge) => edge.color), ['FF0000', 'FF0000']);
+    expect(seam.map((edge) => edge.x2 - edge.x1), unorderedEquals([80, 110]));
+    expect(seam[1].x1 - seam[0].x2, closeTo(90, .001));
+  });
+
+  test('a repeated spanning table header retains the partitioned edge', () {
+    final table = insetOverlapTable(wideFirst: true);
+    table.rows.first.repeatHeader = true;
+    final body = table.rows.last;
+    table.rows.addAll([
+      for (var i = 0; i < 10; i++)
+        WmlTableRow(
+          gridBefore: body.gridBefore,
+          gridAfter: body.gridAfter,
+          height: body.height,
+          heightIsExact: true,
+          cells: [WmlTableCell()],
+        ),
+    ]);
+    final headers = _cells(
+      gridDocument(table),
+    ).where((box) => box.tableRow == 0).toList();
+    expect(headers.where((box) => box.isRepeatedTableHeader), isNotEmpty);
+    for (final header in headers) {
+      final bottom = header.y + header.height;
+      final red = header.tableBorderSegments().where(
+        (edge) =>
+            edge.y1 == bottom && edge.y2 == bottom && edge.color == 'FF0000',
+      );
+      expect(red.map((edge) => edge.x2 - edge.x1), unorderedEquals([80, 110]));
+    }
+  });
+
+  test('terminal merge partitions use the displayed cell insets', () {
+    final table = insetOverlapTable(wideFirst: true, merged: true);
+    table.rows[1].cellSpacingTwips = 100;
+    final wide = _cells(gridDocument(table)).first;
+    final bottom = wide.y + wide.height;
+    final strokes =
+        wide
+            .tableBorderSegments()
+            .where((edge) => edge.y1 == bottom && edge.y2 == bottom)
+            .toList()
+          ..sort((a, b) => a.x1.compareTo(b.x1));
+    expect(strokes.map((edge) => edge.color), ['FF0000', '0000FF', 'FF0000']);
+    expect(strokes[1].x1 - wide.x, closeTo(80, .001));
+    expect(strokes[1].x2 - strokes[1].x1, closeTo(90, .001));
+  });
+
   test('tall body rows retain the source table style across page slices', () {
     final package = _conditionalGrid(rtl: false, merged: false).package!;
     String region(String name, String color) =>

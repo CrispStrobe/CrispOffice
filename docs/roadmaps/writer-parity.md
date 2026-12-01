@@ -1255,15 +1255,34 @@ with `CRISP_WRITER_SHARED_BORDER_DIR`. Run
 `tool/office-validation/test_writer_shared_borders_live.py --irregular-styles`
 to compare CrispOffice PDF with LibreOffice rendering of the DOCX and ODT files.
 
+### Conditional strokes along a spanning cell edge
+
+- The editor and PDF resolve each part of a top or bottom edge against the
+  cells it overlaps. Exposed sections retain their outside stroke. An
+  inside stroke or `nil` applies only to its matching section.
+- The projection follows logical columns in right-to-left layouts and uses
+  the displayed insets of spaced cells and vertical merges. Repeated
+  headers retain the stroke sections across pages. DOCX keeps the original
+  conditional declarations and recomputes the stroke sections on reopen.
+- CrispOffice rendered three contiguous strokes of 60, 85, and 110 points
+  in the PDF fixture. LibreOffice imported the table text and omitted the
+  colored conditional strokes from that DOCX.
+- Passed 580 engine tests, 59 editor tests, and five native macOS canvas
+  tests. The native run verified two separate painted edges on spaced cells.
+
+Generate `split-style.docx` and `crisp-split-style.pdf` through
+`test/word_table_appearance_test.dart` with `CRISP_WRITER_SHARED_BORDER_DIR`.
+Run `tool/office-validation/test_writer_shared_borders_live.py --split-style`
+to check the PDF stroke widths and compare LibreOffice's DOCX rendering.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Resolve conditional border changes along
-   individual sections of a horizontal span when neighboring regions differ.
-   Audit the remaining `nil` and right-to-left continuation differences
-   across renderers. Extend ODT exchange to custom border widths and varying
-   bottom strokes in compound spans. Match AutoFit and mixed-spacing geometry
+2. Table styles and geometry. Audit the remaining `nil` and right-to-left
+   continuation differences across renderers. Extend ODT exchange to custom
+   border widths and varying strokes along spanning edges, including the
+   bottom edge of compound spans. Match AutoFit and mixed-spacing geometry
    in native tables and validate the remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with

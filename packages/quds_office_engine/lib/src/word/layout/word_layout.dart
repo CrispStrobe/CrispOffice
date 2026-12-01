@@ -546,6 +546,7 @@ class LaidOutBox {
   String strokePattern;
   List<_CellBorderSpan>? _partialCellBorders;
   Map<WmlCellEdge, List<_CellBorderOverride>>? _cellBorderOverrides;
+  _HorizontalBorderPartition? _topBorderPartition, _bottomBorderPartition;
 
   /// Physical table edges as straight strokes for both canvas and PDF.
   Iterable<
@@ -4034,11 +4035,9 @@ class WordLayoutEngine {
     final capture = identical(table, _captureTallCells?.table)
         ? _captureTallCells
         : null;
+    final rowBorderCascade = capture?.borderCascade ?? borderCascade;
     Map<WmlCellEdge, WmlCellBorder> styleEdges(int row, int col) =>
-        (capture?.borderCascade ?? borderCascade).at(
-          capture?.sourceRow ?? row,
-          col,
-        );
+        rowBorderCascade.at(capture?.sourceRow ?? row, col);
     _TableSpacing spacingOf(int index) {
       if (capture != null) return capture.spacing;
       final half = math.min(
@@ -4580,6 +4579,25 @@ class WordLayoutEngine {
               ),
             );
           }
+          if (span > 1 && rowBorderCascade.active) {
+            _HorizontalBorderPartition? partition(bool top) {
+              final sections = rowBorderCascade.horizontalSections(
+                capture?.sourceRow ?? rowIndex,
+                c,
+                top: top,
+              );
+              return sections.isEmpty
+                  ? null
+                  : (
+                      sections: sections,
+                      direct: top ? cell.borderTop : cell.borderBottom,
+                    );
+            }
+
+            final box = rowFrames.last;
+            if (firstSlice) box._topBorderPartition = partition(true);
+            if (lastSlice) box._bottomBorderPartition = partition(false);
+          }
           if (!rtl) {
             x += colW;
           }
@@ -4679,7 +4697,7 @@ class WordLayoutEngine {
     ];
     if (capture == null) {
       _applyVerticalMerges(table, tablePages, borderCascade);
-      _resolveSharedCellBorders(table, tablePages, borderCascade);
+      _resolveSharedCellBorders(table, tablePages, borderCascade, cols);
     }
     return (y: cursorY + (imported ? 0 : 4), pageIndex: idx);
   }
@@ -5095,6 +5113,19 @@ class WordLayoutEngine {
             identical(lastSlices[(last.tableRow, last.tableCol)], last);
         final terminalSlice =
             lastSlice && finalRows[origin.cell] == last.tableRow;
+        final openingBottom = origin.cell.borderBottom;
+        final continuationBottomAllowed =
+            openingBottom == null ||
+            origin.cell.borders[WmlCellEdge.bottom]?.style == 'none';
+        final splitBottom =
+            terminalSlice &&
+                (last.tableRow == origin.row || continuationBottomAllowed)
+            ? last._bottomBorderPartition
+            : null;
+        if (!firstSlice || first.tableRow != origin.row) {
+          first._topBorderPartition = null;
+        }
+        first._bottomBorderPartition = splitBottom;
         final styled = borderCascade.at(origin.row, origin.col);
         _applyMergeBorderOverrides(
           table,

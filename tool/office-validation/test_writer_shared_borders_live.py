@@ -358,6 +358,38 @@ def check_irregular_style_borders(fixtures, output):
             print(f"{path.name} conditional strokes {strokes}")
 
 
+def check_split_style_borders(fixtures, output):
+    crisp = fixtures / "crisp-split-style.pdf"
+    libreoffice = output / "split-style.pdf"
+    for path in (crisp, libreoffice):
+        assert "".join(pdf_text(path).split()) == "WideInset", path
+
+    width, height, pixels = raster(crisp, 72)
+    red = bytes.fromhex("FF0000")
+    blue = bytes.fromhex("0000FF")
+    for row in range(height):
+        row_start = row * width * 3
+        runs = []
+        for x in range(width):
+            at = row_start + x * 3
+            color = pixels[at:at + 3]
+            if color not in (red, blue):
+                continue
+            if runs and runs[-1][0] == color and runs[-1][2] == x:
+                runs[-1] = (color, runs[-1][1], x + 1)
+            else:
+                runs.append((color, x, x + 1))
+        if [color for color, _, _ in runs] == [red, blue, red]:
+            widths = [end - start for _, start, end in runs]
+            if all(abs(a - b) <= 1 for a, b in zip(widths, (60, 85, 110))):
+                assert all(a[2] == b[1] for a, b in zip(runs, runs[1:])), runs
+                print(f"{crisp.name} red, blue, red stroke widths {widths}pt")
+                break
+    else:
+        raise AssertionError(f"Missing partitioned stroke in {crisp}")
+    print(f"{libreoffice.name} conditional strokes {stroke_extents(libreoffice, False)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -374,6 +406,7 @@ def main():
     group.add_argument("--odt-padding", action="store_true")
     group.add_argument("--style-regions", action="store_true")
     group.add_argument("--irregular-styles", action="store_true")
+    group.add_argument("--split-style", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
@@ -381,6 +414,8 @@ def main():
         output = Path(folder)
         if args.odt_compound:
             names = ["compound-ink.odt", "compound-ink-docx.docx"]
+        elif args.split_style:
+            names = ["split-style.docx"]
         elif args.irregular_styles:
             names = [
                 f"{stem}{suffix}"
@@ -440,6 +475,9 @@ def main():
             return
         if args.odt_padding:
             check_local_padding(fixtures, output)
+            return
+        if args.split_style:
+            check_split_style_borders(fixtures, output)
             return
         if args.irregular_styles:
             check_irregular_style_borders(fixtures, output)

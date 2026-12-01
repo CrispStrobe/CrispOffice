@@ -507,6 +507,10 @@ LaidOutBox _noteBox(
     isNoteContent: isNoteContent,
     isRepeatedTableHeader: isRepeatedTableHeader,
   );
+  if (b.y >= start) copy._topBorderPartition = b._topBorderPartition;
+  if (b.y + b.height <= end) {
+    copy._bottomBorderPartition = b._bottomBorderPartition;
+  }
   if (b._partialCellBorders case final spans?) {
     final clipped = <_CellBorderSpan>[];
     for (final span in spans) {
