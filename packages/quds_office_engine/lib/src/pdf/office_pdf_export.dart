@@ -9,6 +9,7 @@ import '../fonts/font_subsetter.dart';
 import '../fonts/gpos_mark_to_base.dart';
 import '../fonts/office_font_set.dart';
 import '../fonts/office_typeface.dart';
+import '../fonts/sbix_bitmap_font.dart';
 import '../fonts/sfnt_parser.dart';
 import '../opc/opc_archive.dart';
 import '../opc/relationships.dart';
@@ -43,6 +44,8 @@ import 'pdf_document.dart';
 import 'pdf_font.dart';
 import 'pdf_image.dart';
 import 'pdf_save_options.dart';
+import 'pdf_worksheet_color_glyphs_stub.dart'
+    if (dart.library.io) 'pdf_worksheet_color_glyphs_io.dart';
 
 part 'office_pdf_sheet_header.dart';
 
@@ -299,7 +302,7 @@ abstract final class OfficePdfExport {
         (measuredPixels > 0 ? measuredPixels : null);
     final _FontPack pack = _FontPack.build(set, cps);
     final PdfDocument pdf = PdfDocument(title: title);
-    final _PdfImageBank images = _PdfImageBank();
+    final _PdfImageBank images = _PdfImageBank(worksheetColorGlyphs());
     final plans = <(String, _WorksheetPrintPlan)>[];
     (double, double)? jobPaper;
     var totalPages = 0;
@@ -6339,11 +6342,55 @@ class _FontPack {
   }
 }
 
+typedef _ColorGlyphImage = ({
+  PdfEmbeddedImage image,
+  int pixelsPerEm,
+  int offsetX,
+  int offsetY,
+});
+
 class _PdfImageBank {
+  _PdfImageBank([this.resolveColorGlyph]);
+
+  final SbixGlyph? Function(int)? resolveColorGlyph;
+  final _glyphImages = <int, _ColorGlyphImage?>{};
+  var _glyphPixels = 0;
   var _n = 0;
 
-  /// next API.
   String next() => 'Im${++_n}';
+
+  bool canPaintColorGlyph(int codePoint) =>
+      resolveColorGlyph != null &&
+      (codePoint >= 0x2600 && codePoint <= 0x27bf ||
+          codePoint >= 0x1f300 && codePoint <= 0x1faff);
+
+  _ColorGlyphImage? colorGlyph(int codePoint) {
+    return _glyphImages.putIfAbsent(codePoint, () {
+      const maxGlyphPixels = 2 * 1024 * 1024;
+      if (_glyphPixels >= maxGlyphPixels) return null;
+      final glyph = resolveColorGlyph?.call(codePoint);
+      if (glyph == null) return null;
+      final raster = PdfImageCodec.decodePng(glyph.png);
+      if (raster == null) return null;
+      final pixels = raster.width * raster.height;
+      if (pixels > maxGlyphPixels - _glyphPixels) return null;
+      _glyphPixels += pixels;
+      return (
+        image: PdfEmbeddedImage(
+          name: next(),
+          width: raster.width,
+          height: raster.height,
+          bytes: raster.rgb,
+          maskBytes: raster.alpha,
+          interpolate: true,
+          reuseAcrossPages: true,
+        ),
+        pixelsPerEm: glyph.pixelsPerEm,
+        offsetX: glyph.offsetX,
+        offsetY: glyph.offsetY,
+      );
+    });
+  }
 }
 
 class _PageSink {
@@ -6813,6 +6860,34 @@ class _PageSink {
     // Controls and lam-alef's zero-width shaping placeholder are not missing
     // printable characters.
     if (codePoint < 32) return;
+    if (_images.canPaintColorGlyph(codePoint)) {
+      final face = pack.set.resolve(
+        codePoint,
+        family: family,
+        weight: bold ? 700 : 400,
+        italic: italic,
+      );
+      // Keep symbols authored in an available outline face.
+      final glyph = face == null || family == null || !face.matches(family)
+          ? _images.colorGlyph(codePoint)
+          : null;
+      if (glyph != null) {
+        final image = glyph.image;
+        if (!images.contains(image)) images.add(image);
+        final pixelSize = size / glyph.pixelsPerEm;
+        canvas.beginActualText(String.fromCharCode(codePoint));
+        canvas.anchorActualText(x, y, size);
+        canvas.drawImage(
+          image.name,
+          x + glyph.offsetX * pixelSize,
+          y - (image.height + glyph.offsetY) * pixelSize,
+          image.width * pixelSize,
+          image.height * pixelSize,
+        );
+        canvas.endActualText();
+        return;
+      }
+    }
     final int? nominal = ArabicShaper.nominalOf(codePoint);
     var selected = pack.faceForCodePoint(
       codePoint,

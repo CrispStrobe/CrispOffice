@@ -1125,6 +1125,25 @@ void main() {
     expect(_inflated(fittedHelvetica).join(), contains('305.600 773.500 Tm'));
   });
 
+  test(
+    'worksheet PDF prints an installed color bitmap glyph',
+    () {
+      final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1');
+      sheet.cellA1('A1').value = '✍';
+      final bytes = OfficePrint.workbook(SmlWorkbook(sheets: [sheet]));
+      final images = PdfFile.open(
+        bytes,
+      ).displayList(0).ops.whereType<PdfDrawImage>();
+      expect(images, hasLength(1));
+      expect(_inflated(bytes).join(), contains('/ActualText <FEFF270d>'));
+    },
+    skip:
+        !Platform.isMacOS ||
+        !File('/System/Library/Fonts/Apple Color Emoji.ttc').existsSync(),
+  );
+
   test('XLSX PDF links only visible cells with web targets', () {
     final sheet = SmlWorksheet(
       name: 'Links',

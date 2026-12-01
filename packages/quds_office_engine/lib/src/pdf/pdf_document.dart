@@ -241,15 +241,27 @@ class PdfDocument {
     if (options.tagged && outlines.isNotEmpty) {
       structTreeId = alloc();
     }
+    final sharedImageIds = Map<PdfEmbeddedImage, int>.identity();
+    final sharedMaskIds = Map<PdfEmbeddedImage, int>.identity();
     final List<List<int>> pageImageIds = <List<int>>[
       for (final PdfPage page in pages)
-        <int>[for (final PdfEmbeddedImage _ in page.images) alloc()],
+        <int>[
+          for (final PdfEmbeddedImage image in page.images)
+            image.reuseAcrossPages
+                ? sharedImageIds.putIfAbsent(image, alloc)
+                : alloc(),
+        ],
     ];
     final List<List<int?>> pageMaskIds = <List<int?>>[
       for (final PdfPage page in pages)
         <int?>[
           for (final PdfEmbeddedImage img in page.images)
-            img.maskBytes == null ? null : alloc(),
+            if (img.maskBytes == null)
+              null
+            else
+              img.reuseAcrossPages
+                  ? sharedMaskIds.putIfAbsent(img, alloc)
+                  : alloc(),
         ],
     ];
     final List<List<int>> pageAnnotIds = <List<int>>[
@@ -329,11 +341,13 @@ class PdfDocument {
       }
     }
     final profileIds = Map<Uint8List, int>.identity();
+    final writtenSharedImages = <int>{};
     for (int i = 0; i < pages.length; i++) {
       final PdfPage page = pages[i];
       for (int j = 0; j < page.images.length; j++) {
         final PdfEmbeddedImage img = page.images[j];
         final int id = pageImageIds[i][j];
+        if (img.reuseAcrossPages && !writtenSharedImages.add(id)) continue;
         final int? maskId = pageMaskIds[i][j];
         final interpolation = img.interpolate ? '/Interpolate true' : '';
         if (maskId != null && img.maskBytes != null) {
@@ -801,6 +815,7 @@ class PdfEmbeddedImage {
     this.jpeg = false,
     this.maskBytes,
     this.interpolate = false,
+    this.reuseAcrossPages = false,
     this.colorProfile,
   });
 
@@ -824,6 +839,9 @@ class PdfEmbeddedImage {
 
   /// Smoothly sample the image and its mask when scaling.
   final bool interpolate;
+
+  /// Use one PDF object when the same image instance appears on many pages.
+  final bool reuseAcrossPages;
 
   /// Source ICC profile for a JPEG image, if available.
   final Uint8List? colorProfile;
