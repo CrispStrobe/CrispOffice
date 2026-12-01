@@ -8,10 +8,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 
 ## Current behavior
 
-- Native Studio Mail has an **IMAP Inbox** tab and an **Exchange Inbox** tab.
-  Selecting a tab keeps the other session open. Each tab retains its own
-  folder, query, reader, drafts and Outbox. Changing the account within a
-  provider still runs the draft-preserving release flow.
+- Native Studio Mail has **IMAP Inbox**, **Exchange Inbox**, **Gmail** and
+  **Microsoft 365** tabs. Selecting a tab keeps the other sessions open.
+  Each tab retains its own folder, query, reader, drafts and Outbox. Changing
+  the account within a provider still runs the draft-preserving release flow.
 - IMAP/SMTP has a remembered credential catalog. Exchange can save a
   Mail-entered password with explicit consent after a verified sign-in.
   Choose an Exchange account, select its authentication method and use
@@ -79,17 +79,19 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 
 ## 3. Simultaneous account sessions and inboxes
 
-- Delivered one mounted IMAP session and one mounted Exchange session in
-  the native Studio workspace. Open Exchange from the tab strip or the saved
-  account chooser. Selecting its exact connected account reuses the tab.
-  Choose a different Exchange account from within that tab. Disconnect affects
-  only the selected account. Browser Mail stays account-free.
+- Delivered one mounted session per supported provider in native Studio.
+  Open a provider from the tab strip or the saved account chooser. Selecting
+  its exact connected account reuses the tab. Choose a different account from
+  within the provider tab. A cloud authorization completion stays with its
+  original tab even when the user has switched away. Disconnect affects only
+  the selected account. Browser Mail stays account-free.
 - The inactive tab does not accept keyboard commands or issue scheduled IMAP
   polls. Hiding an armed Outbox pauses its schedule. Returning preserves its
   saved deadline and requires explicit Resume. An operation already dispatched
   still records its outcome under the original account.
-- The remaining increments generalize the workspace to arbitrary accounts and
-  provider combinations.
+- The remaining increments add multiple accounts per provider and restore
+  the workspace across app restarts. Cloud authorization still follows its
+  existing explicit sign-in flow.
 
 - Extract account-owned connection, repository subscription, draft and
   Outbox lifecycle from the native and provider panes. Use one shared

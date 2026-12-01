@@ -22,6 +22,7 @@ import 'package:quds_office_studio/studio_mail_archive_folder_action.dart';
 import 'package:quds_office_studio/studio_mail_archive_strings.dart';
 
 import 'support/mail_attachment_picker.dart';
+import 'support/mail_credential_store.dart';
 import 'support/mail_draft_store.dart';
 
 const _strings = StudioStrings(StudioLanguage.en);
@@ -434,6 +435,134 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
 }
 
 void main() {
+  testWidgets(
+    'cloud Inbox tabs retain independent OAuth sessions and readers',
+    (tester) async {
+      final gmail = _Harness();
+      final graph = _Harness()
+        ..authorizationGate = Completer<MailResult<MailCloudTokenSource>>();
+      final drafts = MemoryStudioMailDrafts();
+      await tester.binding.setSurfaceSize(const Size(1280, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioMailDialog(
+            strings: _strings,
+            enableInboxTabs: true,
+            autoConnectSavedAccount: false,
+            credentialStore: memoryStudioMailCredentialStore(),
+            draftStoreFactory: drafts.open,
+            cloudAuthorizer:
+                ({
+                  required configuration,
+                  required account,
+                  required openBrowser,
+                  required lease,
+                  log,
+                }) =>
+                    (configuration.service == MailCloudService.gmail
+                            ? gmail
+                            : graph)
+                        .authorize(
+                          configuration: configuration,
+                          account: account,
+                          openBrowser: openBrowser,
+                          lease: lease,
+                          log: log,
+                        ),
+            cloudProviderFactory:
+                ({required configuration, required tokenSource, log}) =>
+                    (configuration.service == MailCloudService.gmail
+                            ? gmail
+                            : graph)
+                        .create(
+                          configuration: configuration,
+                          tokenSource: tokenSource,
+                          log: log,
+                        ),
+          ),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await _pump(tester);
+      }
+
+      await _pump(tester);
+      expect(gmail.authorizations + graph.authorizations, 0);
+      await tap(_field('studio-mail-gmail-inbox-tab'));
+      await tester.enterText(_field('cloud-client-id'), 'test-google-client');
+      await tester.enterText(
+        _field('cloud-client-secret'),
+        'test-google-secret',
+      );
+      await _connect(tester);
+      await tap(find.text('Cloud message'));
+      final gmailReader = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+
+      await tap(_field('studio-mail-graph-inbox-tab'));
+      await tester.enterText(
+        _field('cloud-client-id'),
+        'test-microsoft-client',
+      );
+      await _connect(tester);
+      expect(graph.authorizations, 1);
+      expect(graph.provider, isNull);
+      await tap(_field('studio-mail-gmail-inbox-tab'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      graph.authorizationGate!.complete(MailSuccess(graph.tokens));
+      await _pump(tester);
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+
+      await tap(_field('studio-mail-graph-inbox-tab'));
+      await tap(find.text('Cloud message'));
+      final graphReader = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+      expect(graphReader, isNot(same(gmailReader)));
+      expect(drafts.identities.map((identity) => identity.provider), [
+        MailProviderKind.gmail,
+        MailProviderKind.graph,
+      ]);
+
+      await tap(_field('studio-mail-imap-inbox-tab'));
+      await tap(_field('studio-mail-gmail-inbox-tab'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      await tap(_field('studio-mail-graph-inbox-tab'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(graphReader),
+      );
+      await tap(find.byTooltip(_strings.disconnect));
+      expect(graph.tokens.disposals, 1);
+      expect(graph.provider!.disposals, 1);
+      expect(gmail.tokens.disposals, 0);
+      expect(gmail.provider!.disposals, 0);
+      expect(drafts.closes, 1);
+      await tap(_field('studio-mail-gmail-inbox-tab'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      expect(gmail.authorizations, 1);
+      expect(gmail.provider!.reads, 1);
+      expect(graph.authorizations, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final service in MailCloudService.values) {
     testWidgets(
       '${service.name} structured search uses headers without provider work',

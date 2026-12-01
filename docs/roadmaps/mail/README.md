@@ -74,8 +74,8 @@ Microsoft 365. Exact non-secret routes lead to explicit sign-in. Switching saves
 the retained draft and uncertain-submission state, drains observers, journal
 writes and owners, and fences stale routes and late acquisitions. Atomic
 selected-record refresh cannot recreate a forgotten shortcut. Native Studio
-retains one IMAP and one Exchange session in two Inbox tabs. Arbitrary account
-tabs and an account-aware unified Inbox remain open. Failed observer/owner release is retained for explicit
+retains one session per provider across IMAP, Exchange, Gmail and Microsoft 365
+Inbox tabs. Multiple accounts per provider and a unified Inbox remain open. Failed observer/owner release is retained for explicit
 close recovery before another account is admitted. The linked work records
 identify actual qualification.
 

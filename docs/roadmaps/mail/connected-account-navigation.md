@@ -23,11 +23,11 @@ admission and owner release have settled; it does not perform an account switch.
 | Gmail | Canonical Gmail API endpoint and mailbox identity | Explicit browser authorization with the required application registration. |
 | Microsoft 365 | Canonical Graph endpoint, tenant and mailbox identity | Explicit browser authorization for the selected tenant/account. |
 
-Native Studio now keeps an IMAP Inbox tab and an Exchange Inbox tab mounted
-together. Selecting the other tab preserves the current session. The release
+Native Studio can keep IMAP, Exchange, Gmail and Microsoft 365 tabs mounted
+together. Selecting another tab preserves the current session. The release
 rules below still apply when switching accounts within a provider pane, or
 when running the original single-pane host. The [workspace roadmap](account-workspace-and-images.md)
-tracks arbitrary account tabs, cloud-provider tabs and a unified Inbox.
+tracks multiple accounts per provider, workspace restoration and a unified Inbox.
 
 ## Identity, ownership and recovery
 

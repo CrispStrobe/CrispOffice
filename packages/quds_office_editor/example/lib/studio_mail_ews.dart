@@ -143,10 +143,10 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.onClose,
     this.sharedCredentialStorage,
     this.onAccountNavigation,
+    this.inboxTab = false,
+    this.inboxActive = true,
+    this.onSessionIdentityChanged,
   }) : autoConnectShared = false,
-       inboxTab = false,
-       inboxActive = true,
-       onSessionIdentityChanged = null,
        cloudService = service,
        providerFactory = null;
 
@@ -3503,7 +3503,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         isCurrent: current,
         currentAccount: _connected ? _draftIdentity : null,
         sharedCredentialStorage: _sharedStorage,
-        provider: widget.inboxTab ? MailProviderKind.ews : null,
+        provider: widget.inboxTab ? _providerKind : null,
       );
       if (target == null || !current()) return;
       await target.validateCurrent(directory);
