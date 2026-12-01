@@ -1193,6 +1193,56 @@ void main() {
     expect(underline.points[2].y - underline.points.first.y, closeTo(.1, .001));
   });
 
+  test('plain wrapped fitted labels align to the printer baseline', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Helvetica Neue"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0" applyAlignment="1">
+    <alignment vertical="top"/>
+  </xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(
+        marginTopIn: 356 / 72,
+        marginBottomIn: 356 / 72,
+        fitToPage: true,
+      )..setExcelPaperSize(1))
+      ..printArea = SmlRange.parse('A1:B5')
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 100);
+    for (var row = 0; row < 5; row++) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(200));
+    }
+    sheet.cellA1('A1')
+      ..fontSize = 10
+      ..value = 'First';
+    sheet.cellA1('B1')
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = 'Wrap\nNext';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Helvetica Neue')],
+        ),
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    double top(String firstLetter) =>
+        marks.firstWhere((mark) => mark.text == firstLetter).y;
+    expect(top('W'), closeTo(top('F'), .001));
+    expect(top('N') - top('W'), closeTo(1.3, .001));
+  });
+
   test('fitted merged headings use whole-point placement and advances', () {
     final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
       ..pageSetup = (SmlPageSetup(

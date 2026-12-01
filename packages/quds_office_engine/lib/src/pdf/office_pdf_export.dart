@@ -4543,6 +4543,12 @@ abstract final class OfficePdfExport {
                       wrap &&
                       rich.any((run) => run.segmentedUnderline) &&
                       (align == _TextAlign.left || align == _TextAlign.auto);
+                  final fittedWrappedBaseline =
+                      onFittedTopGrid &&
+                      wrap &&
+                      rich.every((run) => run.underline == 'none') &&
+                      (styles?.underlineAt(stored.styleIndex) ?? 'none') ==
+                          'none';
                   // Explicit vertical centering still uses Aptos's
                   // native horizontal inset and glyph advances.
                   final native =
@@ -4681,6 +4687,7 @@ abstract final class OfficePdfExport {
                     align: align,
                     splitMergeLabel: splitMerge,
                     lineAdvance: wrap ? lineAdvance : null,
+                    firstLineBaseline: fittedWrappedBaseline ? y + size : null,
                     authoredLineBottom: authoredLineBottom,
                     anchorWrappedBottom: scaledArialBottom,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
@@ -7015,6 +7022,7 @@ class _PageSink {
     String? family,
     int? baseLevel,
     double? lineAdvance,
+    double? firstLineBaseline,
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
     bool centeredMixedWorksheetMetrics = false,
@@ -7089,7 +7097,9 @@ class _PageSink {
               nativeScale,
             )
           : null;
-      if (mixedBaselines == null &&
+      if (firstLineBaseline != null) {
+        cy = firstLineBaseline;
+      } else if (mixedBaselines == null &&
           authoredLineBottom != null &&
           (anchorWrappedBottom ||
               lines.length == '\n'.allMatches(text).length + 1)) {
