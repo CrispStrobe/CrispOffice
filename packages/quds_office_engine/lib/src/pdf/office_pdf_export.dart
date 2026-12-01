@@ -2022,11 +2022,21 @@ abstract final class OfficePdfExport {
           normalFontFamily == 'calibri' &&
           normalFont?.sizePoints == 12 &&
           stored == stored.roundToDouble();
+      // The 15-point worksheet cache for this font and row grid includes
+      // an extra point that Excel drops from fitted single-line rows.
+      final fittedArial11SingleLine =
+          arial11Grid &&
+          authoredFit &&
+          (gridDefault - 14.25).abs() < 1e-8 &&
+          stored == 15 &&
+          !hasThickBorder;
       final thickAllowance =
           scaledLegacyArialRows && hasThickBorder && stored == 16 ? 1 : 0;
       var needed =
           (cachedGridAllowance
               ? stored - 1
+              : fittedArial11SingleLine
+              ? gridDefault.roundToDouble()
               : hasThickBorder
               ? (stored - 1e-9).ceilToDouble()
               : stored.roundToDouble()) +

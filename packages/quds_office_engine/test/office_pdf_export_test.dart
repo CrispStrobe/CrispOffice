@@ -3639,6 +3639,50 @@ void main() {
     expect(marks[2].y - marks[1].y, closeTo(25, 0.01));
   });
 
+  test('fitted Arial 11 rows distinguish automatic and fixed heights', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        orientation: SmlPageOrientation.landscape,
+        fitToPage: true,
+      )
+      ..printArea = SmlRange.parse('A1:A2')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.25);
+    sheet.setColumnWidth(0, 1000);
+    sheet.cellA1('A1')
+      ..value = 'First'
+      ..fontSize = 11;
+    sheet.cellA1('A2')
+      ..value = 'Next'
+      ..fontSize = 11;
+
+    PdfDrawText marker({required bool automatic}) {
+      sheet.importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(15),
+        automatic: automatic,
+      );
+      return PdfFile.open(
+            OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+          )
+          .displayList(0)
+          .ops
+          .whereType<PdfDrawText>()
+          .firstWhere((mark) => mark.text.startsWith('N'));
+    }
+
+    final automatic = marker(automatic: true);
+    final fixed = marker(automatic: false);
+    expect(automatic.size, fixed.size);
+    expect(fixed.y - automatic.y, closeTo(automatic.size / 11, .01));
+  });
+
   test('automatic row height survives save and refits wrapped print text', () {
     final sheet = SmlWorksheet(name: 'Auto rows', sheetId: 1)
       ..printArea = SmlRange.parse('A1:A2')
