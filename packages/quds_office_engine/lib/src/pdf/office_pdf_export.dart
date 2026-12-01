@@ -2700,6 +2700,74 @@ abstract final class OfficePdfExport {
       return worksheetRunWidth(run, 1) <= available;
     }
 
+    double? refitTopAlignedCalibriRow(int row) {
+      final sourceRow = sheet.rows[row];
+      final borders = sourceRow?.nativeLayout;
+      if (sourceRow == null ||
+          borders?.thickTop == true ||
+          borders?.thickBottom == true) {
+        return null;
+      }
+      var tallest = 0;
+      for (final cell in sourceRow.cells.values) {
+        if (cell.fontSize > 11) return null;
+        if (!cell.hasContent) continue;
+        final column = cell.ref.col;
+        if (!isPrintFont11(cell, 'calibri') ||
+            book.styles?.verticalAlignAt(cell.styleIndex) != SmlVAlign.top ||
+            column < minCol ||
+            column > maxCol ||
+            sheet.isColumnHidden(column) ||
+            sheet.mergeAtRef(cell.ref) != null) {
+          return null;
+        }
+        final shown = _sheetDisplay(book, sheet, cell);
+        if (shown.text.isEmpty || !wraps(cell, shown.text)) continue;
+        const family = 'Calibri';
+        if (shown.number != null ||
+            !nativeWrappedLabel(cell, shown.text, family)) {
+          return null;
+        }
+        final rich = richLabelRuns(cell, shown.text, 1, shown.color);
+        if ((cell.richString != null && rich.isEmpty) ||
+            rich.any(
+              (run) =>
+                  run.size != 11 ||
+                  run.baselineOffset != 0 ||
+                  run.family?.toLowerCase() != 'calibri',
+            )) {
+          return null;
+        }
+        final insets = textFormatInsets(cell, cell.fontSize, 1);
+        final padding = cell.horizontalAlign == SmlHAlign.right ? 5 : 4;
+        final available =
+            colPts[column - minCol] -
+            padding -
+            indentation(cell) -
+            insets.leading -
+            insets.trailing;
+        tallest = math.max(
+          tallest,
+          rowMeasure.lineCount(
+            shown.text,
+            11,
+            maxWidth: math.max(1.0, available),
+            nativeScale: 1,
+            family: family,
+            bold: cell.fontBold,
+            italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+            forceLayout: true,
+            richRuns: rich,
+            preserveFinalEmptyLine: true,
+          ),
+        );
+      }
+      if (tallest == 0) return null;
+      // The printed row reserves 15 points per wrapped line, with a
+      // shared boundary point for a multiline paragraph.
+      return math.min(409.5, (tallest == 1 ? 15 : tallest * 15 - 1).toDouble());
+    }
+
     double printRowHeight(int row) {
       final defaultPixels = sheet.effectiveDefaultRowHeightPx;
       var pixels = sheet.rowHeightAt(row);
@@ -2727,6 +2795,14 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      if (native15PointCalibriGrid &&
+          !fit &&
+          fixedPrintPercent == 100 &&
+          !sheet.importedDefaultRowHeightIsCustom &&
+          (automaticHeight || !explicitHeight)) {
+        final refitted = refitTopAlignedCalibriRow(row);
+        if (refitted != null) return refitted;
+      }
       final projectCachedHeight =
           projectCachedCalibriRows &&
           explicitHeight &&

@@ -3715,6 +3715,65 @@ void main() {
     expect(book.firstSheet.rowHeights, isEmpty);
   });
 
+  test('print refits stale automatic heights for top-aligned Calibri', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Refitted rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 200);
+    for (final (row, value) in [
+      'Single',
+      'First\nSecond',
+      'One\nTwo\nThree',
+      'Fixed',
+    ].indexed) {
+      sheet.cellA1('A${row + 1}').value = 'X';
+      sheet.cellA1('B${row + 1}')
+        ..styleIndex = 1
+        ..wrapText = true
+        ..value = value;
+    }
+    sheet.cellA1('A5').value = 'X';
+    for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height.toDouble()),
+        automatic: true,
+      );
+    }
+    sheet.setRowHeight(3, SmlWorksheet.rowHeightFromExcel(70));
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final markers = PdfFile.open(
+      OfficePrint.workbook(book),
+    ).displayList(0).runs.where((run) => run.text == 'X').toList();
+    expect(markers, hasLength(5));
+    expect(
+      List.generate(4, (i) => markers[i + 1].y - markers[i].y),
+      orderedEquals([15, 29, 44, 70].map((points) => closeTo(points, 0.01))),
+    );
+    for (final (row, height) in [(0, 30), (1, 60), (2, 80)]) {
+      expect(book.firstSheet.hasImportedAutomaticRowHeight(row), isTrue);
+      expect(
+        SmlWorksheet.rowHeightToExcel(book.firstSheet.rowHeightAt(row)),
+        closeTo(height, 0.01),
+      );
+    }
+  });
+
   test('native Calibri print uses whole-point row heights and baselines', () {
     final face = SfntFont.parse(
       File(
