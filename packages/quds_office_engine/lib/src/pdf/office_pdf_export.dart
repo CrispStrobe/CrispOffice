@@ -1502,6 +1502,11 @@ abstract final class OfficePdfExport {
 
     final normalFont = book.styles?.normalFont;
     final normalFontFamily = normalFont?.family.trim().toLowerCase();
+    final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
+    final calibri11Grid =
+        normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
+    final native15PointCalibriGrid =
+        useGridOrigin && calibri11Grid && gridDefault == 15;
     final arial11Grid =
         normalFontFamily == 'arial' && normalFont?.sizePoints == 11;
     final arial12Grid =
@@ -1628,6 +1633,13 @@ abstract final class OfficePdfExport {
       // For horizontally centered Franklin labels, retain the separate
       // alignment and faux-bold paint advances.
       return vertical == null ||
+          (native15PointCalibriGrid &&
+              vertical == SmlVAlign.top &&
+              family == 'calibri' &&
+              cell.fontSize == 11 &&
+              cell.value is String &&
+              (cell.horizontalAlign == SmlHAlign.general ||
+                  cell.horizontalAlign == SmlHAlign.left)) ||
           (vertical == SmlVAlign.center &&
               (family == 'arial' ||
                   (cell.horizontalAlign == SmlHAlign.center &&
@@ -1951,7 +1963,6 @@ abstract final class OfficePdfExport {
     }
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
-    final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
     final scaledArial10Grid =
         useGridOrigin &&
         !fit &&
@@ -1971,8 +1982,6 @@ abstract final class OfficePdfExport {
         nativeScaledArialRows || scaledLegacyArialRows || scaledCustomArialRows;
     final fractionalCalibriGrid = (gridDefault - 14.4).abs() < 1e-8;
     final roundedCalibriGrid = (gridDefault - 14.45).abs() < 1e-8;
-    final calibri11Grid =
-        normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
     final calibri1495Grid = calibri11Grid && (gridDefault - 14.95).abs() < 1e-8;
     final fitHeight = options.fitWidthOnly
         ? 0
@@ -2119,9 +2128,7 @@ abstract final class OfficePdfExport {
           thickAllowance;
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
-      if (useGridOrigin &&
-          calibri11Grid &&
-          gridDefault == 15 &&
+      if (native15PointCalibriGrid &&
           stored >= 15.75 &&
           stored <= 17.25 &&
           cells.values.every(
@@ -2662,6 +2669,33 @@ abstract final class OfficePdfExport {
         (snapScaledChartGrid ||
             (setup.paperSize == 9 && !fit && fixedPrintPercent == 100)) &&
         options.paperOverride == null;
+    bool fitsSingleWrappedCalibriLine(SmlCell cell) {
+      final column = cell.ref.col;
+      if (cell.value is! String ||
+          !isPrintFont11(cell, 'calibri') ||
+          !wraps(cell, cell.asString) ||
+          cell.richString != null ||
+          column < minCol ||
+          column > maxCol ||
+          sheet.isColumnHidden(column) ||
+          sheet.mergeAtRef(cell.ref) != null) {
+        return false;
+      }
+      final shown = _sheetDisplay(book, sheet, cell);
+      final text = shown.text;
+      if (text.isEmpty || !nativeWesternLabel(text)) return false;
+      final insets = textFormatInsets(cell, cell.fontSize, 1);
+      final padding = cell.horizontalAlign == SmlHAlign.right ? 5 : 4;
+      final available =
+          colPts[column - minCol] -
+          padding -
+          indentation(cell) -
+          insets.leading -
+          insets.trailing;
+      final run = plainLabelRun(cell, text, cell.fontSize, shown.color);
+      return worksheetRunWidth(run, 1) <= available;
+    }
+
     double printRowHeight(int row) {
       final defaultPixels = sheet.effectiveDefaultRowHeightPx;
       var pixels = sheet.rowHeightAt(row);
@@ -2777,21 +2811,23 @@ abstract final class OfficePdfExport {
             styledDefaultRowHeight ??
             normalDefaultRowHeight ??
             points.roundToDouble();
-        if (useGridOrigin && calibri11Grid && gridDefault == 15) {
-          // Excel's automatic Calibri grid grows for Arial Unicode MS
-          // cells, including explicitly styled blanks. Printed advances
-          // are shorter than the cached heights saved to the worksheet.
+        if (native15PointCalibriGrid) {
           for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
-            if (book.styles?.familyAt(cell.styleIndex)?.toLowerCase() !=
+            if (book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
                 'arial unicode ms') {
-              continue;
+              // Styled blanks can grow the row too. These printed
+              // advances differ from the worksheet's automatic cache.
+              final advance = switch (cell.fontSize) {
+                10 || 11 => 15.0,
+                12 => 16.0,
+                _ => 0.0,
+              };
+              height = math.max(height, advance);
+            } else if (fitsSingleWrappedCalibriLine(cell)) {
+              // Excel reserves the wrap inset even when a label fits on
+              // one line and the sheet hasn't saved an automatic height.
+              height = math.max(height, 15);
             }
-            final advance = switch (cell.fontSize) {
-              10 || 11 => 15.0,
-              12 => 16.0,
-              _ => 0.0,
-            };
-            height = math.max(height, advance);
           }
         }
         return height;

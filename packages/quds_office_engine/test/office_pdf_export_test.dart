@@ -3619,6 +3619,102 @@ void main() {
     expect(workbook.firstSheet.rowHeights.keys, [3]);
   });
 
+  test('Calibri top-aligned labels retain native whole-point advances', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Top labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 250);
+    const label = 'Abc:  Sender > Mark';
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..value = label;
+    sheet.cellA1('A2').value = label;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final marks =
+        PdfFile.open(
+              OfficePrint.workbook(
+                book,
+                fonts: OfficeFontSet(
+                  faces: [OfficeFontFace(font: font, family: 'Calibri')],
+                ),
+              ),
+            )
+            .displayList(0)
+            .ops
+            .whereType<PdfDrawText>()
+            .where((mark) => mark.text == '>')
+            .toList();
+    expect(marks, hasLength(2));
+    expect(marks[0].x, closeTo(marks[1].x, 0.001));
+  });
+
+  test('a Calibri wrap style reserves height for one printed line', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Wrap inset', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(1, 150);
+    for (var row = 1; row <= 4; row++) {
+      sheet.cellA1('A$row')
+        ..styleIndex = 1
+        ..value = 'X';
+    }
+    sheet.cellA1('B1')
+      ..styleIndex = 2
+      ..wrapText = true
+      ..value = 'Text';
+    sheet.cellA1('B2')
+      ..styleIndex = 2
+      ..wrapText = true;
+    sheet.cellA1('B3')
+      ..styleIndex = 2
+      ..wrapText = true
+      ..value = 'More';
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final marks = PdfFile.open(
+      OfficePrint.workbook(book),
+    ).displayList(0).runs.where((run) => run.text == 'X').toList();
+    expect(marks, hasLength(4));
+    expect(
+      List.generate(3, (i) => marks[i + 1].y - marks[i].y),
+      orderedEquals([15, 14, 15].map((points) => closeTo(points, 0.01))),
+    );
+    expect(book.firstSheet.rowHeights, isEmpty);
+  });
+
   test('native Calibri print uses whole-point row heights and baselines', () {
     final face = SfntFont.parse(
       File(
