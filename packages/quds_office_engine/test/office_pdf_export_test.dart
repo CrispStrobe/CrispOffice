@@ -1462,19 +1462,33 @@ void main() {
       sheet.cellA1('A1')
         ..fontSize = 10
         ..value = 'A🦆🇩🇪A';
+      final rich = SharedStringTable.parse(
+        '<sst xmlns="${OfficeNamespaces.x}"><si>'
+        '<r><t>🦆WW</t></r><r><rPr><u/></rPr><t> Caption</t></r></si></sst>',
+      );
+      sheet.cellA1('A2')
+        ..fontSize = 10
+        ..value = '🦆WW Caption'
+        ..sourceRichString = rich.richAt(0);
       final bytes = OfficePrint.workbook(
         SmlWorkbook(sheets: [sheet], styles: styles),
       );
       final marks = PdfFile.open(bytes).displayList(0).ops;
       final images = marks.whereType<PdfDrawImage>().toList();
-      expect(images, hasLength(2));
+      expect(images, hasLength(3));
       final letters = marks.whereType<PdfDrawText>().where(
         (op) => op.text == 'A',
       );
       final firstBitmapAnchor = letters.first.x + .7;
       expect(images.first.x, closeTo(firstBitmapAnchor.round(), .001));
-      expect(images.last.x - images.first.x, closeTo(1, .001));
+      expect(images[1].x - images.first.x, closeTo(1, .001));
       expect(letters.last.x - firstBitmapAnchor, closeTo(2, .001));
+      final richLetters = marks
+          .whereType<PdfDrawText>()
+          .where((op) => op.text == 'W')
+          .toList();
+      expect(richLetters, hasLength(2));
+      expect(richLetters[1].x - richLetters[0].x, closeTo(.944, .001));
       expect(_inflated(bytes).join(), contains('/ActualText <FEFFd83edd86>'));
       expect(
         _inflated(bytes).join(),

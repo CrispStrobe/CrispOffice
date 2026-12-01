@@ -7418,6 +7418,26 @@ class _PageSink {
     }
   }
 
+  bool _hasStyledBitmap(String text, List<_SheetLabelRun> runStyles) {
+    if (_images.resolveColorGlyph == null) return false;
+    var offset = 0;
+    for (final cp in text.runes) {
+      final style = runStyles[offset];
+      if (_scalarColorGlyph(
+            cp,
+            _presentationAt(text, offset, cp),
+            style.family,
+            style.bold,
+            style.italic,
+          ) !=
+          null) {
+        return true;
+      }
+      offset += cp > 0xffff ? 2 : 1;
+    }
+    return false;
+  }
+
   _ColorGlyphImage? _scalarColorGlyph(
     int codePoint,
     int? presentation,
@@ -7648,6 +7668,14 @@ class _PageSink {
   }) {
     final bool anchor = runStyles.isEmpty && _needsAuthoredLtr(text, baseLevel);
     final SfntFont? layoutFont = pack.layoutFont;
+    final flagRuns = flags ?? _flagRuns(text);
+    // Fitted rich labels use the outline font's fractional spacing next to
+    // bitmap glyphs. The whole-point path is used for ordinary grid text.
+    final fractionalBitmapText =
+        worksheetUnderlineGrid != null &&
+        nativeScale == worksheetUnderlineGrid &&
+        runStyles.isNotEmpty &&
+        (flagRuns.isNotEmpty || _hasStyledBitmap(text, runStyles));
     // Excel wraps plain Verdana using the font's fractional widths, then
     // places glyphs at whole-point advances before applying print zoom.
     final fractionalWrap =
@@ -7676,10 +7704,12 @@ class _PageSink {
         italic: italic,
       );
       if (nativeScale == null) return width;
-      return (fractionalWrap ? width : width.roundToDouble()) * nativeScale;
+      return (fractionalWrap || fractionalBitmapText
+              ? width
+              : width.roundToDouble()) *
+          nativeScale;
     }
 
-    final flagRuns = flags ?? _flagRuns(text);
     final offsetCorrection = anchor ? 1 : 0;
     final hasColorGlyphs =
         _images.resolveColorGlyph != null &&
