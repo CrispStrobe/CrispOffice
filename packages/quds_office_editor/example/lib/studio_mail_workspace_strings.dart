@@ -60,6 +60,8 @@ extension StudioMailWorkspaceStrings on StudioStrings {
       'Suche, Filter und Sortierung gelten nur für geladene Nachrichtenköpfe dieses Ordners.',
       'ينطبق البحث والترشيح والترتيب على الترويسات المحمّلة في هذا المجلد فقط.',
     ),
+    folderTotal: (total) =>
+        _text('$total in folder', '$total im Ordner', '$total في المجلد'),
     count: (shown, loaded) => _text(
       '$shown shown · $loaded loaded',
       '$shown angezeigt · $loaded geladen',
@@ -168,6 +170,7 @@ extension StudioMailWorkspaceStrings on StudioStrings {
       'Angezeigte auswählen',
       'تحديد المعروضة',
     ),
+    selectShort: _text('Select', 'Auswählen', 'تحديد'),
     clearSelection: _text(
       'Clear selection',
       'Auswahl aufheben',

@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -60,6 +62,94 @@ Future<void> _open(
 }
 
 void main() {
+  testWidgets('reports typing and scroll frame timings with a long quoted mail', (
+    tester,
+  ) async {
+    final quoted = List.generate(
+      160,
+      (index) =>
+          '> Paragraph ${index + 1} of the original message. '
+          'Scheduling details and working notes for the next discussion.',
+    ).join('\n');
+    await _open(
+      tester,
+      (_) {},
+      initial: StudioMailDraft(to: '', subject: '', body: '\n$quoted'),
+    );
+    final editor = find.byType(QudsWordEditor);
+    final body = tester.widget<QudsWordEditor>(editor).controller;
+    body.moveCaretToBoundary(end: false, document: true);
+    await tester.pump();
+
+    Future<List<int>> measure(Future<void> Function(int) action) async {
+      final samples = <int>[];
+      for (var index = 0; index < 36; index++) {
+        final time = Stopwatch()..start();
+        await action(index);
+        time.stop();
+        if (index >= 6) samples.add(time.elapsedMicroseconds);
+      }
+      return samples..sort();
+    }
+
+    final typing = await measure((index) async {
+      body.insertText(index.isEven ? 'a' : 'b');
+      await tester.pump(const Duration(milliseconds: 16));
+    });
+    final origin = tester.getCenter(editor);
+    final scroll = await measure((index) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: origin,
+          scrollDelta: Offset(0, index < 18 ? 48 : -48),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    });
+
+    String percentiles(List<int> values) =>
+        'p50 ${values[values.length ~/ 2]} µs, '
+        'p95 ${values[(values.length * .95).ceil() - 1]} µs';
+    // Report timing samples without machine-dependent pass thresholds.
+    // ignore: avoid_print
+    print(
+      'Mail compose typing ${percentiles(typing)} · scroll ${percentiles(scroll)}',
+    );
+    expect(body.document.paragraphs.first.text, startsWith('abab'));
+    expect(tester.takeException(), isNull);
+  }, skip: !const bool.fromEnvironment('CRISP_MAIL_COMPOSE_BENCHMARK'));
+
+  testWidgets('End and native End reach the current visual line', (
+    tester,
+  ) async {
+    await _open(tester, (_) {});
+    final editor = tester.widget<QudsWordEditor>(find.byType(QudsWordEditor));
+    final body = editor.controller;
+    final first = List.filled(40, 'wrapped').join(' ');
+    body.insertText('$first\nsecond paragraph');
+    editor.focusNode!.requestFocus();
+    await tester.pump();
+    body.moveCaretToBoundary(end: false, document: true);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    expect(body.caret.paragraphIndex, 0);
+    final firstLineEnd = body.caret.logicalIndex;
+    expect(firstLineEnd, greaterThan(0));
+    expect(firstLineEnd, lessThan(first.length));
+
+    body.moveCaretToBoundary(end: false, document: true);
+    body.input.performSelector('scrollToEndOfDocument:');
+    expect(body.caret.paragraphIndex, 0);
+    expect(body.caret.logicalIndex, firstLineEnd);
+
+    body.moveCaretToBoundary(end: false, document: true);
+    body.input.performSelector('moveToEndOfDocumentAndModifySelection:');
+    expect(body.caret.paragraphIndex, 0);
+    expect(body.caret.logicalIndex, firstLineEnd);
+    expect(body.caret.isCollapsed, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'normal compose uses the remaining height and hides help behind one button',
     (tester) async {

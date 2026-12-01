@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -493,6 +494,7 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       }
     })..start();
     _c.addListener(_onCtrl);
+    SemanticsBinding.instance.addSemanticsEnabledListener(_onSemanticsChanged);
     _c.onSpellCheckRequested ??= _openProofing;
     _c.onThesaurusRequested ??= _openThesaurus;
     PaintingBinding.instance.systemFonts.addListener(_onSystemFonts);
@@ -662,6 +664,8 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     }
   }
 
+  void _onSemanticsChanged() => setState(() {});
+
   void _onCtrl() {
     if (mounted) {
       _inlineReviewTimer?.cancel();
@@ -686,6 +690,9 @@ class _QudsWordEditorState extends State<QudsWordEditor>
       _c.input.inputAllowed = () => false;
     }
     _ticker.dispose();
+    SemanticsBinding.instance.removeSemanticsEnabledListener(
+      _onSemanticsChanged,
+    );
     _c.removeListener(_onCtrl);
     if (_c.onSpellCheckRequested == _openProofing) {
       _c.onSpellCheckRequested = null;
@@ -1564,6 +1571,9 @@ class _QudsWordEditorState extends State<QudsWordEditor>
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
+                final semantics = SemanticsBinding.instance.semanticsEnabled;
+                final semanticsLabel = semantics ? _c.semanticsLabel : '';
+                final semanticsValue = semantics ? _c.semanticsValue : '';
                 final canvas = Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
@@ -1676,8 +1686,8 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                             },
                             child: Semantics(
                               container: true,
-                              label: _c.semanticsLabel,
-                              value: _c.semanticsValue,
+                              label: semanticsLabel,
+                              value: semanticsValue,
                               readOnly: !config.allowsMutation,
                               textField: config.allowsMutation,
                               child: _withImageDrop(
@@ -1703,8 +1713,8 @@ class _QudsWordEditorState extends State<QudsWordEditor>
                                   hasFocus:
                                       !_c.isEditingComment &&
                                       (_focus.hasFocus || _c.input.isAttached),
-                                  semanticsLabel: _c.semanticsLabel,
-                                  semanticsValue: _c.semanticsValue,
+                                  semanticsLabel: semanticsLabel,
+                                  semanticsValue: semanticsValue,
                                   selectedVisual: _c.selectedVisual,
                                   selectedFrame: _c.selectedFrame,
                                   editingFrame: _c.editingFrame,

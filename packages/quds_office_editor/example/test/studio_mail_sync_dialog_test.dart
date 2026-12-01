@@ -14,6 +14,8 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
+import 'package:quds_office_studio/studio_mail_cache_manager.dart';
+import 'package:quds_office_studio/studio_mail_cache_first.dart';
 import 'package:quds_office_studio/studio_mail_sync_dialog.dart';
 import 'package:quds_office_studio/studio_mail_sync_strings.dart';
 import 'package:quds_office_studio/studio_strings.dart';
@@ -405,7 +407,130 @@ void _openFirst(WidgetTester tester) {
   list.onOpen(list.items.first.id);
 }
 
+final class _CacheStore extends _Store implements StudioMailCacheManagerStore {
+  MailCachePolicy policy = const MailCachePolicy(
+    maxMessages: 100000,
+    maxBytes: 1024 * 1024 * 1024,
+  );
+
+  @override
+  Future<MailCachedMailboxView?> loadView(MailMailboxId mailbox) async =>
+      MailCachedMailboxView(
+        mailbox: _inbox,
+        revision: 1,
+        capturedAt: _savedAt,
+        headers: headers[mailbox] ?? const [],
+        hasMore: false,
+      );
+
+  @override
+  Future<MailCachePolicy> loadCachePolicy() async => policy;
+
+  @override
+  Future<MailCacheUsage> loadCacheUsage() async => MailCacheUsage(
+    messages: bodies.length,
+    bytes: bodies.length * 4096,
+    attachmentIndexBytes: bodies.length * 128,
+  );
+
+  @override
+  Future<void> saveCachePolicy(MailCachePolicy value) async => policy = value;
+
+  @override
+  Future<int> evictCachedBodies() async {
+    final count = bodies.length;
+    bodies.clear();
+    return count;
+  }
+}
+
 void main() {
+  testWidgets('shows a cached reader throughout a delayed live refresh', (
+    tester,
+  ) async {
+    final header = _header(1);
+    final store = _CacheStore()
+      ..save([header])
+      ..bodies[header.id] = _message(header);
+    final awaitingLive = ValueNotifier(true);
+    addTearDown(awaitingLive.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: awaitingLive,
+            builder: (context, pending, _) => StudioMailCacheFirstView(
+              store: store,
+              mailbox: _inbox.id,
+              refreshing: pending,
+              strings: const StudioStrings(StudioLanguage.en),
+              child: const Text('Live folder'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _pump(tester);
+    final cachedList = tester.widget<MailMessageList>(
+      find.byType(MailMessageList),
+    );
+    expect(cachedList.items.single.id, header.id.value);
+    expect(cachedList.onBulkAction, isNull);
+    cachedList.onOpen(header.id.value);
+    await _pump(tester);
+    final reader = find.byType(MailMessageView);
+    expect(reader, findsOneWidget);
+    expect(
+      tester.widget<MailMessageView>(reader).controller.result.message?.localId,
+      header.id,
+    );
+    expect(awaitingLive.value, isTrue);
+    awaitingLive.value = false;
+    await _pump(tester);
+    expect(reader, findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('studio-mail-refresh-cache-back')),
+    );
+    await _pump(tester);
+    expect(find.text('Live folder'), findsOneWidget);
+  });
+
+  testWidgets(
+    'sync cache manager applies per-account limits and clears offline copies',
+    (tester) async {
+      final header = _header(1);
+      final store = _CacheStore()
+        ..save([header])
+        ..bodies[header.id] = _message(header);
+      await _show(tester, store);
+      final manager = find.byKey(const ValueKey('studio-mail-cache-manager'));
+      await tester.tap(manager);
+      await _pump(tester);
+      expect(find.text('Cached messages · 1'), findsOneWidget);
+      await tester.tap(find.text('Clear cache…'));
+      await _pump(tester);
+      await tester.tap(find.text('Clear'));
+      await _pump(tester);
+      expect(find.text('Cached messages · 0'), findsOneWidget);
+      expect(store.headers[_inbox.id], [header]);
+
+      final count = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.labelText == 'Maximum messages',
+      );
+      await tester.enterText(count, '22000');
+      await tester.tap(find.text('Download while browsing'));
+      await _pump(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(store.policy.maxMessages, 22000);
+      expect(store.policy.automaticDownload, isFalse);
+      expect(find.byType(StudioMailCacheManager), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   MailBodyDownloadReport downloaded(
     int total, {
     int? saved,

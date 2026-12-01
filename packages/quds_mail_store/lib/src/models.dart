@@ -41,6 +41,35 @@ final class MailStoreLimits {
       maxSearchResults > 0;
 }
 
+/// Retention controls for complete messages in one account's offline cache.
+final class MailCachePolicy {
+  const MailCachePolicy({
+    required this.maxMessages,
+    required this.maxBytes,
+    this.retainBodies = true,
+    this.automaticDownload = true,
+  });
+
+  final bool retainBodies;
+  final bool automaticDownload;
+  final int maxMessages;
+  final int maxBytes;
+}
+
+/// Logical bytes attributable to the cache. SQLite pages and other account
+/// data (including drafts and the Outbox) are outside this figure.
+final class MailCacheUsage {
+  const MailCacheUsage({
+    required this.messages,
+    required this.bytes,
+    required this.attachmentIndexBytes,
+  });
+
+  final int messages;
+  final int bytes;
+  final int attachmentIndexBytes;
+}
+
 enum MailStoredAccountState { active, loggedOut, removed }
 
 /// Non-secret route observed during a successful foreground connection.

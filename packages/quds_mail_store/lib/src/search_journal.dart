@@ -190,6 +190,91 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     return rows.length;
   });
 
+  Future<MailCachePolicy?> _configuredCachePolicy(MailAccountId account) async {
+    final row = (await _rows(
+      'SELECT * FROM account_cache_policy WHERE account=?',
+      [account.value],
+    )).singleOrNull;
+    return row == null
+        ? null
+        : MailCachePolicy(
+            retainBodies: row.read<int>('retain_bodies') == 1,
+            automaticDownload: row.read<int>('automatic_download') == 1,
+            maxMessages: row.read<int>('max_messages'),
+            maxBytes: row.read<int>('max_bytes'),
+          );
+  }
+
+  Future<MailResult<MailCachePolicy>> loadCachePolicy(MailAccountId account) =>
+      _run(() async {
+        await _account(account);
+        return await _configuredCachePolicy(account) ??
+            MailCachePolicy(
+              maxMessages: limits.maxMessagesPerAccount,
+              maxBytes: limits.maxAccountBytes,
+            );
+      });
+
+  Future<MailResult<MailUnit>> saveCachePolicy(
+    MailAccountId account,
+    MailCachePolicy policy,
+  ) => _write(() async {
+    await _account(account);
+    if (policy.maxMessages < 1 ||
+        policy.maxMessages > limits.maxMessagesPerAccount ||
+        policy.maxBytes < 1 ||
+        policy.maxBytes > limits.maxAccountBytes) {
+      SqliteMailRepository._fail(MailProblemCode.invalidInput);
+    }
+    await _db.customStatement(
+      'INSERT INTO account_cache_policy '
+      '(account,retain_bodies,automatic_download,max_messages,max_bytes) '
+      'VALUES(?,?,?,?,?) ON CONFLICT(account) DO UPDATE SET '
+      'retain_bodies=excluded.retain_bodies, '
+      'automatic_download=excluded.automatic_download, '
+      'max_messages=excluded.max_messages,max_bytes=excluded.max_bytes',
+      [
+        account.value,
+        policy.retainBodies ? 1 : 0,
+        policy.automaticDownload ? 1 : 0,
+        policy.maxMessages,
+        policy.maxBytes,
+      ],
+    );
+    return MailUnit.value;
+  });
+
+  Future<MailCacheUsage> _cacheUsage(MailAccountId account) async {
+    final row = (await _rows("""
+      WITH bodies AS (
+        SELECT count(*) AS messages,
+          coalesce(sum(length(CAST(data AS BLOB))),0) AS bytes
+        FROM cached_messages WHERE account=?
+      ), attachments AS (
+        SELECT coalesce(sum(length(CAST(names AS BLOB)) +
+          length(CAST(content AS BLOB))),0) AS bytes
+        FROM cached_attachment_search WHERE account=?
+      ), payloads AS (
+        SELECT coalesce(sum(b.size),0) AS bytes FROM blobs b JOIN (
+          SELECT DISTINCT hash FROM blob_refs WHERE account=? AND owner_kind='cache'
+        ) r ON b.hash=r.hash WHERE b.account=?
+      )
+      SELECT bodies.messages, bodies.bytes + attachments.bytes + payloads.bytes AS bytes,
+        attachments.bytes AS attachment_bytes FROM bodies, attachments, payloads
+      """, List.filled(4, account.value))).single;
+    return MailCacheUsage(
+      messages: row.read<int>('messages'),
+      bytes: row.read<int>('bytes'),
+      attachmentIndexBytes: row.read<int>('attachment_bytes'),
+    );
+  }
+
+  Future<MailResult<MailCacheUsage>> loadCacheUsage(MailAccountId account) =>
+      _run(() async {
+        await _account(account);
+        return _cacheUsage(account);
+      });
+
   Future<MailResult<MailUnit>> cacheMessage(
     MailAccountId account,
     MailMessageId id,
@@ -213,6 +298,10 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       if ((message.localId != null && message.localId != id) ||
           message.remoteIdentity != header.remote) {
         SqliteMailRepository._fail(MailProblemCode.invalidInput);
+      }
+      final policy = await _configuredCachePolicy(account);
+      if (policy?.retainBodies == false) {
+        SqliteMailRepository._fail(MailProblemCode.permissionDenied);
       }
       if (message.raw.length > limits.maxBlobBytes) {
         SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
@@ -245,6 +334,13 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       await _collectBlobs(account);
       await _index(account, id, header.envelope, message.body.plainText);
       await _indexCachedAttachments(account, id, message);
+      if (policy != null) {
+        final usage = await _cacheUsage(account);
+        if (usage.messages > policy.maxMessages ||
+            usage.bytes > policy.maxBytes) {
+          SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
+        }
+      }
       await _quota(account);
       await _db.fault(MailStoreCheckpoint.beforeCommit);
       lease?.checkCurrent();
@@ -836,6 +932,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       'account_quick_texts',
       'account_compose_settings',
       'account_archive_settings',
+      'account_cache_policy',
       'blob_refs',
       'blobs',
       'memberships',

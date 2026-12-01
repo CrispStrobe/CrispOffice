@@ -4,6 +4,18 @@ import 'package:quds_office_engine/quds_office_engine.dart';
 /// Captures only the explicitly supported Mail authoring surface. Unsupported
 /// objects, document stories and formatting fail instead of being flattened or
 /// silently removed. The mutable Word document is never retained by the result.
+/// Import physical mail lines as separate editable paragraphs so a long quote
+/// does not make each keystroke reshape the entire quoted message.
+WmlDocument studioMailPlainDocument(String text) {
+  final lines = text.split('\n');
+  final document = WmlDocument.empty(text: lines.first);
+  final blocks = document.sections.single.blocks;
+  for (final line in lines.skip(1)) {
+    blocks.add(WmlDocument.empty(text: line).sections.single.blocks.single);
+  }
+  return document;
+}
+
 MailComposeBody studioMailRichBodyFromDocument(WmlDocument document) {
   final blocks = _checkedBlocks(document);
   if (blocks.length > MailComposeBody.maxParagraphs) _unsupported();

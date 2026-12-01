@@ -174,6 +174,89 @@ void main() {
   });
 
   test(
+    'cache policies persist per account and reject excess writes atomically',
+    () async {
+      final other = MailAccountId('other', profile: _profile);
+      await account(other, MailProviderKind.imap);
+      final first = _header(1);
+      final second = _header(2);
+      await saveView([first, second]);
+
+      Future<MailResult<MailUnit>> cache(MailHeaderRecord header) =>
+          store.cacheMessage(
+            _account,
+            header.id,
+            MailMessage(
+              raw: MailBytes(Uint8List.fromList([1, 2, 3])),
+              envelope: header.envelope,
+              body: const MailBody(plainText: 'Retained payload'),
+              localId: header.id,
+              remoteIdentity: header.remote,
+            ),
+          );
+
+      _value(
+        await store.saveCachePolicy(
+          _account,
+          const MailCachePolicy(
+            maxMessages: 1,
+            maxBytes: 1024 * 1024,
+            automaticDownload: false,
+          ),
+        ),
+      );
+      expect(
+        _value(await store.loadCachePolicy(other)).automaticDownload,
+        isTrue,
+      );
+      _value(await cache(first));
+      final usage = _value(await store.loadCacheUsage(_account));
+      expect(usage.messages, 1);
+      expect(usage.bytes, greaterThan(3));
+      expect(_value(await store.loadCacheUsage(other)).bytes, 0);
+
+      _problem(await cache(second), MailProblemCode.quotaExceeded);
+      expect(
+        _value(await store.loadCachedMessage(_account, second.id)),
+        isNull,
+      );
+      expect(_value(await store.loadCacheUsage(_account)).bytes, usage.bytes);
+      _value(await cache(first));
+
+      _value(
+        await store.saveCachePolicy(
+          _account,
+          const MailCachePolicy(maxMessages: 100, maxBytes: 1),
+        ),
+      );
+      _problem(await cache(second), MailProblemCode.quotaExceeded);
+      expect(
+        _value(await store.loadCachedMessage(_account, first.id)),
+        isNotNull,
+      );
+      _value(
+        await store.saveCachePolicy(
+          _account,
+          const MailCachePolicy(
+            maxMessages: 100,
+            maxBytes: 1024,
+            retainBodies: false,
+          ),
+        ),
+      );
+      await store.close();
+      store = await open();
+      expect(
+        _value(await store.loadCachePolicy(_account)).retainBodies,
+        isFalse,
+      );
+      _problem(await cache(second), MailProblemCode.permissionDenied);
+      expect(_value(await store.evictCache(_account)), 1);
+      expect(_value(await store.loadCacheUsage(_account)).messages, 0);
+    },
+  );
+
+  test(
     'exact folder sets constrain counts, hits and cursor ownership',
     () async {
       final archive = MailMailboxId('archive', account: _account);

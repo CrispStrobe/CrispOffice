@@ -274,7 +274,13 @@ final class _Provider extends Fake
     attempts.add(attemptId);
     lastLease = lease;
     return sendGate == null
-        ? MailSubmissionResult(attemptId: attemptId, outcome: outcome)
+        ? MailSubmissionResult(
+            attemptId: attemptId,
+            outcome: outcome,
+            sentCopySaved: outcome == MailSubmissionOutcome.accepted
+                ? true
+                : null,
+          )
         : await sendGate!.future;
   }
 }
@@ -2060,12 +2066,16 @@ void main() {
         MailSubmissionResult(
           attemptId: provider.attempts.single,
           outcome: MailSubmissionOutcome.accepted,
+          sentCopySaved: true,
         ),
       );
       await _pump(tester);
       expect(drafts.clears, 1);
       expect(drafts.records, isEmpty);
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
+      expect(find.byTooltip('Sent +1'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.byTooltip('Sent +1'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2648,7 +2658,7 @@ void main() {
         decoded.message!.body.plainText,
         contains('Composed in the existing Word editor.'),
       );
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(find.byTooltip(_strings.mailDiscardDraft), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -2709,7 +2719,7 @@ void main() {
         utf8.decode(submitted.wire.bytes),
         isNot(contains('hidden@example.test')),
       );
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2794,7 +2804,7 @@ void main() {
         expect(decoded.message!.attachments.single.content.bytes, expected);
         expect(decoded.message!.envelope.bcc, isEmpty);
       }
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2870,7 +2880,7 @@ void main() {
         );
       }
       expect(provider.attempts.toSet(), hasLength(2));
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2973,7 +2983,7 @@ void main() {
         isNot(contains('hidden@example.test')),
       );
       expect(drafts.records, isEmpty);
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

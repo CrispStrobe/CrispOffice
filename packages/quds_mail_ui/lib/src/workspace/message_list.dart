@@ -108,6 +108,7 @@ final class MailMessageListStrings {
     this.selectMessage = 'Select message',
     String? selectShown,
     String? selectVisible,
+    this.selectShort = 'Select',
     this.clearSelection = 'Clear selection',
     this.selectionHelp = 'Selection help',
     this.selectionHelpTitle = 'Select messages',
@@ -122,6 +123,7 @@ final class MailMessageListStrings {
         'the range anchor. Only shown rows are included. '
         'Choose an action from Selected messages to apply changes.',
     this.selectedCount = _defaultSelectedCount,
+    this.folderTotal = _defaultFolderTotal,
     this.bulkActions = 'Selected messages',
     this.markRead = 'Mark as read',
     this.markUnread = 'Mark as unread',
@@ -170,11 +172,13 @@ final class MailMessageListStrings {
   final String selectMessage;
   final String selectShown;
   String get selectVisible => selectShown;
+  final String selectShort;
   final String clearSelection;
   final String selectionHelp;
   final String selectionHelpTitle;
   final String selectionHelpText;
   final String Function(int selected) selectedCount;
+  final String Function(int total) folderTotal;
   final String bulkActions;
   final String markRead;
   final String markUnread;
@@ -206,6 +210,8 @@ String _defaultConversationSummary(int loaded, int unread, int flagged) =>
 
 String _defaultConversationUnknown(int unknownRead, int unknownFlagged) =>
     'Read state unknown: $unknownRead · Flag state unknown: $unknownFlagged';
+
+String _defaultFolderTotal(int total) => '$total in folder';
 
 String _defaultSelectedCount(int selected) => '$selected selected';
 
@@ -271,6 +277,7 @@ class MailMessageList extends StatefulWidget {
     this.scopeId,
     this.busy = false,
     this.hasMore = false,
+    this.folderTotal,
     this.onLoadMore,
     this.autoLoadMore = false,
     this.limitNotice,
@@ -319,6 +326,9 @@ class MailMessageList extends StatefulWidget {
   final String? scopeId;
   final bool busy;
   final bool hasMore;
+
+  /// Last known provider total, independent of filters or loaded rows.
+  final int? folderTotal;
   final VoidCallback? onLoadMore;
 
   /// When true, approaching the end requests the next page automatically and
@@ -1064,6 +1074,7 @@ class _MailMessageListState extends State<MailMessageList> {
     final visible = projection.rows;
     final notAllLoaded = widget.hasMore || widget.limitNotice != null;
     final strings = widget.strings;
+    final total = widget.folderTotal;
     final scaler = MediaQuery.textScalerOf(context);
     final generation = _interactionGeneration;
     final direction = Directionality.of(context);
@@ -1085,24 +1096,17 @@ class _MailMessageListState extends State<MailMessageList> {
                       ? () => _selectShown(generation)
                       : null,
                   icon: const Icon(Icons.select_all, size: 18),
-                  label: Text(strings.selectShown),
+                  label: Text(strings.selectShort),
                 ),
               ),
-              Tooltip(
-                message: strings.clearSelection,
-                child: TextButton.icon(
-                  key: const ValueKey('mail-list-clear-selection'),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: const Size(0, 32),
-                  ),
-                  onPressed: _canBulk && _checkedIds.isNotEmpty
-                      ? () => _clearSelection(generation)
-                      : null,
-                  icon: const Icon(Icons.deselect, size: 18),
-                  label: Text(strings.clearSelection),
-                ),
+              IconButton(
+                key: const ValueKey('mail-list-clear-selection'),
+                tooltip: strings.clearSelection,
+                visualDensity: VisualDensity.compact,
+                onPressed: _canBulk && _checkedIds.isNotEmpty
+                    ? () => _clearSelection(generation)
+                    : null,
+                icon: const Icon(Icons.deselect, size: 18),
               ),
               IconButton(
                 key: const ValueKey('mail-list-selection-help'),
@@ -1325,7 +1329,7 @@ class _MailMessageListState extends State<MailMessageList> {
                         Tooltip(
                           message: strings.selectedCount(_checkedIds.length),
                           child: Text(
-                            '${_checkedIds.length}',
+                            compactMailCount(_checkedIds.length),
                             key: const ValueKey('mail-list-selected-count'),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
@@ -1340,7 +1344,7 @@ class _MailMessageListState extends State<MailMessageList> {
                             widget.items.length,
                           ),
                           child: Text(
-                            '${visible.length}',
+                            compactMailCount(visible.length),
                             key: const ValueKey('mail-list-shown-count'),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
@@ -1350,12 +1354,15 @@ class _MailMessageListState extends State<MailMessageList> {
                           style: Theme.of(context).textTheme.labelSmall,
                         ),
                         Tooltip(
-                          message: strings.count(
-                            visible.length,
-                            widget.items.length,
-                          ),
+                          message: total == null
+                              ? strings.count(
+                                  visible.length,
+                                  widget.items.length,
+                                )
+                              : '${strings.count(visible.length, widget.items.length)} · '
+                                    '${strings.folderTotal(total)}',
                           child: Text(
-                            '${widget.items.length}',
+                            compactMailCount(total ?? widget.items.length),
                             key: const ValueKey('mail-list-loaded-count'),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
@@ -1738,4 +1745,18 @@ final class _BulkChoice {
   final MailBulkFlagAction action;
   final List<String> ids;
   final int generation;
+}
+
+/// Keep mailbox chrome readable while its tooltips expose the exact count.
+String compactMailCount(int count) {
+  if (count < 1000) return '$count';
+  final (divisor, suffix) = switch (count) {
+    >= 1000000000 => (1000000000, 'B'),
+    >= 1000000 => (1000000, 'M'),
+    _ => (1000, 'k'),
+  };
+  final tenths = count * 10 ~/ divisor;
+  return tenths % 10 == 0
+      ? '${tenths ~/ 10}$suffix'
+      : '${tenths ~/ 10}.${tenths % 10}$suffix';
 }

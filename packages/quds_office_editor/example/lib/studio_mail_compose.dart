@@ -190,7 +190,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     _initialBodyConflict =
         richBody != null && richBody.plainText != widget.initialDraft!.body;
     final document = richBody == null || _initialBodyConflict
-        ? WmlDocument.empty(text: widget.initialDraft?.body ?? '')
+        ? studioMailPlainDocument(widget.initialDraft?.body ?? '')
         : studioMailDocumentFromRichBody(richBody);
     for (final section in document.sections) {
       section.margins = const WmlPageMargins(
@@ -205,6 +205,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     final arabic = widget.strings.language == StudioLanguage.ar;
     _body = WordEditorController(
       document: document,
+      lineHomeEnd: true,
       config: OfficeSurfaceConfig(
         autofocus: true,
         showRulers: false,
@@ -1013,7 +1014,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   }
 
   void _refreshToolbar() {
-    if (_toolbarRefreshPending || _lastToolbarState == _toolbarState) return;
+    if (_toolbarRefreshPending) return;
     _toolbarRefreshPending = true;
     // Controller focus/layout notifications may arrive while a child builds.
     // Defer chrome updates and avoid rebuilding for unchanged caret formatting.
@@ -1439,7 +1440,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         // Replace the complete document so only the selected template's
         // supported formatting survives, without old links or undo history.
         final document = prepared.richBody == null
-            ? WmlDocument.empty(text: prepared.body)
+            ? studioMailPlainDocument(prepared.body)
             : studioMailDocumentFromRichBody(prepared.richBody!);
         for (final section in document.sections) {
           section.margins = const WmlPageMargins(

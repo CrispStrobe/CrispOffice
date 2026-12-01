@@ -4,6 +4,14 @@ import 'package:crypto/crypto.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 
+/// Account-owned controls for the cache that the message reader and sync share.
+abstract interface class StudioMailCacheManagerStore {
+  Future<MailCachePolicy> loadCachePolicy();
+  Future<MailCacheUsage> loadCacheUsage();
+  Future<void> saveCachePolicy(MailCachePolicy policy);
+  Future<int> evictCachedBodies();
+}
+
 /// Optional mailbox access through the already-owned local draft repository.
 /// The enclosing draft store retains sole responsibility for closing it.
 abstract interface class StudioMailMailboxStoreOwner {
@@ -184,6 +192,7 @@ final class SqliteStudioMailMailboxStore
     implements
         StudioMailMailboxStore,
         StudioMailCachedBodyPresence,
+        StudioMailCacheManagerStore,
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
         StudioMailScopedHeaderSearchStore,
@@ -547,6 +556,30 @@ final class SqliteStudioMailMailboxStore
   );
 
   @override
+  Future<MailCachePolicy> loadCachePolicy() => _serialize(
+    () async => _value(await _repository.loadCachePolicy(account)),
+  );
+
+  @override
+  Future<MailCacheUsage> loadCacheUsage() =>
+      _serialize(() async => _value(await _repository.loadCacheUsage(account)));
+
+  @override
+  Future<void> saveCachePolicy(MailCachePolicy policy) => _serialize(() async {
+    _value(await _repository.saveCachePolicy(account, policy));
+  });
+
+  @override
+  Future<int> evictCachedBodies() => _serialize(
+    () async => _value(
+      await _repository.evictCache(
+        account,
+        limit: _repository.limits.maxPageSize.clamp(1, 100),
+      ),
+    ),
+  );
+
+  @override
   Future<MailCacheCleanupReport> clearCache() => _serialize(
     () async => _value(
       await _repository.clearMailboxCache(
@@ -789,6 +822,15 @@ final class StudioMailMailboxCapture {
       maxAttachmentBytes: 512 * 1024,
     );
     try {
+      if (store case final StudioMailCacheManagerStore manager) {
+        final policy = await manager.loadCachePolicy();
+        if (!policy.retainBodies || !policy.automaticDownload) return;
+        final usage = await manager.loadCacheUsage();
+        if (usage.messages >= policy.maxMessages ||
+            usage.bytes >= policy.maxBytes) {
+          return;
+        }
+      }
       for (final header
           in headers.where((entry) => entry.flags?.isDraft != true).take(12)) {
         lease.checkCurrent();

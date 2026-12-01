@@ -917,6 +917,9 @@ class WordEditorController extends OfficeController {
     super.dispose();
   }
 
+  /// Treat unmodified native Home/End selectors as visual line movement.
+  final bool lineHomeEnd;
+
   /// WordEditorController API.
   WordEditorController({
     WmlDocument? document,
@@ -925,6 +928,7 @@ class WordEditorController extends OfficeController {
     LaidOutDocument? initialLayout,
     OfficeProofingVocabulary? proofingVocabulary,
     OfficeProofingService? proofingService,
+    this.lineHomeEnd = false,
     String revisionAuthor = 'CrispOffice',
   }) : _document = document ?? WmlDocument.empty(),
        _initialProofingVocabulary = proofingVocabulary,
@@ -6749,11 +6753,26 @@ class WordEditorController extends OfficeController {
       case 'moveToBeginningOfDocumentAndModifySelection':
       case 'moveToEndOfDocument':
       case 'moveToEndOfDocumentAndModifySelection':
+        final keyboard = HardwareKeyboard.instance;
+        final line =
+            lineHomeEnd &&
+            !keyboard.isControlPressed &&
+            !keyboard.isMetaPressed;
         moveCaretToBoundary(
           end: name.startsWith('moveToEnd'),
-          document: true,
+          line: line,
+          document: !line,
           extend: extend || name.endsWith('AndModifySelection'),
         );
+      case 'scrollToBeginningOfDocument':
+      case 'scrollToEndOfDocument':
+        if (lineHomeEnd) {
+          moveCaretToBoundary(
+            end: name == 'scrollToEndOfDocument',
+            line: true,
+            extend: extend,
+          );
+        }
       case 'selectAll':
         selectAll();
       default:

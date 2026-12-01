@@ -12,6 +12,7 @@ final class MailMailbox {
     required this.displayName,
     this.isLabel = false,
     this.isInbox = false,
+    this.totalCount,
   });
   final MailMailboxId id;
   final String displayName;
@@ -19,6 +20,9 @@ final class MailMailbox {
 
   /// Set when the provider identifies this folder as the account's Inbox.
   final bool isInbox;
+
+  /// Message total observed by the provider when it listed this folder.
+  final int? totalCount;
 }
 
 /// Opaque cursors are scoped to a mailbox and cannot be reused across accounts.

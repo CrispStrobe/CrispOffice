@@ -1,0 +1,281 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:quds_mail_store/quds_mail_store.dart';
+
+import 'studio_mail_mailbox_store.dart';
+import 'studio_strings.dart';
+
+const _mib = 1024 * 1024;
+
+String studioMailCacheLabel(StudioLanguage language) => switch (language) {
+  StudioLanguage.en => 'Mail cache',
+  StudioLanguage.de => 'Mail-Cache',
+  StudioLanguage.ar => 'ذاكرة البريد المؤقتة',
+};
+
+class StudioMailCacheManager extends StatefulWidget {
+  const StudioMailCacheManager({
+    super.key,
+    required this.strings,
+    required this.store,
+    required this.isCurrent,
+  });
+
+  final StudioStrings strings;
+  final StudioMailCacheManagerStore store;
+  final bool Function() isCurrent;
+
+  @override
+  State<StudioMailCacheManager> createState() => _StudioMailCacheManagerState();
+}
+
+class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
+  final _form = GlobalKey<FormState>();
+  final _messageLimit = TextEditingController();
+  final _sizeLimit = TextEditingController();
+  MailCacheUsage? _usage;
+  bool _retain = true;
+  bool _automatic = true;
+  bool _busy = true;
+  bool _failed = false;
+  bool _loaded = false;
+
+  String _text(String en, String de, String ar) =>
+      switch (widget.strings.language) {
+        StudioLanguage.en => en,
+        StudioLanguage.de => de,
+        StudioLanguage.ar => ar,
+      };
+
+  bool get _current => mounted && widget.isCurrent();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() => _run(() async {
+    final policy = await widget.store.loadCachePolicy();
+    if (!_current) return;
+    final usage = await widget.store.loadCacheUsage();
+    if (!_current) return;
+    _retain = policy.retainBodies;
+    _automatic = policy.automaticDownload;
+    _messageLimit.text = '${policy.maxMessages}';
+    _sizeLimit.text = '${policy.maxBytes ~/ _mib}';
+    _usage = usage;
+    _loaded = true;
+  });
+
+  Future<void> _run(Future<void> Function() work) async {
+    if (!_current) return;
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      await work();
+    } on Object {
+      if (_current) _failed = true;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_current || !_form.currentState!.validate()) return;
+    await _run(() async {
+      await widget.store.saveCachePolicy(
+        MailCachePolicy(
+          retainBodies: _retain,
+          automaticDownload: _automatic,
+          maxMessages: int.parse(_messageLimit.text),
+          maxBytes: int.parse(_sizeLimit.text) * _mib,
+        ),
+      );
+    });
+    if (_current && !_failed) Navigator.of(context).pop();
+  }
+
+  Future<void> _clear() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          _text(
+            'Clear cached messages?',
+            'Mail-Cache leeren?',
+            'مسح ذاكرة البريد؟',
+          ),
+        ),
+        content: Text(
+          _text(
+            'Remove offline copies and their indexed attachment text from this account?',
+            'Offline-Kopien und deren indizierten Anhangstext für dieses Konto entfernen?',
+            'حذف النسخ المحلية ونصوص المرفقات المفهرسة لهذا الحساب؟',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(widget.strings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(_text('Clear', 'Leeren', 'مسح')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !_current || _busy) return;
+    await _run(() async {
+      while (_current && await widget.store.evictCachedBodies() > 0) {}
+      if (_current) _usage = await widget.store.loadCacheUsage();
+    });
+  }
+
+  Widget _limit(TextEditingController controller, String label, int maximum) =>
+      TextFormField(
+        controller: controller,
+        enabled: !_busy,
+        decoration: InputDecoration(labelText: label, helperText: '1–$maximum'),
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        validator: (value) {
+          final number = int.tryParse(value ?? '');
+          return number == null || number < 1 || number > maximum
+              ? _text(
+                  'Enter a number in range',
+                  'Zahl im Bereich eingeben',
+                  'أدخل رقمًا ضمن النطاق',
+                )
+              : null;
+        },
+        onFieldSubmitted: _busy ? null : (_) => _save(),
+      );
+
+  String _size(int bytes) => bytes == 0
+      ? '0 B'
+      : bytes < _mib
+      ? '${(bytes / 1024).toStringAsFixed(1)} KiB'
+      : '${(bytes / _mib).toStringAsFixed(1)} MiB';
+
+  @override
+  void dispose() {
+    _messageLimit.dispose();
+    _sizeLimit.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AlertDialog(
+      title: Text(studioMailCacheLabel(widget.strings.language)),
+      content: SizedBox(
+        width: 420,
+        child: Form(
+          key: _form,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_busy) const LinearProgressIndicator(),
+                if (_usage case final usage?) ...[
+                  Text(
+                    _text(
+                      'Cached messages · ${MaterialLocalizations.of(context).formatDecimal(usage.messages)}',
+                      'Zwischengespeicherte Nachrichten · ${MaterialLocalizations.of(context).formatDecimal(usage.messages)}',
+                      'الرسائل المخزنة · ${MaterialLocalizations.of(context).formatDecimal(usage.messages)}',
+                    ),
+                  ),
+                  Text(
+                    _text(
+                      'Cache · ${_size(usage.bytes)} · Attachment index · ${_size(usage.attachmentIndexBytes)}',
+                      'Cache · ${_size(usage.bytes)} · Anhangsindex · ${_size(usage.attachmentIndexBytes)}',
+                      'الذاكرة المؤقتة · ${_size(usage.bytes)} · فهرس المرفقات · ${_size(usage.attachmentIndexBytes)}',
+                    ),
+                  ),
+                ],
+                if (_loaded) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      _text(
+                        'Keep offline copies',
+                        'Offline-Kopien behalten',
+                        'الاحتفاظ بنسخ محلية',
+                      ),
+                    ),
+                    value: _retain,
+                    onChanged: _busy
+                        ? null
+                        : (value) => setState(() => _retain = value),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      _text(
+                        'Download while browsing',
+                        'Beim Durchsehen herunterladen',
+                        'التنزيل أثناء التصفح',
+                      ),
+                    ),
+                    value: _automatic,
+                    onChanged: _busy || !_retain
+                        ? null
+                        : (value) => setState(() => _automatic = value),
+                  ),
+                  _limit(
+                    _messageLimit,
+                    _text(
+                      'Maximum messages',
+                      'Höchstzahl Nachrichten',
+                      'الحد الأقصى للرسائل',
+                    ),
+                    100000,
+                  ),
+                  _limit(
+                    _sizeLimit,
+                    _text(
+                      'Maximum cache size (MiB)',
+                      'Maximale Cache-Größe (MiB)',
+                      'أقصى حجم للذاكرة المؤقتة (MiB)',
+                    ),
+                    1024,
+                  ),
+                ],
+                if (_failed)
+                  Text(
+                    _text(
+                      'Could not update the mail cache.',
+                      'Der Mail-Cache konnte nicht aktualisiert werden.',
+                      'تعذر تحديث ذاكرة البريد.',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        if ((_usage?.messages ?? 0) > 0)
+          TextButton(
+            onPressed: _busy ? null : _clear,
+            child: Text(_text('Clear cache…', 'Cache leeren…', 'مسح الذاكرة…')),
+          ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: Text(widget.strings.close),
+        ),
+        if (_loaded)
+          FilledButton(
+            onPressed: _busy ? null : _save,
+            child: Text(widget.strings.save),
+          ),
+      ],
+    ),
+  );
+}

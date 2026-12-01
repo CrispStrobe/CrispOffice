@@ -7,6 +7,7 @@ import 'package:quds_mail_ui/quds_mail_ui.dart';
 
 import 'studio_mail_message_view.dart';
 import 'studio_mail_mailbox_store.dart';
+import 'studio_mail_cache_manager.dart';
 import 'studio_mail_sync_strings.dart';
 import 'studio_mail_workspace_strings.dart';
 import 'studio_strings.dart';
@@ -683,7 +684,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
     scopeId: '${_mailbox?.id.value}:$_offset',
     strings: widget.strings.mailMessageListStrings,
     selectedId: _selected?.id.value,
-    busy: _viewBusy || _bodyBusy || _downloading || !_current,
+    busy: _viewBusy || _bodyBusy || !_current,
     items: [
       for (final header in _view?.headers ?? const <MailHeaderRecord>[])
         MailMessageListItem(
@@ -879,6 +880,24 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
+                    if (widget.mailboxStore
+                        case final StudioMailCacheManagerStore manager)
+                      IconButton(
+                        key: const ValueKey('studio-mail-cache-manager'),
+                        tooltip: studioMailCacheLabel(widget.strings.language),
+                        icon: const Icon(Icons.storage_outlined),
+                        onPressed: !_current || _working
+                            ? null
+                            : () => showDialog<void>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (context) => StudioMailCacheManager(
+                                  strings: widget.strings,
+                                  store: manager,
+                                  isCurrent: () => _current,
+                                ),
+                              ),
+                      ),
                     IconButton(
                       key: const ValueKey('studio-mail-sync-close'),
                       tooltip: _closeInProgress

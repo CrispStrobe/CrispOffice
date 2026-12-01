@@ -215,6 +215,15 @@ final class MailStoreDatabase extends GeneratedDatabase {
       // This derived index is additive. Older builds can still open the same
       // account cache, and their deletes expire entries through the parent FK.
       await customStatement(_cachedAttachmentSearchSchema);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS account_cache_policy (
+          account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          retain_bodies INTEGER NOT NULL CHECK(retain_bodies IN (0,1)),
+          automatic_download INTEGER NOT NULL CHECK(automatic_download IN (0,1)),
+          max_messages INTEGER NOT NULL CHECK(max_messages > 0),
+          max_bytes INTEGER NOT NULL CHECK(max_bytes > 0)
+        )
+      """);
     },
   );
 

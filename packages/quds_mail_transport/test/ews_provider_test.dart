@@ -2560,11 +2560,12 @@ void main() {
         'GetFolder',
         (body) {
           expect(body, contains('DistinguishedFolderId Id="inbox"'));
+          expect(body, contains('folder:TotalCount'));
           return _response(
             'GetFolder',
             _success(
               'GetFolder',
-              '<m:Folders>${_folder('renamed-inbox')}</m:Folders>',
+              '<m:Folders>${_folder('renamed-inbox').replaceFirst('</t:Folder>', '<t:TotalCount>2140</t:TotalCount></t:Folder>')}</m:Folders>',
             ),
           );
         },
@@ -2596,6 +2597,8 @@ void main() {
     final folders = _value(
       await fixture.provider().listMailboxes(fixture.session.begin()),
     );
+    expect(folders.first.totalCount, 2140);
+    expect(folders.last.totalCount, isNull);
     expect(folders.map((folder) => folder.id.value), [
       'renamed-inbox',
       'inbox',
@@ -2857,6 +2860,7 @@ void main() {
         lease: fixture.session.begin(),
       );
       expect(result.outcome, MailSubmissionOutcome.accepted);
+      expect(result.sentCopySaved, isTrue);
       expect(result.recipients, isEmpty);
       expect(
         result.submissionFor('hidden@example.test'),

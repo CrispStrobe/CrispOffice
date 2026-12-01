@@ -78,3 +78,52 @@ with the cached body. An attachment search can also read a bounded set of
 eligible text parts from older caches. Queries do not download missing parts.
 PDF indexing reads bounded page text. Scanned, encrypted, damaged, and
 out-of-budget PDFs remain searchable by name. OCR remains on the roadmap.
+
+## Per-account cache management
+
+Mail Sync exposes the account's cached message count, logical cache size and
+indexed attachment text size. Retention and browsing prefetch are separately
+configurable. The account's message and size limits apply to all new cache
+writes, including explicit offline downloads. Lowering a limit pauses growth
+while existing copies remain available. Clear Cache deletes expendable
+offline copies and their indexed attachment text while preserving authoritative
+headers and editor-pinned data. Drafts, Outbox and the durable archive have
+separate lifecycles.
+
+## Encrypted cache, OCR and CrispSorter
+
+1. Keep CrispOffice as the exclusive owner of each account database. Qualify
+   a SQLCipher build with FTS5, encrypted WAL/journal and memory-only temporary
+   storage. Store a random per-account key in the private, nonsync macOS Data
+   Protection Keychain. Give the durable archive a separate key.
+2. Migrate by exporting to an encrypted database, validating records and search,
+   then atomically switching to it. Verify rollback and restart on interruption,
+   wrong or locked keys, and every supported release signature. Account removal
+   must revoke grants and delete cache key material. Existing drafts and the
+   Outbox must survive migration and cache resets.
+3. Put OCR behind a separate account preference. Use a bounded local CrispEmbed
+   worker with in-memory image input and no key or database access. The current
+   public orchestrator accepts files. CrispEmbed's lower-level pipeline
+   already accepts raw pixels. Reuse that input when exposing the worker
+   bridge. Track text by account, message, attachment digest and extractor
+   version, and expire it with the original attachment.
+4. Let the signed native CrispSorter app request account-scoped search and
+   snippets through a revocable XPC grant while CrispOffice is open. Verify
+   the caller's signing requirement against its audit identity and check
+   the account grant on every request. Keep keys, the database path and
+   provider credentials private to CrispOffice. Test grant revocation and
+   cross-account isolation with signed Debug, Developer ID and TestFlight
+   builds before enabling the integration.
+
+References: [Apple Keychain guidance](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains),
+[Apple code-signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
+and [SQLCipher design](https://www.zetetic.net/sqlcipher/design/).
+
+## Cache-first mailbox opening
+
+Authenticated mailbox opening and refresh can show a retained header window
+and its available bodies while the live provider fetch is pending. A
+synchronized local window may supplement the browse cache. The temporary
+reader uses local account identities and exposes no server mutation actions.
+An open cached message stays readable when the live window arrives. Returning
+to the list then exposes the live folder and its verified actions.

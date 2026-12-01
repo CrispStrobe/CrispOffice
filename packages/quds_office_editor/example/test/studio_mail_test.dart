@@ -1894,7 +1894,7 @@ void main() {
       expect(client.appendRequests, [true]);
       expect(client.sentMailboxes.single, same(sent));
       expect(drafts.records, isEmpty);
-      expect(find.text(_strings.mailSubmissionFiled), findsOneWidget);
+      expect(find.text(_strings.mailSubmissionFiled), findsNothing);
       expect(tester.takeException(), isNull);
       await _close(tester);
     },
