@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'log_service.dart';
@@ -57,18 +58,44 @@ class PlatformSecureStorage extends SecureStorage
   // libsecret (Linux), DPAPI (Windows).
   //
   // Browser startup uses WebEncryptedStorage instead of this implementation.
-  PlatformSecureStorage()
-    : _storage = const FlutterSecureStorage(
-        aOptions: AndroidOptions(encryptedSharedPreferences: true),
-        iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
-        mOptions: MacOsOptions(useDataProtectionKeyChain: true),
+  PlatformSecureStorage({bool dataProtectionKeychain = true})
+    : _dataProtectionKeychain = dataProtectionKeychain,
+      _storage = FlutterSecureStorage(
+        aOptions: const AndroidOptions(encryptedSharedPreferences: true),
+        iOptions: const IOSOptions(
+          accessibility: KeychainAccessibility.first_unlock,
+        ),
+        mOptions: MacOsOptions(
+          useDataProtectionKeyChain: dataProtectionKeychain,
+        ),
       );
+
+  /// Keep an explicitly selected system store usable in an ad-hoc debug build.
+  /// A locked store or a denied prompt is not a missing signing entitlement.
+  static Future<PlatformSecureStorage> openMacKeychain() async {
+    final protected = PlatformSecureStorage();
+    try {
+      await protected.verifyAvailable();
+      return protected;
+    } on PlatformException catch (error) {
+      const missingEntitlement = -34018;
+      if (!kDebugMode || error.details != missingEntitlement) rethrow;
+      final login = PlatformSecureStorage(dataProtectionKeychain: false);
+      await login.verifyAvailable();
+      return login;
+    }
+  }
+
+  final bool _dataProtectionKeychain;
 
   final FlutterSecureStorage _storage;
 
   @override
   String get credentialStoreName => switch (defaultTargetPlatform) {
-    TargetPlatform.macOS => 'macOS Data Protection Keychain',
+    TargetPlatform.macOS =>
+      _dataProtectionKeychain
+          ? 'macOS Data Protection Keychain'
+          : 'macOS login Keychain',
     TargetPlatform.iOS => 'iOS Keychain',
     TargetPlatform.android => 'Android Keystore / encrypted preferences',
     TargetPlatform.windows => 'Windows credential storage',

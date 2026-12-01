@@ -534,9 +534,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved, [first, second]);
 
-    await tester.tap(find.text('Attachments (2)'));
-    await tester.pumpAndSettle();
-    final open = find.byKey(const ValueKey('mail-attachment-0'));
+    final open = find.text(first.displayName).first;
     await tester.ensureVisible(open);
     await tester.tap(open);
     final save = find.byKey(const ValueKey('mail-attachment-save-1'));

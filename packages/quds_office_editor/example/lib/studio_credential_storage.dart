@@ -81,10 +81,10 @@ class StudioCredentialStorage extends ChangeNotifier {
   int get revision => _selectionGeneration;
 
   static Future<SecureStorage> _createSystemStorage() async {
-    final store = PlatformSecureStorage();
     // Surface missing entitlements before a read can look like a missing item.
-    if (Platform.isMacOS) await store.verifyAvailable();
-    return store;
+    return Platform.isMacOS
+        ? PlatformSecureStorage.openMacKeychain()
+        : PlatformSecureStorage();
   }
 
   String get label => switch (mode) {

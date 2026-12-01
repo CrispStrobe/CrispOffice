@@ -19,6 +19,7 @@ import 'package:quds_office_studio/studio_mail_ews.dart';
 import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_mail_ews_credentials.dart';
+import 'package:quds_office_studio/studio_mail_account_navigation.dart';
 import 'package:quds_office_studio/studio_mail_local_accounts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quds_office_studio/studio_mail_native.dart';
@@ -317,6 +318,7 @@ Future<void> _show(
   StudioMailDraftStoreFactory? draftStoreFactory,
   StudioCredentialStorage? credentialStorage,
   StudioMailLocalAccountStore? directory,
+  StudioMailAccountNavigationTarget? initialAccount,
 }) async {
   final draftStorage = drafts ?? MemoryStudioMailDrafts();
   tester.view
@@ -337,6 +339,8 @@ Future<void> _show(
                 providerFactory: factory,
                 sharedCredentialStorage: credentialStorage,
                 localAccountStore: directory,
+                initialAccount: initialAccount,
+                autoConnectSaved: initialAccount != null,
                 archiveWriter: archiveWriter,
                 archiveFolderWriter: archiveFolderWriter,
               ),
@@ -564,7 +568,7 @@ void main() {
         tester.widget<TextField>(_field('ews-password')).controller!.text,
         isEmpty,
       );
-      await tapKey('ews-connect-saved');
+      await tapKey('ews-connect');
       expect(providers, hasLength(2));
       expect(providers.last.configuration.account, account.account);
       final loaded = await providers.last.credentials.load(
@@ -595,6 +599,55 @@ void main() {
       expect(providers, hasLength(2));
     },
   );
+
+  testWidgets('saved Basic Exchange inbox uses its password automatically', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => InMemorySecureStorage(),
+    );
+    addTearDown(storage.dispose);
+    final identity = StudioMailDraftAccount(
+      provider: 'ews',
+      endpoint: 'https://mail.example.test/EWS/Exchange.asmx',
+      login: jsonEncode(['', r'EXAMPLE\reader']),
+      sender: 'reader@example.test',
+    );
+    final directory = MemoryMailLocalAccounts()..seed(identity);
+    final snapshot = await StudioMailEwsCredentials(
+      storage,
+    ).open(identity, MailEwsAuthentication.basic);
+    await snapshot.save('saved-basic-secret', isCurrent: () => true);
+    late _Provider provider;
+    await _show(
+      tester,
+      (configuration, credentials) =>
+          provider = _Provider(configuration, credentials),
+      credentialStorage: storage,
+      directory: directory,
+      initialAccount: StudioMailAccountNavigationTarget.fromRecord(
+        (await directory.load()).single,
+      ),
+    );
+    await _pump(tester);
+    expect(find.byType(MailMessageList), findsOneWidget);
+    expect(provider.configuration.authentication, MailEwsAuthentication.basic);
+    final credential = await provider.credentials.load(
+      provider.configuration.credential,
+    );
+    expect(credential, isA<MailSuccess<MailCredentialRecord?>>());
+    expect(
+      utf8.decode(
+        (credential as MailSuccess<MailCredentialRecord?>)
+            .value!
+            .opaqueData
+            .bytes,
+      ),
+      'saved-basic-secret',
+    );
+    expect(find.byKey(const ValueKey('ews-password')), findsNothing);
+  });
 
   testWidgets('Exchange opt-in never saves a rejected sign-in', (tester) async {
     SharedPreferences.setMockInitialValues({});

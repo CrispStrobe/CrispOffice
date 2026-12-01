@@ -472,7 +472,8 @@ class _MailMessageViewState extends State<MailMessageView> {
     key: ValueKey((widget.controller, 'mail-attachments')),
     tilePadding: EdgeInsets.zero,
     dense: true,
-    initiallyExpanded: widget.onSaveAttachment == null,
+    initiallyExpanded:
+        widget.onSaveAttachment == null || attachments.length <= 4,
     leading: const Icon(Icons.attach_file),
     title: Text('${labels.attachments} (${attachments.length})'),
     subtitle: widget.onSaveAllAttachments == null || attachments.length < 2
@@ -490,47 +491,56 @@ class _MailMessageViewState extends State<MailMessageView> {
           ),
     children: [
       for (final (index, attachment) in attachments.indexed)
-        ListTile(
-          dense: true,
-          contentPadding: const EdgeInsetsDirectional.only(start: 12),
-          title: Text(attachment.displayName, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            '${attachment.mediaType} · ${labels.formatSize(attachment.observedSize)}',
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if ((widget.onOpenAttachment != null ||
-                      widget.onOpenAttachmentReadOnly != null) &&
-                  (widget.canOpenAttachment?.call(attachment) ?? true))
-                IconButton(
-                  key: ValueKey('mail-attachment-$index'),
-                  tooltip: widget.onOpenAttachment == null
-                      ? labels.openReadOnly
-                      : labels.openAttachment,
-                  onPressed: () => unawaited(
-                    _hostAction(
-                      () =>
-                          (widget.onOpenAttachment ??
-                          widget.onOpenAttachmentReadOnly!)(attachment),
-                    ),
-                  ),
-                  icon: const Icon(Icons.visibility_outlined),
-                ),
-              if (widget.onSaveAttachment != null)
-                IconButton(
-                  key: ValueKey('mail-attachment-save-$index'),
-                  tooltip: labels.saveAttachment,
-                  onPressed: () => unawaited(
-                    _hostAction(() => widget.onSaveAttachment!(attachment)),
-                  ),
-                  icon: const Icon(Icons.download_outlined),
-                ),
-            ],
-          ),
-        ),
+        _attachmentRow(index, attachment, labels),
     ],
   );
+
+  Widget _attachmentRow(
+    int index,
+    MailAttachment attachment,
+    MailReaderLabels labels,
+  ) {
+    final open = widget.onOpenAttachment ?? widget.onOpenAttachmentReadOnly;
+    final canOpen =
+        open != null && (widget.canOpenAttachment?.call(attachment) ?? true);
+    final save = widget.onSaveAttachment;
+    void openPart() => unawaited(_hostAction(() => open!(attachment)));
+    void savePart() => unawaited(_hostAction(() => save!(attachment)));
+    return ListTile(
+      onTap: canOpen
+          ? openPart
+          : save == null
+          ? null
+          : savePart,
+      dense: true,
+      contentPadding: const EdgeInsetsDirectional.only(start: 12),
+      title: Text(attachment.displayName, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        '${attachment.mediaType} · ${labels.formatSize(attachment.observedSize)}',
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (canOpen)
+            IconButton(
+              key: ValueKey('mail-attachment-$index'),
+              tooltip: widget.onOpenAttachment == null
+                  ? labels.openReadOnly
+                  : labels.openAttachment,
+              onPressed: openPart,
+              icon: const Icon(Icons.visibility_outlined),
+            ),
+          if (save != null)
+            IconButton(
+              key: ValueKey('mail-attachment-save-$index'),
+              tooltip: labels.saveAttachment,
+              onPressed: savePart,
+              icon: const Icon(Icons.download_outlined),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

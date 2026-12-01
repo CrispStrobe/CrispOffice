@@ -127,3 +127,17 @@ synchronized local window may supplement the browse cache. The temporary
 reader uses local account identities and exposes no server mutation actions.
 An open cached message stays readable when the live window arrives. Returning
 to the list then exposes the live folder and its verified actions.
+
+### macOS SQLCipher feasibility
+
+A disposable synthetic database exported successfully using SQLCipher 4.6.1
+Community on macOS. The encrypted copy retained drafts, Outbox bytes, FTS5
+matches and an explicitly copied schema version. Correct-key integrity and
+reopen checks passed. Missing and wrong keys failed, and the synthetic body
+markers were absent from the encrypted database and an active WAL. This
+qualifies the export approach on the local CLI. The bundled engine, the full
+Mail schema, migration recovery and signing channels still need qualification.
+
+Received attachments now expose their actions directly on short lists. Image
+and PDF previews use decoded MIME bytes in the message reader. Original
+attachments can be exported through the existing file and folder pickers.
