@@ -1193,6 +1193,50 @@ void main() {
     expect(underline.points[2].y - underline.points.first.y, closeTo(.1, .001));
   });
 
+  test('fitted merged headings use whole-point placement and advances', () {
+    final sheet = SmlWorksheet(name: 'Fit', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(
+        marginTopIn: 356 / 72,
+        marginBottomIn: 356 / 72,
+        fitToPage: true,
+      )..setExcelPaperSize(1))
+      ..printArea = SmlRange.parse('A1:B5');
+    for (var row = 0; row < 5; row++) {
+      sheet.setRowHeight(row, 200 * 4 / 3);
+    }
+    sheet.setColumnWidth(0, 100);
+    sheet.setColumnWidth(1, 100);
+    sheet.merges.add(SmlMerge.parse('A1:B1'));
+    sheet.cellA1('A1')
+      ..styleIndex = 0
+      ..fontSize = 12
+      ..horizontalAlign = SmlHAlign.center
+      ..value = 'WWW';
+
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Helvetica Neue"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    );
+    final glyphs = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'W')
+        .toList();
+    expect(glyphs, hasLength(3));
+    expect(glyphs[0].x * 10, closeTo((glyphs[0].x * 10).round(), .001));
+    expect(glyphs[1].x - glyphs[0].x, closeTo(1.1, .001));
+    expect(glyphs[2].x - glyphs[1].x, closeTo(1.1, .001));
+  });
+
   test(
     'worksheet PDF prints an installed color bitmap glyph',
     () {

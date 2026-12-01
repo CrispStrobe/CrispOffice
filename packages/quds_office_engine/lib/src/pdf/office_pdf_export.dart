@@ -3850,9 +3850,20 @@ abstract final class OfficePdfExport {
                     authoredRows &&
                     align == _TextAlign.right &&
                     (trailingSpacer != null || shown.text.endsWith(' '));
+                final fittedCenteredMerge =
+                    nativeFitFloor &&
+                    fittedHelveticaGrid &&
+                    family == 'helvetica neue' &&
+                    align == _TextAlign.center &&
+                    vertical == SmlVAlign.center &&
+                    merge != null &&
+                    merge.r0 == merge.r1 &&
+                    !wrap &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
-                    (nativeInlineLabel(stored, shown.text) ||
+                    (fittedCenteredMerge ||
+                        nativeInlineLabel(stored, shown.text) ||
                         ((nativeScaledArialRows && family == 'arial' ||
                                 fittedHelveticaGrid &&
                                     family == 'helvetica neue' &&
@@ -3970,6 +3981,9 @@ abstract final class OfficePdfExport {
                         _TextAlign.center => slack / 2,
                         _ => 0,
                       };
+                  if (fittedCenteredMerge) {
+                    runX = (runX / scale + 1e-9).floor() * scale;
+                  }
                   final paintedWidth =
                       runs.any(
                         (run) => usesFranklinBoldSpacing(run.family, run.bold),
