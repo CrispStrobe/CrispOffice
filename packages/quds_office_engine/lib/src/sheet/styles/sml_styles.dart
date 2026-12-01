@@ -168,7 +168,9 @@ class SmlStyleSheet {
 
   /// Uses the built-in Normal identity, with the conventional untagged name
   /// as a fallback for producers that omit builtinId.
-  SmlNormalFont? get normalFont {
+  late final SmlNormalFont? normalFont = _resolveNormalFont();
+
+  SmlNormalFont? _resolveNormalFont() {
     final root = _source?.root;
     if (root == null) return _generatedNormalFont;
     final styles = root
@@ -340,6 +342,7 @@ class SmlStyleSheet {
             : color(pattern?.firstChild('bgColor', namespaceUri: namespace)),
       );
     }
+    final normalFont = sheet.normalFont;
     for (final font in entries('fonts', 'font')) {
       final bold = font.firstChild('b', namespaceUri: namespace);
       final enabled = bold == null ? null : _attribute(bold, 'val');
@@ -355,11 +358,14 @@ class SmlStyleSheet {
       );
       sheet.fontSizes.add(
         double.tryParse(size == null ? '' : _attribute(size, 'val') ?? '') ??
+            normalFont?.sizePoints ??
             11,
       );
       final name = font.firstChild('name', namespaceUri: namespace);
       sheet.fontFamilies.add(
-        name == null ? 'Calibri' : (_attribute(name, 'val') ?? 'Calibri'),
+        (name == null ? null : _attribute(name, 'val')) ??
+            normalFont?.family ??
+            'Calibri',
       );
     }
 
@@ -771,10 +777,14 @@ class SmlStyleSheet {
     final scheme = font
         .firstChild('scheme', namespaceUri: font.namespaceUri)
         ?.getAttribute('val', namespaceUri: '');
-    return themeFontFamilies[scheme] ??
+    final family =
+        themeFontFamilies[scheme] ??
         font
             .firstChild('name', namespaceUri: font.namespaceUri)
             ?.getAttribute('val', namespaceUri: '');
+    // Sparse font records can specify only an emphasis such as bold.
+    // Excel uses the Normal face when the record omits its own family.
+    return family == null || family.isEmpty ? normalFont?.family : family;
   }
 
   /// Italic from the retained native font. Scalar cell edits keep these source

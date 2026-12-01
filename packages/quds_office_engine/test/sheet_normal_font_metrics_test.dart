@@ -66,6 +66,37 @@ void main() {
     expect(SmlStyleSheet.parse(source).normalFont!.family, 'Cached face');
   });
 
+  test('partial cell fonts inherit the Normal family and size', () {
+    final source =
+        '''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><name val="Courier New"/><sz val="14"/></font>
+    <font><b/></font>
+    <font><name val="Arial"/><sz val="10"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0"/>
+    <xf fontId="2" xfId="0"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''';
+    final styles = SmlStyleSheet.parse(source);
+    expect(styles.familyAt(1), 'Courier New');
+    expect(styles.sizeAt(1), 14);
+    expect(styles.boldAt(1), isTrue);
+    expect(styles.familyAt(2), 'Arial');
+    expect(styles.sizeAt(2), 10);
+
+    final unlabelled = SmlStyleSheet.parse(
+      source.replaceFirst('builtinId="0"', 'builtinId="1"'),
+    );
+    expect(unlabelled.familyAt(1), isNull);
+    expect(unlabelled.sizeAt(1), 11);
+  });
+
   test('bold and italic are measured properties of the selected Normal', () {
     final source = _native()
         .getPart('/xl/styles.xml')!
