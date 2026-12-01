@@ -5184,6 +5184,38 @@ class WordDeserializer {
     ];
   }
 
+  /// Effective colors for the gallery and the native styles' RGB fallbacks.
+  Map<WordTableStylePreset, Map<String, String?>> tableStylePresetFills(
+    WmlDocument document,
+  ) {
+    final cascade = _StyleCascade(this, document).._load();
+    return {
+      for (final preset in WordTableStylePreset.values)
+        preset: _presetFills(preset, cascade.colors),
+    };
+  }
+
+  static Map<String, String?> _presetFills(
+    WordTableStylePreset preset,
+    Map<String, String> colors,
+  ) {
+    final color = colors[preset.themeRole];
+    if (color == null || !RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(color)) {
+      return preset.fills;
+    }
+    final rgb = int.parse(color, radix: 16);
+    String tinted(int tint) => adjustThemeLuminance(
+      rgb,
+      tint: tint,
+    ).toRadixString(16).padLeft(6, '0').toUpperCase();
+    final band = tinted(WordTableStylePreset.bandTint);
+    return Map.unmodifiable({
+      'firstRow': tinted(WordTableStylePreset.headingTint),
+      'band1Horz': band,
+      'band1Vert': band,
+    });
+  }
+
   List<WordDocumentTableStyle> documentTableStyles(WmlDocument document) {
     final package = document.package;
     if (package == null) return const [];
@@ -5240,15 +5272,20 @@ class WordDeserializer {
   }
 
   /// Changes the style while retaining the table's resolved geometry.
-  void setTableStylePreset(WmlTable table, WordTableStylePreset preset) =>
-      setDocumentTableStyle(table, (
-        id: preset.id,
-        label: preset.label,
-        fills: preset.fills,
-        rowBandSize: null,
-        columnBandSize: null,
-        cellSpacingTwips: null,
-      ));
+  void setTableStylePreset(
+    WmlTable table,
+    WordTableStylePreset preset, {
+    WmlDocument? document,
+  }) => setDocumentTableStyle(table, (
+    id: preset.id,
+    label: preset.label,
+    fills: document == null || preset.themeAccent == null
+        ? preset.fills
+        : tableStylePresetFills(document)[preset]!,
+    rowBandSize: null,
+    columnBandSize: null,
+    cellSpacingTwips: null,
+  ));
 
   /// Applies the document's named appearance while retaining table geometry.
   void setDocumentTableStyle(

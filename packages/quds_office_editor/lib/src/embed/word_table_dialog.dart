@@ -1024,22 +1024,30 @@ Future<void> showWordTableStyleGallery(
   final document = controller.document;
   final tr = _labels(controller);
   final deserializer = WordDeserializer();
-  final choices = <_TableStyleGalleryChoice>[
-    for (final preset in deserializer.availableTableStylePresets(document))
-      (
-        id: preset.id,
-        label: switch (preset) {
-          WordTableStylePreset.plain => tr('Plain', 'Schlicht', 'بسيط'),
-          WordTableStylePreset.slate => tr('Slate', 'Schiefer', 'أردوازي'),
-          WordTableStylePreset.ocean => tr('Ocean', 'Ozean', 'محيط'),
-          WordTableStylePreset.meadow => tr('Meadow', 'Wiese', 'مرج'),
-          WordTableStylePreset.sand => tr('Sand', 'Sand', 'رملي'),
-        },
-        fills: preset.fills,
-        rowBandSize: null,
-        columnBandSize: null,
-        preset: preset,
+  final presets = deserializer.availableTableStylePresets(document);
+  final presetFills = deserializer.tableStylePresetFills(document);
+  _TableStyleGalleryChoice presetChoice(WordTableStylePreset preset) => (
+    id: preset.id,
+    label: switch (preset) {
+      WordTableStylePreset.plain => tr('Plain', 'Schlicht', 'بسيط'),
+      WordTableStylePreset.slate => tr('Slate', 'Schiefer', 'أردوازي'),
+      WordTableStylePreset.ocean => tr('Ocean', 'Ozean', 'محيط'),
+      WordTableStylePreset.meadow => tr('Meadow', 'Wiese', 'مرج'),
+      WordTableStylePreset.sand => tr('Sand', 'Sand', 'رملي'),
+      _ => tr(
+        'Theme accent ${preset.themeAccent}',
+        'Designakzent ${preset.themeAccent}',
+        'لون النسق ${preset.themeAccent}',
       ),
+    },
+    fills: presetFills[preset]!,
+    rowBandSize: null,
+    columnBandSize: null,
+    preset: preset,
+  );
+  final choices = <_TableStyleGalleryChoice>[
+    for (final preset in presets)
+      if (preset.themeAccent == null) presetChoice(preset),
     for (final style in deserializer.documentTableStyles(document))
       (
         id: style.id,
@@ -1049,6 +1057,8 @@ Future<void> showWordTableStyleGallery(
         columnBandSize: style.columnBandSize,
         preset: null,
       ),
+    for (final preset in presets)
+      if (preset.themeAccent != null) presetChoice(preset),
   ];
   final selected = await showDialog<_TableStyleGalleryChoice>(
     context: context,

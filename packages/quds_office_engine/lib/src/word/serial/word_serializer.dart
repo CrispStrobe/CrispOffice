@@ -18,9 +18,9 @@ import '../model/word_field_spans.dart';
 import '../model/word_notes.dart';
 import '../model/word_revision.dart';
 import '../model/word_styles.dart';
+import '../model/word_table_style_preset.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
-import '../model/word_table_style_preset.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
 import '../properties/wml_properties.dart';
@@ -28,6 +28,7 @@ import 'word_bibliography_io.dart';
 import 'word_bookmark_io.dart';
 import 'word_comment_io.dart';
 import 'word_content_control_io.dart';
+import 'word_deserializer.dart';
 import 'word_drawing_io.dart';
 import 'word_footnote_separator_io.dart';
 import 'word_frame_io.dart';
@@ -3034,18 +3035,35 @@ class WordSerializer {
     }
     final languageDocument = XmlDocument.parse(xml);
     final styleRoot = languageDocument.root!;
-    final existingIds = {
+    final existingPresets = {
       for (final style in styleRoot.childrenNamed(
         'style',
         namespaceUri: OfficeNamespaces.w,
       ))
-        style.getAttribute('styleId', namespaceUri: OfficeNamespaces.w),
+        style.getAttribute('styleId', namespaceUri: OfficeNamespaces.w): style,
     };
-    var appendedPreset = false;
+    late final themedFills = WordDeserializer().tableStylePresetFills(document);
+    var changedPreset = false;
     for (final preset in presets) {
-      if (!existingIds.contains(preset.id)) {
-        styleRoot.addChild(preset.definition());
-        appendedPreset = true;
+      final existing = existingPresets[preset.id];
+      final themed = preset.themeAccent != null;
+      if (existing == null) {
+        styleRoot.addChild(
+          preset.definition(resolvedFills: themed ? themedFills[preset] : null),
+        );
+        changedPreset = true;
+      } else if (themed && preset.matches(existing)) {
+        final replacement = preset.definition(
+          resolvedFills: themedFills[preset],
+        );
+        if (XmlDocument(
+              root: existing.copy(),
+            ).toXmlString(declaration: false) !=
+            XmlDocument(root: replacement).toXmlString(declaration: false)) {
+          styleRoot.children[styleRoot.children.indexOf(existing)] = replacement
+            ..parent = styleRoot;
+          changedPreset = true;
+        }
       }
     }
     var defaults = styleRoot.firstChild(
@@ -3084,7 +3102,7 @@ class WordSerializer {
       }
       WordPropertyIo.mergeLanguage(runProperties, document.proofingLanguage);
     }
-    if (appendedPreset || previousLanguage != document.proofingLanguage) {
+    if (changedPreset || previousLanguage != document.proofingLanguage) {
       xml = languageDocument.toXmlString();
     }
     _putPart(

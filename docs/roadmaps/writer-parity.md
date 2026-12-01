@@ -830,6 +830,31 @@ Generate the fixtures as above and run the live rendering check with
 `--theme`. Supply `--word-theme-pdf` with a PDF exported from
 `theme.docx` in Microsoft Word to verify both renderers.
 
+### Theme accent palettes in Table Styles
+
+- The gallery offers six palettes linked to the document's accent slots.
+  The preview and applied table use the same color mapping and tints.
+  Direct cell shading, row band settings, and undo and redo keep their
+  existing behavior.
+- DOCX saves the accent reference and the effective RGB fallback for
+  each region. Opening a document after its theme mapping changes
+  resolves the new colors. Saving refreshes the fallback in the
+  recognized built-in definition. A conflicting user-defined style
+  remains available under its original definition.
+  [DOCX table cell shading](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/4f0cccae-70c2-492a-bc94-3ccc39172119)
+- ODT resolves the theme to explicit cell colors. LibreOffice rendered
+  the mapped header, tinted band, and direct cell fill from both formats.
+- Passed 259 focused engine tests and 24 editor widget tests, including
+  mapped gallery colors, undo and redo, and reopening the saved DOCX.
+  The native macOS ribbon test also applied the palette and verified
+  save, reopen, and undo.
+
+Generate `accent-preset.docx` and `accent-preset.odt` with
+`test/word_table_appearance_test.dart` using
+`CRISP_WRITER_THEME_PRESET_DIR`. Run
+`tool/office-validation/test_writer_table_appearance_live.py --theme-presets`
+against that directory.
+
 ### Shared borders across merged and staggered cells
 
 - The editor and PDF export resolve each overlapping section of a shared
@@ -1205,10 +1230,10 @@ using `CRISP_WRITER_ODT_NESTED_FORMULA_FIXTURE` and
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
-2. Table styles and geometry. Add theme-aware preset palettes and extend
-   conditional borders to merged and irregular grids. Audit the remaining
-   `nil` differences between engines and extend ODT exchange to custom
-   border widths and varying bottom strokes in compound spans. Match
+2. Table styles and geometry. Extend conditional borders to merged and
+   irregular grids. Audit the remaining `nil` differences between engines
+   and extend ODT exchange to custom border widths and varying bottom
+   strokes in compound spans. Match
    AutoFit and mixed-spacing geometry in native tables and validate the
    remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table

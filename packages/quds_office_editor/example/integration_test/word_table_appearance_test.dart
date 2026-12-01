@@ -23,6 +23,16 @@ void main() {
     addTearDown(preferences.dispose);
     final package = OpcPackage.create(OpcPackageKind.word);
     package
+        .createPart(
+          '/word/theme/theme1.xml',
+          'application/vnd.openxmlformats-officedocument.theme+xml',
+        )
+        .writeText(
+          '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+          '<a:themeElements><a:clrScheme><a:accent1><a:srgbClr val="0000FF"/>'
+          '</a:accent1></a:clrScheme></a:themeElements></a:theme>',
+        );
+    package
         .createPart('/word/styles.xml', OfficeContentTypes.wordStyles)
         .writeText(
           '<w:styles xmlns:w="${OfficeNamespaces.w}">'
@@ -149,6 +159,20 @@ void main() {
     expect(cell.fillColor, 'ECF6FC');
     word.undo();
     expect(table.properties.styleId, 'RegionalTotals');
+    expect(cell.fillColor, isNull);
+
+    await tester.tap(gallery);
+    await _frames(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Theme accent 1'));
+    await _frames(tester);
+    expect(table.properties.styleId, WordTableStylePreset.accent1.id);
+    expect(cell.fillColor, 'D2D2FF');
+    final themeSaved = WordDeserializer().readBytes(word.saveBytes());
+    final themeTable = themeSaved.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(themeTable.rows.single.cells.first.fillColor, 'D2D2FF');
+    word.undo();
     expect(cell.fillColor, isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

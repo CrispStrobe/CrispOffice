@@ -42,6 +42,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gallery", action="store_true")
     mode.add_argument("--theme", action="store_true")
+    mode.add_argument("--theme-presets", action="store_true")
     parser.add_argument("--word-theme-pdf", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
@@ -59,6 +60,18 @@ def main():
 
         docx_pdf = work / "docx-pdf"
         odt_pdf = work / "odt-pdf"
+        if args.theme_presets:
+            convert(docx_pdf, "pdf", "accent-preset.docx")
+            convert(odt_pdf, "pdf", "accent-preset.odt")
+            expected = {"9999FF", "D2D2FF", "010203"}
+            table_text = {f"R{row}C{col}" for row in range(6) for col in range(5)}
+            for folder in (docx_pdf, odt_pdf):
+                pdf = folder / "accent-preset.pdf"
+                assert {word.text for word in pdf_words(pdf)} == table_text
+                colors = check_colors(pdf, expected)
+                assert colors == expected, colors
+                print(f"{folder.name} rendered theme preset colors: {', '.join(sorted(colors))}")
+            return
         if args.theme:
             convert(odt_pdf, "pdf", "theme.odt")
             colors = {"BFBFBF", "7F7F7F", "123456"}

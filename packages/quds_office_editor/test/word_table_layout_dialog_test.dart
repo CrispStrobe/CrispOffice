@@ -716,6 +716,62 @@ void main() {
     },
   );
 
+  testWidgets('Table Styles previews and applies the mapped theme accent', (
+    tester,
+  ) async {
+    final package = OpcPackage.create(OpcPackageKind.word);
+    package
+        .createPart(
+          '/word/theme/theme1.xml',
+          'application/vnd.openxmlformats-officedocument.theme+xml',
+        )
+        .writeText(
+          '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+          '<a:themeElements><a:clrScheme><a:accent2><a:srgbClr val="0000FF"/>'
+          '</a:accent2></a:clrScheme></a:themeElements></a:theme>',
+        );
+    package
+        .createPart('/word/settings.xml', OfficeContentTypes.wordSettings)
+        .writeText(
+          '<w:settings xmlns:w="${OfficeNamespaces.w}">'
+          '<w:clrSchemeMapping w:accent1="accent2"/></w:settings>',
+        );
+    final controller = WordEditorController(
+      document: WordDeserializer().read(package),
+    )..insertTable(rows: 3, columns: 2, focusFirstCell: true);
+    addTearDown(controller.dispose);
+    final table = _table(controller);
+    final directlyShaded = table.rows.last.cells.last
+      ..directFillColor = 'A010A0';
+    await _show(
+      tester,
+      (context) => showWordTableStyleGallery(context, controller, table),
+    );
+    final choice = find.widgetWithText(OutlinedButton, 'Theme accent 1');
+    final previewColors = tester
+        .widgetList<Container>(
+          find.descendant(of: choice, matching: find.byType(Container)),
+        )
+        .map((widget) => widget.color);
+    expect(
+      previewColors,
+      containsAll([const Color(0xff9999ff), const Color(0xffd2d2ff)]),
+    );
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    expect(table.rows.first.cells.first.fillColor, '9999FF');
+    expect(table.rows[1].cells.first.fillColor, 'D2D2FF');
+    expect(directlyShaded.fillColor, 'A010A0');
+    controller.undo();
+    expect(table.properties.styleId, isNull);
+    controller.redo();
+    expect(table.properties.styleId, WordTableStylePreset.accent1.id);
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    final saved = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    expect(saved.rows.first.cells.first.fillColor, '9999FF');
+    expect(saved.rows.last.cells.last.fillColor, 'A010A0');
+  });
+
   testWidgets(
     'Table Styles applies a document style and undoes its inherited text',
     (tester) async {

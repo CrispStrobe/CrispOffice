@@ -434,6 +434,118 @@ void main() {
     },
   );
 
+  test('theme accent presets keep remapped colors and native roles', () async {
+    final doc = _styledDocument(look: '<w:tblLook w:val="0420"/>');
+    final package = doc.package!;
+    final theme = XmlDocument.parse(
+      utf8.decode(
+        ZipReader.fromBytes(
+          File(
+            'test/fixtures/zotero/converter/docx-cycle-1/cell.docx',
+          ).readAsBytesSync(),
+        ).read('word/theme/theme1.xml'),
+      ),
+    );
+    final palette = theme.root!
+        .firstChild('themeElements')!
+        .firstChild('clrScheme')!;
+    for (final (name, value) in [
+      ('accent1', 'FF0000'),
+      ('accent2', '0000FF'),
+    ]) {
+      palette.firstChild(name)!.childElements.single.setAttribute('val', value);
+    }
+    package
+        .createPart(
+          '/word/theme/theme1.xml',
+          'application/vnd.openxmlformats-officedocument.theme+xml',
+        )
+        .writeText(theme.toXmlString());
+    final rels = package.relationshipsFor('/word/document.xml');
+    rels.add(type: RelationshipTypes.theme, target: 'theme/theme1.xml');
+    package
+        .createPart('/word/settings.xml', OfficeContentTypes.wordSettings)
+        .writeText(
+          '<w:settings xmlns:w="$_w"><w:clrSchemeMapping w:accent1="accent2"/></w:settings>',
+        );
+    rels.add(type: RelationshipTypes.settings, target: 'settings.xml');
+
+    final reader = WordDeserializer();
+    const preset = WordTableStylePreset.accent1;
+    final themePresets = reader
+        .availableTableStylePresets(doc)
+        .where((style) => style.themeAccent != null);
+    expect(themePresets.map((style) => style.themeAccent), [1, 2, 3, 4, 5, 6]);
+    final table = _table(doc);
+    final colors = reader.tableStylePresetFills(doc)[preset]!;
+    expect(colors['firstRow'], '9999FF');
+    expect(colors['band1Vert'], 'D2D2FF');
+    reader.editTableStructure(
+      doc,
+      [table],
+      [table],
+      () => reader.setTableStylePreset(table, preset, document: doc),
+      preset: preset,
+    );
+    expect(table.rows.first.cells.first.fillColor, '9999FF');
+    expect(table.rows[1].cells.first.fillColor, 'D2D2FF');
+    expect(table.rows.last.cells.last.fillColor, '010203');
+    final docx = WordSerializer().writeBytes(doc);
+    final saved = reader.readBytes(docx);
+    final styles = saved.package!.getPart('/word/styles.xml')!.readText();
+    expect(
+      styles,
+      contains('w:fill="9999FF" w:themeFill="accent1" w:themeFillTint="66"'),
+    );
+    expect(
+      styles,
+      contains('w:fill="D2D2FF" w:themeFill="accent1" w:themeFillTint="2D"'),
+    );
+    expect(reader.availableTableStylePresets(saved), contains(preset));
+    expect(
+      reader.documentTableStyles(saved).map((style) => style.id),
+      isNot(contains(preset.id)),
+    );
+    expect(_table(saved).rows.first.cells.first.fillColor, '9999FF');
+    final odt = OdtDocumentWriter.writeBytes(saved);
+    final imported = _table(await OdtDocumentReader.readBytes(odt));
+    expect(imported.rows.first.cells.first.fillColor, '9999FF');
+    expect(imported.rows[1].cells.first.fillColor, 'D2D2FF');
+    expect(imported.rows.last.cells.last.fillColor, '010203');
+    if (Platform.environment['CRISP_WRITER_THEME_PRESET_DIR'] case final dir?) {
+      File('$dir/accent-preset.docx').writeAsBytesSync(docx);
+      File('$dir/accent-preset.odt').writeAsBytesSync(odt);
+    }
+    final settings = saved.package!.getPart('/word/settings.xml')!;
+    settings.writeText(
+      settings.readText().replaceFirst(
+        'w:accent1="accent2"',
+        'w:accent1="accent1"',
+      ),
+    );
+    final remapped = reader.read(saved.package!);
+    expect(_table(remapped).rows.first.cells.first.fillColor, 'FF9999');
+    final remappedDocx = reader.readBytes(
+      WordSerializer().writeBytes(remapped),
+    );
+    final updatedStyles = remappedDocx.package!
+        .getPart('/word/styles.xml')!
+        .readText();
+    expect(updatedStyles, contains('w:fill="FF9999" w:themeFill="accent1"'));
+    expect('w:styleId="${preset.id}"'.allMatches(updatedStyles), hasLength(1));
+    final native = remappedDocx.package!.getPart('/word/styles.xml')!;
+    native.writeText(
+      updatedStyles.replaceAll(
+        'w:themeFill="accent1"',
+        'w:themeFill="accent3"',
+      ),
+    );
+    expect(
+      reader.availableTableStylePresets(remappedDocx),
+      isNot(contains(preset)),
+    );
+  });
+
   test(
     'gallery replaces inherited shading and text with reusable native style',
     () async {
