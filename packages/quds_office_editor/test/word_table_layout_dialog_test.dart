@@ -524,8 +524,12 @@ void main() {
   });
 
   testWidgets(
-    'Table Layout applies a triple border and saves native DOCX ink',
+    'Table Layout saves triple and asymmetric double borders in DOCX and ODT',
     (tester) async {
+      tester.view.physicalSize = const Size(800, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final controller = WordEditorController()
         ..insertTable(rows: 2, columns: 2, focusFirstCell: true);
       addTearDown(controller.dispose);
@@ -542,7 +546,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(borderStyle);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Triple').last);
+      final triple = find.text('Triple').last;
+      await tester.ensureVisible(triple);
+      await tester.tap(triple);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
@@ -553,6 +559,33 @@ void main() {
           .whereType<WmlTable>()
           .single;
       expect(saved.properties.borderStyle, 'triple');
+      await _show(
+        tester,
+        (context) => showWordTableLayoutDialog(context, controller, table),
+      );
+      await tester.ensureVisible(borderStyle);
+      await tester.pumpAndSettle();
+      await tester.tap(borderStyle);
+      await tester.pumpAndSettle();
+      final asymmetric = find.text('Thin–thick, medium gap').last;
+      await tester.ensureVisible(asymmetric);
+      await tester.tap(asymmetric);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(table.properties.borderStyle, 'thinThickMediumGap');
+      final odt = OdtDocumentWriter.writeBytes(controller.document);
+      final fromOdt = (await tester.runAsync(
+        () => OdtDocumentReader.readBytes(odt),
+      ))!;
+      expect(
+        fromOdt.sections.single.blocks
+            .whereType<WmlTable>()
+            .single
+            .properties
+            .borderStyle,
+        'thinThickMediumGap',
+      );
     },
   );
 

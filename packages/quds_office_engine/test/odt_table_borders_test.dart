@@ -668,6 +668,132 @@ void main() {
     }
   });
 
+  test(
+    'asymmetric doubles retain six native presets and component widths',
+    () async {
+      final document = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              WmlTable(
+                grid: [110, 110],
+                properties: WmlTableProps(borders: false, fixedLayout: true),
+                rows: [
+                  for (
+                    var index = 0;
+                    index < _asymmetricBorders.length;
+                    index += 2
+                  )
+                    WmlTableRow(
+                      height: 42,
+                      heightIsExact: true,
+                      cells: [
+                        for (final (column, (style, _, _, _))
+                            in _asymmetricBorders.skip(index).take(2).indexed)
+                          WmlTableCell(
+                            borderTop: true,
+                            borders: {
+                              WmlCellEdge.top: WmlCellBorder(
+                                style: style,
+                                color: column == 0 ? 'FF0000' : '0000FF',
+                                width: 4,
+                              ),
+                            },
+                            blocks: [
+                              WmlParagraph(
+                                inlines: [
+                                  WmlRun(text: 'Cell${index + column + 1}'),
+                                ],
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final docx = WordSerializer().writeBytes(document);
+      final source = WordDeserializer().readBytes(docx);
+      _expectAsymmetricBorders(source);
+      final odt = OdtDocumentWriter.writeBytes(source);
+      for (final bytes in [
+        odt,
+        OdtDocumentWriter.writeEditableZoteroBytes(source),
+      ]) {
+        final imported = await OdtDocumentReader.readBytes(bytes);
+        _expectAsymmetricBorders(imported);
+        _expectAsymmetricBorders(_docx(imported));
+      }
+      if (Platform.environment['CRISP_WRITER_ASYMMETRIC_BORDER_DIR']
+          case final dir?) {
+        File('$dir/asymmetric.odt').writeAsBytesSync(odt);
+        File('$dir/asymmetric-docx.docx').writeAsBytesSync(docx);
+        File(
+          '$dir/crisp-asymmetric.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(source));
+      }
+    },
+  );
+
+  if (Platform.environment['CRISP_WRITER_ASYMMETRIC_BORDER_RESAVED']
+      case final path?) {
+    test('LibreOffice resaves native asymmetric border geometry', () async {
+      _expectAsymmetricBorders(
+        await OdtDocumentReader.readBytes(File(path).readAsBytesSync()),
+      );
+    });
+  }
+
+  test('collapsed asymmetric stroke keeps its source side orientation', () {
+    final table = WmlTable(
+      grid: [140],
+      properties: WmlTableProps(borders: false),
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(
+              borderBottom: true,
+              borders: {
+                WmlCellEdge.bottom: const WmlCellBorder(
+                  style: 'thinThickMediumGap',
+                  color: 'FF0000',
+                  width: 4,
+                ),
+              },
+              blocks: [
+                WmlParagraph(inlines: [WmlRun(text: 'Source')]),
+              ],
+            ),
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            WmlTableCell(blocks: [WmlParagraph()]),
+          ],
+        ),
+      ],
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    final frames = WordLayoutEngine(
+      font: null,
+    ).layout(document).pages.single.frames;
+    final strokes =
+        frames
+            .expand((frame) => frame.tableBorderSegments())
+            .where((line) => line.color == 'FF0000')
+            .toList()
+          ..sort((a, b) => a.y1.compareTo(b.y1));
+    expect(strokes.map((line) => line.weight), [2, 4]);
+    expect(strokes[1].y1 - strokes[0].y1, 5);
+  });
+
   if (Platform.environment['CRISP_WRITER_DOUBLE_BORDER_RESAVED']
       case final path?) {
     test(
@@ -1184,6 +1310,40 @@ void main() {
       expect((cells.first.blocks.single as WmlParagraph).text, 'Merged cell');
       expect(cells.first.borderLeft, isTrue);
     });
+  }
+}
+
+const _asymmetricBorders = [
+  ('thinThickSmallGap', 0.75, 0.75, 4.0),
+  ('thickThinSmallGap', 4.0, 0.75, 0.75),
+  ('thinThickMediumGap', 2.0, 2.0, 4.0),
+  ('thickThinMediumGap', 4.0, 2.0, 2.0),
+  ('thinThickLargeGap', 0.75, 4.0, 1.5),
+  ('thickThinLargeGap', 1.5, 4.0, 0.75),
+];
+
+void _expectAsymmetricBorders(WmlDocument document) {
+  final table = _tables(document).single;
+  final frames = WordLayoutEngine(
+    font: null,
+  ).layout(document).pages.single.frames;
+  for (final (index, (style, inner, gap, outer))
+      in _asymmetricBorders.indexed) {
+    final row = index ~/ 2;
+    final column = index % 2;
+    final cell = table.rows[row].cells[column];
+    final border = cell.borders[WmlCellEdge.top]!;
+    expect((border.style, border.width), (style, 4));
+    final lines =
+        frames
+            .singleWhere(
+              (frame) => frame.tableRow == row && frame.tableCol == column,
+            )
+            .tableBorderSegments()
+            .toList()
+          ..sort((a, b) => a.y1.compareTo(b.y1));
+    expect(lines.map((line) => line.weight), [outer, inner]);
+    expect(lines[1].y1 - lines[0].y1 - (inner + outer) / 2, gap);
   }
 }
 

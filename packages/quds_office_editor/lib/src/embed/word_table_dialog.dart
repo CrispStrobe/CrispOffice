@@ -1373,6 +1373,36 @@ Map<String, String> _borderStyles(_Label tr) => {
   'dotted': tr('Dotted', 'Gepunktet', 'منقط'),
   'dashed': tr('Dashed', 'Gestrichelt', 'متقطع'),
   'double': tr('Double', 'Doppelt', 'مزدوج'),
+  'thinThickSmallGap': tr(
+    'Thin–thick, small gap',
+    'Dünn–dick, kleiner Abstand',
+    'رفيع–سميك، فجوة صغيرة',
+  ),
+  'thickThinSmallGap': tr(
+    'Thick–thin, small gap',
+    'Dick–dünn, kleiner Abstand',
+    'سميك–رفيع، فجوة صغيرة',
+  ),
+  'thinThickMediumGap': tr(
+    'Thin–thick, medium gap',
+    'Dünn–dick, mittlerer Abstand',
+    'رفيع–سميك، فجوة متوسطة',
+  ),
+  'thickThinMediumGap': tr(
+    'Thick–thin, medium gap',
+    'Dick–dünn, mittlerer Abstand',
+    'سميك–رفيع، فجوة متوسطة',
+  ),
+  'thinThickLargeGap': tr(
+    'Thin–thick, large gap',
+    'Dünn–dick, großer Abstand',
+    'رفيع–سميك، فجوة كبيرة',
+  ),
+  'thickThinLargeGap': tr(
+    'Thick–thin, large gap',
+    'Dick–dünn, großer Abstand',
+    'سميك–رفيع، فجوة كبيرة',
+  ),
   'triple': tr('Triple', 'Dreifach', 'ثلاثي'),
   'dashSmallGap': tr('Short dashes', 'Kurze Striche', 'شرطات قصيرة'),
   'dotDash': tr('Dash-dot', 'Strichpunkt', 'شرطة ونقطة'),

@@ -48,7 +48,7 @@ class _CellEdge {
   _VisibleInk? get ink => override == null
       ? _visibleEdge(box, side)
       : direct == true
-      ? _edgeInk(box, override!.border)
+      ? _edgeInk(box, side, override!.border)
       : null;
 
   void replace(int start, int end, _VisibleInk? ink) {
@@ -313,7 +313,9 @@ void _applyBorderReplacements(List<_CellEdge> edges) {
   final end = edges.last.end;
   if (runs.length == 1 &&
       runs.single.start == start &&
-      runs.single.end == end) {
+      runs.single.end == end &&
+      (runs.single.ink!.sourceSide == null ||
+          runs.single.ink!.sourceSide == side)) {
     final ink = runs.single.ink!;
     _setEdgeStroke(box, side, true);
     if (ink != original) {
@@ -346,7 +348,12 @@ void _applyBorderReplacements(List<_CellEdge> edges) {
   ]);
 }
 
-typedef _VisibleInk = ({String style, String color, double width});
+typedef _VisibleInk = ({
+  String style,
+  String color,
+  double width,
+  WmlCellEdge? sourceSide,
+});
 
 _VisibleInk? _visibleEdge(LaidOutBox box, WmlCellEdge side) {
   final visible = switch (side) {
@@ -356,14 +363,23 @@ _VisibleInk? _visibleEdge(LaidOutBox box, WmlCellEdge side) {
     WmlCellEdge.left => box.strokeLeft,
   };
   if (!visible || box.strokeColor == '00000000') return null;
-  return _edgeInk(box, box.cellBorders[side]);
+  return _edgeInk(box, side, box.cellBorders[side]);
 }
 
-_VisibleInk? _edgeInk(LaidOutBox box, WmlCellBorder? ink) {
+_VisibleInk? _edgeInk(LaidOutBox box, WmlCellEdge side, WmlCellBorder? ink) {
   final color = ink?.color ?? box.strokeColor;
   final width = ink?.width ?? box.strokeWidth;
   if (!width.isFinite || width <= 0 || color.isEmpty) return null;
-  return (style: ink?.style ?? box.strokePattern, color: color, width: width);
+  final style = ink?.style ?? box.strokePattern;
+  final doubleLine = WordTableDoubleBorder.forStyle(style);
+  return (
+    style: style,
+    color: color,
+    width: width,
+    sourceSide: doubleLine != null && doubleLine != WordTableDoubleBorder.equal
+        ? side
+        : null,
+  );
 }
 
 void _setEdgeStroke(LaidOutBox box, WmlCellEdge side, bool visible) {

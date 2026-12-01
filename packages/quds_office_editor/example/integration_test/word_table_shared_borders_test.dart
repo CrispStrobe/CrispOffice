@@ -152,7 +152,7 @@ void main() {
   });
 
   testWidgets(
-    'native word canvas retains solid and double strokes after ODT reopen',
+    'native canvas retains asymmetric double strokes after ODT reopen',
     (tester) async {
       final document = WmlDocument(
         sections: [
@@ -165,9 +165,9 @@ void main() {
                   WmlTableRow(
                     cells: [
                       for (final (label, color, width, pattern) in [
-                        ('First', 'FF0000', 6.0, 'double'),
+                        ('First', 'FF0000', 4.0, 'thinThickMediumGap'),
                         ('Middle', null, 0.0, 'none'),
-                        ('Last', '0000FF', 6.0, 'single'),
+                        ('Last', '0000FF', 10.0, 'single'),
                       ])
                         WmlTableCell(
                           blocks: [

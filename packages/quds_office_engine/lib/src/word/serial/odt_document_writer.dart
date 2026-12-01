@@ -15,6 +15,7 @@ import '../model/word_bookmarks.dart';
 import '../model/word_fields.dart';
 import '../model/word_notes.dart';
 import '../model/word_table.dart';
+import '../model/word_table_double_border.dart';
 import '../model/word_table_formulas.dart';
 import '../model/word_table_style_borders.dart';
 import '../properties/wml_properties.dart';
@@ -2190,10 +2191,14 @@ final class _OdtTableBorderStyles {
     bool editable,
   ) {
     try {
+      final doubleLine = WordTableDoubleBorder.forStyle(pattern);
       final stroke = OdtTableBorder(
         width,
         color ?? '000000',
-        pattern: OdtTableBorder.fromNativePattern(pattern),
+        pattern: doubleLine != null
+            ? 'double'
+            : OdtTableBorder.fromNativePattern(pattern),
+        doubleLine: doubleLine ?? WordTableDoubleBorder.equal,
       );
       return (border: stroke.odf, lineWidths: stroke.odfLineWidths);
     } on UnsupportedError {

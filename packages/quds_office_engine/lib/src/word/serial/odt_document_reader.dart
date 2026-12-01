@@ -13,6 +13,7 @@ import '../model/wml_document.dart';
 import '../model/word_lists.dart';
 import '../model/word_notes.dart';
 import '../model/word_table.dart';
+import '../model/word_table_double_border.dart';
 import '../model/word_table_formulas.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
@@ -1538,6 +1539,7 @@ final class _OdtReader {
     }
     final pattern = parts[1];
     var width = _length(parts[0]);
+    var doubleLine = WordTableDoubleBorder.equal;
     if (pattern == 'double' && lineWidths != null) {
       final lines = lineWidths
           .trim()
@@ -1547,17 +1549,23 @@ final class _OdtReader {
       if (lines.length != 3 || lines.any((line) => line <= 0)) {
         throw UnsupportedError('Invalid ODT double border widths.');
       }
-      final total = lines[0] + lines[1] + lines[2];
-      final nativeWidth = (total * 8).round() / 8;
-      // Writer rounds the three components separately to hundredths of a
-      // millimeter. Accept that rounding around Word's equal-width geometry.
-      if ((total - nativeWidth).abs() > 0.045 ||
-          lines.any((line) => (line - nativeWidth / 3).abs() > 0.015)) {
-        throw UnsupportedError('Unequal ODT double border widths.');
+      final native = WordTableDoubleBorder.fromComponents((
+        inner: lines[0],
+        gap: lines[1],
+        outer: lines[2],
+      ));
+      if (native == null) {
+        throw UnsupportedError('Unsupported ODT double border widths.');
       }
-      width = nativeWidth;
+      width = native.width;
+      doubleLine = native.style;
     }
-    return OdtTableBorder(width, parts[2].substring(1), pattern: pattern);
+    return OdtTableBorder(
+      width,
+      parts[2].substring(1),
+      pattern: pattern,
+      doubleLine: doubleLine,
+    );
   }
 
   int _tableSpan(XmlElement element, String name, int maximum) {

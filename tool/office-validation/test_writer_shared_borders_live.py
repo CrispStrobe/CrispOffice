@@ -40,6 +40,56 @@ def pdf_text(pdf):
     )
 
 
+def colored_bands(pdf, dpi, minimum_row_pixels):
+    width, _, pixels = raster(pdf, dpi)
+    colors = {"red": {}, "blue": {}}
+    for index, (red, green, blue) in enumerate(zip(pixels[::3], pixels[1::3], pixels[2::3])):
+        if red >= 200 and red > green + 80 and red > blue + 80:
+            rows = colors["red"]
+        elif blue >= 200 and blue > green + 80 and blue > red + 80:
+            rows = colors["blue"]
+        else:
+            continue
+        row = index // width
+        rows[row] = rows.get(row, 0) + 1
+    result = {}
+    for color, counts in colors.items():
+        bands = []
+        for row, count in counts.items():
+            if count <= minimum_row_pixels:
+                continue
+            if not bands or row > bands[-1][-1] + 1:
+                bands.append([])
+            bands[-1].append(row)
+        result[color] = bands
+    return result
+
+
+def check_asymmetric_borders(fixtures, output):
+    expected = {
+        "red": [(4, .75, .75), (4, 2, 2), (1.5, 4, .75)],
+        "blue": [(.75, .75, 4), (2, 2, 4), (.75, 4, 1.5)],
+    }
+    for pdf in [
+        fixtures / "crisp-asymmetric.pdf",
+        output / "asymmetric.pdf",
+        output / "asymmetric-docx.pdf",
+    ]:
+        assert "".join(pdf_text(pdf).split()) == "".join(f"Cell{i}" for i in range(1, 7)), pdf
+        colors = colored_bands(pdf, 144, 100)
+        assert all(len(bands) == 6 for bands in colors.values()), (pdf, colors)
+        for color, bands in colors.items():
+            parts = [
+                (len(outer) / 2, (inner[0] - outer[-1] - 1) / 2, len(inner) / 2)
+                for outer, inner in zip(bands[::2], bands[1::2])
+            ]
+            for measured, reference in zip(parts, expected[color]):
+                assert all(abs(a - b) <= .5 for a, b in zip(measured, reference)), (
+                    pdf, color, measured, reference,
+                )
+            print(f"{pdf.name} {color} outer, gap, inner widths {parts}")
+
+
 def check_double_borders_and_alignment(fixtures, output):
     for pdf in [
         fixtures / "crisp-odt-double.pdf",
@@ -60,21 +110,7 @@ def check_double_borders_and_alignment(fixtures, output):
         assert set(y) == {"Upper", "Middle", "Lower"}, (pdf, y)
         assert 25 < y["Middle"] - y["Upper"] < 65, (pdf, y)
         assert 25 < y["Lower"] - y["Middle"] < 65, (pdf, y)
-        width, _, pixels = raster(pdf, 144)
-        red_pixels_per_row = {}
-        for index, (red, green, blue) in enumerate(
-            zip(pixels[::3], pixels[1::3], pixels[2::3])
-        ):
-            if red >= 200 and red > green + 80 and red > blue + 80:
-                row = index // width
-                red_pixels_per_row[row] = red_pixels_per_row.get(row, 0) + 1
-        rows = [row for row, count in red_pixels_per_row.items() if count > 100]
-        assert rows, pdf
-        bands = [[rows[0]]]
-        for row in rows[1:]:
-            if row > bands[-1][-1] + 1:
-                bands.append([])
-            bands[-1].append(row)
+        bands = colored_bands(pdf, 144, 100)["red"]
         assert len(bands) == 2, (pdf, bands)
         assert abs(len(bands[0]) - len(bands[1])) <= 1, (pdf, bands)
         if pdf.name != "odt-double-docx.pdf":
@@ -305,6 +341,7 @@ def main():
     group.add_argument("--odt-compound", action="store_true")
     group.add_argument("--odt-patterned", action="store_true")
     group.add_argument("--odt-double", action="store_true")
+    group.add_argument("--odt-asymmetric", action="store_true")
     group.add_argument("--odt-padding", action="store_true")
     group.add_argument("--style-regions", action="store_true")
     parser.add_argument("--word-pdf-dir", type=Path)
@@ -322,6 +359,8 @@ def main():
             names = ["odt-patterned.odt", "odt-patterned-docx.docx"]
         elif args.odt_double:
             names = ["odt-double.odt", "odt-double-docx.docx"]
+        elif args.odt_asymmetric:
+            names = ["asymmetric.odt", "asymmetric-docx.docx"]
         elif args.odt_padding:
             names = ["local-padding.odt", "local-padding-docx.docx"]
         elif args.odt_mixed:
@@ -359,6 +398,9 @@ def main():
             return
         if args.odt_double:
             check_double_borders_and_alignment(fixtures, output)
+            return
+        if args.odt_asymmetric:
+            check_asymmetric_borders(fixtures, output)
             return
         if args.odt_padding:
             check_local_padding(fixtures, output)

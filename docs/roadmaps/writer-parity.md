@@ -1029,8 +1029,8 @@ headless LibreOffice PDF comparisons.
 - Equal-width double borders keep their two strokes and intervening gap.
   ODT writes the individual component widths and reads the separate
   shorthand and side declarations in the cell style cascade. Import
-  accepts the component rounding used by LibreOffice. Asymmetric double
-  borders and ODT baseline alignment still need native representations.
+  accepts the component rounding used by LibreOffice. ODT baseline
+  alignment still needs a native representation.
 - LibreOffice Writer 26.8.2.2 rendered all three alignments from both
   formats. The 6 pt double border drew two 2 pt lines with a 2 pt gap in
   CrispOffice and LibreOffice's ODT output. LibreOffice's DOCX output drew
@@ -1043,6 +1043,31 @@ Run `tool/office-validation/test_writer_shared_borders_live.py --odt-double`
 against that directory. Replay the LibreOffice ODT resave with
 `CRISP_WRITER_DOUBLE_BORDER_RESAVED`. All 238 focused engine tests, three
 macOS canvas tests, and the headless PDF comparison passed.
+
+### Asymmetric double table borders
+
+- Cell Layout and Table Layout offer six asymmetric double-border presets.
+  Both stroke orders are available with small, medium, and large gaps.
+  The editor and PDF export draw the individual components. A collapsed
+  shared border keeps the winning cell's stroke order when painted by its
+  neighbor.
+- DOCX retains the preset name. Ordinary and editable ODT preserve the
+  component widths and restore a matching native preset on import. Some
+  widths give two presets identical geometry, so ODT can preserve the
+  drawing even when it cannot identify the original preset. Arbitrary
+  custom three-component widths remain outside the supported subset.
+  [LibreOffice border width conversion](https://github.com/LibreOffice/core/blob/master/editeng/source/items/borderline.cxx)
+- CrispOffice and LibreOffice rendered the same stroke order and widths
+  within 0.5 pt in all six fixtures. LibreOffice matched this geometry
+  when reading both ODT and DOCX.
+
+Generate `asymmetric.odt`, `asymmetric-docx.docx`, and the CrispOffice PDF
+with `test/odt_table_borders_test.dart` using
+`CRISP_WRITER_ASYMMETRIC_BORDER_DIR`. Run
+`tool/office-validation/test_writer_shared_borders_live.py --odt-asymmetric`
+against that directory. Replay a LibreOffice ODT resave with
+`CRISP_WRITER_ASYMMETRIC_BORDER_RESAVED`. All 364 focused engine tests,
+three macOS canvas tests, and the Table Layout border picker test passed.
 
 ### Cell padding and ODT table defaults
 
@@ -1182,8 +1207,8 @@ using `CRISP_WRITER_ODT_NESTED_FORMULA_FIXTURE` and
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Add theme-aware preset palettes and extend
    conditional borders to merged and irregular grids. Audit the remaining
-   `nil` differences between engines and extend ODT exchange to asymmetric
-   double borders and varying bottom strokes in compound spans. Match
+   `nil` differences between engines and extend ODT exchange to custom
+   border widths and varying bottom strokes in compound spans. Match
    AutoFit and mixed-spacing geometry in native tables and validate the
    remaining sizing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table

@@ -22,6 +22,7 @@ import '../model/word_link.dart';
 import '../model/word_notes.dart';
 import '../model/word_small_caps.dart';
 import '../model/word_table.dart';
+import '../model/word_table_double_border.dart';
 import '../model/word_table_style_borders.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
@@ -617,8 +618,27 @@ class LaidOutBox {
             weight: stroke ?? weight,
             color: color,
           );
-      if (style == 'double' || style == 'triple') {
-        final count = style == 'double' ? 2 : 3;
+      if (WordTableDoubleBorder.forStyle(style) case final doubleLine?) {
+        final widths = doubleLine.components(weight);
+        final source = resolved?.sourceSide ?? edge;
+        final innerFollows =
+            source == WmlCellEdge.top || source == WmlCellEdge.left;
+        final before = innerFollows ? widths.outer : widths.inner;
+        final after = innerFollows ? widths.inner : widths.outer;
+        yield segment(
+          0,
+          length,
+          offset: -(widths.gap + after) / 2,
+          stroke: before,
+        );
+        yield segment(
+          0,
+          length,
+          offset: (widths.gap + before) / 2,
+          stroke: after,
+        );
+      } else if (style == 'triple') {
+        const count = 3;
         final unit = weight / (count * 2 - 1);
         for (var line = 0; line < count; line++) {
           yield segment(

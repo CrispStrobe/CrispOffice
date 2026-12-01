@@ -1,4 +1,5 @@
 import '../model/wml_document.dart';
+import '../model/word_table_double_border.dart';
 
 /// One stroke shared by ODF and native Word cells.
 ///
@@ -6,13 +7,18 @@ import '../model/wml_document.dart';
 /// ordinary line-border envelope avoids accepting a value that changes on a
 /// subsequent DOCX save. ODF colors are explicit opaque RGB values.
 final class OdtTableBorder {
-  OdtTableBorder(double width, String color, {this.pattern = 'solid'})
-    : width = _width(width),
-      color = _color(color);
+  OdtTableBorder(
+    double width,
+    String color, {
+    this.pattern = 'solid',
+    this.doubleLine = WordTableDoubleBorder.equal,
+  }) : width = _width(width),
+       color = _color(color);
 
   final double width;
   final String color;
   final String pattern;
+  final WordTableDoubleBorder doubleLine;
 
   static const _nativePatterns = {
     'solid': 'single',
@@ -29,7 +35,8 @@ final class OdtTableBorder {
   static bool supportsPattern(String name) => _nativePatterns.containsKey(name);
   static String fromNativePattern(String name) => _odfPatterns[name] ?? 'solid';
 
-  String get nativePattern => _nativePatterns[pattern]!;
+  String get nativePattern =>
+      pattern == 'double' ? doubleLine.nativeStyle : _nativePatterns[pattern]!;
 
   static const edges = [
     WmlCellEdge.top,
@@ -71,12 +78,23 @@ final class OdtTableBorder {
     return value.toUpperCase();
   }
 
-  String get odf => '${width.toStringAsFixed(3)}pt $pattern #$color';
+  String get odf {
+    var total = width;
+    if (pattern == 'double') {
+      final ink = doubleLine.components(width);
+      total = ink.inner + ink.gap + ink.outer;
+    }
+    return '${total.toStringAsFixed(3)}pt $pattern #$color';
+  }
 
   String? get odfLineWidths {
     if (pattern != 'double') return null;
-    final unit = '${(width / 3).toStringAsFixed(6)}pt';
-    return '$unit $unit $unit';
+    final ink = doubleLine.components(width);
+    return [
+      ink.inner,
+      ink.gap,
+      ink.outer,
+    ].map((part) => '${part.toStringAsFixed(6)}pt').join(' ');
   }
 
   @override
@@ -84,8 +102,9 @@ final class OdtTableBorder {
       other is OdtTableBorder &&
       width == other.width &&
       color == other.color &&
-      pattern == other.pattern;
+      pattern == other.pattern &&
+      doubleLine == other.doubleLine;
 
   @override
-  int get hashCode => Object.hash(width, color, pattern);
+  int get hashCode => Object.hash(width, color, pattern, doubleLine);
 }
