@@ -3682,15 +3682,33 @@ class WordEditorController extends OfficeController {
   /// autoFitTable API.
   void autoFitTable(WordTableAutoFit mode, {WmlTable? table}) {
     final WmlTable? target = table ?? selectedTable ?? tableAtCaret?.table;
-    if (target == null) {
-      return;
+    if (target == null) return;
+    var section = document.sections.firstOrNull;
+    var available = _tableContentWidth;
+    for (final page in documentLaidOut.pages) {
+      final frame = page.frames
+          .where(
+            (box) =>
+                identical(box.table, target) && box.tableAvailableWidth != null,
+          )
+          .firstOrNull;
+      if (frame == null) continue;
+      available = frame.tableAvailableWidth!;
+      if (page.sectionIndex >= 0 &&
+          page.sectionIndex < document.sections.length) {
+        section = document.sections[page.sectionIndex];
+      }
+      break;
     }
     _mutateWordTable(target, () {
-      if (mode == WordTableAutoFit.fixed &&
-          target.properties.preferredWidthPercent != null) {
+      if (mode == WordTableAutoFit.fixed) {
         _setTableGridWidths(target, displayedTableGridWidths(target));
       }
-      WordTable.autoFit(target, mode, contentWidth: _tableContentWidth);
+      if (mode == WordTableAutoFit.contents && section != null) {
+        _engine.autoFitTableContents(target, section, contentWidth: available);
+      } else {
+        WordTable.autoFit(target, mode, contentWidth: available);
+      }
       target.properties.preferredWidthPercent = mode == WordTableAutoFit.window
           ? 100
           : null;
@@ -3984,14 +4002,18 @@ class WordEditorController extends OfficeController {
   /// Physical column widths for the point-based cell controls and resizing.
   List<double> displayedTableGridWidths(WmlTable table) {
     final widths = _tableGridWidths(table);
-    if (table.properties.preferredWidthPercent == null || widths.isEmpty) {
+    if (widths.isEmpty) {
       return widths;
     }
     for (final page in documentLaidOut.pages) {
       var left = double.infinity;
       var right = double.negativeInfinity;
       for (final frame in page.frames) {
-        if (!identical(frame.table, table)) continue;
+        if (!identical(frame.table, table) ||
+            frame.kind != LaidOutBoxKind.tableCell ||
+            frame.height <= 0) {
+          continue;
+        }
         left = math.min(left, frame.tableGridLeft);
         right = math.max(right, frame.tableGridRight);
       }

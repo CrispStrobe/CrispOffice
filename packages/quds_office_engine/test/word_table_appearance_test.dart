@@ -1439,6 +1439,143 @@ void main() {
     expect(properties.cellSpacingTwips, 44);
   });
 
+  test(
+    'AutoFit measures hard lines, spans, inline pictures, insets and gaps',
+    () async {
+      WmlParagraph text(String value, double size) => WmlParagraph(
+        inlines: [
+          WmlRun(
+            text: value,
+            properties: WmlRunProps(fontSizeHalfPoints: (size * 2).round()),
+          ),
+        ],
+      );
+      final header = WmlTableCell(
+        gridSpan: 2,
+        blocks: [
+          WmlParagraph(
+            inlines: [
+              WmlRun(
+                text: 'MMMMM\n',
+                properties: WmlRunProps(fontSizeHalfPoints: 40),
+              ),
+              WmlBreak(WmlBreakType.textWrapping),
+              WmlRun(
+                text: 'MMMMMM',
+                properties: WmlRunProps(fontSizeHalfPoints: 40),
+              ),
+            ],
+          ),
+        ],
+      );
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAF0lEQVR4nGP4z8DwHwwZ/v8HIyABZgEAqm8O8tH19KMAAAAASUVORK5CYII=',
+      );
+      WmlVisual picture(double width) => WmlVisual(
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: width,
+          height: 16,
+          imageBytes: png,
+        ),
+      );
+      final table = WmlTable(
+        grid: [110, 110, 110],
+        properties: WmlTableProps(cellSpacingTwips: 40, borders: true),
+        rows: [
+          WmlTableRow(
+            cells: [
+              header,
+              WmlTableCell(blocks: [picture(70)]),
+            ],
+          ),
+          WmlTableRow(
+            cellSpacingTwips: 0,
+            cells: [
+              WmlTableCell(
+                padding: (left: 20, right: 4, top: null, bottom: null),
+                blocks: [text('WW', 14)],
+              ),
+              WmlTableCell(blocks: [text('abcdefgh', 8)]),
+              WmlTableCell(
+                blocks: [
+                  WmlParagraph(
+                    inlines: [WmlRun(text: '￼', inlineVisual: picture(88))],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final section = WmlSection(blocks: [table]);
+      final document = WmlDocument(sections: [section]);
+      final engine = WordLayoutEngine(
+        font: null,
+        measure: (_, point, _) => point,
+      );
+      engine.autoFitTableContents(table, section, contentWidth: 350);
+      expect(table.grid, [57, 77, 96]);
+      expect(header.width, 134);
+      expect(table.properties.fixedLayout, isFalse);
+      expect(table.rows.last.cells.map((cell) => cell.width), [57, 77, 96]);
+
+      final docx = WordSerializer().writeBytes(document);
+      final odt = OdtDocumentWriter.writeBytes(document);
+      expect(_table(WordDeserializer().readBytes(docx)).grid, table.grid);
+      expect(_table(await OdtDocumentReader.readBytes(odt)).grid, table.grid);
+      if (Platform.environment['CRISP_WRITER_AUTOFIT_DIR'] case final dir?) {
+        File('$dir/autofit-contents.docx').writeAsBytesSync(docx);
+        File('$dir/autofit-contents.odt').writeAsBytesSync(odt);
+        File(
+          '$dir/crisp-autofit-contents.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(document));
+      }
+    },
+  );
+
+  test(
+    'AutoFit respects real tab positions and preserves padding under a width cap',
+    () {
+      final paragraph = WmlParagraph(
+        properties: WmlParagraphProps(tabs: [WmlTabStop(position: 65)]),
+        inlines: [
+          WmlRun(text: 'A\tB', properties: WmlRunProps(fontSizeHalfPoints: 20)),
+        ],
+      );
+      final table = WmlTable(
+        grid: [100, 100],
+        properties: WmlTableProps(borders: false),
+        rows: [
+          WmlTableRow(
+            cells: [
+              WmlTableCell(
+                padding: (left: 50, right: 8, top: null, bottom: null),
+                blocks: [paragraph],
+              ),
+              WmlTableCell(
+                blocks: [
+                  WmlParagraph(inlines: [WmlRun(text: 'W' * 24)]),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final section = WmlSection(blocks: [table]);
+      final engine = WordLayoutEngine(
+        font: null,
+        measure: (_, point, _) => point,
+      );
+      engine.autoFitTableContents(table, section, contentWidth: 500);
+      expect(table.grid.first, closeTo(133, .001));
+      engine.autoFitTableContents(table, section, contentWidth: 145);
+      expect(WordTable.gridWidth(table), closeTo(145, .001));
+      expect(table.grid.first, greaterThan(58));
+      expect(engine.layout(WmlDocument(sections: [section])).pages, isNotEmpty);
+    },
+  );
+
   test('relative layout scales the grid and DOCX preserves table metadata', () {
     final document = _relativeDocument();
     final table = _table(document);

@@ -1558,7 +1558,7 @@ abstract final class OdtDocumentWriter {
     final inferredColumns = cells.columnCount - BigInt.from(table.grid.length);
     final props = table.properties;
     final fixedGrid =
-        props.fixedLayout == true &&
+        props.fixedLayout != null &&
         props.preferredWidthPercent == null &&
         inferredColumns == BigInt.zero &&
         table.grid.isNotEmpty &&

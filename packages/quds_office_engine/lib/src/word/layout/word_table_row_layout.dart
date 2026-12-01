@@ -73,6 +73,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   double x,
   double width,
   int sectionIndex, {
+  required double availableWidth,
   required _TableSpacing spacing,
   required WordTableBorderCascade borderCascade,
   required double Function(int page, double top, double bodyHeight)
@@ -239,6 +240,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
     }
     if (copy.table == rowTable) {
       copy.table = table;
+      copy.tableAvailableWidth = availableWidth;
       copy.tableRow = rowIndex;
       if (copy.tableCol case final col?) {
         final cell = table.rows[rowIndex].cells[col];

@@ -7,6 +7,8 @@ import tempfile
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
+from test_writer_shared_borders_live import raster
+
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 STYLE = "{urn:oasis:names:tc:opendocument:xmlns:style:1.0}"
@@ -35,6 +37,24 @@ def check_colors(path, palette=("AA1100", "AA2200", "778899", "010203")):
     return {color for color in palette if tuple(bytes.fromhex(color)) in rgb}
 
 
+def check_autofit(path):
+    text = "".join(word.text for word in pdf_words(path))
+    assert text.count("M") == 11 and "abcdefgh" in text and "WW" in text, (path, text)
+    width, height, pixels = raster(path, 72)
+    longest = 0
+    for row in range(height):
+        run = 0
+        for column in range(width):
+            at = (row * width + column) * 3
+            if max(pixels[at:at + 3]) < 100:
+                run += 1
+                longest = max(longest, run)
+            else:
+                run = 0
+    assert abs(longest - 230) <= 2, (path, longest)
+    print(f"{path.parent.name}/{path.name} painted table width {longest}pt")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -43,6 +63,7 @@ def main():
     mode.add_argument("--gallery", action="store_true")
     mode.add_argument("--theme", action="store_true")
     mode.add_argument("--theme-presets", action="store_true")
+    mode.add_argument("--autofit", action="store_true")
     parser.add_argument("--word-theme-pdf", type=Path)
     args = parser.parse_args()
     fixtures = args.fixtures.resolve(strict=True)
@@ -60,6 +81,16 @@ def main():
 
         docx_pdf = work / "docx-pdf"
         odt_pdf = work / "odt-pdf"
+        if args.autofit:
+            convert(docx_pdf, "pdf", "autofit-contents.docx")
+            convert(odt_pdf, "pdf", "autofit-contents.odt")
+            for path in [
+                fixtures / "crisp-autofit-contents.pdf",
+                docx_pdf / "autofit-contents.pdf",
+                odt_pdf / "autofit-contents.pdf",
+            ]:
+                check_autofit(path)
+            return
         if args.theme_presets:
             convert(docx_pdf, "pdf", "accent-preset.docx")
             convert(odt_pdf, "pdf", "accent-preset.odt")

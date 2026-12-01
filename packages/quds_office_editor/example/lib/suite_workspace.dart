@@ -4844,27 +4844,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 : null,
           ),
           _cmd(
-            Icons.fit_screen,
-            _t('Contents', StudioStrings.de('Contents'), 'محتوى'),
-            _canMutate
-                ? () => _word.autoFitTable(WordTableAutoFit.contents)
-                : null,
-          ),
-          _cmd(
-            Icons.width_full,
-            _t('Window', StudioStrings.de('Window'), 'نافذة'),
-            _canMutate
-                ? () => _word.autoFitTable(WordTableAutoFit.window)
-                : null,
-          ),
-          _cmd(
-            Icons.view_week_outlined,
-            _t('Fixed', StudioStrings.de('Fixed'), 'ثابت'),
-            _canMutate
-                ? () => _word.autoFitTable(WordTableAutoFit.fixed)
-                : null,
-          ),
-          _cmd(
             Icons.delete_outline,
             _t('Delete table', StudioStrings.de('Delete table'), 'حذف الجدول'),
             _canMutate ? _word.deleteTable : null,
@@ -4912,6 +4891,27 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 rowIndex: location.row,
                 columnIndex: location.col,
               )
+            : null,
+      ),
+      _cmd(
+        Icons.fit_screen,
+        _t('Contents', StudioStrings.de('Contents'), 'محتوى'),
+        editable
+            ? () => _word.autoFitTable(WordTableAutoFit.contents, table: table)
+            : null,
+      ),
+      _cmd(
+        Icons.width_full,
+        _t('Window', StudioStrings.de('Window'), 'نافذة'),
+        editable
+            ? () => _word.autoFitTable(WordTableAutoFit.window, table: table)
+            : null,
+      ),
+      _cmd(
+        Icons.view_week_outlined,
+        _t('Fixed', StudioStrings.de('Fixed'), 'ثابت'),
+        editable
+            ? () => _word.autoFitTable(WordTableAutoFit.fixed, table: table)
             : null,
       ),
       _cmd(

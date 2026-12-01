@@ -88,6 +88,94 @@ void main() {
   });
 
   test(
+    'AutoFit uses the selected table column and fixes the displayed grid',
+    () {
+      final table = WmlTable(
+        grid: [140, 80],
+        rows: [
+          WmlTableRow(
+            cells: [
+              WmlTableCell(blocks: [_paragraph('Left')]),
+              WmlTableCell(blocks: [_paragraph('Right')]),
+            ],
+          ),
+        ],
+      );
+      final second = WmlSection(
+        pageSize: const WmlPageSize(width: 420, height: 600),
+        margins: const WmlPageMargins(left: 30, right: 30),
+        columnCount: 2,
+        columnSpace: 60,
+        blocks: [table],
+      );
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [_paragraph('First section')]),
+            second,
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      final visible = controller.displayedTableGridWidths(table);
+      expect(
+        visible.reduce((a, b) => a + b),
+        closeTo(second.columnWidth, .001),
+      );
+      controller.autoFitTable(WordTableAutoFit.fixed, table: table);
+      expect(table.grid, visible);
+      expect(table.properties.fixedLayout, isTrue);
+      controller.undo();
+      expect(table.grid, [140, 80]);
+      controller.autoFitTable(WordTableAutoFit.window, table: table);
+      expect(WordTable.gridWidth(table), closeTo(second.columnWidth, .001));
+      expect(table.properties.preferredWidthPercent, 100);
+      final reopened = WordDeserializer()
+          .readBytes(controller.saveBytes())
+          .sections
+          .last
+          .blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(WordTable.gridWidth(reopened), closeTo(second.columnWidth, .05));
+      expect(reopened.properties.preferredWidthPercent, 100);
+    },
+  );
+
+  test('AutoFit Window uses the enclosing cell for a nested table', () {
+    final inner = WmlTable(
+      grid: [50, 60],
+      rows: [
+        WmlTableRow(cells: [WmlTableCell(), WmlTableCell()]),
+      ],
+    );
+    final outer = WmlTable(
+      grid: [150],
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(blocks: [inner, _paragraph('Container')]),
+          ],
+        ),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [outer]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    controller.autoFitTable(WordTableAutoFit.window, table: inner);
+    expect(WordTable.gridWidth(inner), closeTo(142, .001));
+    expect(inner.properties.preferredWidthPercent, 100);
+    controller.undo();
+    expect(inner.grid, [50, 60]);
+  });
+
+  test(
     'omitted-grid edits reject before dirty state, selection or history',
     () {
       final table = WmlTable(

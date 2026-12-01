@@ -450,6 +450,7 @@ class LaidOutBox {
     this.tableCol,
     this.tableGridCol,
     this.tableRowGeometry,
+    this.tableAvailableWidth,
     this.tableCellInsetLeft = 0,
     this.tableCellInsetRight = 0,
     this.frame,
@@ -517,6 +518,9 @@ class LaidOutBox {
   /// Visible [tableRow] and paragraph ownership resolve to the merge origin;
   /// row selection and insertion still need the actual row on this page.
   ({int row, double y, double height})? tableRowGeometry;
+
+  /// Width of the enclosing column, frame, or cell before sizing this table.
+  double? tableAvailableWidth;
 
   /// Horizontal inset of the painted cell from its logical grid slot.
   final double tableCellInsetLeft;
@@ -2784,6 +2788,41 @@ class WordLayoutEngine {
       .map((cell) => WordTree.paragraphs(cell.blocks).length)
       .fold(0, (count, length) => count + length);
 
+  /// Fits table content using the same font, tab and inline-object metrics
+  /// as the rendered document.
+  void autoFitTableContents(
+    WmlTable table,
+    WmlSection section, {
+    required double contentWidth,
+  }) {
+    WordTable.autoFit(
+      table,
+      WordTableAutoFit.contents,
+      contentWidth: contentWidth,
+      measureBlock: (block) {
+        if (block is! WmlParagraph) return null;
+        var width = 0.0;
+        _layoutParagraph(
+          block,
+          section,
+          [],
+          [],
+          [],
+          0,
+          0,
+          0,
+          originX: 0,
+          maxWidthOverride: contentWidth,
+          allowBreak: false,
+          measureBody: true,
+          wrapText: false,
+          onIntrinsicWidth: (value) => width = value,
+        );
+        return width;
+      },
+    );
+  }
+
   List<double> _columnWidths(
     WmlTable table,
     WmlSection section, [
@@ -2840,6 +2879,7 @@ class WordLayoutEngine {
     bool measureBody = false,
     bool wrapText = true,
     bool fitText = false,
+    void Function(double)? onIntrinsicWidth,
   }) {
     wrapText = wrapText && !fitText;
     if (!measureBody && !_breakCacheReadable) {
@@ -2905,6 +2945,10 @@ class WordLayoutEngine {
         listLabel == null &&
         !paragraph.properties.pageNumberField &&
         paragraph.properties.noteId == null) {
+      if (onIntrinsicWidth != null) {
+        onIntrinsicWidth(0);
+        return (y: y, pageIndex: pageIndex);
+      }
       if (!measureBody) _breakCache[paragraph] = null;
       final lineExtent = paragraph.properties.spacingBefore + lineHeight;
       final gap = lineExtent + paragraph.properties.spacingAfter;
@@ -2950,7 +2994,7 @@ class WordLayoutEngine {
     }
     // Table cells and frames (laid out without page breaks) use a wider em
     // so the painted text stays inside their border.
-    final double em = allowBreak || measureBody
+    final double em = allowBreak || (measureBody && onIntrinsicWidth == null)
         ? fallbackWidthFactor
         : math.max(fallbackWidthFactor, 0.72);
     final runIndex = _LayoutRunIndex(paragraph);
@@ -3248,7 +3292,7 @@ class WordLayoutEngine {
         ? cachedBreaks.lines
         : null;
     if (reusedBreaks != null) WordIncrementalLayoutStats.breaksReused++;
-    final hyphenationOffsets = reusedBreaks != null
+    final hyphenationOffsets = reusedBreaks != null || onIntrinsicWidth != null
         ? const <int>[]
         : _layoutDoc?.autoHyphenation == true &&
               paragraph.properties.suppressAutoHyphens != true
@@ -3315,6 +3359,19 @@ class WordLayoutEngine {
                     ? null
                     : measuredRuns,
               );
+    if (onIntrinsicWidth != null) {
+      var width = 0.0;
+      final right = math.max(0.0, paragraph.properties.indent.right);
+      for (final (index, line) in broken.indexed) {
+        final left = math.max(
+          0.0,
+          textLeft + (index == 0 ? firstLineShift : 0),
+        );
+        width = math.max(width, left + line.width + right);
+      }
+      onIntrinsicWidth(width);
+      return (y: y, pageIndex: pageIndex);
+    }
     if (_recorder != null &&
         !measureBody &&
         !wrapsFrames &&
@@ -3994,6 +4051,7 @@ class WordLayoutEngine {
     final firstPage = pages.length;
     final firstFrame = currentFrames.length;
     final List<double> cols = _columnWidths(table, section, maxWidthOverride);
+    final availableWidth = maxWidthOverride ?? section.contentWidth;
     // Word tables occupy their row boxes in the surrounding story flow.
     // Keep the editor's spacing for tables authored without a DOCX source.
     final imported = table.properties.sourcePropertiesXml != null;
@@ -4209,6 +4267,7 @@ class WordLayoutEngine {
           tableX,
           tableWidth,
           flow?.sectionIndex ?? 0,
+          availableWidth: availableWidth,
           spacing: spacing,
           borderCascade: borderCascade,
           repeatHeader: repeatHeader,
@@ -4586,6 +4645,7 @@ class WordLayoutEngine {
                 tableRow: rowIndex,
                 tableCol: c,
                 tableGridCol: gridCol,
+                tableAvailableWidth: availableWidth,
               ),
             );
           }

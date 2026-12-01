@@ -501,8 +501,8 @@ python3 tool/office-validation/test_writer_shared_borders_live.py \
   [Word row spacing compatibility rules](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/6258617e-410c-4d38-898e-b9cda572b9fa)
 - Microsoft Word 16.111.1 reported a 24-point gap for a native value of 240.
   Poppler measured the 24-point inner and outer gaps in rendered Word and
-  CrispOffice PDFs. AutoFit expansion, matching distinct row overrides inside
-  existing text margins, and independent outer table borders remain open.
+  CrispOffice PDFs. Matching distinct row overrides inside existing text
+  margins and independent outer table borders remain open.
 
 The engine test writes `crisp-baseline.pdf` and `crisp-spacing.pdf` when
 `CRISP_WRITER_SPACING_DIR` is set. The live comparison also takes a
@@ -1348,15 +1348,40 @@ with `CRISP_WRITER_SHARED_BORDER_DIR`. Run
 `tool/office-validation/test_writer_shared_borders_live.py --odt-spaced-borders`
 to compare CrispOffice PDF with LibreOffice rendering and resave output.
 
+### AutoFit commands and table width exchange
+
+- AutoFit to Contents uses the same shaped advances as the editor. It
+  measures existing hard lines, tabs, and inline pictures, includes cell
+  padding and spacing, and sizes merged cells across their logical columns.
+  It keeps the result within the enclosing story when the content is wider.
+- AutoFit to Window uses the selected table's section column or enclosing
+  cell and keeps the responsive 100% preference. Fixed Column Width records
+  the displayed grid, including an absolute grid already scaled to the page.
+  All three commands are available in the Home and Layout table groups.
+- DOCX retains the authored sizing mode and widths. Ordinary ODT retains
+  the measured absolute grid from AutoFit to Contents.
+  [DOCX preferred cell widths](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellwidth?view=openxml-3.0.1)
+- The content-fit fixture included unequal column widths, a merged heading,
+  pictures, and mixed row spacing. Its 230-point grid survived reopen in
+  DOCX and ODT. CrispOffice PDF and LibreOffice's renderings both measured
+  230 to 231 points across the painted table.
+- Passed 613 engine tests and 64 editor tests. The native macOS ribbon
+  test exercised all three commands and checked DOCX reopen and undo.
+
+Generate `autofit-contents.docx`, `autofit-contents.odt`, and the CrispOffice
+PDF through `test/word_table_appearance_test.dart` with
+`CRISP_WRITER_AUTOFIT_DIR`. Run
+`tool/office-validation/test_writer_table_appearance_live.py --autofit`.
+
 ### Next table milestones
 
 1. Cell text rotation. Implement rotated layout, selection, caret navigation,
    and PDF placement together, including rotated text in repeated header rows.
 2. Table styles and geometry. Audit the remaining `nil`, authored covered
    stroke, and right-to-left continuation differences across renderers.
-   Validate numeric spacing exchange with external writers. Match AutoFit
-   and mixed-spacing geometry in native tables and validate the remaining
-   sizing rules across apps.
+   Validate numeric spacing exchange with external writers. Implement
+   continuous content-driven AutoFit and refine the native preferred-width
+   and mixed-spacing rules across apps.
 3. Advanced table formulas. Extend editable ODT exchange to cross-table
    references, more functions, currency prefixes, documents with
    localized formula separators, Boolean values inside general arithmetic,

@@ -333,11 +333,31 @@ void main() {
     },
   );
 
+  for (final inherited in [false, true]) {
+    test(
+      'separating tables retain active cell borders, inherited=$inherited',
+      () async {
+        const border = 'fo:border="1pt solid #000000"';
+        final document = await OdtDocumentReader.readBytes(
+          _independentOdt(
+            defaultCellProperties: inherited ? border : '',
+            cellProperties: inherited ? '' : border,
+          ),
+        );
+        final table = document.sections.single.blocks.single as WmlTable;
+        expect(table.properties.separateCellBorders, isTrue);
+        expect(table.properties.borders, isTrue);
+        final copy = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        );
+        final reopened = copy.sections.single.blocks.single as WmlTable;
+        expect(reopened.properties.separateCellBorders, isTrue);
+        expect(reopened.properties.borderWidth, 1);
+      },
+    );
+  }
+
   final activeStyles = <String, Uint8List Function()>{
-    'inherited cell border': () =>
-        _independentOdt(defaultCellProperties: 'fo:border="1pt solid #000000"'),
-    'cell border': () =>
-        _independentOdt(cellProperties: 'fo:border="1pt solid #000000"'),
     'covered cell border': () => _independentOdt(
       coveredCellProperties: 'fo:border-left="1pt solid #000000"',
     ),

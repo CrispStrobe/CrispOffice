@@ -485,6 +485,7 @@ LaidOutBox _noteBox(
     tableRow: b.tableRow,
     tableCol: b.tableCol,
     tableGridCol: b.tableGridCol,
+    tableAvailableWidth: b.tableAvailableWidth,
     tableCellInsetLeft: b.tableCellInsetLeft,
     tableCellInsetRight: b.tableCellInsetRight,
     // Keep a zero-height record when this visible merge fragment has no

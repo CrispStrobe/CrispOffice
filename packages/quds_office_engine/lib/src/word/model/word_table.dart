@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:intl/intl.dart';
 
 import '../properties/wml_properties.dart';
@@ -928,15 +930,19 @@ abstract final class WordTable {
     }
   }
 
-  /// autoFit API.
   static void autoFit(
     WmlTable table,
     WordTableAutoFit mode, {
     double contentWidth = 451,
+    double? Function(WmlBlock)? measureBlock,
   }) {
     switch (mode) {
       case WordTableAutoFit.contents:
-        autoFitContents(table);
+        autoFitContents(
+          table,
+          contentWidth: contentWidth,
+          measureBlock: measureBlock,
+        );
       case WordTableAutoFit.window:
         autoFitWindow(table, contentWidth);
       case WordTableAutoFit.fixed:
@@ -945,63 +951,140 @@ abstract final class WordTable {
     table.properties.fixedLayout = mode == WordTableAutoFit.fixed;
   }
 
-  /// autoFitContents API.
-  static void autoFitContents(WmlTable table) {
+  /// Materializes the content widths on the existing logical grid.
+  static void autoFitContents(
+    WmlTable table, {
+    double contentWidth = double.infinity,
+    double? Function(WmlBlock)? measureBlock,
+  }) {
     _assertNoRowOmissions(table);
-    final int cols = columnCount(table);
-    if (cols <= 0) {
-      return;
-    }
-    while (table.grid.length < cols) {
-      table.grid.add(120);
-    }
-    if (table.grid.length > cols) {
-      table.grid.removeRange(cols, table.grid.length);
-    }
-    for (int c = 0; c < cols; c++) {
-      var widest = 36.0;
-      for (final WmlTableRow row in table.rows) {
-        if (c >= row.cells.length) {
-          continue;
-        }
-        for (final WmlBlock block in WordTree.visibleBlocks(
-          row.cells[c].blocks,
-        )) {
-          if (block is WmlParagraph) {
-            final double estimate = block.text.length * 6.2 + 14;
-            if (estimate > widest) {
-              widest = estimate;
-            }
+    final columns = columnCount(table);
+    if (columns == 0 || contentWidth <= 0 || contentWidth.isNaN) return;
+    final minimum = List<double>.filled(columns, 36);
+    final preferred = List<double>.filled(columns, 36);
+    final spans =
+        <({int start, int count, double minimum, double preferred})>[];
+    for (final row in table.rows) {
+      var column = 0;
+      final spacing = twipsToPoints(
+        cellSpacingTwips(table, row: row).clamp(0, 32767),
+      );
+      for (final (index, cell) in row.cells.indexed) {
+        final count = spanOf(cell);
+        final horizontalInsets =
+            cell.resolveInsets(table.properties.cellInsets).horizontal +
+            spacing *
+                (2 +
+                    (index == 0 ? 1 : 0) +
+                    (index == row.cells.length - 1 ? 1 : 0));
+        var width = 0.0;
+        if (cell.vMerge != WmlVMerge.cont) {
+          for (final block in WordTree.visibleBlocks(cell.blocks)) {
+            final measured =
+                measureBlock?.call(block) ?? _estimateAutoFitBlock(block);
+            if (measured.isFinite) width = math.max(width, measured);
           }
         }
+        final floor = horizontalInsets + 1;
+        final desired = horizontalInsets + math.max(1, width);
+        if (count == 1) {
+          minimum[column] = math.max(minimum[column], floor);
+          preferred[column] = math.max(preferred[column], desired);
+        } else {
+          spans.add((
+            start: column,
+            count: count,
+            minimum: floor,
+            preferred: desired,
+          ));
+        }
+        column += count;
       }
-      table.grid[c] = widest.clamp(36, 360);
-      for (final WmlTableRow row in table.rows) {
-        if (c < row.cells.length) {
-          row.cells[c].width = table.grid[c];
+    }
+
+    spans.sort((a, b) {
+      final order = a.count.compareTo(b.count);
+      return order == 0 ? a.start.compareTo(b.start) : order;
+    });
+    void satisfy(List<double> widths, int start, int count, double required) {
+      var deficit = required;
+      for (var c = start; c < start + count; c++) {
+        deficit -= widths[c];
+      }
+      if (deficit <= 0) return;
+      final share = deficit / count;
+      for (var c = start; c < start + count; c++) {
+        widths[c] += share;
+      }
+    }
+
+    for (final span in spans) {
+      satisfy(minimum, span.start, span.count, span.minimum);
+      satisfy(preferred, span.start, span.count, span.preferred);
+    }
+    for (var c = 0; c < columns; c++) {
+      preferred[c] = math.max(preferred[c], minimum[c]);
+    }
+    final total = preferred.fold(0.0, (sum, width) => sum + width);
+    if (total > contentWidth) {
+      final base = minimum.fold(0.0, (sum, width) => sum + width);
+      if (base < contentWidth) {
+        final scale = (contentWidth - base) / (total - base);
+        for (var c = 0; c < columns; c++) {
+          preferred[c] = minimum[c] + (preferred[c] - minimum[c]) * scale;
+        }
+      } else {
+        for (var c = 0; c < columns; c++) {
+          preferred[c] = minimum[c] * contentWidth / base;
         }
       }
     }
+    table.grid
+      ..clear()
+      ..addAll(preferred);
+    autoFitFixed(table);
   }
 
-  /// autoFitWindow API.
+  static double _estimateAutoFitBlock(WmlBlock block) => switch (block) {
+    WmlParagraph() =>
+      block.text
+          .split(RegExp(r'[\r\n]'))
+          .fold(0.0, (width, line) => math.max(width, line.length * 6.2)),
+    WmlTable() => gridWidth(block),
+    WmlFrame() => block.width,
+    WmlVisual() => block.visual.width,
+    _ => 0,
+  };
+
   static void autoFitWindow(WmlTable table, double contentWidth) {
     _assertNoRowOmissions(table);
-    final int cols = columnCount(table);
-    if (cols <= 0 || contentWidth <= 0) {
-      return;
+    final columns = columnCount(table);
+    if (columns == 0 || !contentWidth.isFinite || contentWidth <= 0) return;
+    final weights = <double>[
+      for (var c = 0; c < columns; c++)
+        if (c < table.grid.length &&
+            table.grid[c].isFinite &&
+            table.grid[c] > 0)
+          table.grid[c]
+        else
+          contentWidth / columns,
+    ];
+    final total = weights.fold(0.0, (sum, width) => sum + width);
+    final floor = math.min(24.0, contentWidth / columns);
+    final shares = [for (final width in weights) width / total * contentWidth];
+    if (shares.any((width) => width < floor)) {
+      final extra = shares.fold(
+        0.0,
+        (sum, width) => sum + math.max(0, width - floor),
+      );
+      final scale = extra == 0 ? 0.0 : (contentWidth - floor * columns) / extra;
+      for (var c = 0; c < columns; c++) {
+        shares[c] = floor + math.max(0, shares[c] - floor) * scale;
+      }
     }
-    while (table.grid.length < cols) {
-      table.grid.add(contentWidth / cols);
-    }
-    if (table.grid.length > cols) {
-      table.grid.removeRange(cols, table.grid.length);
-    }
-    final double total = gridWidth(table);
-    final double scale = total <= 0 ? 1 : contentWidth / total;
-    for (int i = 0; i < table.grid.length; i++) {
-      table.grid[i] = (table.grid[i] * scale).clamp(24, contentWidth);
-    }
+    table.grid
+      ..clear()
+      ..addAll(shares);
     autoFitFixed(table);
   }
 

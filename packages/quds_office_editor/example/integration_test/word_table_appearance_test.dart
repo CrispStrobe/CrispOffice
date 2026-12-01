@@ -175,6 +175,39 @@ void main() {
     word.undo();
     expect(cell.fillColor, isNull);
 
+    Future<void> tapAutoFit(String name) async {
+      final button = find.byTooltip(name);
+      await Scrollable.ensureVisible(tester.element(button), alignment: 0.5);
+      await _frames(tester);
+      expect(button.hitTestable(), findsOneWidget);
+      await tester.tap(button.hitTestable());
+      await _frames(tester);
+    }
+
+    await tapAutoFit('Window');
+    expect(table.properties.preferredWidthPercent, 100);
+    expect(WordTable.gridWidth(table), closeTo(section.contentWidth, 0.01));
+    await tapAutoFit('Fixed');
+    expect(table.properties.fixedLayout, isTrue);
+    expect(table.properties.preferredWidthPercent, isNull);
+    await tapAutoFit('Contents');
+    expect(table.properties.fixedLayout, isFalse);
+    expect(WordTable.gridWidth(table), lessThan(section.contentWidth / 2));
+    final contentFit = WordDeserializer()
+        .readBytes(word.saveBytes())
+        .sections
+        .single
+        .blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(contentFit.properties.fixedLayout, isFalse);
+    expect(
+      WordTable.gridWidth(contentFit),
+      closeTo(WordTable.gridWidth(table), 0.05),
+    );
+    word.undo();
+    expect(table.properties.fixedLayout, isTrue);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await _frames(tester);
   });
