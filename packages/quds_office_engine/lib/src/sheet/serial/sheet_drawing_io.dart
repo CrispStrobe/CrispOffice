@@ -17,11 +17,27 @@ import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/sml_workbook.dart';
 
+typedef _SourcePicture = ({
+  PackageRelationship relationship,
+  PackagePart media,
+  Uint8List mediaBytes,
+});
+
+typedef _SourcePictureDrawing = ({
+  PackagePart part,
+  Uint8List markup,
+  String projection,
+  List<SmlDrawing> drawings,
+  List<_SourcePicture> pictures,
+});
+
 /// SpreadsheetML drawings (`xdr:wsDr` / `xdr:oneCellAnchor`).
 abstract final class SheetDrawingIo {
   /// pictureUri API.
   static const String pictureUri =
       'http://schemas.openxmlformats.org/drawingml/2006/picture';
+
+  static final _sourcePictureDrawings = Expando<_SourcePictureDrawing>();
 
   /// syncSheet API.
   static void syncSheet(
@@ -32,6 +48,7 @@ abstract final class SheetDrawingIo {
     SmlWorkbook? workbook,
   }) {
     if (sheet.drawings.isEmpty) {
+      _sourcePictureDrawings[sheet] = null;
       return;
     }
     final RelationshipCollection sheetRels = package.relationshipsFor(sheetUri);
@@ -53,6 +70,11 @@ abstract final class SheetDrawingIo {
     final RelationshipCollection drawingRels = package.relationshipsFor(
       drawingUri,
     );
+    if (found.targetMode == RelationshipTargetMode.internal &&
+        _retainsPictureDrawing(sheet, package, drawingUri, drawingRels)) {
+      return;
+    }
+    _sourcePictureDrawings[sheet] = null;
     final List<String> embedIds = <String>[];
     var mediaIndex = 1;
     var chartIndex = 1;
@@ -187,6 +209,46 @@ abstract final class SheetDrawingIo {
     );
   }
 
+  static bool _retainsPictureDrawing(
+    SmlWorksheet sheet,
+    OpcPackage package,
+    String drawingUri,
+    RelationshipCollection relationships,
+  ) {
+    final source = _sourcePictureDrawings[sheet];
+    if (source == null ||
+        sheet.drawings.length != source.drawings.length ||
+        !identical(package.getPart(drawingUri), source.part) ||
+        !identical(source.part.bytesView, source.markup)) {
+      return false;
+    }
+
+    for (var index = 0; index < sheet.drawings.length; index++) {
+      final drawing = sheet.drawings[index];
+      final picture = source.pictures[index];
+      final link = picture.relationship;
+      if (!identical(drawing, source.drawings[index]) ||
+          !drawing.visual.isPicture ||
+          !identical(relationships.byId(link.id), link) ||
+          !identical(package.getPart(picture.media.uri), picture.media) ||
+          !identical(picture.media.bytesView, picture.mediaBytes)) {
+        return false;
+      }
+      final bytes = drawing.visual.imageBytes;
+      if (bytes == null || bytes.length != picture.mediaBytes.length) {
+        return false;
+      }
+      for (var offset = 0; offset < bytes.length; offset++) {
+        if (bytes[offset] != picture.mediaBytes[offset]) return false;
+      }
+    }
+
+    // Compare the editable anchor, name, and picture adjustments using the
+    // normal writer. Preserve the native transform and extension markup when
+    // the editable projection and embedded images have not changed.
+    return _drawingXml(sheet, const []) == source.projection;
+  }
+
   /// Native charts are reusable while their editable projection is unchanged.
   /// Optional names calculate a rename snapshot without mutating the drawing.
   static String chartState(
@@ -239,6 +301,7 @@ abstract final class SheetDrawingIo {
     String sheetUri, {
     List<String> themeColors = const [],
   }) {
+    _sourcePictureDrawings[sheet] = null;
     final PackageRelationship? rel = package
         .relationshipsFor(sheetUri)
         .firstByType(RelationshipTypes.drawing);
@@ -250,22 +313,47 @@ abstract final class SheetDrawingIo {
     if (part == null) {
       return;
     }
+    final (:drawings, :pictures, :anchorCount) = _parse(
+      part.readText(),
+      package,
+      drawingUri,
+      sheet,
+      themeColors,
+    );
     sheet.drawings
       ..clear()
-      ..addAll(
-        _parse(part.readText(), package, drawingUri, sheet, themeColors),
+      ..addAll(drawings);
+    if (rel.targetMode == RelationshipTargetMode.internal &&
+        pictures.isNotEmpty &&
+        pictures.length == anchorCount &&
+        pictures.length == drawings.length) {
+      _sourcePictureDrawings[sheet] = (
+        part: part,
+        markup: part.bytesView,
+        projection: _drawingXml(sheet, const []),
+        drawings: drawings,
+        pictures: pictures,
       );
+    }
   }
 
-  static List<SmlDrawing> _parse(
+  static ({
+    List<SmlDrawing> drawings,
+    List<_SourcePicture> pictures,
+    int anchorCount,
+  })
+  _parse(
     String xml,
     OpcPackage package,
     String drawingUri,
     SmlWorksheet sheet,
     List<String> themeColors,
   ) {
-    final List<SmlDrawing> out = <SmlDrawing>[];
+    final drawings = <SmlDrawing>[];
+    final pictures = <_SourcePicture>[];
+    final drawingRels = package.relationshipsFor(drawingUri);
     final XmlPullReader reader = XmlPullReader(xml);
+    var anchorCount = 0;
     String? embed;
     String? chartId;
     var cx = 0;
@@ -284,6 +372,7 @@ abstract final class SheetDrawingIo {
     final PictureAdjust adj = PictureAdjust();
     String name = 'Picture';
     void flush() {
+      anchorCount++;
       OfficeVisual? visual;
       String? sourceChartUri;
       ({String? sheet, SmlRange range})? values;
@@ -322,10 +411,9 @@ abstract final class SheetDrawingIo {
       final String? chartRel = chartId;
       final String? embedRel = embed;
       if (chartRel != null) {
-        final rels = package.relationshipsFor(drawingUri);
-        final rel = rels.byId(chartRel);
+        final rel = drawingRels.byId(chartRel);
         if (rel != null && rel.targetMode != RelationshipTargetMode.external) {
-          sourceChartUri = rels.resolve(rel);
+          sourceChartUri = drawingRels.resolve(rel);
         }
         final String? chartXml = _readChartPart(package, drawingUri, chartRel);
         if (chartXml != null) {
@@ -349,18 +437,32 @@ abstract final class SheetDrawingIo {
           }
         }
       } else if (embedRel != null) {
-        visual = _loadPicture(
-          package,
-          drawingUri,
-          embedRel,
-          name,
-          cx,
-          cy,
-          adj.copy(),
-        );
+        final link = drawingRels.byId(embedRel);
+        final media = link == null
+            ? null
+            : package.getPart(drawingRels.resolve(link));
+        if (media != null) {
+          visual = OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            title: name,
+            imageBytes: media.readBytes(),
+            width: cx > 0 ? DrawingmlVisualIo.emuToPoints(cx) : 240,
+            height: cy > 0 ? DrawingmlVisualIo.emuToPoints(cy) : 140,
+            picture: adj.copy(),
+          );
+          if (media.length > 0 &&
+              link!.type == RelationshipTypes.image &&
+              link.targetMode == RelationshipTargetMode.internal) {
+            pictures.add((
+              relationship: link,
+              media: media,
+              mediaBytes: media.bytesView,
+            ));
+          }
+        }
       }
       if (visual != null) {
-        out.add(
+        drawings.add(
           SmlDrawing(
             visual: visual,
             col: col,
@@ -476,7 +578,7 @@ abstract final class SheetDrawingIo {
           adj.lockAspect = lock != '0' && lock?.toLowerCase() != 'false';
       }
     }
-    return out;
+    return (drawings: drawings, pictures: pictures, anchorCount: anchorCount);
   }
 
   static void _applyTitleStyle(XmlElement? node, ChartDisplay display) {
@@ -1062,37 +1164,6 @@ abstract final class SheetDrawingIo {
         display: visual.chart,
       ),
     };
-  }
-
-  static OfficeVisual? _loadPicture(
-    OpcPackage package,
-    String drawingUri,
-    String relationshipId,
-    String name,
-    int cx,
-    int cy,
-    PictureAdjust adj,
-  ) {
-    final PackageRelationship? rel = package
-        .relationshipsFor(drawingUri)
-        .byId(relationshipId);
-    if (rel == null) {
-      return null;
-    }
-    final PackagePart? part = package.getPart(
-      package.relationshipsFor(drawingUri).resolve(rel),
-    );
-    if (part == null) {
-      return null;
-    }
-    return OfficeVisual(
-      kind: OfficeVisualKind.picture,
-      title: name,
-      imageBytes: part.readBytes(),
-      width: cx > 0 ? DrawingmlVisualIo.emuToPoints(cx) : 240,
-      height: cy > 0 ? DrawingmlVisualIo.emuToPoints(cy) : 140,
-      picture: adj,
-    );
   }
 
   static String? _readChartPart(
