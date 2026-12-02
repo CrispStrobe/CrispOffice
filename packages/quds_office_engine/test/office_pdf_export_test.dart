@@ -4161,7 +4161,7 @@ void main() {
     }
   });
 
-  test('fitted Calibri landscape rows project cached heights and borders', () {
+  test('fitted Calibri landscape projects rows, borders, and footer', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="2">
@@ -4187,6 +4187,7 @@ void main() {
         orientation: SmlPageOrientation.landscape,
         fitToPage: true,
       )
+      ..headerFooter = SmlHeaderFooter(footerLeft: '&8&F')
       ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
       ..setColumnWidth(0, 430)
       ..setColumnWidth(1, 430)
@@ -4226,7 +4227,9 @@ void main() {
         SmlWorkbook(sheets: [sheet], styles: styles),
       ),
     );
-    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(book, workbookFileName: 'Footer.xlsx'),
+    );
     expect(pdf.pageCount, 1);
     final marks = pdf
         .displayList(0)
@@ -4237,6 +4240,21 @@ void main() {
     expect(marks, hasLength(7));
     final scale = marks.first.size / 11;
     expect(scale, closeTo(.75, .001));
+    final filename = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .singleWhere((mark) => mark.text == 'F');
+    final setup = book.firstSheet.pageSetup!;
+    expect(
+      filename.x,
+      closeTo((setup.marginLeftIn * 72 / scale).ceil() * scale, .01),
+    );
+    final footerEdge = pdf.pageAt(0).height - setup.footerMarginIn * 72;
+    expect(
+      filename.y + filename.size,
+      closeTo(((footerEdge / scale).floor() - 3) * scale, .01),
+    );
     const heights = [28, 28, 24, 15, 13, 14];
     for (final (index, height) in heights.indexed) {
       expect(marks[index + 1].y - marks[index].y, closeTo(height * scale, .01));

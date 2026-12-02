@@ -4130,8 +4130,22 @@ abstract final class OfficePdfExport {
                       run.style.size == 10 &&
                       run.style.family?.toLowerCase() == 'aptos narrow',
                 );
+            // The fitted Calibri sheet prints an 8-point footer on the
+            // same whole-point grid, including its glyph advances.
+            final fittedCalibriFooter =
+                fittedCalibriLandscape &&
+                footer &&
+                textScale < 1 &&
+                hf?.alignWithMargins == true &&
+                lines.length == 1 &&
+                lines.single.every(
+                  (run) =>
+                      run.style.size == 8 &&
+                      run.style.family?.toLowerCase() == 'calibri',
+                );
             final nativeScale =
                 nativeDefaultFooter ||
+                    fittedCalibriFooter ||
                     minimumFitCenteredFooter ||
                     fittedRightHeader ||
                     nativeArialPageBands ||
@@ -4186,6 +4200,17 @@ abstract final class OfficePdfExport {
                       2 => (pageW - headerRight).floor() - totalWidth,
                       _ => headerLeft.floorToDouble() + 1,
                     }
+                  : fittedCalibriFooter
+                  ? switch (slot) {
+                      1 =>
+                        ((pageW - totalWidth) / (2 * textScale)).floor() *
+                            textScale,
+                      2 =>
+                        ((pageW - headerRight) / textScale).floor() *
+                                textScale -
+                            totalWidth,
+                      _ => (headerLeft / textScale).ceil() * textScale,
+                    }
                   : minimumFitCenteredFooter
                   ? ((pageW - totalWidth) / (2 * textScale) + 1e-9).floor() *
                         textScale
@@ -4234,6 +4259,8 @@ abstract final class OfficePdfExport {
                   x,
                   nativeDefaultFooter
                       ? edge.floorToDouble() - 4
+                      : fittedCalibriFooter
+                      ? ((edge / textScale).floor() - 3) * textScale
                       : minimumFitCenteredFooter
                       // The 12-point footer leaves five native printer
                       // points below the baseline before fit scaling.
