@@ -25,6 +25,7 @@ import '../styles/sml_styles.dart';
 import 'sheet_drawing_io.dart';
 
 part 'sheet_package_fidelity.dart';
+part 'sheet_strict_import.dart';
 
 // Native files store automatic heights as high as 409.6 points. A
 // points/pixels round trip can move that value by a few floating-point units.
@@ -125,6 +126,13 @@ class SheetDeserializer {
   /// read API.
   SmlWorkbook read(OpcPackage package) {
     package.assertUnsignedForEditing();
+    final workbook = package.getPart('/xl/workbook.xml');
+    var workbookXml = workbook?.readText();
+    if (workbook != null &&
+        workbookXml != null &&
+        _convertStrictSpreadsheet(package, workbook, workbookXml)) {
+      workbookXml = workbook.readText();
+    }
     final SharedStringTable sst =
         package.getPart('/xl/sharedStrings.xml') == null
         ? SharedStringTable()
@@ -153,14 +161,12 @@ class SheetDeserializer {
       styles: styles,
       properties: OfficeDocumentProperties.fromPackage(package),
     );
-    final PackagePart? wb = package.getPart('/xl/workbook.xml');
-    if (wb == null) {
+    if (workbookXml == null) {
       return book;
     }
     final RelationshipCollection rels = package.relationshipsFor(
       '/xl/workbook.xml',
     );
-    final workbookXml = wb.readText();
     final XmlPullReader reader = XmlPullReader(workbookXml);
     var foundWorkbookView = false;
     while (reader.next()) {
@@ -176,6 +182,7 @@ class SheetDeserializer {
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'workbookPr' &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.depth == 2) {
         final setting = reader.getAttribute('date1904');
         book.uses1904Dates = setting == '1' || setting == 'true';
@@ -202,7 +209,15 @@ class SheetDeserializer {
           sheet.sourcePartUri = uri;
           final PackagePart? part = package.getPart(uri);
           if (part != null) {
-            _readSheet(part.readText(), sheet, sst, package, uri, styles);
+            _readSheet(
+              part.readText(),
+              sheet,
+              sst,
+              package,
+              uri,
+              styles,
+              uses1904Dates: book.uses1904Dates,
+            );
           }
         }
       }
@@ -482,8 +497,9 @@ class SheetDeserializer {
     SharedStringTable sst,
     OpcPackage package,
     String sheetUri,
-    SmlStyleSheet? styles,
-  ) {
+    SmlStyleSheet? styles, {
+    required bool uses1904Dates,
+  }) {
     final XmlPullReader reader = XmlPullReader(
       xml,
       preserveTextCarriageReturns: true,
@@ -1278,6 +1294,10 @@ class SheetDeserializer {
             ..sourceRichString = sst.richAt(index);
         } else if (valueType == 'b') {
           current.value = text == '1' || text.toLowerCase() == 'true';
+        } else if (valueType == 'd') {
+          final serial = _isoDateSerial(text, uses1904Dates);
+          current.value = serial ?? text;
+          if (serial == null) current.type = SmlCellType.string;
         } else if (valueType == 'str' ||
             valueType == 'inlineStr' ||
             valueType == 'e') {

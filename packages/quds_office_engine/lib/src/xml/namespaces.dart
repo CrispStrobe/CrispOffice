@@ -16,6 +16,9 @@ abstract final class OfficeNamespaces {
   static const String officeRelationshipsOfficeDocument =
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument';
 
+  /// Base URI shared by Strict Open XML namespace and relationship names.
+  static const String strictBase = 'http://purl.oclc.org/ooxml';
+
   /// WordprocessingML (`w:`).
   static const String w =
       'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
