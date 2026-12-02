@@ -50,7 +50,7 @@ class _PdfModel extends StudioOcrModel {
     required String packageId,
     required Iterable<int> pages,
     required Object owner,
-    required void Function(int page, String? text) onPage,
+    required void Function(int page, StudioPdfOcrPage? result) onPage,
     bool forceRaster = false,
   }) async {
     requested = pages.toList();
@@ -58,7 +58,19 @@ class _PdfModel extends StudioOcrModel {
     raster = forceRaster;
     runningOwner = owner;
     expect(await readBytes(), [1, 2]);
-    onPage(requested.first, 'Meeting in Zürich');
+    onPage(requested.first, (
+      text: 'Meeting in Zürich',
+      lines: [
+        (
+          text: 'Meeting in Zürich',
+          x: 50.0,
+          y: 120.0,
+          dx: 240.0,
+          dy: 0.0,
+          height: 12.0,
+        ),
+      ],
+    ));
     started.complete();
     await done.future;
   }
@@ -122,5 +134,9 @@ void main() {
     );
     expect(text.readOnly, isTrue);
     expect(text.controller!.text, 'Page 2\nMeeting in Zürich');
+    expect(
+      find.byKey(const ValueKey('pdf-ocr-save-searchable')),
+      findsOneWidget,
+    );
   });
 }

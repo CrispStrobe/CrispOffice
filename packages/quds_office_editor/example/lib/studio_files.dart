@@ -668,6 +668,7 @@ abstract final class StudioFiles {
     required Uint8List bytes,
     required String fileName,
     bool ensureExtension = false,
+    String? sourcePath,
     void Function(StudioSaveStage stage)? onStage,
   }) async {
     final String ext = fileName.split('.').last;
@@ -686,7 +687,14 @@ abstract final class StudioFiles {
     }
     onStage?.call(StudioSaveStage.writing);
     final destination = ensureExtension ? withExtension(path, fileName) : path;
-    await File(destination).writeAsBytes(bytes, flush: true);
+    final target = File(destination);
+    if (sourcePath != null &&
+        await target.exists() &&
+        await File(sourcePath).exists() &&
+        await FileSystemEntity.identical(target.path, sourcePath)) {
+      throw StateError('Choose a different file for the exported copy');
+    }
+    await target.writeAsBytes(bytes, flush: true);
     return true;
   }
 

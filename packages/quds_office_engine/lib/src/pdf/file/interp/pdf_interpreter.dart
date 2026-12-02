@@ -2263,6 +2263,34 @@ class _Frame {
   /// A rotated baseline is different: the showing is one word. Splitting it
   /// draws upright letters along a diagonal and breaks Arabic joining.
   void _emitText(String text, List<int> codes, List<String> glyphs) {
+    if (textRender == 3) {
+      // Horizontal text scaling changes the advance, not the height.
+      final matrix = ctm.copy()
+        ..multiply(
+          textMatrix.a,
+          textMatrix.b,
+          textMatrix.c,
+          textMatrix.d,
+          textMatrix.e,
+          textMatrix.f,
+        );
+      final (x, y) = matrix.map(0, rise);
+      final height =
+          fontSize.abs() * math.sqrt(matrix.c * matrix.c + matrix.d * matrix.d);
+      final advance = _textWidth(codes);
+      textMatrix.multiply(1, 0, 0, 1, advance, 0);
+      _recordText(
+        text,
+        x: x - page.cropBox.llx,
+        y: page.cropBox.ury - y - height,
+        width:
+            advance.abs() *
+            math.sqrt(matrix.a * matrix.a + matrix.b * matrix.b),
+        height: height,
+        angle: math.atan2(-matrix.b, matrix.a),
+      );
+      return;
+    }
     final ({double x, double y, double size}) start = _textDraw();
     final double totalW = _textWidth(codes);
     final double renderedW = fontSize.abs() < 1e-9

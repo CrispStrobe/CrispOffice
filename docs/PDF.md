@@ -509,8 +509,15 @@ training data keeps that model out of the Downloads catalog.
 [Upstream issue](https://github.com/microsoft/unilm/issues/1620).
 
 The worker processes a temporary snapshot one page at a time and removes
-the snapshot after completion or cancellation. A positioned searchable text
-layer in a PDF copy remains a separate roadmap item.
+the temporary file after completion or cancellation. **Save searchable PDF**
+appends an invisible Unicode text layer to a copy. Existing page content,
+links and document metadata are carried through the original PDF revision.
+Only recognized lines with positions are added, and regions with existing
+selectable text are skipped. The source stays open and can be saved separately.
+
+Word-level placement for skewed lines, multi-column reading order and PDF/A
+conformance testing remain roadmap items. The copy adds a PDF revision,
+which can affect certification of signed documents.
 
 ### 8.3 Out of Phase 6
 

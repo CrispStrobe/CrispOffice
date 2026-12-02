@@ -1,10 +1,13 @@
 import 'package:flutter/foundation.dart';
+import 'package:quds_office_editor/quds_office_editor.dart' show PdfOcrLine;
 
 import 'studio_ocr_model_stub.dart'
     if (dart.library.io) 'studio_ocr_model_native.dart'
     as platform;
 
 final studioOcrModel = platform.createStudioOcrModel();
+
+typedef StudioPdfOcrPage = ({String text, List<PdfOcrLine> lines});
 
 const studioOcrModelId = 'lightonocr-2-q4';
 const studioOcrModelTitle = 'LightOnOCR 2 (Q4)';
@@ -257,7 +260,7 @@ abstract class StudioOcrModel extends ChangeNotifier {
     required String packageId,
     required Iterable<int> pages,
     required Object owner,
-    required void Function(int page, String? text) onPage,
+    required void Function(int page, StudioPdfOcrPage? result) onPage,
     bool forceRaster = false,
   }) => Future.error(UnsupportedError('PDF OCR unavailable'));
 

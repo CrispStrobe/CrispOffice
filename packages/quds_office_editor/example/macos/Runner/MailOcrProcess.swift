@@ -1,6 +1,20 @@
 import Darwin
 import Foundation
 
+struct PdfOcrPageResponse: Codable {
+  let text: String
+  let lines: [PdfOcrPositionedLine]
+}
+
+struct PdfOcrPositionedLine: Codable {
+  let text: String
+  let x: Double
+  let y: Double
+  let dx: Double
+  let dy: Double
+  let height: Double
+}
+
 struct MailOcrRequest: Codable {
   let model: String
   let pdf: Bool
@@ -28,7 +42,7 @@ struct MailOcrRequest: Codable {
 enum MailOcrProtocol {
   static let maxBytes = 8 * 1024 * 1024
   static let maxRequestBytes = 8192
-  static let maxResponseBytes = 65536
+  static let maxResponseBytes = 131072
 
   static func read(from stream: FileHandle, limit: Int) throws -> Data? {
     guard let header = try readExactly(4, from: stream) else { return nil }

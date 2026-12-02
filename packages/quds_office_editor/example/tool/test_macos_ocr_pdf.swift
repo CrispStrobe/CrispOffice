@@ -1,5 +1,5 @@
 // Run on macOS with:
-// xcrun swiftc ../macos/Runner/MailOcrWorker.swift test_macos_ocr_pdf.swift -o <test-binary>
+// xcrun swiftc ../macos/Runner/MailOcr{Worker,Process}.swift test_macos_ocr_pdf.swift -o <test-binary>
 import CoreGraphics
 import CoreText
 import Foundation
@@ -48,7 +48,7 @@ struct MailOcrPdfTest {
     try document.write(to: path)
     func page(_ index: Int, force: Bool = false) -> String? {
       worker.pdfPage(at: path.path, index: index, modelPath: "/missing", detectorPath: nil,
-                     tesseract: false, visualRtl: false, forceRaster: force)
+                     tesseract: false, visualRtl: false, forceRaster: force)?.text
     }
     precondition(page(0) == first)
     precondition(page(1) == nil)

@@ -288,7 +288,10 @@ void main() {
             expect(await File(snapshot!).readAsBytes(), bytes);
             final page = args['pdfPage'] as int;
             requests.add(page);
-            if (page == 1) return 'Scanned page';
+            if (page == 1) {
+              return '{"text":"Scanned page","lines":[{"text":"Scanned page",'
+                  '"x":10,"y":20,"dx":60,"dy":0,"height":14}]}';
+            }
             running.complete();
             await interrupted.future;
             return 'Cancelled page';
@@ -325,7 +328,7 @@ void main() {
       expect(model.installed, isTrue);
       expect(model.activePackageId, isNull);
       final owner = Object();
-      final recognized = <(int, String?)>[];
+      final recognized = <(int, StudioPdfOcrPage?)>[];
       final scan = model.recognizePdf(
         readBytes: () async => bytes,
         packageId: 'pdf-only',
@@ -341,7 +344,9 @@ void main() {
       model.cancelRecognition(owner);
       await scan;
       expect(requests, [1, 4]);
-      expect(recognized, [(1, 'Scanned page')]);
+      expect(recognized.single.$1, 1);
+      expect(recognized.single.$2?.text, 'Scanned page');
+      expect(recognized.single.$2?.lines.single.dx, 60);
       expect(await File(snapshot!).parent.exists(), isFalse);
       expect(model.scanReserved, isFalse);
       await model.removePackage('pdf-only');

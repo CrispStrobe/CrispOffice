@@ -3,7 +3,24 @@ import Foundation
 import ImageIO
 import PDFKit
 
+private final class RasterOcrLines {
+  var entries: [(String, CGRect)] = []
+}
+
 #if MAIL_OCR_HELPER
+private typealias OcrLineSink = @convention(c) (
+  UnsafeMutableRawPointer?, UnsafePointer<CChar>, Int32, Float, Float, Float, Float
+) -> Void
+
+private let collectOcrLine: OcrLineSink = { target, bytes, count, x, y, width, height in
+  guard let target else { return }
+  let collector = Unmanaged<RasterOcrLines>.fromOpaque(target).takeUnretainedValue()
+  let buffer = UnsafeRawBufferPointer(start: bytes, count: Int(count))
+  collector.entries.append((String(decoding: buffer, as: UTF8.self),
+                            CGRect(x: Double(x), y: Double(y),
+                                   width: Double(width), height: Double(height))))
+}
+
 @_silgen_name("crispoffice_line_ocr_init")
 private func lineOcrInit(_ detector: UnsafePointer<CChar>, _ recognizer: UnsafePointer<CChar>,
                          _ tesseract: Int32) -> OpaquePointer?
@@ -12,7 +29,8 @@ private func lineOcrFree(_ context: OpaquePointer)
 @_silgen_name("crispoffice_line_ocr_recognize")
 private func lineOcrRecognize(_ context: OpaquePointer, _ pixels: UnsafePointer<UInt8>,
                               _ width: Int32, _ height: Int32,
-                              _ pdfPage: Int32, _ length: UnsafeMutablePointer<Int32>) -> UnsafePointer<CChar>?
+                              _ pdfPage: Int32, _ length: UnsafeMutablePointer<Int32>,
+                              _ sink: OcrLineSink?, _ target: UnsafeMutableRawPointer?) -> UnsafePointer<CChar>?
 @_silgen_name("crispoffice_ocr_logical_rtl")
 private func logicalRtl(_ input: UnsafePointer<UInt16>, _ length: Int32,
                         _ output: UnsafeMutablePointer<UInt16>, _ capacity: Int32) -> Int32
@@ -151,23 +169,51 @@ final class MailOcrWorker {
   }
 
   func pdfPage(at path: String, index: Int, modelPath: String, detectorPath: String?,
-               tesseract: Bool, visualRtl: Bool, forceRaster: Bool) -> String? {
+               tesseract: Bool, visualRtl: Bool, forceRaster: Bool) -> PdfOcrPageResponse? {
     let url = URL(fileURLWithPath: path)
     guard index >= 0, let document = CGPDFDocument(url as CFURL),
           !document.isEncrypted, index < document.numberOfPages,
           let page = document.page(at: index + 1) else { return nil }
     let existing = PDFDocument(url: url)?.page(at: index)
-    if !forceRaster, let text = Self.embeddedText(existing, limit: Self.pdfTextUnits) { return text }
+    if !forceRaster, let text = Self.embeddedText(existing, limit: Self.pdfTextUnits) {
+      return PdfOcrPageResponse(text: text, lines: [])
+    }
     // Keep higher resolution for line-based recognition. Document models
     // already rescale input internally and retain the established bound.
     let side = detectorPath == nil ? Self.longestSide : Self.pdfLongestSide
+    let recognized = RasterOcrLines()
     if let image = Self.rasterize(page, longestSide: side, maxScale: 3),
        let scanned = text(from: image, modelPath: modelPath, detectorPath: detectorPath,
                           tesseract: tesseract, visualRtl: visualRtl,
-                          pdfPage: true) {
-      return scanned
+                          pdfPage: true, lines: recognized) {
+      let size = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+      let inverse = page.getDrawingTransform(.cropBox, rect: size, rotate: 0,
+                                             preserveAspectRatio: true).inverted()
+      let hasExistingText = existing?.string?.isEmpty == false
+      let lines = recognized.entries.compactMap { raw, bounds -> PdfOcrPositionedLine? in
+        let raster = CGRect(x: bounds.minX, y: size.height - bounds.maxY,
+                            width: bounds.width, height: bounds.height)
+        if hasExistingText,
+           let text = existing?.selection(for: raster.applying(inverse))?.string,
+           text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) {
+          return nil
+        }
+        guard let text = Self.normalizeLine(raw, visualRtl: tesseract && visualRtl) else {
+          return nil
+        }
+        let baseline = raster.minY + raster.height * 0.15
+        let start = CGPoint(x: raster.minX, y: baseline).applying(inverse)
+        let end = CGPoint(x: raster.maxX, y: baseline).applying(inverse)
+        let top = CGPoint(x: raster.minX, y: raster.maxY).applying(inverse)
+        return PdfOcrPositionedLine(text: text, x: start.x, y: start.y,
+                                    dx: end.x - start.x, dy: end.y - start.y,
+                                    height: hypot(top.x - start.x, top.y - start.y))
+      }
+      return PdfOcrPageResponse(text: scanned, lines: lines)
     }
-    return existing?.string.flatMap { Self.bounded($0, limit: Self.pdfTextUnits) }
+    guard let text = existing?.string,
+          let bounded = Self.bounded(text, limit: Self.pdfTextUnits) else { return nil }
+    return PdfOcrPageResponse(text: bounded, lines: [])
   }
 
   private static func embeddedText(_ page: PDFPage?, limit: Int = maxTextUnits) -> String? {
@@ -215,7 +261,7 @@ final class MailOcrWorker {
 
   private func text(from image: CGImage, modelPath: String,
                     detectorPath: String?, tesseract: Bool, visualRtl: Bool,
-                    pdfPage: Bool = false) -> String? {
+                    pdfPage: Bool = false, lines: RasterOcrLines? = nil) -> String? {
     let side = pdfPage ? Self.pdfLongestSide : Self.longestSide
     let limit = pdfPage ? Self.pdfTextUnits : Self.maxTextUnits
     guard image.width <= side, image.height <= side,
@@ -239,7 +285,9 @@ final class MailOcrWorker {
         if lineModel != nil { lineFiles = files }
       }
       guard let lineModel else { return nil }
-      output = lineOcrRecognize(lineModel, pixels, width, height, pdfPage ? 1 : 0, &length)
+      output = lineOcrRecognize(lineModel, pixels, width, height, pdfPage ? 1 : 0, &length,
+                                lines == nil ? nil : collectOcrLine,
+                                lines.map { Unmanaged.passUnretained($0).toOpaque() })
       #else
       _ = detectorPath
       return nil
@@ -251,19 +299,26 @@ final class MailOcrWorker {
     guard let text = output, length > 0, length <= 65_536 else { return nil }
     let buffer = UnsafeRawBufferPointer(start: text, count: Int(length))
     let decoded = String(decoding: buffer, as: UTF8.self)
-    #if MAIL_OCR_HELPER
     if visualRtl && tesseract {
-      return Self.bounded(decoded.split(separator: "\n").compactMap { line -> String? in
-        let input = Array(String(line).precomposedStringWithCompatibilityMapping.utf16)
-        guard !input.isEmpty else { return nil }
-        var reordered = [UInt16](repeating: 0, count: input.count * 3 + 8)
-        let length = logicalRtl(input, Int32(input.count), &reordered, Int32(reordered.count))
-        guard length > 0 else { return nil }
-        return String(decoding: reordered.prefix(Int(length)), as: UTF16.self)
+      return Self.bounded(decoded.split(separator: "\n").compactMap { line in
+        Self.normalizeLine(String(line), visualRtl: true)
       }.joined(separator: "\n"), limit: limit)
     }
-    #endif
     return Self.bounded(decoded, limit: limit)
+  }
+
+  private static func normalizeLine(_ value: String, visualRtl: Bool) -> String? {
+    #if MAIL_OCR_HELPER
+    if visualRtl {
+      let input = Array(value.precomposedStringWithCompatibilityMapping.utf16)
+      guard !input.isEmpty else { return nil }
+      var reordered = [UInt16](repeating: 0, count: input.count * 3 + 8)
+      let count = logicalRtl(input, Int32(input.count), &reordered, Int32(reordered.count))
+      guard count > 0 else { return nil }
+      return bounded(String(decoding: reordered.prefix(Int(count)), as: UTF16.self))
+    }
+    #endif
+    return bounded(value)
   }
 
   private static func bounded(_ value: String, limit: Int = maxTextUnits) -> String? {

@@ -103,8 +103,10 @@ extern "C" void crispoffice_line_ocr_free(void *context) {
     delete static_cast<LineOcr *>(context);
 }
 
+using LineSink = void (*)(void *, const char *, int, float, float, float, float);
+
 extern "C" const char *crispoffice_line_ocr_recognize(void *context, const uint8_t *rgba,
-    int width, int height, int pdfPage, int *length) {
+    int width, int height, int pdfPage, int *length, LineSink sink, void *target) {
     *length = 0;
     if (!context || !rgba || width < 1 || height < 1 ||
         width > maxSide || height > maxSide) return nullptr;
@@ -179,6 +181,15 @@ extern "C" const char *crispoffice_line_ocr_recognize(void *context, const uint8
             if (ocr.output.size() + size + 1 > maxOutput) break;
             if (!ocr.output.empty()) ocr.output.push_back('\n');
             ocr.output.append(text, size);
+            if (sink) {
+                const float x = std::clamp(box.x, 0.0f, float(width));
+                const float y = std::clamp(box.y, 0.0f, float(height));
+                const float right = std::clamp(box.x + box.w, x, float(width));
+                const float bottom = std::clamp(box.y + box.h, y, float(height));
+                if (right > x && bottom > y) {
+                    sink(target, text, size, x + left, y + top, right - x, bottom - y);
+                }
+            }
         }
         *length = static_cast<int>(ocr.output.size());
         return ocr.output.c_str();

@@ -33,6 +33,40 @@ void main() {
     return doc.save();
   }
 
+  test(
+    'OCR layer keeps the original revision and page paint with Unicode text',
+    () {
+      final bytes = writerPdf();
+      final font = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      const text = 'Zürich 東京 𐐷 مرحبا 2026';
+      final output = PdfOcrTextLayer.write(bytes, {
+        0: [(text: text, x: 34.0, y: 440.0, dx: 240.0, dy: 0.0, height: 15.0)],
+      }, font: font);
+      expect(output.sublist(0, bytes.length), bytes);
+      final reopened = PdfFile.open(output);
+      expect(reopened.info.title, 'PDF file test');
+      final page = reopened.displayList(0);
+      expect(page.issues, isEmpty);
+      expect(page.plainText, contains(text));
+      final line = page.runs.singleWhere((run) => run.text == text);
+      expect(line.x, closeTo(34, 0.001));
+      expect(line.width, closeTo(240, 0.001));
+      expect(line.height, closeTo(15, 0.001));
+      expect(
+        page.ops.whereType<PdfDrawText>().map((op) => op.text).join(),
+        'Hello PDF',
+      );
+      expect(
+        OfficeFind.inPdf(reopened, const OfficeFindOptions(query: '東京')),
+        hasLength(1),
+      );
+    },
+  );
+
   test('large ICC RGB page image renders under the general stream cap', () {
     const width = 5000;
     const height = 4500;

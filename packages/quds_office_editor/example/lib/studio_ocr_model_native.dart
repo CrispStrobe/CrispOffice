@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -7,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:quds_office_editor/quds_office_editor.dart' show PdfOcrLine;
 
 import 'studio_ocr_model.dart';
 
@@ -364,7 +366,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
     required String packageId,
     required Iterable<int> pages,
     required Object owner,
-    required void Function(int page, String? text) onPage,
+    required void Function(int page, StudioPdfOcrPage? result) onPage,
     bool forceRaster = false,
   }) async {
     if (!available ||
@@ -401,7 +403,9 @@ class NativeStudioOcrModel extends StudioOcrModel {
           pdfPage: page,
           forceRaster: forceRaster,
         );
-        if (!stop.isCompleted) onPage(page, text);
+        if (!stop.isCompleted) {
+          onPage(page, text == null ? null : _decodePdfPage(text));
+        }
       }
     } finally {
       try {
@@ -412,6 +416,22 @@ class NativeStudioOcrModel extends StudioOcrModel {
         releaseScan(owner);
       }
     }
+  }
+
+  StudioPdfOcrPage _decodePdfPage(String response) {
+    final page = jsonDecode(response) as Map<String, dynamic>;
+    final lines = <PdfOcrLine>[];
+    for (final line in page['lines'] as List<dynamic>) {
+      lines.add((
+        text: line['text'] as String,
+        x: (line['x'] as num).toDouble(),
+        y: (line['y'] as num).toDouble(),
+        dx: (line['dx'] as num).toDouble(),
+        dy: (line['dy'] as num).toDouble(),
+        height: (line['height'] as num).toDouble(),
+      ));
+    }
+    return (text: page['text'] as String, lines: lines);
   }
 
   Future<String?> _recognize(

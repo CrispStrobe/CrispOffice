@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -20,6 +21,7 @@ class StudioPdfOcrDialog extends StatefulWidget {
     required this.pageCount,
     required this.currentPage,
     required this.readBytes,
+    this.sourcePath,
   });
 
   final StudioOcrModel model;
@@ -28,6 +30,7 @@ class StudioPdfOcrDialog extends StatefulWidget {
   final int pageCount;
   final int currentPage;
   final Future<Uint8List> Function() readBytes;
+  final String? sourcePath;
 
   @override
   State<StudioPdfOcrDialog> createState() => _StudioPdfOcrDialogState();
@@ -37,6 +40,8 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
   late final _pages = TextEditingController(text: '${widget.currentPage + 1}');
   final _output = TextEditingController();
   final _recognized = <String>[];
+  final _positioned = <int, List<PdfOcrLine>>{};
+  Uint8List? _snapshot;
   String? _packageId;
   String? _message;
   var _loading = true;
@@ -107,17 +112,27 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
       _done = 0;
       _total = pages.length;
       _recognized.clear();
+      _positioned.clear();
+      _snapshot = null;
       _output.clear();
     });
     try {
       await widget.model.recognizePdf(
-        readBytes: widget.readBytes,
+        readBytes: () async {
+          final bytes = await widget.readBytes();
+          if (mounted) _snapshot = bytes;
+          return bytes;
+        },
         packageId: packageId,
         pages: pages,
         owner: this,
         forceRaster: _forceRaster,
-        onPage: (page, text) {
+        onPage: (page, result) {
           if (!mounted) return;
+          final text = result?.text;
+          if (result != null && result.lines.isNotEmpty) {
+            _positioned[page] = result.lines;
+          }
           if (text != null && text.isNotEmpty) {
             final number = page + 1;
             _recognized.add(
@@ -156,30 +171,46 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
       }
     } finally {
       if (mounted) {
+        if (_positioned.isEmpty) _snapshot = null;
         _output.text = _recognized.join('\n\n');
         setState(() => _running = false);
       }
     }
   }
 
-  Future<void> _saveText() async {
+  Future<void> _save({bool pdf = false}) async {
     setState(() => _saving = true);
     try {
       final stem = widget.name.replaceFirst(
         RegExp(r'\.pdf$', caseSensitive: false),
         '',
       );
+      final Uint8List bytes;
+      if (pdf) {
+        await StudioFiles.installBundledAssets();
+        final font = StudioFiles.bundledFont('LiberationSans-Regular.ttf');
+        if (font == null) throw StateError('OCR font unavailable');
+        bytes = await compute(_writeSearchableCopy, (
+          source: _snapshot!,
+          lines: _positioned,
+          font: font,
+        ));
+      } else {
+        bytes = utf8.encode(_output.text);
+      }
+      if (!mounted) return;
       await StudioFiles.save(
-        bytes: utf8.encode(_output.text),
-        fileName: '$stem-ocr.txt',
+        bytes: bytes,
+        fileName: pdf ? '$stem-searchable.pdf' : '$stem-ocr.txt',
         ensureExtension: true,
+        sourcePath: pdf ? widget.sourcePath : null,
       );
     } on Object {
       if (mounted) {
         _message = _t(
-          'Could not save the text.',
-          'Der Text konnte nicht gespeichert werden.',
-          'تعذّر حفظ النص.',
+          'Could not save the OCR result.',
+          'Das OCR-Ergebnis konnte nicht gespeichert werden.',
+          'تعذّر حفظ نتيجة التعرّف على النص.',
         );
       }
     } finally {
@@ -369,10 +400,22 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
                 child: Text(_t('Copy text', 'Text kopieren', 'نسخ النص')),
               ),
               TextButton(
-                onPressed: _saving ? null : _saveText,
+                onPressed: _saving ? null : () => _save(),
                 child: Text(_t('Save text…', 'Text speichern…', 'حفظ النص…')),
               ),
             ],
+            if (!_running && _snapshot != null && _positioned.isNotEmpty)
+              FilledButton.tonal(
+                key: const ValueKey('pdf-ocr-save-searchable'),
+                onPressed: _saving ? null : () => _save(pdf: true),
+                child: Text(
+                  _t(
+                    'Save searchable PDF…',
+                    'Durchsuchbare PDF speichern…',
+                    'حفظ PDF قابل للبحث…',
+                  ),
+                ),
+              ),
             TextButton(
               onPressed: _saving || (_running && _stopped)
                   ? null
@@ -402,3 +445,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
     },
   );
 }
+
+Uint8List _writeSearchableCopy(
+  ({Uint8List source, Map<int, List<PdfOcrLine>> lines, SfntFont font}) input,
+) => PdfOcrTextLayer.write(input.source, input.lines, font: input.font);

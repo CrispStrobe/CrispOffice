@@ -6,6 +6,7 @@ export 'src/pdf/file/cos/pdf_open_error.dart';
 export 'src/pdf/file/crypto/pdf_security.dart';
 export 'src/pdf/file/interp/pdf_display_list.dart';
 export 'src/pdf/file/io/pdf_incremental_save.dart';
+export 'src/pdf/file/io/pdf_ocr_text_layer.dart';
 export 'src/pdf/file/io/pdf_open_payload.dart';
 export 'src/pdf/file/io/pdf_page_io.dart';
 export 'src/pdf/file/io/pdf_xfdf.dart';
