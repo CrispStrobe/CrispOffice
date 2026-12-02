@@ -10,12 +10,30 @@ const _sheetNamespaces = {
   '$_strictBase/drawingml/chart': OfficeNamespaces.c,
   '$_strictBase/drawingml/spreadsheetDrawing': OfficeNamespaces.xdr,
   '$_strictBase/officeDocument/extendedProperties':
-      'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties',
+      OfficeNamespaces.extendedProperties,
   '$_strictBase/officeDocument/customProperties':
-      'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties',
-  '$_strictBase/officeDocument/docPropsVTypes':
-      'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes',
+      OfficeNamespaces.customProperties,
+  '$_strictBase/officeDocument/docPropsVTypes': OfficeNamespaces.docPropsVt,
 };
+
+const _strictOfficeXmlTypes = {
+  OfficeContentTypes.spreadsheetDrawing,
+  OfficeContentTypes.theme,
+  OfficeContentTypes.extendedProperties,
+  'application/vnd.openxmlformats-officedocument.themeoverride+xml',
+  'application/vnd.openxmlformats-officedocument.custom-properties+xml',
+};
+
+bool _isStrictOfficeXml(String contentType) {
+  final type = contentType.toLowerCase();
+  return _strictOfficeXmlTypes.contains(type) ||
+      type.startsWith(
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.',
+      ) ||
+      type.startsWith(
+        'application/vnd.openxmlformats-officedocument.drawingml.',
+      );
+}
 
 // The sheet writer emits Transitional Open XML. Convert the source package
 // before import so preserved parts and newly written parts agree on namespaces
@@ -55,23 +73,30 @@ bool _convertStrictSpreadsheet(
   convertLinks(package.packageRelationships);
   for (final part in package.parts) {
     convertLinks(package.relationshipsFor(part.uri));
-    if (!part.contentType.endsWith('+xml') && !part.uri.endsWith('.xml')) {
-      continue;
-    }
+    // Custom XML and media can contain any encoding or namespace.
+    if (part != workbook && !_isStrictOfficeXml(part.contentType)) continue;
     final loaded = package.getPart(part.uri)!;
     final xml = part == workbook ? workbookXml : loaded.readText();
     if (!xml.contains(_strictBase)) continue;
     final converted = _convertSheetNamespaces(xml);
     if (converted != xml) loaded.writeText(converted);
   }
-  // Strict's dateCompatibility attribute is not in Transitional workbookPr.
   final document = XmlDocument.parse(workbook.readText());
-  final properties = document.root?.firstChild(
+  final root = document.root!;
+  final strictMarker =
+      root.getAttribute('conformance', namespaceUri: '') == 'strict';
+  final properties = root.firstChild(
     'workbookPr',
     namespaceUri: OfficeNamespaces.x,
   );
-  if (properties?.getAttribute('dateCompatibility', namespaceUri: '') != null) {
-    properties!.removeAttribute('dateCompatibility', namespaceUri: '');
+  final dateCompatibility =
+      properties?.getAttribute('dateCompatibility', namespaceUri: '') != null;
+  if (strictMarker || dateCompatibility) {
+    // Drop Strict-specific metadata from the Transitional workbook.
+    if (strictMarker) root.removeAttribute('conformance', namespaceUri: '');
+    if (dateCompatibility) {
+      properties!.removeAttribute('dateCompatibility', namespaceUri: '');
+    }
     workbook.writeText(document.toXmlString());
   }
   return true;

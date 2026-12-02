@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
 
@@ -6,7 +8,10 @@ const _strictR = '${OfficeNamespaces.strictBase}/officeDocument/relationships';
 const _workbookUri = '/xl/workbook.xml';
 const _worksheetUri = '/xl/worksheets/sheet1.xml';
 
-OpcPackage _strictWorkbook({required bool uses1904Dates}) {
+OpcPackage _strictWorkbook({
+  required bool uses1904Dates,
+  bool declaresConformance = false,
+}) {
   final package = SheetSerializer().write(
     SmlWorkbook(sheets: [SmlWorksheet(name: 'Dates', sheetId: 1)]),
   );
@@ -25,9 +30,14 @@ OpcPackage _strictWorkbook({required bool uses1904Dates}) {
     }
   }
   final workbookPart = package.getPart(_workbookUri)!;
+  final workbookXml = workbookPart.readText();
   workbookPart.writeText(
-    workbookPart
-        .readText()
+    (declaresConformance
+            ? workbookXml.replaceFirst(
+                '<workbook ',
+                '<workbook conformance="strict" ',
+              )
+            : workbookXml)
         .replaceAll(OfficeNamespaces.x, _strictX)
         .replaceAll(OfficeNamespaces.r, _strictR)
         .replaceFirst(
@@ -77,8 +87,9 @@ void main() {
     expect(source.kind, OpcPackageKind.sheet);
     final imported = SheetDeserializer().read(source);
     final saved = SheetSerializer().write(imported);
-    final workbook = XmlDocument.parse(saved.getPart(_workbookUri)!.readText())
-        .root!;
+    final workbook = XmlDocument.parse(
+      saved.getPart(_workbookUri)!.readText(),
+    ).root!;
     expect(workbook.namespaceUri, OfficeNamespaces.x);
     expect(workbook.childrenNamed('sheets'), hasLength(1));
     expect(
@@ -137,5 +148,54 @@ void main() {
     expect(sheet.cellA1('K1').value, '2025-02-29');
     expect(sheet.cellA1('L1').value, '24:01');
     expect(sheet.cellA1('M1').value, '2025-07-15T08:60');
+  });
+  test('removes the Strict conformance marker for Transitional save', () {
+    final source = _strictWorkbook(
+      uses1904Dates: false,
+      declaresConformance: true,
+    );
+    final sourceRoot = XmlDocument.parse(
+      source.getPart(_workbookUri)!.readText(),
+    ).root!;
+    expect(sourceRoot.getAttribute('conformance'), 'strict');
+    final saved = SheetSerializer().write(SheetDeserializer().read(source));
+    final savedRoot = XmlDocument.parse(
+      saved.getPart(_workbookUri)!.readText(),
+    ).root!;
+    expect(savedRoot.namespaceUri, OfficeNamespaces.x);
+    expect(savedRoot.getAttribute('conformance'), isNull);
+  });
+
+  test('leaves custom XML unchanged regardless of namespace or encoding', () {
+    const utf8Uri = '/customXml/item1.xml';
+    const utf16Uri = '/customXml/item2.xml';
+    final source = _strictWorkbook(uses1904Dates: false);
+    final utf8Bytes = utf8.encode('<payload xmlns="$_strictX">Text</payload>');
+    const utf16Xml =
+        '<?xml version="1.0" encoding="UTF-16"?><payload>Text</payload>';
+    final utf16Bytes = [
+      0xff,
+      0xfe,
+      for (final unit in utf16Xml.codeUnits) ...[unit & 0xff, unit >> 8],
+    ];
+    source.createPart(utf8Uri, 'application/xml', utf8Bytes);
+    source.createPart(utf16Uri, 'application/xml', utf16Bytes);
+    for (final uri in [utf8Uri, utf16Uri]) {
+      source
+          .relationshipsFor(_workbookUri)
+          .add(type: '$_strictR/customXml', target: '..$uri');
+    }
+    final saved = OpcPackage.openBytes(
+      SheetSerializer().writeBytes(
+        SheetDeserializer().readBytes(source.save()),
+      ),
+    );
+    final links = saved.relationshipsFor(_workbookUri);
+    expect(
+      links.byType(RelationshipTypes.customXml).map(links.resolve),
+      unorderedEquals([utf8Uri, utf16Uri]),
+    );
+    expect(saved.getPart(utf8Uri)!.bytesView, orderedEquals(utf8Bytes));
+    expect(saved.getPart(utf16Uri)!.bytesView, orderedEquals(utf16Bytes));
   });
 }
