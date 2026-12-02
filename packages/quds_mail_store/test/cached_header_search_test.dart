@@ -827,8 +827,52 @@ void main() {
     await cache(raw);
     final before = _value(await store.loadCacheUsage(_account));
     expect(_value(await store.loadAttachmentOcrEnabled(_account)), isFalse);
+    expect(
+      _value(await store.listCachedOcrMessages(_account, limit: 1)),
+      isEmpty,
+    );
     _problem(await recognize(), MailProblemCode.permissionDenied);
     _value(await store.setAttachmentOcrEnabled(_account, true));
+    probe.reset();
+    final scanMessage = _value(
+      await store.listCachedOcrMessages(_account, limit: 1),
+    ).single;
+    expect(scanMessage.id, header.id);
+    expect(scanMessage.rawHash, raw.sha256);
+    expect(
+      _value(
+        await store.listCachedOcrMessages(
+          _account,
+          after: scanMessage.id,
+          limit: 1,
+        ),
+      ),
+      isEmpty,
+    );
+    expect(probe.attachmentBlobReads, 0);
+    final part = _value(
+      await store.loadNextCachedOcrPart(
+        _account,
+        scanMessage,
+        extractorVersion: 2,
+        attempted: const {},
+      ),
+    );
+    expect(part?.hash, image.sha256);
+    expect(part?.bytes.bytes, [2]);
+    expect(probe.attachmentBlobReads, 1);
+    expect(
+      _value(
+        await store.loadNextCachedOcrPart(
+          _account,
+          scanMessage,
+          extractorVersion: 2,
+          attempted: {image.sha256},
+        ),
+      ),
+      isNull,
+    );
+    expect(probe.attachmentBlobReads, 1);
     expect(_value(await store.loadAttachmentOcrEnabled(other)), isFalse);
     _problem(await recognize(attachment: raw), MailProblemCode.conflict);
     _problem(await recognize(text: 'x' * 4097), MailProblemCode.invalidInput);
@@ -873,6 +917,17 @@ void main() {
     _value(await recognize());
     final replacement = MailBytes(Uint8List.fromList([3]));
     await cache(replacement);
+    expect(
+      _value(
+        await store.loadNextCachedOcrPart(
+          _account,
+          scanMessage,
+          extractorVersion: 2,
+          attempted: const {},
+        ),
+      ),
+      isNull,
+    );
     expect(await search('attachment:recognized'), isEmpty);
     _problem(await recognize(), MailProblemCode.conflict);
     _value(await recognize(message: replacement));

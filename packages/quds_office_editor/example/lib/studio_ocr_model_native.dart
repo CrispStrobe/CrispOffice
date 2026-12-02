@@ -49,6 +49,15 @@ class NativeStudioOcrModel extends StudioOcrModel {
   @override
   bool get busy => _working;
 
+  @override
+  Future<void> waitForRecognition() async {
+    try {
+      await _recognition;
+    } on PlatformException {
+      // The preceding recognition failed or was interrupted.
+    }
+  }
+
   Future<File> _file() async => File(
     p.join((await _directory()).path, 'ocr-models', '$studioOcrModelId.gguf'),
   );

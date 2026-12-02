@@ -123,9 +123,14 @@ void main() {
     },
   );
 
-  for (final optOutWhileRunning in [false, true]) {
+  for (final (backfill, optOutWhileRunning) in [
+    (false, false),
+    (false, true),
+    (true, false),
+    (true, true),
+  ]) {
     test(
-      'cached mail OCR ${optOutWhileRunning ? 'drops stale results' : 'indexes and reuses results'}',
+      '${backfill ? 'saved attachment scan' : 'cached mail OCR'} ${optOutWhileRunning ? 'drops stale results' : 'indexes and reuses results'}',
       () async {
         final directory = await Directory.systemTemp.createTemp(
           'office-mail-ocr-',
@@ -210,8 +215,21 @@ void main() {
         await store.cacheMessage(header, message, lease: lease);
         expect(model.inputs, isEmpty);
         await store.saveCachePolicyWithOcr(policy, true);
-        // An existing cached message is returned before OCR finishes.
-        expect(await store.loadMessage(header), isNotNull);
+        final scan = store.attachmentOcrScan;
+        Future<StudioMailOcrScan?> scanFinished() async {
+          while (scan.value?.state == StudioMailOcrScanState.running) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          return scan.value;
+        }
+
+        if (backfill) {
+          expect(store.startAttachmentOcrScan(), isTrue);
+          expect(store.startAttachmentOcrScan(), isFalse);
+          expect(scan.value?.state, StudioMailOcrScanState.running);
+        } else {
+          expect(await store.loadMessage(header), isNotNull);
+        }
         await model.called.future.timeout(const Duration(seconds: 5));
         expect(model.inputs.single.$1, [3, 4]);
         expect(model.inputs.single.$2, isTrue);
@@ -229,6 +247,27 @@ void main() {
           hits = (await store.searchCachedHeaders('attachment:aurora')).hits;
         }
         expect(hits, hasLength(optOutWhileRunning ? 0 : 1));
+        if (backfill) {
+          final status = await scanFinished().timeout(
+            const Duration(seconds: 5),
+          );
+          expect(
+            status?.state,
+            optOutWhileRunning
+                ? StudioMailOcrScanState.stopped
+                : StudioMailOcrScanState.complete,
+          );
+          expect(status?.indexed, optOutWhileRunning ? 0 : 1);
+          if (!optOutWhileRunning) {
+            expect(status?.messages, 1);
+            expect(store.startAttachmentOcrScan(), isTrue);
+            final repeated = await scanFinished().timeout(
+              const Duration(seconds: 5),
+            );
+            expect(repeated?.indexed, 0);
+            expect(model.inputs, hasLength(1));
+          }
+        }
         if (!optOutWhileRunning) {
           expect(await store.loadMessage(header), isNotNull);
           await Future<void>.delayed(const Duration(milliseconds: 100));

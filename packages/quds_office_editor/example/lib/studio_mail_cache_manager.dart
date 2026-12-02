@@ -43,6 +43,7 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
   bool _busy = true;
   bool _failed = false;
   bool _loaded = false;
+  bool _scanBlocked = false;
 
   String _text(String en, String de, String ar) =>
       switch (widget.strings.language) {
@@ -147,6 +148,97 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
       if (_current) _usage = await widget.store.loadCacheUsage();
     });
   }
+
+  Widget _ocrScanControls(
+    StudioMailAttachmentOcrStore store,
+  ) => ValueListenableBuilder<StudioMailOcrScan?>(
+    valueListenable: store.attachmentOcrScan,
+    builder: (context, scan, _) {
+      final running = scan?.state == StudioMailOcrScanState.running;
+      final format = MaterialLocalizations.of(context).formatDecimal;
+      final status = switch (scan?.state) {
+        StudioMailOcrScanState.running => _text(
+          'Scanning saved attachments…',
+          'Gespeicherte Anhänge werden geprüft…',
+          'جارٍ فحص المرفقات المحفوظة…',
+        ),
+        StudioMailOcrScanState.complete => _text(
+          'Scan complete',
+          'Scan abgeschlossen',
+          'اكتمل الفحص',
+        ),
+        StudioMailOcrScanState.stopped => _text(
+          'Scan stopped',
+          'Scan angehalten',
+          'تم إيقاف الفحص',
+        ),
+        StudioMailOcrScanState.failed => _text(
+          'Scan could not finish',
+          'Scan konnte nicht abgeschlossen werden',
+          'تعذر إكمال الفحص',
+        ),
+        null => null,
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextButton(
+            onPressed: running
+                ? store.cancelAttachmentOcr
+                : !_current ||
+                      _busy ||
+                      !_retain ||
+                      _ocr != true ||
+                      _initialOcr != true ||
+                      !studioOcrModel.installed
+                ? null
+                : () {
+                    if (!_current) return;
+                    final started = store.startAttachmentOcrScan();
+                    setState(() => _scanBlocked = !started);
+                  },
+            child: Text(
+              running
+                  ? _text(
+                      'Stop attachment scan',
+                      'Scan anhalten',
+                      'إيقاف فحص المرفقات',
+                    )
+                  : _text(
+                      'Scan saved attachments',
+                      'Gespeicherte Anhänge prüfen',
+                      'فحص المرفقات المحفوظة',
+                    ),
+            ),
+          ),
+          if (scan != null && status != null)
+            Text(
+              _text(
+                '$status · ${format(scan.messages)} messages checked · ${format(scan.indexed)} attachments indexed',
+                '$status · ${format(scan.messages)} Nachrichten geprüft · ${format(scan.indexed)} Anhänge indiziert',
+                '$status · فُحصت ${format(scan.messages)} رسالة · فُهرس ${format(scan.indexed)} مرفق',
+              ),
+            ),
+          if (scan != null && scan.withoutText > 0)
+            Text(
+              _text(
+                '${format(scan.withoutText)} attachments produced no text',
+                '${format(scan.withoutText)} Anhänge ergaben keinen Text',
+                'لم ينتج عن ${format(scan.withoutText)} مرفق أي نص',
+              ),
+            ),
+          if (_scanBlocked)
+            Text(
+              _text(
+                'An attachment scan is already running.',
+                'Ein Anhangsscan läuft bereits.',
+                'هناك فحص للمرفقات قيد التشغيل بالفعل.',
+              ),
+            ),
+        ],
+      );
+    },
+  );
 
   Widget _limit(TextEditingController controller, String label, int maximum) =>
       TextFormField(
@@ -290,6 +382,9 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                         ),
                       ),
                     ),
+                  if (widget.store case final StudioMailAttachmentOcrStore store
+                      when studioOcrModel.installed && _initialOcr == true)
+                    _ocrScanControls(store),
                   _limit(
                     _messageLimit,
                     _text(

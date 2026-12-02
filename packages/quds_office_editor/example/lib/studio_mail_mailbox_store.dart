@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 
@@ -10,7 +11,19 @@ import 'studio_ocr_model.dart';
 abstract interface class StudioMailAttachmentOcrStore {
   Future<bool> loadAttachmentOcrEnabled();
   Future<void> saveCachePolicyWithOcr(MailCachePolicy policy, bool enabled);
+  ValueListenable<StudioMailOcrScan?> get attachmentOcrScan;
+  bool startAttachmentOcrScan();
+  void cancelAttachmentOcr();
 }
+
+enum StudioMailOcrScanState { running, complete, stopped, failed }
+
+typedef StudioMailOcrScan = ({
+  StudioMailOcrScanState state,
+  int messages,
+  int indexed,
+  int withoutText,
+});
 
 /// Account-owned controls for the cache that the message reader and sync share.
 abstract interface class StudioMailCacheManagerStore {
@@ -222,6 +235,8 @@ final class SqliteStudioMailMailboxStore
   final StudioOcrModel _ocrModel;
   bool _ocrPending = false;
   int _ocrGeneration = 0;
+  Completer<void>? _ocrScanStop;
+  final _ocrScan = ValueNotifier<StudioMailOcrScan?>(null);
   static const _ocrVersion = 1;
   @override
   final MailAccountId account;
@@ -575,34 +590,16 @@ final class SqliteStudioMailMailboxStore
     MailMessage message, {
     MailOperationLease? lease,
   }) {
-    if (_ocrPending || _ocrModel.busy) return;
+    if (_ocrPending || _ocrModel.busy || _ocrModel.scanReserved) return;
     final candidates = message.attachments
-        .where((part) {
-          if (part.content.length == 0 ||
-              part.content.length > 8 * 1024 * 1024) {
-            return false;
-          }
-          final type = part.mediaType.split(';').first.trim().toLowerCase();
-          if (isMailPdfAttachment(type, part.displayName)) return true;
-          const raster = {
-            'png',
-            'jpg',
-            'jpeg',
-            'tif',
-            'tiff',
-            'webp',
-            'bmp',
-            'heic',
-          };
-          if (type == 'application/octet-stream') {
-            return raster.contains(
-              part.displayName.split('.').last.toLowerCase(),
-            );
-          }
-          return type.startsWith('image/') &&
-              raster.contains(type.substring(6));
-        })
-        .take(4)
+        .where(
+          (part) => canRecognizeMailAttachment(
+            part.mediaType,
+            part.displayName,
+            part.content.length,
+          ),
+        )
+        .take(mailAttachmentOcrMaxParts)
         .toList();
     if (candidates.isEmpty) return;
     final generation = _ocrGeneration;
@@ -627,7 +624,7 @@ final class SqliteStudioMailMailboxStore
         );
         if (completed == null || !current()) return;
         for (final part in candidates) {
-          if (!current()) return;
+          if (!current() || _ocrModel.scanReserved) return;
           final hash = part.content.sha256;
           if (!completed.add(hash)) continue;
           final text = await _ocrModel.recognize(
@@ -681,9 +678,12 @@ final class SqliteStudioMailMailboxStore
       _serialize(() async => _value(await _repository.loadCacheUsage(account)));
 
   @override
-  Future<void> saveCachePolicy(MailCachePolicy policy) => _serialize(() async {
-    _value(await _repository.saveCachePolicy(account, policy));
-  });
+  Future<void> saveCachePolicy(MailCachePolicy policy) {
+    if (!policy.retainBodies) cancelAttachmentOcr();
+    return _serialize(() async {
+      _value(await _repository.saveCachePolicy(account, policy));
+    });
+  }
 
   @override
   Future<bool> loadAttachmentOcrEnabled() => _serialize(
@@ -704,8 +704,118 @@ final class SqliteStudioMailMailboxStore
     });
   }
 
+  @override
+  ValueListenable<StudioMailOcrScan?> get attachmentOcrScan => _ocrScan;
+
+  @override
+  bool startAttachmentOcrScan() {
+    if (!_ocrModel.installed || !_ocrModel.reserveScan(this)) return false;
+    cancelAttachmentOcr();
+    final stop = _ocrScanStop = Completer<void>();
+    unawaited(_scanSavedAttachments(_ocrGeneration, stop));
+    return true;
+  }
+
+  Future<void> _scanSavedAttachments(
+    int generation,
+    Completer<void> stop,
+  ) async {
+    var messages = 0;
+    var indexed = 0;
+    var withoutText = 0;
+    var state = StudioMailOcrScanState.running;
+    void publish() => _ocrScan.value = (
+      state: state,
+      messages: messages,
+      indexed: indexed,
+      withoutText: withoutText,
+    );
+    bool current() => generation == _ocrGeneration && _ocrModel.installed;
+    publish();
+    try {
+      await Future.any([_ocrModel.waitForRecognition(), stop.future]);
+      MailMessageId? after;
+      while (current()) {
+        final page = await _serialize(
+          () async => _value(
+            await _repository.listCachedOcrMessages(
+              account,
+              after: after,
+              limit: _repository.limits.maxPageSize.clamp(1, 32),
+            ),
+          ),
+        );
+        if (page.isEmpty) break;
+        for (final message in page) {
+          if (!current()) break;
+          final attempted = <String>{};
+          while (current()) {
+            final part = await _serialize(
+              () async => _value(
+                await _repository.loadNextCachedOcrPart(
+                  account,
+                  message,
+                  extractorVersion: _ocrVersion,
+                  attempted: attempted,
+                ),
+              ),
+            );
+            if (part == null || !current()) break;
+            attempted.add(part.hash);
+            final text = await _ocrModel.recognize(
+              part.bytes.bytes,
+              pdf: part.pdf,
+              owner: this,
+            );
+            if (!current()) break;
+            if (text == null) {
+              withoutText++;
+            } else {
+              await _serialize(() async {
+                if (!current()) return;
+                final result = await _repository.saveCachedAttachmentOcr(
+                  account,
+                  message.id,
+                  rawHash: message.rawHash,
+                  attachmentHash: part.hash,
+                  extractorVersion: _ocrVersion,
+                  text: text,
+                );
+                // Sync can replace or evict the cache entry during recognition.
+                if (result case MailFailure(
+                  :final problem,
+                ) when problem.code == MailProblemCode.conflict) {
+                  return;
+                }
+                _value(result);
+                indexed++;
+              });
+            }
+            publish();
+          }
+          if (current()) messages++;
+          after = message.id;
+        }
+        publish();
+      }
+      state = current()
+          ? StudioMailOcrScanState.complete
+          : StudioMailOcrScanState.stopped;
+    } on Object {
+      state = current()
+          ? StudioMailOcrScanState.failed
+          : StudioMailOcrScanState.stopped;
+    } finally {
+      _ocrScanStop = null;
+      _ocrModel.releaseScan(this);
+      publish();
+    }
+  }
+
+  @override
   void cancelAttachmentOcr() {
     _ocrGeneration++;
+    if (_ocrScanStop case final stop? when !stop.isCompleted) stop.complete();
     _ocrModel.cancelRecognition(this);
   }
 

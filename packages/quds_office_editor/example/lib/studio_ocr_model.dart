@@ -17,6 +17,20 @@ final studioOcrModelSource = Uri.parse(
 );
 
 abstract class StudioOcrModel extends ChangeNotifier {
+  Object? _scanOwner;
+  bool get scanReserved => _scanOwner != null;
+
+  bool reserveScan(Object owner) {
+    if (scanReserved) return false;
+    _scanOwner = owner;
+    return true;
+  }
+
+  void releaseScan(Object owner) {
+    if (identical(_scanOwner, owner)) _scanOwner = null;
+  }
+
+  Future<void> waitForRecognition() async {}
   bool get available;
   bool get installed;
   bool get busy;

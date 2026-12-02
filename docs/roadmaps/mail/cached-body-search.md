@@ -123,8 +123,14 @@ separate lifecycles.
    pipes, and gives CrispEmbed pixels in memory. Engine diagnostics are
    discarded because the runtime can emit recognized text. The worker receives
    no database or Keychain handles. Cache resets and opt-out cancel work and
-   invalidate pending results. Bounded automatic backfill of the entire
-   retained mailbox and additional platforms remain separate increments.
+   invalidate pending results. **Scan saved attachments** in Mail Cache
+   starts an account-wide, cancellable scan of retained messages. The scan
+   reads up to 32 message identities per page and one eligible attachment at
+   a time. It keeps running when the settings dialog closes and reports
+   checked messages, new OCR results, and attempts that returned no text.
+   A restart reuses indexed results. Pausing, cache eviction, account closure
+   and opt-out cancel the active scan. Automatic scheduling of whole-account
+   backfill and additional platforms remain separate increments.
    The initial local fixtures recovered text from a PNG and an image-only
    PDF. OCR can take minutes on a busy M1, so it remains off the read path.
 4. Let the signed native CrispSorter app request account-scoped search and
