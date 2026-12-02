@@ -809,12 +809,14 @@ void main() {
     expect(printed, inline);
     expect(printed.join(), contains('1 0 0 rg'));
 
-    final withSoftBreak = imported('Hea\u200Bding', 'Continued');
-    expect(
-      withSoftBreak.firstSheet.cellA1('A1').value,
-      'Hea\u200BdingContinued',
-    );
-    expect(_inflated(OfficePrint.workbook(withSoftBreak)), inline);
+    for (final invisible in ['\u200B', '\u200E']) {
+      final marked = imported('Hea${invisible}ding', 'Continued');
+      expect(
+        marked.firstSheet.cellA1('A1').value,
+        'Hea${invisible}dingContinued',
+      );
+      expect(_inflated(OfficePrint.workbook(marked)), inline);
+    }
   });
 
   test('whole-row print area limits a full-width merged row to the sheet', () {
@@ -3713,6 +3715,12 @@ void main() {
     sheet.cellA1('B2')
       ..value = rich[0]
       ..sourceRichString = rich.richAt(0);
+    sheet.cellA1('C1')
+      ..value = 'Center'
+      ..horizontalAlign = SmlHAlign.center;
+    sheet.cellA1('C2')
+      ..value = 'Cen\nter\n'
+      ..horizontalAlign = SmlHAlign.center;
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
         SmlWorkbook(sheets: [sheet], styles: styles),
@@ -3724,6 +3732,9 @@ void main() {
     expect(top('Last') - top('Fixed'), closeTo(57, .001));
     // Two rows at 15 points, a four-point baseline inset and 11-point type.
     expect(top('Styled'), closeTo(54 + 30 - 4 - 11, .001));
+    final centered = runs.where((run) => run.text == 'Center').toList();
+    expect(centered, hasLength(2));
+    expect(centered[0].x - centered[1].x, closeTo(3, .001));
     expect(book.firstSheet.authoredRowHeightAttribute(1), '15.75');
     expect(book.firstSheet.hasImportedAutomaticRowHeight(2), isTrue);
 

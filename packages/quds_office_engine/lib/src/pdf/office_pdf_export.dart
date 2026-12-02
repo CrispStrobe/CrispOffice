@@ -1766,12 +1766,13 @@ abstract final class OfficePdfExport {
       final rich = cell.richString;
       if (rich == null || rich.runs.isEmpty) return const [];
       final sourceText = rich.runs.map((run) => run.text).join();
+      final controls = _singleLinePrintControls(sourceText);
       final removeLayoutControls =
           book.package != null &&
           !_wrapsSheetCell(book.styles, cell) &&
-          _unwrappedPrintControls.hasMatch(sourceText);
+          controls.hasMatch(sourceText);
       final richText = removeLayoutControls
-          ? sourceText.replaceAll(_unwrappedPrintControls, '')
+          ? sourceText.replaceAll(controls, '')
           : sourceText;
       if (richText != text ||
           (!canUseNativeRichMetrics(cell, text) &&
@@ -1792,7 +1793,7 @@ abstract final class OfficePdfExport {
       final runs = <_SheetLabelRun>[];
       for (final run in rich.runs) {
         final runText = removeLayoutControls
-            ? run.text.replaceAll(_unwrappedPrintControls, '')
+            ? run.text.replaceAll(controls, '')
             : run.text;
         if (runText.isEmpty) continue;
         final familyName = run.family ?? family;
@@ -2054,6 +2055,22 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.landscapeOverride == null;
+    double centeredLineFeedInset(
+      SmlCell cell,
+      _SheetLabelRun run,
+      double scale,
+    ) {
+      if (!nativeCustomArialGrid ||
+          run.family?.toLowerCase() != 'arial' ||
+          cell.value is! String) {
+        return 0;
+      }
+      // The unwrapped label paints without its line breaks. Excel counts
+      // their space advances when locating the center of the original text.
+      final breaks = '\n'.allMatches(cell.asString).length;
+      return breaks == 0 ? 0 : breaks * worksheetGlyphAdvance(run, 0x20, scale);
+    }
+
     final scaledArial10Grid =
         useGridOrigin &&
         !fit &&
@@ -3968,15 +3985,18 @@ abstract final class OfficePdfExport {
           continue;
         }
         final size = cell.fontSize * scale;
-        final width = worksheetRunWidth(
-          plainLabelRun(cell, shown.text, size, shown.color),
-          scale,
-        );
+        final run = plainLabelRun(cell, shown.text, size, shown.color);
+        final width = worksheetRunWidth(run, scale);
+        final alignmentWidth = width + centeredLineFeedInset(cell, run, scale);
         final local = ref.col - minCol;
         final insets = textFormatInsets(cell, size, scale);
         final leftEdge =
             columnOffsets[local] +
-            (colPts[local] - width + insets.leading - insets.trailing) / 2;
+            (colPts[local] -
+                    alignmentWidth +
+                    insets.leading -
+                    insets.trailing) /
+                2;
         final rightEdge = leftEdge + width;
         final fill = cellFill(ref.col, ref.row, cell);
         var first = ref.col;
@@ -5061,13 +5081,19 @@ abstract final class OfficePdfExport {
                   shown.number == null &&
                   nativeInlineLabel(stored, shown.text) &&
                   stored.richString == null) {
-                final labelWidth = worksheetRunWidth(
-                  plainLabelRun(stored, shown.text, size, shown.color),
-                  scale,
+                final run = plainLabelRun(
+                  stored,
+                  shown.text,
+                  size,
+                  shown.color,
                 );
+                final labelWidth = worksheetRunWidth(run, scale);
+                final alignmentWidth =
+                    labelWidth + centeredLineFeedInset(stored, run, scale);
                 final leftEdge =
                     x +
-                    (spanW - labelWidth + leadingIndent - trailingIndent) / 2;
+                    (spanW - alignmentWidth + leadingIndent - trailingIndent) /
+                        2;
                 final rightEdge = leftEdge + labelWidth;
                 final fill = cellFill(anchor, r, stored);
                 while (labelFirstCol > firstCol &&
@@ -5313,7 +5339,13 @@ abstract final class OfficePdfExport {
                       }
                     }
                   }
-                  final slack = available - width;
+                  final alignmentInset =
+                      nativePlain &&
+                          shown.number == null &&
+                          align == _TextAlign.center
+                      ? centeredLineFeedInset(stored, runs.single, scale)
+                      : 0.0;
+                  final slack = available - width - alignmentInset;
                   var runX =
                       x +
                       padding +
@@ -6799,7 +6831,17 @@ abstract final class OfficePdfExport {
   }
 
   static final _unwrappedPrintControls = RegExp(r'[\r\n\u200B]');
+  static final _westernPrintControls = RegExp(r'[\r\n\u200B\u200E]');
   static final _trailingLineBreaks = RegExp(r'(?:\r?\n)+$');
+
+  static RegExp _singleLinePrintControls(String text) =>
+      text.contains('\u200E') &&
+          _PageSink._winAnsiOnly(
+            text.replaceAll(_westernPrintControls, ''),
+            allowTabs: true,
+          )
+      ? _westernPrintControls
+      : _unwrappedPrintControls;
 
   static bool _wrapsSheetCell(SmlStyleSheet? styles, SmlCell cell) =>
       cell.wrapText ?? styles?.wrapAt(cell.styleIndex) ?? false;
@@ -6810,13 +6852,13 @@ abstract final class OfficePdfExport {
     String text, {
     required bool nativeSource,
   }) {
-    if (!_unwrappedPrintControls.hasMatch(text) ||
-        _wrapsSheetCell(styles, cell)) {
+    final controls = _singleLinePrintControls(text);
+    if (!controls.hasMatch(text) || _wrapsSheetCell(styles, cell)) {
       return text;
     }
     // Excel lays out an authored unwrapped cell as one print line, omitting
     // break opportunities from the label without changing the worksheet value.
-    if (nativeSource) return text.replaceAll(_unwrappedPrintControls, '');
+    if (nativeSource) return text.replaceAll(controls, '');
     if (cell.richString == null && text.endsWith('\n')) {
       final trimmed = text.replaceFirst(_trailingLineBreaks, '');
       if (!trimmed.contains('\n')) return trimmed;
