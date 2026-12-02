@@ -2625,7 +2625,7 @@ abstract final class OfficePdfExport {
       );
     }
 
-    double? columnDefaultRowHeight() {
+    ({double height, bool nativeArial})? columnDefaultRowMetrics() {
       final styles = book.styles;
       final columns = sheet.columnProperties;
       if (styles == null || columns.length != SmlWorksheet.excelColumnCount) {
@@ -2658,6 +2658,16 @@ abstract final class OfficePdfExport {
               italic == normalFont?.italic)) {
         return null;
       }
+      if (family == 'arial' &&
+          size == 10 &&
+          !bold &&
+          !italic &&
+          normalFontFamily == 'aptos narrow' &&
+          normalFont?.sizePoints == 10 &&
+          !fit &&
+          fixedPrintPercent == 100) {
+        return (height: 12, nativeArial: true);
+      }
       final stored = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
       if (family == 'arial narrow') {
         // Excel's automatic print heights for these font sizes, in points.
@@ -2673,7 +2683,10 @@ abstract final class OfficePdfExport {
           15: 19,
           16: 20,
         };
-        return heights[size] ?? stored.roundToDouble();
+        return (
+          height: heights[size] ?? stored.roundToDouble(),
+          nativeArial: false,
+        );
       }
       final face = pack.set.resolve(
         65,
@@ -2682,16 +2695,17 @@ abstract final class OfficePdfExport {
         italic: italic,
       );
       if (face?.family.trim().toLowerCase() != family) {
-        return stored.roundToDouble();
+        return (height: stored.roundToDouble(), nativeArial: false);
       }
-      return rowMeasure
+      final height = rowMeasure
           .lineHeight(size, family: family, bold: bold, italic: italic)
           .roundToDouble();
+      return (height: height, nativeArial: false);
     }
 
-    final styledDefaultRowHeight = authoredRows
-        ? columnDefaultRowHeight()
-        : null;
+    final styledRows = authoredRows ? columnDefaultRowMetrics() : null;
+    final styledDefaultRowHeight = styledRows?.height;
+    final nativeArialColumnGrid = styledRows?.nativeArial == true;
     // These Normal fonts use Excel print heights independently of the
     // cached worksheet grid height.
     const calibriRowHeights = <num, double>{
@@ -2899,6 +2913,27 @@ abstract final class OfficePdfExport {
       if (!authoredRows ||
           (usesSheetDefault && sheet.importedDefaultRowHeightIsCustom)) {
         return points;
+      }
+      if (nativeArialColumnGrid) {
+        if (explicitHeight) {
+          // Map manual heights from the worksheet cache to whole points
+          // on the inherited Arial print grid.
+          return (points * .925 + .19).floorToDouble();
+        }
+        if (usesSheetDefault) {
+          final wrapped =
+              sheet.rows[row]?.cells.values.any(
+                (cell) =>
+                    cell.hasContent &&
+                    cell.fontSize == 10 &&
+                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                        'arial' &&
+                    wraps(cell, cell.asString) &&
+                    sheet.mergeAtRef(cell.ref) == null,
+              ) ??
+              false;
+          return styledDefaultRowHeight! + (wrapped ? 1 : 0);
+        }
       }
       // A wrapped text cell can grow a default-height row even when Excel
       // did not store an automatic height. A text space still counts.
@@ -3641,8 +3676,19 @@ abstract final class OfficePdfExport {
                       run.style.size == 12 &&
                       run.style.family?.toLowerCase() == 'helvetica neue',
                 );
+            final nativeDefaultFooter =
+                nativeArialColumnGrid &&
+                footer &&
+                textScale == 1 &&
+                lines.length == 1 &&
+                lines.single.every(
+                  (run) =>
+                      run.style.size == 10 &&
+                      run.style.family?.toLowerCase() == 'aptos narrow',
+                );
             final nativeScale =
-                minimumFitCenteredFooter ||
+                nativeDefaultFooter ||
+                    minimumFitCenteredFooter ||
                     fittedRightHeader ||
                     nativeArialPageBands ||
                     scaledRightFooter ||
@@ -3690,7 +3736,13 @@ abstract final class OfficePdfExport {
               final totalWidth = widths.fold(0.0, (sum, width) => sum + width);
               // The scaled right footer aligns the rounded glyph advances
               // to a grid edge. Trailing empty lines still reserve baselines.
-              var x = minimumFitCenteredFooter
+              var x = nativeDefaultFooter
+                  ? switch (slot) {
+                      1 => ((pageW - totalWidth) / 2).floorToDouble(),
+                      2 => (pageW - headerRight).floor() - totalWidth,
+                      _ => headerLeft.floorToDouble() + 1,
+                    }
+                  : minimumFitCenteredFooter
                   ? ((pageW - totalWidth) / (2 * textScale) + 1e-9).floor() *
                         textScale
                   : independentFooter
@@ -3736,7 +3788,9 @@ abstract final class OfficePdfExport {
                 sink.drawText(
                   run.text,
                   x,
-                  minimumFitCenteredFooter
+                  nativeDefaultFooter
+                      ? edge.floorToDouble() - 4
+                      : minimumFitCenteredFooter
                       // The 12-point footer leaves five native printer
                       // points below the baseline before fit scaling.
                       ? ((edge / textScale + 1e-9).floor() - 5) * textScale
@@ -4266,6 +4320,8 @@ abstract final class OfficePdfExport {
               final printInset = authoredRows && !wrap
                   ? switch (family) {
                       'aptos narrow' => (rawInset / scale).round() * scale,
+                      'arial' when nativeArialColumnGrid =>
+                        (rawInset / scale).round() * scale,
                       'calibri' => (stored.fontSize / 4).round() * scale,
                       _ => rawInset,
                     }
@@ -4954,6 +5010,13 @@ abstract final class OfficePdfExport {
                           : vertical == SmlVAlign.center &&
                                 family == 'aptos' &&
                                 nativeWesternLabel(shown.text));
+                  final inheritedArialTop =
+                      nativeArialColumnGrid &&
+                      native &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      textVertical == SmlVAlign.top &&
+                      rich.isEmpty;
                   final centeredMixedArial =
                       nativeScaledArialRows &&
                       native &&
@@ -4966,15 +5029,25 @@ abstract final class OfficePdfExport {
                             run.baselineOffset == 0,
                       ) &&
                       rich.any((run) => run.size != rich.first.size);
-                  final centeredMergedArial =
-                      uncachedArialPrintRows &&
+                  final inheritedArialMergedCenter =
+                      nativeArialColumnGrid &&
                       wrap &&
                       textVertical == SmlVAlign.center &&
                       align == _TextAlign.center &&
                       family == 'arial' &&
-                      stored.fontSize == 11 &&
+                      stored.fontSize == 10 &&
                       merge != null &&
-                      merge.r0 == merge.r1;
+                      merge.r0 != merge.r1;
+                  final centeredMergedArial =
+                      wrap &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.center &&
+                      family == 'arial' &&
+                      merge != null &&
+                      ((uncachedArialPrintRows &&
+                              stored.fontSize == 11 &&
+                              merge.r0 == merge.r1) ||
+                          (nativeArialColumnGrid && stored.fontSize == 10));
                   final leftInset =
                       (native
                           ? (centeredMixedArial ? 3 : 2) * scale
@@ -5079,11 +5152,24 @@ abstract final class OfficePdfExport {
                     size,
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
+                    lineBreakWidth: inheritedArialMergedCenter
+                        ? math.max(
+                            1.0,
+                            textSpan - leftInset - rightInset - scale,
+                          )
+                        : null,
+                    wrappedCenterTopBaseline: inheritedArialMergedCenter
+                        ? y + size
+                        : null,
                     nativeScale: native ? scale : null,
                     align: align,
                     splitMergeLabel: splitMerge,
                     lineAdvance: wrap ? lineAdvance : null,
-                    firstLineBaseline: fittedWrappedBaseline ? y + size : null,
+                    firstLineBaseline: inheritedArialTop
+                        ? y + 11 * scale
+                        : fittedWrappedBaseline
+                        ? y + size
+                        : null,
                     authoredLineBottom: authoredLineBottom,
                     anchorWrappedBottom:
                         refittedCalibriBottom || scaledArialBottom,
@@ -7462,6 +7548,8 @@ class _PageSink {
     int? baseLevel,
     double? lineAdvance,
     double? firstLineBaseline,
+    double? lineBreakWidth,
+    double? wrappedCenterTopBaseline,
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
     bool centeredMixedWorksheetMetrics = false,
@@ -7504,7 +7592,9 @@ class _PageSink {
       final List<BrokenLine> lines = _layoutLines(
         text,
         size,
-        maxWidth: !wrapText || cellBox?.wrap == false ? 1e9 : maxWidth ?? 1e9,
+        maxWidth: !wrapText || cellBox?.wrap == false
+            ? 1e9
+            : lineBreakWidth ?? maxWidth ?? 1e9,
         bold: bold,
         italic: italic,
         family: family,
@@ -7613,13 +7703,21 @@ class _PageSink {
                 lines.length > 1
             ? available
             : math.max(0.0, available);
-        cy +=
-            ascent +
-            switch (cellBox.alignment) {
-              SmlVAlign.top => 0,
-              SmlVAlign.center => slack / 2,
-              SmlVAlign.bottom => slack,
-            };
+        if (wrappedCenterTopBaseline != null &&
+            cellBox.alignment == SmlVAlign.center &&
+            available < 0) {
+          // A tall merged title starts at the top print baseline when
+          // wrapped lines would otherwise push its opening above the cell.
+          cy = wrappedCenterTopBaseline;
+        } else {
+          cy +=
+              ascent +
+              switch (cellBox.alignment) {
+                SmlVAlign.top => 0,
+                SmlVAlign.center => slack / 2,
+                SmlVAlign.bottom => slack,
+              };
+        }
       }
       for (int i = 0; i < lines.length; i++) {
         final BrokenLine line = lines[i];

@@ -956,8 +956,18 @@ class SheetDeserializer {
             ? SmlPageOrientation.landscape
             : SmlPageOrientation.portrait;
         final paperSize = reader.getAttribute('paperSize');
-        // CT_PageSetup defaults an omitted paperSize attribute to US Letter.
-        final paperCode = paperSize == null ? 1 : int.tryParse(paperSize);
+        final printerDefaults = reader.getAttribute('usePrinterDefaults');
+        final implicitPaperSize =
+            paperSize == null &&
+            setup.importedPrinterSettingsRelationshipId == null &&
+            reader.getAttribute('paperWidth') == null &&
+            reader.getAttribute('paperHeight') == null &&
+            (printerDefaults == 'false' || printerDefaults == '0');
+        // An unconfigured printer-specific setup uses the workbook's
+        // default paper. Other omitted sizes have the OOXML Letter default.
+        final paperCode = paperSize == null
+            ? (implicitPaperSize ? setup.paperSize : 1)
+            : int.tryParse(paperSize);
         if (paperCode != null) {
           // Excel also uses Letter for an explicit zero when the XLSX does
           // not supply a custom size or native printer settings. Retain the
@@ -969,6 +979,7 @@ class SheetDeserializer {
               reader.getAttribute('paperHeight') == null;
           setup.setExcelPaperSize(unresolvedCustomSize ? 1 : paperCode);
           setup.paperSize = paperCode;
+          setup.importedWithoutPaperSize = implicitPaperSize;
         }
         setup.printAcrossThenDown =
             reader.getAttribute('pageOrder') == 'overThenDown';
@@ -2876,7 +2887,8 @@ class SheetSerializer {
     w.writeEmptyElement(
       'pageSetup',
       attributes: <String, String>{
-        'paperSize': '${setup.paperSize}',
+        if (!setup.importedWithoutPaperSize || setup.paperSize != 9)
+          'paperSize': '${setup.paperSize}',
         'orientation': setup.orientation == SmlPageOrientation.landscape
             ? 'landscape'
             : 'portrait',

@@ -517,6 +517,58 @@ Text</t></r><r><t>_x000D_End</t></r>
     expect(SheetDeserializer().read(source).firstSheet.pageSetup!.paperSize, 9);
   });
 
+  test('keeps an unconfigured worksheet paper size implicit', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    final part = source.getPart(sheetUri)!;
+    part.writeText(
+      part.readText().replaceFirst(
+        'paperSize="9"',
+        'usePrinterDefaults="false"',
+      ),
+    );
+
+    final book = SheetDeserializer().read(source);
+    final setup = book.firstSheet.pageSetup!;
+    expect(setup.paperSize, 9);
+    expect(setup.paperWidthIn * 25.4, closeTo(210, .01));
+
+    XmlElement savedPageSetup() => XmlDocument.parse(
+      SheetSerializer().write(book).getPart(sheetUri)!.readText(),
+    ).root!.firstChild('pageSetup')!;
+    expect(savedPageSetup().getAttribute('usePrinterDefaults'), 'false');
+    expect(savedPageSetup().getAttribute('paperSize'), isNull);
+
+    setup.setExcelPaperSize(9);
+    expect(savedPageSetup().getAttribute('paperSize'), '9');
+  });
+
+  test('resolves the implicit Normal font from the first base style', () {
+    const xml =
+        """
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><name val="Arial"/><sz val="10"/><scheme val="minor"/></font>
+    <font><name val="Arial"/><sz val="10"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="1" xfId="0" applyFont="1"/></cellXfs>
+</styleSheet>""";
+    final styles = SmlStyleSheet.parse(xml);
+    expect(styles.normalFont?.family, 'Aptos Narrow');
+    expect(styles.normalFont?.sizePoints, 10);
+    expect(styles.familyAt(0), 'Arial');
+    expect(
+      SmlStyleSheet.parse(
+        xml,
+        themeFontFamilies: {'minor': 'Calibri'},
+      ).normalFont?.family,
+      'Calibri',
+    );
+  });
+
   test('keeps print preferences when header and footer text is empty', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final source = SheetSerializer().write(SmlWorkbook());

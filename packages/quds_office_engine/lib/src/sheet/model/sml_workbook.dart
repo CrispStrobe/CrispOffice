@@ -523,6 +523,9 @@ class SmlPageSetup {
   /// The imported worksheet had margins or print options but no page setup.
   bool importedWithoutPageSetup = false;
 
+  /// The imported page setup delegates the paper size to the print context.
+  bool importedWithoutPaperSize = false;
+
   /// Explicit scale and fit attributes in an imported XLSX page setup.
   /// Null denotes a page setup created by the app.
   Set<String>? importedPrintScalingAttributes;
@@ -541,6 +544,7 @@ class SmlPageSetup {
   /// Applies a known Excel paper code while retaining unfamiliar codes.
   void setExcelPaperSize(int code) {
     importedWithoutPageSetup = false;
+    importedWithoutPaperSize = false;
     paperSize = code;
     final dimensions = switch (code) {
       1 => (8.5, 11.0),

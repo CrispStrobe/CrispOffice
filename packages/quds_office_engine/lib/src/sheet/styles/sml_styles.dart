@@ -176,25 +176,32 @@ class SmlStyleSheet {
     final styles = root
         .firstChild('cellStyles', namespaceUri: root.namespaceUri)
         ?.childrenNamed('cellStyle', namespaceUri: root.namespaceUri);
-    if (styles == null) return null;
-    final builtIn = styles
-        .where(
-          (style) => int.tryParse(_attribute(style, 'builtinId') ?? '') == 0,
-        )
-        .toList();
-    final normal = builtIn.isNotEmpty
-        ? builtIn
-        : styles
-              .where(
-                (style) =>
-                    _attribute(style, 'builtinId') == null &&
-                    _attribute(style, 'name') == 'Normal',
-              )
-              .toList();
-    if (normal.length != 1) return null;
-    final xfId = int.tryParse(
-      normal.single.getAttribute('xfId', namespaceUri: '') ?? '',
-    );
+    final implicitNormal = styles == null || styles.isEmpty;
+    int? xfId;
+    if (implicitNormal) {
+      // The first base style is the workbook default when the producer
+      // does not supply a named style table.
+      xfId = 0;
+    } else {
+      final builtIn = styles
+          .where(
+            (style) => int.tryParse(_attribute(style, 'builtinId') ?? '') == 0,
+          )
+          .toList();
+      final normal = builtIn.isNotEmpty
+          ? builtIn
+          : styles
+                .where(
+                  (style) =>
+                      _attribute(style, 'builtinId') == null &&
+                      _attribute(style, 'name') == 'Normal',
+                )
+                .toList();
+      if (normal.length != 1) return null;
+      xfId = int.tryParse(
+        normal.single.getAttribute('xfId', namespaceUri: '') ?? '',
+      );
+    }
     final xfs = root
         .firstChild('cellStyleXfs', namespaceUri: root.namespaceUri)
         ?.childrenNamed('xf', namespaceUri: root.namespaceUri)
@@ -219,8 +226,12 @@ class SmlStyleSheet {
     final scheme = font
         .firstChild('scheme', namespaceUri: root.namespaceUri)
         ?.getAttribute('val', namespaceUri: '');
+    final implicitTheme = implicitNormal && themeFontFamilies.isEmpty
+        ? const {'major': 'Aptos Display', 'minor': 'Aptos Narrow'}
+        : const <String, String>{};
     final family =
         themeFontFamilies[scheme] ??
+        implicitTheme[scheme] ??
         font
             .firstChild('name', namespaceUri: root.namespaceUri)
             ?.getAttribute('val', namespaceUri: '');
