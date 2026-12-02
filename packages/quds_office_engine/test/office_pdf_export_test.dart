@@ -7148,6 +7148,49 @@ void main() {
     expect(String.fromCharCodes(content), contains('1 0.780 0.808 rg'));
   });
 
+  test('native overflow hides the authored separator at a page break', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <borders count="2">
+    <border/>
+    <border><right style="thin"><color rgb="FFFF0000"/></right></border>
+  </borders>
+  <cellXfs count="2"><xf/><xf borderId="1"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 320)
+      ..setColumnWidth(1, 320);
+    sheet.cellA1('A1')
+      ..value =
+          'A long heading that continues across the next empty spreadsheet column'
+      ..styleIndex = 1;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    const options = PdfSheetPrintOptions(
+      useWorksheetPageSetup: true,
+      paperOverride: (width: 290, height: 300),
+      marginOverride: 15,
+    );
+    PdfFile render() =>
+        PdfFile.open(OfficePrint.workbook(book, font: font, options: options));
+    bool hasSeparator(PdfFile pdf) => pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfStrokePath>()
+        .any((stroke) => stroke.color == 0xFFFF0000);
+
+    final splitLabel = render();
+    expect(splitLabel.pageCount, 2);
+    expect(hasSeparator(splitLabel), isFalse);
+
+    book.firstSheet.cellA1('B1').value = 'Occupied';
+    expect(hasSeparator(render()), isTrue);
+  });
+
   test('fixed-scale XLSX print carries overflow onto continuation pages', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
       ..pageSetup = SmlPageSetup(printGridlines: true);

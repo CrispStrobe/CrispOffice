@@ -5279,9 +5279,12 @@ abstract final class OfficePdfExport {
                     // Printed labels hide vertical borders they cross when
                     // spilling into empty cells with the same fill.
                     final endX = math.min(runX + width, cellRight);
+                    // An inferred spill crossing the page break covers the
+                    // same authored separator on the leading print band.
+                    final lastBoundary = math.min(lastCol + 1, end ?? lastCol);
                     for (
                       var next = math.max(anchor + 1, firstCol);
-                      next <= lastCol && colX(next) < endX;
+                      next <= lastBoundary && colX(next) < endX;
                       next++
                     ) {
                       if (colX(next) > runX) {
