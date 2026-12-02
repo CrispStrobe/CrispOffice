@@ -253,7 +253,11 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       ), attachments AS (
         SELECT coalesce(sum(length(CAST(names AS BLOB)) +
           length(CAST(content AS BLOB))),0) AS bytes
-        FROM cached_attachment_search WHERE account=?
+        FROM (
+          SELECT names, content FROM cached_attachment_search WHERE account=?
+          UNION ALL
+          SELECT '', content FROM cached_attachment_ocr WHERE account=?
+        )
       ), payloads AS (
         SELECT coalesce(sum(b.size),0) AS bytes FROM blobs b JOIN (
           SELECT DISTINCT hash FROM blob_refs WHERE account=? AND owner_kind='cache'
@@ -261,7 +265,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       )
       SELECT bodies.messages, bodies.bytes + attachments.bytes + payloads.bytes AS bytes,
         attachments.bytes AS attachment_bytes FROM bodies, attachments, payloads
-      """, List.filled(4, account.value))).single;
+      """, List.filled(5, account.value))).single;
     return MailCacheUsage(
       messages: row.read<int>('messages'),
       bytes: row.read<int>('bytes'),
@@ -933,6 +937,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       'account_compose_settings',
       'account_archive_settings',
       'account_cache_policy',
+      'account_attachment_ocr',
       'blob_refs',
       'blobs',
       'memberships',

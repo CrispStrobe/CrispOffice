@@ -775,6 +775,115 @@ void main() {
     expect(await matches('attachment:"new content"'), isEmpty);
   });
 
+  test('OCR is opt-in, searchable and expires with its cached input', () async {
+    final other = MailAccountId('ocr-off', profile: _profile);
+    await account(other, MailProviderKind.imap);
+    final otherBox = MailMailboxId('inbox', account: other);
+    await saveView([_header(1, mailbox: otherBox)], mailbox: otherBox);
+    final header = _header(1);
+    await saveView([header]);
+    final raw = MailBytes(Uint8List.fromList([1]));
+    final image = MailBytes(Uint8List.fromList([2]));
+    Future<void> cache(MailBytes bytes) async {
+      _value(
+        await store.cacheMessage(
+          _account,
+          header.id,
+          MailMessage(
+            raw: bytes,
+            envelope: header.envelope,
+            body: const MailBody(plainText: 'Body marker'),
+            remoteIdentity: header.remote,
+            attachments: [
+              MailAttachment(
+                partPath: '2',
+                displayName: 'scan.png',
+                mediaType: 'image/png',
+                content: image,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Future<MailResult<MailUnit>> recognize({
+      MailBytes? message,
+      MailBytes? attachment,
+      int version = 2,
+      String text = 'recognized invoice',
+    }) => store.saveCachedAttachmentOcr(
+      _account,
+      header.id,
+      rawHash: (message ?? raw).sha256,
+      attachmentHash: (attachment ?? image).sha256,
+      extractorVersion: version,
+      text: text,
+    );
+
+    Future<List<MailCachedHeaderSearchHit>> search(String query) async =>
+        _value(await store.searchCachedHeaders(_account, query)).hits;
+
+    await cache(raw);
+    final before = _value(await store.loadCacheUsage(_account));
+    expect(_value(await store.loadAttachmentOcrEnabled(_account)), isFalse);
+    _problem(await recognize(), MailProblemCode.permissionDenied);
+    _value(await store.setAttachmentOcrEnabled(_account, true));
+    expect(_value(await store.loadAttachmentOcrEnabled(other)), isFalse);
+    _problem(await recognize(attachment: raw), MailProblemCode.conflict);
+    _problem(await recognize(text: 'x' * 4097), MailProblemCode.invalidInput);
+    _value(
+      await store.saveCachePolicy(
+        _account,
+        MailCachePolicy(maxMessages: 10, maxBytes: before.bytes),
+      ),
+    );
+    _problem(await recognize(), MailProblemCode.quotaExceeded);
+    expect(await search('attachment:recognized'), isEmpty);
+    _value(
+      await store.saveCachePolicy(
+        _account,
+        MailCachePolicy(maxMessages: 10, maxBytes: before.bytes + 4096),
+      ),
+    );
+    _value(await recognize());
+    _problem(await recognize(version: 1), MailProblemCode.conflict);
+    await store.close();
+    store = await open();
+    expect(_value(await store.loadAttachmentOcrEnabled(_account)), isTrue);
+    expect(await search('attachment:"recognized invoice"'), hasLength(1));
+    expect(await search('filename:recognized OR body:recognized'), isEmpty);
+    _value(await store.setAttachmentOcrEnabled(other, true));
+    expect(
+      _value(
+        await store.searchCachedHeaders(other, 'attachment:recognized'),
+      ).hits,
+      isEmpty,
+    );
+    _value(await store.setAttachmentOcrEnabled(other, false));
+    expect(
+      _value(await store.loadCacheUsage(_account)).attachmentIndexBytes,
+      before.attachmentIndexBytes + 'recognized invoice'.length,
+    );
+
+    _value(await store.setAttachmentOcrEnabled(_account, false));
+    _problem(await recognize(), MailProblemCode.permissionDenied);
+    _value(await store.setAttachmentOcrEnabled(_account, true));
+    expect(await search('attachment:recognized'), isEmpty);
+    _value(await recognize());
+    final replacement = MailBytes(Uint8List.fromList([3]));
+    await cache(replacement);
+    expect(await search('attachment:recognized'), isEmpty);
+    _problem(await recognize(), MailProblemCode.conflict);
+    _value(await recognize(message: replacement));
+    expect(await search('attachment:recognized'), hasLength(1));
+    expect(_value(await store.evictCache(_account)), 1);
+    expect(database.select('SELECT * FROM cached_attachment_ocr'), isEmpty);
+    expect(await search('attachment:recognized'), isEmpty);
+    _value(await store.removeLocalAccount(_account));
+    expect(database.select('SELECT * FROM account_attachment_ocr'), isEmpty);
+  });
+
   test(
     'searches public address fields and local dates without Bcc or bodies',
     () async {

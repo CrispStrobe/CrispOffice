@@ -21,6 +21,7 @@ final _key = Uint8List.fromList(List.generate(32, (index) => index + 10));
 const _subject = 'confidentialsubjectmarker';
 const _body = 'confidentialbodymarker';
 const _attachmentText = 'confidentialattachmentmarker';
+const _attachmentOcr = 'confidentialattachmentocrmarker';
 const _draftText = 'confidentialdraftmarker';
 const _wire = 'From: me@example.invalid\r\n\r\nconfidentialwiremarker';
 
@@ -71,6 +72,8 @@ Future<void> _populate(SqliteMailRepository store) async {
   );
   final session = MailAccountSession(_account);
   final lease = session.begin();
+  final raw = _bytes('Subject: $_subject\r\n\r\n$_body');
+  final image = MailBytes(Uint8List.fromList([1, 2, 3]));
   _value(
     await store.saveMailboxView(
       MailMailbox(id: _inbox, displayName: 'Inbox'),
@@ -85,7 +88,7 @@ Future<void> _populate(SqliteMailRepository store) async {
       _account,
       header.id,
       MailMessage(
-        raw: _bytes('Subject: $_subject\r\n\r\n$_body'),
+        raw: raw,
         envelope: header.envelope,
         body: const MailBody(plainText: _body),
         localId: header.id,
@@ -97,9 +100,26 @@ Future<void> _populate(SqliteMailRepository store) async {
             displayName: 'invoice.txt',
             content: _bytes(_attachmentText),
           ),
+          MailAttachment(
+            partPath: '3',
+            mediaType: 'image/png',
+            displayName: 'scan.png',
+            content: image,
+          ),
         ],
       ),
       lease: lease,
+    ),
+  );
+  _value(await store.setAttachmentOcrEnabled(_account, true));
+  _value(
+    await store.saveCachedAttachmentOcr(
+      _account,
+      header.id,
+      rawHash: raw.sha256,
+      attachmentHash: image.sha256,
+      extractorVersion: 1,
+      text: _attachmentOcr,
     ),
   );
   session.dispose();
@@ -145,15 +165,18 @@ Future<void> _checkContents(SqliteMailRepository store) async {
   )!;
   expect(utf8.decode(message.raw.bytes), 'Subject: $_subject\r\n\r\n$_body');
   expect(message.body.plainText, _body);
-  expect(
-    utf8.decode(message.attachments.single.content.bytes),
-    _attachmentText,
-  );
+  expect(utf8.decode(message.attachments.first.content.bytes), _attachmentText);
   expect(_value(await store.search(_account, _body)), hasLength(1));
   final matches = _value(
     await store.searchCachedHeaders(_account, 'attachment:$_attachmentText'),
   );
   expect(matches.hits, hasLength(1));
+  expect(
+    _value(
+      await store.searchCachedHeaders(_account, 'attachment:$_attachmentOcr'),
+    ).hits,
+    hasLength(1),
+  );
   expect(
     _value(await store.loadDraft(_account, 'draft'))!.body.plainText,
     _draftText,
@@ -165,7 +188,14 @@ Future<void> _checkContents(SqliteMailRepository store) async {
 void _expectEncrypted(File file) {
   final data = latin1.decode(file.readAsBytesSync());
   expect(data.startsWith('SQLite format 3'), isFalse);
-  for (final marker in [_subject, _body, _attachmentText, _draftText, _wire]) {
+  for (final marker in [
+    _subject,
+    _body,
+    _attachmentText,
+    _attachmentOcr,
+    _draftText,
+    _wire,
+  ]) {
     expect(data.contains(marker), isFalse);
   }
 }
@@ -239,6 +269,10 @@ void main() {
         expect(
           latin1.decode(wal.readAsBytesSync()),
           isNot(contains(_attachmentText)),
+        );
+        expect(
+          latin1.decode(wal.readAsBytesSync()),
+          isNot(contains(_attachmentOcr)),
         );
       } finally {
         await store.close();

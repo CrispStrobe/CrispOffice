@@ -215,6 +215,9 @@ final class MailStoreDatabase extends GeneratedDatabase {
       // This derived index is additive. Older builds can still open the same
       // account cache, and their deletes expire entries through the parent FK.
       await customStatement(_cachedAttachmentSearchSchema);
+      for (final statement in _cachedAttachmentOcrSchema) {
+        await customStatement(statement);
+      }
       await customStatement("""
         CREATE TABLE IF NOT EXISTS account_cache_policy (
           account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -660,3 +663,25 @@ const _cachedAttachmentSearchSchema =
       FOREIGN KEY(account,message) REFERENCES cached_messages(account,message)
         ON DELETE CASCADE
     )""";
+
+const _cachedAttachmentOcrSchema = [
+  '''CREATE TABLE IF NOT EXISTS account_attachment_ocr (
+    account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+  )''',
+  '''CREATE TABLE IF NOT EXISTS cached_attachment_ocr (
+    account TEXT NOT NULL, message TEXT NOT NULL,
+    part_hash TEXT NOT NULL CHECK(length(part_hash)=64),
+    extractor_version INTEGER NOT NULL CHECK(extractor_version > 0),
+    content TEXT NOT NULL CHECK(length(CAST(content AS BLOB)) BETWEEN 1 AND 12288),
+    PRIMARY KEY(account,message,part_hash),
+    FOREIGN KEY(account,message) REFERENCES cached_messages(account,message)
+      ON DELETE CASCADE
+  )''',
+  '''CREATE TRIGGER IF NOT EXISTS expire_cached_attachment_ocr
+    AFTER UPDATE OF raw_hash, data ON cached_messages
+    WHEN OLD.raw_hash != NEW.raw_hash OR OLD.data != NEW.data
+    BEGIN
+      DELETE FROM cached_attachment_ocr
+      WHERE account=OLD.account AND message=OLD.message;
+    END''',
+];

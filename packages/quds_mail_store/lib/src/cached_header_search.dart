@@ -356,6 +356,9 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
       final hits = <MailCachedHeaderSearchHit>[];
       var scanned = 0;
       var legacyAttachmentReads = 0;
+      final includeOcr =
+          parsed.searchesAttachmentContents &&
+          await _attachmentOcrIsEnabled(account);
       String? last;
       for (final row in await _rows(candidates, arguments)) {
         // Indexed records are cheap. Bound raw attachment reads for older
@@ -408,7 +411,7 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
         final tags = parsed.searchesTags
             ? await _messageTagNames(account, header.id)
             : const <String>[];
-        final attachment = parsed.searchesAttachments
+        var attachment = parsed.searchesAttachments
             ? await _cachedAttachmentsForSearch(
                 account,
                 header.id,
@@ -416,6 +419,16 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
               )
             : (names: '', content: '', readLegacy: false);
         if (attachment.readLegacy) legacyAttachmentReads++;
+        if (includeOcr) {
+          final ocr = await _cachedAttachmentOcrText(account, header.id);
+          if (ocr.isNotEmpty) {
+            attachment = (
+              names: attachment.names,
+              content: '${attachment.content}\n$ocr',
+              readLegacy: attachment.readLegacy,
+            );
+          }
+        }
         if (!parsed.matches(
           _cachedSearchDocument(
             header,

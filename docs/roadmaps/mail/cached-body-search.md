@@ -81,7 +81,15 @@ projections are scoped to the account, message and cached digest and are
 cleared on profile mutations or close. Search stays read-only and queries do
 not download missing parts.
 PDF indexing reads bounded page text. Scanned, encrypted, damaged, and
-out-of-budget PDFs remain searchable by name. OCR remains on the roadmap.
+out-of-budget PDFs remain searchable by name.
+
+The repository can accept recognized text from a local worker. OCR storage
+starts disabled per account. Once enabled, the repository accepts results
+only for the matching cached message and attachment digests, with an
+extractor version and bounds of four parts per message and 4,096 UTF-16
+units per result. The indexed text counts against cache quotas and appears
+in `attachment:` searches. Disabling OCR deletes those results. Replacing
+or evicting the underlying cache entry also expires its OCR text.
 
 ## Per-account cache management
 
@@ -105,12 +113,14 @@ separate lifecycles.
    wrong or locked keys, and every supported release signature. Account removal
    must revoke grants and delete cache key material. Existing drafts and the
    Outbox must survive migration and cache resets.
-3. Put OCR behind a separate account preference. Use a bounded local CrispEmbed
+3. Use the repository OCR opt-in and result store from the Mail host. Wire
+   the preference into the Mail cache manager once a worker is available.
+   Use a bounded local CrispEmbed
    worker with in-memory image input and no key or database access. The current
    public orchestrator accepts files. CrispEmbed's lower-level pipeline
    already accepts raw pixels. Reuse that input when exposing the worker
-   bridge. Track text by account, message, attachment digest and extractor
-   version, and expire it with the original attachment.
+   bridge. Check cancellation on opt-out and during cache invalidation.
+   Qualify image and scanned-PDF results with synthetic local fixtures.
 4. Let the signed native CrispSorter app request account-scoped search and
    snippets through a revocable XPC grant while CrispOffice is open. Verify
    the caller's signing requirement against its audit identity and check
@@ -210,7 +220,8 @@ Run `packages/quds_mail_store/tool/test_native_cipher.sh` to qualify the
 pinned Dart SQLCipher asset in a disposable package configuration. The macOS
 tests cover the full Mail schema, including message bytes, cached attachments,
 body and attachment text search, drafts, Outbox bytes, encrypted WAL,
-wrong and missing keys, and an unchanged plaintext source for staging. The
+recognized attachment text, wrong and missing keys, and an unchanged
+plaintext source for staging. The
 runner also compiles a separate macOS process that exits immediately before
 or after the rename. Recovery validates both outcomes and retains a draft
 written after a pre-rename interruption. These are process interruption

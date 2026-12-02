@@ -17,6 +17,7 @@ part 'mailbox_views.dart';
 part 'sync_mailboxes.dart';
 part 'cached_header_search.dart';
 part 'cached_attachment_search.dart';
+part 'cached_attachment_ocr.dart';
 part 'saved_header_searches.dart';
 part 'tags.dart';
 part 'rules.dart';
@@ -850,6 +851,11 @@ final class SqliteMailRepository
       ('blob_refs', ['owner_kind', 'owner_id', 'hash']),
       ('cached_messages', ['message', 'raw_hash', 'data']),
       ('cached_attachment_search', ['message', 'raw_hash', 'names', 'content']),
+      ('account_attachment_ocr', []),
+      (
+        'cached_attachment_ocr',
+        ['message', 'part_hash', 'extractor_version', 'content'],
+      ),
       ('drafts', ['id', 'data']),
       (
         'account_compose_settings',
