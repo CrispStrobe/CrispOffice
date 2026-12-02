@@ -4185,6 +4185,71 @@ void main() {
     );
   }
 
+  test('bordered centered Calibri rows refit their cached height', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Refit', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 60 * 4 / 3);
+    sheet.cellA1('B1').value = 'P';
+    for (final (row, label, marker) in [
+      (1, 'Word', 'Q'),
+      (2, 'WWWWWW WWWWW', 'R'),
+    ]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(26.25),
+        automatic: true,
+      );
+      sheet.row(row)
+        ..nativeBaselineDescentPx = .3
+        ..nativeLayout = (
+          styleIndex: null,
+          customFormat: false,
+          thickTop: false,
+          thickBottom: true,
+        );
+      sheet.cellA1('A${row + 1}')
+        ..value = label
+        ..fontSize = 10
+        ..styleIndex = 1
+        ..horizontalAlign = SmlHAlign.center;
+      sheet.cellA1('B${row + 1}').value = marker;
+    }
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final bytes = OfficePrint.workbook(
+      book,
+      fonts: OfficeFontSet(
+        faces: [OfficeFontFace(font: font, family: 'Calibri')],
+      ),
+    );
+    final marks = PdfFile.open(
+      bytes,
+    ).displayList(0).ops.whereType<PdfDrawText>();
+    double y(String label) => marks.singleWhere((mark) => mark.text == label).y;
+    expect(y('Q') - y('P'), closeTo(15, .01));
+    expect(y('R') - y('Q'), closeTo(29, .01));
+  });
+
   test('native Calibri print uses whole-point row heights and baselines', () {
     final face = SfntFont.parse(
       File(

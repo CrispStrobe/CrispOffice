@@ -2963,6 +2963,64 @@ abstract final class OfficePdfExport {
       return math.min(409.5, height.toDouble());
     }
 
+    double? refitCenteredCalibriCache(int row, double stored) {
+      final source = sheet.rows[row];
+      if (!nativeCalibriPrintRows ||
+          setup.paperSize != 9 ||
+          setup.orientation != SmlPageOrientation.portrait ||
+          source?.nativeBaselineDescentPx == null ||
+          source?.nativeLayout?.thickBottom != true ||
+          source?.nativeLayout?.thickTop == true ||
+          (stored != 15.75 && stored != 26.25)) {
+        return null;
+      }
+      var tallest = 0;
+      for (final cell in source!.cells.values) {
+        if (cell.fontSize > 11) return null;
+        final value = cell.value;
+        final column = cell.ref.col;
+        if (value is! String ||
+            !cell.hasContent ||
+            !wraps(cell, value) ||
+            column < minCol ||
+            column > maxCol ||
+            sheet.isColumnHidden(column)) {
+          continue;
+        }
+        final family = book.styles?.familyAt(cell.styleIndex);
+        if (cell.fontSize != 10 ||
+            family?.trim().toLowerCase() != 'calibri' ||
+            book.styles?.verticalAlignAt(cell.styleIndex) != SmlVAlign.center ||
+            cell.horizontalAlign != SmlHAlign.center ||
+            cell.richString != null ||
+            sheet.mergeAtRef(cell.ref) != null) {
+          return null;
+        }
+        final shown = _sheetDisplay(book, sheet, cell);
+        if (!nativeWrappedLabel(cell, shown.text, family)) return null;
+        final insets = textFormatInsets(cell, cell.fontSize, 1);
+        final width =
+            colPts[column - minCol] - 4 - insets.leading - insets.trailing;
+        tallest = math.max(
+          tallest,
+          rowMeasure.lineCount(
+            shown.text,
+            cell.fontSize,
+            maxWidth: math.max(1.0, width),
+            nativeScale: 1,
+            family: family,
+            bold: cell.fontBold,
+            italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+            forceLayout: true,
+            preserveFinalEmptyLine: true,
+          ),
+        );
+      }
+      // The short centered text uses the Normal row's 14-point pitch.
+      // Reserve one point for the thick shared bottom boundary.
+      return tallest == 0 ? null : math.min(409.5, 14.0 * tallest + 1);
+    }
+
     double printRowHeight(int row) {
       final defaultPixels = sheet.effectiveDefaultRowHeightPx;
       var pixels = sheet.rowHeightAt(row);
@@ -3016,6 +3074,7 @@ abstract final class OfficePdfExport {
           : _sheetPxToPt(pixels);
       if (authoredRows && pixels > 0 && automaticHeight) {
         return refitShortCalibriCache(row, points) ??
+            refitCenteredCalibriCache(row, points) ??
             automaticRowHeight(row, points);
       }
       if (projectCachedHeight) return points;
