@@ -6,12 +6,15 @@ struct MailOcrRequest: Codable {
   let pdf: Bool
   let detector: String?
   let tesseract: Bool?
+  let visualRtl: Bool?
 
-  init(model: String, pdf: Bool, detector: String? = nil, tesseract: Bool? = nil) {
+  init(model: String, pdf: Bool, detector: String? = nil, tesseract: Bool? = nil,
+       visualRtl: Bool? = nil) {
     self.model = model
     self.pdf = pdf
     self.detector = detector
     self.tesseract = tesseract
+    self.visualRtl = visualRtl
   }
 }
 

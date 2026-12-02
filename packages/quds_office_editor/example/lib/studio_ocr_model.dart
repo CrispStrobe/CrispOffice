@@ -16,7 +16,13 @@ final studioOcrModelSource = Uri.parse(
   'f7c097777d5e971df3813e6b28a4ab5647553ffd/lightonocr-1b-q4_k.gguf',
 );
 
-typedef StudioOcrWeight = ({String name, Uri source, int bytes, String digest});
+typedef StudioOcrWeight = ({
+  String name,
+  Uri source,
+  int bytes,
+  String digest,
+  String? asset,
+});
 
 final class StudioOcrPackage {
   const StudioOcrPackage(
@@ -24,12 +30,14 @@ final class StudioOcrPackage {
     this.title,
     this.weights, {
     this.tesseract = false,
+    this.visualRtl = false,
   });
 
   final String id;
   final String title;
   final List<StudioOcrWeight> weights;
   final bool tesseract;
+  final bool visualRtl;
   int get bytes => weights.fold(0, (total, weight) => total + weight.bytes);
 }
 
@@ -45,6 +53,7 @@ StudioOcrWeight _weight(
   source: Uri.https('huggingface.co', '/$repository/resolve/$revision/$file'),
   bytes: bytes,
   digest: digest,
+  asset: null,
 );
 
 final studioLightOnOcr =
@@ -54,6 +63,7 @@ final studioLightOnOcr =
         source: studioOcrModelSource,
         bytes: studioOcrModelBytes,
         digest: studioOcrModelSha256,
+        asset: null,
       ),
     ]);
 
@@ -76,6 +86,21 @@ StudioOcrWeight _tesseract(String language, int bytes, String digest) =>
       digest,
     );
 
+StudioOcrPackage _tesseractPackage(
+  String id,
+  String label,
+  String language,
+  int bytes,
+  String digest, {
+  bool visualRtl = false,
+}) => StudioOcrPackage(
+  'tesseract-$id',
+  'Tesseract LSTM $label (Q8)',
+  [_paddleDetector, _tesseract(language, bytes, digest)],
+  tesseract: true,
+  visualRtl: visualRtl,
+);
+
 final studioOcrPackages = <StudioOcrPackage>[
   studioLightOnOcr,
   StudioOcrPackage('pp-ocr-v6-small', 'PP-OCRv6 Small (F16)', [
@@ -89,20 +114,75 @@ final studioOcrPackages = <StudioOcrPackage>[
       '770fa910a574cb7c4b3924c8b2a8ddce9bc9913d562f9e8eab33397cc7961e98',
     ),
   ]),
-  StudioOcrPackage('tesseract-en', 'Tesseract LSTM English (Q8)', [
+  _tesseractPackage(
+    'en',
+    'English',
+    'eng',
+    1617408,
+    'dffd3f05d23d3eed979d1c4dd3b7555192c2b0e16c494e6146a9a232e9fe7e74',
+  ),
+  _tesseractPackage(
+    'de',
+    'Deutsch',
+    'deu',
+    513952,
+    '7d41b26510033db7118ecc4f5b3b0b9d7fa91a5467695d552086a6b6a98b5a23',
+  ),
+  _tesseractPackage(
+    'ar',
+    'العربية',
+    'ara',
+    1590240,
+    '9fd77094214a43e0325a2f0c2c1470237cffdcef3b13efe0882c1d0ed99b3853',
+    visualRtl: true,
+  ),
+  _tesseractPackage(
+    'fr',
+    'Français',
+    'fra',
+    477248,
+    '6b1924b07f53c96602f55bd348169b3fb4c8a3eac932975bfc3d24aded6e3cec',
+  ),
+  _tesseractPackage(
+    'es',
+    'Español',
+    'spa',
+    1614272,
+    '235899923a64f90404966ed2a9363b1570703f91ceaa8bec1df23883d652bcd9',
+  ),
+  _tesseractPackage(
+    'it',
+    'Italiano',
+    'ita',
+    927968,
+    '32dfc9a9043f55e0d16ec5d34b3774f2d206e4822b6f306c4be0f58e410bd495',
+  ),
+  _tesseractPackage(
+    'nl',
+    'Nederlands',
+    'nld',
+    471744,
+    'f34ffbb572bfb9e8734bf944bfebb5db7d587fd025d05812b69027826164d0fe',
+  ),
+  _tesseractPackage(
+    'pt',
+    'Português',
+    'por',
+    927968,
+    '9bb273ec04180a51630259947a4775bac1548aedcd712736da1ffbed8da475da',
+  ),
+  StudioOcrPackage('tesseract-la', 'Tesseract LSTM Latin (F16)', [
     _paddleDetector,
-    _tesseract(
-      'eng',
-      1617408,
-      'dffd3f05d23d3eed979d1c4dd3b7555192c2b0e16c494e6146a9a232e9fe7e74',
-    ),
-  ], tesseract: true),
-  StudioOcrPackage('tesseract-de', 'Tesseract LSTM Deutsch (Q8)', [
-    _paddleDetector,
-    _tesseract(
-      'deu',
-      513952,
-      '7d41b26510033db7118ecc4f5b3b0b9d7fa91a5467695d552086a6b6a98b5a23',
+    (
+      name: 'model.gguf',
+      source: Uri.https(
+        'github.com',
+        '/tesseract-ocr/tessdata_best/blob/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/lat.traineddata',
+      ),
+      bytes: 1872448,
+      digest:
+          '0896c5d7f7f45714624383ec4b794cc272c1599d6e0fa5dfc989eefe9ba77777',
+      asset: 'assets/ocr/tesseract-lat-f16.gguf',
     ),
   ], tesseract: true),
 ];

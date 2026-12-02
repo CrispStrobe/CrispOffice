@@ -150,11 +150,15 @@ void main() {
         source: Uri.https('example.test', path),
         bytes: data.length,
         digest: digest,
+        asset: null,
       );
-      final package = StudioOcrPackage('pair', 'Fixture', [
-        file('detector.gguf', '/detector'),
-        file('model.gguf', '/recognizer'),
-      ], tesseract: true);
+      final package = StudioOcrPackage(
+        'pair',
+        'Fixture',
+        [file('detector.gguf', '/detector'), file('model.gguf', '/recognizer')],
+        tesseract: true,
+        visualRtl: true,
+      );
       var corrupt = true;
       final model = NativeStudioOcrModel(
         directory: () async => directory,
@@ -197,8 +201,62 @@ void main() {
       expect(request?['model'], endsWith('/pair/model.gguf'));
       expect(request?['detector'], endsWith('/pair/detector.gguf'));
       expect(request?['tesseract'], isTrue);
+      expect(request?['visualRtl'], isTrue);
       await model.removePackage('pair');
       expect(model.activePackageId, studioOcrModelId);
+    },
+  );
+
+  test(
+    'Latin installs its verified bundled weight beside the downloaded detector',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'office-ocr-latin-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      const channel = MethodChannel('test/office_ocr_latin');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => true);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final latin = studioOcrPackages.singleWhere(
+        (value) => value.id == 'tesseract-la',
+      );
+      final detector = Uint8List.fromList([6, 8, 2]);
+      final url = Uri.https('example.test', '/detector');
+      final requested = <Uri>[];
+      final bundle = StudioOcrPackage(latin.id, latin.title, [
+        (
+          name: 'detector.gguf',
+          source: url,
+          bytes: detector.length,
+          digest: sha256.convert(detector).toString(),
+          asset: null,
+        ),
+        latin.weights.last,
+      ], tesseract: true);
+      final model = NativeStudioOcrModel(
+        directory: () async => directory,
+        channel: channel,
+        client: () => MockClient((req) async {
+          requested.add(req.url);
+          return http.Response.bytes(detector, 200);
+        }),
+        supported: () => true,
+        additionalPackages: [bundle],
+      );
+      addTearDown(model.dispose);
+      await model.refresh();
+      await model.installPackage(latin.id, (_, _) {});
+      expect(requested, [url]);
+      expect(model.activePackageId, latin.id);
+      final installed = File(
+        '${directory.path}/ocr-models/${latin.id}/model.gguf',
+      );
+      expect(
+        (await sha256.bind(installed.openRead()).first).toString(),
+        latin.weights.last.digest,
+      );
     },
   );
 

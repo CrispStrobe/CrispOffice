@@ -13,6 +13,9 @@ private func lineOcrFree(_ context: OpaquePointer)
 private func lineOcrRecognize(_ context: OpaquePointer, _ pixels: UnsafePointer<UInt8>,
                               _ width: Int32, _ height: Int32,
                               _ length: UnsafeMutablePointer<Int32>) -> UnsafePointer<CChar>?
+@_silgen_name("crispoffice_ocr_logical_rtl")
+private func logicalRtl(_ input: UnsafePointer<UInt16>, _ length: Int32,
+                        _ output: UnsafeMutablePointer<UInt16>, _ capacity: Int32) -> Int32
 #endif
 
 /// Owns one CrispEmbed context on a serial queue. Only encoded image/PDF
@@ -104,7 +107,8 @@ final class MailOcrWorker {
   }
 
   func text(from bytes: Data, pdf: Bool, modelPath: String,
-            detectorPath: String? = nil, tesseract: Bool = false) -> String? {
+            detectorPath: String? = nil, tesseract: Bool = false,
+            visualRtl: Bool = false) -> String? {
     guard !bytes.isEmpty, bytes.count <= Self.maxBytes else { return nil }
     if pdf {
       guard let provider = CGDataProvider(data: bytes as CFData),
@@ -118,7 +122,8 @@ final class MailOcrWorker {
         } else if let page = document.page(at: index),
                   let image = Self.rasterize(page),
                   let pageText = text(from: image, modelPath: modelPath,
-                                      detectorPath: detectorPath, tesseract: tesseract) {
+                                      detectorPath: detectorPath, tesseract: tesseract,
+                                      visualRtl: visualRtl) {
           pages.append(pageText)
         }
         if pages.reduce(0, { $0 + $1.utf16.count }) >= Self.maxTextUnits { break }
@@ -140,7 +145,7 @@ final class MailOcrWorker {
             kCGImageSourceThumbnailMaxPixelSize: Self.longestSide,
           ] as CFDictionary) else { return nil }
     return text(from: thumbnail, modelPath: modelPath,
-                detectorPath: detectorPath, tesseract: tesseract)
+                detectorPath: detectorPath, tesseract: tesseract, visualRtl: visualRtl)
   }
 
   private static func embeddedText(_ page: PDFPage?) -> String? {
@@ -186,7 +191,7 @@ final class MailOcrWorker {
   }
 
   private func text(from image: CGImage, modelPath: String,
-                    detectorPath: String?, tesseract: Bool) -> String? {
+                    detectorPath: String?, tesseract: Bool, visualRtl: Bool) -> String? {
     guard image.width <= Self.longestSide, image.height <= Self.longestSide,
           let bitmap = Self.bitmap(width: image.width, height: image.height) else { return nil }
     let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -219,7 +224,20 @@ final class MailOcrWorker {
     }
     guard let text = output, length > 0, length <= 65_536 else { return nil }
     let buffer = UnsafeRawBufferPointer(start: text, count: Int(length))
-    return Self.bounded(String(decoding: buffer, as: UTF8.self))
+    let decoded = String(decoding: buffer, as: UTF8.self)
+    #if MAIL_OCR_HELPER
+    if visualRtl && tesseract {
+      return Self.bounded(decoded.split(separator: "\n").compactMap { line -> String? in
+        let input = Array(String(line).precomposedStringWithCompatibilityMapping.utf16)
+        guard !input.isEmpty else { return nil }
+        var reordered = [UInt16](repeating: 0, count: input.count * 3 + 8)
+        let length = logicalRtl(input, Int32(input.count), &reordered, Int32(reordered.count))
+        guard length > 0 else { return nil }
+        return String(decoding: reordered.prefix(Int(length)), as: UTF16.self)
+      }.joined(separator: "\n"))
+    }
+    #endif
+    return Self.bounded(decoded)
   }
 
   private static func bounded(_ value: String) -> String? {

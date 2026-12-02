@@ -37,7 +37,8 @@ class AppDelegate: FlutterAppDelegate {
               bytes.count <= MailOcrProtocol.maxBytes else { return result(nil) }
         let job = MailOcrJob(id: id)
         let request = MailOcrRequest(model: model, pdf: pdf,
-          detector: args["detector"] as? String, tesseract: args["tesseract"] as? Bool)
+          detector: args["detector"] as? String, tesseract: args["tesseract"] as? Bool,
+          visualRtl: args["visualRtl"] as? Bool)
         self.mailOcrJob = job
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180) {
           job.cancel()

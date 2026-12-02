@@ -50,7 +50,13 @@ class NativeStudioOcrModel extends StudioOcrModel {
   @override
   List<StudioOcrPackage> get packages => [
     StudioOcrPackage(studioOcrModelId, studioOcrModelTitle, [
-      (name: 'model.gguf', source: _source, bytes: _bytes, digest: _digest),
+      (
+        name: 'model.gguf',
+        source: _source,
+        bytes: _bytes,
+        digest: _digest,
+        asset: null,
+      ),
     ]),
     ...(_additionalPackages ?? studioOcrPackages.skip(1)),
   ];
@@ -206,7 +212,19 @@ class NativeStudioOcrModel extends StudioOcrModel {
             .expand((files) => files)
             .where((file) => p.basename(file.path) == 'detector.gguf')
             .firstOrNull;
-        if (weight.name == 'detector.gguf' &&
+        if (weight.asset case final asset?) {
+          final bundled = await rootBundle.load(asset);
+          if (bundled.lengthInBytes != weight.bytes) {
+            throw StateError('OCR model verification failed');
+          }
+          await partial.writeAsBytes(
+            bundled.buffer.asUint8List(
+              bundled.offsetInBytes,
+              bundled.lengthInBytes,
+            ),
+            flush: true,
+          );
+        } else if (weight.name == 'detector.gguf' &&
             matchingDetector != null &&
             await _valid(matchingDetector, weight)) {
           await matchingDetector.copy(partial.path);
@@ -343,6 +361,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
       'model': files.last.path,
       if (files.length > 1) 'detector': files.first.path,
       if (package.tesseract) 'tesseract': true,
+      if (package.visualRtl) 'visualRtl': true,
       'bytes': bytes,
       'pdf': pdf,
     });

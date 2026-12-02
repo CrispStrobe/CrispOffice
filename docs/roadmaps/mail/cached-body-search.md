@@ -147,9 +147,9 @@ separate lifecycles.
 ### OCR model qualification
 
 The Mail Downloads catalog offers LightOnOCR 2 Q4_K (654,593,120 bytes),
-PP-OCRv6 Small F16 (15,963,776 bytes), and Tesseract LSTM Q8 packages for
-English (6,558,688 bytes) and German (5,455,232 bytes) with CrispEmbed
-0.17.19. **Use for Mail** selects the installed package for future
+PP-OCRv6 Small F16 (15,963,776 bytes), and compact Tesseract LSTM packages
+for English, German, Arabic, French, Spanish, Italian, Dutch, Portuguese
+and Classical Latin with CrispEmbed 0.17.19. **Use for Mail** selects the installed package for future
 recognition. The worker keeps one package resident. Existing index results
 remain searchable when you change the selected package.
 [Pinned LightOnOCR artifact](https://huggingface.co/cstr/lightonocr-GGUF/tree/f7c097777d5e971df3813e6b28a4ab5647553ffd)
@@ -169,6 +169,16 @@ Tesseract LSTM recognizer. Each compact package verifies both files
 before publishing them together. An installed copy of the verified
 detector can supply the detector for the next install.
 [Pinned Tesseract weights](https://huggingface.co/cstr/tesseract-lstm-GGUF/tree/e5ec90633b66bc683cb18d941d4f9816ac51127a)
+
+The additional packages use Apache-2.0 weights and range from 5.2 to 6.5 MiB
+including the shared detector. Latin uses a bundled 1,872,448-byte F16
+conversion of the official Tesseract Latin model. The conversion retains
+the network and character set and omits the optional dictionaries.
+Arabic recognition converts visual line order to logical order for indexing
+using macOS ICU, including lines containing left-to-right digit runs.
+[Latin source model](https://github.com/tesseract-ocr/tessdata_best/blob/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/lat.traineddata),
+[upstream license](https://github.com/tesseract-ocr/tessdata_best/blob/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/LICENSE),
+[ICU bidirectional transforms](https://unicode-org.github.io/icu/userguide/transforms/bidi.html).
 
 Additional synthetic checks kept both PP-OCRv6 fixture lines exact
 after a four-degree skew and retained all seven lines in reading order on

@@ -204,7 +204,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
         content: SingleChildScrollView(
           child: SelectableText(
             '${(item.bytes / (1024 * 1024)).toStringAsFixed(1)} MiB · ${item.licence}\n\n'
-            '${package.weights.map((weight) => '${weight.source}\nSHA-256\n${weight.digest}').join('\n\n')}',
+            '${package.weights.map((weight) => '${weight.asset == null ? '' : '${strings.included}\n'}${weight.source}\nSHA-256\n${weight.digest}').join('\n\n')}',
           ),
         ),
         actions: [
