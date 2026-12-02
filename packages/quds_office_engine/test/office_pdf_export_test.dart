@@ -1714,44 +1714,59 @@ void main() {
     }
   });
 
-  test('XLSX print marks a fixed number format that exceeds its cell', () {
-    final styles = SmlStyleSheet.parse('''
+  test(
+    'XLSX print fits fixed number formats up to the native overflow boundary',
+    () {
+      final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="12"/><name val="Arial"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="1"><xf fontId="0" numFmtId="22" applyNumberFormat="1"/></cellXfs>
+  <cellXfs count="2">
+    <xf fontId="0" numFmtId="22" applyNumberFormat="1"/>
+    <xf fontId="0" numFmtId="3" applyNumberFormat="1"/>
+  </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    final sheet = SmlWorksheet(name: 'Dates', sheetId: 1)
-      ..pageSetup = SmlPageSetup()
-      ..setColumnWidth(0, 48)
-      ..setColumnWidth(1, 180);
-    for (final address in ['A1', 'B1']) {
-      sheet.cellA1(address)
-        ..fontSize = 12
-        ..value = 45000.0625;
-    }
-    final face = SfntFont.parse(
-      File(
-        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-      ).readAsBytesSync(),
-    );
-    final book = SmlWorkbook(sheets: [sheet], styles: styles)
-      ..formulaLocale = 'de_DE';
-    final pdf = PdfFile.open(
-      OfficePrint.workbook(
-        book,
-        fonts: OfficeFontSet(
-          primary: face,
-          faces: [OfficeFontFace(font: face, family: 'Arial')],
+      final sheet = SmlWorksheet(name: 'Dates', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..setColumnWidth(0, 48)
+        ..setColumnWidth(1, 180)
+        ..setColumnWidth(2, 73 * 4 / 3)
+        ..setColumnWidth(3, 74 * 4 / 3);
+      for (final address in ['A1', 'B1']) {
+        sheet.cellA1(address)
+          ..fontSize = 12
+          ..value = 45000.0625;
+      }
+      for (final address in ['C1', 'D1']) {
+        sheet.cellA1(address)
+          ..styleIndex = 1
+          ..fontSize = 12
+          ..value = 123456789;
+      }
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final book = SmlWorkbook(sheets: [sheet], styles: styles)
+        ..formulaLocale = 'de_DE';
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          book,
+          fonts: OfficeFontSet(
+            primary: face,
+            faces: [OfficeFontFace(font: face, family: 'Arial')],
+          ),
         ),
-      ),
-    );
-    final text = pdf.displayList(0).plainText;
-    expect(text, contains('####'));
-    expect(text, contains('15.03.23 01:30'));
-    expect(sheet.cellA1('A1').value, 45000.0625);
-  });
+      );
+      final text = pdf.displayList(0).plainText;
+      expect(RegExp(r'#+').allMatches(text), hasLength(2), reason: text);
+      expect(text, contains('15.03.23 01:30'));
+      expect('123.456.789'.allMatches(text), hasLength(1), reason: text);
+      expect(sheet.cellA1('A1').value, 45000.0625);
+    },
+  );
 
   test('XLSX paper code zero uses Letter and survives a save', () {
     final sheet = SmlWorksheet(name: 'Sheet', sheetId: 1)

@@ -4392,9 +4392,13 @@ abstract final class OfficePdfExport {
                   final numberFormat = styles?.numberFormatCodeAt(
                     stored.styleIndex,
                   );
+                  // Right-aligned numbers keep their right inset and may
+                  // print as close as two points to the left cell edge.
+                  final fixedNumberWidth =
+                      available + math.max(0, padding - 2 * scale);
                   var overflowHashes = false;
                   if (nativeNumeric &&
-                      width > available &&
+                      width > fixedNumberWidth + 1e-9 &&
                       numberFormat != null &&
                       numberFormat != 'General') {
                     // Excel centers a row of hashes when a fixed number
