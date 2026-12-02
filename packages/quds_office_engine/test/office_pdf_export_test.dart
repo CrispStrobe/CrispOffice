@@ -4118,6 +4118,68 @@ void main() {
     }
   });
 
+  test('Calibri projects short cached rows and their bottom border inset', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="12"/><name val="Calibri"/></font>
+    <font><sz val="14"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="2" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Short rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .787401575)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15);
+    for (final (row, label, style, size, height) in [
+      (0, 'X', 2, 14.0, 19.0),
+      (1, 'Y', 1, 12.0, 16.0),
+      (2, 'Z', 0, 11.0, 16.0),
+    ]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: true,
+      );
+      sheet.row(row).nativeBaselineDescentPx = .2;
+      sheet.cellA1('A${row + 1}')
+        ..value = label
+        ..styleIndex = style
+        ..fontSize = size;
+    }
+    sheet.row(2).nativeLayout = (
+      styleIndex: null,
+      customFormat: false,
+      thickTop: false,
+      thickBottom: true,
+    );
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final bytes = OfficePrint.workbook(
+      book,
+      fonts: OfficeFontSet(
+        faces: [OfficeFontFace(font: font, family: 'Calibri')],
+      ),
+    );
+    final marks = PdfFile.open(
+      bytes,
+    ).displayList(0).ops.whereType<PdfDrawText>();
+    expect(
+      marks.map((mark) => mark.y + mark.size),
+      orderedEquals([69, 85, 99]),
+    );
+  });
+
   test('native Calibri print uses whole-point row heights and baselines', () {
     final face = SfntFont.parse(
       File(

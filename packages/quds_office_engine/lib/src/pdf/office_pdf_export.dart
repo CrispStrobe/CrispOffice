@@ -2741,6 +2741,43 @@ abstract final class OfficePdfExport {
         !fit &&
         fixedPrintPercent == 100 &&
         !sheet.importedDefaultRowHeightIsCustom;
+    final shortCalibriNativeRows = <int>{};
+
+    double? refitShortCalibriCache(int row, double stored) {
+      final source = sheet.rows[row];
+      final native = source?.nativeLayout;
+      if (!nativeCalibriPrintRows ||
+          setup.paperSize != 9 ||
+          setup.orientation != SmlPageOrientation.portrait ||
+          options.marginOverride != null ||
+          options.paperOverride != null ||
+          source?.nativeBaselineDescentPx == null ||
+          native?.thickTop == true) {
+        return null;
+      }
+      final thickBottom = native?.thickBottom == true;
+      if (stored != 16 && stored != 17 && stored != 19) return null;
+      var largest = 0.0;
+      for (final cell in source!.cells.values) {
+        if (book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() !=
+                'calibri' ||
+            cell.richString != null ||
+            (cell.hasContent && wraps(cell, cell.asString))) {
+          return null;
+        }
+        largest = math.max(largest, cell.fontSize);
+      }
+      // A one-line cache includes a screen allowance for the font and
+      // border. Project its printed height before packing page bands.
+      final height = switch ((largest, stored, thickBottom)) {
+        (14, 19, false) => 17.0,
+        (12, 16, false) || (12, 17, true) || (11, 16, true) => 15.0,
+        _ => null,
+      };
+      if (height != null) shortCalibriNativeRows.add(row);
+      return height;
+    }
+
     final projectCachedCalibriRows =
         useGridOrigin &&
         calibri1495Grid &&
@@ -2914,7 +2951,8 @@ abstract final class OfficePdfExport {
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
       if (authoredRows && pixels > 0 && automaticHeight) {
-        return automaticRowHeight(row, points);
+        return refitShortCalibriCache(row, points) ??
+            automaticRowHeight(row, points);
       }
       if (projectCachedHeight) return points;
       final usesSheetDefault =
@@ -3949,6 +3987,10 @@ abstract final class OfficePdfExport {
             (scaledRowTop + 1) * scale,
           null when snapScaledChartGrid && setup?.centerVertically == false =>
             ((top + 1e-9).floor() / scale - 1e-9).ceil() * scale,
+          null
+              when shortCalibriNativeRows.isNotEmpty &&
+                  setup?.centerVertically == false =>
+            top.floorToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
           null when scaledLegacyArialRows =>
             (top.floor() / scale - 1e-9).ceil() * scale,
@@ -4172,7 +4214,11 @@ abstract final class OfficePdfExport {
                       ) ??
                       0
                 : 0;
-            final double rowBottomInset = rowFontSize * scale / 4;
+            final double rowBottomInset =
+                shortCalibriNativeRows.contains(r) &&
+                    sheet.rows[r]?.nativeLayout?.thickBottom == true
+                ? ((rowFontSize / 4).round() + 1) * scale
+                : rowFontSize * scale / 4;
             if (showHeadings) {
               sink.canvas.fillRect(rowGutterX, rowY, gutter, h, 'F2F2F2');
               if (showGridlines) {
