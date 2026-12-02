@@ -2918,14 +2918,10 @@ class SheetSerializer {
         if (hf.footerRight.isNotEmpty) '&R${hf.footerRight}',
       ].join();
       if (oddHeader.isNotEmpty) {
-        w.writeStartElement('oddHeader');
-        w.writeText(oddHeader);
-        w.writeEndElement();
+        _writeHeaderFooterText(w, 'oddHeader', oddHeader);
       }
       if (oddFooter.isNotEmpty) {
-        w.writeStartElement('oddFooter');
-        w.writeText(oddFooter);
-        w.writeEndElement();
+        _writeHeaderFooterText(w, 'oddFooter', oddFooter);
       }
       w.writeEndElement();
     }
@@ -2966,6 +2962,15 @@ class SheetSerializer {
             )
           : null,
     );
+  }
+
+  static void _writeHeaderFooterText(XmlWriter w, String name, String text) {
+    w.writeStartElement(name);
+    // Excel otherwise removes trailing blank lines, moving the footer up or
+    // down relative to the bottom margin.
+    if (text.trim() != text) w.writeAttribute('xml:space', 'preserve');
+    w.writeText(text);
+    w.writeEndElement();
   }
 
   static void _writePageSetup(

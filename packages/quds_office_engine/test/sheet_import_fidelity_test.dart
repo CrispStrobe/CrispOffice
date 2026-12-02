@@ -501,7 +501,8 @@ void main() {
           drawing:
               '<headerFooter><oddHeader>&amp;L&amp;"Arial,Bold"&amp;14Q3 '
               '&amp;&amp; Q4&amp;C&amp;"Times New Roman,Regular"&amp;12&amp;A'
-              '</oddHeader><oddFooter>&amp;RPage &amp;P of &amp;N'
+              '</oddHeader><oddFooter xml:space="preserve">'
+              '&amp;RPage &amp;P of &amp;N\n'
               '</oddFooter></headerFooter>',
         ),
       );
@@ -509,10 +510,15 @@ void main() {
       expect(hf.headerLeft, '&"Arial,Bold"&14Q3 && Q4');
       expect(hf.headerCenter, '&"Times New Roman,Regular"&12&A');
       expect(hf.headerRight, isEmpty);
-      expect(hf.footerRight, 'Page &P of &N');
+      expect(hf.footerRight, 'Page &P of &N\n');
 
+      final saved = SheetSerializer().write(book);
+      expect(
+        saved.getPart('/xl/worksheets/sheet1.xml')!.readText(),
+        contains('<oddFooter xml:space="preserve">'),
+      );
       final SmlHeaderFooter again = SheetDeserializer()
-          .read(SheetSerializer().write(book))
+          .read(saved)
           .sheets
           .first
           .headerFooter!;
