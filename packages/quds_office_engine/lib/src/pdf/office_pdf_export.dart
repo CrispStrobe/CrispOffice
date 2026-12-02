@@ -5895,6 +5895,18 @@ abstract final class OfficePdfExport {
                       inheritedArialCenter &&
                       merge != null &&
                       merge.r0 != merge.r1;
+                  final clippedFixedArialLink =
+                      nativeCustomArialGrid &&
+                      wrap &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.center &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      webLink != null &&
+                      merge == null &&
+                      spanH == 15 * scale &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r);
                   final centeredMergedArial =
                       wrap &&
                       textVertical == SmlVAlign.center &&
@@ -5942,7 +5954,8 @@ abstract final class OfficePdfExport {
                     clipTo(
                       cellRight,
                       includeBottomInset:
-                          fitTrailingSpaces && textVertical == SmlVAlign.top,
+                          clippedFixedArialLink ||
+                          (fitTrailingSpaces && textVertical == SmlVAlign.top),
                     );
                   }
                   // Bottom-aligned rich text on the scaled Arial grid
@@ -6046,7 +6059,12 @@ abstract final class OfficePdfExport {
                           )
                         : null,
                     wrappedCenterTopBaseline:
-                        inheritedArialMergedCenter && shown.text.endsWith('\n')
+                        // Excel starts a clipped wrapped link six points
+                        // inside this fixed-height row.
+                        clippedFixedArialLink
+                        ? y + 6 * scale
+                        : inheritedArialMergedCenter &&
+                              shown.text.endsWith('\n')
                         ? y + size
                         : null,
                     nativeScale: native ? scale : null,

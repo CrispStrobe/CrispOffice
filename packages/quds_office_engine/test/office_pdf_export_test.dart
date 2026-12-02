@@ -3692,9 +3692,10 @@ void main() {
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf fontId="0" xfId="0"/>
     <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
@@ -3728,6 +3729,18 @@ void main() {
     sheet.cellA1('C2')
       ..value = 'Cen\nter\n'
       ..horizontalAlign = SmlHAlign.center;
+    sheet.importRowHeight(
+      4,
+      SmlWorksheet.rowHeightFromExcel(15.75),
+      automatic: false,
+    );
+    sheet.cellA1('A5')
+      ..styleIndex = 2
+      ..fontSize = 10
+      ..horizontalAlign = SmlHAlign.center
+      ..wrapText = true
+      ..hyperlink = 'https://example.invalid/'
+      ..value = 'Link\nName\nTail';
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
         SmlWorkbook(sheets: [sheet], styles: styles),
@@ -3742,6 +3755,11 @@ void main() {
     final centered = runs.where((run) => run.text == 'Center').toList();
     expect(centered, hasLength(2));
     expect(centered[0].x - centered[1].x, closeTo(3, .001));
+    final link = book.firstSheet.cellA1('A5');
+    expect(link.hyperlink, 'https://example.invalid/');
+    expect(link.fontSize, 10);
+    expect(book.styles!.verticalAlignAt(link.styleIndex), SmlVAlign.center);
+    expect(top('L'), closeTo(54 + 15 + 15 + 42 + 15 + 6 - 10, .001));
     expect(book.firstSheet.authoredRowHeightAttribute(1), '15.75');
     expect(book.firstSheet.hasImportedAutomaticRowHeight(2), isTrue);
 
