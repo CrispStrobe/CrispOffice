@@ -6310,6 +6310,46 @@ void main() {
     );
   }
 
+  test('styled blank Aptos grid rows keep the normal print height', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Aptos Narrow"/></font>
+    <font><sz val="11"/><name val="Franklin Gothic Book"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Blank row', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.4);
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 11;
+    sheet.cellA1('A2')
+      ..value = 'X'
+      ..styleIndex = 1
+      ..fontSize = 11;
+
+    double textY({required bool automatic}) {
+      sheet.importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(15),
+        automatic: automatic,
+      );
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      return PdfFile.open(
+        OfficePrint.workbook(book),
+      ).displayList(0).ops.whereType<PdfDrawText>().single.y;
+    }
+
+    expect(textY(automatic: false) - textY(automatic: true), closeTo(1, .01));
+  });
+
   test('a fitted Arial portrait grid uses all printable width', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

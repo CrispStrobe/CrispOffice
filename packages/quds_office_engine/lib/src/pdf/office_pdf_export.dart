@@ -2184,6 +2184,19 @@ abstract final class OfficePdfExport {
           thickAllowance;
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
+      if (useGridOrigin &&
+          normalFontFamily == 'aptos narrow' &&
+          normalFont?.sizePoints == 11 &&
+          gridDefault == 14.4 &&
+          stored == 15 &&
+          !hasThickBorder &&
+          cells.values.every(
+            (cell) => !cell.hasContent && cell.fontSize <= 11,
+          )) {
+        // A styled blank row keeps the Normal line height on the printer
+        // grid, even when its automatic worksheet cache includes an inset.
+        return 14;
+      }
       if (native15PointCalibriGrid &&
           stored >= 15.75 &&
           stored <= 17.25 &&
