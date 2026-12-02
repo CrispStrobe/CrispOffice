@@ -4616,18 +4616,23 @@ abstract final class OfficePdfExport {
                   }
                   final quantizeClippedAptosAdvances =
                       usesAptosPrintAdvances && !preserveLabel;
-                  final quantizeClippedCalibriAdvances =
-                      nativePlain &&
-                      !rtl &&
+                  final clippedCalibriCell =
                       !splitLabel &&
                       native15PointCalibriGrid &&
                       vertical == SmlVAlign.top &&
+                      runX + paintedWidth > inkRight;
+                  final clippedCalibriBand =
+                      (oversizedNativeBand || anchor < firstCol) &&
+                      runX + paintedWidth > printedLeft + printedWidth;
+                  final quantizeClippedCalibriAdvances =
+                      nativePlain &&
+                      !rtl &&
                       scale == 1 &&
                       family == 'calibri' &&
                       size == 11 &&
                       shown.number == null &&
                       (align == _TextAlign.auto || align == _TextAlign.left) &&
-                      runX + paintedWidth > inkRight;
+                      (clippedCalibriCell || clippedCalibriBand);
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
@@ -4652,6 +4657,7 @@ abstract final class OfficePdfExport {
                     }
 
                     var sourceOffset = 0;
+                    double? calibriCharacterSpacing;
                     for (final codePoint in run.text.runes) {
                       if (sourceOffset == blankDigits?.offset) {
                         runX += digitSpacing;
@@ -4667,13 +4673,34 @@ abstract final class OfficePdfExport {
                       // Keep the print grid's widths for layout. The PDF
                       // text run resolves each advance in thousandths of
                       // an em, which affects ink at a clipped boundary.
-                      final advance = quantizeClippedAptosAdvances
-                          ? (gridAdvance * 1000 / run.size).round() *
-                                run.size /
-                                1000
-                          : quantizeClippedCalibriAdvances
-                          ? _clippedCalibriAdvance(gridAdvance, run.size)
-                          : gridAdvance;
+                      var advance = gridAdvance;
+                      final gridAdvanceEm = gridAdvance * 1000 / run.size;
+                      if (quantizeClippedAptosAdvances) {
+                        advance = gridAdvanceEm.round() * run.size / 1000;
+                      } else if (quantizeClippedCalibriAdvances &&
+                          gridAdvance > 0) {
+                        // Excel's PDF writer sets character spacing from the
+                        // first glyph. It emits that spacing to one decimal
+                        // in thousandths of an em and rounds each remaining
+                        // displacement to an integer in the same units.
+                        final spacing = calibriCharacterSpacing ??=
+                            gridAdvanceEm -
+                            pack
+                                .widthOf(
+                                  codePoint,
+                                  1000,
+                                  family: run.family,
+                                  weight: run.bold ? 700 : 400,
+                                  italic: run.italic,
+                                )
+                                .round();
+                        final encodedSpacing = (spacing * 10).round() / 10;
+                        advance =
+                            (encodedSpacing -
+                                (spacing - gridAdvanceEm).round()) *
+                            run.size /
+                            1000;
+                      }
                       final x = runX;
                       runX += advance;
                       if (inkClip != null &&

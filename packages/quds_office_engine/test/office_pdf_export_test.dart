@@ -5827,21 +5827,25 @@ void main() {
     );
   });
 
-  for (final wrap in [false, true]) {
+  for (final (wrap, oversized) in [
+    (false, false),
+    (true, true),
+    (false, true),
+  ]) {
     test(
-      'Calibri print lines retain subpoint clipping positions (wrap=$wrap)',
+      'Calibri print retains subpoint clipping (wrap=$wrap, oversized=$oversized)',
       () {
         final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment wrapText="${wrap ? 1 : 0}" ${wrap ? '' : 'vertical="top"'}/></xf></cellXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment wrapText="${wrap ? 1 : 0}" ${oversized ? '' : 'vertical="top"'}/></xf></cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
         final sheet = SmlWorksheet(name: 'Wide', sheetId: 1)
           ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: .7)
           ..printArea = SmlRange.parse('A1')
-          ..setColumnWidth(0, wrap ? 1000 : 160)
+          ..setColumnWidth(0, oversized ? 1000 : 160)
           ..cellA1('A1').value = 'A' * 105;
         final face = SfntFont.parse(
           File(
@@ -5868,7 +5872,8 @@ void main() {
           font: face,
           fontSizePoints: 11,
         ).characterWidth(0x41).round();
-        expect(eleventh.x - first.x, closeTo(advance * 10 - .011, .001));
+        final expected = wrap ? advance * 10 - .011 : 70.004;
+        expect(eleventh.x - first.x, closeTo(expected, .001));
       },
     );
   }
