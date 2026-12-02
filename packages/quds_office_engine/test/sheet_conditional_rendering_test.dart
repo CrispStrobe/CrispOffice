@@ -517,6 +517,27 @@ void main() {
     expect(rule.matches(sheet.cellA1('A1'), sheet), isTrue);
   });
 
+  test('ordered Cell Value rules keep text after numeric values', () {
+    final sheet = SmlWorksheet(name: 'Data', sheetId: 1);
+    final rule = SmlConditionalRule(
+      range: SmlRange.parse('A1:A6'),
+      kind: SmlConditionalKind.greaterThan,
+      formula: '0',
+    );
+    final values = <Object?>['Required', '0/1', '0', 0, 1, null];
+    for (final (index, value) in values.indexed) {
+      final cell = sheet.cellA1('A${index + 1}')..value = value;
+      expect(rule.matches(cell, sheet), index < 3 || index == 4);
+    }
+
+    final reverse = SmlConditionalRule(
+      range: SmlRange.parse('A1'),
+      kind: SmlConditionalKind.lessThan,
+      formula: '"0"',
+    );
+    expect(reverse.matches(sheet.cellA1('A4'), sheet), isTrue);
+  });
+
   test('mixed references and ROW/COLUMN use the evaluated cell origin', () {
     final sheet = SmlWorksheet(name: 'Data', sheetId: 1);
     sheet.cellA1('A3').value = 5;

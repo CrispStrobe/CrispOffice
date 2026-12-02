@@ -252,13 +252,14 @@ class SmlConditionalResolver {
       case SmlConditionalKind.greaterOrEqual:
       case SmlConditionalKind.lessThan:
       case SmlConditionalKind.lessOrEqual:
-        final bound = _number(formula(rule.formula));
-        if (number == null || bound == null) return false;
+        final bound = formula(rule.formula);
+        final order = _compareOrderedCellValues(value, bound);
+        if (order == null) return false;
         return switch (rule.kind) {
-          SmlConditionalKind.greaterThan => number > bound,
-          SmlConditionalKind.greaterOrEqual => number >= bound,
-          SmlConditionalKind.lessThan => number < bound,
-          _ => number <= bound,
+          SmlConditionalKind.greaterThan => order > 0,
+          SmlConditionalKind.greaterOrEqual => order >= 0,
+          SmlConditionalKind.lessThan => order < 0,
+          _ => order <= 0,
         };
       case SmlConditionalKind.equal:
       case SmlConditionalKind.notEqual:
@@ -343,6 +344,17 @@ class SmlConditionalResolver {
         numbers.sort();
         return _ConditionalAggregate(counts, numbers);
       });
+
+  static int? _compareOrderedCellValues(Object? left, Object? right) {
+    // Excel's Cell Value rules sort text after numbers, including a string
+    // whose contents look numeric. Treating text as a number loses this order.
+    if (left is String && right is num && right.isFinite) return 1;
+    if (right is String && left is num && left.isFinite) return -1;
+    final a = _number(left);
+    final b = _number(right);
+    if (a == null || b == null) return null;
+    return a == b ? 0 : a.compareTo(b);
+  }
 
   static double? _number(Object? value) {
     final number = value is num
