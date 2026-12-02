@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect, Size, lerpDouble;
 
 import 'package:flutter/animation.dart';
@@ -14,6 +15,14 @@ import 'office_clipboard.dart';
 import 'office_theme.dart';
 import 'office_uri.dart';
 import 'pdf_viewer_options.dart';
+
+typedef _PdfViewPosition = ({
+  int page,
+  double scale,
+  Offset origin,
+  bool horizontal,
+  Size extent,
+});
 
 /// View / select controller for an opened PDF.
 class PdfViewerController extends ChangeNotifier {
@@ -72,6 +81,11 @@ class PdfViewerController extends ChangeNotifier {
   Offset _zoomOrigin0 = Offset.zero;
   Offset _zoomFocal = Offset.zero;
   Duration? _zoomStart;
+  int? _zoomCallback;
+
+  static const int _navigationLimit = 64;
+  final List<_PdfViewPosition> _back = [];
+  final List<_PdfViewPosition> _forward = [];
 
   /// file API.
   PdfFile? get file => _file;
@@ -87,7 +101,7 @@ class PdfViewerController extends ChangeNotifier {
     options = next;
     viewport.applyZoomLimits(min: next.minZoom, max: next.maxZoom);
     if (jumpToDefaultPage && pageCount > 0) {
-      goToPage(next.defaultPage);
+      goToPage(next.defaultPage, history: false);
     }
     notifyListeners();
   }
@@ -127,11 +141,11 @@ class PdfViewerController extends ChangeNotifier {
       _file = payload.file;
       _lists = payload.lists;
       selection = null;
+      _clearNavigationHistory();
       _clearFind();
       pageIndex = options.defaultPage.clamp(0, mathMax(0, pageCount - 1));
       viewport.origin = Offset.zero;
-      goToPage(pageIndex);
-      notifyListeners();
+      goToPage(pageIndex, history: false);
     } catch (error) {
       onLoadError?.call(error);
       onError?.call(error);
@@ -143,39 +157,239 @@ class PdfViewerController extends ChangeNotifier {
   ///
   /// [destY] / [destX] are top-left page offsets. The page start stays visible
   /// when they are omitted or already near the start edge.
-  void goToPage(int index, {double? destY, double? destX}) {
+  /// Set [history] to false for incidental moves such as scroll snapping.
+  void goToPage(
+    int index, {
+    double? destY,
+    double? destX,
+    bool history = true,
+  }) {
+    final before = history ? _viewPosition : null;
+    _stopZoomAnimation();
     pageIndex = index.clamp(0, mathMax(0, pageCount - 1));
+    final double scale = PdfPageLayout.viewScale(viewport.scale);
+    final Offset paper = _paperOrigin(pageIndex, viewport.scale);
+    final bool anchorX = destX != null && destX.isFinite && destX > 12;
+    final bool anchorY = destY != null && destY.isFinite && destY > 12;
     if (swipeHorizontal) {
-      var left = PdfPageLayout.stackStart(_lists, pageIndex, viewport.scale);
-      if (destX != null && destX > 12) {
-        left += destX * PdfPageLayout.viewScale(viewport.scale) - 36;
-      }
-      var top = viewport.origin.dy;
-      if (destY != null && destY > 12) {
-        top = destY * PdfPageLayout.viewScale(viewport.scale) - 36;
-        if (top < 0) {
-          top = 0;
-        }
-      }
-      viewport.origin = Offset(left < 0 ? 0 : left, top);
+      viewport.origin = Offset(
+        math.max(0, paper.dx + (anchorX ? destX * scale - 36 : 0)),
+        anchorY
+            ? math.max(0, paper.dy + destY * scale - 36)
+            : viewport.origin.dy,
+      );
     } else {
-      var top = PdfPageLayout.stackTop(_lists, pageIndex, viewport.scale);
-      if (destY != null && destY > 12) {
-        top += destY * PdfPageLayout.viewScale(viewport.scale) - 36;
-      }
-      viewport.origin = Offset(viewport.origin.dx, top < 0 ? 0 : top);
-    }
-    if (viewport.extent.width > 0 && viewport.extent.height > 0) {
-      viewport.clampTo(
-        content: PdfPageLayout.contentSize(
-          _lists,
-          viewport.scale,
-          horizontal: swipeHorizontal,
-        ),
-        view: viewport.extent,
+      viewport.origin = Offset(
+        anchorX
+            ? math.max(0, paper.dx + destX * scale - 36)
+            : viewport.origin.dx,
+        math.max(0, paper.dy + (anchorY ? destY * scale - 36 : 0)),
       );
     }
+    _finishNavigation(before);
+  }
+
+  /// Follow an internal PDF destination, honoring crop, rotation and zoom.
+  void goToDestination(PdfDestination destination) {
+    final int index = destination.pageIndex;
+    if (index < 0 || index >= _lists.length) return;
+    final before = _viewPosition;
+    _stopZoomAnimation();
+    final PdfPageInfo page = _lists[index].page;
+    final Rect? region = PdfPageLayout.destinationRect(page, destination);
+    final Offset target = PdfPageLayout.destinationOffset(
+      page,
+      destination,
+      retained: _retainedPdfPoint(),
+    );
+    final double nextScale = _destinationScale(destination, page, region);
+    viewport.scale = nextScale;
+    pageIndex = index;
+    final double pixels = PdfPageLayout.viewScale(nextScale);
+    final Offset paper = _paperOrigin(index, nextScale);
+    final Offset content = paper + target * pixels;
+    final bool fitWhole =
+        destination.mode == PdfDestinationMode.fit ||
+        destination.mode == PdfDestinationMode.fitB ||
+        destination.mode == PdfDestinationMode.fitR;
+    if (!fitWhole) {
+      viewport.origin = content;
+    } else {
+      final Size fittedSize = region?.size ?? Size(page.width, page.height);
+      final double reserved = options.showScrollIndicators
+          ? PdfPageLayout.scrollBar
+          : 0;
+      viewport.origin =
+          content -
+          Offset(
+            math.max(
+                  0,
+                  viewport.extent.width - reserved - fittedSize.width * pixels,
+                ) /
+                2,
+            math.max(0, viewport.extent.height - fittedSize.height * pixels) /
+                2,
+          );
+    }
+    _finishNavigation(before);
+  }
+
+  /// Follow a bookmark through the same navigation path as a page link.
+  void goToOutline(PdfOutlineNode outline) {
+    followLink(
+      PdfLinkAction(
+        destination: outline.destination,
+        pageIndex: outline.pageIndex,
+        destY: outline.destY,
+        uri: outline.uri,
+      ),
+    );
+  }
+
+  /// Whether an earlier explicitly visited view can be restored.
+  bool get canGoBack => _back.isNotEmpty;
+
+  /// Whether a view can be restored after using [goBack].
+  bool get canGoForward => _forward.isNotEmpty;
+
+  /// Restore the previous view including origin and zoom.
+  void goBack() => _restoreNavigation(_back, _forward);
+
+  /// Restore the next view from navigation history.
+  void goForward() => _restoreNavigation(_forward, _back);
+
+  _PdfViewPosition get _viewPosition => (
+    page: pageIndex,
+    scale: viewport.scale,
+    origin: viewport.origin,
+    horizontal: swipeHorizontal,
+    extent: viewport.extent,
+  );
+
+  void _clearNavigationHistory() {
+    _back.clear();
+    _forward.clear();
+  }
+
+  void _finishNavigation(_PdfViewPosition? previous) {
+    _clampViewport();
+    if (previous != null &&
+        pageCount > 0 &&
+        (previous.page != pageIndex ||
+            (previous.scale - viewport.scale).abs() > 1e-9 ||
+            (previous.origin - viewport.origin).distanceSquared > 1e-12)) {
+      _pushNavigation(_back, previous);
+      _forward.clear();
+    }
     notifyListeners();
+  }
+
+  void _pushNavigation(List<_PdfViewPosition> list, _PdfViewPosition position) {
+    if (list.length == _navigationLimit) list.removeAt(0);
+    list.add(position);
+  }
+
+  void _restoreNavigation(
+    List<_PdfViewPosition> from,
+    List<_PdfViewPosition> to,
+  ) {
+    if (from.isEmpty || pageCount == 0) return;
+    _stopZoomAnimation();
+    _pushNavigation(to, _viewPosition);
+    final position = from.removeLast();
+    pageIndex = position.page.clamp(0, pageCount - 1);
+    viewport.scale = position.scale.clamp(viewport.clampMin, viewport.clampMax);
+    if (position.horizontal == swipeHorizontal &&
+        position.scale == viewport.scale &&
+        position.extent == viewport.extent) {
+      viewport.origin = position.origin;
+    } else {
+      final Offset before = _paperOrigin(
+        pageIndex,
+        position.scale,
+        horizontal: position.horizontal,
+        extent: position.extent,
+      );
+      final Offset after = _paperOrigin(pageIndex, viewport.scale);
+      viewport.origin =
+          after +
+          (position.origin - before) * (viewport.scale / position.scale);
+    }
+    _finishNavigation(null);
+  }
+
+  Offset _paperOrigin(
+    int index,
+    double scale, {
+    bool? horizontal,
+    Size? extent,
+  }) {
+    final bool sideways = horizontal ?? swipeHorizontal;
+    final Size view = extent ?? viewport.extent;
+    final double pixels = PdfPageLayout.viewScale(scale);
+    final PdfPageInfo? page = index < _lists.length ? _lists[index].page : null;
+    if (sideways) {
+      return Offset(
+        PdfPageLayout.stackStart(_lists, index, scale),
+        PdfPageLayout.crossStart(
+          (page?.height ?? 0) * pixels,
+          view.height,
+          inset: PdfPageLayout.gap,
+          showScrollIndicators: options.showScrollIndicators,
+        ),
+      );
+    }
+    return Offset(
+      PdfPageLayout.crossStart(
+        (page?.width ?? 0) * pixels,
+        view.width,
+        inset: PdfPageLayout.gutter,
+        showScrollIndicators: options.showScrollIndicators,
+      ),
+      PdfPageLayout.stackTop(_lists, index, scale),
+    );
+  }
+
+  Offset? _retainedPdfPoint() {
+    if (pageIndex < 0 || pageIndex >= _lists.length) return null;
+    final PdfPageInfo current = _lists[pageIndex].page;
+    final Offset relative =
+        (viewport.origin - _paperOrigin(pageIndex, viewport.scale)) /
+        PdfPageLayout.viewScale(viewport.scale);
+    final point = PdfPageView.fromView(current, relative.dx, relative.dy);
+    return Offset(current.cropBox.llx + point.x, current.cropBox.ury - point.y);
+  }
+
+  double _destinationScale(
+    PdfDestination destination,
+    PdfPageInfo page,
+    Rect? region,
+  ) {
+    final double? requested = destination.zoom;
+    if (destination.mode == PdfDestinationMode.xyz) {
+      return requested != null && requested.isFinite && requested > 0
+          ? requested.clamp(viewport.clampMin, viewport.clampMax)
+          : viewport.scale;
+    }
+    final double scrollbar = options.showScrollIndicators
+        ? PdfPageLayout.scrollBar
+        : 0;
+    final double w =
+        viewport.extent.width - scrollbar - PdfPageLayout.gutter * 2;
+    final double h = viewport.extent.height - PdfPageLayout.gap * 2;
+    final double x = w / (region?.width ?? page.width);
+    final double y = h / (region?.height ?? page.height);
+    final double fit = switch (destination.mode) {
+      PdfDestinationMode.fitH || PdfDestinationMode.fitBH => x,
+      PdfDestinationMode.fitV || PdfDestinationMode.fitBV => y,
+      _ => math.min(x, y),
+    };
+    return fit.isFinite && fit > 0
+        ? (fit / PdfPageLayout.pointsToPixels).clamp(
+            viewport.clampMin,
+            viewport.clampMax,
+          )
+        : viewport.scale;
   }
 
   /// Keep [pageIndex] aligned with the visible stack (wheel / scrollbar).
@@ -202,7 +416,7 @@ class PdfViewerController extends ChangeNotifier {
       return;
     }
     adoptVisiblePage();
-    goToPage(pageIndex);
+    goToPage(pageIndex, history: false);
   }
 
   /// Canvas pan / wheel / pinch finished — keep chrome in sync.
@@ -302,11 +516,18 @@ class PdfViewerController extends ChangeNotifier {
       return;
     }
     _zoomAnimating = true;
-    SchedulerBinding.instance.scheduleFrameCallback(_onZoomFrame);
+    _scheduleZoomFrame();
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
+  void _scheduleZoomFrame() {
+    _zoomCallback = SchedulerBinding.instance.scheduleFrameCallback(
+      _onZoomFrame,
+    );
+  }
+
   void _onZoomFrame(Duration timestamp) {
+    _zoomCallback = null;
     if (!_zoomAnimating) {
       return;
     }
@@ -329,8 +550,9 @@ class PdfViewerController extends ChangeNotifier {
     );
     _clampViewport();
     notifyListeners();
+    if (!_zoomAnimating) return;
     if (t < 1) {
-      SchedulerBinding.instance.scheduleFrameCallback(_onZoomFrame);
+      _scheduleZoomFrame();
       return;
     }
     _zoomAnimating = false;
@@ -349,6 +571,11 @@ class PdfViewerController extends ChangeNotifier {
 
   void _stopZoomAnimation() {
     _zoomAnimating = false;
+    final int? callback = _zoomCallback;
+    if (callback != null) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(callback);
+      _zoomCallback = null;
+    }
   }
 
   @override
@@ -382,8 +609,7 @@ class PdfViewerController extends ChangeNotifier {
       ..clear()
       ..addAll(PdfFind.search(_lists, query));
     findIndex = findMarks.isEmpty ? -1 : 0;
-    _revealFind();
-    notifyListeners();
+    _revealFind(history: false);
     return findMarks;
   }
 
@@ -393,8 +619,7 @@ class PdfViewerController extends ChangeNotifier {
       return null;
     }
     findIndex = (findIndex + 1) % findMarks.length;
-    _revealFind();
-    notifyListeners();
+    _revealFind(history: true);
     return findMarks[findIndex];
   }
 
@@ -404,8 +629,7 @@ class PdfViewerController extends ChangeNotifier {
       return null;
     }
     findIndex = findIndex <= 0 ? findMarks.length - 1 : findIndex - 1;
-    _revealFind();
-    notifyListeners();
+    _revealFind(history: true);
     return findMarks[findIndex];
   }
 
@@ -414,13 +638,26 @@ class PdfViewerController extends ChangeNotifier {
     findIndex = -1;
   }
 
-  void _revealFind() {
+  void _revealFind({required bool history}) {
     if (findIndex < 0 || findIndex >= findMarks.length) {
+      notifyListeners();
       return;
     }
     final PdfFindMark mark = findMarks[findIndex];
-    final double? destY = mark.rects.isEmpty ? null : mark.rects.first.top;
-    goToPage(mark.page, destY: destY);
+    final Rect? rect = mark.rects.firstOrNull;
+    if (rect == null) {
+      goToPage(mark.page, history: history);
+      return;
+    }
+    final PdfPageInfo page = _lists[mark.page].page;
+    final first = PdfPageView.toView(page, rect.left, rect.top);
+    final last = PdfPageView.toView(page, rect.right, rect.bottom);
+    goToPage(
+      mark.page,
+      destX: math.min(first.x, last.x),
+      destY: math.min(first.y, last.y),
+      history: history,
+    );
   }
 
   /// Select every text run in the file.
@@ -476,7 +713,7 @@ class PdfViewerController extends ChangeNotifier {
         offset: runs.last.text.length,
       ),
     );
-    goToPage(index);
+    goToPage(index, history: false);
   }
 
   /// selectRun API.
@@ -512,9 +749,19 @@ class PdfViewerController extends ChangeNotifier {
 
   /// followLink API.
   void followLink(PdfLinkAction action) {
+    final PdfDestination? destination = action.destination;
     final int? page = action.pageIndex;
-    if (page != null) {
-      goToPage(page, destY: _topFromPdfY(action.destY, page));
+    if (action.kind != PdfLinkKind.goToR) {
+      if (destination != null) {
+        goToDestination(destination);
+      } else if (page != null && page >= 0 && page < _lists.length) {
+        final double? top = action.destY;
+        if (top == null) {
+          goToPage(page);
+        } else {
+          goToDestination(PdfDestination(pageIndex: page, top: top));
+        }
+      }
     }
     final String? uri = action.uri;
     if (uri == null || !launchableUri(uri)) {
@@ -529,18 +776,6 @@ class PdfViewerController extends ChangeNotifier {
     } else {
       openExternalUri(uri);
     }
-  }
-
-  /// PDF `/XYZ` y is bottom-left. Null when the target is already the page top.
-  double? _topFromPdfY(double? pdfY, int page) {
-    if (pdfY == null || pdfY <= 0 || page < 0 || page >= _lists.length) {
-      return null;
-    }
-    final double height = _lists[page].page.height;
-    if (pdfY >= height - 1) {
-      return 0;
-    }
-    return height - pdfY;
   }
 
   /// stats API.
@@ -822,7 +1057,10 @@ class PdfEditorController extends PdfViewerController {
     final int before = pageCount;
     _file?.deletePage(index);
     _lists = _file?.displayLists() ?? _lists;
-    if (pageCount != before) _recordContentChange();
+    if (pageCount != before) {
+      _clearNavigationHistory();
+      _recordContentChange();
+    }
   }
 
   /// insertBlankPage API.
@@ -830,6 +1068,7 @@ class PdfEditorController extends PdfViewerController {
     if (_file == null) return;
     _file?.insertBlankPage(index);
     _lists = _file?.displayLists() ?? _lists;
+    _clearNavigationHistory();
     _recordContentChange();
   }
 
@@ -851,6 +1090,7 @@ class PdfEditorController extends PdfViewerController {
     void apply(int rotation) {
       file.rotatePage(index, rotation - file.pageAt(index).rotate);
       _lists = file.displayLists();
+      _clearNavigationHistory();
     }
 
     commands.commit(
@@ -876,6 +1116,7 @@ class PdfEditorController extends PdfViewerController {
     if (_file == null || other.pageCount == 0) return;
     _file?.appendPages(other);
     _lists = _file?.displayLists() ?? _lists;
+    _clearNavigationHistory();
     _recordContentChange();
   }
 

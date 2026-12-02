@@ -387,6 +387,30 @@ unless marked Later / Out.
 
 ### 6.5 Navigation and actions
 
+In Studio, **View → Navigation** provides first, previous, next and last page
+controls, plus **Previous view** and **Next view**. History restores the page,
+zoom and scroll position of explicit jumps through bookmarks, links, search
+results and page controls. Continuous scrolling and page snapping leave
+history alone. On macOS use Command+[ and Command+]. On Windows and Linux use
+Alt+Left and Alt+Right.
+
+Use **Go To…** or F5 to enter a page label, physical page number or named
+destination. Label mode checks for an exact label first and uses the first
+occurrence of duplicate labels. Use **Physical page number** or a `#page=N`
+fragment to disambiguate a numeric label. A `#nameddest=…` fragment also works.
+Right-click a thumbnail or bookmark to copy the page number, custom label or
+path-free page fragment, or to expand or collapse a bookmark branch.
+
+The outline honors the source's initial expansion state and builds visible
+rows on demand. Page previews retain their aspect ratios in uniformly sized
+rows so moving to a distant page avoids measuring intervening thumbnails.
+Scrolling within one page updates the viewer independently of Studio's ribbon
+and status controls.
+Internal destinations handle crop and rotation on both axes, including XYZ
+zoom and rectangle fit. Content-fit destinations use the crop box when
+content bounds are unavailable.
+[ISO 32000-1 destination modes](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=374)
+
 Resolve, do not execute unsafe actions:
 
 | Action | Engine | Viewer |

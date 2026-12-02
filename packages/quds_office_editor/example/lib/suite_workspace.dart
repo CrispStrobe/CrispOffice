@@ -46,11 +46,14 @@ import 'studio_strings.dart';
 import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
 import 'studio_pdf_gallery_dialog.dart';
+import 'studio_pdf_go_to.dart';
+import 'studio_pdf_navigation_menu.dart';
 import 'studio_pdf_office.dart';
 import 'studio_pdf_ocr.dart';
 import 'studio_ocr_model.dart';
 import 'studio_pdf_tools.dart';
 import 'studio_pdf_surface.dart';
+import 'studio_pdf_thumbnails.dart';
 import 'studio_arabic_morph_host.dart';
 import 'studio_language_id_host.dart';
 import 'studio_hunspell_host.dart';
@@ -201,12 +204,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   SheetEditorController? _sheetController;
   SlideEditorController? _slidesController;
   PdfEditorController? _pdfController;
+  Object? _lastPdfChromeKey;
 
   SheetEditorController get _sheet => _sheetController ??= _createSheet();
   SlideEditorController get _slides => _slidesController ??= _createSlides();
   PdfEditorController get _pdf =>
       _pdfController ??= (PdfEditorController.fromBytes(studioSamplePdf())
-        ..addListener(_rebuild));
+        ..addListener(_rebuildPdfChrome));
   WmlDocument? _commentDraftDocument;
   final Map<int, _CommentReplyDraft> _commentReplyDrafts =
       <int, _CommentReplyDraft>{};
@@ -263,11 +267,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   var _findOpen = false;
   var _pdfSideTab = 0; // 0 thumbs, 1 outline
   final ValueNotifier<int> _navigationRevision = ValueNotifier<int>(0);
-  final ScrollController _pdfThumbScroll = ScrollController();
-  final ScrollController _compactPdfThumbScroll = ScrollController();
-  int _pdfThumbSyncedPage = -1;
-  int _compactPdfThumbSyncedPage = -1;
-  final Set<String> _pdfOutlineExpanded = <String>{};
+  PdfOutlineNode? _pdfOutlineRoot;
+  bool? _pdfOutlineAllOpen;
+  final _pdfOutlineToggled = Set<PdfOutlineNode>.identity();
+  List<({PdfOutlineNode node, int depth})>? _pdfVisibleOutline;
+  OverlayEntry? _pdfNavigationMenu;
+  PdfFile? _pdfNavigationMenuFile;
   var _findReplace = false;
   var _printPreview = false;
   static const MethodChannel _aboutChannel = MethodChannel('crispoffice/about');
@@ -327,7 +332,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _word.addListener(_rebuildWord);
     // Proofing results and settings reach panes and comment canvases built
     // here; they notify rarely, unlike edits (see _rebuildWord).
-    _wordProofing = _word.proofing..addListener(_rebuild);
+    _wordProofing = _word.proofing..addListener(_rebuildWordProofing);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       StudioWindow.setTitle('$_chromeTitle — CrispOffice');
     });
@@ -365,6 +370,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   /// status line listens to the controller itself. Anything not in the key
   /// is refreshed by one trailing rebuild after notifications pause.
   void _rebuildWord() {
+    if (_app == SuiteApp.pdf) return;
     if (_app != SuiteApp.word) {
       _rebuild();
       return;
@@ -375,6 +381,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _wordChromeTimer?.cancel();
       _wordChromeTimer = Timer(_wordChromeSettle, () {
         _wordChromeTimer = null;
+        if (_app == SuiteApp.pdf) return;
         _rebuild();
         // The editor may already be idle. _rebuild queues a post-frame
         // callback, which by itself does not request the frame it needs.
@@ -385,6 +392,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _wordChromeTimer?.cancel();
     _wordChromeTimer = null;
     _rebuild();
+  }
+
+  void _rebuildWordProofing() {
+    // Background proofing remains available when the user returns to Word.
+    if (_app != SuiteApp.pdf) _rebuild();
   }
 
   final _wordViewportPage = ValueNotifier<int>(0);
@@ -515,7 +527,34 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _syncCommentReplyDrafts();
   }
 
+  void _rebuildPdfChrome() {
+    final pdf = _pdfController;
+    if (pdf == null || _app != SuiteApp.pdf) return;
+    final chrome = (
+      pdf.file,
+      pdf.pageIndex,
+      (pdf.viewport.scale * 100).round(),
+      pdf.contentRevision,
+      pdf.isDirty,
+      pdf.canUndo,
+      pdf.canRedo,
+      pdf.canGoBack,
+      pdf.canGoForward,
+      pdf.findIndex,
+      pdf.findMarks.length,
+    );
+    // The viewer already listens to the controller for paint and selection.
+    // A position-only move inside the same page leaves Studio chrome valid.
+    if (chrome == _lastPdfChromeKey) return;
+    _lastPdfChromeKey = chrome;
+    _rebuild();
+  }
+
   void _rebuild() {
+    if (_pdfNavigationMenu != null &&
+        !identical(_pdfNavigationMenuFile, _pdfController?.file)) {
+      _dismissPdfNavigationMenu();
+    }
     if (_app == SuiteApp.word) {
       _lastWordChromeKey = _wordChromeKey();
       _wordPointerScale = _word.viewport.scale;
@@ -698,7 +737,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     studioLanguageIdHost.removeListener(_syncLanguageId);
     _spacyGrammarEpoch++;
     _wordChromeTimer?.cancel();
-    _wordProofing?.removeListener(_rebuild);
+    _wordProofing?.removeListener(_rebuildWordProofing);
     _word
       ..removeListener(_rebuildWord)
       ..dispose();
@@ -709,14 +748,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       ?..removeListener(_rebuild)
       ..dispose();
     _pdfController
-      ?..removeListener(_rebuild)
+      ?..removeListener(_rebuildPdfChrome)
       ..dispose();
     _commentReviewTimer?.cancel();
     _commentReplyDrafts.clear();
     _pdfFindDebounce?.cancel();
     _pdfFind.dispose();
-    _pdfThumbScroll.dispose();
-    _compactPdfThumbScroll.dispose();
     _navigationRevision.dispose();
     _slideNotesEdit.dispose();
     _commentContextKeyboard = false;
@@ -728,6 +765,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _dismissCommentContext();
     OfficeContextMenu.dismiss(_slideSorterMenu);
     _slideSorterMenu = null;
+    _dismissPdfNavigationMenu();
     if (_slideshowFullscreen) {
       StudioWindow.setFullScreen(false);
     }
@@ -1140,6 +1178,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         if (!mac)
           const SingleActivator(LogicalKeyboardKey.keyG, control: true): _goTo,
       },
+      if (_app == SuiteApp.pdf) ...{
+        _pdfHistoryShortcut(forward: false): _pdf.goBack,
+        _pdfHistoryShortcut(forward: true): _pdf.goForward,
+      },
       if (_app == SuiteApp.word && _wordFullFormat)
         const SingleActivator(LogicalKeyboardKey.f3, shift: true):
             _word.cycleTextCase,
@@ -1247,6 +1289,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Future<void> _goTo() async {
     final targetApp = _app;
+    if (targetApp == SuiteApp.pdf) {
+      final file = _pdf.file;
+      if (file == null) return;
+      final target = await showStudioPdfGoTo(_themedContext, file: file, t: _t);
+      if (!mounted ||
+          target == null ||
+          _app != targetApp ||
+          !identical(file, _pdf.file))
+        return;
+      if (target.destination case final destination?) {
+        _pdf.goToDestination(destination);
+      } else {
+        _pdf.goToPage(target.pageIndex);
+      }
+      return;
+    }
     final sheet = targetApp == SuiteApp.excel;
     final label = sheet
         ? _t('Cell reference', 'Zellbezug', 'مرجع الخلية')
@@ -1298,24 +1356,19 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _sheetFocus.requestFocus();
       } else {
         final page = int.tryParse(target.trim()) ?? 0;
-        final count = _app == SuiteApp.word ? _word.pageCount : _pdf.pageCount;
-        if (page < 1 || page > count) throw const FormatException();
-        if (_app == SuiteApp.word) {
-          final first = _word.documentLaidOut.pages[page - 1].lines.firstOrNull;
-          if (first != null) _word.jumpToParagraph(first.paragraphIndex);
-          final viewport = _word.viewport;
-          viewport.origin = Offset(
-            viewport.origin.dx,
-            _word.documentLaidOut.pageStackTop(
-              page - 1,
-              viewport.scale * 96 / 72,
-            ),
-          );
-          _word.refresh();
-          _wordFocus.requestFocus();
-        } else {
-          _pdf.goToPage(page - 1);
-        }
+        if (page < 1 || page > _word.pageCount) throw const FormatException();
+        final first = _word.documentLaidOut.pages[page - 1].lines.firstOrNull;
+        if (first != null) _word.jumpToParagraph(first.paragraphIndex);
+        final viewport = _word.viewport;
+        viewport.origin = Offset(
+          viewport.origin.dx,
+          _word.documentLaidOut.pageStackTop(
+            page - 1,
+            viewport.scale * 96 / 72,
+          ),
+        );
+        _word.refresh();
+        _wordFocus.requestFocus();
       }
     } on FormatException {
       _toast(_t('Invalid destination.', 'Ungültiges Ziel.', 'وجهة غير صالحة.'));
@@ -1500,7 +1553,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         (key.keyId >= LogicalKeyboardKey.f1.keyId &&
                 key.keyId <= LogicalKeyboardKey.f12.keyId ||
             keyboard.isControlPressed ||
-            keyboard.isMetaPressed) &&
+            keyboard.isMetaPressed ||
+            (_app == SuiteApp.pdf && keyboard.isAltPressed)) &&
         _focusedTextInput == null &&
         (document == null ||
             (_app != SuiteApp.pdf && identical(document, _active)))) {
@@ -1723,19 +1777,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       !_calendarOpen &&
       (ModalRoute.isCurrentOf(context) ?? true);
 
-  List<List<StudioMenuAction>> get _desktopViewGroups =>
-      <List<StudioMenuAction>>[
-        <StudioMenuAction>[
-          StudioMenuAction(
-            id: 'sheet-navigation',
-            label: _sheetsPaneLabel,
-            icon: Icons.view_sidebar_outlined,
-            onSelected: _app == SuiteApp.excel
-                ? () => setState(() => _showSheetNav = !_showSheetNav)
-                : null,
-          ),
-        ],
-      ];
+  List<List<StudioMenuAction>> get _desktopViewGroups => _app == SuiteApp.pdf
+      ? [_pdfNavigationActions()]
+      : <List<StudioMenuAction>>[
+          <StudioMenuAction>[
+            StudioMenuAction(
+              id: 'sheet-navigation',
+              label: _sheetsPaneLabel,
+              icon: Icons.view_sidebar_outlined,
+              onSelected: _app == SuiteApp.excel
+                  ? () => setState(() => _showSheetNav = !_showSheetNav)
+                  : null,
+            ),
+          ],
+        ];
 
   List<List<StudioMenuAction>> get _desktopFileGroups {
     final bool enabled = _fileActionsAvailable;
@@ -2005,11 +2060,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         case SuiteApp.pdf:
           final previous = _pdfController;
           _pdfController = null;
+          _lastPdfChromeKey = null;
+          _dismissPdfNavigationMenu();
           _pdfPath = null;
           _pdfFindDebounce?.cancel();
           _pdfFind.clear();
           if (previous != null) {
-            previous.removeListener(_rebuild);
+            previous.removeListener(_rebuildPdfChrome);
             WidgetsBinding.instance.addPostFrameCallback(
               (_) => previous.dispose(),
             );
@@ -2532,6 +2589,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   void _switchApp(SuiteApp app) {
     _zoteroHostGeneration++;
     _dismissCommentContext();
+    _dismissPdfNavigationMenu();
     setState(() {
       _app = app;
       _tab = app == SuiteApp.pdf ? _RibbonTab.view : _RibbonTab.home;
@@ -3409,25 +3467,31 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       math.max(0, MediaQuery.textScalerOf(context).scale(fontSize) - fontSize) *
       1.6;
 
-  Future<void> _openCompactNavigation(bool dark) => showModalBottomSheet<void>(
-    context: _themedContext,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    builder: (context) => AnimatedBuilder(
-      animation: Listenable.merge([
-        _app == SuiteApp.pdf ? _pdf : _active,
-        _navigationRevision,
-      ]),
-      builder: (context, _) => Directionality(
-        textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.65,
-          child: _sidePane(dark, compact: true),
+  Future<void> _openCompactNavigation(bool dark) async {
+    try {
+      await showModalBottomSheet<void>(
+        context: _themedContext,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (context) => AnimatedBuilder(
+          animation: Listenable.merge([
+            _app == SuiteApp.pdf ? _pdf : _active,
+            _navigationRevision,
+          ]),
+          builder: (context, _) => Directionality(
+            textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.65,
+              child: _sidePane(dark),
+            ),
+          ),
         ),
-      ),
-    ),
-  );
+      );
+    } finally {
+      _dismissPdfNavigationMenu();
+    }
+  }
 
   void _updateNavigationState(VoidCallback update) {
     setState(update);
@@ -4115,7 +4179,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _pdfPath = null;
       _pdfName = output.name;
       _closedFiles.remove(SuiteApp.pdf);
-      _pdfThumbSyncedPage = -1;
     });
   }
 
@@ -4167,7 +4230,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _pdfPath = file.path;
         _pdfName = sample.fileName;
         _closedFiles.remove(SuiteApp.pdf);
-        _pdfThumbSyncedPage = -1;
         _openProgress = 1;
         _galleryKind = sample.kind;
         if (sample.group.isNotEmpty) {
@@ -4220,8 +4282,86 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
   }
 
+  SingleActivator _pdfHistoryShortcut({required bool forward}) =>
+      StudioWindow.isMacOS
+      ? SingleActivator(
+          forward
+              ? LogicalKeyboardKey.bracketRight
+              : LogicalKeyboardKey.bracketLeft,
+          meta: true,
+        )
+      : SingleActivator(
+          forward
+              ? LogicalKeyboardKey.arrowRight
+              : LogicalKeyboardKey.arrowLeft,
+          alt: true,
+        );
+
+  List<StudioMenuAction> _pdfNavigationActions() {
+    final enabled =
+        _fileActionsAvailable && _hasActiveFile && _pdf.pageCount > 0;
+    final hasPrevious = enabled && _pdf.pageIndex > 0;
+    final hasNext = enabled && _pdf.pageIndex < _pdf.pageCount - 1;
+    return [
+      StudioMenuAction(
+        id: 'pdf-previous-view',
+        label: _t('Previous view', 'Vorherige Ansicht', 'العرض السابق'),
+        icon: Icons.arrow_back_rounded,
+        shortcut: _pdfHistoryShortcut(forward: false),
+        onSelected: enabled && _pdf.canGoBack ? _pdf.goBack : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-next-view',
+        label: _t('Next view', 'Nächste Ansicht', 'العرض التالي'),
+        icon: Icons.arrow_forward_rounded,
+        shortcut: _pdfHistoryShortcut(forward: true),
+        onSelected: enabled && _pdf.canGoForward ? _pdf.goForward : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-first-page',
+        label: _t('First page', 'Erste Seite', 'الصفحة الأولى'),
+        icon: Icons.first_page,
+        onSelected: hasPrevious ? () => _pdf.goToPage(0) : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-previous-page',
+        label: _t('Previous page', 'Vorherige Seite', 'الصفحة السابقة'),
+        icon: Icons.chevron_left,
+        onSelected: hasPrevious
+            ? () => _pdf.goToPage(_pdf.pageIndex - 1)
+            : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-next-page',
+        label: _t('Next page', 'Nächste Seite', 'الصفحة التالية'),
+        icon: Icons.chevron_right,
+        onSelected: hasNext ? () => _pdf.goToPage(_pdf.pageIndex + 1) : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-last-page',
+        label: _t('Last page', 'Letzte Seite', 'الصفحة الأخيرة'),
+        icon: Icons.last_page,
+        onSelected: hasNext ? () => _pdf.goToPage(_pdf.pageCount - 1) : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-go-to',
+        label: _t('Go To…', 'Gehe zu…', 'انتقال إلى…'),
+        icon: Icons.find_in_page_outlined,
+        onSelected: enabled ? _goTo : null,
+      ),
+    ];
+  }
+
   List<StudioRibbonGroup> _pdfView() {
     return <StudioRibbonGroup>[
+      StudioRibbonGroup(
+        id: 'pdf-navigation',
+        title: _t('Navigation', 'Navigation', 'التنقل'),
+        children: [
+          for (final action in _pdfNavigationActions())
+            _cmd(action.icon, action.label, action.onSelected),
+        ],
+      ),
       StudioRibbonGroup(
         id: 'view',
         title: _t('View', StudioStrings.de('View'), 'عرض'),
@@ -13240,7 +13380,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Widget _sidePane(bool dark, {bool compact = false}) {
+  Widget _sidePane(bool dark) {
     final Color bg = dark ? const Color(0xFF242424) : const Color(0xFFF3F3F3);
     return Material(
       color: bg,
@@ -13250,7 +13390,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           SuiteApp.word => _wordNav(),
           SuiteApp.excel => _sheetNav(),
           SuiteApp.powerpoint => _slideNav(),
-          SuiteApp.pdf => _pdfNav(compact: compact),
+          SuiteApp.pdf => _pdfNav(),
         },
       ),
     );
@@ -13404,7 +13544,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Widget _pdfNav({bool compact = false}) {
+  Widget _pdfNav() {
     final PdfOutlineNode? outline = _pdf.file?.outline;
     final bool hasOutline = outline != null && outline.children.isNotEmpty;
     final int tab = hasOutline ? _pdfSideTab.clamp(0, 1) : 0;
@@ -13419,9 +13559,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Expanded(
-          child: tab == 0
-              ? _pdfThumbsPane(compact: compact)
-              : _pdfOutlinePane(outline!),
+          child: tab == 0 ? _pdfThumbsPane() : _pdfOutlinePane(outline!),
         ),
         if (hasOutline) _pdfSideTabBar(tab),
       ],
@@ -13497,54 +13635,45 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Widget _pdfThumbsPane({bool compact = false}) {
-    final List<PdfDisplayList> lists = _pdf.lists;
-    final int current = _pdf.pageIndex;
-    final ScrollController scrollController = compact
-        ? _compactPdfThumbScroll
-        : _pdfThumbScroll;
-    final int syncedPage = compact
-        ? _compactPdfThumbSyncedPage
-        : _pdfThumbSyncedPage;
-    if (current != syncedPage) {
-      if (compact) {
-        _compactPdfThumbSyncedPage = current;
-      } else {
-        _pdfThumbSyncedPage = current;
-      }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !scrollController.hasClients || lists.isEmpty) {
-          return;
-        }
-        // ListView.builder may not have built the selected child yet, so
-        // estimate offset from page aspect instead of ensureVisible alone.
-        const double pad = 12;
-        const double contentW = 268 - pad * 2;
-        var y = 4.0;
-        for (int i = 0; i < current && i < lists.length; i++) {
-          final PdfDisplayList list = lists[i];
-          final double pageW = list.page.width <= 0 ? 595 : list.page.width;
-          final double pageH = list.page.height <= 0 ? 842 : list.page.height;
-          final double thumbH = contentW * pageH / pageW;
-          y += thumbH + 6 + 16 + 12; // thumb + gap + label + padding
-        }
-        // Resizing may show both panes. Their separate controllers keep each
-        // normal desktop scrollbar attached to exactly one viewport.
-        final position = scrollController.position;
-        if (!position.hasContentDimensions) {
-          return;
-        }
-        final double target = (y - 24).clamp(0.0, position.maxScrollExtent);
-        position.animateTo(
-          target,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-        );
-      });
-    }
+  void _dismissPdfNavigationMenu() {
+    OfficeContextMenu.dismiss(_pdfNavigationMenu);
+    _pdfNavigationMenu = null;
+    _pdfNavigationMenuFile = null;
+  }
+
+  void _showPdfNavigationMenu(
+    BuildContext sourceContext,
+    Offset globalPosition, {
+    int? page,
+    VoidCallback? onGoTo,
+    bool bookmark = false,
+    bool branchExpanded = false,
+    VoidCallback? onToggleBranch,
+  }) {
+    _dismissPdfNavigationMenu();
+    final file = _pdf.file;
+    _pdfNavigationMenu = showStudioPdfNavigationMenu(
+      context: sourceContext,
+      globalPosition: globalPosition,
+      t: _t,
+      pageIndex: page,
+      pageLabel: page == null ? null : file?.pageAt(page).label,
+      onGoTo: onGoTo,
+      bookmark: bookmark,
+      branchExpanded: branchExpanded,
+      onToggleBranch: onToggleBranch,
+      onDismiss: () {
+        _pdfNavigationMenu = null;
+        _pdfNavigationMenuFile = null;
+      },
+    );
+    if (_pdfNavigationMenu != null) _pdfNavigationMenuFile = file;
+  }
+
+  Widget _pdfThumbsPane() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
+      children: [
         StudioPaneTitle(
           text: _t(
             'Page previews',
@@ -13554,49 +13683,106 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           accent: _accent,
         ),
         Expanded(
-          child: ListView.builder(
-            controller: scrollController,
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-            itemCount: lists.length,
-            itemBuilder: (BuildContext context, int index) {
-              final bool selected = index == current;
-              return Padding(
-                key: ValueKey<int>(index),
-                padding: const EdgeInsets.only(bottom: 12),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _pdf.goToPage(index),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      PdfPageThumb(
-                        list: lists[index],
-                        selected: selected,
-                        annots:
-                            _pdf.file?.annotsOn(index) ?? const <PdfAnnot>[],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${index + 1}'
-                        '${_pdfPageLabelSuffix(index)}'
-                        '${selected ? (_t('  ·  current', StudioStrings.de('  ·  current'), '  ·  الحالية')) : ''}',
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: selected
-                              ? _accent
-                              : _officeTheme.chromeText.withValues(alpha: 0.7),
-                        ),
-                      ),
-                    ],
-                  ),
+          child: StudioPdfThumbnails(
+            lists: _pdf.lists,
+            currentPage: _pdf.pageIndex,
+            accent: _accent,
+            textColor: _officeTheme.chromeText.withValues(alpha: 0.7),
+            label: (index, selected) =>
+                '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${index + 1}'
+                '${_pdfPageLabelSuffix(index)}'
+                '${selected ? _t('  ·  current', StudioStrings.de('  ·  current'), '  ·  الحالية') : ''}',
+            annotations: (index) => _pdf.file?.annotsOn(index) ?? const [],
+            onGoTo: _pdf.goToPage,
+            onContextMenu: (context, position, index) => _showPdfNavigationMenu(
+              context,
+              position,
+              page: index,
+              onGoTo: () => _pdf.goToPage(index),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  bool _isPdfOutlineOpen(PdfOutlineNode node) =>
+      (_pdfOutlineAllOpen ?? node.isOpen) != _pdfOutlineToggled.contains(node);
+
+  List<({PdfOutlineNode node, int depth})> _visiblePdfOutline(
+    PdfOutlineNode root,
+  ) {
+    if (!identical(root, _pdfOutlineRoot)) {
+      _pdfOutlineRoot = root;
+      _pdfOutlineAllOpen = null;
+      _pdfOutlineToggled.clear();
+      _pdfVisibleOutline = null;
+    }
+    final cached = _pdfVisibleOutline;
+    if (cached != null) return cached;
+    final rows = <({PdfOutlineNode node, int depth})>[];
+    void collect(PdfOutlineNode parent, int depth) {
+      for (final node in parent.children) {
+        rows.add((node: node, depth: depth));
+        if (_isPdfOutlineOpen(node)) collect(node, depth + 1);
+      }
+    }
+
+    collect(root, 0);
+    return _pdfVisibleOutline = rows;
+  }
+
+  void _setPdfOutlineExpansion(bool open) => _updateNavigationState(() {
+    _pdfOutlineAllOpen = open;
+    _pdfOutlineToggled.clear();
+    _pdfVisibleOutline = null;
+  });
+
+  Widget _pdfOutlinePane(PdfOutlineNode root) {
+    final rows = _visiblePdfOutline(root);
+    final hasBranches = root.children.any((node) => node.children.isNotEmpty);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: StudioPaneTitle(
+                text: _t('Outline', StudioStrings.de('Outline'), 'المخطط'),
+                accent: _accent,
+              ),
+            ),
+            if (hasBranches) ...[
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: _t(
+                  'Expand all bookmarks',
+                  'Alle Lesezeichen ausklappen',
+                  'توسيع كل الإشارات المرجعية',
                 ),
-              );
+                icon: const Icon(Icons.unfold_more, size: 18),
+                onPressed: () => _setPdfOutlineExpansion(true),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: _t(
+                  'Collapse all bookmarks',
+                  'Alle Lesezeichen einklappen',
+                  'طي كل الإشارات المرجعية',
+                ),
+                icon: const Icon(Icons.unfold_less, size: 18),
+                onPressed: () => _setPdfOutlineExpansion(false),
+              ),
+            ],
+          ],
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(4, 4, 8, 16),
+            itemCount: rows.length,
+            itemBuilder: (context, index) {
+              final row = rows[index];
+              return _pdfOutlineTile(context, row.node, row.depth);
             },
           ),
         ),
@@ -13604,140 +13790,114 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  Widget _pdfOutlinePane(PdfOutlineNode root) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        StudioPaneTitle(
-          text: _t('Outline', StudioStrings.de('Outline'), 'المخطط'),
-          accent: _accent,
+  Widget _pdfOutlineTile(BuildContext context, PdfOutlineNode node, int depth) {
+    final hasChildren = node.children.isNotEmpty;
+    final open = _isPdfOutlineOpen(node);
+    final page = node.destination?.pageIndex ?? node.pageIndex;
+    final selected = page != null && page == _pdf.pageIndex;
+    final title = node.title.trim().isEmpty
+        ? _t('(Untitled)', StudioStrings.de('(Untitled)'), '(بدون عنوان)')
+        : node.title.trim();
+
+    void toggle() => _updateNavigationState(() {
+      if (!_pdfOutlineToggled.remove(node)) _pdfOutlineToggled.add(node);
+      _pdfVisibleOutline = null;
+    });
+
+    final VoidCallback? goTo = page != null || node.uri != null
+        ? () => _pdf.goToOutline(node)
+        : null;
+    return Material(
+      key: ObjectKey(node),
+      color: selected ? _accent.withValues(alpha: 0.12) : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: goTo ?? (hasChildren ? toggle : null),
+        onSecondaryTapDown: (details) => _showPdfNavigationMenu(
+          context,
+          details.globalPosition,
+          page: page,
+          onGoTo: page == null ? null : goTo,
+          bookmark: true,
+          branchExpanded: open,
+          onToggleBranch: hasChildren ? toggle : null,
         ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(4, 4, 8, 16),
-            children: <Widget>[
-              for (int i = 0; i < root.children.length; i++)
-                _pdfOutlineTile(root.children[i], 'r$i', 0),
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            start: 4.0 + math.min(depth, 10) * 12.0,
+            end: 4,
+            top: 4,
+            bottom: 4,
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: hasChildren
+                    ? IconButton(
+                        padding: EdgeInsets.zero,
+                        iconSize: 18,
+                        tooltip: open
+                            ? _t(
+                                'Collapse branch',
+                                'Zweig einklappen',
+                                'طي الفرع',
+                              )
+                            : _t(
+                                'Expand branch',
+                                'Zweig ausklappen',
+                                'توسيع الفرع',
+                              ),
+                        onPressed: toggle,
+                        icon: Icon(
+                          open ? Icons.expand_more : Icons.chevron_right,
+                          color: _officeTheme.chromeText.withValues(
+                            alpha: 0.55,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              Expanded(
+                child: Tooltip(
+                  message: title,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: depth == 0 ? 13 : 12,
+                      fontWeight: depth == 0
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: _officeTheme.chromeText,
+                    ),
+                  ),
+                ),
+              ),
+              if (page != null)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 74),
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 6),
+                    child: Text(
+                      '${page + 1}${_pdfPageLabelSuffix(page)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: _officeTheme.chromeText.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
-      ],
-    );
-  }
-
-  int? _outlineTargetPage(PdfOutlineNode node) {
-    if (node.pageIndex != null) {
-      return node.pageIndex;
-    }
-    for (final PdfOutlineNode child in node.children) {
-      final int? page = _outlineTargetPage(child);
-      if (page != null) {
-        return page;
-      }
-    }
-    return null;
-  }
-
-  Widget _pdfOutlineTile(PdfOutlineNode node, String path, int depth) {
-    final bool hasKids = node.children.isNotEmpty;
-    // Collapsed keys are stored as `c$path`; default is expanded (Evince-like).
-    final bool open = hasKids && !_pdfOutlineExpanded.contains('c$path');
-    final int? page = _outlineTargetPage(node);
-    final bool selected =
-        page != null && page == _pdf.pageIndex && node.pageIndex == page;
-
-    void toggleExpand() {
-      _updateNavigationState(() {
-        final String key = 'c$path';
-        if (_pdfOutlineExpanded.contains(key)) {
-          _pdfOutlineExpanded.remove(key);
-        } else {
-          _pdfOutlineExpanded.add(key);
-        }
-      });
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Material(
-          color: selected
-              ? _accent.withValues(alpha: 0.12)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: page == null
-                ? (hasKids ? toggleExpand : null)
-                : () => _pdf.goToPage(page),
-            child: Padding(
-              padding: EdgeInsetsDirectional.only(
-                start: 4.0 + depth * 12.0,
-                end: 4,
-                top: 6,
-                bottom: 6,
-              ),
-              child: Row(
-                children: <Widget>[
-                  SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: hasKids
-                        ? IconButton(
-                            padding: EdgeInsets.zero,
-                            iconSize: 18,
-                            onPressed: toggleExpand,
-                            icon: Icon(
-                              open ? Icons.expand_more : Icons.chevron_right,
-                              color: _officeTheme.chromeText.withValues(
-                                alpha: 0.55,
-                              ),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  Expanded(
-                    child: Text(
-                      node.title.trim().isEmpty
-                          ? (_t(
-                              '(Untitled)',
-                              StudioStrings.de('(Untitled)'),
-                              '(بدون عنوان)',
-                            ))
-                          : node.title.trim(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: depth == 0 ? 13 : 12,
-                        fontWeight: depth == 0
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: _officeTheme.chromeText,
-                      ),
-                    ),
-                  ),
-                  if (page != null)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(start: 6),
-                      child: Text(
-                        '${page + 1}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: _officeTheme.chromeText.withValues(
-                            alpha: 0.45,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (open)
-          for (int i = 0; i < node.children.length; i++)
-            _pdfOutlineTile(node.children[i], '$path.$i', depth + 1),
-      ],
+      ),
     );
   }
 

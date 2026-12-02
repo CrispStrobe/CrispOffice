@@ -117,13 +117,55 @@ class PdfDocInfo {
   final String? pdfAConformance;
 }
 
+/// View of a page requested by an explicit PDF destination.
+enum PdfDestinationMode { xyz, fit, fitH, fitV, fitR, fitB, fitBH, fitBV }
+
+/// A same-document destination. Coordinates are in the target page's raw PDF
+/// user space, before cropping or rotation. Where the mode permits it, an
+/// unspecified coordinate or [zoom] retains that component of the view.
+final class PdfDestination {
+  /// Creates a destination for the selected mode and target page.
+  const PdfDestination({
+    required this.pageIndex,
+    this.mode = PdfDestinationMode.xyz,
+    this.left,
+    this.top,
+    this.right,
+    this.bottom,
+    this.zoom,
+  });
+
+  /// Zero-based index of the target page.
+  final int pageIndex;
+
+  /// Positioning and scale requested by the destination.
+  final PdfDestinationMode mode;
+
+  /// Left coordinate for XYZ, FitV, FitBV and FitR.
+  final double? left;
+
+  /// Top coordinate for XYZ, FitH, FitBH and FitR.
+  final double? top;
+
+  /// Right edge of a FitR rectangle.
+  final double? right;
+
+  /// Bottom edge of a FitR rectangle.
+  final double? bottom;
+
+  /// Positive XYZ magnification factor.
+  final double? zoom;
+}
+
 /// Outline node (ISO 32000-1 §12.3.3).
 class PdfOutlineNode {
   /// PdfOutlineNode API.
   PdfOutlineNode({
     required this.title,
-    this.pageIndex,
-    this.destY,
+    this._pageIndex,
+    this._destY,
+    this.destination,
+    this.isOpen = true,
     this.uri,
     List<PdfOutlineNode>? children,
   }) : children = children ?? <PdfOutlineNode>[];
@@ -132,10 +174,18 @@ class PdfOutlineNode {
   final String title;
 
   /// pageIndex API.
-  final int? pageIndex;
+  int? get pageIndex => destination?.pageIndex ?? _pageIndex;
+  final int? _pageIndex;
 
   /// destY API.
-  final double? destY;
+  double? get destY => destination == null ? _destY : destination!.top;
+  final double? _destY;
+
+  /// Target page and requested view, when the item links within the document.
+  final PdfDestination? destination;
+
+  /// Initial expansion state as declared in the PDF outline.
+  final bool isOpen;
 
   /// uri API.
   final String? uri;
@@ -149,8 +199,9 @@ class PdfLinkAction {
   /// PdfLinkAction API.
   const PdfLinkAction({
     this.uri,
-    this.pageIndex,
-    this.destY,
+    this._pageIndex,
+    this._destY,
+    this.destination,
     this.remoteFile,
     this.kind = PdfLinkKind.uri,
   });
@@ -159,10 +210,15 @@ class PdfLinkAction {
   final String? uri;
 
   /// pageIndex API.
-  final int? pageIndex;
+  int? get pageIndex => destination?.pageIndex ?? _pageIndex;
+  final int? _pageIndex;
 
   /// destY API.
-  final double? destY;
+  double? get destY => destination == null ? _destY : destination!.top;
+  final double? _destY;
+
+  /// Target page and requested view for internal links.
+  final PdfDestination? destination;
 
   /// remoteFile API.
   final String? remoteFile;

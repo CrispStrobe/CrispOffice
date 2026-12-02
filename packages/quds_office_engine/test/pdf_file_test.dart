@@ -1040,6 +1040,86 @@ void main() {
     expect(file.outline!.children.first.title, 'Chapter');
     expect(file.outline!.children.first.pageIndex, 1);
   });
+
+  test('outlines and annotations retain shared destination geometry', () {
+    final file = PdfFile.open(_navigationPdf());
+    final group = file.outline!.children.single;
+    expect(group.title, 'Part one');
+    expect(group.isOpen, isFalse);
+    expect(group.destination, isNull);
+    final chapter = group.children.single;
+    expect(chapter.title, 'Chapter');
+    expect(chapter.children, isEmpty);
+    final annotation = file.annotsOn(0).single;
+    final hotspot = file.displayList(0).hotspots.single;
+    expect(chapter.pageIndex, 1);
+    expect(chapter.destY, 500);
+    expect(annotation.goToPage, 1);
+    expect(annotation.goToY, 500);
+    expect(hotspot.action.destY, 500);
+    for (final destination in [
+      chapter.destination,
+      annotation.destination,
+      hotspot.action.destination,
+      file.resolveNamedDestination('Chapter'),
+    ]) {
+      expect(destination!.pageIndex, 1);
+      expect(destination.mode, PdfDestinationMode.xyz);
+      expect(
+        (destination.left, destination.top, destination.zoom),
+        (62, 500, 1.5),
+      );
+    }
+    expect(file.resolveNamedDestination('Loop'), isNull);
+    expect(file.resolveNamedDestination('Missing'), isNull);
+    expect(file.resolveNamedDestination('Remote'), isNull);
+  });
+
+  test(
+    'reads every explicit fit mode and retains unspecified XYZ components',
+    () {
+      final file = PdfFile.open(_navigationPdf());
+      final fit = file.resolveNamedDestination('Entire')!;
+      expect(fit.mode, PdfDestinationMode.fit);
+      final fitB = file.resolveNamedDestination('Content')!;
+      expect(fitB.mode, PdfDestinationMode.fitB);
+      final fitH = file.resolveNamedDestination('Width')!;
+      expect((fitH.mode, fitH.top), (PdfDestinationMode.fitH, 481));
+      final fitBH = file.resolveNamedDestination('ContentWidth')!;
+      expect((fitBH.mode, fitBH.top), (PdfDestinationMode.fitBH, null));
+      final fitV = file.resolveNamedDestination('Height')!;
+      expect((fitV.mode, fitV.left), (PdfDestinationMode.fitV, 52));
+      final fitBV = file.resolveNamedDestination('ContentHeight')!;
+      expect((fitBV.mode, fitBV.left), (PdfDestinationMode.fitBV, 72));
+      final fitR = file.resolveNamedDestination('Region')!;
+      expect(fitR.mode, PdfDestinationMode.fitR);
+      expect(
+        (fitR.left, fitR.bottom, fitR.right, fitR.top),
+        (60, 300, 240, 450),
+      );
+      final xyz = file.resolveNamedDestination('Retain')!;
+      expect(xyz.mode, PdfDestinationMode.xyz);
+      expect((xyz.left, xyz.top, xyz.zoom), (null, null, null));
+    },
+  );
+
+  test('page-label lookup distinguishes logical and physical numbering', () {
+    final file = PdfFile.open(_navigationPdf());
+    expect(file.resolvePageLabel('ii'), 0);
+    expect(file.resolvePageLabel('II'), isNull);
+    expect(file.resolvePageLabel('2'), 2);
+    expect(file.resolvePageLabel('2', physical: true), 1);
+    expect(file.resolvePageLabel('2 ', physical: true), 1);
+    expect(file.resolvePageLabel('ii', physical: true), isNull);
+    expect(file.resolvePageLabel('3'), 2);
+    for (final input in ['', ' ', '0', '-1', '4', '0x1']) {
+      expect(
+        file.resolvePageLabel(input),
+        isNull,
+        reason: 'invalid page $input',
+      );
+    }
+  });
 }
 
 Uint8List _tmScalePdf() {
@@ -1094,6 +1174,30 @@ Uint8List _pdfObjects(List<String> objs) {
   out.add(utf8.encode(xref.toString()));
   return out.takeBytes();
 }
+
+Uint8List _navigationPdf() => _pdfObjects([
+  '1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 7 0 R '
+      '/PageLabels << /Nums [0 << /P (ii) >> 2 << /P (2) >>] >> '
+      '/Names << /Dests 10 0 R >> '
+      '/Dests << /Alias (Chapter) /Loop (Loop) /Remote << /S /GoToR /F (external.pdf) >> '
+      '/Entire [4 0 R /Fit] /Content [4 0 R /FitB] /Width [4 0 R /FitH 481] '
+      '/ContentWidth [4 0 R /FitBH null] /Height [4 0 R /FitV 52] '
+      '/ContentHeight [4 0 R /FitBV 72] /Region [4 0 R /FitR 60 300 240 450] '
+      '/Retain [4 0 R /XYZ null null 0] >> >> endobj\n',
+  '2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >> endobj\n',
+  '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] >> endobj\n',
+  '4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] '
+      '/CropBox [20 30 500 650] /Rotate 90 >> endobj\n',
+  '5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\n',
+  '6 0 obj << /Type /Annot /Subtype /Link /Rect [20 30 90 60] '
+      '/A << /S /GoTo /D /Alias >> >> endobj\n',
+  '7 0 obj << /Type /Outlines /First 8 0 R /Last 8 0 R /Count 1 >> endobj\n',
+  '8 0 obj << /Title (Part one) /Parent 7 0 R /First 9 0 R /Last 9 0 R '
+      '/Count -1 /Next 8 0 R >> endobj\n',
+  '9 0 obj << /Title (Chapter) /Parent 8 0 R /Dest (Chapter) /First 8 0 R >> endobj\n',
+  '10 0 obj << /Kids [10 0 R 11 0 R] >> endobj\n',
+  '11 0 obj << /Names [(Chapter) << /D [4 0 R /XYZ 62 500 1.5] >>] >> endobj\n',
+]);
 
 Uint8List _namedOutlinePdf() {
   return _pdfObjects(<String>[

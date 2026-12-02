@@ -20,6 +20,82 @@ abstract final class PdfPageLayout {
   /// viewScale API.
   static double viewScale(double scale) => scale * pointsToPixels;
 
+  /// Position a page along the cross-axis, matching how the canvas paints it.
+  static double crossStart(
+    double pageLength,
+    double viewLength, {
+    required double inset,
+    required bool showScrollIndicators,
+  }) {
+    final double usable = viewLength - (showScrollIndicators ? scrollBar : 0);
+    return usable > pageLength + inset * 2 ? (usable - pageLength) / 2 : inset;
+  }
+
+  /// Map an explicit target to the rotated crop space used by the canvas.
+  ///
+  /// [retained] is the current view position in PDF user space. It supplies
+  /// unspecified XYZ operands and the optional offset in axis fit modes.
+  static Offset destinationOffset(
+    PdfPageInfo page,
+    PdfDestination destination, {
+    Offset? retained,
+  }) {
+    if (destination.mode == PdfDestinationMode.fit ||
+        destination.mode == PdfDestinationMode.fitB ||
+        destination.mode == PdfDestinationMode.fitR) {
+      return destinationRect(page, destination)?.topLeft ?? Offset.zero;
+    }
+    final PdfBox crop = page.cropBox;
+    final start = PdfPageView.fromView(page, 0, 0);
+    final bool retainX =
+        destination.mode != PdfDestinationMode.fitH &&
+        destination.mode != PdfDestinationMode.fitBH;
+    final bool retainY =
+        destination.mode != PdfDestinationMode.fitV &&
+        destination.mode != PdfDestinationMode.fitBV;
+    final double x = destination.left?.isFinite == true
+        ? (destination.left! - crop.llx).clamp(0, crop.width)
+        : retainX && retained != null
+        ? retained.dx - crop.llx
+        : start.x;
+    final double y = destination.top?.isFinite == true
+        ? (crop.ury - destination.top!).clamp(0, crop.height)
+        : retainY && retained != null
+        ? crop.ury - retained.dy
+        : start.y;
+    final point = PdfPageView.toView(page, x, y);
+    return Offset(point.x, point.y);
+  }
+
+  /// The visible portion of a FitR destination in rotated crop coordinates.
+  static Rect? destinationRect(PdfPageInfo page, PdfDestination destination) {
+    if (destination.mode != PdfDestinationMode.fitR) return null;
+    final left = destination.left;
+    final top = destination.top;
+    final right = destination.right;
+    final bottom = destination.bottom;
+    if (left == null ||
+        top == null ||
+        right == null ||
+        bottom == null ||
+        !left.isFinite ||
+        !top.isFinite ||
+        !right.isFinite ||
+        !bottom.isFinite ||
+        left >= right ||
+        bottom >= top) {
+      return null;
+    }
+    final crop = page.cropBox;
+    final first = PdfPageView.toView(page, left - crop.llx, crop.ury - top);
+    final last = PdfPageView.toView(page, right - crop.llx, crop.ury - bottom);
+    final rect = Rect.fromPoints(
+      Offset(first.x, first.y),
+      Offset(last.x, last.y),
+    ).intersect(Rect.fromLTWH(0, 0, page.width, page.height));
+    return rect.isEmpty ? null : rect;
+  }
+
   /// Content-Y of the top of [index] (including the leading gap).
   static double stackTop(List<PdfDisplayList> lists, int index, double scale) {
     final double vs = viewScale(scale);

@@ -28,6 +28,7 @@ class PdfFile {
     required this.originalBytes,
     required this.version,
     required this.store,
+    required this._namedDestinations,
     required this.info,
     required this._pages,
     required this.outline,
@@ -101,6 +102,7 @@ class PdfFile {
   final List<PdfRedactRect> redactions = <PdfRedactRect>[];
 
   final List<PdfPageRec> _pages;
+  _NamedPdfDestinations _namedDestinations;
   var _nextAnnotId = 1;
 
   /// open API.
@@ -156,10 +158,11 @@ class PdfFile {
       throw const PdfOpenException(PdfOpenError.limit, 'Too many pages');
     }
     _applyLabels(store, catalog, pages);
+    final namedDestinations = _NamedPdfDestinations(store, catalog);
     final PdfDocInfo info = _readInfo(store, xref.trailer);
     final PdfOutlineNode? outline = _readOutline(
       store,
-      catalog,
+      namedDestinations,
       catalog['Outlines'],
       pages,
     );
@@ -171,6 +174,7 @@ class PdfFile {
       originalBytes: bytes,
       version: version,
       store: store,
+      namedDestinations: namedDestinations,
       info: info,
       pages: pages,
       outline: outline,
@@ -192,7 +196,7 @@ class PdfFile {
         pages,
         file,
         rec.info.cropBox,
-        catalog,
+        namedDestinations,
       );
     }
     return file;
@@ -250,6 +254,29 @@ class PdfFile {
   /// pageCount API.
   int get pageCount => _pages.length;
 
+  /// Resolves an exact displayed label or a one-based physical page number.
+  /// Duplicate labels resolve to their first page. Set [physical] to accept
+  /// page numbers without looking up labels.
+  int? resolvePageLabel(String input, {bool physical = false}) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return null;
+    if (!physical) {
+      final index = _pages.indexWhere((page) => page.info.label == input);
+      if (index >= 0) return index;
+    }
+    if (!RegExp(r'^[0-9]+$').hasMatch(trimmed)) return null;
+    final number = int.tryParse(trimmed);
+    return number != null && number >= 1 && number <= pageCount
+        ? number - 1
+        : null;
+  }
+
+  /// Resolves a named destination to a page and view in this document.
+  PdfDestination? resolveNamedDestination(String name) {
+    final value = _namedDestinations.lookup(name, preferTree: true);
+    return _dest(store, _namedDestinations, value, _pages).destination;
+  }
+
   /// pageAt API.
   PdfPageInfo pageAt(int index) =>
       _pages[index.clamp(0, _pages.isEmpty ? 0 : _pages.length - 1)].info;
@@ -283,6 +310,7 @@ class PdfFile {
               uri: annot.uri,
               pageIndex: annot.goToPage,
               destY: annot.goToY,
+              destination: annot.destination,
               kind: annot.uri != null ? PdfLinkKind.uri : PdfLinkKind.goTo,
             ),
             annotId: annot.id,
@@ -325,6 +353,7 @@ class PdfFile {
       uri: annot.uri,
       goToPage: annot.goToPage,
       goToY: annot.goToY,
+      destination: annot.destination,
       ink: annot.ink,
       fieldName: annot.fieldName,
     );
@@ -453,6 +482,7 @@ class PdfFile {
     originalBytes = src.originalBytes;
     version = src.version;
     store = src.store;
+    _namedDestinations = src._namedDestinations;
     info = src.info;
     outline = src.outline;
     form = src.form;
@@ -739,7 +769,7 @@ class PdfFile {
       if (node is PdfCosRef && !visited.add(node)) return;
       final dict = store.asDict(node);
       if (dict == null) return;
-      final entries = store.asArray(dict['Nums'])?.items ?? const [];
+      final entries = store.asArray(dict['Nums'])?.items ?? const <PdfCos>[];
       for (var index = 0; index + 1 < entries.length; index += 2) {
         if (remainingEntries == 0) break;
         remainingEntries--;
@@ -751,7 +781,8 @@ class PdfFile {
         if (spec != null) ranges[key.value] = spec;
       }
       if (depth == 32) return;
-      for (final child in store.asArray(dict['Kids'])?.items ?? const []) {
+      for (final child
+          in store.asArray(dict['Kids'])?.items ?? const <PdfCos>[]) {
         if (remainingNodes == 0 || remainingEntries == 0) break;
         collect(child, depth + 1);
       }
@@ -877,8 +908,9 @@ class PdfFile {
       final levels = values(descriptions, 'conformance');
       if (parts.length != 1 ||
           !RegExp(r'^[1-9][0-9]*$').hasMatch(parts.single) ||
-          levels.length > 1)
+          levels.length > 1) {
         return (null, null);
+      }
       final level = levels.singleOrNull;
       return (
         parts.single,
@@ -891,183 +923,143 @@ class PdfFile {
 
   static PdfOutlineNode? _readOutline(
     PdfCosStore store,
-    PdfCosDict catalog,
+    _NamedPdfDestinations namedDestinations,
     PdfCos? outlines,
     List<PdfPageRec> pages,
   ) {
-    final PdfCosDict? dict = store.asDict(outlines);
-    if (dict == null) {
-      return null;
-    }
-    final PdfOutlineNode root = PdfOutlineNode(title: '');
-    _walkOutline(store, catalog, dict['First'], root, pages, 0);
-    return root.children.isEmpty ? null : root;
-  }
+    final dict = store.asDict(outlines);
+    if (dict == null) return null;
+    final root = PdfOutlineNode(title: '');
+    final seen = Set<PdfCosDict>.identity()..add(dict);
+    var remaining = 4096;
 
-  static void _walkOutline(
-    PdfCosStore store,
-    PdfCosDict catalog,
-    PdfCos? node,
-    PdfOutlineNode parent,
-    List<PdfPageRec> pages,
-    int depth,
-  ) {
-    if (depth > 64) {
-      return;
-    }
-    PdfCos? current = node;
-    var hops = 0;
-    while (current != null && hops < 4096) {
-      hops++;
-      final PdfCosDict? dict = store.asDict(current);
-      if (dict == null) {
-        break;
+    void walk(PdfCos? first, PdfOutlineNode parent, int depth) {
+      if (depth > 64) return;
+      var current = first;
+      while (current != null && remaining > 0) {
+        remaining--;
+        final entry = store.asDict(current);
+        if (entry == null || !seen.add(entry)) break;
+        final action = _dest(
+          store,
+          namedDestinations,
+          entry['Dest'] ?? entry['A'],
+          pages,
+        );
+        final item = PdfOutlineNode(
+          title: pdfCosText(store.deref(entry['Title'])) ?? '',
+          destination: action.destination,
+          isOpen: (pdfCosInt(store.deref(entry['Count'])) ?? 0) >= 0,
+          uri: action.uri,
+        );
+        parent.children.add(item);
+        walk(entry['First'], item, depth + 1);
+        current = entry['Next'];
       }
-      final String title = pdfCosText(dict['Title']) ?? '';
-      final PdfLinkAction dest = _dest(
-        store,
-        catalog,
-        dict['Dest'] ?? dict['A'],
-        pages,
-      );
-      final PdfOutlineNode item = PdfOutlineNode(
-        title: title,
-        pageIndex: dest.pageIndex,
-        destY: dest.destY,
-        uri: dest.uri,
-      );
-      parent.children.add(item);
-      _walkOutline(store, catalog, dict['First'], item, pages, depth + 1);
-      current = dict['Next'];
     }
+
+    walk(dict['First'], root, 0);
+    return root.children.isEmpty ? null : root;
   }
 
   static PdfLinkAction _dest(
     PdfCosStore store,
-    PdfCosDict catalog,
+    _NamedPdfDestinations namedDestinations,
     PdfCos? dest,
-    List<PdfPageRec> pages, {
-    int depth = 0,
-  }) {
-    if (depth > 8) {
-      return const PdfLinkAction(kind: PdfLinkKind.ignored);
-    }
-    PdfCos? value = store.deref(dest);
-    if (value is PdfCosDict) {
-      final String s = pdfCosName(value['S']) ?? '';
-      if (s == 'URI') {
+    List<PdfPageRec> pages,
+  ) {
+    var value = store.deref(dest);
+    Set<(String, bool)>? aliases;
+    for (var depth = 0; depth <= 16; depth++) {
+      if (value is PdfCosDict) {
+        final action = pdfCosName(store.deref(value['S']));
+        switch (action) {
+          case 'URI':
+            return PdfLinkAction(uri: pdfCosText(store.deref(value['URI'])));
+          case 'GoToR':
+            return PdfLinkAction(
+              remoteFile: pdfCosText(store.deref(value['F'])),
+              kind: PdfLinkKind.goToR,
+            );
+          case 'GoTo':
+          case null:
+            value = store.deref(value['D']);
+            continue;
+          default:
+            return const PdfLinkAction(kind: PdfLinkKind.ignored);
+        }
+      }
+      if (value is PdfCosName || value is PdfCosString) {
+        final name = pdfCosName(value) ?? pdfCosText(value)!;
+        final preferTree = value is PdfCosString;
+        aliases ??= {};
+        if (!aliases.add((name, preferTree))) break;
+        final named = namedDestinations.lookup(name, preferTree: preferTree);
+        if (named == null) return const PdfLinkAction(kind: PdfLinkKind.named);
+        value = store.deref(named);
+        continue;
+      }
+      if (value is PdfCosArray && value.items.isNotEmpty) {
+        final pageIndex = _pageIndex(store, value.items.first, pages);
+        if (pageIndex == null) break;
         return PdfLinkAction(
-          uri: pdfCosText(value['URI']),
-          kind: PdfLinkKind.uri,
+          destination: _readDestination(store, pageIndex, value.items),
+          kind: PdfLinkKind.goTo,
         );
       }
-      if (s == 'GoTo') {
-        value = store.deref(value['D']);
-      } else if (s == 'GoToR') {
-        return PdfLinkAction(
-          remoteFile: pdfCosText(value['F']),
-          kind: PdfLinkKind.goToR,
-        );
-      } else if (s == 'Launch' || s == 'JavaScript' || s == 'SubmitForm') {
-        return const PdfLinkAction(kind: PdfLinkKind.ignored);
-      } else if (value['D'] != null && s.isEmpty) {
-        // Destination dictionary (ISO 32000-1 §12.3.2.3).
-        value = store.deref(value['D']);
-      }
-    }
-    if (value is PdfCosName || value is PdfCosString) {
-      final String key = value is PdfCosName
-          ? value.value
-          : (value as PdfCosString).asText;
-      final PdfCos? named = _lookupNamedDest(store, catalog, key);
-      if (named != null) {
-        return _dest(store, catalog, named, pages, depth: depth + 1);
-      }
-      return const PdfLinkAction(kind: PdfLinkKind.named);
-    }
-    if (value is PdfCosArray && value.items.isNotEmpty) {
-      final int? page = _pageIndex(store, value.items.first, pages);
-      final double? y = value.items.length > 3
-          ? pdfCosNumber(value.items[3])
-          : null;
-      return PdfLinkAction(pageIndex: page, destY: y, kind: PdfLinkKind.goTo);
+      break;
     }
     return const PdfLinkAction(kind: PdfLinkKind.ignored);
   }
 
-  /// Resolves a named destination from `Catalog/Dests` or `Names/Dests`.
-  static PdfCos? _lookupNamedDest(
+  static PdfDestination _readDestination(
     PdfCosStore store,
-    PdfCosDict catalog,
-    String name,
+    int page,
+    List<PdfCos> items,
   ) {
-    if (name.isEmpty) {
-      return null;
+    double? coordinate(int index) {
+      if (index >= items.length) return null;
+      final value = pdfCosNumber(store.deref(items[index]));
+      return value != null && value.isFinite ? value : null;
     }
-    final PdfCosDict? legacy = store.asDict(catalog['Dests']);
-    if (legacy != null) {
-      final PdfCos? hit = legacy[name] ?? legacy['/$name'];
-      if (hit != null) {
-        return store.deref(hit);
-      }
-    }
-    final PdfCosDict? names = store.asDict(catalog['Names']);
-    final PdfCosDict? tree = names == null
-        ? null
-        : store.asDict(names['Dests']);
-    if (tree == null) {
-      return null;
-    }
-    return _nameTreeLookup(store, tree, name, 0);
-  }
 
-  static PdfCos? _nameTreeLookup(
-    PdfCosStore store,
-    PdfCosDict node,
-    String name,
-    int depth,
-  ) {
-    if (depth > 32) {
-      return null;
-    }
-    final PdfCosArray? entries = store.asArray(node['Names']);
-    if (entries != null) {
-      for (int i = 0; i + 1 < entries.items.length; i += 2) {
-        final String key =
-            pdfCosText(entries.items[i]) ?? pdfCosName(entries.items[i]) ?? '';
-        if (key == name) {
-          return store.deref(entries.items[i + 1]);
-        }
-      }
-    }
-    final PdfCosArray? kids = store.asArray(node['Kids']);
-    if (kids == null) {
-      return null;
-    }
-    for (final PdfCos kid in kids.items) {
-      final PdfCosDict? child = store.asDict(kid);
-      if (child == null) {
-        continue;
-      }
-      final PdfCosArray? limits = store.asArray(child['Limits']);
-      if (limits != null && limits.items.length >= 2) {
-        final String lo =
-            pdfCosText(limits.items[0]) ?? pdfCosName(limits.items[0]) ?? '';
-        final String hi =
-            pdfCosText(limits.items[1]) ?? pdfCosName(limits.items[1]) ?? '';
-        if (lo.isNotEmpty && name.compareTo(lo) < 0) {
-          continue;
-        }
-        if (hi.isNotEmpty && name.compareTo(hi) > 0) {
-          continue;
-        }
-      }
-      final PdfCos? hit = _nameTreeLookup(store, child, name, depth + 1);
-      if (hit != null) {
-        return hit;
-      }
-    }
-    return null;
+    final type = items.length > 1 ? pdfCosName(store.deref(items[1])) : null;
+    return switch (type) {
+      'XYZ' => PdfDestination(
+        pageIndex: page,
+        left: coordinate(2),
+        top: coordinate(3),
+        zoom: switch (coordinate(4)) {
+          final double zoom when zoom > 0 => zoom,
+          _ => null,
+        },
+      ),
+      'FitH' || 'FitBH' => PdfDestination(
+        pageIndex: page,
+        mode: type == 'FitH'
+            ? PdfDestinationMode.fitH
+            : PdfDestinationMode.fitBH,
+        top: coordinate(2),
+      ),
+      'FitV' || 'FitBV' => PdfDestination(
+        pageIndex: page,
+        mode: type == 'FitV'
+            ? PdfDestinationMode.fitV
+            : PdfDestinationMode.fitBV,
+        left: coordinate(2),
+      ),
+      'FitR' => PdfDestination(
+        pageIndex: page,
+        mode: PdfDestinationMode.fitR,
+        left: coordinate(2),
+        bottom: coordinate(3),
+        right: coordinate(4),
+        top: coordinate(5),
+      ),
+      'Fit' => PdfDestination(pageIndex: page, mode: PdfDestinationMode.fit),
+      'FitB' => PdfDestination(pageIndex: page, mode: PdfDestinationMode.fitB),
+      _ => PdfDestination(pageIndex: page),
+    };
   }
 
   static int? _pageIndex(
@@ -1102,7 +1094,7 @@ class PdfFile {
     List<PdfPageRec> pages,
     PdfFile file,
     PdfBox crop,
-    PdfCosDict catalog,
+    _NamedPdfDestinations namedDestinations,
   ) {
     final PdfCosArray? arr = store.asArray(page['Annots']);
     if (arr == null) {
@@ -1122,7 +1114,7 @@ class PdfFile {
       }
       final PdfLinkAction action = _dest(
         store,
-        catalog,
+        namedDestinations,
         dict['A'] ?? dict['Dest'],
         pages,
       );
@@ -1144,8 +1136,7 @@ class PdfFile {
           contents: pdfCosText(dict['Contents']) ?? '',
           color: _annotRgb(store, dict) ?? 0xFFFFE066,
           uri: action.uri,
-          goToPage: action.pageIndex,
-          goToY: action.destY,
+          destination: action.destination,
           objectId: item is PdfCosRef ? item.id : null,
         ),
       );
@@ -1409,6 +1400,58 @@ class PdfFile {
       }
     }
     return null;
+  }
+}
+
+/// Indexed lazily because ordinary PDFs frequently lack named destinations.
+class _NamedPdfDestinations {
+  _NamedPdfDestinations(this.store, this.catalog);
+
+  final PdfCosStore store;
+  final PdfCosDict catalog;
+  late final PdfCosDict? _legacy = store.asDict(catalog['Dests']);
+  late final Map<String, PdfCos> _entries = _readNameTree();
+
+  PdfCos? lookup(String name, {required bool preferTree}) {
+    if (name.isEmpty) return null;
+    PdfCos? legacy() => _legacy?[name] ?? _legacy?['/$name'];
+    return preferTree ? _entries[name] ?? legacy() : legacy() ?? _entries[name];
+  }
+
+  Map<String, PdfCos> _readNameTree() {
+    final names = store.asDict(catalog['Names']);
+    final entries = <String, PdfCos>{};
+    final visited = Set<PdfCosDict>.identity();
+    var remaining = 32768;
+
+    void walk(PdfCos? value, int depth) {
+      if (value == null || depth > 32 || remaining <= 0) return;
+      remaining--;
+      final dict = store.asDict(value);
+      if (dict == null || !visited.add(dict)) return;
+      final names = store.asArray(dict['Names'])?.items ?? const <PdfCos>[];
+      for (
+        var index = 0;
+        index + 1 < names.length && remaining > 0;
+        index += 2
+      ) {
+        remaining--;
+        final key = store.deref(names[index]);
+        final name = pdfCosText(key) ?? pdfCosName(key);
+        if (name != null && name.isNotEmpty) {
+          entries.putIfAbsent(name, () => names[index + 1]);
+        }
+      }
+      if (depth == 32) return;
+      for (final item
+          in store.asArray(dict['Kids'])?.items ?? const <PdfCos>[]) {
+        if (remaining <= 0) break;
+        walk(item, depth + 1);
+      }
+    }
+
+    walk(names?['Dests'], 0);
+    return entries;
   }
 }
 

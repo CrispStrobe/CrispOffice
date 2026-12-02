@@ -223,6 +223,10 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
         c.goToPage(hit.pageIndex - 1);
       case 'nextPage':
         c.goToPage(hit.pageIndex + 1);
+      case 'previousPdfView':
+        c.goBack();
+      case 'nextPdfView':
+        c.goForward();
       case 'highlight':
       case 'strikethrough':
       case 'underline':

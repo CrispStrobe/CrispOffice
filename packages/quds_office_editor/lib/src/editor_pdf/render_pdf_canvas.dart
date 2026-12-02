@@ -323,6 +323,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   var _previewZoom = false;
   var _tileEpoch = 0;
   PanGestureRecognizer? _pan;
+  var _panningSelection = false;
   var _scrollDrag = false;
   int? _scrollPageTip;
   Offset? _hoverLocal;
@@ -333,11 +334,15 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   DateTime? _downAt;
   var _clickCount = 0;
   PdfLinkAction? _pendingLink;
+  Offset _linkPressPosition = Offset.zero;
+  var _activatedLink = false;
 
   /// Destination page shown in the desktop hover card, or null.
   int? _previewPage;
   var _panZoomScale = 1.0;
   Offset _flingVelocity = Offset.zero;
+  Offset _flingOrigin = Offset.zero;
+  double _flingScale = 1;
   var _flinging = false;
 
   double get _viewScale => PdfPageLayout.viewScale(_viewport.scale);
@@ -378,6 +383,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     if (identical(_lists, value)) {
       return;
     }
+    _stopFling();
     _lists = value;
     _images.clear();
     _decoding.clear();
@@ -515,30 +521,24 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     if (swipeHorizontal) {
       return 0;
     }
-    final double pageW = list.page.width * _viewScale;
-    final double viewW = math.max(
-      0,
-      size.width - (showScrollIndicators ? PdfPageLayout.scrollBar : 0),
+    return PdfPageLayout.crossStart(
+      list.page.width * _viewScale,
+      size.width,
+      inset: PdfPageLayout.gutter,
+      showScrollIndicators: showScrollIndicators,
     );
-    if (viewW > pageW + PdfPageLayout.gutter * 2) {
-      return (viewW - pageW) / 2;
-    }
-    return PdfPageLayout.gutter;
   }
 
   double _pageTop(PdfDisplayList list) {
     if (!swipeHorizontal) {
       return 0;
     }
-    final double pageH = list.page.height * _viewScale;
-    final double viewH = math.max(
-      0,
-      size.height - (showScrollIndicators ? PdfPageLayout.scrollBar : 0),
+    return PdfPageLayout.crossStart(
+      list.page.height * _viewScale,
+      size.height,
+      inset: PdfPageLayout.gap,
+      showScrollIndicators: showScrollIndicators,
     );
-    if (viewH > pageH + PdfPageLayout.gap * 2) {
-      return (viewH - pageH) / 2;
-    }
-    return PdfPageLayout.gap;
   }
 
   Rect get _vThumb {
@@ -573,6 +573,9 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   void _ensureRecognizers() {
     _pan ??= PanGestureRecognizer(debugOwner: this)
+      ..onStart = (_) {
+        _panningSelection = _selecting;
+      }
       ..onUpdate = (DragUpdateDetails details) {
         _stopFling();
         if (_scrollDrag) {
@@ -590,8 +593,12 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         _finishScroll(settle: false);
       }
       ..onEnd = (DragEndDetails details) {
-        if (_selecting) {
-          _finishSelect();
+        if (_panningSelection ||
+            _selecting ||
+            _pendingLink != null ||
+            _activatedLink) {
+          _panningSelection = false;
+          return;
         }
         _scrollDrag = false;
         _scrollPageTip = null;
@@ -611,6 +618,8 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   void _startFling(Offset velocity) {
     _flingVelocity = velocity;
+    _flingOrigin = _viewport.origin;
+    _flingScale = _viewport.scale;
     if (_flinging) {
       return;
     }
@@ -628,10 +637,17 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     if (!_flinging || !attached) {
       return;
     }
+    // A toolbar action or link may change the shared viewport before this
+    // render object receives the next widget update.
+    if (_viewport.origin != _flingOrigin || _viewport.scale != _flingScale) {
+      _stopFling();
+      return;
+    }
     final Offset step = _flingVelocity * (1 / 60);
     _viewport.pan(step);
     _flingVelocity *= 0.92;
     _finishScroll(settle: false);
+    _flingOrigin = _viewport.origin;
     if (_flingVelocity.distance < 24) {
       _stopFling();
       _settleGesture();
@@ -1150,17 +1166,25 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       return;
     }
     if (event is PointerHoverEvent || event is PointerMoveEvent) {
+      if (event is PointerMoveEvent &&
+          _pendingLink != null &&
+          (event.localPosition - _linkPressPosition).distance > 12) {
+        _pendingLink = null;
+      }
       _hoverLocal = event.localPosition;
       _syncLinkPreview();
     }
     if (event is PointerUpEvent || event is PointerCancelEvent) {
       if (_selecting || _pendingLink != null) {
-        _finishSelect();
+        _finishSelect(activateLink: event is PointerUpEvent);
       }
       return;
     }
     if (event is PointerDownEvent) {
       _stopFling();
+      _panningSelection = false;
+      _activatedLink = false;
+      _linkPressPosition = event.localPosition;
       _ensureRecognizers();
       if (_scrollBarVisible && _vTrack.contains(event.localPosition)) {
         _scrollDrag = true;
@@ -1186,25 +1210,30 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
           // Link annots are followed as hotspots; markup taps stay here.
           if (annot.subtype == 'Link' ||
               annot.uri != null ||
-              annot.goToPage != null) {
+              annot.goToPage != null ||
+              annot.destination != null) {
             continue;
           }
           onAnnotTap?.call(page.index, annot);
           _pan?.addPointer(event);
           return;
         }
-        _pendingLink = _hotspotAt(page);
+        final PdfLinkAction? link = event.buttons == kPrimaryButton
+            ? _hotspotAt(page)
+            : null;
         if (_canSelect) {
           final PdfTextHit? text = _textHit(page);
           if (text != null) {
+            _pendingLink = link;
             _beginSelect(event, page, text);
             _pan?.addPointer(event);
             return;
           }
         }
-        if (_pendingLink != null) {
-          onFollowLink?.call(_pendingLink!);
-          _pendingLink = null;
+        if (link != null) {
+          _clearLive();
+          _pendingLink = link;
+          _pan?.addPointer(event);
           return;
         }
       }
@@ -1250,11 +1279,15 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     onSelectText?.call(_live);
   }
 
-  void _finishSelect() {
-    _selecting = false;
-    if (_live != null && _live!.isCollapsed && _pendingLink != null) {
-      onFollowLink?.call(_pendingLink!);
+  void _finishSelect({bool activateLink = false}) {
+    final PdfLinkAction? link = _pendingLink;
+    if (activateLink && link != null && (_live == null || _live!.isCollapsed)) {
+      _activatedLink = true;
+      _clearLive();
+      onFollowLink?.call(link);
+      return;
     }
+    _selecting = false;
     _pendingLink = null;
     onSelectText?.call(_live);
   }
@@ -1582,14 +1615,14 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   }
 
   int? _internalDest(PdfLinkAction? action) {
-    if (action == null) {
+    if (action == null || action.kind == PdfLinkKind.goToR) {
       return null;
     }
     final String? uri = action.uri;
     if (uri != null && uri.isNotEmpty) {
       return null;
     }
-    final int? page = action.pageIndex;
+    final int? page = action.destination?.pageIndex ?? action.pageIndex;
     if (page == null || page < 0 || page >= _lists.length) {
       return null;
     }
@@ -1675,7 +1708,15 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     final double pageH = list.page.height;
     final double scale = innerW / pageW;
     final double viewPts = innerH / scale;
-    final double destTop = _destTop(action, pageH);
+    final PdfDestination target =
+        action?.destination ??
+        PdfDestination(pageIndex: dest, top: action?.destY);
+    final Rect? destRegion = PdfPageLayout.destinationRect(list.page, target);
+    final Offset destOffset = PdfPageLayout.destinationOffset(
+      list.page,
+      target,
+    );
+    final double destTop = destOffset.dy;
     final double originY = (destTop - 10).clamp(
       0.0,
       math.max(0.0, pageH - viewPts),
@@ -1702,33 +1743,46 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
           _images[identityHashCode(bytes)],
     );
     canvas.restore();
-    if (destTop > 12) {
-      canvas.drawRect(
-        Rect.fromLTWH(8, destTop - 2, pageW - 16, 1.5),
-        Paint()..color = const Color(0xCCF59E0B),
-      );
+    if (destRegion != null || destOffset != Offset.zero) {
+      final Paint marker = Paint()
+        ..color = const Color(0xCCF59E0B)
+        ..strokeWidth = 1.5;
+      if (destRegion != null) {
+        canvas.drawRect(destRegion, marker..style = PaintingStyle.stroke);
+      } else if (target.left != null && target.top != null) {
+        canvas.drawCircle(destOffset, 4, marker);
+      } else {
+        final int rotation = list.page.rotate;
+        final bool quarterTurn = rotation == 90 || rotation == 270;
+        final bool lineRunsAcross = (target.top != null) != quarterTurn;
+        canvas.drawLine(
+          lineRunsAcross ? Offset(0, destTop) : Offset(destOffset.dx, 0),
+          lineRunsAcross
+              ? Offset(pageW, destTop)
+              : Offset(destOffset.dx, pageH),
+          marker,
+        );
+      }
     }
     canvas.restore();
+    final String physical = '${dest + 1}';
+    final String pageLabel = list.page.label;
+    final bool custom = pageLabel.isNotEmpty && pageLabel != physical;
     final TextPainter label = TextPainter(
       text: TextSpan(
-        text: 'Page ${dest + 1}',
+        text:
+            '${_config.strings.pdfMenuPage} $physical${custom ? ' ($pageLabel)' : ''}',
         style: const TextStyle(
           color: Color(0xFF0F172A),
           fontSize: 11,
           fontWeight: FontWeight.w600,
         ),
       ),
-      textDirection: TextDirection.ltr,
+      textDirection: _config.textDirection,
+      maxLines: 1,
+      ellipsis: '…',
     )..layout(maxWidth: cardW - 16);
     label.paint(canvas, Offset(card.left + 10, card.top + 4));
-  }
-
-  double _destTop(PdfLinkAction? action, double pageH) {
-    final double? pdfY = action?.destY;
-    if (pdfY == null || pageH <= 0) {
-      return 0;
-    }
-    return (pageH - pdfY).clamp(0.0, pageH);
   }
 
   void _warmFonts(PdfDisplayList list) {

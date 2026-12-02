@@ -577,6 +577,18 @@ abstract final class OfficeContextMenu {
       ),
       OfficeContextAction.caption(strings.pdfMenuPage, separatorBefore: true),
       OfficeContextAction(
+        id: 'previousPdfView',
+        label: strings.previousPdfView,
+        icon: Icons.arrow_back,
+        enabled: controller.canGoBack,
+      ),
+      OfficeContextAction(
+        id: 'nextPdfView',
+        label: strings.nextPdfView,
+        icon: Icons.arrow_forward,
+        enabled: controller.canGoForward,
+      ),
+      OfficeContextAction(
         id: 'previousPage',
         label: strings.previousPage,
         icon: Icons.keyboard_arrow_up,

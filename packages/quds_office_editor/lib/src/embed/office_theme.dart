@@ -606,6 +606,8 @@ class OfficeStrings {
     this.pdfMenuSelection = 'Selection',
     this.pdfMenuView = 'View',
     this.pdfMenuPage = 'Page',
+    this.previousPdfView = 'Previous view',
+    this.nextPdfView = 'Next view',
     this.pdfMenuMarkup = 'Markup',
   });
 
@@ -866,6 +868,12 @@ class OfficeStrings {
   /// pdfMenuPage API.
   final String pdfMenuPage;
 
+  /// History command for the previous viewport position in a PDF.
+  final String previousPdfView;
+
+  /// History command for the next viewport position in a PDF.
+  final String nextPdfView;
+
   /// pdfMenuMarkup API.
   final String pdfMenuMarkup;
 
@@ -1054,6 +1062,8 @@ class OfficeStrings {
     pdfMenuSelection: 'تحديد',
     pdfMenuView: 'عرض',
     pdfMenuPage: 'صفحة',
+    previousPdfView: 'العرض السابق',
+    nextPdfView: 'العرض التالي',
     pdfMenuMarkup: 'تمييز',
   );
 
@@ -1155,6 +1165,8 @@ class OfficeStrings {
     pdfMenuSelection: 'Auswahl',
     pdfMenuView: 'Ansicht',
     pdfMenuPage: 'Seite',
+    previousPdfView: 'Vorherige Ansicht',
+    nextPdfView: 'Nächste Ansicht',
     pdfMenuMarkup: 'Markierung',
   );
 }

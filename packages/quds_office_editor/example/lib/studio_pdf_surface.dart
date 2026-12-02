@@ -53,10 +53,7 @@ class StudioPdfSurface extends StatelessWidget {
             ),
       onError: sink?.error,
       onPageError: sink?.pageError,
-      onLinkHandle: (PdfLinkAction action) {
-        sink?.link(action);
-        onFollowLink?.call(action);
-      },
+      onLinkHandle: sink?.link,
       onFollowLink: onFollowLink,
       onDraw: sink?.draw,
     );
