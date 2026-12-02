@@ -2461,6 +2461,16 @@ class _Frame {
     }
     interp._searchBudget?.text(extract.length + (runs.isEmpty ? 0 : 1));
     if (marked != null) marked.runIndex = runs.length;
+    var breakBefore = false;
+    if (textRender == 3 && runs.isNotEmpty && height > 0) {
+      final previous = runs.last;
+      final deltaX = (left + right) / 2 - (previous.x + previous.width / 2);
+      final deltaY = (top + bottom) / 2 - (previous.y + previous.height / 2);
+      // The projection perpendicular to the baseline distinguishes a new
+      // scanned line from a sequence of invisible glyphs on the same line.
+      final lineDistance = (deltaY * math.cos(angle) - deltaX * math.sin(angle)).abs();
+      breakBefore = lineDistance > height * 0.6;
+    }
     runs.add(
       PdfTextRun(
         text: extract,
@@ -2468,6 +2478,7 @@ class _Frame {
         y: top,
         width: right - left,
         height: bottom - top,
+        breakBefore: breakBefore,
       ),
     );
   }
