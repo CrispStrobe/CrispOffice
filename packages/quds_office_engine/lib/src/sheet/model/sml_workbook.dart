@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../../office/office_document_properties.dart';
 import '../../opc/opc_archive.dart';
+import '../../opc/package_part.dart';
+import '../../opc/relationships.dart';
 import '../../visual/office_visual.dart';
 import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
@@ -598,6 +601,29 @@ class SmlSharedFormulaGroup {
   final Map<(int, int), String> members = {};
 }
 
+/// Original image part and relationship retained with an imported picture.
+typedef SmlSourcePicture = ({
+  PackageRelationship relationship,
+  PackagePart media,
+  Uint8List mediaBytes,
+});
+
+/// Editable projection compared before rewriting native picture markup.
+typedef SmlSourcePictureDrawing = ({
+  Uint8List markup,
+  String projection,
+  List<SmlDrawing> drawings,
+  List<SmlSourcePicture> pictures,
+});
+
+/// The worksheet's native drawing attachment, including opaque-only parts.
+typedef SmlDrawingAttachment = ({
+  PackageRelationship relationship,
+  PackagePart part,
+  bool editable,
+  SmlSourcePictureDrawing? pictureSource,
+});
+
 /// Class SmlWorksheet.
 class SmlWorksheet {
   /// SmlWorksheet API.
@@ -648,6 +674,9 @@ class SmlWorksheet {
 
   /// Original owning part, retained when worksheets are reordered.
   String? sourcePartUri;
+
+  /// Drawing save state carried with the worksheet across worker isolates.
+  SmlDrawingAttachment? sourceDrawingAttachment;
 
   /// Whether the worksheet tab is hidden in the workbook.
   bool hidden;

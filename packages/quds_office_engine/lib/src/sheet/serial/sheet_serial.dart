@@ -518,6 +518,7 @@ class SheetDeserializer {
     var conditionalColorIndex = 0;
     var readingView = false;
     var foundView = false;
+    String? drawingRelationshipId;
     SmlCellRef? viewCell(String? address) {
       if (address == null || address.length > 16) return null;
       try {
@@ -534,6 +535,15 @@ class SheetDeserializer {
     }
 
     while (reader.next()) {
+      if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
+          reader.localName == 'drawing') {
+        drawingRelationshipId = reader.getAttribute(
+          'id',
+          namespaceUri: OfficeNamespaces.r,
+        );
+      }
       if (readingView && reader.depth < 3) {
         readingView = false;
       }
@@ -1340,6 +1350,7 @@ class SheetDeserializer {
       sheet,
       package,
       sheetUri,
+      relationshipId: drawingRelationshipId,
       themeColors: styles?.themeColors ?? const [],
     );
     _readSheetExtras(sheet, package, sheetUri);
@@ -2372,6 +2383,13 @@ class SheetSerializer {
     String sheetUri,
   ) {
     final sourceXml = package.getPart(sheetUri)?.readText();
+    final drawingId = SheetDrawingIo.drawingRelationshipId(
+      sheet,
+      package,
+      sheetUri,
+    );
+    final preserveOpaqueDrawing =
+        sourceXml != null && drawingId != null && sheet.drawings.isEmpty;
     final filter = sheet.autoFilter;
     final preserveFilter =
         sourceXml != null && filter?.retainsNativeSettings == true;
@@ -2847,17 +2865,11 @@ class SheetSerializer {
       }
       w.writeEndElement();
     }
-    if (sheet.drawings.isNotEmpty) {
-      final String? rid = SheetDrawingIo.drawingRelationshipId(
-        package,
-        sheetUri,
+    if (drawingId != null && !preserveOpaqueDrawing) {
+      w.writeEmptyElement(
+        'drawing',
+        attributes: <String, String>{'r:id': drawingId},
       );
-      if (rid != null) {
-        w.writeEmptyElement(
-          'drawing',
-          attributes: <String, String>{'r:id': rid},
-        );
-      }
     }
     w.writeEndElement();
     final hasHyperlinks =
@@ -2879,7 +2891,7 @@ class SheetSerializer {
         if (sheet.pageSetup != null) 'pageMargins',
         if (sheet.pageSetup != null) 'pageSetup',
         'headerFooter',
-        'drawing',
+        if (!preserveOpaqueDrawing) 'drawing',
       },
       _worksheetOrder,
       update: hasHyperlinks

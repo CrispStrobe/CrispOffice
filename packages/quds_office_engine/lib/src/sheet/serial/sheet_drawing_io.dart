@@ -17,27 +17,11 @@ import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/sml_workbook.dart';
 
-typedef _SourcePicture = ({
-  PackageRelationship relationship,
-  PackagePart media,
-  Uint8List mediaBytes,
-});
-
-typedef _SourcePictureDrawing = ({
-  PackagePart part,
-  Uint8List markup,
-  String projection,
-  List<SmlDrawing> drawings,
-  List<_SourcePicture> pictures,
-});
-
 /// SpreadsheetML drawings (`xdr:wsDr` / `xdr:oneCellAnchor`).
 abstract final class SheetDrawingIo {
   /// pictureUri API.
   static const String pictureUri =
       'http://schemas.openxmlformats.org/drawingml/2006/picture';
-
-  static final _sourcePictureDrawings = Expando<_SourcePictureDrawing>();
 
   /// syncSheet API.
   static void syncSheet(
@@ -47,16 +31,44 @@ abstract final class SheetDrawingIo {
     int drawingIndex, {
     SmlWorkbook? workbook,
   }) {
+    final source = sheet.sourceDrawingAttachment;
+    if (sheet.drawings.isEmpty && source?.editable != true) return;
+    final sheetRels = package.relationshipsFor(sheetUri);
+    final imported = _attachedDrawing(sheet, package, sheetRels)?.relationship;
     if (sheet.drawings.isEmpty) {
-      _sourcePictureDrawings[sheet] = null;
+      // The drawing part and its media can still belong to another worksheet.
+      if (imported != null) sheetRels.removeById(imported.id);
+      sheet.sourceDrawingAttachment = null;
       return;
     }
-    final RelationshipCollection sheetRels = package.relationshipsFor(sheetUri);
-    final imported = sheetRels.firstByType(RelationshipTypes.drawing);
-    final owner = sheetUri.split('/').last.replaceAll('.xml', '');
-    final String drawingUri = imported == null
-        ? '/xl/drawings/${owner}_drawing.xml'
-        : sheetRels.resolve(imported);
+    final sheetOwner = sheetUri.split('/').last.replaceAll('.xml', '');
+    var owner = sheetOwner;
+    const drawingSuffix = '_drawing.xml';
+    String drawingUri;
+    if (imported == null) {
+      bool usesOwner(String stem, String drawing) => package.parts.any(
+        (part) =>
+            part.uri == drawing ||
+            part.uri.startsWith('/xl/media/${stem}_image') ||
+            part.uri.startsWith('/xl/charts/${stem}_chart'),
+      );
+      drawingUri = '/xl/drawings/$owner$drawingSuffix';
+      for (var index = 2; usesOwner(owner, drawingUri); index++) {
+        owner = '${sheetOwner}_$index';
+        drawingUri = '/xl/drawings/$owner$drawingSuffix';
+      }
+    } else {
+      drawingUri = sheetRels.resolve(imported);
+      final drawingName = drawingUri.split('/').last;
+      // Retain the distinct media and chart namespace of a replacement drawing.
+      if (drawingName.startsWith('${sheetOwner}_') &&
+          drawingName.endsWith(drawingSuffix)) {
+        owner = drawingName.substring(
+          0,
+          drawingName.length - drawingSuffix.length,
+        );
+      }
+    }
     final String target = OpcUris.relativize(sheetUri, drawingUri);
     // A worksheet owns exactly one drawing relationship. Imported producers
     // may use an absolute package URI while our writer uses a relative target;
@@ -70,11 +82,10 @@ abstract final class SheetDrawingIo {
     final RelationshipCollection drawingRels = package.relationshipsFor(
       drawingUri,
     );
-    if (found.targetMode == RelationshipTargetMode.internal &&
-        _retainsPictureDrawing(sheet, package, drawingUri, drawingRels)) {
+    if (imported != null &&
+        _retainsPictureDrawing(sheet, package, drawingRels)) {
       return;
     }
-    _sourcePictureDrawings[sheet] = null;
     final List<String> embedIds = <String>[];
     var mediaIndex = 1;
     var chartIndex = 1;
@@ -207,19 +218,38 @@ abstract final class SheetDrawingIo {
       OfficeContentTypes.spreadsheetDrawing,
       utf8.encode(_drawingXml(sheet, embedIds)),
     );
+    sheet.sourceDrawingAttachment = (
+      relationship: found,
+      part: package.getPart(drawingUri)!,
+      editable: true,
+      pictureSource: null,
+    );
+  }
+
+  static SmlDrawingAttachment? _attachedDrawing(
+    SmlWorksheet sheet,
+    OpcPackage package,
+    RelationshipCollection sheetRels,
+  ) {
+    final source = sheet.sourceDrawingAttachment;
+    if (source == null) return null;
+    final link = source.relationship;
+    return identical(sheetRels.byId(link.id), link) &&
+            identical(package.getPart(sheetRels.resolve(link)), source.part)
+        ? source
+        : null;
   }
 
   static bool _retainsPictureDrawing(
     SmlWorksheet sheet,
     OpcPackage package,
-    String drawingUri,
     RelationshipCollection relationships,
   ) {
-    final source = _sourcePictureDrawings[sheet];
+    final attachment = sheet.sourceDrawingAttachment!;
+    final source = attachment.pictureSource;
     if (source == null ||
         sheet.drawings.length != source.drawings.length ||
-        !identical(package.getPart(drawingUri), source.part) ||
-        !identical(source.part.bytesView, source.markup)) {
+        !identical(attachment.part.bytesView, source.markup)) {
       return false;
     }
 
@@ -287,28 +317,34 @@ abstract final class SheetDrawingIo {
   }
 
   /// drawingRelationshipId API.
-  static String? drawingRelationshipId(OpcPackage package, String sheetUri) {
-    return package
-        .relationshipsFor(sheetUri)
-        .firstByType(RelationshipTypes.drawing)
-        ?.id;
-  }
+  static String? drawingRelationshipId(
+    SmlWorksheet sheet,
+    OpcPackage package,
+    String sheetUri,
+  ) => _attachedDrawing(
+    sheet,
+    package,
+    package.relationshipsFor(sheetUri),
+  )?.relationship.id;
 
   /// readSheet API.
   static void readSheet(
     SmlWorksheet sheet,
     OpcPackage package,
     String sheetUri, {
+    required String? relationshipId,
     List<String> themeColors = const [],
   }) {
-    _sourcePictureDrawings[sheet] = null;
-    final PackageRelationship? rel = package
-        .relationshipsFor(sheetUri)
-        .firstByType(RelationshipTypes.drawing);
-    if (rel == null) {
+    sheet.sourceDrawingAttachment = null;
+    if (relationshipId == null) return;
+    final sheetRels = package.relationshipsFor(sheetUri);
+    final rel = sheetRels.byId(relationshipId);
+    if (rel == null ||
+        rel.type != RelationshipTypes.drawing ||
+        rel.targetMode != RelationshipTargetMode.internal) {
       return;
     }
-    final String drawingUri = package.relationshipsFor(sheetUri).resolve(rel);
+    final String drawingUri = sheetRels.resolve(rel);
     final PackagePart? part = package.getPart(drawingUri);
     if (part == null) {
       return;
@@ -323,23 +359,28 @@ abstract final class SheetDrawingIo {
     sheet.drawings
       ..clear()
       ..addAll(drawings);
-    if (rel.targetMode == RelationshipTargetMode.internal &&
+    final pictureSource =
         pictures.isNotEmpty &&
-        pictures.length == anchorCount &&
-        pictures.length == drawings.length) {
-      _sourcePictureDrawings[sheet] = (
-        part: part,
-        markup: part.bytesView,
-        projection: _drawingXml(sheet, const []),
-        drawings: drawings,
-        pictures: pictures,
-      );
-    }
+            pictures.length == anchorCount &&
+            pictures.length == drawings.length
+        ? (
+            markup: part.bytesView,
+            projection: _drawingXml(sheet, const []),
+            drawings: drawings,
+            pictures: pictures,
+          )
+        : null;
+    sheet.sourceDrawingAttachment = (
+      relationship: rel,
+      part: part,
+      editable: drawings.isNotEmpty,
+      pictureSource: pictureSource,
+    );
   }
 
   static ({
     List<SmlDrawing> drawings,
-    List<_SourcePicture> pictures,
+    List<SmlSourcePicture> pictures,
     int anchorCount,
   })
   _parse(
@@ -350,7 +391,7 @@ abstract final class SheetDrawingIo {
     List<String> themeColors,
   ) {
     final drawings = <SmlDrawing>[];
-    final pictures = <_SourcePicture>[];
+    final pictures = <SmlSourcePicture>[];
     final drawingRels = package.relationshipsFor(drawingUri);
     final XmlPullReader reader = XmlPullReader(xml);
     var anchorCount = 0;
