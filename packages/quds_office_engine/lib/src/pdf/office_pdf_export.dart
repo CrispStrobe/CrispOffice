@@ -326,10 +326,18 @@ abstract final class OfficePdfExport {
         cps.addAll(SmlCellRef(c, 0).a1.replaceAll(RegExp(r'\d+'), '').runes);
       }
     }
-    final normalDigitPoints = _normalDigitWidthPoints(
-      book.styles?.normalFont,
-      set,
-    );
+    final normalFont = book.styles?.normalFont;
+    final normalDigitPoints = _normalDigitWidthPoints(normalFont, set);
+    // Fira Sans 11's maximum digit advance rounds to six print points.
+    // Keep this known print metric when the authored face is unavailable.
+    final printDigitPoints =
+        normalDigitPoints?.round() ??
+        switch (normalFont) {
+          SmlNormalFont(family: final family, sizePoints: 11)
+              when family.trim().toLowerCase() == 'fira sans' =>
+            6,
+          _ => null,
+        };
     final measuredPixels = ((normalDigitPoints ?? 0) * 96 / 72).round();
     final digitWidth =
         book.columnMetrics?.maximumDigitWidthPx ??
@@ -361,7 +369,7 @@ abstract final class OfficePdfExport {
         options,
         images,
         digitWidth,
-        normalDigitPoints?.round(),
+        printDigitPoints,
         baseFileName,
         _sheetPrintDirectory(workbookDirectory),
         jobPrintTime,

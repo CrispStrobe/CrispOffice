@@ -2005,6 +2005,64 @@ void main() {
     expect(_pageCount(OfficePrint.workbook(book, font: normal)), 1);
   });
 
+  test('missing Fira Sans 11 retains native Normal print column widths', () {
+    SmlWorkbook bookWithNormal(String family) {
+      final source = OpcPackage.openBytes(
+        File(
+          'test/fixtures/fidelity/sheet-normal-font-native.xlsx',
+        ).readAsBytesSync(),
+      );
+      final styles = source.getPart('/xl/styles.xml')!;
+      styles.writeText(
+        styles.readText().replaceFirst(
+          '<sz val="24"/><name val="Liberation Mono"/>',
+          '<sz val="11"/><name val="$family"/>',
+        ),
+      );
+      final book = SheetDeserializer().read(source);
+      book.firstSheet
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..printArea = SmlRange.parse('A1:B1')
+        ..importColumnWidth(0, 37.9140625)
+        ..importColumnWidth(1, 48.58203125);
+      return book;
+    }
+
+    final book = bookWithNormal('Fira Sans');
+    final sheet = book.firstSheet;
+    final viewerWidth = sheet.columnWidth(0);
+    expect(_pageCount(OfficePrint.workbook(book)), 2);
+    expect(_pageCount(OfficePrint.workbook(bookWithNormal('Unavailable'))), 1);
+    expect(sheet.columnWidth(0), viewerWidth);
+    expect(sheet.exportColumnWidth(0), 37.9140625);
+    expect(book.columnMetrics, isNull);
+
+    final substitute = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationMono-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final widePage = const PdfSheetPrintOptions(
+      useWorksheetPageSetup: true,
+      paperOverride: (width: 660, height: 842),
+    );
+    expect(_pageCount(OfficePrint.workbook(book, options: widePage)), 1);
+    expect(
+      _pageCount(
+        OfficePrint.workbook(
+          book,
+          options: widePage,
+          fonts: OfficeFontSet(
+            faces: [OfficeFontFace(font: substitute, family: 'Fira Sans')],
+          ),
+        ),
+      ),
+      2,
+    );
+    sheet.setColumnWidth(1, 300);
+    expect(_pageCount(OfficePrint.workbook(book)), 1);
+  });
+
   test('Arial 11 print columns round half points down', () {
     final source = OpcPackage.openBytes(
       File(
