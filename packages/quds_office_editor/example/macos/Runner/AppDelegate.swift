@@ -36,12 +36,14 @@ class AppDelegate: FlutterAppDelegate {
               let bytes = (args["bytes"] as? FlutterStandardTypedData)?.data,
               bytes.count <= MailOcrProtocol.maxBytes else { return result(nil) }
         let job = MailOcrJob(id: id)
+        let request = MailOcrRequest(model: model, pdf: pdf,
+          detector: args["detector"] as? String, tesseract: args["tesseract"] as? Bool)
         self.mailOcrJob = job
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180) {
           job.cancel()
         }
         self.mailOcrQueue.async {
-          let text = self.mailOcrWorker.text(from: bytes, pdf: pdf, modelPath: model, job: job)
+          let text = self.mailOcrWorker.text(from: bytes, request: request, job: job)
           DispatchQueue.main.async {
             self.mailOcrJob = nil
             result(text)

@@ -4,6 +4,15 @@ import Foundation
 struct MailOcrRequest: Codable {
   let model: String
   let pdf: Bool
+  let detector: String?
+  let tesseract: Bool?
+
+  init(model: String, pdf: Bool, detector: String? = nil, tesseract: Bool? = nil) {
+    self.model = model
+    self.pdf = pdf
+    self.detector = detector
+    self.tesseract = tesseract
+  }
 }
 
 enum MailOcrProtocol {
@@ -116,7 +125,7 @@ final class MailOcrProcess {
     output = nil
   }
 
-  func text(from bytes: Data, pdf: Bool, modelPath: String, job: MailOcrJob) -> String? {
+  func text(from bytes: Data, request: MailOcrRequest, job: MailOcrJob) -> String? {
     guard available, !job.isCancelled, !bytes.isEmpty,
           bytes.count <= MailOcrProtocol.maxBytes else { return nil }
     do {
@@ -124,9 +133,9 @@ final class MailOcrProcess {
       guard let child, let input, let output else { return nil }
       job.attach(child)
       defer { job.detach() }
-      let request = try JSONEncoder().encode(MailOcrRequest(model: modelPath, pdf: pdf))
-      guard request.count <= MailOcrProtocol.maxRequestBytes else { return nil }
-      try MailOcrProtocol.write(request, to: input)
+      let header = try JSONEncoder().encode(request)
+      guard header.count <= MailOcrProtocol.maxRequestBytes else { return nil }
+      try MailOcrProtocol.write(header, to: input)
       try MailOcrProtocol.write(bytes, to: input)
       guard let result = try MailOcrProtocol.read(
         from: output, limit: MailOcrProtocol.maxResponseBytes) else {

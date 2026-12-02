@@ -65,6 +65,8 @@ final class StudioDownloadStrings {
   String get repair => _t('Repair…', 'Reparieren…', 'إصلاح…');
   String get details => _t('Details…', 'Details…', 'التفاصيل…');
   String get remove => _t('Remove', 'Entfernen', 'إزالة');
+  String get useForMailOcr =>
+      _t('Use for Mail', 'Für Mail nutzen', 'استخدام للبريد');
   String get cancel => _t('Cancel', 'Abbrechen', 'إلغاء');
   String get fontsUnavailable => _t(
     'Font pack status is not available on this platform.',
@@ -174,7 +176,9 @@ final class StudioDownloadStrings {
       'غير مثبّت',
     ),
     StudioDownloadState.installed =>
-      item.exactSizeOnDisk
+      item.active
+          ? _t('In use · $size', 'In Gebrauch · $size', 'قيد الاستخدام · $size')
+          : item.exactSizeOnDisk
           ? _t('Installed · $size', 'Installiert · $size', 'مثبّت · $size')
           : _t('Installed', 'Installiert', 'مثبّت'),
     StudioDownloadState.downloading => () {

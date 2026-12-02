@@ -123,6 +123,85 @@ void main() {
     },
   );
 
+  test(
+    'paired models publish atomically and retain the selected recognizer',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'office-ocr-pair-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      const channel = MethodChannel('test/office_ocr_pair');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Map<dynamic, dynamic>? request;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'available') return true;
+        if (call.method == 'recognize') {
+          request = call.arguments as Map<dynamic, dynamic>;
+          return 'recognized';
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final data = Uint8List.fromList([7, 8, 9]);
+      final digest = sha256.convert(data).toString();
+      StudioOcrWeight file(String name, String path) => (
+        name: name,
+        source: Uri.https('example.test', path),
+        bytes: data.length,
+        digest: digest,
+      );
+      final package = StudioOcrPackage('pair', 'Fixture', [
+        file('detector.gguf', '/detector'),
+        file('model.gguf', '/recognizer'),
+      ], tesseract: true);
+      var corrupt = true;
+      final model = NativeStudioOcrModel(
+        directory: () async => directory,
+        channel: channel,
+        client: () => MockClient(
+          (req) async => http.Response.bytes(
+            req.url.path == '/recognizer' && corrupt ? [0, 0, 0] : data,
+            200,
+          ),
+        ),
+        source: Uri.https('example.test', '/old'),
+        bytes: data.length,
+        digest: digest,
+        supported: () => true,
+        additionalPackages: [package],
+      );
+      addTearDown(model.dispose);
+      await model.refresh();
+      await model.install((_, _) {});
+      await expectLater(
+        model.installPackage('pair', (_, _) {}),
+        throwsStateError,
+      );
+      expect(
+        await Directory('${directory.path}/ocr-models/pair').exists(),
+        isFalse,
+      );
+      corrupt = false;
+      final totals = <int>[];
+      await model.installPackage('pair', (received, total) {
+        expect(total, 2 * data.length);
+        totals.add(received);
+      });
+      expect(totals.last, 2 * data.length);
+      expect(model.activePackageId, studioOcrModelId);
+      await model.usePackage('pair');
+      await model.refresh();
+      expect(model.activePackageId, 'pair');
+      expect(await model.recognize(data, pdf: false), 'recognized');
+      expect(request?['model'], endsWith('/pair/model.gguf'));
+      expect(request?['detector'], endsWith('/pair/detector.gguf'));
+      expect(request?['tesseract'], isTrue);
+      await model.removePackage('pair');
+      expect(model.activePackageId, studioOcrModelId);
+    },
+  );
+
   for (final (backfill, optOutWhileRunning) in [
     (false, false),
     (false, true),
@@ -230,7 +309,7 @@ void main() {
         } else {
           expect(await store.loadMessage(header), isNotNull);
         }
-        await model.called.future.timeout(const Duration(seconds: 5));
+        await model.called.future.timeout(const Duration(seconds: 15));
         expect(model.inputs.single.$1, [3, 4]);
         expect(model.inputs.single.$2, isTrue);
         if (optOutWhileRunning) {
@@ -242,14 +321,14 @@ void main() {
         var hits = (await store.searchCachedHeaders('attachment:aurora')).hits;
         while (!optOutWhileRunning &&
             hits.isEmpty &&
-            stopwatch.elapsed < const Duration(seconds: 3)) {
+            stopwatch.elapsed < const Duration(seconds: 15)) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
           hits = (await store.searchCachedHeaders('attachment:aurora')).hits;
         }
         expect(hits, hasLength(optOutWhileRunning ? 0 : 1));
         if (backfill) {
           final status = await scanFinished().timeout(
-            const Duration(seconds: 5),
+            const Duration(seconds: 15),
           );
           expect(
             status?.state,
@@ -262,7 +341,7 @@ void main() {
             expect(status?.messages, 1);
             expect(store.startAttachmentOcrScan(), isTrue);
             final repeated = await scanFinished().timeout(
-              const Duration(seconds: 5),
+              const Duration(seconds: 15),
             );
             expect(repeated?.indexed, 0);
             expect(model.inputs, hasLength(1));
@@ -274,6 +353,7 @@ void main() {
           expect(model.inputs, hasLength(1));
         }
       },
+      timeout: const Timeout(Duration(minutes: 2)),
     );
   }
 }

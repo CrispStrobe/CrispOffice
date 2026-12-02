@@ -188,14 +188,24 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
   Future<void> _reviewOcr(StudioDownloadItem item) async {
     final ocr = widget.ocrModel;
     if (ocr == null || ocr.busy) return;
+    if (ocr.packageInstalled(item.id)) {
+      await _run(() => ocr.usePackage(item.id));
+      return;
+    }
+    final package = ocr.packages
+        .where((value) => value.id == item.id)
+        .firstOrNull;
+    if (package == null) return;
     final strings = StudioDownloadStrings(widget.language);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(item.title),
-        content: SelectableText(
-          '${(item.bytes / (1024 * 1024)).ceil()} MiB · ${item.licence}\n\n'
-          '$studioOcrModelSource\n\nSHA-256\n$studioOcrModelSha256',
+        content: SingleChildScrollView(
+          child: SelectableText(
+            '${(item.bytes / (1024 * 1024)).toStringAsFixed(1)} MiB · ${item.licence}\n\n'
+            '${package.weights.map((weight) => '${weight.source}\nSHA-256\n${weight.digest}').join('\n\n')}',
+          ),
         ),
         actions: [
           TextButton(
@@ -211,7 +221,11 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
     );
     if (!mounted || confirmed != true || ocr.busy) return;
     await _run(
-      () => _activity.track(item.id, cancel: ocr.cancel, download: ocr.install),
+      () => _activity.track(
+        item.id,
+        cancel: ocr.cancel,
+        download: (progress) => ocr.installPackage(item.id, progress),
+      ),
     );
   }
 
@@ -690,6 +704,13 @@ class StudioDownloadTile extends StatelessWidget {
         ),
       ],
       StudioDownloadState.installed => <Widget>[
+        if (item.kind == StudioDownloadKind.ocr && !item.active)
+          FilledButton.tonal(
+            style: _filled,
+            key: ValueKey('download-${item.id}-use'),
+            onPressed: review,
+            child: Text(strings.useForMailOcr),
+          ),
         if (item.kind == StudioDownloadKind.fonts)
           Tooltip(
             message: strings.details,

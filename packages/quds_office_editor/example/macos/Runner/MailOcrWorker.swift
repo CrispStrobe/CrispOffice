@@ -3,6 +3,18 @@ import Foundation
 import ImageIO
 import PDFKit
 
+#if MAIL_OCR_HELPER
+@_silgen_name("crispoffice_line_ocr_init")
+private func lineOcrInit(_ detector: UnsafePointer<CChar>, _ recognizer: UnsafePointer<CChar>,
+                         _ tesseract: Int32) -> OpaquePointer?
+@_silgen_name("crispoffice_line_ocr_free")
+private func lineOcrFree(_ context: OpaquePointer)
+@_silgen_name("crispoffice_line_ocr_recognize")
+private func lineOcrRecognize(_ context: OpaquePointer, _ pixels: UnsafePointer<UInt8>,
+                              _ width: Int32, _ height: Int32,
+                              _ length: UnsafeMutablePointer<Int32>) -> UnsafePointer<CChar>?
+#endif
+
 /// Owns one CrispEmbed context on a serial queue. Only encoded image/PDF
 /// bytes and a verified model path cross the recognition boundary.
 final class MailOcrWorker {
@@ -24,6 +36,10 @@ final class MailOcrWorker {
   private var free: Free?
   private var model: OpaquePointer?
   private var loadedPath: String?
+  #if MAIL_OCR_HELPER
+  private var lineModel: OpaquePointer?
+  private var lineFiles: (String, String, Bool)?
+  #endif
 
   init(frameworksPath: String? = Bundle.main.privateFrameworksPath) {
     libraryPath = frameworksPath.map {
@@ -63,6 +79,11 @@ final class MailOcrWorker {
     if let model { free?(model) }
     model = nil
     loadedPath = nil
+    #if MAIL_OCR_HELPER
+    if let lineModel { lineOcrFree(lineModel) }
+    lineModel = nil
+    lineFiles = nil
+    #endif
   }
 
   deinit {
@@ -82,7 +103,8 @@ final class MailOcrWorker {
     return model
   }
 
-  func text(from bytes: Data, pdf: Bool, modelPath: String) -> String? {
+  func text(from bytes: Data, pdf: Bool, modelPath: String,
+            detectorPath: String? = nil, tesseract: Bool = false) -> String? {
     guard !bytes.isEmpty, bytes.count <= Self.maxBytes else { return nil }
     if pdf {
       guard let provider = CGDataProvider(data: bytes as CFData),
@@ -95,7 +117,8 @@ final class MailOcrWorker {
           pages.append(pageText)
         } else if let page = document.page(at: index),
                   let image = Self.rasterize(page),
-                  let pageText = text(from: image, modelPath: modelPath) {
+                  let pageText = text(from: image, modelPath: modelPath,
+                                      detectorPath: detectorPath, tesseract: tesseract) {
           pages.append(pageText)
         }
         if pages.reduce(0, { $0 + $1.utf16.count }) >= Self.maxTextUnits { break }
@@ -116,7 +139,8 @@ final class MailOcrWorker {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: Self.longestSide,
           ] as CFDictionary) else { return nil }
-    return text(from: thumbnail, modelPath: modelPath)
+    return text(from: thumbnail, modelPath: modelPath,
+                detectorPath: detectorPath, tesseract: tesseract)
   }
 
   private static func embeddedText(_ page: PDFPage?) -> String? {
@@ -161,18 +185,39 @@ final class MailOcrWorker {
                           CGBitmapInfo.byteOrder32Big.rawValue)
   }
 
-  private func text(from image: CGImage, modelPath: String) -> String? {
+  private func text(from image: CGImage, modelPath: String,
+                    detectorPath: String?, tesseract: Bool) -> String? {
     guard image.width <= Self.longestSide, image.height <= Self.longestSide,
-          let bitmap = Self.bitmap(width: image.width, height: image.height),
-          let model = loadModel(modelPath), let recognize else { return nil }
+          let bitmap = Self.bitmap(width: image.width, height: image.height) else { return nil }
     let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
     bitmap.setFillColor(gray: 1, alpha: 1)
     bitmap.fill(rect)
     bitmap.draw(image, in: rect)
     guard let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
     var length: Int32 = 0
-    guard let text = recognize(model, pixels, Int32(image.width), Int32(image.height), 4, &length),
-          length > 0, length <= 65_536 else { return nil }
+    let width = Int32(image.width), height = Int32(image.height)
+    let output: UnsafePointer<CChar>?
+    if let detectorPath {
+      #if MAIL_OCR_HELPER
+      let files = (detectorPath, modelPath, tesseract)
+      if lineFiles.map({ $0 != files }) ?? true {
+        unload()
+        lineModel = detectorPath.withCString { detector in
+          modelPath.withCString { lineOcrInit(detector, $0, tesseract ? 1 : 0) }
+        }
+        if lineModel != nil { lineFiles = files }
+      }
+      guard let lineModel else { return nil }
+      output = lineOcrRecognize(lineModel, pixels, width, height, &length)
+      #else
+      _ = detectorPath
+      return nil
+      #endif
+    } else {
+      guard let model = loadModel(modelPath), let recognize else { return nil }
+      output = recognize(model, pixels, width, height, 4, &length)
+    }
+    guard let text = output, length > 0, length <= 65_536 else { return nil }
     let buffer = UnsafeRawBufferPointer(start: text, count: Int(length))
     return Self.bounded(String(decoding: buffer, as: UTF8.self))
   }

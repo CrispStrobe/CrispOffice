@@ -146,12 +146,15 @@ separate lifecycles.
 
 ### OCR model qualification
 
-The Mail Downloads catalog offers LightOnOCR 2 Q4_K (654,593,120 bytes) with
-CrispEmbed 0.17.19. It is the only selectable model in the current app.
+The Mail Downloads catalog offers LightOnOCR 2 Q4_K (654,593,120 bytes),
+PP-OCRv6 Small F16 (15,963,776 bytes), and Tesseract LSTM Q8 packages for
+English (6,558,688 bytes) and German (5,455,232 bytes) with CrispEmbed
+0.17.19. **Use for Mail** selects the installed package for future
+recognition. The worker keeps one package resident. Existing index results
+remain searchable when you change the selected package.
 [Pinned LightOnOCR artifact](https://huggingface.co/cstr/lightonocr-GGUF/tree/f7c097777d5e971df3813e6b28a4ab5647553ffd)
 
-PP-OCRv6 Small is the candidate for faster printed-text indexing. Its F16
-detector and recognizer total 15,963,776 bytes. A macOS ARM64 probe with the
+PP-OCRv6 Small targets fast printed-text indexing. A macOS ARM64 probe with the
 same CrispEmbed release recovered both fixture lines exactly
 (`Invoice Aurora 7421` and `Überweisung am 2. Dezember`). Aligned input on the
 M1 took 4.29 seconds for the first pass and 2.12 seconds for the next pass,
@@ -160,17 +163,18 @@ fixture.
 [Pinned detector](https://huggingface.co/cstr/PP-OCRv6-small-det-GGUF/tree/a4d2cee6b6370e6219cbccc41ca8757fd9092145),
 [pinned recognizer](https://huggingface.co/cstr/PP-OCRv6_small_rec-GGUF/tree/7bcdd84946a8046c40fab8c383b274ca2cdf04d9)
 
-The lower-level detector's default graph asserted on an unaligned 640 by
-200 RGB buffer. A 640 by 224 buffer worked with the default graph. The
-file-based CrispEmbed path already aligns the detector input to a 32-pixel
-stride and maps the boxes back before cropping. The in-memory adapter needs
-the same geometry contract and a stable interface before enabling this
-model in Downloads. Additional synthetic checks kept both lines exact
+The in-memory helper pads detector input to a 32-pixel stride and
+recognizes bounded line crops with either PP-OCRv6 or the selected
+Tesseract LSTM recognizer. Each compact package verifies both files
+before publishing them together. An installed copy of the verified
+detector can supply the detector for the next install.
+[Pinned Tesseract weights](https://huggingface.co/cstr/tesseract-lstm-GGUF/tree/e5ec90633b66bc683cb18d941d4f9816ac51127a)
+
+Additional synthetic checks kept both PP-OCRv6 fixture lines exact
 after a four-degree skew and retained all seven lines in reading order on
 a 768 by 1024 invoice. The full-page fixture took 13.16 seconds on the warm
 pass. The next qualification should use real scanned pages with mixed
-reading order, small text and broader script coverage. Installation needs
-to verify and publish both model files as one package.
+reading order, small text and broader script coverage.
 
 `packages/quds_office_editor/example/tool/test_macos_ppocrv6.cpp` reproduces
 the two-line test with the release's `ppocrv6_det.h`, `ppocrv6_ocr.h`,

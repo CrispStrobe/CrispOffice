@@ -62,6 +62,7 @@ class StudioDownloadItem {
     this.progress,
     this.remove,
     this.cancel,
+    this.active = false,
   });
 
   /// Stable id; also the [StudioDownloadActivity] key.
@@ -71,6 +72,7 @@ class StudioDownloadItem {
   /// Primary language subtag (`ar`, `de`, `en`, `fr`), or [studioFontGroup].
   final String language;
   final String title;
+  final bool active;
 
   /// Download size (and, when [exactSizeOnDisk], the verified size on disk).
   final int bytes;
@@ -224,6 +226,7 @@ List<StudioDownloadItem> studioDownloadCatalog({
     String? description,
     Future<void> Function()? remove,
     Uri? licenceUrl,
+    bool active = false,
   }) {
     final short = studioShortLicence(licence);
     final running = activity?[id];
@@ -250,6 +253,7 @@ List<StudioDownloadItem> studioDownloadCatalog({
       unavailableReason: unavailable,
       requires: requires,
       progress: running?.progress,
+      active: active,
       cancel: running == null ? null : () => activity!.cancel(id),
       remove: installed || problem != null ? remove : null,
     );
@@ -409,22 +413,25 @@ List<StudioDownloadItem> studioDownloadCatalog({
       ),
     );
   }
-  if (ocrModel?.available ?? false) {
-    items.add(
-      item(
-        id: studioOcrModelId,
-        kind: StudioDownloadKind.ocr,
-        language: studioOcrGroup,
-        title: studioOcrModelTitle,
-        bytes: studioOcrModelBytes,
-        licence: 'Apache 2.0',
-        licenceUrl: Uri.parse('https://www.apache.org/licenses/LICENSE-2.0'),
-        review: StudioDownloadReview.ocr,
-        installed: ocrModel!.installed,
-        note: StudioDownloadNote.modelFilesOnly,
-        remove: ocrModel.remove,
-      ),
-    );
+  if (ocrModel case final host? when host.available) {
+    for (final package in host.packages) {
+      items.add(
+        item(
+          id: package.id,
+          kind: StudioDownloadKind.ocr,
+          language: studioOcrGroup,
+          title: package.title,
+          bytes: package.bytes,
+          licence: 'Apache 2.0',
+          licenceUrl: Uri.parse('https://www.apache.org/licenses/LICENSE-2.0'),
+          review: StudioDownloadReview.ocr,
+          installed: host.packageInstalled(package.id),
+          active: host.activePackageId == package.id,
+          note: StudioDownloadNote.modelFilesOnly,
+          remove: () => host.removePackage(package.id),
+        ),
+      );
+    }
   }
   return items;
 }

@@ -21,6 +21,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
     this._bytes = studioOcrModelBytes,
     this._digest = studioOcrModelSha256,
     this._supported = _mac,
+    this._additionalPackages,
   }) : _makeClient = client,
        _source = source ?? studioOcrModelSource;
 
@@ -32,6 +33,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
   final int _bytes;
   final String _digest;
   final bool Function() _supported;
+  final List<StudioOcrPackage>? _additionalPackages;
   http.Client? _client;
   bool _cancelled = false;
   bool _working = false;
@@ -41,11 +43,35 @@ class NativeStudioOcrModel extends StudioOcrModel {
   Object? _owner;
   int _job = 0;
   Timer? _idle;
-  File? _verified;
+  final _verified = <String, List<File>>{};
+  String? _selected;
+  String? _runningPackage;
+
+  @override
+  List<StudioOcrPackage> get packages => [
+    StudioOcrPackage(studioOcrModelId, studioOcrModelTitle, [
+      (name: 'model.gguf', source: _source, bytes: _bytes, digest: _digest),
+    ]),
+    ...(_additionalPackages ?? studioOcrPackages.skip(1)),
+  ];
+
+  StudioOcrPackage _package(String id) =>
+      packages.firstWhere((package) => package.id == id);
+
+  @override
+  String? get activePackageId => _verified.containsKey(_selected)
+      ? _selected
+      : packages
+            .where((package) => _verified.containsKey(package.id))
+            .firstOrNull
+            ?.id;
+
+  @override
+  bool packageInstalled(String id) => _verified.containsKey(id);
   @override
   bool available = false;
   @override
-  bool get installed => _verified != null;
+  bool get installed => _verified.isNotEmpty;
   @override
   bool get busy => _working;
 
@@ -58,20 +84,59 @@ class NativeStudioOcrModel extends StudioOcrModel {
     }
   }
 
-  Future<File> _file() async => File(
-    p.join((await _directory()).path, 'ocr-models', '$studioOcrModelId.gguf'),
-  );
+  Future<Directory> _root() async =>
+      Directory(p.join((await _directory()).path, 'ocr-models'));
 
-  Future<bool> _valid(File file) {
+  List<File> _files(Directory root, StudioOcrPackage package) =>
+      package.id == studioOcrModelId
+      ? [File(p.join(root.path, '$studioOcrModelId.gguf'))]
+      : [
+          for (final weight in package.weights)
+            File(p.join(root.path, package.id, weight.name)),
+        ];
+
+  Future<bool> _valid(File file, StudioOcrWeight weight) {
     final path = file.path;
-    final bytes = _bytes;
-    final digest = _digest;
+    final bytes = weight.bytes;
+    final digest = weight.digest;
     return Isolate.run(() async {
       final input = File(path);
       return await input.exists() &&
           await input.length() == bytes &&
           (await sha256.bind(input.openRead()).first).toString() == digest;
     });
+  }
+
+  Future<bool> _validPackage(List<File> files, StudioOcrPackage package) async {
+    for (final (index, file) in files.indexed) {
+      if (!await _valid(file, package.weights[index])) return false;
+    }
+    return true;
+  }
+
+  @override
+  Future<void> usePackage(String id) async {
+    if (_working || !packageInstalled(id)) return;
+    _working = true;
+    _revision++;
+    Directory? stage;
+    try {
+      final root = await _root();
+      final selected = File(p.join(root.path, 'selected'));
+      stage = await root.createTemp('selection-');
+      final pending = await File(
+        p.join(stage.path, 'id'),
+      ).writeAsString(id, flush: true);
+      await pending.rename(selected.path);
+      _selected = id;
+    } finally {
+      try {
+        await stage?.delete(recursive: true);
+      } finally {
+        _working = false;
+        notifyListeners();
+      }
+    }
   }
 
   @override
@@ -89,17 +154,40 @@ class NativeStudioOcrModel extends StudioOcrModel {
         available = false;
       }
     }
-    final file = available ? await _file() : null;
-    final verified = file != null && await _valid(file) ? file : null;
+    final verified = <String, List<File>>{};
+    String? selected;
+    if (available) {
+      final root = await _root();
+      for (final package in packages) {
+        final files = _files(root, package);
+        if (await _validPackage(files, package)) verified[package.id] = files;
+      }
+      final preference = File(p.join(root.path, 'selected'));
+      if (await preference.exists() && await preference.length() <= 64) {
+        selected = String.fromCharCodes(await preference.readAsBytes());
+      }
+    }
     if (revision == _revision) {
-      _verified = verified;
+      _verified
+        ..clear()
+        ..addAll(verified);
+      _selected = selected;
       notifyListeners();
     }
   }
 
   @override
-  Future<void> install(void Function(int, int) progress) async {
+  Future<void> install(void Function(int, int) progress) =>
+      installPackage(studioOcrModelId, progress);
+
+  @override
+  Future<void> installPackage(
+    String id,
+    void Function(int, int) progress,
+  ) async {
     if (!available || _working) throw StateError('OCR download unavailable');
+    if (packageInstalled(id)) return;
+    final package = _package(id);
     _working = true;
     _revision++;
     _cancelled = false;
@@ -107,42 +195,52 @@ class NativeStudioOcrModel extends StudioOcrModel {
     Directory? staging;
     notifyListeners();
     try {
-      final file = await _file();
-      await file.parent.create(recursive: true);
-      staging = await file.parent.createTemp('download-');
-      final partial = File(p.join(staging.path, 'model.gguf'));
-      final response = await client
-          .send(http.Request('GET', _source))
-          .timeout(const Duration(seconds: 45));
-      if (response.statusCode != 200 ||
-          (response.contentLength != null &&
-              response.contentLength != _bytes)) {
-        throw StateError('Unexpected OCR model response');
-      }
+      final root = await _root();
+      await root.create(recursive: true);
+      staging = await root.createTemp('download-');
       var received = 0;
-      final sink = await partial.open(mode: FileMode.writeOnly);
-      try {
-        await for (final chunk in response.stream.timeout(
-          const Duration(seconds: 45),
-        )) {
-          if (_cancelled || chunk.length > _bytes - received) {
-            throw StateError('OCR model download interrupted');
-          }
-          await sink.writeFrom(chunk);
-          received += chunk.length;
-          progress(received, _bytes);
+      for (final weight in package.weights) {
+        if (_cancelled) return;
+        final partial = File(p.join(staging.path, weight.name));
+        final matchingDetector = _verified.values
+            .expand((files) => files)
+            .where((file) => p.basename(file.path) == 'detector.gguf')
+            .firstOrNull;
+        if (weight.name == 'detector.gguf' &&
+            matchingDetector != null &&
+            await _valid(matchingDetector, weight)) {
+          await matchingDetector.copy(partial.path);
+        } else {
+          await _downloadWeight(client, weight, partial, (count) {
+            progress(received + count, package.bytes);
+          });
         }
-      } finally {
-        await sink.close();
+        if (_cancelled || !await _valid(partial, weight) || _cancelled) {
+          throw StateError('OCR model verification failed');
+        }
+        received += weight.bytes;
+        progress(received, package.bytes);
       }
-      if (_cancelled ||
-          received != _bytes ||
-          !await _valid(partial) ||
-          _cancelled) {
-        throw StateError('OCR model verification failed');
+      if (_cancelled) return;
+      final files = _files(root, package);
+      if (id == studioOcrModelId) {
+        await File(
+          p.join(staging.path, 'model.gguf'),
+        ).rename(files.single.path);
+      } else {
+        final destination = files.first.parent;
+        if (await destination.exists()) {
+          if (await _validPackage(files, package)) {
+            _verified[id] = files;
+            return;
+          }
+          await destination.delete(recursive: true);
+        }
+        if (_cancelled) return;
+        await staging.rename(destination.path);
+        staging = null;
       }
-      await partial.rename(file.path);
-      _verified = file;
+      _verified[id] = files;
     } catch (_) {
       if (!_cancelled) rethrow;
     } finally {
@@ -157,6 +255,38 @@ class NativeStudioOcrModel extends StudioOcrModel {
     }
   }
 
+  Future<void> _downloadWeight(
+    http.Client client,
+    StudioOcrWeight weight,
+    File partial,
+    void Function(int) progress,
+  ) async {
+    final response = await client
+        .send(http.Request('GET', weight.source))
+        .timeout(const Duration(seconds: 45));
+    if (response.statusCode != 200 ||
+        (response.contentLength != null &&
+            response.contentLength != weight.bytes)) {
+      throw StateError('Unexpected OCR model response');
+    }
+    var received = 0;
+    final sink = await partial.open(mode: FileMode.writeOnly);
+    try {
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 45),
+      )) {
+        if (_cancelled || chunk.length > weight.bytes - received) {
+          throw StateError('OCR model download interrupted');
+        }
+        await sink.writeFrom(chunk);
+        received += chunk.length;
+        progress(received);
+      }
+    } finally {
+      await sink.close();
+    }
+  }
+
   @override
   void cancel() {
     _cancelled = true;
@@ -164,23 +294,28 @@ class NativeStudioOcrModel extends StudioOcrModel {
   }
 
   @override
-  Future<void> remove() async {
-    if (_working) return;
+  Future<void> remove() => removePackage(studioOcrModelId);
+
+  @override
+  Future<void> removePackage(String id) async {
+    if (_working || !packageInstalled(id)) return;
     _working = true;
     _revision++;
-    _idle?.cancel();
-    _verified = null;
+    final removingCurrent = id == activePackageId || id == _runningPackage;
+    final files = _verified.remove(id)!;
     notifyListeners();
     try {
-      try {
+      if (removingCurrent) {
+        _idle?.cancel();
         if (_recognition != null) unawaited(_nativeControl('cancel', _job));
-        await _recognition;
-      } on PlatformException {
-        // Release the native context even after a failed recognition.
+        await waitForRecognition();
+        await _channel.invokeMethod<void>('unload');
       }
-      await _channel.invokeMethod<void>('unload');
-      final file = await _file();
-      if (await file.exists()) await file.delete();
+      if (id == studioOcrModelId) {
+        await files.single.delete();
+      } else {
+        await files.first.parent.delete(recursive: true);
+      }
     } finally {
       _working = false;
       notifyListeners();
@@ -194,13 +329,20 @@ class NativeStudioOcrModel extends StudioOcrModel {
     Object? owner,
   }) async {
     if (!available && !_working) await refresh();
-    final file = _verified;
-    if (_working || file == null || _recognition != null) return null;
+    final id = activePackageId;
+    final files = _verified[id];
+    if (_working || id == null || files == null || _recognition != null) {
+      return null;
+    }
+    final package = _package(id);
     _idle?.cancel();
     _owner = owner;
+    _runningPackage = id;
     final recognition = _channel.invokeMethod<String>('recognize', {
       'job': ++_job,
-      'model': file.path,
+      'model': files.last.path,
+      if (files.length > 1) 'detector': files.first.path,
+      if (package.tesseract) 'tesseract': true,
       'bytes': bytes,
       'pdf': pdf,
     });
@@ -210,6 +352,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
     } finally {
       _recognition = null;
       _owner = null;
+      _runningPackage = null;
       if (!_working) {
         _idle = Timer(const Duration(minutes: 2), () {
           unawaited(_nativeControl('unload'));

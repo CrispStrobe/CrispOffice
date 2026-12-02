@@ -358,9 +358,7 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                           ? null
                           : (value) => setState(() => _ocr = value),
                     ),
-                  if (_ocr != null &&
-                      studioOcrModel.available &&
-                      !studioOcrModel.installed)
+                  if (_ocr != null && studioOcrModel.available)
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: TextButton(
@@ -375,9 +373,9 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                               },
                         child: Text(
                           _text(
-                            'Download OCR model…',
-                            'OCR-Modell herunterladen…',
-                            'تنزيل نموذج التعرّف الضوئي…',
+                            'OCR models…',
+                            'OCR-Modelle…',
+                            'نماذج التعرّف الضوئي…',
                           ),
                         ),
                       ),

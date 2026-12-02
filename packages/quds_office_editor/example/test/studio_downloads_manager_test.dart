@@ -22,6 +22,20 @@ import 'package:quds_proofing_spacy/quds_proofing_spacy_install.dart'
 
 class _Ocr extends StudioOcrModel {
   int installs = 0;
+  String? selected;
+  @override
+  List<StudioOcrPackage> get packages => studioOcrPackages.take(2).toList();
+  @override
+  String? get activePackageId => selected ?? super.activePackageId;
+  @override
+  bool packageInstalled(String id) =>
+      id == 'pp-ocr-v6-small' || super.packageInstalled(id);
+  @override
+  Future<void> usePackage(String id) async {
+    selected = id;
+    notifyListeners();
+  }
+
   @override
   bool get available => true;
   @override
@@ -217,6 +231,13 @@ void main() {
       find.byKey(const ValueKey('download-lightonocr-2-q4-remove')),
       findsOneWidget,
     );
+    final use = find.byKey(const ValueKey('download-pp-ocr-v6-small-use'));
+    await tester.ensureVisible(use);
+    await tester.tap(use);
+    await tester.pumpAndSettle();
+    expect(ocr.activePackageId, 'pp-ocr-v6-small');
+    expect(use, findsNothing);
+    expect(ocr.installs, 1);
   });
   test('English sample language survives DOCX export and import', () {
     final document = CrispOfficeSample.build();
