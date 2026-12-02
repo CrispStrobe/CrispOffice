@@ -569,6 +569,62 @@ Text</t></r><r><t>_x000D_End</t></r>
     );
   });
 
+  test('late automatic columns keep the width before the terminal default', () {
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    const normal = SmlNormalFont(
+      family: 'Aptos Narrow',
+      sizePoints: 10,
+      bold: false,
+      italic: false,
+    );
+    SmlWorkbook read(String columns, {double? defaultWidth}) {
+      final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+        ..importDefaultColumnWidth(excelWidth: defaultWidth);
+      sheet.cellA1('A1').value = 'First';
+      final source = SheetSerializer().write(
+        SmlWorkbook(
+          sheets: [sheet],
+          styles: SmlStyleSheet(normalFont: normal),
+        ),
+      );
+      final part = source.getPart(sheetUri)!;
+      part.writeText(
+        part.readText().replaceFirst(
+          '<sheetData',
+          '<cols>$columns</cols><sheetData',
+        ),
+      );
+      return SheetDeserializer().read(source);
+    }
+
+    const first = '<col min="1" max="1" width="12.7109375" style="0"/>';
+    const tail = '<col min="4" max="16384" width="12.7109375" style="0"/>';
+    const different = '<col min="2" max="2" width="18" style="0"/>';
+    const custom =
+        '<col min="3" max="3" width="12.7109375" style="0" customWidth="1"/>';
+
+    final imported = read('$tail$first$different$custom');
+    final sheet = imported.firstSheet;
+    expect(sheet.unchangedNativeColumnWidth(0), 9);
+    expect(sheet.unchangedNativeColumnWidth(1), 18);
+    expect(sheet.unchangedNativeColumnWidth(2), 12.7109375);
+    expect(sheet.unchangedNativeColumnWidth(3), 12.7109375);
+    expect(sheet.columnProperties[0], {'style': '0', 'customWidth': '1'});
+    final saved = SheetDeserializer().read(SheetSerializer().write(imported));
+    expect(saved.firstSheet.unchangedNativeColumnWidth(0), 9);
+    expect(
+      read('$first$tail').firstSheet.unchangedNativeColumnWidth(0),
+      12.7109375,
+    );
+    expect(
+      read(
+        '$tail$first',
+        defaultWidth: 17,
+      ).firstSheet.unchangedNativeColumnWidth(0),
+      17,
+    );
+  });
+
   test('keeps print preferences when header and footer text is empty', () {
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final source = SheetSerializer().write(SmlWorkbook());

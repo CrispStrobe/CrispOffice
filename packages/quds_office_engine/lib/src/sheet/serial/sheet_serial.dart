@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../office/office_document_properties.dart';
@@ -494,6 +495,7 @@ class SheetDeserializer {
         <String, ({String formula, SmlCellRef anchor})>{};
     SmlPageSetup? pageSetup;
     var foundPageSetup = false;
+    ({int start, double width})? trailingColumnDefault;
     SmlPageSetup ensurePageSetup() => pageSetup ??= SmlPageSetup();
     var conditionalRanges = const <SmlRange>[];
     SmlConditionalRule? conditionalRule;
@@ -1058,11 +1060,57 @@ class SheetDeserializer {
         }
         final int from = (min - 1).clamp(0, SmlWorksheet.excelColumnCount - 1);
         final int to = (max - 1).clamp(0, SmlWorksheet.excelColumnCount - 1);
-        for (int c = from; c <= to; c++) {
-          if (width != null) sheet.importColumnWidth(c, width);
-          if (properties.isNotEmpty) {
-            sheet.columnProperties[c] = Map<String, String>.from(properties);
+        final automaticWidth =
+            width != null &&
+            width.isFinite &&
+            width > 0 &&
+            !_readBoolean(properties['customWidth']) &&
+            !_readBoolean(properties['bestFit']) &&
+            !_readBoolean(properties['hidden']);
+        final trailing = trailingColumnDefault;
+        double? fallbackWidth;
+        if (automaticWidth &&
+            trailing != null &&
+            from < trailing.start &&
+            width == trailing.width) {
+          // A terminal default does not resize earlier columns that Excel
+          // has not seen yet. A matching automatic width later in the file
+          // is redundant. Keep those columns at their original default.
+          final normal = styles?.normalFont;
+          fallbackWidth = sheet.nativeDefaultColumnWidth;
+          if (fallbackWidth == null &&
+              normal?.family.trim().toLowerCase() == 'aptos narrow') {
+            final digit = math.max(1, (normal!.sizePoints * .507).round());
+            final base = sheet.nativeBaseColumnWidth ?? 8;
+            fallbackWidth = SmlWorksheet.columnWidthToExcel(
+              (base * digit + 5).toDouble(),
+              maximumDigitWidth: digit,
+            );
           }
+        }
+        for (int c = from; c <= to; c++) {
+          final inherited = fallbackWidth != null && c < trailing!.start;
+          final materializeWidth =
+              inherited && !sheet.columnWidths.containsKey(c);
+          if (materializeWidth) {
+            sheet.importColumnWidth(c, fallbackWidth);
+          } else if (width != null && !inherited) {
+            sheet.importColumnWidth(c, width);
+          }
+          if (properties.isNotEmpty || materializeWidth) {
+            final customWidth = materializeWidth
+                ? '1'
+                : inherited
+                ? (sheet.columnProperties[c]?['customWidth'])
+                : null;
+            sheet.columnProperties[c] = {
+              ...properties,
+              'customWidth': ?customWidth,
+            };
+          }
+        }
+        if (automaticWidth && max == SmlWorksheet.excelColumnCount) {
+          trailingColumnDefault = (start: from, width: width);
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
