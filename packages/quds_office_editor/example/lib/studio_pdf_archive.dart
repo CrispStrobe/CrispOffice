@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_files.dart';
@@ -10,21 +13,31 @@ Future<bool> studioExportImageArchive({
   required bool Function() isActive,
   required VoidCallback onConvert,
   required void Function(StudioSaveStage) onSaveStage,
+  Future<List<PlatformFile>?> Function(List<PlatformFile>)? confirmOrder,
 }) async {
   final selection = await FilePicker.platform.pickFiles(
     type: FileType.custom,
     allowedExtensions: const ['png', 'jpg', 'jpeg'],
-    withData: true,
+    allowMultiple: true,
+    withReadStream: true,
   );
   if (selection == null || selection.files.isEmpty || !isActive()) return false;
-  final file = selection.files.single;
-  final image = file.bytes;
-  if (image == null || image.isEmpty)
-    throw const FormatException('Empty image');
-  final dot = file.name.lastIndexOf('.');
-  final title = dot > 0 ? file.name.substring(0, dot) : file.name;
+  final files = selection.files.length > 1 && confirmOrder != null
+      ? await confirmOrder(selection.files)
+      : selection.files;
+  if (files == null || files.isEmpty || !isActive()) return false;
+  final firstName = files.first.name;
+  final dot = firstName.lastIndexOf('.');
+  final title = dot > 0 ? firstName.substring(0, dot) : firstName;
   onConvert();
-  final bytes = await _buildArchive(image, title);
+  final pages = <PdfImageArchivePage>[];
+  for (final file in files) {
+    final image = await _readImage(file);
+    if (!isActive()) return false;
+    pages.add(await _encodePage(image));
+    if (!isActive()) return false;
+  }
+  final bytes = await compute(_writeArchive, (pages: pages, title: title));
   if (!isActive()) return false;
   return StudioFiles.save(
     bytes: bytes,
@@ -34,7 +47,116 @@ Future<bool> studioExportImageArchive({
   );
 }
 
-Future<Uint8List> _buildArchive(Uint8List bytes, String title) async {
+Future<List<PlatformFile>?> showStudioImageArchiveOrder(
+  BuildContext context,
+  List<PlatformFile> files,
+  String Function(String en, String de, String ar) t,
+) {
+  final ordered = List<PlatformFile>.of(files);
+  return showDialog<List<PlatformFile>>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        void move(int from, int to) => setState(() {
+          ordered.insert(to, ordered.removeAt(from));
+        });
+
+        const rowHeight = 48.0;
+        final height = math.min(
+          ordered.length * rowHeight,
+          math.min(288.0, MediaQuery.sizeOf(context).height * .45),
+        );
+        return AlertDialog(
+          title: Text(t('Page order', 'Seitenreihenfolge', 'ترتيب الصفحات')),
+          content: SizedBox(
+            width: 420,
+            height: height,
+            child: ListView.builder(
+              itemCount: ordered.length,
+              itemExtent: rowHeight,
+              itemBuilder: (context, index) {
+                final name = ordered[index].name;
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Text('${index + 1}'),
+                  title: Tooltip(
+                    message: name,
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.keyboard_arrow_up),
+                        tooltip: t(
+                          'Move up $name',
+                          '$name nach oben',
+                          'نقل $name لأعلى',
+                        ),
+                        onPressed: index == 0
+                            ? null
+                            : () => move(index, index - 1),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.keyboard_arrow_down),
+                        tooltip: t(
+                          'Move down $name',
+                          '$name nach unten',
+                          'نقل $name لأسفل',
+                        ),
+                        onPressed: index == ordered.length - 1
+                            ? null
+                            : () => move(index, index + 1),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(t('Cancel', 'Abbrechen', 'إلغاء')),
+            ),
+            FilledButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, ordered),
+              child: Text(t('Continue', 'Weiter', 'متابعة')),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+Future<Uint8List> _readImage(PlatformFile file) async {
+  final Uint8List? bytes;
+  if (file.bytes case final data?) {
+    bytes = data;
+  } else if (file.readStream case final stream?) {
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in stream) {
+      buffer.add(chunk);
+    }
+    bytes = buffer.takeBytes();
+  } else {
+    bytes = !kIsWeb && file.path != null
+        ? await file.xFile.readAsBytes()
+        : null;
+  }
+  if (bytes == null || bytes.isEmpty)
+    throw const FormatException('Empty image');
+  return bytes;
+}
+
+Future<PdfImageArchivePage> _encodePage(Uint8List bytes) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   final ui.Image image;
   try {
@@ -75,19 +197,21 @@ Future<Uint8List> _buildArchive(Uint8List bytes, String title) async {
     image.dispose();
   }
   if (data == null) throw StateError('Image decoder returned no pixels');
-  return compute(_writeArchive, (
+  return compute(_encodeArchivePage, (
     width: width,
     height: height,
     rgba: data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-    title: title,
   ));
 }
 
-Uint8List _writeArchive(
-  ({int width, int height, Uint8List rgba, String title}) image,
-) => PdfImageArchive.write(
+PdfImageArchivePage _encodeArchivePage(
+  ({int width, int height, Uint8List rgba}) image,
+) => PdfImageArchive.encodePage(
   width: image.width,
   height: image.height,
   rgba: image.rgba,
-  title: image.title,
 );
+
+Uint8List _writeArchive(
+  ({List<PdfImageArchivePage> pages, String title}) archive,
+) => PdfImageArchive.writePages(archive.pages, title: archive.title);

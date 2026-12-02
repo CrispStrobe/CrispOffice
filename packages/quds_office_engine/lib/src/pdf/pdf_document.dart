@@ -346,29 +346,19 @@ class PdfDocument {
           );
         }
         final String smask = maskId == null ? '' : '/SMask $maskId 0 R';
-        if (img.jpeg) {
-          objects.add(
-            _PdfObj.rawStream(
-              id,
-              img.bytes,
-              extra:
-                  '/Type /XObject/Subtype /Image/Width ${img.width}'
-                  '/Height ${img.height}/ColorSpace /DeviceRGB'
-                  '/BitsPerComponent 8/Filter /DCTDecode$smask',
-            ),
-          );
-        } else {
-          objects.add(
-            _PdfObj.stream(
-              id,
-              img.bytes,
-              extra:
-                  '/Type /XObject/Subtype /Image/Width ${img.width}'
-                  '/Height ${img.height}/ColorSpace /DeviceRGB'
-                  '/BitsPerComponent 8$smask',
-            ),
-          );
-        }
+        final extra = '/Type /XObject/Subtype /Image/Width ${img.width}'
+            '/Height ${img.height}/ColorSpace /DeviceRGB'
+            '/BitsPerComponent 8$smask';
+        final filter = img.jpeg
+            ? '/Filter /DCTDecode'
+            : img._flateEncoded
+            ? '/Filter /FlateDecode'
+            : '';
+        objects.add(
+          filter.isEmpty
+              ? _PdfObj.stream(id, img.bytes, extra: extra)
+              : _PdfObj.rawStream(id, img.bytes, extra: '$extra$filter'),
+        );
       }
     }
 
@@ -579,11 +569,17 @@ class PdfDocument {
 
     objects.sort((a, b) => a.id - b.id);
     final BytesBuilder body = BytesBuilder(copy: false);
-    body.add(utf8.encode('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n'));
+    var fileCrc = 0;
+    void append(Uint8List bytes) {
+      body.add(bytes);
+      fileCrc = Crc32.compute(bytes, fileCrc);
+    }
+
+    append(utf8.encode('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n'));
     final List<int> offsets = List<int>.filled(nextId, 0);
     for (final _PdfObj obj in objects) {
       offsets[obj.id] = body.length;
-      body.add(obj.serialize());
+      obj.writeTo(append);
     }
     final int xrefAt = body.length;
     final StringBuffer xref = StringBuffer('xref\n0 $nextId\n');
@@ -591,14 +587,13 @@ class PdfDocument {
     for (int i = 1; i < nextId; i++) {
       xref.write('${offsets[i].toString().padLeft(10, '0')} 00000 n \n');
     }
-    body.add(utf8.encode(xref.toString()));
+    append(utf8.encode(xref.toString()));
     final int id1 = Crc32.compute(utf8.encode(title));
-    final int id2 = Crc32.compute(body.toBytes());
     body.add(
       utf8.encode(
         'trailer\n<</Size $nextId/Root $catalogId 0 R/Info $infoId 0 R'
         '/ID [<${id1.toRadixString(16).padLeft(8, '0')}>'
-        '<${id2.toRadixString(16).padLeft(8, '0')}>]>>\n'
+        '<${fileCrc.toRadixString(16).padLeft(8, '0')}>]>>\n'
         'startxref\n$xrefAt\n%%EOF\n',
       ),
     );
@@ -767,7 +762,19 @@ class PdfEmbeddedImage {
     required this.bytes,
     this.jpeg = false,
     this.maskBytes,
-  });
+  }) : _flateEncoded = false;
+
+  /// Stores a losslessly compressed opaque RGB image. Callers preparing pages
+  /// separately can release the decoded pixels before assembling the PDF.
+  PdfEmbeddedImage.flateRgb({
+    required this.name,
+    required this.width,
+    required this.height,
+    required Uint8List rgb,
+  }) : bytes = PdfFlate.compress(rgb),
+       jpeg = false,
+       maskBytes = null,
+       _flateEncoded = true;
 
   /// name API.
   final String name;
@@ -778,7 +785,7 @@ class PdfEmbeddedImage {
   /// height API.
   final int height;
 
-  /// bytes API.
+  /// Samples or compressed image data, according to the constructor used.
   final Uint8List bytes;
 
   /// jpeg API.
@@ -786,6 +793,8 @@ class PdfEmbeddedImage {
 
   /// Soft-mask bytes (`DeviceGray`, same size as [bytes] pixels).
   final Uint8List? maskBytes;
+
+  final bool _flateEncoded;
 }
 
 /// Bookmark entry for the PDF document outline tree.
@@ -930,27 +939,24 @@ class _PdfObj {
   /// Prebuilt object body.
   final Uint8List? encoded;
 
-  /// serialize API.
-  Uint8List serialize() {
+  void writeTo(void Function(Uint8List) append) {
     if (encoded != null) {
-      final BytesBuilder b = BytesBuilder(copy: false);
-      b.add(utf8.encode('$id 0 obj\n'));
-      b.add(encoded!);
-      b.add(utf8.encode('\nendobj\n'));
-      return b.takeBytes();
+      append(utf8.encode('$id 0 obj\n'));
+      append(encoded!);
+      append(utf8.encode('\nendobj\n'));
+      return;
     }
     if (stream == null) {
-      return utf8.encode('$id 0 obj\n$dict\nendobj\n');
+      append(utf8.encode('$id 0 obj\n$dict\nendobj\n'));
+      return;
     }
     final String filter = !applyFlateFilter || extra.contains('/Filter')
         ? ''
         : '/Filter /FlateDecode ';
     final String header =
         '$id 0 obj\n<</Length ${stream!.length}$filter$extra>>\nstream\n';
-    final BytesBuilder b = BytesBuilder(copy: false);
-    b.add(utf8.encode(header));
-    b.add(stream!);
-    b.add(utf8.encode('\nendstream\nendobj\n'));
-    return b.takeBytes();
+    append(utf8.encode(header));
+    append(stream!);
+    append(utf8.encode('\nendstream\nendobj\n'));
   }
 }

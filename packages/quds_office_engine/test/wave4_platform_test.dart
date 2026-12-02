@@ -121,6 +121,29 @@ void main() {
     );
   });
 
+  test('assembles encoded archival pages in order with independent dimensions', () {
+    final landscape = PdfImageArchive.encodePage(
+      width: 10,
+      height: 2,
+      rgba: Uint8List(80),
+    );
+    final portrait = PdfImageArchive.encodePage(
+      width: 2,
+      height: 10,
+      rgba: Uint8List.fromList(List.generate(80, (i) => i % 4 == 3 ? 255 : 0)),
+    );
+    final pdf = PdfFile.open(PdfImageArchive.writePages([portrait, landscape]));
+    expect(pdf.pdfAProfile, 'PDF/A-2B');
+    expect(pdf.pageCount, 2);
+    expect((pdf.pageAt(0).width, pdf.pageAt(0).height), (3.0, 15.0));
+    expect((pdf.pageAt(1).width, pdf.pageAt(1).height), (15.0, 3.0));
+    expect(pdf.displayList(0).ops.whereType<PdfDrawImage>().single.bytes,
+        everyElement(0));
+    expect(pdf.displayList(1).ops.whereType<PdfDrawImage>().single.bytes,
+        everyElement(255));
+    expect(() => PdfImageArchive.writePages([]), throwsFormatException);
+  });
+
   test('optional PptxMediaIo syncs media parts', () {
     final PmlPresentation deck = PmlPresentation(
       slides: <PmlSlide>[

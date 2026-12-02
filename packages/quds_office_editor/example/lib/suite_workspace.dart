@@ -3827,7 +3827,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
           _cmd(
             Icons.archive_outlined,
-            _t('Image to PDF/A…', 'Bild als PDF/A…', 'تحويل صورة إلى PDF/A…'),
+            _t('Images to PDF/A…', 'Bilder als PDF/A…', 'تحويل صور إلى PDF/A…'),
             _fileActionsAvailable ? _exportImageArchive : null,
           ),
         ],
@@ -3872,6 +3872,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     try {
       await studioExportImageArchive(
         isActive: () => mounted,
+        confirmOrder: (images) =>
+            showStudioImageArchiveOrder(_themedContext, images, _t),
         onConvert: () => setState(() => _savePhase = _SavePhase.saving),
         onSaveStage: (stage) {
           if (!mounted) return;
@@ -3887,14 +3889,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _toast(
           error is UnsupportedError
               ? _t(
-                  'Choose an image in sRGB.',
-                  'Wählen Sie ein Bild in sRGB.',
-                  'اختر صورة بألوان sRGB.',
+                  'Choose sRGB images.',
+                  'Wählen Sie Bilder in sRGB.',
+                  'اختر صورًا بألوان sRGB.',
                 )
               : _t(
-                  'Could not export the image as PDF/A.',
-                  'Das Bild konnte nicht als PDF/A exportiert werden.',
-                  'تعذّر تصدير الصورة بصيغة PDF/A.',
+                  'Could not export the images as PDF/A.',
+                  'Die Bilder konnten nicht als PDF/A exportiert werden.',
+                  'تعذّر تصدير الصور بصيغة PDF/A.',
                 ),
         );
       }
