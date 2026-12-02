@@ -46,6 +46,15 @@ OpcPackage _strictWorkbook({required bool uses1904Dates}) {
       <c r="D1" t="d"><v>1900-03-01</v></c>
       <c r="E1" t="inlineStr"><is><t>xmlns="$_strictX"</t></is></c>
       <c r="F1"><f>A1-B1</f><v>0</v></c>
+      <c r="G1" t="d"><v>08:30</v></c>
+      <c r="H1" t="d"><v>08:30:01.250</v></c>
+      <c r="I1" t="d"><v>2025-07-15T08:30</v></c>
+      <c r="J1" t="d"><v>2025-07-15T08:30+02:00</v></c>
+      <c r="K1" t="d"><v>2025-02-29</v></c>
+      <c r="L1" t="d"><v>24:01</v></c>
+      <c r="M1" t="d"><v>2025-07-15T08:60</v></c>
+      <c r="N1"><f>I1-B1+H1</f><v>0</v></c>
+      <c r="O1" t="d"><f>I1</f><v>2025-07-15T08:30</v></c>
     </row>
   </sheetData>
   <hyperlinks><hyperlink ref="E1" r:id="rId1"/></hyperlinks>
@@ -68,9 +77,8 @@ void main() {
     expect(source.kind, OpcPackageKind.sheet);
     final imported = SheetDeserializer().read(source);
     final saved = SheetSerializer().write(imported);
-    final workbook = XmlDocument.parse(
-      saved.getPart(_workbookUri)!.readText(),
-    ).root!;
+    final workbook = XmlDocument.parse(saved.getPart(_workbookUri)!.readText())
+        .root!;
     expect(workbook.namespaceUri, OfficeNamespaces.x);
     expect(workbook.childrenNamed('sheets'), hasLength(1));
     expect(
@@ -99,5 +107,35 @@ void main() {
     final book = SheetDeserializer().read(source);
     expect(book.uses1904Dates, isTrue);
     expect(book.firstSheet.cellA1('B1').value, 45853 - 1462);
+  });
+  test('round-trips Strict time-only and minute-precision date cells', () {
+    final imported = SheetDeserializer().read(
+      _strictWorkbook(uses1904Dates: false),
+    );
+    final sheet = SheetDeserializer()
+        .readBytes(SheetSerializer().writeBytes(imported, recalculate: false))
+        .firstSheet;
+    expect(sheet.cellA1('G1').value, closeTo(510 / 1440, 1e-10));
+    expect(sheet.cellA1('H1').value, closeTo(30601.25 / 86400, 1e-10));
+    expect(sheet.cellA1('I1').value, closeTo(45853 + 510 / 1440, 1e-10));
+    expect(sheet.cellA1('J1').value, closeTo(45853 + 390 / 1440, 1e-10));
+    expect(sheet.cellA1('O1').formula, 'I1');
+    expect(sheet.cellA1('O1').value, closeTo(45853 + 510 / 1440, 1e-10));
+    final calculated = SheetDeserializer()
+        .readBytes(SheetSerializer().writeBytes(imported))
+        .firstSheet;
+    expect(calculated.cellA1('N1').value, closeTo(61201.25 / 86400, 1e-10));
+  });
+
+  test('retains invalid Strict date and time values as text', () {
+    final imported = SheetDeserializer().read(
+      _strictWorkbook(uses1904Dates: false),
+    );
+    final sheet = SheetDeserializer()
+        .readBytes(SheetSerializer().writeBytes(imported))
+        .firstSheet;
+    expect(sheet.cellA1('K1').value, '2025-02-29');
+    expect(sheet.cellA1('L1').value, '24:01');
+    expect(sheet.cellA1('M1').value, '2025-07-15T08:60');
   });
 }

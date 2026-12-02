@@ -103,17 +103,38 @@ String _convertSheetNamespaces(String xml) {
 }
 
 final _isoDate = RegExp(
-  r'^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$',
+  r'^(\d{4})-(\d{2})-(\d{2})(?:T([\d:.]+))?'
+  r'(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$',
 );
+final _isoClock = RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$');
 
 double? _isoDateSerial(String value, bool uses1904Dates) {
-  final fields = _isoDate.firstMatch(value.trim());
+  final text = value.trim();
+  if (_isoClock.hasMatch(text)) {
+    // ISO time-only cells represent a fraction of a day in either epoch.
+    final clock = DateTime.parse('1970-01-01T${text}Z');
+    return clock.microsecondsSinceEpoch / Duration.microsecondsPerDay;
+  }
+  final fields = _isoDate.firstMatch(text);
   if (fields == null) return null;
-  final day = fields[1]!;
-  final clock = fields[2] ?? 'T00:00:00';
-  final zone = fields[3] ?? 'Z';
-  final utc = DateTime.tryParse('$day$clock$zone');
-  if (utc == null) return null;
+  final year = int.parse(fields[1]!);
+  final month = int.parse(fields[2]!);
+  final day = int.parse(fields[3]!);
+  final civil = DateTime.utc(year, month, day);
+  // Dart normalizes out-of-range calendar fields, which would change the
+  // authored value into a different date. Leave malformed values as text.
+  if (year == 0 ||
+      civil.year != year ||
+      civil.month != month ||
+      civil.day != day) {
+    return null;
+  }
+  final clock = fields[4] ?? '00:00:00';
+  if (!_isoClock.hasMatch(clock)) return null;
+  final zone = fields[5] ?? 'Z';
+  final utc = DateTime.parse(
+    '${fields[1]}-${fields[2]}-${fields[3]}T$clock$zone',
+  );
   final epoch = uses1904Dates ? DateTime.utc(1904) : DateTime.utc(1899, 12, 31);
   final distance = utc.difference(epoch);
   final days = distance.inDays;
