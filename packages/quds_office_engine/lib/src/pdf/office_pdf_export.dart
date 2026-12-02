@@ -49,6 +49,12 @@ import 'pdf_worksheet_color_glyphs_stub.dart'
 
 part 'office_pdf_sheet_header.dart';
 
+// The native PDF's Calibri text-position quantization accumulates about one
+// ten-thousandth of an em per glyph. Keep the whole-point widths for layout
+// and use this adjustment when the painted line crosses a clipping edge.
+double _clippedCalibriAdvance(double advance, double size) =>
+    advance > 0 ? math.max(0, advance - size / 10000) : advance;
+
 typedef _SheetLabelRun = ({
   String text,
   double size,
@@ -4280,13 +4286,19 @@ abstract final class OfficePdfExport {
                   );
                 }
 
-                final color = conditional.fontRgb ?? shown.color;
+                // Excel applies conditional font formatting on the page
+                // with the source cell. A spill into a continuation band
+                // keeps the label's authored font and run colors.
+                final conditionalFontColor = anchor < firstCol && merge == null
+                    ? null
+                    : conditional.fontRgb;
+                final color = conditionalFontColor ?? shown.color;
                 final rich = richLabelRuns(
                   stored,
                   shown.text,
                   scale,
                   shown.color,
-                  conditionalColor: conditional.fontRgb,
+                  conditionalColor: conditionalFontColor,
                 );
                 final styles = book.styles;
                 final trailingSpacer =
@@ -4604,6 +4616,18 @@ abstract final class OfficePdfExport {
                   }
                   final quantizeClippedAptosAdvances =
                       usesAptosPrintAdvances && !preserveLabel;
+                  final quantizeClippedCalibriAdvances =
+                      nativePlain &&
+                      !rtl &&
+                      !splitLabel &&
+                      native15PointCalibriGrid &&
+                      vertical == SmlVAlign.top &&
+                      scale == 1 &&
+                      family == 'calibri' &&
+                      size == 11 &&
+                      shown.number == null &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      runX + paintedWidth > inkRight;
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
@@ -4647,6 +4671,8 @@ abstract final class OfficePdfExport {
                           ? (gridAdvance * 1000 / run.size).round() *
                                 run.size /
                                 1000
+                          : quantizeClippedCalibriAdvances
+                          ? _clippedCalibriAdvance(gridAdvance, run.size)
                           : gridAdvance;
                       final x = runX;
                       runX += advance;
@@ -4965,7 +4991,7 @@ abstract final class OfficePdfExport {
                         ? y + size
                         : y + spanH - bottomInset,
                     size,
-                    conditional.fontRgb ?? shown.color,
+                    color,
                     maxWidth: textSpan - leftInset - rightInset,
                     nativeScale: native ? scale : null,
                     align: align,
@@ -7557,11 +7583,8 @@ class _PageSink {
             !rtl &&
             cx + line.width > oversizedCalibriClipRight;
         double paintAdvance(ShapedGlyph glyph, _SheetLabelRun? style) {
-          if (crossesPrinterEdge && glyph.advance > 0) {
-            // The native PDF's Calibri text-position quantization accumulates
-            // about one ten-thousandth of an em per glyph on long lines.
-            // Account for that drift before the printer clips the final glyph.
-            return glyph.advance - size / 10000;
+          if (crossesPrinterEdge) {
+            return _clippedCalibriAdvance(glyph.advance, size);
           }
           final glyphSize = style?.size ?? size;
           if (!quantizeCenteredMerge || glyphSize <= 0) return glyph.advance;

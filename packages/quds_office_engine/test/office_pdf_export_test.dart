@@ -5827,46 +5827,51 @@ void main() {
     );
   });
 
-  test('oversized Calibri print lines retain subpoint clipping positions', () {
-    final styles = SmlStyleSheet.parse('''
+  for (final wrap in [false, true]) {
+    test(
+      'Calibri print lines retain subpoint clipping positions (wrap=$wrap)',
+      () {
+        final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment wrapText="1"/></xf></cellXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment wrapText="${wrap ? 1 : 0}" ${wrap ? '' : 'vertical="top"'}/></xf></cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    final sheet = SmlWorksheet(name: 'Wide', sheetId: 1)
-      ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: .7)
-      ..printArea = SmlRange.parse('A1')
-      ..setColumnWidth(0, 1000)
-      ..cellA1('A1').value = 'A' * 105;
-    final face = SfntFont.parse(
-      File(
-        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-      ).readAsBytesSync(),
+        final sheet = SmlWorksheet(name: 'Wide', sheetId: 1)
+          ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: .7)
+          ..printArea = SmlRange.parse('A1')
+          ..setColumnWidth(0, wrap ? 1000 : 160)
+          ..cellA1('A1').value = 'A' * 105;
+        final face = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
+        final pdf = PdfFile.open(
+          OfficePrint.workbook(
+            SmlWorkbook(sheets: [sheet], styles: styles),
+            fonts: OfficeFontSet(
+              primary: face,
+              faces: [OfficeFontFace(font: face, family: 'Calibri')],
+            ),
+          ),
+        );
+        final glyphs = pdf
+            .displayList(0)
+            .ops
+            .whereType<PdfDrawText>()
+            .where((mark) => mark.text == 'A');
+        final first = glyphs.first;
+        final eleventh = glyphs.elementAt(10);
+        final advance = FontMetrics(
+          font: face,
+          fontSizePoints: 11,
+        ).characterWidth(0x41).round();
+        expect(eleventh.x - first.x, closeTo(advance * 10 - .011, .001));
+      },
     );
-    final pdf = PdfFile.open(
-      OfficePrint.workbook(
-        SmlWorkbook(sheets: [sheet], styles: styles),
-        fonts: OfficeFontSet(
-          primary: face,
-          faces: [OfficeFontFace(font: face, family: 'Calibri')],
-        ),
-      ),
-    );
-    final glyphs = pdf
-        .displayList(0)
-        .ops
-        .whereType<PdfDrawText>()
-        .where((mark) => mark.text == 'A');
-    final first = glyphs.first;
-    final eleventh = glyphs.elementAt(10);
-    final advance = FontMetrics(
-      font: face,
-      fontSizePoints: 11,
-    ).characterWidth(0x41).round();
-    expect(eleventh.x - first.x, closeTo(advance * 10 - .011, .001));
-  });
+  }
 
   test('snapped A4 band edges retain clipped Aptos ink', () {
     final styles = SmlStyleSheet.parse("""
@@ -6055,7 +6060,17 @@ void main() {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
       ..pageSetup = SmlPageSetup(printGridlines: true);
     const label = 'One long heading with an allocation reference and a clerk';
-    sheet.cellA1('A1').value = label;
+    sheet.cellA1('A1')
+      ..value = label
+      ..fontRgb = '334455';
+    sheet.conditionalFormats.add(
+      SmlConditionalRule(
+        range: SmlRange.parse('A1'),
+        kind: SmlConditionalKind.contains,
+        formula: 'long',
+        fontRgb: '006100',
+      ),
+    );
     for (var col = 0; col < 8; col++) {
       sheet.setColumnWidth(col, 64);
     }
@@ -6076,6 +6091,15 @@ void main() {
     expect(pageText(0), isNot(contains('clerk')));
     expect(pageText(pdf.pageCount - 1), contains('clerk'));
     expect(pageText(pdf.pageCount - 1), isNot(contains('One long')));
+    Set<int> textColors(int index) => pdf
+        .displayList(index)
+        .ops
+        .whereType<PdfDrawText>()
+        .map((mark) => mark.color)
+        .toSet();
+    expect(textColors(0), contains(0xFF006100));
+    expect(textColors(pdf.pageCount - 1), contains(0xFF334455));
+    expect(textColors(pdf.pageCount - 1), isNot(contains(0xFF006100)));
 
     final grid = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
     final gridCommands = String.fromCharCodes(grid);
