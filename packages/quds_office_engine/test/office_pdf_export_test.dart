@@ -2207,6 +2207,103 @@ void main() {
     }
   });
 
+  test('native centered labels keep their center across print bands', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0"/>
+    <xf fontId="0" applyAlignment="1"><alignment horizontal="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Spill', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 100 * 4 / 3)
+      ..setColumnWidth(1, 40 * 4 / 3)
+      ..setColumnWidth(2, 100 * 4 / 3)
+      ..cellA1('A2').value = 'Left band'
+      ..cellA1('C2').value = 'Right band';
+    const label = 'LEFT MMMM MID MMMM RIGHT';
+    sheet.cellA1('B1')
+      ..value = label
+      ..styleIndex = 1
+      ..horizontalAlign = SmlHAlign.center
+      ..fontSize = 10;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+    final bytes = OfficePrint.workbook(
+      book,
+      fonts: fonts,
+      options: const PdfSheetPrintOptions(
+        useWorksheetPageSetup: true,
+        paperOverride: (width: 140, height: 300),
+        marginOverride: 10,
+      ),
+    );
+    final pdf = PdfFile.open(bytes);
+    final pages = List.generate(pdf.pageCount, pdf.displayList);
+    expect(
+      pdf.pageCount,
+      3,
+      reason: [
+        for (final page in pages)
+          [for (final run in page.runs) (run.text, run.x, run.y)],
+      ].toString(),
+    );
+    final y = pages[1].runs.singleWhere((run) => run.text.contains('MID')).y;
+    final fragments = [
+      for (final page in pages)
+        [
+          for (final run in page.runs)
+            if ((run.y - y).abs() < .01) run,
+        ],
+    ];
+    expect(fragments.map((runs) => runs.map((run) => run.text).join()), [
+      contains('LEFT'),
+      contains('MID'),
+      contains('RIGHT'),
+    ]);
+    double columnWidth(int col) =>
+        (book.firstSheet.unchangedNativeColumnWidth(col)! * 6).roundToDouble();
+    int advance(String text) => text.runes.fold(
+      0,
+      (width, cp) =>
+          width +
+          (face.advanceWidth(face.glyphIdFor(cp)) * 10 / face.unitsPerEm)
+              .round(),
+    );
+    final startOfLabel =
+        10 + columnWidth(0) + (columnWidth(1) - advance(label)) / 2;
+    var bandOffset = 0.0;
+    for (final (column, page) in pages.indexed) {
+      final fragment = fragments[column].first;
+      final index = label.indexOf(fragment.text);
+      expect(index, isNonNegative);
+      expect(
+        fragment.x + bandOffset,
+        closeTo(startOfLabel + advance(label.substring(0, index)), .01),
+      );
+      final clip = page.ops.whereType<PdfClipPath>().first;
+      expect(clip.points[0].x, closeTo(10, .01));
+      expect(clip.points[1].x, closeTo(10 + columnWidth(column), .01));
+      bandOffset += columnWidth(column);
+    }
+  });
+
   test('centered split merges use font-space advances when painting', () {
     final face = SfntFont.parse(
       File(

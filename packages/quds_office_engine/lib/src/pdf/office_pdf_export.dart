@@ -3944,6 +3944,62 @@ abstract final class OfficePdfExport {
       // falls beyond the inferred one-page print range.
       colBands.removeRange(fitWidth, colBands.length);
     }
+    final centeredContinuations = <int, Map<int, ({int first, int last})>>{};
+    if (useGridOrigin && area == null && !rtl && !fit && colBands.length > 1) {
+      for (final cell in sheet.allCells) {
+        final SmlCellRef ref = cell.ref;
+        if (!cell.hasContent ||
+            cell.horizontalAlign != SmlHAlign.center ||
+            cell.type == SmlCellType.error ||
+            ref.col < minCol ||
+            ref.col > maxCol ||
+            ref.row < minRow ||
+            ref.row > maxRow ||
+            sheet.isColumnHidden(ref.col) ||
+            rowHidden(ref.row) ||
+            sheet.mergeAtRef(ref) != null ||
+            cell.richString != null) {
+          continue;
+        }
+        final shown = _sheetDisplay(book, sheet, cell);
+        if (shown.text.isEmpty ||
+            shown.number != null ||
+            !nativeInlineLabel(cell, shown.text)) {
+          continue;
+        }
+        final size = cell.fontSize * scale;
+        final width = worksheetRunWidth(
+          plainLabelRun(cell, shown.text, size, shown.color),
+          scale,
+        );
+        final local = ref.col - minCol;
+        final insets = textFormatInsets(cell, size, scale);
+        final leftEdge =
+            columnOffsets[local] +
+            (colPts[local] - width + insets.leading - insets.trailing) / 2;
+        final rightEdge = leftEdge + width;
+        final fill = cellFill(ref.col, ref.row, cell);
+        var first = ref.col;
+        var last = ref.col;
+        while (first > minCol &&
+            leftEdge < columnOffsets[first - minCol] + cellInset &&
+            !blocksOverflow(first - 1, ref.row, fill)) {
+          first--;
+        }
+        while (last < maxCol &&
+            rightEdge > columnOffsets[last - minCol + 1] - cellInset &&
+            !blocksOverflow(last + 1, ref.row, fill)) {
+          last++;
+        }
+        if (_sheetBandIndex(colBands, first - minCol) !=
+            _sheetBandIndex(colBands, last - minCol)) {
+          (centeredContinuations[ref.row] ??= {})[ref.col] = (
+            first: first,
+            last: last,
+          );
+        }
+      }
+    }
     final double headingReserve = showHeadings
         ? math.max(12.0, rowPts.isEmpty ? 16.0 : rowPts.first)
         : 0;
@@ -4151,6 +4207,11 @@ abstract final class OfficePdfExport {
       for (final row in labelOverflow.entries) {
         for (final end in row.value.values) {
           mark(end, row.key);
+        }
+      }
+      for (final row in centeredContinuations.entries) {
+        for (final span in row.value.values) {
+          mark(span.last, row.key);
         }
       }
       for (final rule in sheet.paintedConditionalFormats) {
@@ -4771,6 +4832,9 @@ abstract final class OfficePdfExport {
             }
             final overflowingLabels = <void Function()>[];
             final rowOverflow = labelOverflow[r] ?? const <int, int>{};
+            final rowCentered =
+                centeredContinuations[r] ??
+                const <int, ({int first, int last})>{};
             // A label spilling across an empty cell covers its internal
             // vertical gridline. Keep the outside border on each page.
             final coveredGridBoundaries = <int>{
@@ -4786,6 +4850,11 @@ abstract final class OfficePdfExport {
             for (final c in [
               for (final spill in rowOverflow.entries)
                 if (spill.key < firstCol && spill.value >= firstCol) spill.key,
+              for (final spill in rowCentered.entries)
+                if ((spill.key < firstCol || spill.key > lastCol) &&
+                    spill.value.first <= lastCol &&
+                    spill.value.last >= firstCol)
+                  spill.key,
               for (var col = firstCol; col <= lastCol; col++) col,
             ]) {
               final SmlMerge? merge = sheet.mergeAt(c, r);
@@ -4841,7 +4910,7 @@ abstract final class OfficePdfExport {
                 sink.canvas.save();
                 clipToBand();
               }
-              if (c >= firstCol) {
+              if (c >= firstCol && c <= lastCol) {
                 paintCellFrame(
                   x,
                   y,
@@ -4954,7 +5023,8 @@ abstract final class OfficePdfExport {
               final splitLabel =
                   splitMerge ||
                   splitMergeRows ||
-                  (end != null && (anchor < firstCol || end > lastCol));
+                  (end != null && (anchor < firstCol || end > lastCol)) ||
+                  rowCentered.containsKey(anchor);
               final rawInset = size * 0.28;
               final family = book.styles
                   ?.familyAt(stored.styleIndex)
@@ -4978,8 +5048,8 @@ abstract final class OfficePdfExport {
                 math.max(2 * cellInset, printInset),
                 merge == null || merge.r0 == merge.r1 ? rowInset : 0,
               );
-              var labelFirstCol = anchor;
-              var labelLastCol = anchor;
+              var labelFirstCol = rowCentered[anchor]?.first ?? anchor;
+              var labelLastCol = rowCentered[anchor]?.last ?? anchor;
               // Keep a centered label aligned within its original cell
               // while allowing its ink to cross adjacent empty cells.
               if (authoredRows &&
@@ -5060,7 +5130,8 @@ abstract final class OfficePdfExport {
                 // Excel applies conditional font formatting on the page
                 // with the source cell. A spill into a continuation band
                 // keeps the label's authored font and run colors.
-                final conditionalFontColor = anchor < firstCol && merge == null
+                final conditionalFontColor =
+                    (anchor < firstCol || anchor > lastCol) && merge == null
                     ? null
                     : conditional.fontRgb;
                 final color = conditionalFontColor ?? shown.color;
