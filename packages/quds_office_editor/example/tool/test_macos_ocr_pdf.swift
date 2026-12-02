@@ -1,5 +1,5 @@
 // Run on macOS with:
-// xcrun swiftc ../macos/Runner/MailOcr{Worker,Process}.swift test_macos_ocr_pdf.swift -o <test-binary>
+// xcrun swiftc ../macos/Runner/{MailOcrWorker,MailOcrProcess,PdfOcrTable}.swift test_macos_ocr_pdf.swift -o <test-binary>
 import CoreGraphics
 import CoreText
 import Foundation
@@ -59,7 +59,59 @@ struct MailOcrPdfTest {
     testWordRanges()
     testSkewedBaseline()
     testReadingOrder()
+    testTableLayout()
     print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
+  }
+
+  private static func testTableLayout() {
+    let width = 300
+    let height = 220
+    let columns = [20, 120, 205, 280]
+    let rows = [40, 78, 115, 153, 191]
+    var bitmap = [UInt8](repeating: 255, count: width * height * 4)
+    func ink(_ x: Int, _ y: Int) {
+      let offset = (y * width + x) * 4
+      bitmap[offset] = 0
+      bitmap[offset + 1] = 0
+      bitmap[offset + 2] = 0
+    }
+    for y in rows {
+      for x in columns.first!...columns.last! { ink(x, y) }
+    }
+    // Horizontal rules alone are not sufficient evidence for a table.
+    func detect() -> [PdfOcrTable] {
+      bitmap.withUnsafeBufferPointer {
+        PdfOcrTable.detect(pixels: $0.baseAddress!, width: width, height: height)
+      }
+    }
+    precondition(detect().isEmpty)
+    for x in columns {
+      for y in rows.first!...rows.last! { ink(x, y) }
+    }
+    let tables = detect()
+    precondition(tables.count == 1 && tables[0].columns == columns && tables[0].rows == rows)
+    let lines: [(text: String, bounds: CGRect)] = [
+      ("Heading", CGRect(x: 25, y: 4, width: 250, height: 20)),
+      ("Item", CGRect(x: 25, y: 48, width: 28, height: 14)),
+      ("Zürich", CGRect(x: 25, y: 87, width: 48, height: 14)),
+      ("Paris", CGRect(x: 25, y: 124, width: 36, height: 14)),
+      ("Count", CGRect(x: 130, y: 50, width: 36, height: 14)),
+      ("42", CGRect(x: 130, y: 127, width: 24, height: 14)),
+      ("Code", CGRect(x: 220, y: 52, width: 32, height: 14)),
+      ("A7", CGRect(x: 220, y: 90, width: 20, height: 14)),
+      ("Footer", CGRect(x: 24, y: 193, width: 245, height: 14)),
+    ]
+    let ltr = PdfOcrLayout.arrange(lines, tables: tables, rightToLeft: false,
+                                   pageOrder: MailOcrWorker.readingOrder)
+    precondition(ltr.order == [0, 1, 4, 6, 2, 7, 3, 5, 8])
+    precondition(ltr.text == "Heading\nItem\tCount\tCode\nZürich\t\tA7\nParis\t42\t\n\t\t\nFooter")
+    precondition(ltr.tables == ["Item\tCount\tCode\nZürich\t\tA7\nParis\t42\t\n\t\t"])
+    let rtl = PdfOcrLayout.arrange(lines, tables: tables, rightToLeft: true,
+                                   pageOrder: MailOcrWorker.readingOrder)
+    precondition(rtl.order == [0, 6, 4, 1, 7, 2, 5, 3, 8])
+    let merged = lines + [("Merged", CGRect(x: 57, y: 161, width: 165, height: 20))]
+    precondition(PdfOcrLayout.arrange(merged, tables: tables, rightToLeft: false,
+                                       pageOrder: MailOcrWorker.readingOrder).tables.isEmpty)
   }
 
   private static func testSkewedBaseline() {

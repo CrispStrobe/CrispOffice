@@ -39,6 +39,7 @@ xcrun clang++ -O2 -std=c++17 -target arm64-apple-macos13.0 -I "$headers" \
   -c "$tool/MailLineOcr.cpp" -o "$headers/MailLineOcr.o"
 xcrun swiftc -O -target arm64-apple-macos13.0 -DMAIL_OCR_HELPER \
   "$tool/../macos/Runner/MailOcrProcess.swift" \
-  "$tool/../macos/Runner/MailOcrWorker.swift" "$tool/MailOcrHelperMain.swift" \
+  "$tool/../macos/Runner/MailOcrWorker.swift" "$tool/../macos/Runner/PdfOcrTable.swift" \
+  "$tool/MailOcrHelperMain.swift" \
   "$headers/MailLineOcr.o" -L "$frameworks" -lcrispembed -lc++ -licucore \
   -Xlinker -rpath -Xlinker '@loader_path/../Frameworks' -o "$helper"

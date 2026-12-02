@@ -291,7 +291,8 @@ void main() {
             if (page == 1) {
               return '{"text":"Scanned page","lines":[{"text":"Scanned page",'
                   '"x":10,"y":20,"dx":60,"dy":0,"height":14,'
-                  '"words":[{"start":0.1,"end":0.6},{"start":0.7,"end":1}]}]}';
+                  '"words":[{"start":0.1,"end":0.6},{"start":0.7,"end":1}]}],'
+                  '"tables":["Item\\tCount\\nPaper\\t42"]}';
             }
             running.complete();
             await interrupted.future;
@@ -349,6 +350,7 @@ void main() {
       expect(recognized.single.$2?.text, 'Scanned page');
       expect(recognized.single.$2?.lines.single.dx, 60);
       expect(recognized.single.$2?.lines.single.words?.last.start, 0.7);
+      expect(recognized.single.$2?.tables, ['Item\tCount\nPaper\t42']);
       expect(await File(snapshot!).parent.exists(), isFalse);
       expect(model.scanReserved, isFalse);
       await model.removePackage('pdf-only');

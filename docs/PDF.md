@@ -522,9 +522,14 @@ Ambiguous gaps and right-to-left text use line
 placement. For clearly separated columns, the OCR transcript and PDF text
 stream follow column order and retain spanning headings and footers.
 
-Tables, more complex page layouts, and PDF/A conformance testing remain
-roadmap items. The copy adds a PDF revision, which can affect certification
-of signed documents.
+Clearly ruled scanned tables are read across each row. OCR preserves empty
+cells and tabs in the transcript. **Save table…** exports one detected table
+as a UTF-8 TSV file. The searchable PDF carries the recognized cells in row
+order with their page positions.
+
+Borderless or irregular tables, more complex page layouts, and PDF/A
+conformance testing remain roadmap items. The copy adds a PDF revision,
+which can affect certification of signed documents.
 
 ### 8.3 Out of Phase 6
 

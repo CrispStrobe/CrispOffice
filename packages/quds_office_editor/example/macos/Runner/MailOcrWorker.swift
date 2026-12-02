@@ -19,6 +19,7 @@ private final class RasterOcrLines {
   }
 
   var entries: [Line] = []
+  var tables: [PdfOcrTable] = []
 }
 
 #if MAIL_OCR_HELPER
@@ -210,14 +211,17 @@ final class MailOcrWorker {
       let inverse = page.getDrawingTransform(.cropBox, rect: size, rotate: 0,
                                              preserveAspectRatio: true).inverted()
       let hasExistingText = existing?.string?.isEmpty == false
-      let order = Self.readingOrder(recognized.entries.map(\.bounds), rightToLeft: visualRtl)
-      var transcript: [String] = []
-      let lines = order.compactMap { index -> PdfOcrPositionedLine? in
-        let line = recognized.entries[index]
+      let entries = recognized.entries.compactMap { line -> (line: RasterOcrLines.Line, text: String)? in
         guard let text = Self.normalizeLine(line.text, visualRtl: tesseract && visualRtl) else {
           return nil
         }
-        transcript.append(text)
+        return (line, text)
+      }
+      let layout = PdfOcrLayout.arrange(entries.map { (text: $0.text, bounds: $0.line.bounds) },
+                                          tables: recognized.tables, rightToLeft: visualRtl,
+                                          pageOrder: Self.readingOrder)
+      let lines = layout.order.compactMap { index -> PdfOcrPositionedLine? in
+        let (line, text) = entries[index]
         let bounds = line.bounds
         let raster = CGRect(x: bounds.minX, y: size.height - bounds.maxY,
                             width: bounds.width, height: bounds.height)
@@ -241,8 +245,17 @@ final class MailOcrWorker {
                                     height: height * (line.baseline?.height ?? 0.85),
                                     words: visualRtl ? nil : line.words)
       }
-      let orderedText = Self.bounded(transcript.joined(separator: "\n"), limit: Self.pdfTextUnits)
-      return PdfOcrPageResponse(text: orderedText ?? scanned, lines: lines)
+      let orderedText = Self.bounded(layout.text, limit: Self.pdfTextUnits,
+                                     preserveTabs: !layout.tables.isEmpty)
+      var remainingTableUnits = Self.pdfTextUnits
+      let tables = layout.tables.filter {
+        let count = $0.utf16.count
+        guard count <= remainingTableUnits else { return false }
+        remainingTableUnits -= count
+        return true
+      }
+      return PdfOcrPageResponse(text: orderedText ?? scanned, lines: lines,
+                                tables: tables.isEmpty ? nil : tables)
     }
     guard let text = existing?.string,
           let bounded = Self.bounded(text, limit: Self.pdfTextUnits) else { return nil }
@@ -494,6 +507,7 @@ final class MailOcrWorker {
         if lineModel != nil { lineFiles = files }
       }
       guard let lineModel else { return nil }
+      lines?.tables = PdfOcrTable.detect(pixels: pixels, width: image.width, height: image.height)
       output = lineOcrRecognize(lineModel, pixels, width, height, pdfPage ? 1 : 0, &length,
                                 lines == nil ? nil : collectOcrLine,
                                 lines.map { Unmanaged.passUnretained($0).toOpaque() })
@@ -530,9 +544,10 @@ final class MailOcrWorker {
     return bounded(value)
   }
 
-  private static func bounded(_ value: String, limit: Int = maxTextUnits) -> String? {
+  private static func bounded(_ value: String, limit: Int = maxTextUnits,
+                              preserveTabs: Bool = false) -> String? {
     let normalized = value.replacingOccurrences(of: "\0", with: "")
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: preserveTabs ? .newlines : .whitespacesAndNewlines)
     if normalized.isEmpty { return nil }
     var prefix = String()
     var units = 0

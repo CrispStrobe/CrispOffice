@@ -36,11 +36,14 @@ class StudioPdfOcrDialog extends StatefulWidget {
   State<StudioPdfOcrDialog> createState() => _StudioPdfOcrDialogState();
 }
 
+typedef _RecognizedTable = ({int page, int number, String text});
+
 class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
   late final _pages = TextEditingController(text: '${widget.currentPage + 1}');
   final _output = TextEditingController();
   final _recognized = <String>[];
   final _positioned = <int, List<PdfOcrLine>>{};
+  final _tables = <_RecognizedTable>[];
   Uint8List? _snapshot;
   String? _packageId;
   String? _message;
@@ -113,6 +116,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
       _total = pages.length;
       _recognized.clear();
       _positioned.clear();
+      _tables.clear();
       _snapshot = null;
       _output.clear();
     });
@@ -132,6 +136,11 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
           final text = result?.text;
           if (result != null && result.lines.isNotEmpty) {
             _positioned[page] = result.lines;
+          }
+          if (result != null) {
+            for (final (index, table) in result.tables.indexed) {
+              _tables.add((page: page + 1, number: index + 1, text: table));
+            }
           }
           if (text != null && text.isNotEmpty) {
             final number = page + 1;
@@ -178,7 +187,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
     }
   }
 
-  Future<void> _save({bool pdf = false}) async {
+  Future<void> _save({bool pdf = false, _RecognizedTable? table}) async {
     setState(() => _saving = true);
     try {
       final stem = widget.name.replaceFirst(
@@ -186,6 +195,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
         '',
       );
       final Uint8List bytes;
+      final String fileName;
       if (pdf) {
         await StudioFiles.installBundledAssets();
         final font = StudioFiles.bundledFont('LiberationSans-Regular.ttf');
@@ -195,13 +205,18 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
           lines: _positioned,
           font: font,
         ));
+        fileName = '$stem-searchable.pdf';
+      } else if (table != null) {
+        bytes = utf8.encode('${table.text}\n');
+        fileName = '$stem-page-${table.page}-table-${table.number}.tsv';
       } else {
         bytes = utf8.encode(_output.text);
+        fileName = '$stem-ocr.txt';
       }
       if (!mounted) return;
       await StudioFiles.save(
         bytes: bytes,
-        fileName: pdf ? '$stem-searchable.pdf' : '$stem-ocr.txt',
+        fileName: fileName,
         ensureExtension: true,
         sourcePath: pdf ? widget.sourcePath : null,
       );
@@ -404,6 +419,39 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
                 child: Text(_t('Save text…', 'Text speichern…', 'حفظ النص…')),
               ),
             ],
+            if (!_running && _tables.isNotEmpty)
+              PopupMenuButton<_RecognizedTable>(
+                key: const ValueKey('pdf-ocr-save-table'),
+                enabled: !_saving,
+                tooltip: _t(
+                  'Save table as TSV',
+                  'Tabelle als TSV speichern',
+                  'حفظ الجدول بصيغة TSV',
+                ),
+                onSelected: (table) => _save(table: table),
+                itemBuilder: (context) => [
+                  for (final table in _tables)
+                    PopupMenuItem(
+                      value: table,
+                      child: Text(
+                        _t(
+                          'Page ${table.page} · Table ${table.number}',
+                          'Seite ${table.page} · Tabelle ${table.number}',
+                          'الصفحة ${table.page} · الجدول ${table.number}',
+                        ),
+                      ),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Text(
+                    _t('Save table…', 'Tabelle speichern…', 'حفظ الجدول…'),
+                  ),
+                ),
+              ),
             if (!_running && _snapshot != null && _positioned.isNotEmpty)
               FilledButton.tonal(
                 key: const ValueKey('pdf-ocr-save-searchable'),

@@ -1,11 +1,35 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_studio/studio_ocr_model.dart';
 import 'package:quds_office_studio/studio_pdf_ocr.dart';
 import 'package:quds_office_studio/studio_strings.dart';
+
+class _TablePicker extends FilePicker {
+  _TablePicker(this.path);
+  final String path;
+  String? name;
+  List<String>? extensions;
+
+  @override
+  Future<String?> saveFile({
+    String? dialogTitle,
+    String? fileName,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Uint8List? bytes,
+    bool lockParentWindow = false,
+  }) async {
+    name = fileName;
+    extensions = allowedExtensions;
+    return path;
+  }
+}
 
 class _PdfModel extends StudioOcrModel {
   final started = Completer<void>();
@@ -60,6 +84,7 @@ class _PdfModel extends StudioOcrModel {
     expect(await readBytes(), [1, 2]);
     onPage(requested.first, (
       text: 'Meeting in Zürich',
+      tables: ['City\tCount\nZürich\t42', 'Item\tCount\tCode\nPaper\t\tA71'],
       lines: [
         (
           text: 'Meeting in Zürich',
@@ -139,5 +164,26 @@ void main() {
       find.byKey(const ValueKey('pdf-ocr-save-searchable')),
       findsOneWidget,
     );
+    final directory = Directory.systemTemp.createTempSync('pdf-table-export-');
+    final saved = File('${directory.path}/table.tsv');
+    final picker = _TablePicker('${directory.path}/table');
+    FilePicker.platform = picker;
+    addTearDown(() {
+      FilePicker.platform = FilePickerIO();
+      directory.deleteSync(recursive: true);
+    });
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('pdf-ocr-save-table')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Page 2 · Table 2'));
+      await tester.pumpAndSettle();
+      for (var attempt = 0; attempt < 50; attempt++) {
+        if (await saved.exists() && await saved.length() > 0) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    expect(picker.name, 'sample-page-2-table-2.tsv');
+    expect(picker.extensions, ['tsv']);
+    expect(saved.readAsStringSync(), 'Item\tCount\tCode\nPaper\t\tA71\n');
   });
 }

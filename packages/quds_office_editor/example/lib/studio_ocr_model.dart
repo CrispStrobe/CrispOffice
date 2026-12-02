@@ -7,7 +7,11 @@ import 'studio_ocr_model_stub.dart'
 
 final studioOcrModel = platform.createStudioOcrModel();
 
-typedef StudioPdfOcrPage = ({String text, List<PdfOcrLine> lines});
+typedef StudioPdfOcrPage = ({
+  String text,
+  List<PdfOcrLine> lines,
+  List<String> tables,
+});
 
 const studioOcrModelId = 'lightonocr-2-q4';
 const studioOcrModelTitle = 'LightOnOCR 2 (Q4)';

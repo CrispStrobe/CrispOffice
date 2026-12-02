@@ -4,6 +4,13 @@ import Foundation
 struct PdfOcrPageResponse: Codable {
   let text: String
   let lines: [PdfOcrPositionedLine]
+  let tables: [String]?
+
+  init(text: String, lines: [PdfOcrPositionedLine], tables: [String]? = nil) {
+    self.text = text
+    self.lines = lines
+    self.tables = tables
+  }
 }
 
 struct PdfOcrPositionedLine: Codable {

@@ -442,7 +442,11 @@ class NativeStudioOcrModel extends StudioOcrModel {
         },
       ));
     }
-    return (text: page['text'] as String, lines: lines);
+    return (
+      text: page['text'] as String,
+      lines: lines,
+      tables: (page['tables'] as List<dynamic>?)?.cast<String>() ?? const [],
+    );
   }
 
   Future<String?> _recognize(
