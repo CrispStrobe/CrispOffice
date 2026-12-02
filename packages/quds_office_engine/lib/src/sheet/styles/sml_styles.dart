@@ -600,10 +600,13 @@ class SmlStyleSheet {
           onFailure: (_) => 'en_US',
         ) ??
         'en_US';
-    if (numFmtId == 14 && code == _builtIn[14]) {
-      return value is num && value.isFinite
-          ? _formatRegionalShortDate(value.toDouble(), verified, uses1904Dates)
-          : value?.toString() ?? '';
+    if ((numFmtId == 14 || numFmtId == 22) && code == _builtIn[numFmtId]) {
+      if (value is! num || !value.isFinite) return value?.toString() ?? '';
+      final serial = value.toDouble();
+      final date = _formatRegionalShortDate(serial, verified, uses1904Dates);
+      if (numFmtId == 14) return date;
+      final clock = _numberFormatCalendar(serial, uses1904Dates).date;
+      return '$date ${DateFormat.Hm(verified).format(clock)}';
     }
     final symbols = NumberFormat.decimalPattern(verified).symbols;
     return applyNumberFormat(
@@ -2331,6 +2334,7 @@ const Map<int, String> _builtIn = <int, String>{
   15: 'd-mmm-yy',
   16: 'd-mmm',
   17: 'mmm-yy',
+  22: 'm/d/yy h:mm',
   49: '@',
   164: '"\$"#,##0.00',
 };

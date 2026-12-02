@@ -4346,7 +4346,7 @@ abstract final class OfficePdfExport {
                     ? rich
                     : const <_SheetLabelRun>[];
                 if (!wrap && runs.isNotEmpty) {
-                  final blankDigits = nativeNumeric && shown.number == 0
+                  var blankDigits = nativeNumeric && shown.number == 0
                       ? styles?.zeroDigitSpacingAt(stored.styleIndex)
                       : null;
                   final digitSpacing = blankDigits == null
@@ -4389,11 +4389,36 @@ abstract final class OfficePdfExport {
                           scale,
                         );
                   }
+                  final numberFormat = styles?.numberFormatCodeAt(
+                    stored.styleIndex,
+                  );
+                  var overflowHashes = false;
+                  if (nativeNumeric &&
+                      width > available &&
+                      numberFormat != null &&
+                      numberFormat != 'General') {
+                    // Excel centers a row of hashes when a fixed number
+                    // format cannot fit, keeping five print points clear.
+                    final hashAdvance = worksheetGlyphAdvance(
+                      runs.single,
+                      0x23,
+                      scale,
+                    );
+                    if (hashAdvance > 0) {
+                      final count =
+                          ((textSpan - 5 * scale + 1e-9) / hashAdvance)
+                              .floor()
+                              .clamp(1, 16384);
+                      runs = [plainLabelRun(stored, '#' * count, size, color)];
+                      width = count * hashAdvance;
+                      blankDigits = null;
+                      overflowHashes = true;
+                    }
+                  }
                   if (nativeNumeric &&
                       (width > available || shown.number!.abs() >= 1e11) &&
                       styles != null &&
-                      styles.numberFormatCodeAt(stored.styleIndex) ==
-                          'General') {
+                      numberFormat == 'General') {
                     final whole = _sheetGeneralInteger.hasMatch(shown.text);
                     final decimalExample = styles.format(
                       0.5,
@@ -4445,7 +4470,10 @@ abstract final class OfficePdfExport {
                         _TextAlign.center => slack / 2,
                         _ => 0,
                       };
-                  if (fittedCenteredMerge) {
+                  if (overflowHashes) {
+                    runX =
+                        x + ((textSpan - width) / (2 * scale)).floor() * scale;
+                  } else if (fittedCenteredMerge) {
                     runX = (runX / scale + 1e-9).floor() * scale;
                   }
                   final paintedWidth =
@@ -4657,7 +4685,7 @@ abstract final class OfficePdfExport {
                     }
 
                     var sourceOffset = 0;
-                    double? calibriCharacterSpacing;
+                    double? characterSpacing;
                     for (final codePoint in run.text.runes) {
                       if (sourceOffset == blankDigits?.offset) {
                         runX += digitSpacing;
@@ -4675,15 +4703,14 @@ abstract final class OfficePdfExport {
                       // an em, which affects ink at a clipped boundary.
                       var advance = gridAdvance;
                       final gridAdvanceEm = gridAdvance * 1000 / run.size;
-                      if (quantizeClippedAptosAdvances) {
-                        advance = gridAdvanceEm.round() * run.size / 1000;
-                      } else if (quantizeClippedCalibriAdvances &&
+                      if ((quantizeClippedAptosAdvances ||
+                              quantizeClippedCalibriAdvances) &&
                           gridAdvance > 0) {
                         // Excel's PDF writer sets character spacing from the
                         // first glyph. It emits that spacing to one decimal
                         // in thousandths of an em and rounds each remaining
                         // displacement to an integer in the same units.
-                        final spacing = calibriCharacterSpacing ??=
+                        final spacing = characterSpacing ??=
                             gridAdvanceEm -
                             pack
                                 .widthOf(

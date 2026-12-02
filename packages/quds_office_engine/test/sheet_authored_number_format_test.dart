@@ -43,6 +43,16 @@ void main() {
     },
   );
 
+  test('formats the built-in date-time code as a regional date and clock', () {
+    final styles = SmlStyleSheet(cellXfsNumFmt: [22]);
+    expect(styles.format(45000.0625, 0), '3/15/23 1:30');
+    expect(styles.format(45000.0625, 0, locale: 'de_DE'), '15.03.23 01:30');
+    expect(styles.format(45000.5625, 0, locale: 'de_DE'), '15.03.23 13:30');
+    expect(styles.format('45000', 0, locale: 'de_DE'), '45000');
+    styles.numFmts[22] = '0.00';
+    expect(styles.format(45000.0625, 0, locale: 'de_DE'), '45000,06');
+  });
+
   test('cell formats use the workbook date system and Excel early dates', () {
     final styles = SmlStyleSheet(cellXfsNumFmt: [14, 164]);
     styles.numFmts[164] = 'yyyy-mm-dd hh:mm';

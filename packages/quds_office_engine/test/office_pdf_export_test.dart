@@ -1714,6 +1714,45 @@ void main() {
     }
   });
 
+  test('XLSX print marks a fixed number format that exceeds its cell', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="12"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" numFmtId="22" applyNumberFormat="1"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Dates', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 48)
+      ..setColumnWidth(1, 180);
+    for (final address in ['A1', 'B1']) {
+      sheet.cellA1(address)
+        ..fontSize = 12
+        ..value = 45000.0625;
+    }
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: styles)
+      ..formulaLocale = 'de_DE';
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final text = pdf.displayList(0).plainText;
+    expect(text, contains('####'));
+    expect(text, contains('15.03.23 01:30'));
+    expect(sheet.cellA1('A1').value, 45000.0625);
+  });
+
   test('XLSX paper code zero uses Letter and survives a save', () {
     final sheet = SmlWorksheet(name: 'Sheet', sheetId: 1)
       ..pageSetup = SmlPageSetup(paperSize: 0)
@@ -5837,8 +5876,8 @@ void main() {
         .where((mark) => mark.text == 'A')
         .toList();
     expect(glyphs, hasLength(4));
-    expect(glyphs[1].x - glyphs[0].x, closeTo(8.004, .0005));
-    expect(glyphs[2].x - glyphs[0].x, closeTo(16.008, .0005));
+    expect(glyphs[1].x - glyphs[0].x, closeTo(8.0004, .001));
+    expect(glyphs[2].x - glyphs[0].x, closeTo(16.0008, .001));
     expect(
       display.runs.map((run) => run.text).join(),
       isNot(contains('suffix')),
