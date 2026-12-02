@@ -24,6 +24,9 @@ typedef PdfOcrWordRange = ({double start, double end});
 
 /// Adds an invisible, searchable text layer as a new PDF revision.
 abstract final class PdfOcrTextLayer {
+  // These markers are forbidden as ToUnicode destinations in PDF/A-2 and -3.
+  static final _encodingMarkers = RegExp('[\u0000\uFEFF\uFFFE]');
+
   static Uint8List write(
     Uint8List original,
     Map<int, List<PdfOcrLine>> pages, {
@@ -42,7 +45,8 @@ abstract final class PdfOcrTextLayer {
     for (final entry in pages.entries) {
       RangeError.checkValidIndex(entry.key, file.pageRecs, 'page');
       for (final line in entry.value) {
-        if (line.text.trim().isEmpty ||
+        final text = line.text.replaceAll(_encodingMarkers, '');
+        if (text.trim().isEmpty ||
             ![
               line.x,
               line.y,
@@ -54,8 +58,20 @@ abstract final class PdfOcrTextLayer {
             (line.dx == 0 && line.dy == 0)) {
           continue;
         }
-        (lines[entry.key] ??= []).add(line);
-        for (final rune in line.text.runes) {
+        (lines[entry.key] ??= []).add(
+          text == line.text
+              ? line
+              : (
+                  text: text,
+                  x: line.x,
+                  y: line.y,
+                  dx: line.dx,
+                  dy: line.dy,
+                  height: line.height,
+                  words: line.words,
+                ),
+        );
+        for (final rune in text.runes) {
           encoding.putIfAbsent(rune, () => encoding.length + 1);
         }
       }

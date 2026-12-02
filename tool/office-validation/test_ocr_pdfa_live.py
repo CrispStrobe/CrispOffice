@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Verify PDF/A-2b preservation for an independently produced archival scan."""
+"""Verify PDF/A preservation for an independently produced archival scan."""
 
 import argparse
+import filecmp
 from pathlib import Path
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 
 
@@ -12,9 +14,9 @@ ENGINE = ROOT / "packages/quds_office_engine"
 FONT = ROOT / "packages/quds_office_editor/fonts/LiberationSans-Regular.ttf"
 
 
-def validate(executable, pdf, expected, report_file):
+def validate(executable, pdf, profile, expected, report_file):
     result = subprocess.run(
-        [executable, "--format", "xml", "--flavour", "2b", str(pdf)],
+        [executable, "--format", "xml", "--flavour", profile, str(pdf)],
         capture_output=True,
         timeout=120,
     )
@@ -22,8 +24,8 @@ def validate(executable, pdf, expected, report_file):
     report_file.with_suffix(".stderr.txt").write_bytes(result.stderr)
     report = ET.fromstring(result.stdout)
     runs = report.findall(".//validationReport")
-    if len(runs) != 1 or "PDF/A-2B" not in runs[0].get("profileName", "").upper():
-        raise RuntimeError(f"{pdf}: expected exactly one PDF/A-2b report")
+    if len(runs) != 1 or f"PDF/A-{profile.upper()}" not in runs[0].get("profileName", "").upper():
+        raise RuntimeError(f"{pdf}: expected exactly one PDF/A-{profile} report")
     validation = runs[0]
     rules = validation.findall(".//rule[@status='failed']")
     summary = report.find("batchSummary")
@@ -42,7 +44,8 @@ def validate(executable, pdf, expected, report_file):
         or totals.get("failedJobs") != "0"
     ):
         raise RuntimeError(f"{pdf}: unexpected validation result, see {report_file}")
-    print(f"{pdf.name}: {'conforms to PDF/A-2b' if expected else 'rejected as expected'}")
+    verdict = f"conforms to PDF/A-{profile}" if expected else "rejected as expected"
+    print(f"{pdf.name}: {verdict}", flush=True)
 
 
 def check_layer(source, output):
@@ -58,8 +61,33 @@ def check_layer(source, output):
         text=True,
         timeout=120,
     )
-    if "CrispOffice archival OCR from Zürich" not in text:
+    if not all(probe in text for probe in ("CrispOffice archival OCR from Zürich", "東京", "𐐷")):
         raise RuntimeError(f"{output}: Poppler did not extract the test line")
+
+
+def check_attachments(source, output):
+    before = subprocess.check_output(["pdfdetach", "-list", str(source)], timeout=120)
+    after = subprocess.check_output(["pdfdetach", "-list", str(output)], timeout=120)
+    if before != after:
+        raise RuntimeError(f"{output}: the embedded file listing changed")
+    count = int(before.split(maxsplit=1)[0])
+    if not count:
+        return
+    with tempfile.TemporaryDirectory(dir=output.parent) as directory:
+        for index in range(1, count + 1):
+            original_file = Path(directory) / f"original-{index}"
+            copied_file = Path(directory) / f"copy-{index}"
+            for pdf, destination in ((source, original_file), (output, copied_file)):
+                subprocess.run(
+                    ["pdfdetach", "-save", str(index), "-o", str(destination), str(pdf)],
+                    check=True,
+                    timeout=120,
+                )
+            if not filecmp.cmp(original_file, copied_file, shallow=False):
+                raise RuntimeError(f"{output}: embedded file {index} changed")
+            original_file.unlink()
+            copied_file.unlink()
+    print(f"{output.name}: verified {count} embedded file(s)", flush=True)
 
 
 def main():
@@ -67,6 +95,7 @@ def main():
     parser.add_argument("--archival-scan", required=True, type=Path)
     parser.add_argument("--ordinary-scan", required=True, type=Path)
     parser.add_argument("--artifacts", required=True, type=Path)
+    parser.add_argument("--profile", default="2b", choices=("1b", "2b", "2u", "3b", "3u"))
     parser.add_argument("--verapdf", default="verapdf")
     parser.add_argument("--dart", default="dart")
     options = parser.parse_args()
@@ -75,7 +104,7 @@ def main():
     directory = options.artifacts.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     # Validate the baseline before trying to attribute failures to the OCR layer.
-    validate(options.verapdf, archival, True, directory / "archival-source.xml")
+    validate(options.verapdf, archival, options.profile, True, directory / "archival-source.xml")
     subprocess.run(
         [
             options.dart,
@@ -85,6 +114,7 @@ def main():
             str(ordinary),
             str(directory),
             str(FONT),
+            options.profile,
         ],
         cwd=ENGINE,
         check=True,
@@ -95,8 +125,10 @@ def main():
         (ordinary, "ordinary-searchable", False),
     ]:
         output = directory / f"{name}.pdf"
-        validate(options.verapdf, output, expected, directory / f"{name}.xml")
+        validate(options.verapdf, output, options.profile, expected, directory / f"{name}.xml")
         check_layer(source, output)
+        if expected and options.profile.startswith("3"):
+            check_attachments(source, output)
     print("Both OCR copies preserve the source bytes and page rendering and expose the probe text.")
 
 

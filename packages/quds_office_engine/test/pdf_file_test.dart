@@ -43,9 +43,10 @@ void main() {
         ).readAsBytesSync(),
       );
       const text = 'Zürich 東京 𐐷 مرحبا 2026';
+      const withEncodingMarkers = 'Zü\uFEFFrich 東\uFFFE京 𐐷 مرحبا 20\u000026';
       final output = PdfOcrTextLayer.write(bytes, {
         0: [
-          (text: text, x: 34.0, y: 440.0, dx: 240.0, dy: 0.0, height: 15.0, words: null),
+          (text: withEncodingMarkers, x: 34.0, y: 440.0, dx: 240.0, dy: 0.0, height: 15.0, words: null),
           (
             text: 'Second scanned line',
             x: 34.0, y: 412.0, dx: 120.0, dy: 0.0, height: 12.0,

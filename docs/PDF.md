@@ -550,29 +550,35 @@ a source declares PDF/A, the OCR dialog asks the user to validate its searchable
 copy before archiving. The searchable copy adds a PDF revision, which can affect
 certification of signed documents.
 
-The PDF/A-2b preservation test uses veraPDF on an independent archival scan, on
-the searchable copy, and on an ordinary scan after the same OCR write. It also
-uses Poppler to compare the rendered page and verify that the added text is
-searchable. The reports record conformance for these inputs. Conversion to
-PDF/A, preservation across more PDF/A profiles, nonrectangular layouts, and
+The preservation test covers PDF/A-1b, 2b, 2u, 3b, and 3u. It uses veraPDF on
+an independent archival scan, on the searchable copy, and on an ordinary scan
+after the same OCR write. It uses Poppler to compare the rendered page and
+verify that the Unicode text is searchable, including supplementary-plane
+characters. For PDF/A-3, it also compares the embedded files listed by Poppler.
+The OCR writer removes NUL, U+FEFF, and U+FFFE from text before building the
+Unicode map. The reports record conformance for the supplied inputs.
+Conversion to PDF/A, tagged archival profiles, nonrectangular layouts, and
 more extensive damage remain roadmap items.
 
 From the repository root, run the test with two image-only PDFs after resolving
-the workspace's Dart dependencies. Use a known PDF/A-2b scan as the archival
-input and a regular PDF as the ordinary input. The test overlays the same
-positioned Unicode text on each source, so it can run without OCR weights.
-veraPDF and Poppler must be available to the test process.
+the workspace's Dart dependencies. Use an archival scan that matches the
+selected profile and a regular PDF as the ordinary input. Use a PDF/A-3 source
+with an associated file to exercise attachment preservation. The test overlays
+the same positioned Unicode text on each source, so it can run without OCR
+weights. veraPDF and Poppler must be available to the test process.
 
 ```sh
 python3 tool/office-validation/test_ocr_pdfa_live.py \
+  --profile 3u \
   --archival-scan "$archival_scan" --ordinary-scan "$ordinary_scan" \
   --artifacts "$report_directory"
 ```
 
-The source and its searchable copy must pass the forced PDF/A-2b profile. The
+The source and its searchable copy must pass the selected PDF/A profile. The
 ordinary searchable copy must produce a valid report with failed rules.
 The output directory keeps the PDFs and the full reports.
-[veraPDF CLI validation](https://docs.verapdf.org/cli/validation/)
+[veraPDF CLI validation](https://docs.verapdf.org/cli/validation/) and
+[PDF/A-2 and PDF/A-3 Unicode mapping rules](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules)
 
 ### 8.3 Out of Phase 6
 
