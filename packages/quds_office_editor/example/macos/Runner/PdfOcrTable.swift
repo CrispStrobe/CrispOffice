@@ -5,6 +5,12 @@ import Foundation
 struct PdfOcrTable {
   let columns: [Int]
   let rows: [Int]
+  private var merged: [Int: Cell] = [:]
+
+  init(columns: [Int], rows: [Int]) {
+    self.columns = columns
+    self.rows = rows
+  }
 
   var bounds: CGRect {
     CGRect(x: columns.first!, y: rows.first!,
@@ -19,21 +25,33 @@ struct PdfOcrTable {
     var position: Int { (first + last) / 2 }
   }
 
-  /// Requires continuous horizontal and vertical rules that meet at the
-  /// edges. Text alignment alone cannot distinguish a table from prose.
+  private struct Cell {
+    let firstRow: Int
+    let lastRow: Int
+    let firstColumn: Int
+    let lastColumn: Int
+  }
+
+  /// Requires an outer frame and internal rules attached to the grid. A
+  /// missing separator can join adjacent slots into a rectangular cell.
   static func detect(pixels: UnsafePointer<UInt8>, width: Int, height: Int) -> [PdfOcrTable] {
     guard width >= 80, height >= 60 else { return [] }
     let maximumRules = 192
     let thicknessLimit = max(4, min(width, height) / 110)
     let tolerance = 3
 
-    func collectRules(horizontal: Bool) -> [Rule]? {
-      let parallel = horizontal ? width : height
-      let perpendicular = horizontal ? height : width
-      let minimumRun = horizontal ? max(56, width / 8) : max(40, height / 30)
-      guard parallel >= minimumRun else { return [] }
+    func isDark(_ offset: Int) -> Bool {
+      Int(pixels[offset]) * 77 + Int(pixels[offset + 1]) * 150
+        + Int(pixels[offset + 2]) * 29 < 175 * 256
+    }
+
+    func collectRules(horizontal: Bool, x: Range<Int>, y: Range<Int>,
+                      minimumRun: Int) -> [Rule]? {
+      let parallel = horizontal ? x : y
+      let perpendicular = horizontal ? y : x
+      guard parallel.count >= minimumRun else { return [] }
       var rules: [Rule] = []
-      for position in 0..<perpendicular {
+      for position in perpendicular {
         var start: Int?
         var end = 0
         var ink = 0
@@ -52,11 +70,10 @@ struct PdfOcrTable {
         }
 
         let step = horizontal ? 4 : width * 4
-        var offset = horizontal ? position * width * 4 : position * 4
-        for coordinate in 0..<parallel {
-          let dark = Int(pixels[offset]) * 77 + Int(pixels[offset + 1]) * 150
-                   + Int(pixels[offset + 2]) * 29 < 175 * 256
-          if dark {
+        let startOffset = horizontal ? position * width + x.lowerBound : y.lowerBound * width + position
+        var offset = startOffset * 4
+        for coordinate in parallel {
+          if isDark(offset) {
             if start == nil { start = coordinate }
             end = coordinate
             ink += 1
@@ -71,8 +88,11 @@ struct PdfOcrTable {
       return rules.filter { $0.last - $0.first < thicknessLimit }
     }
 
-    guard let horizontal = collectRules(horizontal: true), horizontal.count >= 3,
-          let vertical = collectRules(horizontal: false), vertical.count >= 3 else { return [] }
+    guard let horizontal = collectRules(horizontal: true, x: 0..<width, y: 0..<height,
+                                        minimumRun: max(56, width / 8)),
+          let vertical = collectRules(horizontal: false, x: 0..<width, y: 0..<height,
+                                      minimumRun: max(40, height / 30)),
+          horizontal.count >= 2, vertical.count >= 2 else { return [] }
 
     var spans: [[Rule]] = []
     for rule in vertical {
@@ -85,40 +105,198 @@ struct PdfOcrTable {
       }
     }
     var tables: [PdfOcrTable] = []
-    for band in spans where band.count >= 3 {
-      let columns = Array(Set(band.map(\.position))).sorted()
-      guard columns.count >= 3, columns.count <= 41 else { continue }
+    var searchedFrames: [CGRect] = []
+    var remainingArea = width * height * 3
+    let connection = tolerance + 2
+    for band in spans where band.count >= 2 {
       let first = band[0]
-      let left = columns.first!
-      let right = columns.last!
-      // The left and right rules allow for the thickness of the end caps.
-      let rows = Array(Set(horizontal.filter {
-        abs($0.start - left) <= tolerance + 2 && abs($0.end - right) <= tolerance + 2 &&
-          $0.position >= first.start - tolerance - 2 && $0.position <= first.end + tolerance + 2
-      }.map(\.position))).sorted()
-      guard rows.count >= 3, rows.count <= 97,
-            abs(rows.first! - first.start) <= tolerance + 2,
-            abs(rows.last! - first.end) <= tolerance + 2,
-            zip(columns, columns.dropFirst()).allSatisfy({ $1 - $0 >= 10 }),
-            zip(rows, rows.dropFirst()).allSatisfy({ $1 - $0 >= 8 }) else { continue }
-      let table = PdfOcrTable(columns: columns, rows: rows)
-      if !tables.contains(where: { $0.bounds.intersects(table.bounds) }) { tables.append(table) }
-      if tables.count == 8 { break }
+      for top in horizontal where abs(top.position - first.start) <= connection {
+        guard let left = band.first(where: { abs($0.position - top.start) <= connection }),
+              let right = band.last(where: { abs($0.position - top.end) <= connection }),
+              let bottom = horizontal.first(where: {
+                abs($0.position - first.end) <= connection &&
+                  abs($0.start - left.position) <= connection && abs($0.end - right.position) <= connection
+              }), right.position > left.position, bottom.position > top.position else { continue }
+
+        let frame = CGRect(x: left.position, y: top.position,
+                           width: right.position - left.position, height: bottom.position - top.position)
+        if searchedFrames.contains(frame) || tables.contains(where: { $0.bounds.intersects(frame) }) { continue }
+        let x = left.position..<(right.position + 1)
+        let y = top.position..<(bottom.position + 1)
+        // A noisy scan can yield many candidate outer frames. Limit repeat
+        // raster sweeps while allowing several disjoint tables on one page.
+        let area = x.count * y.count
+        guard area <= remainingArea else { continue }
+        remainingArea -= area
+        searchedFrames.append(frame)
+        guard let across = collectRules(horizontal: true, x: x, y: y, minimumRun: 10),
+              let down = collectRules(horizontal: false, x: x, y: y, minimumRun: 8)
+        else { continue }
+        func joins(_ rule: Rule, _ other: Rule, end: Int) -> Bool {
+          abs(other.position - end) <= connection &&
+            rule.position >= other.start - connection && rule.position <= other.end + connection
+        }
+        func interior(_ rules: [Rule], _ range: Range<Int>) -> [Rule] {
+          rules.filter {
+            $0.position > range.lowerBound + connection && $0.position < range.upperBound - 1 - connection
+          }
+        }
+        let frameAcross = [top.position, bottom.position].map {
+          Rule(first: $0, last: $0, start: left.position, end: right.position)
+        }
+        let frameDown = [left.position, right.position].map {
+          Rule(first: $0, last: $0, start: top.position, end: bottom.position)
+        }
+        var connectedAcross = frameAcross
+        var connectedDown = frameDown
+        // Text strokes can meet other text strokes inside a cell. Start at the
+        // frame so internal rules must belong to the same connected grid.
+        var unusedAcross = interior(across, y)
+        var unusedDown = interior(down, x)
+        func connect(_ candidates: inout [Rule], to other: [Rule]) -> [Rule] {
+          var added: [Rule] = []
+          candidates.removeAll { rule in
+            let attached = other.contains {
+              joins(rule, $0, end: rule.start) || joins(rule, $0, end: rule.end) ||
+                joins($0, rule, end: $0.start) || joins($0, rule, end: $0.end)
+            }
+            if attached { added.append(rule) }
+            return attached
+          }
+          return added
+        }
+        while true {
+          let foundAcross = connect(&unusedAcross, to: connectedDown)
+          connectedAcross.append(contentsOf: foundAcross)
+          let foundDown = connect(&unusedDown, to: connectedAcross)
+          connectedDown.append(contentsOf: foundDown)
+          if foundAcross.isEmpty && foundDown.isEmpty { break }
+        }
+        func supported(_ rules: [Rule], by other: [Rule]) -> [Rule] {
+          rules.filter { rule in
+            other.contains(where: { joins(rule, $0, end: rule.start) }) &&
+              other.contains(where: { joins(rule, $0, end: rule.end) })
+          }
+        }
+        while true {
+          let keptAcross = frameAcross + supported(Array(connectedAcross.dropFirst(2)), by: connectedDown)
+          let keptDown = frameDown + supported(Array(connectedDown.dropFirst(2)), by: keptAcross)
+          if keptAcross.count == connectedAcross.count && keptDown.count == connectedDown.count { break }
+          connectedAcross = keptAcross
+          connectedDown = keptDown
+        }
+        func positions(_ rules: [Rule], _ range: Range<Int>) -> [Int] {
+          var positions = [range.lowerBound]
+          for position in rules.dropFirst(2).map(\.position).sorted() where position - positions.last! > tolerance {
+            positions.append(position)
+          }
+          positions.append(range.upperBound - 1)
+          return positions
+        }
+        let columns = positions(connectedDown, x)
+        let rows = positions(connectedAcross, y)
+        guard columns.count >= 3, columns.count <= 41, rows.count >= 3, rows.count <= 97,
+              zip(columns, columns.dropFirst()).allSatisfy({ $1 - $0 >= 10 }),
+              zip(rows, rows.dropFirst()).allSatisfy({ $1 - $0 >= 8 }) else { continue }
+        var table = PdfOcrTable(columns: columns, rows: rows)
+        guard table.readSeparators(width: width, height: height, isDark: isDark) else { continue }
+        tables.append(table)
+        if tables.count == 8 { return tables }
+      }
     }
     return tables
   }
 
-  func cell(for line: CGRect) -> (row: Int, column: Int)? {
+  private mutating func readSeparators(width: Int, height: Int, isDark: (Int) -> Bool) -> Bool {
+    let rowCount = rows.count - 1
+    let columnCount = columns.count - 1
+    func present(_ position: Int, _ start: Int, _ end: Int, horizontal: Bool) -> Bool? {
+      // Remove perpendicular end caps before measuring the separator.
+      let margin = min(4, (end - start) / 4)
+      let length = end - start - 2 * margin
+      let narrow = horizontal ? height : width
+      let endZone = max(2, length / 10)
+      var covered = 0
+      var touchesEnd = false
+      for coordinate in (start + margin)..<(end - margin) {
+        if (max(0, position - 2)...min(narrow - 1, position + 2)).contains(where: {
+          let offset = horizontal ? $0 * width + coordinate : coordinate * width + $0
+          return isDark(offset * 4)
+        }) {
+          covered += 1
+          if coordinate < start + margin + endZone || coordinate >= end - margin - endZone {
+            touchesEnd = true
+          }
+        }
+      }
+      if covered * 4 >= length * 3 { return true }
+      if covered * 8 <= length || (!touchesEnd && covered * 3 <= length) { return false }
+      return nil
+    }
+    var across = Array(repeating: false, count: rowCount * columnCount)
+    var down = across
+    for row in 0..<rowCount {
+      for column in 0..<columnCount {
+        let slot = row * columnCount + column
+        if column + 1 < columnCount {
+          guard let separated = present(columns[column + 1], rows[row], rows[row + 1], horizontal: false)
+          else { return false }
+          across[slot] = !separated
+        }
+        if row + 1 < rowCount {
+          guard let separated = present(rows[row + 1], columns[column], columns[column + 1], horizontal: true)
+          else { return false }
+          down[slot] = !separated
+        }
+      }
+    }
+
+    // Connected slots must be rectangular and have no retained interior rule.
+    var visited = Set<Int>()
+    for start in across.indices where visited.insert(start).inserted {
+      var component = [start]
+      var cursor = 0
+      while cursor < component.count {
+        let index = component[cursor]
+        cursor += 1
+        let column = index % columnCount
+        var neighbors: [Int] = []
+        if across[index] { neighbors.append(index + 1) }
+        if column > 0 && across[index - 1] { neighbors.append(index - 1) }
+        if down[index] { neighbors.append(index + columnCount) }
+        if index >= columnCount && down[index - columnCount] { neighbors.append(index - columnCount) }
+        component.append(contentsOf: neighbors.filter { visited.insert($0).inserted })
+      }
+      if component.count < 2 { continue }
+      let rowIndices = component.map { $0 / columnCount }
+      let columnIndices = component.map { $0 % columnCount }
+      let cell = Cell(firstRow: rowIndices.min()!, lastRow: rowIndices.max()!,
+                      firstColumn: columnIndices.min()!, lastColumn: columnIndices.max()!)
+      guard component.count == (cell.lastRow - cell.firstRow + 1) *
+        (cell.lastColumn - cell.firstColumn + 1),
+        component.allSatisfy({ index in
+          (index % columnCount == cell.lastColumn || across[index]) &&
+            (index / columnCount == cell.lastRow || down[index])
+        }) else { return false }
+      for index in component { merged[index] = cell }
+    }
+    return true
+  }
+
+  func cell(for line: CGRect, rightToLeft: Bool) -> (row: Int, column: Int)? {
     guard bounds.contains(CGPoint(x: line.midX, y: line.midY)),
           let row = rows.firstIndex(where: { CGFloat($0) > line.midY }).map({ $0 - 1 }),
           let column = columns.firstIndex(where: { CGFloat($0) > line.midX }).map({ $0 - 1 }),
           row >= 0, column >= 0 else { return nil }
-    let cell = CGRect(x: columns[column], y: rows[row],
-                      width: columns[column + 1] - columns[column], height: rows[row + 1] - rows[row])
-    let overlap = cell.intersection(line)
+    let cell = merged[row * (columns.count - 1) + column] ??
+      Cell(firstRow: row, lastRow: row, firstColumn: column, lastColumn: column)
+    let rect = CGRect(x: columns[cell.firstColumn], y: rows[cell.firstRow],
+                      width: columns[cell.lastColumn + 1] - columns[cell.firstColumn],
+                      height: rows[cell.lastRow + 1] - rows[cell.firstRow])
+    let overlap = rect.intersection(line)
     guard !overlap.isNull, overlap.width >= line.width * 0.65,
           overlap.height >= line.height * 0.65 else { return nil }
-    return (row, column)
+    return (cell.firstRow, rightToLeft ? cell.lastColumn : cell.firstColumn)
   }
 
   /// Recurring alignment and a repeated numeric column provide independent
@@ -293,7 +471,7 @@ struct PdfOcrLayout {
       var usedColumns = Set<Int>()
       var crossesGrid = false
       for (index, line) in lines.enumerated() where !placed.contains(index) {
-        if let cell = table.cell(for: line.bounds) {
+        if let cell = table.cell(for: line.bounds, rightToLeft: rightToLeft) {
           cells[cell.row * columnCount + cell.column].append(index)
           usedRows.insert(cell.row)
           usedColumns.insert(cell.column)

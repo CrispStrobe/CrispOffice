@@ -533,9 +533,14 @@ text columns on the selected pages. A single sparse row inside a detected
 table retains its empty cells. OCR needs distinct text regions and visible
 column gaps to infer cells.
 
-Irregular or merged cells, more complex page layouts, and PDF/A conformance
-testing remain roadmap items. The copy adds a PDF revision, which can affect
-certification of signed documents.
+Ruled tables can also contain rectangular merged cells. OCR uses the visible
+internal separators to identify horizontal and vertical spans. TSV places
+the merged cell's text in its first reading-order slot and leaves the covered
+slots empty. The searchable layer uses the original positions on the page.
+
+Merge-preserving spreadsheet export, nonrectangular layouts, heavily
+damaged rules, and PDF/A conformance testing remain roadmap items. The copy
+adds a PDF revision, which can affect certification of signed documents.
 
 ### 8.3 Out of Phase 6
 

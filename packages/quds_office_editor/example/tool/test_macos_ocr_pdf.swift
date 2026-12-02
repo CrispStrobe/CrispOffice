@@ -61,7 +61,67 @@ struct MailOcrPdfTest {
     testReadingOrder()
     testTableLayout()
     testBorderlessTables()
+    testMergedCells()
     print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
+  }
+
+  private static func testMergedCells() {
+    let width = 300
+    let height = 220
+    let columns = [20, 120, 205, 280]
+    let rows = [40, 78, 115, 153, 191]
+    var bitmap = [UInt8](repeating: 255, count: width * height * 4)
+    func ink(_ x: Int, _ y: Int) {
+      let offset = (y * width + x) * 4
+      bitmap[offset] = 0
+      bitmap[offset + 1] = 0
+      bitmap[offset + 2] = 0
+    }
+    for (row, y) in rows.enumerated() {
+      for x in columns[row == 2 ? 1 : 0]...columns.last! { ink(x, y) }
+    }
+    for (column, x) in columns.enumerated() {
+      let start = column == 0 || column == columns.count - 1 ? rows[0] : rows[1]
+      for y in start...rows.last! { ink(x, y) }
+    }
+    // Ink from the spanning header crosses a missing rule without touching its ends.
+    for y in 55..<64 { ink(120, y) }
+    // Closed letter-like strokes within a cell are disconnected from the frame.
+    for x in 54...72 {
+      ink(x, 87)
+      ink(x, 101)
+    }
+    for y in 87...101 {
+      ink(54, y)
+      ink(72, y)
+    }
+    func detect() -> [PdfOcrTable] {
+      bitmap.withUnsafeBufferPointer {
+        PdfOcrTable.detect(pixels: $0.baseAddress!, width: width, height: height)
+      }
+    }
+    let tables = detect()
+    precondition(tables.count == 1 && tables[0].columns == columns && tables[0].rows == rows)
+    let lines: [(text: String, bounds: CGRect)] = [
+      ("Quarterly performance", CGRect(x: 50, y: 48, width: 184, height: 17)),
+      ("Europe", CGRect(x: 38, y: 122, width: 54, height: 15)),
+      ("Berlin", CGRect(x: 130, y: 88, width: 42, height: 14)),
+      ("42", CGRect(x: 220, y: 88, width: 18, height: 14)),
+      ("Paris", CGRect(x: 130, y: 125, width: 36, height: 14)),
+      ("19", CGRect(x: 220, y: 125, width: 18, height: 14)),
+      ("Asia", CGRect(x: 38, y: 163, width: 40, height: 14)),
+      ("Osaka", CGRect(x: 130, y: 163, width: 45, height: 14)),
+      ("38", CGRect(x: 220, y: 163, width: 18, height: 14)),
+    ]
+    let layout = PdfOcrLayout.arrange(lines, tables: tables, rightToLeft: false,
+                                      pageOrder: MailOcrWorker.readingOrder)
+    precondition(layout.tables == ["Quarterly performance\t\t\nEurope\tBerlin\t42\n\tParis\t19\nAsia\tOsaka\t38"])
+    precondition(layout.order == Array(lines.indices))
+    let rtl = PdfOcrLayout.arrange(lines, tables: tables, rightToLeft: true,
+                                   pageOrder: MailOcrWorker.readingOrder)
+    precondition(rtl.tables == ["Quarterly performance\t\t\n42\tBerlin\tEurope\n19\tParis\t\n38\tOsaka\tAsia"])
+    for y in 42..<56 { ink(205, y) }
+    precondition(detect().isEmpty)
   }
 
   private static func testBorderlessTables() {
