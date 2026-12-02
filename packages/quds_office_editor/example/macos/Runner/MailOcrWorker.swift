@@ -190,7 +190,8 @@ final class MailOcrWorker {
   }
 
   func pdfPage(at path: String, index: Int, modelPath: String, detectorPath: String?,
-               tesseract: Bool, visualRtl: Bool, forceRaster: Bool) -> PdfOcrPageResponse? {
+               tesseract: Bool, visualRtl: Bool, forceRaster: Bool,
+               includeTextTables: Bool = false) -> PdfOcrPageResponse? {
     let url = URL(fileURLWithPath: path)
     guard index >= 0, let document = CGPDFDocument(url as CFURL),
           !document.isEncrypted, index < document.numberOfPages,
@@ -219,6 +220,7 @@ final class MailOcrWorker {
       }
       let layout = PdfOcrLayout.arrange(entries.map { (text: $0.text, bounds: $0.line.bounds) },
                                           tables: recognized.tables, rightToLeft: visualRtl,
+                                          includeTextTables: includeTextTables,
                                           pageOrder: Self.readingOrder)
       let lines = layout.order.compactMap { index -> PdfOcrPositionedLine? in
         let (line, text) = entries[index]

@@ -266,6 +266,7 @@ abstract class StudioOcrModel extends ChangeNotifier {
     required Object owner,
     required void Function(int page, StudioPdfOcrPage? result) onPage,
     bool forceRaster = false,
+    bool includeTextTables = false,
   }) => Future.error(UnsupportedError('PDF OCR unavailable'));
 
   void cancelRecognition(Object owner) {}

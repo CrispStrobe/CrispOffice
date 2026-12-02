@@ -369,6 +369,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
     required Object owner,
     required void Function(int page, StudioPdfOcrPage? result) onPage,
     bool forceRaster = false,
+    bool includeTextTables = false,
   }) async {
     if (!available ||
         busy ||
@@ -403,6 +404,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
           pdfPath: source.path,
           pdfPage: page,
           forceRaster: forceRaster,
+          includeTextTables: includeTextTables,
         );
         if (!stop.isCompleted) {
           onPage(page, text == null ? null : _decodePdfPage(text));
@@ -457,6 +459,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
     String? pdfPath,
     int? pdfPage,
     bool forceRaster = false,
+    bool includeTextTables = false,
   }) async {
     final files = _verified[id];
     if (_working || files == null || _recognition != null) {
@@ -475,6 +478,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
       'pdfPath': ?pdfPath,
       'pdfPage': ?pdfPage,
       if (forceRaster) 'forceRaster': true,
+      if (includeTextTables) 'includeTextTables': true,
       'bytes': bytes,
       'pdf': pdf,
     });

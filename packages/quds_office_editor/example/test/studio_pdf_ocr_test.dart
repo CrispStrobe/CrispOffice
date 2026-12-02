@@ -38,6 +38,7 @@ class _PdfModel extends StudioOcrModel {
   String? selected;
   Object? runningOwner;
   bool? raster;
+  bool? textTables;
   bool cancelled = false;
 
   @override
@@ -76,10 +77,12 @@ class _PdfModel extends StudioOcrModel {
     required Object owner,
     required void Function(int page, StudioPdfOcrPage? result) onPage,
     bool forceRaster = false,
+    bool includeTextTables = false,
   }) async {
     requested = pages.toList();
     selected = packageId;
     raster = forceRaster;
+    textTables = includeTextTables;
     runningOwner = owner;
     expect(await readBytes(), [1, 2]);
     onPage(requested.first, (
@@ -145,11 +148,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(pages, '3-4, 2, 4');
     await tester.tap(find.text('Also OCR pages with selectable text'));
+    await tester.tap(find.text('Include text-only borderless tables'));
     await tester.tap(run);
     await tester.pump();
     expect(model.selected, 'medium');
     expect(model.requested, [1, 2, 3]);
     expect(model.raster, isTrue);
+    expect(model.textTables, isTrue);
     expect(find.text('1 / 3'), findsOneWidget);
     await tester.tap(find.text('Stop'));
     await tester.pumpAndSettle();

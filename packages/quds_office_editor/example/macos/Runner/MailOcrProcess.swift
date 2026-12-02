@@ -37,10 +37,12 @@ struct MailOcrRequest: Codable {
   let pdfPath: String?
   let pdfPage: Int?
   let forceRaster: Bool?
+  let includeTextTables: Bool?
 
   init(model: String, pdf: Bool, detector: String? = nil, tesseract: Bool? = nil,
        visualRtl: Bool? = nil,
-       pdfPath: String? = nil, pdfPage: Int? = nil, forceRaster: Bool? = nil) {
+       pdfPath: String? = nil, pdfPage: Int? = nil, forceRaster: Bool? = nil,
+       includeTextTables: Bool? = nil) {
     self.model = model
     self.pdf = pdf
     self.detector = detector
@@ -49,6 +51,7 @@ struct MailOcrRequest: Codable {
     self.pdfPath = pdfPath
     self.pdfPage = pdfPage
     self.forceRaster = forceRaster
+    self.includeTextTables = includeTextTables
   }
 }
 

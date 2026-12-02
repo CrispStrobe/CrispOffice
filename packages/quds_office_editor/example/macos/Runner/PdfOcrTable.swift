@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Grid coordinates are in the OCR raster's top-left coordinate system.
 struct PdfOcrTable {
@@ -119,6 +120,152 @@ struct PdfOcrTable {
           overlap.height >= line.height * 0.65 else { return nil }
     return (row, column)
   }
+
+  /// Recurring alignment and a repeated numeric column provide independent
+  /// evidence for a borderless table. Long prose or irregular rows fall back
+  /// to the ordinary reading-order pass.
+  static func infer(_ lines: [(text: String, bounds: CGRect)], excluding ruled: [PdfOcrTable],
+                    includeTextTables: Bool)
+    -> [PdfOcrTable] {
+    let segments = lines.filter { line in
+      line.bounds.width > 0 && line.bounds.height > 0 &&
+        !ruled.contains(where: { $0.bounds.intersects(line.bounds) })
+    }
+    guard segments.count >= 6, ruled.count < 8 else { return [] }
+    let heights = segments.map { $0.bounds.height }.sorted()
+    let height = max(1, heights[heights.count / 2])
+    let tolerance = max(3, height * 0.6)
+    typealias Segment = (text: String, bounds: CGRect)
+    var rows: [[Segment]] = []
+    for segment in segments.sorted(by: { $0.bounds.midY < $1.bounds.midY }) {
+      if let row = rows.last, let first = row.first,
+         segment.bounds.midY - first.bounds.midY <= height * 0.55 {
+        rows[rows.count - 1].append(segment)
+      } else {
+        rows.append([segment])
+      }
+    }
+    rows = rows.map { $0.sorted { $0.bounds.minX < $1.bounds.minX } }
+
+    func rowFits(_ row: [Segment], minimum: Int = 2) -> Bool {
+      row.count >= minimum && row.count <= 12 && row.allSatisfy {
+        $0.text.count <= 48 && $0.text.split(whereSeparator: \.isWhitespace).count <= 7
+      } && zip(row, row.dropFirst()).allSatisfy {
+        $1.bounds.minX - $0.bounds.maxX >= height * 0.35
+      }
+    }
+
+    func adjacent(_ first: Int, _ second: Int) -> Bool {
+      let distance = rows[second][0].bounds.midY - rows[first][0].bounds.midY
+      return distance >= height * 0.7 && distance <= height * 3.6
+    }
+
+    var candidates: [(table: PdfOcrTable, score: Int)] = []
+    for seed in rows.indices where rowFits(rows[seed]) &&
+      (includeTextTables || rows[seed].contains(where: { isNumeric($0.text) })) {
+      let template = rows[seed]
+      // Repeated left edges identify labels, right edges identify amounts.
+      func match(_ row: [Segment], minimum: Int = 2) -> [(index: Int, segment: Segment)]? {
+        guard rowFits(row, minimum: minimum), row.count <= template.count else { return nil }
+        var matches: [(index: Int, segment: Segment)] = []
+        var next = 0
+        for segment in row {
+          let numeric = isNumeric(segment.text)
+          func distance(_ index: Int) -> CGFloat {
+            let reference = template[index]
+            let target = reference.bounds
+            let left = abs(segment.bounds.minX - target.minX)
+            let right = abs(segment.bounds.maxX - target.maxX)
+            return numeric && isNumeric(reference.text) ? min(left, right) : left
+          }
+          guard let column = (next..<template.count).min(by: { distance($0) < distance($1) }),
+                distance(column) <= tolerance else { return nil }
+          matches.append((column, segment))
+          next = column + 1
+        }
+        return matches
+      }
+
+      var first = seed
+      var last = seed
+      while first > 0 && adjacent(first - 1, first) {
+        if match(rows[first - 1]) != nil {
+          first -= 1
+        } else if first > 1 && adjacent(first - 2, first - 1) &&
+                    match(rows[first - 1], minimum: 1) != nil && match(rows[first - 2]) != nil {
+          first -= 2
+        } else {
+          break
+        }
+      }
+      while last + 1 < rows.count && adjacent(last, last + 1) {
+        if match(rows[last + 1]) != nil {
+          last += 1
+        } else if last + 2 < rows.count && adjacent(last + 1, last + 2) &&
+                    match(rows[last + 1], minimum: 1) != nil && match(rows[last + 2]) != nil {
+          last += 2
+        } else {
+          break
+        }
+      }
+      guard last - first >= 2 else { continue }
+      let matches = (first...last).compactMap { match(rows[$0], minimum: 1) }
+      var columns = Array(repeating: [Segment](), count: template.count)
+      for row in matches {
+        for (index, segment) in row { columns[index].append(segment) }
+      }
+      guard columns.allSatisfy({ $0.count >= 2 }),
+            includeTextTables || columns.contains(where: {
+              $0.filter { isNumeric($0.text) }.count >= max(3, (matches.count + 1) / 2)
+            })
+      else { continue }
+      let left = columns.map { $0.map { $0.bounds.minX }.min()! }
+      let right = columns.map { $0.map { $0.bounds.maxX }.max()! }
+      let gutters = zip(right, left.dropFirst()).map { ($0, $1) }
+      guard gutters.allSatisfy({ $1 - $0 >= height * 0.35 }) else { continue }
+      let cuts = gutters.map { ($0 + $1) / 2 }
+      // Text headers can use a different alignment from the data column.
+      if first > 0 && adjacent(first - 1, first) {
+        let header = rows[first - 1]
+        if rowFits(header) && header.count == template.count &&
+              !header.contains(where: { isNumeric($0.text) }) &&
+              header[0].bounds.minX >= left[0] - tolerance &&
+              header.last!.bounds.maxX <= right.last! + height * 1.5 &&
+              cuts.enumerated().allSatisfy({ index, cut in
+                header[index].bounds.maxX <= cut && header[index + 1].bounds.minX >= cut
+              }) {
+          first -= 1
+        }
+      }
+      let selected = rows[first...last]
+      let outerLeft = selected.flatMap { $0 }.map { $0.bounds.minX }.min()!
+      let outerRight = selected.flatMap { $0 }.map { $0.bounds.maxX }.max()!
+      let bounds = selected.map { $0.dropFirst().reduce($0[0].bounds) { $0.union($1.bounds) } }
+      let rowCuts = zip(bounds, bounds.dropFirst()).map { ($0.maxY + $1.minY) / 2 }
+      let table = PdfOcrTable(
+        columns: [Int(floor(outerLeft))] + cuts.map { Int($0.rounded()) } + [Int(ceil(outerRight))],
+        rows: [Int(floor(bounds.first!.minY))] + rowCuts.map { Int($0.rounded()) } +
+          [Int(ceil(bounds.last!.maxY))]
+      )
+      candidates.append((table, selected.count * template.count))
+    }
+    var tables: [PdfOcrTable] = []
+    for candidate in candidates.sorted(by: { $0.score > $1.score }) {
+      if !tables.contains(where: { $0.bounds.intersects(candidate.table.bounds) }) {
+        tables.append(candidate.table)
+      }
+      if tables.count == 8 - ruled.count { break }
+    }
+    return tables
+  }
+
+  private static func isNumeric(_ text: String) -> Bool {
+    let scalars = text.unicodeScalars
+    return scalars.contains(where: CharacterSet.decimalDigits.contains) && scalars.allSatisfy {
+      CharacterSet.decimalDigits.contains($0) || CharacterSet.whitespaces.contains($0) ||
+        $0.properties.generalCategory == .currencySymbol || ".,+-−()%‰'’٫٬٪".unicodeScalars.contains($0)
+    }
+  }
 }
 
 struct PdfOcrLayout {
@@ -127,7 +274,8 @@ struct PdfOcrLayout {
   let tables: [String]
 
   static func arrange(_ lines: [(text: String, bounds: CGRect)], tables: [PdfOcrTable],
-                      rightToLeft: Bool, pageOrder: ([CGRect], Bool) -> [Int]) -> PdfOcrLayout {
+                      rightToLeft: Bool, includeTextTables: Bool = false,
+                      pageOrder: ([CGRect], Bool) -> [Int]) -> PdfOcrLayout {
     struct Block {
       let bounds: CGRect
       let indices: [Int]
@@ -136,7 +284,8 @@ struct PdfOcrLayout {
     }
     var blocks: [Block] = []
     var placed = Set<Int>()
-    for table in tables {
+    let confirmed = tables + PdfOcrTable.infer(lines, excluding: tables, includeTextTables: includeTextTables)
+    for table in confirmed {
       let rowCount = table.rows.count - 1
       let columnCount = table.columns.count - 1
       var cells = Array(repeating: [Int](), count: rowCount * columnCount)

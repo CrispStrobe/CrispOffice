@@ -28,7 +28,8 @@ struct MailOcrHelperMain {
         let result = worker.pdfPage(at: path, index: page, modelPath: request.model,
                               detectorPath: request.detector, tesseract: request.tesseract ?? false,
                               visualRtl: request.visualRtl ?? false,
-                              forceRaster: request.forceRaster ?? false)
+                              forceRaster: request.forceRaster ?? false,
+                              includeTextTables: request.includeTextTables ?? false)
         payload = try result.map { try JSONEncoder().encode($0) } ?? Data()
       } else {
         let text = worker.text(from: bytes, pdf: request.pdf, modelPath: request.model,

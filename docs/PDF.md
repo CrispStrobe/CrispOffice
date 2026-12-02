@@ -527,9 +527,15 @@ cells and tabs in the transcript. **Save table…** exports one detected table
 as a UTF-8 TSV file. The searchable PDF carries the recognized cells in row
 order with their page positions.
 
-Borderless or irregular tables, more complex page layouts, and PDF/A
-conformance testing remain roadmap items. The copy adds a PDF revision,
-which can affect certification of signed documents.
+Aligned borderless tables use the same export when the scan has a recurring
+numeric column. **Include text-only borderless tables** also accepts aligned
+text columns on the selected pages. A single sparse row inside a detected
+table retains its empty cells. OCR needs distinct text regions and visible
+column gaps to infer cells.
+
+Irregular or merged cells, more complex page layouts, and PDF/A conformance
+testing remain roadmap items. The copy adds a PDF revision, which can affect
+certification of signed documents.
 
 ### 8.3 Out of Phase 6
 

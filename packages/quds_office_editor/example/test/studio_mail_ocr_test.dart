@@ -285,6 +285,7 @@ void main() {
             expect(args['bytes'], isEmpty);
             expect(args['pdf'], isTrue);
             snapshot = args['pdfPath'] as String;
+            expect(args['includeTextTables'], isTrue);
             expect(await File(snapshot!).readAsBytes(), bytes);
             final page = args['pdfPage'] as int;
             requests.add(page);
@@ -335,6 +336,7 @@ void main() {
         readBytes: () async => bytes,
         packageId: 'pdf-only',
         pages: [1, 4, 6],
+        includeTextTables: true,
         owner: owner,
         onPage: (page, text) => recognized.add((page, text)),
       );

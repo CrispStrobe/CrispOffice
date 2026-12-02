@@ -52,6 +52,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
   var _stopped = false;
   var _saving = false;
   var _forceRaster = false;
+  var _includeTextTables = false;
   var _done = 0;
   var _total = 0;
 
@@ -131,6 +132,7 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
         pages: pages,
         owner: this,
         forceRaster: _forceRaster,
+        includeTextTables: _includeTextTables,
         onPage: (page, result) {
           if (!mounted) return;
           final text = result?.text;
@@ -357,6 +359,24 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
                             'Also OCR pages with selectable text',
                             'Auch Seiten mit auswählbarem Text erkennen',
                             'تعرّف أيضًا على الصفحات التي تحتوي على نص قابل للتحديد',
+                          ),
+                        ),
+                      ),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        visualDensity: VisualDensity.compact,
+                        value: _includeTextTables,
+                        onChanged: ready
+                            ? (value) => setState(
+                                () => _includeTextTables = value ?? false,
+                              )
+                            : null,
+                        title: Text(
+                          _t(
+                            'Include text-only borderless tables',
+                            'Auch rahmenlose Tabellen mit reinem Text erkennen',
+                            'تضمين الجداول النصية بلا حدود',
                           ),
                         ),
                       ),

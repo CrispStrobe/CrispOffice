@@ -40,7 +40,8 @@ class AppDelegate: FlutterAppDelegate {
           detector: args["detector"] as? String, tesseract: args["tesseract"] as? Bool,
           visualRtl: args["visualRtl"] as? Bool,
           pdfPath: args["pdfPath"] as? String, pdfPage: args["pdfPage"] as? Int,
-          forceRaster: args["forceRaster"] as? Bool)
+          forceRaster: args["forceRaster"] as? Bool,
+          includeTextTables: args["includeTextTables"] as? Bool)
         self.mailOcrJob = job
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180) {
           job.cancel()

@@ -60,7 +60,55 @@ struct MailOcrPdfTest {
     testSkewedBaseline()
     testReadingOrder()
     testTableLayout()
+    testBorderlessTables()
     print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
+  }
+
+  private static func testBorderlessTables() {
+    func cell(_ text: String, _ x: Int, _ y: Int, _ width: Int) -> (String, CGRect) {
+      (text, CGRect(x: x, y: y, width: width, height: 15))
+    }
+    let lines = [
+      cell("Travel expenses", 20, 8, 230),
+      cell("City", 20, 42, 42), cell("Amount", 190, 42, 66),
+      cell("Zürich", 20, 70, 53), cell("€ 125.40", 180, 71, 76),
+      cell("Berlin", 20, 97, 49),
+      cell("Paris", 20, 124, 44), cell("€ 9.00", 201, 125, 55),
+      cell("Bremen", 20, 151, 60), cell("€ 100.00", 176, 152, 80),
+      cell("End of expenses", 20, 191, 320),
+    ]
+    let layout = PdfOcrLayout.arrange(lines, tables: [], rightToLeft: false,
+                                      pageOrder: MailOcrWorker.readingOrder)
+    precondition(layout.tables == ["City\tAmount\nZürich\t€ 125.40\nBerlin\t\nParis\t€ 9.00\nBremen\t€ 100.00"])
+    precondition(layout.text.hasPrefix("Travel expenses\nCity\tAmount"))
+    precondition(layout.text.hasSuffix("€ 100.00\nEnd of expenses"))
+    precondition(layout.order == Array(lines.indices))
+    let prose = (0..<4).flatMap { row in
+      [cell("Article on the left \(row)", 20, 30 + row * 22, 126),
+       cell("Article on the right \(row)", 220, 30 + row * 22, 126)]
+    }
+    let columns = PdfOcrLayout.arrange(prose, tables: [], rightToLeft: false,
+                                       pageOrder: MailOcrWorker.readingOrder)
+    precondition(columns.tables.isEmpty && columns.order == [0, 2, 4, 6, 1, 3, 5, 7])
+    let cities = [
+      cell("City", 20, 42, 42), cell("Country", 190, 42, 66),
+      cell("Zürich", 20, 70, 53), cell("Switzerland", 190, 71, 88),
+      cell("Berlin", 20, 97, 49), cell("Germany", 190, 97, 73),
+      cell("Paris", 20, 124, 44), cell("France", 190, 125, 55),
+    ]
+    let automatic = PdfOcrLayout.arrange(cities, tables: [], rightToLeft: false,
+                                         pageOrder: MailOcrWorker.readingOrder)
+    precondition(automatic.tables.isEmpty)
+    let manual = PdfOcrLayout.arrange(cities, tables: [], rightToLeft: false, includeTextTables: true,
+                                      pageOrder: MailOcrWorker.readingOrder)
+    precondition(manual.tables == ["City\tCountry\nZürich\tSwitzerland\nBerlin\tGermany\nParis\tFrance"])
+    let arabicNumbers = lines.map { text, box in
+      let replacing = ["€ 125.40": "١٢٥٫٤٠", "€ 9.00": "٩٫٠٠", "€ 100.00": "١٠٠٫٠٠"]
+      return (replacing[text] ?? text, box)
+    }
+    let rtl = PdfOcrLayout.arrange(arabicNumbers, tables: [], rightToLeft: true,
+                                   pageOrder: MailOcrWorker.readingOrder)
+    precondition(rtl.tables.first?.contains("١٢٥٫٤٠\tZürich") == true)
   }
 
   private static func testTableLayout() {
