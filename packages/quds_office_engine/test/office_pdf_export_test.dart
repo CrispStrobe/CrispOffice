@@ -6505,17 +6505,13 @@ void main() {
 
     final book = SheetDeserializer().readBytes(package.save());
     expect(book.firstSheet.drawings, isEmpty);
-    final pdf = PdfFile.open(
-      OfficePrint.workbook(
-        book,
-        options: const PdfSheetPrintOptions(
-          useWorksheetPageSetup: true,
-          paperOverride: (width: 170, height: 100),
-          landscapeOverride: true,
-          marginOverride: 10,
-        ),
-      ),
+    const options = PdfSheetPrintOptions(
+      useWorksheetPageSetup: true,
+      paperOverride: (width: 170, height: 100),
+      landscapeOverride: true,
+      marginOverride: 10,
     );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, options: options));
     expect(pdf.pageCount, 2);
     final first = pdf.displayList(0).ops.whereType<PdfStrokePath>().toList();
     final second = pdf.displayList(1).ops.whereType<PdfStrokePath>().toList();
@@ -6541,6 +6537,37 @@ void main() {
 
     final saved = SheetSerializer().write(book);
     expect(saved.getPart(drawingUri)!.readBytes(), original);
+
+    List<List<double>> braceInHiddenRows() {
+      final imported = SheetDeserializer().readBytes(package.save());
+      imported.firstSheet.hiddenRows.addAll([1, 7]);
+      final printed = PdfFile.open(
+        OfficePrint.workbook(imported, options: options),
+      );
+      return [
+        for (var page = 0; page < printed.pageCount; page++)
+          for (final stroke
+              in printed.displayList(page).ops.whereType<PdfStrokePath>())
+            if (stroke.points.any((point) => point.kind == PdfPathKind.cubic))
+              stroke.points.map((point) => point.y).toList(),
+      ];
+    }
+
+    final hiddenRowEdge = braceInHiddenRows();
+    expect(hiddenRowEdge, hasLength(2));
+    drawing.writeText(
+      drawing
+          .readText()
+          .replaceFirst(
+            marker('from', 0, 1, 127000, 0),
+            marker('from', 0, 1, 127000, 190500),
+          )
+          .replaceFirst(
+            marker('to', 0, 7, 381000, 0),
+            marker('to', 0, 7, 381000, 171450),
+          ),
+    );
+    expect(braceInHiddenRows(), hiddenRowEdge);
   });
 
   test('native worksheet text boxes expand and clip the print range', () {

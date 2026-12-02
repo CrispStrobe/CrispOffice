@@ -3795,9 +3795,14 @@ abstract final class OfficePdfExport {
     double markerX(SmlDrawingMarker marker) =>
         markerPosition(marker.col, minCol, columnOffsets, sheet.columnLeft) +
         DrawingmlVisualIo.emuToPoints(marker.colEmu) * scale;
-    double markerY(SmlDrawingMarker marker) =>
+    double markerY(
+      SmlDrawingMarker marker, {
+      bool collapseHiddenInset = false,
+    }) =>
         markerPosition(marker.row, minRow, rowOffsets, sheet.rowTop) +
-        DrawingmlVisualIo.emuToPoints(marker.rowEmu) * scale;
+        (collapseHiddenInset && rowHidden(marker.row)
+            ? 0
+            : DrawingmlVisualIo.emuToPoints(marker.rowEmu) * scale);
 
     final checkboxFrames = [
       for (final checkbox in printCheckboxes)
@@ -3824,7 +3829,7 @@ abstract final class OfficePdfExport {
           return rowOffsets[row] + height + (inset % 1) * scale;
         }
       }
-      return markerY(end);
+      return markerY(end, collapseHiddenInset: true);
     }
 
     final shapeFrames = [
@@ -3833,7 +3838,8 @@ abstract final class OfficePdfExport {
           shape: shape,
           left: markerX(shape.start),
           right: markerX(shape.end),
-          top: markerY(shape.start),
+          // A marker inside a hidden row follows the collapsed row edge.
+          top: markerY(shape.start, collapseHiddenInset: true),
           bottom: shapeBottom(shape),
         ),
     ];
