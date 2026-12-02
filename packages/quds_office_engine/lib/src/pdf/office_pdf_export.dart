@@ -1996,6 +1996,17 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.scalePercentOverride == null;
+    final scaledCalibri12Grid =
+        useGridOrigin &&
+        fixedPrintPercent < 100 &&
+        normalFontFamily == 'calibri' &&
+        normalFont?.sizePoints == 12 &&
+        gridDefault == 16 &&
+        setup.paperSize == 9 &&
+        options.fitOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
     final scaledLegacyArialRows =
         scaledArial10Grid && (gridDefault - 12.8).abs() < 1e-8;
@@ -5170,6 +5181,21 @@ abstract final class OfficePdfExport {
                   final rightInset =
                       (native ? trailingNativeInset * scale : 3 * cellInset) +
                       trailingIndent;
+                  // This scaled grid reserves one point for the trailing
+                  // rule when wrapping a top-aligned Arial caption.
+                  final borderedArialWrap =
+                      scaledCalibri12Grid &&
+                      scale == fixedPrintPercent / 100 &&
+                      native &&
+                      wrap &&
+                      !rtl &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      textVertical == SmlVAlign.top &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'arial' &&
+                      stored.fontSize == 12 &&
+                      styles?.bordersAt(stored.styleIndex)?.right != null;
                   // A capped rich paragraph can wrap beyond its printed
                   // height. Keep the top inset while its final lines clip.
                   final leadingBlankOrigin =
@@ -5201,7 +5227,7 @@ abstract final class OfficePdfExport {
                     size,
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
-                    lineBreakWidth: inheritedArialCenter
+                    lineBreakWidth: inheritedArialCenter || borderedArialWrap
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,

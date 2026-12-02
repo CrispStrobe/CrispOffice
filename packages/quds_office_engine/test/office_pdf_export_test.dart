@@ -3181,6 +3181,63 @@ void main() {
     expect(secondWords[1].y, closeTo(firstLetters.last.y, .01));
   });
 
+  test('scaled bordered Arial captions reserve the trailing grid point', () {
+    final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="12"/><name val="Calibri"/></font>
+    <font><sz val="12"/><name val="Arial"/></font>
+  </fonts>
+  <borders count="2"><border/><border><right style="thin"/></border></borders>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" borderId="1" xfId="0" applyBorder="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 64, fitToPage: true)
+      ..printArea = SmlRange.parse('A1:D1')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(16)
+      ..setColumnWidth(0, 68 * 4 / 3)
+      ..setColumnWidth(1, 69 * 4 / 3)
+      // Make the fitted width round down to the authored 64 percent.
+      ..setColumnWidth(2, 300 * 4 / 3)
+      ..setColumnWidth(3, 307 * 4 / 3)
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(40));
+    sheet.cellA1('A1')
+      ..value = 'AVVVVVVX'
+      ..styleIndex = 1
+      ..fontSize = 12;
+    sheet.cellA1('B1')
+      ..value = 'BVVVVVVY'
+      ..styleIndex = 1
+      ..fontSize = 12;
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    PdfDrawText mark(String text) =>
+        marks.singleWhere((mark) => mark.text == text);
+    expect(mark('X').x, closeTo(mark('A').x, .01));
+    expect(mark('X').y - mark('A').y, closeTo(15 * .64, .01));
+    expect(mark('Y').y, closeTo(mark('B').y, .01));
+  });
+
   test('native print keeps implicit row heights under wrapped merges', () {
     final sheet = SmlWorksheet(name: 'Merge', sheetId: 1)
       ..pageSetup = SmlPageSetup()
