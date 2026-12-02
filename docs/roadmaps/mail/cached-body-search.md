@@ -165,9 +165,12 @@ The lower-level detector's default graph asserted on an unaligned 640 by
 file-based CrispEmbed path already aligns the detector input to a 32-pixel
 stride and maps the boxes back before cropping. The in-memory adapter needs
 the same geometry contract and a stable interface before enabling this
-model in Downloads. The next qualification should cover scanned A4 pages,
-rotation, reading order, small text and language coverage, then install
-both model files as one verified package.
+model in Downloads. Additional synthetic checks kept both lines exact
+after a four-degree skew and retained all seven lines in reading order on
+a 768 by 1024 invoice. The full-page fixture took 13.16 seconds on the warm
+pass. The next qualification should use real scanned pages with mixed
+reading order, small text and broader script coverage. Installation needs
+to verify and publish both model files as one package.
 
 `packages/quds_office_editor/example/tool/test_macos_ppocrv6.cpp` reproduces
 the two-line test with the release's `ppocrv6_det.h`, `ppocrv6_ocr.h`,
