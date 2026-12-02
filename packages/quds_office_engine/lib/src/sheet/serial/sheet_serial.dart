@@ -698,6 +698,18 @@ class SheetDeserializer {
         conditionalRule = null;
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 4 &&
+          reader.namespaceUri == OfficeNamespaces.x14 &&
+          reader.localName == 'conditionalFormattings') {
+        sheet.importedExtendedConditionalFormats.addAll(
+          _readExtendedConditionalFormats(
+            XmlDocument.readElement(reader),
+            styles,
+          ),
+        );
+        continue;
+      }
+      if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'conditionalFormatting') {
         conditionalRanges = _conditionalRanges(reader.getAttribute('sqref'));
       }
@@ -1243,6 +1255,75 @@ class SheetDeserializer {
     _readSheetExtras(sheet, package, sheetUri);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
+  }
+
+  static Iterable<SmlConditionalRule> _readExtendedConditionalFormats(
+    XmlElement extension,
+    SmlStyleSheet? styles,
+  ) sync* {
+    XmlElement? mainChild(XmlElement? parent, String name) =>
+        parent?.firstChild(name, namespaceUri: OfficeNamespaces.x);
+    String color(XmlElement? element) => SmlStyleSheet.resolveColor(
+      rgb: element?.getAttribute('rgb'),
+      theme: element?.getAttribute('theme'),
+      indexed: element?.getAttribute('indexed'),
+      tint: element?.getAttribute('tint'),
+      themeColors: styles?.themeColors ?? const [],
+      indexedColors: styles?.indexedColors ?? const [],
+    );
+    for (final group in extension.childrenNamed(
+      'conditionalFormatting',
+      namespaceUri: OfficeNamespaces.x14,
+    )) {
+      final ranges = _conditionalRanges(
+        group.firstChild('sqref', namespaceUri: OfficeNamespaces.xm)?.text,
+      );
+      if (ranges.isEmpty) continue;
+      for (final rule in group.childrenNamed(
+        'cfRule',
+        namespaceUri: OfficeNamespaces.x14,
+      )) {
+        final kind = switch (rule.getAttribute('type')) {
+          'containsBlanks' => SmlConditionalKind.containsBlanks,
+          'notContainsBlanks' => SmlConditionalKind.notContainsBlanks,
+          'expression' ||
+          'containsText' ||
+          'notContainsText' ||
+          'beginsWith' ||
+          'endsWith' => SmlConditionalKind.expression,
+          _ => null,
+        };
+        final priority = int.tryParse(rule.getAttribute('priority') ?? '');
+        final formula = rule
+            .firstChild('f', namespaceUri: OfficeNamespaces.xm)
+            ?.text;
+        if (kind == null ||
+            priority == null ||
+            priority <= 0 ||
+            formula == null ||
+            formula.trim().isEmpty) {
+          continue;
+        }
+        // Standalone formula rules use an inline differential style.
+        // Leave the entire extension in its source part for XLSX saves.
+        final dxf = rule.firstChild('dxf', namespaceUri: OfficeNamespaces.x14);
+        final fill = mainChild(mainChild(dxf, 'fill'), 'patternFill');
+        final foreground = color(mainChild(fill, 'fgColor'));
+        yield SmlConditionalRule(
+          range: ranges.first,
+          additionalRanges: ranges.sublist(1),
+          kind: kind,
+          formula: formula,
+          useCombinedFormulaAnchor: true,
+          fillRgb: foreground.isNotEmpty
+              ? foreground
+              : color(mainChild(fill, 'bgColor')),
+          fontRgb: color(mainChild(mainChild(dxf, 'font'), 'color')),
+          priority: priority,
+          stopIfTrue: _readBoolean(rule.getAttribute('stopIfTrue')),
+        );
+      }
+    }
   }
 
   static int _paneSplit(String? raw) {
@@ -2194,9 +2275,6 @@ class SheetSerializer {
     );
   }
 
-  static List<int> _conditionalPriorities(List<SmlConditionalRule> rules) =>
-      SmlConditionalResolver.effectivePriorities(rules);
-
   String _sheetXml(
     SmlWorksheet sheet,
     SharedStringTable sst,
@@ -2457,7 +2535,11 @@ class SheetSerializer {
       w.writeEndElement();
     }
     if (!preserveConditional && sheet.conditionalFormats.isNotEmpty) {
-      final priorities = _conditionalPriorities(sheet.conditionalFormats);
+      // Extended priorities belong to the preserved XML. Reserve them before
+      // assigning priorities to editable rules that will be written here.
+      final priorities = SmlConditionalResolver.effectivePriorities(
+        sheet.paintedConditionalFormats.toList(),
+      ).skip(sheet.importedExtendedConditionalFormats.length).toList();
       for (var i = 0; i < sheet.conditionalFormats.length; i++) {
         final rule = sheet.conditionalFormats[i];
         w.writeStartElement('conditionalFormatting');

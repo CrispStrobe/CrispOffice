@@ -1032,6 +1032,15 @@ class SmlWorksheet {
   /// conditionalFormats API.
   final List<SmlConditionalRule> conditionalFormats;
 
+  /// Renderable rules backed by the preserved XLSX extension XML.
+  final List<SmlConditionalRule> importedExtendedConditionalFormats = [];
+
+  /// Rules used together in worksheet painting and print.
+  Iterable<SmlConditionalRule> get paintedConditionalFormats sync* {
+    yield* importedExtendedConditionalFormats;
+    yield* conditionalFormats;
+  }
+
   /// autoFilter API.
   SmlAutoFilter? autoFilter;
 

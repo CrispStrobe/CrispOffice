@@ -3487,7 +3487,7 @@ abstract final class OfficePdfExport {
           mark(end, row.key);
         }
       }
-      for (final rule in sheet.conditionalFormats) {
+      for (final rule in sheet.paintedConditionalFormats) {
         for (final range in rule.ranges) {
           if (range.maxCol >= minCol &&
               range.minCol <= maxCol &&

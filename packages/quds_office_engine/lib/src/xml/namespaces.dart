@@ -48,6 +48,14 @@ abstract final class OfficeNamespaces {
   static const String x =
       'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
+  /// Excel 2010 worksheet extensions.
+  static const String x14 =
+      'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+
+  /// Excel extension formula and target-range elements.
+  static const String xm =
+      'http://schemas.microsoft.com/office/excel/2006/main';
+
   /// SpreadsheetML row and font compatibility extensions (`x14ac:`).
   static const String x14ac =
       'http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac';

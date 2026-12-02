@@ -862,6 +862,79 @@ void main() {
     },
   );
 
+  test(
+    'renders extended rules with cross-sheet formulas and preserves the extension',
+    () {
+      final native = _native(
+        '<cfRule type="expression" priority="7">'
+        '<formula>TRUE()</formula></cfRule>',
+        sqref: 'F4:F8',
+      ).package!;
+      final part = native.getPart(_worksheetUri)!;
+      final document = XmlDocument.parse(part.readText());
+      document.root!.addChild(
+        XmlDocument.parse('''
+<extLst xmlns="$_sheetNamespace">
+  <ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="${OfficeNamespaces.x14}" xmlns:xm="${OfficeNamespaces.xm}">
+    <x14:conditionalFormattings>
+      <x14:conditionalFormatting>
+        <x14:cfRule type="containsBlanks" priority="2" stopIfTrue="1">
+          <xm:f>LEN(TRIM('Data'!E4))=0</xm:f>
+          <x14:dxf><fill><patternFill><bgColor rgb="FFFFCCFF"/></patternFill></fill></x14:dxf>
+        </x14:cfRule>
+        <xm:sqref>F7:F8 F4</xm:sqref>
+      </x14:conditionalFormatting>
+      <x14:conditionalFormatting>
+        <x14:cfRule type="beginsWith" priority="3">
+          <xm:f>LEFT(Data!B4,1)="X"</xm:f>
+          <x14:dxf><fill><patternFill><bgColor rgb="FFFFFF00"/></patternFill></fill></x14:dxf>
+        </x14:cfRule>
+        <xm:sqref>J4:J5</xm:sqref>
+      </x14:conditionalFormatting>
+    </x14:conditionalFormattings>
+  </ext>
+</extLst>''').root!,
+      );
+      part.writeText(document.toXmlString());
+      String extensionXml(XmlDocument doc) => XmlDocument(
+        root: doc.root!.firstChild('extLst')!.copy(),
+      ).toXmlString(declaration: false);
+      final originalExtension = extensionXml(document);
+      final workbook = SheetDeserializer().read(native);
+      workbook.sheets[0]
+        ..cellA1('E7').value = 'neighbor'
+        ..cellA1('B4').value = 'X example'
+        ..cellA1('B5').value = 'Y';
+      final sheet = workbook.sheets[1]..cellA1('F4').value = 'visible text';
+      final legacyRule = sheet.conditionalFormats.single..fillRgb = 'FFFFFF';
+      expect(sheet.importedExtendedConditionalFormats, hasLength(2));
+
+      void expectStyle(SmlWorkbook book, String legacyFill) {
+        final rules = book.sheets[1];
+        final resolver = SmlConditionalResolver(sheet: rules, workbook: book);
+        expect(
+          [
+            for (final address in ['F4', 'F5', 'F7', 'F8', 'J4', 'J5'])
+              resolver.resolve(SmlCellRef.parse(address)).fillRgb,
+          ],
+          ['FFCCFF', legacyFill, legacyFill, 'FFCCFF', 'FFFF00', null],
+        );
+        expect(rules.cellOrNull(SmlCellRef.parse('F8')), isNull);
+      }
+
+      expectStyle(workbook, 'FFFFFF');
+      legacyRule
+        ..fillRgb = 'AAFF33'
+        ..priority = 2;
+      final saved = SheetSerializer().write(workbook, recalculate: false);
+      final xml = XmlDocument.parse(saved.getPart(_worksheetUri)!.readText());
+      expect(extensionXml(xml), originalExtension);
+      expect(xml.root!.childrenNamed('conditionalFormatting'), hasLength(1));
+      expect(_nativeRule(saved).getAttribute('priority'), '4');
+      expectStyle(SheetDeserializer().read(saved), 'AAFF33');
+    },
+  );
+
   test('disjoint rule aggregates only covered cells once', () {
     final book = _native(
       '<cfRule type="top10" rank="2" priority="7"/>',

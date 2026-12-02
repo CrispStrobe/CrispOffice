@@ -2857,7 +2857,7 @@ class RenderSheetGrid extends RenderBox
   @override
   /// paint API.
   void paint(PaintingContext context, Offset offset) {
-    final conditionalFormats = sheet.conditionalFormats.isEmpty
+    final conditionalFormats = sheet.paintedConditionalFormats.isEmpty
         ? null
         : SmlConditionalResolver(sheet: sheet, workbook: workbook);
     final Canvas canvas = context.canvas;

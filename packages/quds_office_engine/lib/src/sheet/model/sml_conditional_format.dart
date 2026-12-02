@@ -36,10 +36,11 @@ class SmlConditionalResolver {
        _formulas = _ConditionalFormulas(
          workbook ?? SmlWorkbook(sheets: [sheet]),
        ) {
-    final priorities = effectivePriorities(sheet.conditionalFormats);
+    final rules = sheet.paintedConditionalFormats.toList();
+    final priorities = effectivePriorities(rules);
     final order = List<int>.generate(priorities.length, (index) => index)
       ..sort((left, right) => priorities[left].compareTo(priorities[right]));
-    _rules = [for (final index in order) sheet.conditionalFormats[index]];
+    _rules = [for (final index in order) rules[index]];
   }
 
   final SmlWorksheet sheet;

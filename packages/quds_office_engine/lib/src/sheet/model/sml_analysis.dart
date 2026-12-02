@@ -357,6 +357,7 @@ class SmlConditionalRule {
     this.iconSetType = '3TrafficLights1',
     this.priority,
     this.stopIfTrue = false,
+    this.useCombinedFormulaAnchor = false,
     this.dxfId,
   }) : additionalRanges = List.unmodifiable(additionalRanges),
        colorScaleStops = colorScaleStops ?? <SmlColorScaleStop>[];
@@ -373,12 +374,14 @@ class SmlConditionalRule {
     yield* additionalRanges;
   }
 
-  /// Blank tests use the upper-left corner of all target areas.
-  /// Other rules use the first target as their relative formula origin.
+  /// Whether this rule's formula starts at the bounds of all target areas.
+  final bool useCombinedFormulaAnchor;
+
+  /// Formula origin for legacy and extended Excel rules.
   SmlCellRef get formulaAnchor {
     var col = range.minCol;
     var row = range.minRow;
-    if (!isBlankTest) return SmlCellRef(col, row);
+    if (!isBlankTest && !useCombinedFormulaAnchor) return SmlCellRef(col, row);
     for (final area in additionalRanges) {
       if (area.minCol < col) col = area.minCol;
       if (area.minRow < row) row = area.minRow;
