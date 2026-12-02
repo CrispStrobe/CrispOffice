@@ -5789,6 +5789,47 @@ void main() {
     );
   });
 
+  test('oversized Calibri print lines retain subpoint clipping positions', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment wrapText="1"/></xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Wide', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: .7)
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 1000)
+      ..cellA1('A1').value = 'A' * 105;
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      ),
+    );
+    final glyphs = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'A');
+    final first = glyphs.first;
+    final eleventh = glyphs.elementAt(10);
+    final advance = FontMetrics(
+      font: face,
+      fontSizePoints: 11,
+    ).characterWidth(0x41).round();
+    expect(eleventh.x - first.x, closeTo(advance * 10 - .011, .001));
+  });
+
   test('snapped A4 band edges retain clipped Aptos ink', () {
     final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -5928,6 +5969,49 @@ void main() {
       expect(borders(), {0xFFFF0000, 0xFF0000FF});
     },
   );
+
+  test('XLSX labels overflow into absent cells with inherited row styling', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fills count="2">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border/>
+    <border><bottom style="thin"><color rgb="FFB2B2B2"/></bottom></border>
+  </borders>
+  <cellXfs count="2"><xf fillId="0"/><xf fillId="1" borderId="1" applyFill="1" applyBorder="1"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:C1')
+      ..setColumnWidth(0, 60)
+      ..setColumnWidth(1, 200)
+      ..cellA1('A1').value = 'First label continues'
+      ..cellA1('C1').value = 'Stop';
+    sheet.row(0).nativeLayout = (
+      styleIndex: 1,
+      customFormat: true,
+      thickTop: false,
+      thickBottom: false,
+    );
+    final source = SheetSerializer().writeBytes(
+      SmlWorkbook(sheets: [sheet], styles: styles),
+    );
+    final book = SheetDeserializer().readBytes(source);
+    expect(book.firstSheet.cellOrNull(SmlCellRef.parse('B1')), isNull);
+
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final display = pdf.displayList(0);
+    expect(display.plainText, contains('First label continues'));
+    expect(
+      display.ops.whereType<PdfStrokePath>().map((stroke) => stroke.color),
+      contains(0xFFB2B2B2),
+    );
+    final content = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    expect(String.fromCharCodes(content), contains('1 0.780 0.808 rg'));
+  });
 
   test('fixed-scale XLSX print carries overflow onto continuation pages', () {
     final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)

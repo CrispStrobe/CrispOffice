@@ -1880,11 +1880,14 @@ abstract final class OfficePdfExport {
       return width;
     }
 
+    int? inheritedRowStyle(SmlRow? row) {
+      final layout = row?.nativeLayout;
+      return layout?.customFormat == true ? layout?.styleIndex : null;
+    }
+
     String baseCellFill(int row, SmlCell? cell) {
       if (cell != null) return cell.fillRgb;
-      final layout = sheet.rows[row]?.nativeLayout;
-      if (layout?.customFormat != true) return '';
-      final style = layout?.styleIndex;
+      final style = inheritedRowStyle(sheet.rows[row]);
       return style == null ? '' : book.styles?.fillAt(style) ?? '';
     }
 
@@ -1894,7 +1897,11 @@ abstract final class OfficePdfExport {
 
     bool blocksOverflow(int col, int row, String sourceFill) {
       final neighbor = sheet.rows[row]?.cells[col];
-      final fill = cellFill(col, row, neighbor);
+      // A row's inherited shading still paints, but an absent cell in
+      // that row does not interrupt an overflowing Excel label.
+      final fill = authoredRows && neighbor == null
+          ? conditionalFormats.resolve(SmlCellRef(col, row)).fillRgb ?? ''
+          : cellFill(col, row, neighbor);
       return neighbor?.formula != null ||
           (neighbor?.asString.isNotEmpty ?? false) ||
           sheet.mergeAt(col, row) != null ||
@@ -3969,11 +3976,11 @@ abstract final class OfficePdfExport {
           for (int r = r0; r <= r1; r++) {
             final h = rowHAt(r);
             if (h <= 0) continue;
+            final row = sheet.rows[r];
+            final inheritedStyle = inheritedRowStyle(row);
             for (int c = minCol + cb.start; c <= minCol + cb.end; c++) {
-              final cell = sheet.rows[r]?.cells[c];
-              final edges = cell == null
-                  ? null
-                  : styles.bordersAt(cell.styleIndex);
+              final style = row?.cells[c]?.styleIndex ?? inheritedStyle;
+              final edges = style == null ? null : styles.bordersAt(style);
               if (edges == null || colWAt(c) <= 0) continue;
               final x = colX(c);
               final endX = x + colWAt(c);
@@ -4973,6 +4980,15 @@ abstract final class OfficePdfExport {
                         ? [plainLabelRun(stored, shown.text, size, color)]
                         : rich,
                     sheetClip: clip,
+                    oversizedCalibriClipRight:
+                        oversizedNativeBand &&
+                            wrap &&
+                            family == 'calibri' &&
+                            size == 11 &&
+                            rich.isEmpty &&
+                            !plainUnderline
+                        ? printedLeft + printedWidth
+                        : null,
                     wrapText: !authoredRows || wrap,
                     fitTrailingSpaces:
                         fitTrailingSpaces ||
@@ -7338,6 +7354,7 @@ class _PageSink {
     bool fitTrailingSpaces = false,
     double hardHyphenOverhang = 0,
     ({double left, double right})? sheetClip,
+    double? oversizedCalibriClipRight,
     ({
       SmlVAlign alignment,
       double height,
@@ -7366,14 +7383,6 @@ class _PageSink {
       final centerOnPrintedLines = cellBox?.centerOnPrintedLines ?? false;
       final quantizeCenteredMerge =
           splitMergeLabel && align == _TextAlign.center && nativeScale != null;
-      double paintAdvance(ShapedGlyph glyph, _SheetLabelRun? style) {
-        final glyphSize = style?.size ?? size;
-        if (!quantizeCenteredMerge || glyphSize <= 0) return glyph.advance;
-        // The grid determines the fitting advance in points. Excel then
-        // positions glyphs at the corresponding thousandth of an em.
-        return (glyph.advance * 1000 / glyphSize).round() * glyphSize / 1000;
-      }
-
       final List<BrokenLine> lines = _layoutLines(
         text,
         size,
@@ -7542,6 +7551,24 @@ class _PageSink {
           // Align the merged label to the unscaled grid before clipping.
           cx = (cx / nativeScale + 1e-9).floor() * nativeScale;
         }
+        final crossesPrinterEdge =
+            oversizedCalibriClipRight != null &&
+            !rtl &&
+            cx + line.width > oversizedCalibriClipRight;
+        double paintAdvance(ShapedGlyph glyph, _SheetLabelRun? style) {
+          if (crossesPrinterEdge && glyph.advance > 0) {
+            // The native PDF's Calibri text-position quantization accumulates
+            // about one ten-thousandth of an em per glyph on long lines.
+            // Account for that drift before the printer clips the final glyph.
+            return glyph.advance - size / 10000;
+          }
+          final glyphSize = style?.size ?? size;
+          if (!quantizeCenteredMerge || glyphSize <= 0) return glyph.advance;
+          // The grid determines the fitting advance in points. Excel then
+          // positions glyphs at the corresponding thousandth of an em.
+          return (glyph.advance * 1000 / glyphSize).round() * glyphSize / 1000;
+        }
+
         Set<ShapedGlyph>? hidden;
         if (sheetClip != null) {
           var glyphX = cx;
