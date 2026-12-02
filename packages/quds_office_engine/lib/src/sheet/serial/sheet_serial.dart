@@ -958,7 +958,18 @@ class SheetDeserializer {
         final paperSize = reader.getAttribute('paperSize');
         // CT_PageSetup defaults an omitted paperSize attribute to US Letter.
         final paperCode = paperSize == null ? 1 : int.tryParse(paperSize);
-        if (paperCode != null) setup.setExcelPaperSize(paperCode);
+        if (paperCode != null) {
+          // Excel also uses Letter for an explicit zero when the XLSX does
+          // not supply a custom size or native printer settings. Retain the
+          // authored code so saving does not replace it with explicit Letter.
+          final unresolvedCustomSize =
+              paperCode == 0 &&
+              setup.importedPrinterSettingsRelationshipId == null &&
+              reader.getAttribute('paperWidth') == null &&
+              reader.getAttribute('paperHeight') == null;
+          setup.setExcelPaperSize(unresolvedCustomSize ? 1 : paperCode);
+          setup.paperSize = paperCode;
+        }
         setup.printAcrossThenDown =
             reader.getAttribute('pageOrder') == 'overThenDown';
         setup.scale =

@@ -1714,6 +1714,24 @@ void main() {
     }
   });
 
+  test('XLSX paper code zero uses Letter and survives a save', () {
+    final sheet = SmlWorksheet(name: 'Sheet', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 0)
+      ..cellA1('A1').value = 'Page setup';
+    final source = SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet]));
+    final imported = SheetDeserializer().readBytes(source);
+
+    expect(imported.firstSheet.pageSetup!.paperSize, 0);
+    final pdf = PdfFile.open(OfficePrint.workbook(imported));
+    expect((pdf.pageAt(0).width, pdf.pageAt(0).height), (612, 792));
+
+    final saved = SheetSerializer().writeBytes(imported);
+    final reopened = SheetDeserializer().readBytes(saved);
+    expect(reopened.firstSheet.pageSetup!.paperSize, 0);
+    expect(reopened.firstSheet.pageSetup!.paperWidthIn, 8.5);
+    expect(reopened.firstSheet.pageSetup!.paperHeightIn, 11);
+  });
+
   test('workbook print respects imported landscape paper and fit to page', () {
     final sheet = SmlWorksheet(
       name: 'Worksheet',
