@@ -30,6 +30,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
   var _stopping = false;
   var _saving = false;
   var _keepText = true;
+  var _keepLinks = true;
   var _completed = 0;
   String? _message;
 
@@ -51,6 +52,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
         pageCount: widget.pageCount,
         title: stem,
         keepText: _keepText,
+        keepLinks: _keepLinks,
         shouldContinue: () => mounted && !_stopping,
         onPage: (completed) => setState(() => _completed = completed),
       );
@@ -108,9 +110,9 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
             children: [
               Text(
                 t(
-                  'Creates a PDF/A-2b with rendered pages at up to 150 dpi. Keep the source PDF for its links, forms, signatures, and attachments.',
-                  'Erstellt eine PDF/A-2b mit Seitenbildern bis zu 150 dpi. Bewahren Sie die Quelldatei für Links, Formulare, Signaturen und Anhänge auf.',
-                  'ينشئ ملف PDF/A-2b يحتوي على صور الصفحات بدقة تصل إلى 150 نقطة في البوصة. احتفظ بملف PDF الأصلي للروابط والنماذج والتوقيعات والمرفقات.',
+                  'Creates a PDF/A-2b with rendered pages at up to 150 dpi. Keep the source PDF for its forms, signatures, and attachments.',
+                  'Erstellt eine PDF/A-2b mit Seitenbildern bis zu 150 dpi. Bewahren Sie die Quelldatei für Formulare, Signaturen und Anhänge auf.',
+                  'ينشئ ملف PDF/A-2b يحتوي على صور الصفحات بدقة تصل إلى 150 نقطة في البوصة. احتفظ بملف PDF الأصلي للنماذج والتوقيعات والمرفقات.',
                 ),
               ),
               CheckboxListTile(
@@ -126,6 +128,22 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
                     'Keep selectable text',
                     'Auswählbaren Text behalten',
                     'الاحتفاظ بالنص القابل للتحديد',
+                  ),
+                ),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _keepLinks,
+                onChanged: _running
+                    ? null
+                    : (value) => setState(() => _keepLinks = value ?? true),
+                title: Text(
+                  t(
+                    'Keep web and page links',
+                    'Web- und Seitenlinks behalten',
+                    'الاحتفاظ بروابط الويب والصفحات',
                   ),
                 ),
               ),

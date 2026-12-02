@@ -24,6 +24,61 @@ enum PdfArchiveRenderer {
     }
   }
 
+  struct Link {
+    enum Target {
+      case uri(URL)
+      case page(index: Int, point: CGPoint?)
+    }
+
+    let bounds: CGRect
+    let target: Target
+
+    var channelValue: [String: Any] {
+      var value: [String: Any] = [
+        "x": bounds.minX, "y": bounds.minY, "width": bounds.width, "height": bounds.height
+      ]
+      switch target {
+      case .uri(let url):
+        value["uri"] = url.absoluteString
+      case .page(let index, let point):
+        value["pageIndex"] = index
+        if let point {
+          value["targetX"] = point.x
+          value["targetY"] = point.y
+        }
+      }
+      return value
+    }
+  }
+
+  private struct PageGeometry {
+    let crop: CGRect
+    let boxWidth: CGFloat
+    let boxHeight: CGFloat
+    let unit: CGFloat
+
+    var width: CGFloat { boxWidth * unit }
+    var height: CGFloat { boxHeight * unit }
+
+    init(_ page: PDFPage) throws {
+      crop = page.bounds(for: .cropBox)
+      let rotated = !page.rotation.isMultiple(of: 180)
+      boxWidth = rotated ? crop.height : crop.width
+      boxHeight = rotated ? crop.width : crop.height
+      // PDFKit draws and reports bounds in source user space even when a
+      // page specifies a different physical size for one user-space unit.
+      var explicitUnit: CGFloat = 1
+      if let dictionary = page.pageRef?.dictionary {
+        CGPDFDictionaryGetNumber(dictionary, "UserUnit", &explicitUnit)
+      }
+      unit = explicitUnit
+      guard crop.minX.isFinite, crop.minY.isFinite, crop.maxX.isFinite, crop.maxY.isFinite,
+            unit.isFinite, unit > 0, width.isFinite, height.isFinite, width > 0, height > 0 else {
+        throw Failure.invalidPage
+      }
+    }
+  }
+
   private static let wordsPattern = try! NSRegularExpression(pattern: "\\S+")
 
   enum Failure: String, Error {
@@ -35,9 +90,9 @@ enum PdfArchiveRenderer {
   }
 
   static func renderPage(at path: String, pageIndex: Int, dpi: Double = 150,
-                         includeText: Bool = false)
+                         includeText: Bool = false, includeLinks: Bool = false)
     throws -> (png: Data, width: Double, height: Double, pageCount: Int,
-              textLines: [TextLine]) {
+              textLines: [TextLine], links: [Link]) {
     guard path.hasPrefix("/"), !path.contains("\0"), pageIndex >= 0,
           (72...600).contains(dpi) else { throw Failure.invalidRequest }
     guard let document = PDFDocument(url: URL(fileURLWithPath: path)) else {
@@ -52,25 +107,9 @@ enum PdfArchiveRenderer {
     // PDFKit draws relative to the selected box origin and applies page
     // rotation. Report the resulting page dimensions in points, independent
     // of rounding or reducing the image's sampling resolution.
-    let bounds = page.bounds(for: .cropBox)
-    let rotated = !page.rotation.isMultiple(of: 180)
-    let boxWidth = rotated ? bounds.height : bounds.width
-    let boxHeight = rotated ? bounds.width : bounds.height
-    var userUnit: CGFloat = 1
-    if let dictionary = page.pageRef?.dictionary {
-      // PDFKit draws and reports bounds in source user space even when a
-      // page specifies a different physical size for one user-space unit.
-      var explicitUnit: CGFloat = 0
-      if CGPDFDictionaryGetNumber(dictionary, "UserUnit", &explicitUnit) {
-        guard explicitUnit.isFinite && explicitUnit > 0 else { throw Failure.invalidPage }
-        userUnit = explicitUnit
-      }
-    }
-    let width = boxWidth * userUnit
-    let height = boxHeight * userUnit
-    guard width.isFinite && height.isFinite && width > 0 && height > 0 else {
-      throw Failure.invalidPage
-    }
+    let geometry = try PageGeometry(page)
+    let width = geometry.width
+    let height = geometry.height
     let scale = min(dpi / 72, 4096 / max(width, height))
     let pixelWidth = max(1, Int((width * scale).rounded()))
     let pixelHeight = max(1, Int((height * scale).rounded()))
@@ -81,20 +120,22 @@ enum PdfArchiveRenderer {
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue |
               CGBitmapInfo.byteOrder32Big.rawValue
           ) else { throw Failure.rendering }
-    let textLines: [TextLine]
-    if includeText {
-      context.saveGState()
-      page.transform(context, for: .cropBox)
-      let transform = context.ctm
-      context.restoreGState()
-      textLines = selectableText(in: page, crop: bounds, transform: transform, unit: userUnit)
-    } else {
-      textLines = []
+    let transform = includeText || includeLinks ? cropTransform(for: page, in: context) : .identity
+    let annotations = includeText || includeLinks ? page.annotations : []
+    let redactions = annotations.compactMap { annotation -> CGRect? in
+      annotation.type?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "Redact"
+        ? annotation.bounds : nil
     }
+    let textLines = includeText
+      ? selectableText(in: page, crop: geometry.crop, transform: transform, unit: geometry.unit,
+                       excluding: redactions) : []
+    let links = includeLinks
+      ? archiveLinks(in: annotations, excluding: redactions, document: document, geometry: geometry,
+                     transform: transform, context: context) : []
     context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
     context.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
-    let xScale = CGFloat(pixelWidth) / boxWidth
-    let yScale = CGFloat(pixelHeight) / boxHeight
+    let xScale = CGFloat(pixelWidth) / geometry.boxWidth
+    let yScale = CGFloat(pixelHeight) / geometry.boxHeight
     guard xScale.isFinite && yScale.isFinite else { throw Failure.invalidPage }
     context.scaleBy(x: xScale, y: yScale)
     page.displaysAnnotations = true
@@ -107,15 +148,68 @@ enum PdfArchiveRenderer {
           ) else { throw Failure.rendering }
     CGImageDestinationAddImage(encoder, image, nil)
     guard CGImageDestinationFinalize(encoder) else { throw Failure.rendering }
-    return (png as Data, width, height, pageCount, textLines)
+    return (png as Data, width, height, pageCount, textLines, links)
+  }
+
+  private static func cropTransform(for page: PDFPage, in context: CGContext) -> CGAffineTransform {
+    context.saveGState()
+    defer { context.restoreGState() }
+    page.transform(context, for: .cropBox)
+    return context.ctm
+  }
+
+  private static func archiveLinks(in annotations: [PDFAnnotation], excluding redactions: [CGRect],
+                                   document: PDFDocument, geometry: PageGeometry,
+                                   transform: CGAffineTransform, context: CGContext) -> [Link] {
+    let frame = CGRect(x: 0, y: 0, width: geometry.width, height: geometry.height)
+    return annotations.compactMap { annotation in
+      // PDF annotation flags Invisible, Hidden, and NoView.
+      let flags = (annotation.value(forAnnotationKey: .flags) as? NSNumber)?.intValue ?? 0
+      guard annotation.type?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "Link",
+            annotation.shouldDisplay, flags & 0x23 == 0 else { return nil }
+      let cropped = annotation.bounds.intersection(geometry.crop)
+      guard !cropped.isEmpty, !cropped.isInfinite,
+            !redactions.contains(where: { $0.intersects(cropped) }) else { return nil }
+      let box = cropped.applying(transform)
+      let bounds = CGRect(x: box.minX * geometry.unit, y: frame.height - box.maxY * geometry.unit,
+                          width: box.width * geometry.unit,
+                          height: box.height * geometry.unit).intersection(frame)
+      guard !bounds.isEmpty, bounds.minX.isFinite, bounds.minY.isFinite,
+            bounds.maxX.isFinite, bounds.maxY.isFinite else { return nil }
+
+      let destination: PDFDestination?
+      if let action = annotation.action {
+        if let action = action as? PDFActionURL,
+           let url = action.url, let scheme = url.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https"), url.host?.isEmpty == false {
+          return Link(bounds: bounds, target: .uri(url))
+        }
+        destination = (action as? PDFActionGoTo)?.destination
+      } else {
+        destination = annotation.destination
+      }
+      guard let destination, let targetPage = destination.page else { return nil }
+      let targetIndex = document.index(for: targetPage)
+      guard (0..<document.pageCount).contains(targetIndex) else { return nil }
+      let targetPoint = archiveTargetPoint(destination.point, on: targetPage, context: context)
+      return Link(bounds: bounds, target: .page(index: targetIndex, point: targetPoint))
+    }
+  }
+
+  private static func archiveTargetPoint(_ point: CGPoint, on page: PDFPage,
+                                         context: CGContext) -> CGPoint? {
+    guard point.x.isFinite, point.y.isFinite,
+          point.x != kPDFDestinationUnspecifiedValue, point.y != kPDFDestinationUnspecifiedValue,
+          let geometry = try? PageGeometry(page),
+          (geometry.crop.minX...geometry.crop.maxX).contains(point.x),
+          (geometry.crop.minY...geometry.crop.maxY).contains(point.y) else { return nil }
+    let mapped = point.applying(cropTransform(for: page, in: context))
+    return CGPoint(x: mapped.x * geometry.unit, y: geometry.height - mapped.y * geometry.unit)
   }
 
   private static func selectableText(in page: PDFPage, crop: CGRect,
-                                     transform: CGAffineTransform, unit: CGFloat) -> [TextLine] {
-    let redactions = page.annotations.compactMap { annotation -> CGRect? in
-      let type = annotation.type?.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-      return type == "Redact" ? annotation.bounds : nil
-    }
+                                     transform: CGAffineTransform, unit: CGFloat,
+                                     excluding redactions: [CGRect]) -> [TextLine] {
     let lines = page.selection(for: crop)?.selectionsByLine() ?? []
     return lines.compactMap { selection in
       guard let source = selection.string else { return nil }

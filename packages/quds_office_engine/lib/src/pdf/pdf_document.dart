@@ -323,7 +323,10 @@ class PdfDocument {
       final PdfPage page = pages[i];
       for (int j = 0; j < page.links.length; j++) {
         objects.add(
-          _PdfObj(pageAnnotIds[i][j], _linkDict(page.links[j], page, pageIds)),
+          _PdfObj(
+            pageAnnotIds[i][j],
+            _linkDict(page.links[j], page, pageIds, archival: options.pdfA),
+          ),
         );
       }
     }
@@ -627,7 +630,10 @@ class PdfDocument {
   static String _n(double v) =>
       v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(3);
 
-  String _linkDict(PdfLinkAnnot link, PdfPage page, List<int> pageIds) {
+  String _linkDict(
+    PdfLinkAnnot link, PdfPage page, List<int> pageIds, {
+    required bool archival,
+  }) {
     final double llx = link.x;
     final double lly = page.height - (link.y + link.height);
     final double urx = link.x + link.width;
@@ -642,13 +648,14 @@ class PdfDocument {
     } else if (destPage != null && destPage >= 0 && destPage < pageIds.length) {
       final double destTop = pages[destPage].height - (link.destY ?? 0);
       action =
-          '/A <</S /GoTo/D [${pageIds[destPage]} 0 R /XYZ 0 ${_n(destTop)} 0]>>';
+          '/A <</S /GoTo/D [${pageIds[destPage]} 0 R /XYZ ${_n(link.destX ?? 0)} ${_n(destTop)} 0]>>';
     } else if (file != null && file.isNotEmpty) {
       action = '/A <</S /Launch/F ${_pdfString(file)}>>';
     } else {
       action = '';
     }
-    return '<</Type /Annot/Subtype /Link/Rect [$rect]/Border [0 0 0]/H /I$action>>';
+    final flags = archival ? '/F 4' : '';
+    return '<</Type /Annot/Subtype /Link/Rect [$rect]/Border [0 0 0]/H /I$flags$action>>';
   }
 
   static bool _acroRtl(String text) {
@@ -826,6 +833,7 @@ class PdfLinkAnnot {
     required this.height,
     this.uri,
     this.destPage,
+    this.destX,
     this.destY,
     this.file,
   });
@@ -847,6 +855,9 @@ class PdfLinkAnnot {
 
   /// destPage API.
   final int? destPage;
+
+  /// Destination X in page space.
+  final double? destX;
 
   /// destY API.
   final double? destY;

@@ -308,6 +308,7 @@ void main() {
       expect(path, stagedPath);
       expect(args['dpi'], 150);
       expect(args['includeText'], isTrue);
+      expect(args['includeLinks'], isTrue);
       expect(await File(path).readAsBytes(), snapshot);
       requests.add(index);
       return {
@@ -315,6 +316,32 @@ void main() {
         'width': index == 0 ? 595.28 : 260.0,
         'height': index == 0 ? 841.89 : 400.0,
         'pageCount': 2,
+        if (index == 0)
+          'links': [
+            {
+              'x': 20,
+              'y': 35,
+              'width': 80,
+              'height': 16,
+              'uri': 'https://example.test/scan',
+            },
+            {
+              'x': 110,
+              'y': 35,
+              'width': 60,
+              'height': 16,
+              'pageIndex': 1,
+              'targetX': 25.2,
+              'targetY': 95.1,
+            },
+            {
+              'x': 180,
+              'y': 35,
+              'width': 40,
+              'height': 16,
+              'uri': 'file:///tmp/other.pdf',
+            },
+          ],
         'textLines': [
           {
             'text': index == 0 ? 'Zürich 東京 𐐷' : 'مرحبا 2026',
@@ -364,6 +391,11 @@ void main() {
     expect(second.plainText, 'مرحبا 2026');
     expect(second.runs.single.width, closeTo(14.0, .001));
     expect(second.runs.single.height, closeTo(150.0, .001));
+    final links = archive.annotsOn(0);
+    expect(links, hasLength(2));
+    expect(links.first.uri, 'https://example.test/scan');
+    expect(links.last.goToPage, 1);
+    expect(links.last.goToY, closeTo(304.9, .001));
   });
 
   for (final stopped in [true, false]) {
@@ -420,6 +452,10 @@ void main() {
     addTearDown(() => FilePicker.platform = previous);
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect((call.arguments as Map<dynamic, dynamic>)['includeText'], isFalse);
+      expect(
+        (call.arguments as Map<dynamic, dynamic>)['includeLinks'],
+        isFalse,
+      );
       return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 1};
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -437,6 +473,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('Keep selectable text'));
+    await tester.tap(find.text('Keep web and page links'));
     await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.text('Export'));

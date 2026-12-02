@@ -21,6 +21,7 @@ Future<Uint8List?> studioBuildPdfArchive({
   required bool Function() shouldContinue,
   required void Function(int completed) onPage,
   bool keepText = true,
+  bool keepLinks = true,
 }) async {
   if (pageCount <= 0) throw const FormatException('Archive requires pages');
   if (!shouldContinue()) return null;
@@ -38,6 +39,7 @@ Future<Uint8List?> studioBuildPdfArchive({
             'pageIndex': index,
             'dpi': 150.0,
             'includeText': keepText,
+            'includeLinks': keepLinks,
           });
       if (!shouldContinue()) return null;
       if (page case {
@@ -50,6 +52,7 @@ Future<Uint8List?> studioBuildPdfArchive({
           await _encodePage(
             png,
             pageSize: (width: width.toDouble(), height: height.toDouble()),
+            links: keepLinks ? _decodeArchiveLinks(page?['links']) : const [],
           ),
         );
         if (keepText) {
@@ -111,6 +114,36 @@ List<PdfOcrLine> _decodeArchiveText(Object? payload) {
           ),
         _ => throw const FormatException('Unexpected archive text position'),
       },
+  ];
+}
+
+List<PdfLinkAnnot> _decodeArchiveLinks(Object? payload) {
+  if (payload == null) return const [];
+  if (payload is! List) {
+    throw const FormatException('Unexpected archive links result');
+  }
+  return [
+    for (final item in payload)
+      if (item case {
+        'x': final num x,
+        'y': final num y,
+        'width': final num width,
+        'height': final num height,
+      })
+        PdfLinkAnnot(
+          x: x.toDouble(),
+          y: y.toDouble(),
+          width: width.toDouble(),
+          height: height.toDouble(),
+          uri: item['uri'] is String ? item['uri'] as String : null,
+          destPage: item['pageIndex'] is int ? item['pageIndex'] as int : null,
+          destX: item['targetX'] is num
+              ? (item['targetX'] as num).toDouble()
+              : null,
+          destY: item['targetY'] is num
+              ? (item['targetY'] as num).toDouble()
+              : null,
+        ),
   ];
 }
 
@@ -281,6 +314,7 @@ Future<Uint8List> _readImage(PlatformFile file) async {
 Future<PdfImageArchivePage> _encodePage(
   Uint8List bytes, {
   ({double width, double height})? pageSize,
+  List<PdfLinkAnnot> links = const [],
 }) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   final ui.Image image;
@@ -327,6 +361,7 @@ Future<PdfImageArchivePage> _encodePage(
     height: height,
     rgba: data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
     pageSize: pageSize,
+    links: links,
   ));
 }
 
@@ -336,6 +371,7 @@ PdfImageArchivePage _encodeArchivePage(
     int height,
     Uint8List rgba,
     ({double width, double height})? pageSize,
+    List<PdfLinkAnnot> links,
   })
   image,
 ) => PdfImageArchive.encodePage(
@@ -343,6 +379,7 @@ PdfImageArchivePage _encodeArchivePage(
   height: image.height,
   rgba: image.rgba,
   pageSize: image.pageSize,
+  links: image.links,
 );
 
 Uint8List _writeArchive(

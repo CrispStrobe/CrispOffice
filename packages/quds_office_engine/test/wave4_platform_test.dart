@@ -144,6 +144,82 @@ void main() {
     expect(() => PdfImageArchive.writePages([]), throwsFormatException);
   });
 
+  test('archive keeps clipped web and internal links with archival flags', () {
+    final first = PdfImageArchive.encodePage(
+      width: 2,
+      height: 2,
+      rgba: Uint8List(16),
+      pageSize: (width: 400.0, height: 300.0),
+      links: [
+        const PdfLinkAnnot(
+          x: -10,
+          y: 25,
+          width: 70,
+          height: 20,
+          uri: 'https://example.test/scan?a=1',
+        ),
+        const PdfLinkAnnot(
+          x: 70,
+          y: 25,
+          width: 30,
+          height: 20,
+          destPage: 1,
+          destX: 35,
+          destY: 40,
+        ),
+        const PdfLinkAnnot(
+          x: 70,
+          y: 25,
+          width: 30,
+          height: 20,
+          uri: 'javascript:alert(1)',
+        ),
+        const PdfLinkAnnot(
+          x: 70,
+          y: 25,
+          width: 30,
+          height: 20,
+          file: 'document.pdf',
+        ),
+        const PdfLinkAnnot(x: 70, y: 25, width: 30, height: 20, destPage: 99),
+        const PdfLinkAnnot(
+          x: 450,
+          y: 25,
+          width: 30,
+          height: 20,
+          uri: 'http://example.test',
+        ),
+        PdfLinkAnnot(
+          x: 70,
+          y: 25,
+          width: 30,
+          height: 20,
+          uri: 'https://example.test/${'x' * 32768}',
+        ),
+      ],
+    );
+    final second = PdfImageArchive.encodePage(
+      width: 2,
+      height: 2,
+      rgba: Uint8List(16),
+      pageSize: (width: 520.0, height: 800.0),
+    );
+    final pdf = PdfFile.open(PdfImageArchive.writePages([first, second]));
+    final links = pdf.annotsOn(0);
+    expect(links, hasLength(2));
+    expect(links.first.uri, 'https://example.test/scan?a=1');
+    expect((links.first.rect.x, links.first.rect.width), (0.0, 60.0));
+    expect(links.last.goToPage, 1);
+    final store = pdf.store;
+    final refs = store.asArray(pdf.pageRecs.first.dict['Annots'])!.items;
+    for (final ref in refs) {
+      expect(pdfCosInt(store.asDict(ref)!['F']), 4);
+    }
+    final action = store.asDict(store.asDict(refs.last)!['A'])!;
+    final destination = store.asArray(action['D'])!;
+    expect(destination.items.skip(2).map(pdfCosNumber), [35, 760, 0]);
+  });
+
   test('optional PptxMediaIo syncs media parts', () {
     final PmlPresentation deck = PmlPresentation(
       slides: <PmlSlide>[

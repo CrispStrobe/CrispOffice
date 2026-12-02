@@ -13,7 +13,7 @@ final class PdfImageArchivePage {
   final PdfPage _page;
 }
 
-/// Writes an image-only PDF/A-2b document from decoded sRGB pixels.
+/// Writes a rendered PDF/A-2b document from decoded sRGB pixels and links.
 abstract final class PdfImageArchive {
   /// Writes a single scan as a PDF/A-2b document.
   static Uint8List write({
@@ -33,6 +33,7 @@ abstract final class PdfImageArchive {
     required int height,
     required Uint8List rgba,
     ({double width, double height})? pageSize,
+    List<PdfLinkAnnot> links = const [],
   }) {
     if (width <= 0 ||
         height <= 0 ||
@@ -82,6 +83,7 @@ abstract final class PdfImageArchive {
         width: pageWidth,
         height: pageHeight,
         content: canvas.toStream(),
+        links: List.unmodifiable(links),
         images: [
           PdfEmbeddedImage.flateRgb(
             name: 'Im0',
@@ -103,13 +105,88 @@ abstract final class PdfImageArchive {
       RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]'),
       '',
     );
-    final document = PdfDocument(title: safeTitle);
-    for (final page in pages) {
-      document.addPage(page._page);
-    }
-    if (document.pages.isEmpty) {
+    final source = pages.map((p) => p._page).toList(growable: false);
+    if (source.isEmpty) {
       throw const FormatException('Archive requires at least one image');
+    }
+    final document = PdfDocument(title: safeTitle);
+    for (final page in source) {
+      document.addPage(
+        page.links.isEmpty
+            ? page
+            : PdfPage(
+                width: page.width,
+                height: page.height,
+                content: page.content,
+                images: page.images,
+                links: [
+                  for (final link in page.links)
+                    if (_archiveLink(link, page, source) case final safe?) safe,
+                ],
+              ),
+      );
     }
     return document.save(options: const PdfSaveOptions(pdfA: true));
   }
+
+  static PdfLinkAnnot? _archiveLink(
+    PdfLinkAnnot link,
+    PdfPage page,
+    List<PdfPage> pages,
+  ) {
+    if (![link.x, link.y, link.width, link.height].every((n) => n.isFinite)) {
+      return null;
+    }
+    final x = math.max(0.0, link.x);
+    final y = math.max(0.0, link.y);
+    final width = math.min(page.width, link.x + link.width) - x;
+    final height = math.min(page.height, link.y + link.height) - y;
+    // The writer serializes coordinates to thousandths of a point.
+    if (width < .001 || height < .001 || link.file != null) return null;
+
+    final destination = link.destPage;
+    final rawUri = link.uri;
+    if (rawUri != null && destination == null) {
+      if (rawUri.codeUnits.any((unit) => unit <= 32 || unit == 127)) {
+        return null;
+      }
+      final uri = Uri.tryParse(rawUri);
+      if (uri == null ||
+          (uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty) {
+        return null;
+      }
+      final normalized = uri.toString();
+      // The normalized URI is ASCII. PDF/A-2 limits the decoded string size.
+      if (normalized.length >= 32768) return null;
+      return PdfLinkAnnot(
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        uri: normalized,
+      );
+    }
+    if (rawUri != null ||
+        destination == null ||
+        destination < 0 ||
+        destination >= pages.length) {
+      return null;
+    }
+    final target = pages[destination];
+    return PdfLinkAnnot(
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      destPage: destination,
+      destX: _destinationCoordinate(link.destX, target.width),
+      destY: _destinationCoordinate(link.destY, target.height),
+    );
+  }
+
+  static double? _destinationCoordinate(double? coordinate, double limit) =>
+      coordinate != null && coordinate.isFinite
+      ? coordinate.clamp(0, limit)
+      : null;
 }
