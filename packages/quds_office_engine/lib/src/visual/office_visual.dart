@@ -1504,6 +1504,7 @@ class SmlDrawing {
     this.sourceChartState,
     this.importedEndMarker,
     this.twoCellEditAs,
+    this.importedOneCellPicture = false,
   }) : _importedGeometry = importedEndMarker == null
            ? null
            : (col, row, offsetX, offsetY, visual.width, visual.height);
@@ -1521,6 +1522,9 @@ class SmlDrawing {
 
   /// How Excel moves or sizes the drawing when the underlying grid changes.
   final String? twoCellEditAs;
+
+  /// The picture was authored with a native one-cell marker and extent.
+  final bool importedOneCellPicture;
 
   /// visual API.
   OfficeVisual visual;

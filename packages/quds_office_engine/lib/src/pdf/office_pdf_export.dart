@@ -1416,6 +1416,18 @@ abstract final class OfficePdfExport {
       book.package,
       sheet.sourcePartUri,
     );
+    bool nativeOneCellPicture(SmlDrawing drawing) {
+      final visual = drawing.visual;
+      return drawing.importedOneCellPicture &&
+          visual.isPicture &&
+          visual.width.isFinite &&
+          visual.height.isFinite &&
+          visual.width > 0 &&
+          visual.height > 0 &&
+          drawing.offsetX.isFinite &&
+          drawing.offsetY.isFinite;
+    }
+
     final area = sheet.printArea;
     final fixedCols =
         area != null &&
@@ -1462,6 +1474,17 @@ abstract final class OfficePdfExport {
         }
       }
       for (final drawing in sheet.drawings) {
+        if (nativeOneCellPicture(drawing)) {
+          final x = sheet.columnLeft(drawing.col) + drawing.offsetX;
+          final y = sheet.rowTop(drawing.row) + drawing.offsetY;
+          include(
+            sheet.columnAt(x),
+            sheet.rowAt(y),
+            sheet.columnAt(x + drawing.visual.width * 96 / 72 - 1e-6),
+            sheet.rowAt(y + drawing.visual.height * 96 / 72 - 1e-6),
+          );
+          continue;
+        }
         final end = drawing.twoCellEnd;
         include(
           drawing.col,
@@ -3507,7 +3530,10 @@ abstract final class OfficePdfExport {
     final rowOffsets = <double>[0];
     if (printCheckboxes.isNotEmpty ||
         printShapes.isNotEmpty ||
-        sheet.drawings.any((drawing) => drawing.twoCellEnd != null)) {
+        sheet.drawings.any(
+          (drawing) =>
+              drawing.twoCellEnd != null || nativeOneCellPicture(drawing),
+        )) {
       for (final height in rowPts) {
         rowOffsets.add(rowOffsets.last + height);
       }
@@ -3563,23 +3589,31 @@ abstract final class OfficePdfExport {
     ];
     for (final drawing in sheet.drawings) {
       final end = drawing.twoCellEnd;
-      if (end == null) continue;
+      if (end == null && !nativeOneCellPicture(drawing)) continue;
       final projectChart = projectScaledChartAnchors && drawing.visual.isChart;
       final x =
           markerPosition(drawing.col, minCol, columnOffsets, sheet.columnLeft) +
           _sheetPxToPt(drawing.offsetX) * scale;
       final startRowOffset = _sheetPxToPt(drawing.offsetY);
-      final endRowOffset = DrawingmlVisualIo.emuToPoints(end.rowEmu);
       final y =
           markerPosition(drawing.row, minRow, rowOffsets, sheet.rowTop) +
           (projectChart ? chartRowOffset(startRowOffset) : startRowOffset) *
               scale;
-      final right =
-          markerPosition(end.col, minCol, columnOffsets, sheet.columnLeft) +
-          DrawingmlVisualIo.emuToPoints(end.colEmu) * scale;
-      final bottom =
-          markerPosition(end.row, minRow, rowOffsets, sheet.rowTop) +
-          (projectChart ? chartRowOffset(endRowOffset) : endRowOffset) * scale;
+      final double right;
+      final double bottom;
+      if (end == null) {
+        right = x + drawing.visual.width * scale;
+        bottom = y + drawing.visual.height * scale;
+      } else {
+        final endRowOffset = DrawingmlVisualIo.emuToPoints(end.rowEmu);
+        right =
+            markerPosition(end.col, minCol, columnOffsets, sheet.columnLeft) +
+            DrawingmlVisualIo.emuToPoints(end.colEmu) * scale;
+        bottom =
+            markerPosition(end.row, minRow, rowOffsets, sheet.rowTop) +
+            (projectChart ? chartRowOffset(endRowOffset) : endRowOffset) *
+                scale;
+      }
       if (right > x && bottom > y) {
         nativeDrawings[drawing] = (x: x, y: y, right: right, bottom: bottom);
       }
@@ -5607,23 +5641,45 @@ abstract final class OfficePdfExport {
             final inset = projectScaledChartAnchors && drawing.visual.isChart
                 ? scale
                 : 0.0;
+            // Fixed-scale native pictures start at the page margin snapped
+            // to a whole point before scaling, independent of the cell grid.
+            final snapPictureOrigin =
+                nativeOneCellPicture(drawing) &&
+                useGridOrigin &&
+                !fit &&
+                scale != 1 &&
+                !rtl &&
+                options.marginOverride == null &&
+                options.scalePercentOverride == null;
+            final originX = snapPictureOrigin && !setup.centerHorizontally
+                ? (left / scale + 1e-9).floor() * scale - printLeft
+                : 0.0;
+            final originY = snapPictureOrigin && !setup.centerVertically
+                ? (top / scale + 1e-9).floor() * scale - gridTop
+                : 0.0;
             final x =
                 (rtl
                     ? gridRight + bandOffset - native.right
-                    : gridLeft + native.x - bandOffset) -
+                    : gridLeft + native.x - bandOffset) +
+                originX -
                 inset;
+            final drawingTop = bodyY + originY;
             final y =
-                bodyY + native.y - rowOffsets[bandStartAbs - minRow] - inset;
+                drawingTop +
+                native.y -
+                rowOffsets[bandStartAbs - minRow] -
+                inset;
             final width = native.right - native.x;
             final height = native.bottom - native.y;
-            final clipLeft = math.max(x, printedLeft - inset);
-            final clipTop = math.max(y, bodyY - inset);
-            final clipRight = math.min(x + width, printedLeft + printedWidth);
+            final drawingLeft = printedLeft + originX;
+            final clipLeft = math.max(x, drawingLeft - inset);
+            final clipTop = math.max(y, drawingTop - inset);
+            final clipRight = math.min(x + width, drawingLeft + printedWidth);
             final clipBottom = math.min(
               y + height,
               math.min(
                 pageH - bottom,
-                bodyY +
+                drawingTop +
                     rowOffsets[bandEndAbs - minRow + 1] -
                     rowOffsets[bandStartAbs - minRow],
               ),

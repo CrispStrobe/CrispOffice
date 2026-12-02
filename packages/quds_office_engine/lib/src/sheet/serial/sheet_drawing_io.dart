@@ -410,6 +410,8 @@ abstract final class SheetDrawingIo {
     String? marker;
     String? editAs;
     var twoCell = false;
+    var oneCell = false;
+    (int, int)? oneCellExtent;
     final PictureAdjust adj = PictureAdjust();
     String name = 'Picture';
     void flush() {
@@ -483,12 +485,17 @@ abstract final class SheetDrawingIo {
             ? null
             : package.getPart(drawingRels.resolve(link));
         if (media != null) {
+          final (pictureWidth, pictureHeight) = oneCellExtent ?? (cx, cy);
           visual = OfficeVisual(
             kind: OfficeVisualKind.picture,
             title: name,
             imageBytes: media.readBytes(),
-            width: cx > 0 ? DrawingmlVisualIo.emuToPoints(cx) : 240,
-            height: cy > 0 ? DrawingmlVisualIo.emuToPoints(cy) : 140,
+            width: pictureWidth > 0
+                ? DrawingmlVisualIo.emuToPoints(pictureWidth)
+                : 240,
+            height: pictureHeight > 0
+                ? DrawingmlVisualIo.emuToPoints(pictureHeight)
+                : 140,
             picture: adj.copy(),
           );
           if (media.length > 0 &&
@@ -518,6 +525,7 @@ abstract final class SheetDrawingIo {
             sourceChartPartUri: sourceChartUri,
             importedEndMarker: twoCellEnd,
             twoCellEditAs: editAs,
+            importedOneCellPicture: visual.isPicture && oneCellExtent != null,
           ),
         );
       }
@@ -532,7 +540,8 @@ abstract final class SheetDrawingIo {
       endCol = endRow = null;
       endColOff = endRowOff = 0;
       marker = editAs = null;
-      twoCell = false;
+      twoCell = oneCell = false;
+      oneCellExtent = null;
       adj.reset();
       name = 'Picture';
     }
@@ -552,6 +561,9 @@ abstract final class SheetDrawingIo {
         continue;
       }
       switch (reader.localName) {
+        case 'oneCellAnchor':
+          oneCell =
+              reader.namespaceUri == OfficeNamespaces.xdr && reader.depth == 2;
         case 'twoCellAnchor':
           twoCell = true;
           editAs = reader.getAttribute('editAs');
@@ -572,8 +584,20 @@ abstract final class SheetDrawingIo {
           if (marker == 'to') endRowOff = int.tryParse(_text(reader)) ?? 0;
         case 'ext':
         case 'extent':
-          cx = int.tryParse(reader.getAttribute('cx') ?? '') ?? cx;
-          cy = int.tryParse(reader.getAttribute('cy') ?? '') ?? cy;
+          final extentX = int.tryParse(reader.getAttribute('cx') ?? '');
+          final extentY = int.tryParse(reader.getAttribute('cy') ?? '');
+          cx = extentX ?? cx;
+          cy = extentY ?? cy;
+          if (oneCell &&
+              reader.localName == 'ext' &&
+              reader.depth == 3 &&
+              reader.namespaceUri == OfficeNamespaces.xdr &&
+              extentX != null &&
+              extentY != null &&
+              extentX > 0 &&
+              extentY > 0) {
+            oneCellExtent = (extentX, extentY);
+          }
         case 'cNvPr':
         case 'docPr':
           name =

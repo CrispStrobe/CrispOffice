@@ -97,6 +97,49 @@ void main() {
     },
   );
 
+  test('XLSX one-cell pictures use authored offsets and scaled extents', () {
+    final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+      ..printArea = SmlRange.parse('A1:D6')
+      ..pageSetup = SmlPageSetup(
+        scale: 50,
+        marginLeftIn: 0.7,
+        marginTopIn: 0.75,
+      )
+      ..drawings.add(
+        SmlDrawing(
+          col: 0,
+          row: 0,
+          offsetX: 16,
+          offsetY: 8,
+          visual: OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            imageBytes: PngBytes.studioCard(width: 8, height: 8),
+            width: 30,
+            height: 24,
+          ),
+        ),
+      );
+    final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    final part = source.getPart('/xl/drawings/sheet1_drawing.xml')!;
+    final original = part.readText();
+    expect(original, contains('<a:ext cx="381000" cy="304800"'));
+    part.writeText(
+      original.replaceFirst(
+        '<a:ext cx="381000" cy="304800"',
+        '<a:ext cx="1270000" cy="1016000"',
+      ),
+    );
+    final book = SheetDeserializer().read(source);
+    final drawing = book.firstSheet.drawings.single;
+    expect(drawing.importedOneCellPicture, isTrue);
+    expect((drawing.visual.width, drawing.visual.height), (30, 24));
+
+    final content = _inflated(OfficePrint.workbook(book)).join();
+    expect(content, contains('56 57 15 12 re\nW n'));
+    expect(content, contains('0.500 0 0 0.500 56 57 cm'));
+    expect(content, contains('30 0 0 -24 0 24 cm\n/Im1 Do'));
+  });
+
   for (final bool cropped in <bool>[false, true]) {
     test('PPT PDF draws the authored picture border after crop=$cropped', () {
       final OfficeVisual picture = OfficeVisual(
