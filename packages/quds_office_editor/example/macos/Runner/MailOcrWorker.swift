@@ -248,16 +248,17 @@ final class MailOcrWorker {
                                     words: visualRtl ? nil : line.words)
       }
       let orderedText = Self.bounded(layout.text, limit: Self.pdfTextUnits,
-                                     preserveTabs: !layout.tables.isEmpty)
+                                     preserveTabs: !layout.tableResults.isEmpty)
       var remainingTableUnits = Self.pdfTextUnits
-      let tables = layout.tables.filter {
-        let count = $0.utf16.count
+      let tables = layout.tableResults.filter {
+        let count = $0.text.utf16.count
         guard count <= remainingTableUnits else { return false }
         remainingTableUnits -= count
         return true
       }
       return PdfOcrPageResponse(text: orderedText ?? scanned, lines: lines,
-                                tables: tables.isEmpty ? nil : tables)
+                                tables: tables.isEmpty ? nil : tables.map(\.text),
+                                tableLayouts: tables.isEmpty ? nil : tables.map(\.layout))
     }
     guard let text = existing?.string,
           let bounded = Self.bounded(text, limit: Self.pdfTextUnits) else { return nil }

@@ -444,11 +444,39 @@ class NativeStudioOcrModel extends StudioOcrModel {
         },
       ));
     }
+    final tables =
+        (page['tables'] as List<dynamic>?)?.cast<String>() ?? const [];
+    final layouts = page['tableLayouts'];
     return (
       text: page['text'] as String,
       lines: lines,
-      tables: (page['tables'] as List<dynamic>?)?.cast<String>() ?? const [],
+      tables: tables,
+      tableLayouts: layouts is List && layouts.length == tables.length
+          ? layouts.map(_decodeTableLayout).toList()
+          : const [],
     );
+  }
+
+  StudioPdfOcrTableLayout? _decodeTableLayout(Object? json) {
+    if (json case {
+      'merges': final List<dynamic> merges,
+      'rightToLeft': final bool rightToLeft,
+    }) {
+      return (
+        rightToLeft: rightToLeft,
+        merges: [
+          for (final merge in merges)
+            if (merge case {
+              'r1': final int r1,
+              'c1': final int c1,
+              'r2': final int r2,
+              'c2': final int c2,
+            })
+              (r1: r1, c1: c1, r2: r2, c2: c2),
+        ],
+      );
+    }
+    return null;
   }
 
   Future<String?> _recognize(

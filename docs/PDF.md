@@ -523,9 +523,10 @@ placement. For clearly separated columns, the OCR transcript and PDF text
 stream follow column order and retain spanning headings and footers.
 
 Clearly ruled scanned tables are read across each row. OCR preserves empty
-cells and tabs in the transcript. **Save table…** exports one detected table
-as a UTF-8 TSV file. The searchable PDF carries the recognized cells in row
-order with their page positions.
+cells and tabs in the transcript. **Save TSV…** exports one detected table as
+a UTF-8 TSV file. **Save XLSX…** exports one detected table as a spreadsheet
+and keeps its recognized values as text, including leading zeros. The searchable
+PDF carries the recognized cells in row order with their page positions.
 
 Aligned borderless tables use the same export when the scan has a recurring
 numeric column. **Include text-only borderless tables** also accepts aligned
@@ -536,11 +537,12 @@ column gaps to infer cells.
 Ruled tables can also contain rectangular merged cells. OCR uses the visible
 internal separators to identify horizontal and vertical spans. TSV places
 the merged cell's text in its first reading-order slot and leaves the covered
-slots empty. The searchable layer uses the original positions on the page.
+slots empty. XLSX preserves the rectangular merges and the detected reading
+direction. The searchable layer uses the original positions on the page.
 
-Merge-preserving spreadsheet export, nonrectangular layouts, heavily
-damaged rules, and PDF/A conformance testing remain roadmap items. The copy
-adds a PDF revision, which can affect certification of signed documents.
+Nonrectangular layouts, heavily damaged rules, and PDF/A conformance testing
+remain roadmap items. The searchable copy adds a PDF revision, which can affect
+certification of signed documents.
 
 ### 8.3 Out of Phase 6
 

@@ -11,6 +11,14 @@ typedef StudioPdfOcrPage = ({
   String text,
   List<PdfOcrLine> lines,
   List<String> tables,
+  List<StudioPdfOcrTableLayout?> tableLayouts,
+});
+
+typedef StudioPdfOcrTableMerge = ({int r1, int c1, int r2, int c2});
+
+typedef StudioPdfOcrTableLayout = ({
+  List<StudioPdfOcrTableMerge> merges,
+  bool rightToLeft,
 });
 
 const studioOcrModelId = 'lightonocr-2-q4';

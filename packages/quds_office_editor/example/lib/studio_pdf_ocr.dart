@@ -10,6 +10,7 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'studio_downloads_manager.dart';
 import 'studio_files.dart';
 import 'studio_ocr_model.dart';
+import 'studio_pdf_ocr_xlsx.dart';
 import 'studio_strings.dart';
 
 class StudioPdfOcrDialog extends StatefulWidget {
@@ -36,7 +37,12 @@ class StudioPdfOcrDialog extends StatefulWidget {
   State<StudioPdfOcrDialog> createState() => _StudioPdfOcrDialogState();
 }
 
-typedef _RecognizedTable = ({int page, int number, String text});
+typedef _RecognizedTable = ({
+  int page,
+  int number,
+  String text,
+  StudioPdfOcrTableLayout? layout,
+});
 
 class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
   late final _pages = TextEditingController(text: '${widget.currentPage + 1}');
@@ -141,7 +147,14 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
           }
           if (result != null) {
             for (final (index, table) in result.tables.indexed) {
-              _tables.add((page: page + 1, number: index + 1, text: table));
+              _tables.add((
+                page: page + 1,
+                number: index + 1,
+                text: table,
+                layout: index < result.tableLayouts.length
+                    ? result.tableLayouts[index]
+                    : null,
+              ));
             }
           }
           if (text != null && text.isNotEmpty) {
@@ -189,7 +202,11 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
     }
   }
 
-  Future<void> _save({bool pdf = false, _RecognizedTable? table}) async {
+  Future<void> _save({
+    bool pdf = false,
+    _RecognizedTable? table,
+    bool workbook = false,
+  }) async {
     setState(() => _saving = true);
     try {
       final stem = widget.name.replaceFirst(
@@ -209,8 +226,11 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
         ));
         fileName = '$stem-searchable.pdf';
       } else if (table != null) {
-        bytes = utf8.encode('${table.text}\n');
-        fileName = '$stem-page-${table.page}-table-${table.number}.tsv';
+        bytes = workbook
+            ? await compute(_writeTableWorkbook, table)
+            : utf8.encode('${table.text}\n');
+        final extension = workbook ? 'xlsx' : 'tsv';
+        fileName = '$stem-page-${table.page}-table-${table.number}.$extension';
       } else {
         bytes = utf8.encode(_output.text);
         fileName = '$stem-ocr.txt';
@@ -233,6 +253,38 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Widget _tableExportMenu({required bool workbook}) {
+    final format = workbook ? 'XLSX' : 'TSV';
+    final label = _t('Save $format…', '$format speichern…', 'حفظ $format…');
+    return PopupMenuButton<_RecognizedTable>(
+      key: ValueKey(workbook ? 'pdf-ocr-save-xlsx' : 'pdf-ocr-save-table'),
+      enabled: !_saving,
+      tooltip: _t(
+        'Save table as $format',
+        'Tabelle als $format speichern',
+        'حفظ الجدول بصيغة $format',
+      ),
+      onSelected: (table) => _save(table: table, workbook: workbook),
+      itemBuilder: (context) => [
+        for (final table in _tables)
+          PopupMenuItem(
+            value: table,
+            child: Text(
+              _t(
+                'Page ${table.page} · Table ${table.number}',
+                'Seite ${table.page} · Tabelle ${table.number}',
+                'الصفحة ${table.page} · الجدول ${table.number}',
+              ),
+            ),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Text(label),
+      ),
+    );
   }
 
   @override
@@ -439,39 +491,10 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
                 child: Text(_t('Save text…', 'Text speichern…', 'حفظ النص…')),
               ),
             ],
-            if (!_running && _tables.isNotEmpty)
-              PopupMenuButton<_RecognizedTable>(
-                key: const ValueKey('pdf-ocr-save-table'),
-                enabled: !_saving,
-                tooltip: _t(
-                  'Save table as TSV',
-                  'Tabelle als TSV speichern',
-                  'حفظ الجدول بصيغة TSV',
-                ),
-                onSelected: (table) => _save(table: table),
-                itemBuilder: (context) => [
-                  for (final table in _tables)
-                    PopupMenuItem(
-                      value: table,
-                      child: Text(
-                        _t(
-                          'Page ${table.page} · Table ${table.number}',
-                          'Seite ${table.page} · Tabelle ${table.number}',
-                          'الصفحة ${table.page} · الجدول ${table.number}',
-                        ),
-                      ),
-                    ),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  child: Text(
-                    _t('Save table…', 'Tabelle speichern…', 'حفظ الجدول…'),
-                  ),
-                ),
-              ),
+            if (!_running && _tables.isNotEmpty) ...[
+              _tableExportMenu(workbook: false),
+              _tableExportMenu(workbook: true),
+            ],
             if (!_running && _snapshot != null && _positioned.isNotEmpty)
               FilledButton.tonal(
                 key: const ValueKey('pdf-ocr-save-searchable'),
@@ -517,3 +540,9 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
 Uint8List _writeSearchableCopy(
   ({Uint8List source, Map<int, List<PdfOcrLine>> lines, SfntFont font}) input,
 ) => PdfOcrTextLayer.write(input.source, input.lines, font: input.font);
+
+Uint8List _writeTableWorkbook(_RecognizedTable table) => buildOcrTableXlsx(
+  table.text,
+  merges: table.layout?.merges ?? const [],
+  rightToLeft: table.layout?.rightToLeft ?? false,
+);

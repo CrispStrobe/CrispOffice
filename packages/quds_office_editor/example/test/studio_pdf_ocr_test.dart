@@ -5,6 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show SheetDeserializer;
 import 'package:quds_office_studio/studio_ocr_model.dart';
 import 'package:quds_office_studio/studio_pdf_ocr.dart';
 import 'package:quds_office_studio/studio_strings.dart';
@@ -88,6 +90,10 @@ class _PdfModel extends StudioOcrModel {
     onPage(requested.first, (
       text: 'Meeting in Zürich',
       tables: ['City\tCount\nZürich\t42', 'Item\tCount\tCode\nPaper\t\tA71'],
+      tableLayouts: [
+        null,
+        (merges: [(r1: 1, c1: 0, r2: 1, c2: 1)], rightToLeft: false),
+      ],
       lines: [
         (
           text: 'Meeting in Zürich',
@@ -177,18 +183,41 @@ void main() {
       FilePicker.platform = FilePickerIO();
       directory.deleteSync(recursive: true);
     });
-    await tester.runAsync(() async {
-      await tester.tap(find.byKey(const ValueKey('pdf-ocr-save-table')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Page 2 · Table 2'));
-      await tester.pumpAndSettle();
-      for (var attempt = 0; attempt < 50; attempt++) {
-        if (await saved.exists() && await saved.length() > 0) break;
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-    });
+    Future<void> export(String menuKey, File file) async {
+      final menu = find.byKey(ValueKey(menuKey));
+      await tester.runAsync(() async {
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Page 2 · Table 2'));
+        await tester.pumpAndSettle();
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (DateTime.now().isBefore(deadline)) {
+          await tester.pump();
+          if (tester.widget<PopupMenuButton<Object?>>(menu).enabled &&
+              await file.exists() &&
+              await file.length() > 0) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        fail('Timed out waiting for ${file.path}');
+      });
+    }
+
+    await export('pdf-ocr-save-table', saved);
     expect(picker.name, 'sample-page-2-table-2.tsv');
     expect(picker.extensions, ['tsv']);
     expect(saved.readAsStringSync(), 'Item\tCount\tCode\nPaper\t\tA71\n');
+
+    final workbook = File('${directory.path}/table.xlsx');
+    await export('pdf-ocr-save-xlsx', workbook);
+    expect(picker.name, 'sample-page-2-table-2.xlsx');
+    expect(picker.extensions, ['xlsx']);
+    final sheet = SheetDeserializer()
+        .readBytes(workbook.readAsBytesSync())
+        .firstSheet;
+    expect(sheet.merges.single.a1, 'A2:B2');
+    expect(sheet.cellA1('A2').value, 'Paper');
+    expect(sheet.cellA1('C2').value, 'A71');
   });
 }

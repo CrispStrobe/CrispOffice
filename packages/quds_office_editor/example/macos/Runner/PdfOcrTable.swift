@@ -299,6 +299,20 @@ struct PdfOcrTable {
     return (cell.firstRow, rightToLeft ? cell.lastColumn : cell.firstColumn)
   }
 
+  func layout(rightToLeft: Bool) -> PdfOcrTableLayout {
+    let columnCount = columns.count - 1
+    let merges = merged.compactMap { slot, cell -> PdfOcrTableMerge? in
+      guard slot == cell.firstRow * columnCount + cell.firstColumn else { return nil }
+      return PdfOcrTableMerge(
+        r1: cell.firstRow,
+        c1: rightToLeft ? columnCount - 1 - cell.lastColumn : cell.firstColumn,
+        r2: cell.lastRow,
+        c2: rightToLeft ? columnCount - 1 - cell.firstColumn : cell.lastColumn
+      )
+    }.sorted { ($0.r1, $0.c1) < ($1.r1, $1.c1) }
+    return PdfOcrTableLayout(merges: merges, rightToLeft: rightToLeft)
+  }
+
   /// Recurring alignment and a repeated numeric column provide independent
   /// evidence for a borderless table. Long prose or irregular rows fall back
   /// to the ordinary reading-order pass.
@@ -449,7 +463,8 @@ struct PdfOcrTable {
 struct PdfOcrLayout {
   let order: [Int]
   let text: String
-  let tables: [String]
+  let tableResults: [(text: String, layout: PdfOcrTableLayout)]
+  var tables: [String] { tableResults.map(\.text) }
 
   static func arrange(_ lines: [(text: String, bounds: CGRect)], tables: [PdfOcrTable],
                       rightToLeft: Bool, includeTextTables: Bool = false,
@@ -458,7 +473,7 @@ struct PdfOcrLayout {
       let bounds: CGRect
       let indices: [Int]
       let text: String
-      let isTable: Bool
+      let tableLayout: PdfOcrTableLayout?
     }
     var blocks: [Block] = []
     var placed = Set<Int>()
@@ -496,13 +511,15 @@ struct PdfOcrLayout {
       }
       placed.formUnion(indices)
       blocks.append(Block(bounds: table.bounds, indices: indices,
-                          text: rows.joined(separator: "\n"), isTable: true))
+                          text: rows.joined(separator: "\n"), tableLayout: table.layout(rightToLeft: rightToLeft)))
     }
     for (index, line) in lines.enumerated() where !placed.contains(index) {
-      blocks.append(Block(bounds: line.bounds, indices: [index], text: line.text, isTable: false))
+      blocks.append(Block(bounds: line.bounds, indices: [index], text: line.text, tableLayout: nil))
     }
     let sorted = pageOrder(blocks.map(\.bounds), rightToLeft).map { blocks[$0] }
     return PdfOcrLayout(order: sorted.flatMap(\.indices), text: sorted.map(\.text).joined(separator: "\n"),
-                        tables: sorted.filter(\.isTable).map(\.text))
+                        tableResults: sorted.compactMap { block in
+                          block.tableLayout.map { (block.text, $0) }
+                        })
   }
 }

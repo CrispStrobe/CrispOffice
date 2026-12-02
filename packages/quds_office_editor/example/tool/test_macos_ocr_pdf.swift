@@ -61,11 +61,11 @@ struct MailOcrPdfTest {
     testReadingOrder()
     testTableLayout()
     testBorderlessTables()
-    testMergedCells()
+    try testMergedCells()
     print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
   }
 
-  private static func testMergedCells() {
+  private static func testMergedCells() throws {
     let width = 300
     let height = 220
     let columns = [20, 120, 205, 280]
@@ -117,9 +117,30 @@ struct MailOcrPdfTest {
                                       pageOrder: MailOcrWorker.readingOrder)
     precondition(layout.tables == ["Quarterly performance\t\t\nEurope\tBerlin\t42\n\tParis\t19\nAsia\tOsaka\t38"])
     precondition(layout.order == Array(lines.indices))
+    let ltrLayout = PdfOcrTableLayout(merges: [
+      PdfOcrTableMerge(r1: 0, c1: 0, r2: 0, c2: 2),
+      PdfOcrTableMerge(r1: 1, c1: 0, r2: 2, c2: 0),
+    ], rightToLeft: false)
+    precondition(layout.tableResults.map(\.layout) == [ltrLayout])
     let rtl = PdfOcrLayout.arrange(lines, tables: tables, rightToLeft: true,
                                    pageOrder: MailOcrWorker.readingOrder)
     precondition(rtl.tables == ["Quarterly performance\t\t\n42\tBerlin\tEurope\n19\tParis\t\n38\tOsaka\tAsia"])
+    let rtlLayout = PdfOcrTableLayout(merges: [
+      PdfOcrTableMerge(r1: 0, c1: 0, r2: 0, c2: 2),
+      PdfOcrTableMerge(r1: 1, c1: 2, r2: 2, c2: 2),
+    ], rightToLeft: true)
+    precondition(rtl.tableResults.map(\.layout) == [rtlLayout])
+
+    let response = PdfOcrPageResponse(text: rtl.text, lines: [], tables: rtl.tables,
+                                      tableLayouts: [rtlLayout])
+    let full = try response.encoded()
+    let decoder = JSONDecoder()
+    let decoded = try decoder.decode(PdfOcrPageResponse.self, from: full)
+    precondition(decoded.tables == rtl.tables && decoded.tableLayouts == [rtlLayout])
+    let limited = try response.encoded(maxBytes: full.count - 1)
+    let fallback = try decoder.decode(PdfOcrPageResponse.self, from: limited)
+    precondition(limited.count < full.count && fallback.text == rtl.text &&
+                 fallback.tables == rtl.tables && fallback.tableLayouts == nil)
     for y in 42..<56 { ink(205, y) }
     precondition(detect().isEmpty)
   }

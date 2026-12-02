@@ -5,12 +5,34 @@ struct PdfOcrPageResponse: Codable {
   let text: String
   let lines: [PdfOcrPositionedLine]
   let tables: [String]?
+  let tableLayouts: [PdfOcrTableLayout]?
 
-  init(text: String, lines: [PdfOcrPositionedLine], tables: [String]? = nil) {
+  init(text: String, lines: [PdfOcrPositionedLine], tables: [String]? = nil,
+       tableLayouts: [PdfOcrTableLayout]? = nil) {
     self.text = text
     self.lines = lines
     self.tables = tables
+    self.tableLayouts = tableLayouts
   }
+
+  func encoded(maxBytes: Int = MailOcrProtocol.maxResponseBytes) throws -> Data {
+    let encoder = JSONEncoder()
+    let payload = try encoder.encode(self)
+    if payload.count <= maxBytes || tableLayouts == nil { return payload }
+    return try encoder.encode(PdfOcrPageResponse(text: text, lines: lines, tables: tables))
+  }
+}
+
+struct PdfOcrTableLayout: Codable, Equatable {
+  let merges: [PdfOcrTableMerge]
+  let rightToLeft: Bool
+}
+
+struct PdfOcrTableMerge: Codable, Equatable {
+  let r1: Int
+  let c1: Int
+  let r2: Int
+  let c2: Int
 }
 
 struct PdfOcrPositionedLine: Codable {
