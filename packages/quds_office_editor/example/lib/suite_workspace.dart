@@ -60,6 +60,7 @@ import 'studio_window.dart';
 import 'studio_zotero.dart';
 import 'studio_plural.dart';
 import 'studio_pdf_archive.dart';
+import 'studio_pdf_archive_dialog.dart';
 import 'studio_print_dialog.dart';
 
 part 'suite_workspace_settings.dart';
@@ -3830,6 +3831,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _t('Images to PDF/A…', 'Bilder als PDF/A…', 'تحويل صور إلى PDF/A…'),
             _fileActionsAvailable ? _exportImageArchive : null,
           ),
+          if (StudioWindow.isMacOS)
+            _cmd(
+              Icons.picture_as_pdf_outlined,
+              _t('PDF to PDF/A…', 'PDF als PDF/A…', 'تحويل PDF إلى PDF/A…'),
+              _fileActionsAvailable && _pdf.pageCount > 0
+                  ? _exportPdfArchive
+                  : null,
+            ),
         ],
       ),
       _pdfOcrGroup(),
@@ -3903,6 +3912,31 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     } finally {
       if (mounted) setState(() => _savePhase = _SavePhase.idle);
     }
+  }
+
+  Future<void> _exportPdfArchive() async {
+    final controller = _pdf;
+    final source = controller.file;
+    if (!_fileActionsAvailable || source == null || source.pageCount == 0) return;
+    if (source.encrypted || source.permissions?.canPrint == false) {
+      _toast(_t(
+        'Choose an unencrypted PDF for archival export.',
+        'Wählen Sie für den Archivexport eine unverschlüsselte PDF-Datei.',
+        'اختر ملف PDF غير مشفّر لتصديره للأرشفة.',
+      ));
+      return;
+    }
+    await showDialog<void>(
+      context: _themedContext,
+      barrierDismissible: false,
+      builder: (_) => StudioPdfArchiveDialog(
+        name: _pdfName,
+        pageCount: source.pageCount,
+        readBytes: controller.saveBytesAsync,
+        sourcePath: _pdfPath,
+        t: _t,
+      ),
+    );
   }
 
   Future<void> _convertOpenPdf(String extension) async {

@@ -32,6 +32,7 @@ abstract final class PdfImageArchive {
     required int width,
     required int height,
     required Uint8List rgba,
+    ({double width, double height})? pageSize,
   }) {
     if (width <= 0 ||
         height <= 0 ||
@@ -50,8 +51,18 @@ abstract final class PdfImageArchive {
       );
     }
     final scale = (72 / 150).clamp(minimumScale, maximumScale);
-    final pageWidth = width * scale;
-    final pageHeight = height * scale;
+    final pageWidth = pageSize?.width ?? width * scale;
+    final pageHeight = pageSize?.height ?? height * scale;
+    if (!pageWidth.isFinite ||
+        !pageHeight.isFinite ||
+        pageWidth < 3 ||
+        pageHeight < 3 ||
+        pageWidth > 14400 ||
+        pageHeight > 14400) {
+      throw const FormatException(
+        'Archive page dimensions are outside PDF/A limits',
+      );
+    }
 
     final rgb = Uint8List(pixels * 3);
     for (var source = 0, target = 0; source < rgba.length; source += 4) {

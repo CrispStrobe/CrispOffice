@@ -1,0 +1,161 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+import 'studio_files.dart';
+import 'studio_pdf_archive.dart';
+
+class StudioPdfArchiveDialog extends StatefulWidget {
+  const StudioPdfArchiveDialog({
+    super.key,
+    required this.name,
+    required this.pageCount,
+    required this.readBytes,
+    required this.t,
+    this.sourcePath,
+  });
+
+  final String name;
+  final int pageCount;
+  final Future<Uint8List> Function() readBytes;
+  final String Function(String en, String de, String ar) t;
+  final String? sourcePath;
+
+  @override
+  State<StudioPdfArchiveDialog> createState() => _StudioPdfArchiveDialogState();
+}
+
+class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
+  var _running = false;
+  var _stopping = false;
+  var _saving = false;
+  var _completed = 0;
+  String? _message;
+
+  Future<void> _export() async {
+    if (_running) return;
+    setState(() {
+      _running = true;
+      _stopping = false;
+      _completed = 0;
+      _message = null;
+    });
+    final stem = widget.name.replaceFirst(
+      RegExp(r'\.pdf$', caseSensitive: false),
+      '',
+    );
+    try {
+      final archive = await studioBuildPdfArchive(
+        readBytes: widget.readBytes,
+        pageCount: widget.pageCount,
+        title: stem,
+        shouldContinue: () => mounted && !_stopping,
+        onPage: (completed) => setState(() => _completed = completed),
+      );
+      if (!mounted) return;
+      if (_stopping || archive == null) {
+        setState(
+          () => _message = widget.t(
+            'Export stopped.',
+            'Export gestoppt.',
+            'توقّف التصدير.',
+          ),
+        );
+        return;
+      }
+      setState(() => _saving = true);
+      final saved = await StudioFiles.save(
+        bytes: archive,
+        fileName: '$stem-PDF-A.pdf',
+        ensureExtension: true,
+        sourcePath: widget.sourcePath,
+      );
+      if (saved && mounted) Navigator.of(context).pop();
+    } on Object {
+      if (mounted && !_stopping) {
+        setState(
+          () => _message = widget.t(
+            'Could not export this PDF as PDF/A.',
+            'Die Datei konnte nicht als PDF/A exportiert werden.',
+            'تعذّر تصدير الملف بصيغة PDF/A.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.t;
+    return PopScope(
+      canPop: !_running,
+      child: AlertDialog(
+        title: Text(t('PDF to PDF/A', 'PDF als PDF/A', 'تحويل PDF إلى PDF/A')),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                t(
+                  'Creates a PDF/A-2b with each page rendered as an image at up to 150 dpi. Keep the source PDF for its text, links, forms, signatures, and attachments.',
+                  'Erstellt eine PDF/A-2b mit Seitenbildern bis zu 150 dpi. Bewahren Sie die Quelldatei für Text, Links, Formulare, Signaturen und Anhänge auf.',
+                  'ينشئ ملف PDF/A-2b يحتوي على صور الصفحات بدقة تصل إلى 150 نقطة في البوصة. احتفظ بملف PDF الأصلي للنص والروابط والنماذج والتوقيعات والمرفقات.',
+                ),
+              ),
+              if (_running) ...[
+                const SizedBox(height: 16),
+                LinearProgressIndicator(
+                  value: _completed >= widget.pageCount
+                      ? null
+                      : _completed / widget.pageCount,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _saving
+                      ? t(
+                          'Saving PDF/A…',
+                          'PDF/A wird gespeichert…',
+                          'جارٍ حفظ PDF/A…',
+                        )
+                      : '$_completed / ${widget.pageCount}',
+                ),
+              ],
+              if (_message case final message?) ...[
+                const SizedBox(height: 12),
+                Text(message),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving || (_running && _stopping)
+                ? null
+                : _running
+                ? () => setState(() => _stopping = true)
+                : () => Navigator.pop(context),
+            child: Text(
+              _running
+                  ? t('Stop', 'Stoppen', 'إيقاف')
+                  : t('Cancel', 'Abbrechen', 'إلغاء'),
+            ),
+          ),
+          FilledButton(
+            autofocus: true,
+            onPressed: _running ? null : _export,
+            child: Text(t('Export', 'Exportieren', 'تصدير')),
+          ),
+        ],
+      ),
+    );
+  }
+}

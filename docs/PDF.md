@@ -564,9 +564,18 @@ page order before converting multiple scans. The exporter decodes and
 compresses one scan at a time, keeps each image's pixel dimensions, composites
 transparency on white, and sizes each page at 150 dpi within PDF/A page limits.
 The writer embeds the generated LittleCMS sRGB profile shared with CrispEmbed.
-Open the archive in the PDF editor to add a searchable OCR layer. General
-PDF-to-PDF/A conversion, tagged archival profiles, nonrectangular layouts,
-and more extensive scan damage remain roadmap items.
+Open the archive in the PDF editor to add a searchable OCR layer.
+
+On macOS, **File → Convert → PDF to PDF/A…** opens a visual export of the
+current unencrypted PDF. It snapshots all pages, renders the rotated crop
+boxes and visible PDFKit appearances over white, and writes an image-page
+PDF/A-2b at up to 150 dpi. Each output page keeps its physical crop dimensions.
+Export uses one page raster at a time, shows progress, and can stop between
+pages. Keep the source for selectable text, interactive elements, attachments,
+and signatures. The rendered archive can be reopened for OCR. Preserving
+editable content in PDF-to-PDF/A conversion, tagged archival profiles,
+nonrectangular layouts, and more extensive scan damage remain roadmap items.
+[PDFKit page drawing](https://developer.apple.com/documentation/pdfkit/pdfpage/draw(with:to:))
 
 From the repository root, run the test with two image-only PDFs after resolving
 the workspace's Dart dependencies. Use an archival scan that matches the

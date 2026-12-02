@@ -9,6 +9,43 @@ class AppDelegate: FlutterAppDelegate {
   private let mailOcrQueue = DispatchQueue(label: "com.crispoffice.mail-ocr", qos: .utility)
   private var mailOcrChannel: FlutterMethodChannel?
   private var mailOcrJob: MailOcrJob?
+  private var pdfArchiveChannel: FlutterMethodChannel?
+  private let pdfArchiveQueue = DispatchQueue(label: "com.crispoffice.pdf-archive", qos: .utility)
+
+  func registerPdfArchiveChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard pdfArchiveChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/pdf_archive", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "renderPage" else {
+        return result(FlutterMethodNotImplemented)
+      }
+      guard let self,
+            let args = call.arguments as? [String: Any],
+            let path = args["path"] as? String,
+            let pageIndex = args["pageIndex"] as? Int,
+            args["dpi"] == nil || args["dpi"] is Double else {
+        return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
+                                   message: nil, details: nil))
+      }
+      let dpi = args["dpi"] as? Double ?? 150
+      self.pdfArchiveQueue.async {
+        let response: Any = autoreleasepool {
+          do {
+            let page = try PdfArchiveRenderer.renderPage(at: path, pageIndex: pageIndex, dpi: dpi)
+            return ["png": FlutterStandardTypedData(bytes: page.png),
+                    "width": page.width, "height": page.height,
+                    "pageCount": page.pageCount] as [String: Any]
+          } catch {
+            let failure = error as? PdfArchiveRenderer.Failure ?? .rendering
+            return FlutterError(code: failure.rawValue, message: nil, details: nil)
+          }
+        }
+        DispatchQueue.main.async { result(response) }
+      }
+    }
+    pdfArchiveChannel = channel
+  }
 
   func registerMailOcrChannel(binaryMessenger: FlutterBinaryMessenger) {
     guard mailOcrChannel == nil else { return }

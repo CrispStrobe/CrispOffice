@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -5,9 +6,60 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_files.dart';
+
+const _pdfArchiveChannel = MethodChannel('com.crispoffice/pdf_archive');
+
+/// Renders a fixed snapshot and holds only the compressed pages between calls.
+Future<Uint8List?> studioBuildPdfArchive({
+  required Future<Uint8List> Function() readBytes,
+  required int pageCount,
+  required String title,
+  required bool Function() shouldContinue,
+  required void Function(int completed) onPage,
+}) async {
+  if (pageCount <= 0) throw const FormatException('Archive requires pages');
+  if (!shouldContinue()) return null;
+  final staging = await Directory.systemTemp.createTemp('office-pdf-archive-');
+  try {
+    final source = File.fromUri(staging.uri.resolve('source.pdf'));
+    await source.writeAsBytes(await readBytes());
+    final pages = <PdfImageArchivePage>[];
+    for (var index = 0; index < pageCount; index++) {
+      if (!shouldContinue()) return null;
+      final page = await _pdfArchiveChannel.invokeMapMethod<String, Object?>(
+        'renderPage',
+        {'path': source.path, 'pageIndex': index, 'dpi': 150.0},
+      );
+      if (!shouldContinue()) return null;
+      if (page case {
+        'png': final Uint8List png,
+        'width': final num width,
+        'height': final num height,
+        'pageCount': final int count,
+      } when count == pageCount) {
+        pages.add(
+          await _encodePage(
+            png,
+            pageSize: (width: width.toDouble(), height: height.toDouble()),
+          ),
+        );
+      } else {
+        throw const FormatException('Unexpected archive page result');
+      }
+      if (!shouldContinue()) return null;
+      onPage(index + 1);
+    }
+    if (!shouldContinue()) return null;
+    final archive = await compute(_writeArchive, (pages: pages, title: title));
+    return shouldContinue() ? archive : null;
+  } finally {
+    await staging.delete(recursive: true);
+  }
+}
 
 Future<bool> studioExportImageArchive({
   required bool Function() isActive,
@@ -156,7 +208,10 @@ Future<Uint8List> _readImage(PlatformFile file) async {
   return bytes;
 }
 
-Future<PdfImageArchivePage> _encodePage(Uint8List bytes) async {
+Future<PdfImageArchivePage> _encodePage(
+  Uint8List bytes, {
+  ({double width, double height})? pageSize,
+}) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
   final ui.Image image;
   try {
@@ -201,15 +256,23 @@ Future<PdfImageArchivePage> _encodePage(Uint8List bytes) async {
     width: width,
     height: height,
     rgba: data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+    pageSize: pageSize,
   ));
 }
 
 PdfImageArchivePage _encodeArchivePage(
-  ({int width, int height, Uint8List rgba}) image,
+  ({
+    int width,
+    int height,
+    Uint8List rgba,
+    ({double width, double height})? pageSize,
+  })
+  image,
 ) => PdfImageArchive.encodePage(
   width: image.width,
   height: image.height,
   rgba: image.rgba,
+  pageSize: image.pageSize,
 );
 
 Uint8List _writeArchive(

@@ -33,6 +33,8 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     (NSApplication.shared.delegate as? AppDelegate)?.registerMailOcrChannel(
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    (NSApplication.shared.delegate as? AppDelegate)?.registerPdfArchiveChannel(
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
 
     (NSApplication.shared.delegate as? AppDelegate)?.registerFontCatalogChannel(
       binaryMessenger: flutterViewController.engine.binaryMessenger)

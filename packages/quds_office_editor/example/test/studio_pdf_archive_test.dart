@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_files.dart';
 import 'package:quds_office_studio/studio_pdf_archive.dart';
+import 'package:quds_office_studio/studio_pdf_archive_dialog.dart';
 
 class _ArchivePicker extends FilePicker {
   _ArchivePicker(this.images, this.destination);
@@ -284,5 +285,149 @@ void main() {
       isFalse,
     );
     expect(picker.proposedName, isNull);
+  });
+
+  const channel = MethodChannel('com.crispoffice/pdf_archive');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final snapshot = PdfDocument(title: 'Snapshot').save();
+  final png = base64Decode(examples.first.$2);
+
+  testWidgets('renders the staged PDF in order and preserves page boxes', (
+    tester,
+  ) async {
+    final requests = <int>[];
+    final progress = <int>[];
+    String? stagedPath;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'renderPage');
+      final args = call.arguments as Map<dynamic, dynamic>;
+      final index = args['pageIndex'] as int;
+      final path = args['path'] as String;
+      stagedPath ??= path;
+      expect(path, stagedPath);
+      expect(args['dpi'], 150);
+      expect(await File(path).readAsBytes(), snapshot);
+      requests.add(index);
+      return {
+        'png': png,
+        'width': index == 0 ? 595.28 : 260.0,
+        'height': index == 0 ? 841.89 : 400.0,
+        'pageCount': 2,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final bytes = await tester.runAsync(
+      () => studioBuildPdfArchive(
+        readBytes: () async => snapshot,
+        pageCount: 2,
+        title: 'Snapshot',
+        shouldContinue: () => true,
+        onPage: progress.add,
+      ),
+    );
+    expect(requests, [0, 1]);
+    expect(progress, [1, 2]);
+    expect(File(stagedPath!).parent.existsSync(), isFalse);
+    final archive = PdfFile.open(bytes!);
+    expect(archive.pdfAProfile, 'PDF/A-2B');
+    expect(archive.pageCount, 2);
+    expect(
+      (archive.pageAt(0).width, archive.pageAt(0).height),
+      (595.28, 841.89),
+    );
+    expect((archive.pageAt(1).width, archive.pageAt(1).height), (260.0, 400.0));
+  });
+
+  for (final stopped in [true, false]) {
+    testWidgets(
+      stopped
+          ? 'stops between pages and deletes the snapshot'
+          : 'rejects a mismatched snapshot page count',
+      (tester) async {
+        var running = true;
+        String? stagedPath;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          expect(args['pageIndex'], 0);
+          stagedPath = args['path'] as String;
+          return {
+            'png': png,
+            'width': 300.0,
+            'height': 400.0,
+            'pageCount': stopped ? 2 : 3,
+          };
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await tester.runAsync(() async {
+          final conversion = studioBuildPdfArchive(
+            readBytes: () async => snapshot,
+            pageCount: 2,
+            title: 'Snapshot',
+            shouldContinue: () => running,
+            onPage: (_) => running = false,
+          );
+          if (stopped) {
+            expect(await conversion, isNull);
+          } else {
+            await expectLater(conversion, throwsFormatException);
+          }
+        });
+        expect(File(stagedPath!).parent.existsSync(), isFalse);
+      },
+    );
+  }
+
+  testWidgets('PDF archive dialog keeps the existing source file', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'pdf-archive-dialog-',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final source = File('${directory.path}/source.pdf')
+      ..writeAsBytesSync(snapshot);
+    final previous = FilePicker.platform;
+    final picker = _ArchivePicker(null, source.path);
+    FilePicker.platform = picker;
+    addTearDown(() => FilePicker.platform = previous);
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {
+        'png': png,
+        'width': 300.0,
+        'height': 400.0,
+        'pageCount': 1,
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudioPdfArchiveDialog(
+            name: 'Source.pdf',
+            pageCount: 1,
+            readBytes: source.readAsBytes,
+            sourcePath: source.path,
+            t: (en, de, ar) => en,
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Export'));
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (find
+              .text('Could not export this PDF as PDF/A.')
+              .evaluate()
+              .isEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    expect(find.text('Could not export this PDF as PDF/A.'), findsOneWidget);
+    expect(picker.proposedName, 'Source-PDF-A.pdf');
+    expect(source.readAsBytesSync(), snapshot);
   });
 }
