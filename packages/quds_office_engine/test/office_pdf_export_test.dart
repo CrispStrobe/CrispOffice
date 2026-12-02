@@ -2247,16 +2247,18 @@ void main() {
       primary: face,
       faces: [OfficeFontFace(font: face, family: 'Arial')],
     );
-    final bytes = OfficePrint.workbook(
-      book,
-      fonts: fonts,
-      options: const PdfSheetPrintOptions(
-        useWorksheetPageSetup: true,
-        paperOverride: (width: 140, height: 300),
-        marginOverride: 10,
+    PdfFile render() => PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        fonts: fonts,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 140, height: 300),
+          marginOverride: 10,
+        ),
       ),
     );
-    final pdf = PdfFile.open(bytes);
+    final pdf = render();
     final pages = List.generate(pdf.pageCount, pdf.displayList);
     expect(
       pdf.pageCount,
@@ -2304,6 +2306,11 @@ void main() {
       expect(clip.points[1].x, closeTo(10 + columnWidth(column), .01));
       bandOffset += columnWidth(column);
     }
+
+    book.firstSheet.cellA1('C2').value = null;
+    final withContinuation = render();
+    expect(withContinuation.pageCount, 3);
+    expect(withContinuation.displayList(2).plainText, contains('RIGHT'));
   });
 
   test('centered split merges use font-space advances when painting', () {

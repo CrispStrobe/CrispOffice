@@ -3947,7 +3947,7 @@ abstract final class OfficePdfExport {
               nativePrintLeft -
               gutter
         : fittedPageWidth;
-    final List<({int start, int end})> colBands = _packSheetAxis(
+    List<({int start, int end})> packColumns() => _packSheetAxis(
       colPts,
       nativeColumnBudget,
       breaksBefore: useManualBreaks
@@ -3956,6 +3956,7 @@ abstract final class OfficePdfExport {
                 .toSet()
           : const <int>{},
     );
+    var colBands = packColumns();
     if (fitInferredOversizedColumns && colBands.length > fitWidth) {
       // Draw the fitted page using the original grid. Any later column band
       // falls beyond the inferred one-page print range.
@@ -3963,6 +3964,7 @@ abstract final class OfficePdfExport {
     }
     final centeredContinuations = <int, Map<int, ({int first, int last})>>{};
     if (useGridOrigin && area == null && !rtl && !fit && colBands.length > 1) {
+      final originalMaxCol = maxCol;
       for (final cell in sheet.allCells) {
         final SmlCellRef ref = cell.ref;
         if (!cell.hasContent ||
@@ -4006,18 +4008,33 @@ abstract final class OfficePdfExport {
             !blocksOverflow(first - 1, ref.row, fill)) {
           first--;
         }
-        while (last < maxCol &&
+        while (last < SmlWorksheet.excelColumnCount - 1 &&
             rightEdge > columnOffsets[last - minCol + 1] - cellInset &&
             !blocksOverflow(last + 1, ref.row, fill)) {
           last++;
+          if (last > maxCol) {
+            // A centered label can extend the inferred print width even
+            // when its continuation band contains no stored values.
+            final added = printColumnWidth(last) * scale;
+            colPts.add(added);
+            columnOffsets.add(columnOffsets.last + added);
+            maxCol = last;
+          }
         }
-        if (_sheetBandIndex(colBands, first - minCol) !=
-            _sheetBandIndex(colBands, last - minCol)) {
+        if (first != last) {
           (centeredContinuations[ref.row] ??= {})[ref.col] = (
             first: first,
             last: last,
           );
         }
+      }
+      if (maxCol > originalMaxCol) colBands = packColumns();
+      for (final spans in centeredContinuations.values) {
+        spans.removeWhere(
+          (_, span) =>
+              _sheetBandIndex(colBands, span.first - minCol) ==
+              _sheetBandIndex(colBands, span.last - minCol),
+        );
       }
     }
     final double headingReserve = showHeadings
