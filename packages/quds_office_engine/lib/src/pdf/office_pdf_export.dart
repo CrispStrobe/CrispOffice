@@ -2078,6 +2078,26 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null &&
         !sheet.importedDefaultRowHeightIsCustom;
+    final firstColumnStyle = int.tryParse(
+      sheet.columnProperties[0]?['style'] ?? '',
+    );
+    final compactArialColumnRows =
+        useGridOrigin &&
+        setup.importedWithoutPageSetup &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        setup.paperSize == 9 &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        calibri11Grid &&
+        gridDefault == 13 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null &&
+        firstColumnStyle != null &&
+        book.styles?.familyAt(firstColumnStyle)?.toLowerCase() == 'arial' &&
+        book.styles?.sizeAt(firstColumnStyle) == 10;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
     // The fractional screen cache used by the 46% A4 Arial grid
     // needs whole-point print rows measured from the authored styles.
@@ -3256,6 +3276,27 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (compactArialColumnRows &&
+          (explicitHeight
+              ? automaticHeight && (points == 12.5 || points == 15.5)
+              : (points - gridDefault).abs() < 1e-8)) {
+        final cells = sheet.rows[row]?.cells.values;
+        if (cells != null &&
+            cells.isNotEmpty &&
+            cells.every(
+              (cell) =>
+                  (cell.fontSize == 10 || cell.fontSize == 12) &&
+                  book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                      'arial' &&
+                  (!cell.hasContent ||
+                      !wraps(cell, cell.asString) ||
+                      sheet.mergeAtRef(cell.ref) != null),
+            )) {
+          // The screen cache includes a half point for the Arial baseline.
+          // Native printing packs single-line rows on a 12-point pitch.
+          return cells.any((cell) => cell.fontSize == 12) ? 15 : 12;
+        }
+      }
       if (fittedCalibriLandscape && pixels > 0) {
         final sourceRow = sheet.rows[row];
         if (explicitHeight) {
@@ -4404,6 +4445,7 @@ abstract final class OfficePdfExport {
               when shortCalibriNativeRows.isNotEmpty &&
                   setup?.centerVertically == false =>
             top.floorToDouble(),
+          null when compactArialColumnRows => top.floorToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
           null when scaledLegacyArialRows || scaledCompactCalibriRows =>

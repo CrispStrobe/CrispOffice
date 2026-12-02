@@ -5617,6 +5617,81 @@ void main() {
       }
     });
 
+    test('the default portrait print grid packs short Arial caches', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(
+              name: 'Short rows',
+              sheetId: 1,
+              pageSetup: SmlPageSetup()..importedWithoutPageSetup = true,
+              columnProperties: {
+                0: {'style': '1'},
+              },
+            )
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
+            ..printArea = SmlRange.parse('A1:B5')
+            ..setColumnWidth(0, 100)
+            ..setColumnWidth(1, 150);
+      for (var row = 0; row < 5; row++) {
+        sheet.cell(SmlCellRef(0, row))
+          ..value = 'X'
+          ..styleIndex = 1
+          ..fontSize = 10;
+      }
+      sheet.cellA1('B4')
+        ..value = 'First\nSecond'
+        ..styleIndex = 2
+        ..fontSize = 10
+        ..wrapText = true;
+      for (final (row, height, automatic) in [
+        (0, 12.5, true),
+        (2, 27.0, false),
+        (3, 12.5, true),
+      ]) {
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(height),
+          automatic: automatic,
+        );
+      }
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      expect(book.firstSheet.pageSetup!.importedWithoutPageSetup, isTrue);
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
+      final marks = pdf
+          .displayList(0)
+          .runs
+          .where((run) => run.text == 'X')
+          .toList();
+      expect(marks, hasLength(5));
+      expect(marks[1].y - marks[0].y, closeTo(12, .01));
+      expect(marks[2].y - marks[1].y, closeTo(12, .01));
+      expect(marks[3].y - marks[2].y, closeTo(27, .01));
+      expect(marks[4].y - marks[3].y, greaterThan(12));
+    });
+
     test('an inherited Arial grid projects fixed and automatic print rows', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
