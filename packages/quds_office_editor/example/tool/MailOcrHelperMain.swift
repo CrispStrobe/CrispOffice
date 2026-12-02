@@ -28,7 +28,6 @@ struct MailOcrHelperMain {
         text = worker.pdfPage(at: path, index: page, modelPath: request.model,
                               detectorPath: request.detector, tesseract: request.tesseract ?? false,
                               visualRtl: request.visualRtl ?? false,
-                              genericLine: request.genericLine ?? false,
                               forceRaster: request.forceRaster ?? false)
       } else {
         text = worker.text(from: bytes, pdf: request.pdf, modelPath: request.model,

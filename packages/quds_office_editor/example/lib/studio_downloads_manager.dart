@@ -326,6 +326,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
       spacy: widget.spacy,
       fontPacks: widget.fontPacks,
       ocrModel: widget.ocrModel,
+      pdfOcrOnly: widget.ocrOnly,
       activity: _activity,
     );
     final items = widget.ocrOnly

@@ -283,7 +283,6 @@ void main() {
             final args = call.arguments as Map<dynamic, dynamic>;
             expect(args['model'], endsWith('/pdf-only/model.gguf'));
             expect(args['bytes'], isEmpty);
-            expect(args['genericLine'], isTrue);
             expect(args['pdf'], isTrue);
             snapshot = args['pdfPath'] as String;
             expect(await File(snapshot!).readAsBytes(), bytes);
@@ -308,21 +307,15 @@ void main() {
         client: () => MockClient((_) async => http.Response.bytes(bytes, 200)),
         supported: () => true,
         additionalPackages: [
-          StudioOcrPackage(
-            'pdf-only',
-            'PDF Model',
-            [
-              (
-                name: 'model.gguf',
-                source: Uri.https('example.test', '/model'),
-                bytes: bytes.length,
-                digest: sha256.convert(bytes).toString(),
-                asset: null,
-              ),
-            ],
-            mail: false,
-            genericLine: true,
-          ),
+          StudioOcrPackage('pdf-only', 'PDF Model', [
+            (
+              name: 'model.gguf',
+              source: Uri.https('example.test', '/model'),
+              bytes: bytes.length,
+              digest: sha256.convert(bytes).toString(),
+              asset: null,
+            ),
+          ], mail: false),
         ],
       );
       addTearDown(model.dispose);

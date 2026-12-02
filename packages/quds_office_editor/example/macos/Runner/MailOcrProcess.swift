@@ -7,20 +7,18 @@ struct MailOcrRequest: Codable {
   let detector: String?
   let tesseract: Bool?
   let visualRtl: Bool?
-  let genericLine: Bool?
   let pdfPath: String?
   let pdfPage: Int?
   let forceRaster: Bool?
 
   init(model: String, pdf: Bool, detector: String? = nil, tesseract: Bool? = nil,
-       visualRtl: Bool? = nil, genericLine: Bool? = nil,
+       visualRtl: Bool? = nil,
        pdfPath: String? = nil, pdfPage: Int? = nil, forceRaster: Bool? = nil) {
     self.model = model
     self.pdf = pdf
     self.detector = detector
     self.tesseract = tesseract
     self.visualRtl = visualRtl
-    self.genericLine = genericLine
     self.pdfPath = pdfPath
     self.pdfPage = pdfPage
     self.forceRaster = forceRaster

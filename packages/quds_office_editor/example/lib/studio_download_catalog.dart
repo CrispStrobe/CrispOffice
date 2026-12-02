@@ -192,6 +192,7 @@ List<StudioDownloadItem> studioDownloadCatalog({
   required StudioSpacyHost spacy,
   StudioFontPackHost? fontPacks,
   StudioOcrModel? ocrModel,
+  bool pdfOcrOnly = false,
   StudioDownloadActivity? activity,
 }) {
   final items = <StudioDownloadItem>[];
@@ -419,6 +420,7 @@ List<StudioDownloadItem> studioDownloadCatalog({
   }
   if (ocrModel case final host? when host.available) {
     for (final package in host.packages) {
+      if (pdfOcrOnly && !package.availableForPdf) continue;
       items.add(
         item(
           id: package.id,
@@ -426,12 +428,12 @@ List<StudioDownloadItem> studioDownloadCatalog({
           language: studioOcrGroup,
           title: package.title,
           bytes: package.bytes,
-          licence: package.licence,
-          licenceUrl: Uri.parse(package.licenceUrl),
+          licence: 'Apache 2.0',
+          licenceUrl: Uri.parse('https://www.apache.org/licenses/LICENSE-2.0'),
           review: StudioDownloadReview.ocr,
           installed: host.packageInstalled(package.id),
-          active: host.activePackageId == package.id,
-          canActivate: package.mail,
+          active: !pdfOcrOnly && host.activePackageId == package.id,
+          canActivate: !pdfOcrOnly && package.mail,
           note: StudioDownloadNote.modelFilesOnly,
           remove: () => host.removePackage(package.id),
         ),

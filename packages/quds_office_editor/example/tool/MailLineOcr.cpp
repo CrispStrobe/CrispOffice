@@ -54,7 +54,7 @@ struct LineOcr {
     std::unique_ptr<ppocrv6_ocr_context, decltype(&ppocrv6_ocr_free)>
         paddle{nullptr, ppocrv6_ocr_free};
     std::unique_ptr<void, decltype(&crispembed_ocr_model_free)>
-        generic{nullptr, crispembed_ocr_model_free};
+        tesseract{nullptr, crispembed_ocr_model_free};
     std::string output;
 };
 
@@ -81,14 +81,14 @@ extern "C" int crispoffice_ocr_logical_rtl(const uint16_t *input, int length,
 }
 
 extern "C" void *crispoffice_line_ocr_init(const char *detector, const char *recognizer,
-                                        int genericRecognizer) {
+                                        int tesseract) {
     try {
         auto context = std::make_unique<LineOcr>();
         context->detector.reset(ppocrv6_det::init(detector, 2));
         if (!context->detector) return nullptr;
-        if (genericRecognizer) {
-            context->generic.reset(crispembed_ocr_model_init(recognizer, 2));
-            if (!context->generic) return nullptr;
+        if (tesseract) {
+            context->tesseract.reset(crispembed_ocr_model_init(recognizer, 2));
+            if (!context->tesseract) return nullptr;
         } else {
             context->paddle.reset(ppocrv6_ocr_init(recognizer, 2));
             if (!context->paddle) return nullptr;
@@ -174,7 +174,7 @@ extern "C" const char *crispoffice_line_ocr_recognize(void *context, const uint8
             if (crop.empty()) continue;
             const auto *text = ocr.paddle
                 ? ppocrv6_ocr_recognize_raw(ocr.paddle.get(), crop.data(), cw, ch, 3, &size)
-                : crispembed_ocr_model_recognize(ocr.generic.get(), crop.data(), cw, ch, 3, &size);
+                : crispembed_ocr_model_recognize(ocr.tesseract.get(), crop.data(), cw, ch, 3, &size);
             if (!text || size <= 0) continue;
             if (ocr.output.size() + size + 1 > maxOutput) break;
             if (!ocr.output.empty()) ocr.output.push_back('\n');

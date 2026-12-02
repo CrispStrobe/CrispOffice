@@ -31,10 +31,7 @@ final class StudioOcrPackage {
     this.weights, {
     this.tesseract = false,
     this.visualRtl = false,
-    this.genericLine = false,
     this.mail = true,
-    this.licence = 'Apache 2.0',
-    this.licenceUrl = 'https://www.apache.org/licenses/LICENSE-2.0',
   });
 
   final String id;
@@ -42,11 +39,9 @@ final class StudioOcrPackage {
   final List<StudioOcrWeight> weights;
   final bool tesseract;
   final bool visualRtl;
-  final bool genericLine;
   final bool mail;
-  final String licence;
-  final String licenceUrl;
   int get bytes => weights.fold(0, (total, weight) => total + weight.bytes);
+  bool get availableForPdf => bytes < 400000000;
 }
 
 StudioOcrWeight _weight(
@@ -146,25 +141,6 @@ final studioOcrPackages = <StudioOcrPackage>[
       '8aeac742d9a7325f3f487f5c05cb69389e4642f333857e4e95b95891a263f2e7',
     ),
   ], mail: false),
-  StudioOcrPackage(
-    'trocr-small-handwritten',
-    'TrOCR Small Handwritten · English (Q8)',
-    [
-      _paddleDetector,
-      _weight(
-        'model.gguf',
-        'cstr/trocr-small-handwritten-GGUF',
-        '24a118e60533478cd385b581aa9b272210086286',
-        'trocr-small-handwritten-q8_0.gguf',
-        67508320,
-        'b91b684fe6a72d99d6b4babcd628bc1f2a749b1e4741fef86f1f19f57ca0471f',
-      ),
-    ],
-    mail: false,
-    genericLine: true,
-    licence: 'MIT',
-    licenceUrl: 'https://huggingface.co/microsoft/trocr-small-handwritten',
-  ),
   _tesseractPackage(
     'en',
     'English',

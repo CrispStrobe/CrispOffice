@@ -497,13 +497,16 @@ from application storage. The 11.9 MB PP-OCRv6 package pairs its Tiny
 detector with the Small recognizer. The Tiny recognizer's F16 and Q8 exports
 both missed printed-text acceptance fixtures in the bundled runtime.
 PP-OCRv6 Medium pairs the Medium recognizer with the shared Small detector
-for an on-demand printed-text option under 44 MB. TrOCR Small Handwritten
-adds an English handwriting option at 72.4 MB with the shared detector.
-It recovered the reference line in a scanned PDF fixture. Coverage on
-whole handwritten pages depends on line detection and writing style.
-The choice for one PDF does not change Mail's selected model.
+for an on-demand printed-text option under 44 MB. The PDF picker offers
+packages below 400 MB. The choice for one PDF does not change Mail's
+selected model.
 [Paddle detector weights](https://huggingface.co/cstr/PP-OCRv6-tiny-det-GGUF/tree/ea48411f2f3ee9fc72578ddfebec57515a587ed1),
-[TrOCR model card](https://huggingface.co/cstr/trocr-small-handwritten-GGUF/tree/24a118e60533478cd385b581aa9b272210086286).
+[Paddle recognizer weights](https://huggingface.co/cstr/PP-OCRv6_medium_rec-GGUF/tree/c67c83efd46f8efc4a0183fc26afbc06b6235ae7).
+
+TrOCR Small Handwritten recovered the reference line in a scanned PDF
+fixture. The unresolved upstream commercial-use question about the IAM
+training data keeps that model out of the Downloads catalog.
+[Upstream issue](https://github.com/microsoft/unilm/issues/1620).
 
 The worker processes a temporary snapshot one page at a time and removes
 the snapshot after completion or cancellation. A positioned searchable text

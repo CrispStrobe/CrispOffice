@@ -192,7 +192,11 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
     listenable: widget.model,
     builder: (context, _) {
       final installed = widget.model.packages
-          .where((package) => widget.model.packageInstalled(package.id))
+          .where(
+            (package) =>
+                package.availableForPdf &&
+                widget.model.packageInstalled(package.id),
+          )
           .toList();
       final selected =
           installed.where((pack) => pack.id == _packageId).firstOrNull ??

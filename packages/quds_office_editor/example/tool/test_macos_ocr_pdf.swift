@@ -48,7 +48,7 @@ struct MailOcrPdfTest {
     try document.write(to: path)
     func page(_ index: Int, force: Bool = false) -> String? {
       worker.pdfPage(at: path.path, index: index, modelPath: "/missing", detectorPath: nil,
-                     tesseract: false, visualRtl: false, genericLine: false, forceRaster: force)
+                     tesseract: false, visualRtl: false, forceRaster: force)
     }
     precondition(page(0) == first)
     precondition(page(1) == nil)

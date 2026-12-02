@@ -6,7 +6,7 @@ import PDFKit
 #if MAIL_OCR_HELPER
 @_silgen_name("crispoffice_line_ocr_init")
 private func lineOcrInit(_ detector: UnsafePointer<CChar>, _ recognizer: UnsafePointer<CChar>,
-                         _ genericRecognizer: Int32) -> OpaquePointer?
+                         _ tesseract: Int32) -> OpaquePointer?
 @_silgen_name("crispoffice_line_ocr_free")
 private func lineOcrFree(_ context: OpaquePointer)
 @_silgen_name("crispoffice_line_ocr_recognize")
@@ -151,7 +151,7 @@ final class MailOcrWorker {
   }
 
   func pdfPage(at path: String, index: Int, modelPath: String, detectorPath: String?,
-               tesseract: Bool, visualRtl: Bool, genericLine: Bool, forceRaster: Bool) -> String? {
+               tesseract: Bool, visualRtl: Bool, forceRaster: Bool) -> String? {
     let url = URL(fileURLWithPath: path)
     guard index >= 0, let document = CGPDFDocument(url as CFURL),
           !document.isEncrypted, index < document.numberOfPages,
@@ -164,7 +164,7 @@ final class MailOcrWorker {
     if let image = Self.rasterize(page, longestSide: side, maxScale: 3),
        let scanned = text(from: image, modelPath: modelPath, detectorPath: detectorPath,
                           tesseract: tesseract, visualRtl: visualRtl,
-                          genericLine: genericLine, pdfPage: true) {
+                          pdfPage: true) {
       return scanned
     }
     return existing?.string.flatMap { Self.bounded($0, limit: Self.pdfTextUnits) }
@@ -215,7 +215,7 @@ final class MailOcrWorker {
 
   private func text(from image: CGImage, modelPath: String,
                     detectorPath: String?, tesseract: Bool, visualRtl: Bool,
-                    genericLine: Bool = false, pdfPage: Bool = false) -> String? {
+                    pdfPage: Bool = false) -> String? {
     let side = pdfPage ? Self.pdfLongestSide : Self.longestSide
     let limit = pdfPage ? Self.pdfTextUnits : Self.maxTextUnits
     guard image.width <= side, image.height <= side,
@@ -230,12 +230,11 @@ final class MailOcrWorker {
     let output: UnsafePointer<CChar>?
     if let detectorPath {
       #if MAIL_OCR_HELPER
-      let useGenericRecognizer = genericLine || tesseract
-      let files = (detectorPath, modelPath, useGenericRecognizer)
+      let files = (detectorPath, modelPath, tesseract)
       if lineFiles.map({ $0 != files }) ?? true {
         unload()
         lineModel = detectorPath.withCString { detector in
-          modelPath.withCString { lineOcrInit(detector, $0, useGenericRecognizer ? 1 : 0) }
+          modelPath.withCString { lineOcrInit(detector, $0, tesseract ? 1 : 0) }
         }
         if lineModel != nil { lineFiles = files }
       }

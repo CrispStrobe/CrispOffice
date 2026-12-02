@@ -370,6 +370,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
     if (!available ||
         busy ||
         !packageInstalled(packageId) ||
+        !_package(packageId).availableForPdf ||
         !reserveScan(owner)) {
       throw StateError('OCR is unavailable or in use');
     }
@@ -436,7 +437,6 @@ class NativeStudioOcrModel extends StudioOcrModel {
       if (files.length > 1) 'detector': files.first.path,
       if (package.tesseract) 'tesseract': true,
       if (package.visualRtl) 'visualRtl': true,
-      if (package.genericLine) 'genericLine': true,
       'pdfPath': ?pdfPath,
       'pdfPage': ?pdfPage,
       if (forceRaster) 'forceRaster': true,
