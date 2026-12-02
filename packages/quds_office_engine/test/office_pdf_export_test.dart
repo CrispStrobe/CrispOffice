@@ -5164,6 +5164,67 @@ void main() {
       );
     });
 
+    test('fractional scaled Arial rows use whole-point print pitches', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="12"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+
+      List<(String, double)> locations({required bool screenCache}) {
+        final sheet = makeSheet(100, 100)
+          ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
+          ..pageSetup = SmlPageSetup(
+            paperSize: 9,
+            orientation: SmlPageOrientation.portrait,
+            scale: 46,
+          )
+          ..printArea = SmlRange.parse('A1:A4');
+        for (final (row, value) in [
+          'Single',
+          'First\nSecond',
+          'Fixed',
+          'Last',
+        ].indexed) {
+          sheet.cell(SmlCellRef(0, row))
+            ..value = value
+            ..styleIndex = row < 2 ? 1 : 0
+            ..fontSize = row < 2 ? 12 : 10;
+        }
+        final heights = screenCache ? [30.0, 30.0, 24.9] : [17.0, 34.0, 25.0];
+        for (final (row, height) in heights.indexed) {
+          sheet.importRowHeight(
+            row,
+            SmlWorksheet.rowHeightFromExcel(height),
+            automatic: screenCache && row < 2,
+          );
+        }
+        final bytes = SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        );
+        final book = SheetDeserializer().readBytes(bytes);
+        final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
+        return pdf.displayList(0).runs.map((run) => (run.text, run.y)).toList();
+      }
+
+      final expected = locations(screenCache: false);
+      expect(
+        expected.map((run) => run.$1).join(),
+        'SingleFirstSecondFixedLast',
+      );
+      expect(locations(screenCache: true), expected);
+    });
+
     test('hard line breaks share the row padding', () {
       final sheet = makeSheet(25.5, 12);
       sheet.cellA1('A1')

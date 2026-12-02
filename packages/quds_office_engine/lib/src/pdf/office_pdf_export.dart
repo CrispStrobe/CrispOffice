@@ -2030,8 +2030,16 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
+    // The fractional screen cache used by the 46% A4 Arial grid
+    // needs whole-point print rows measured from the authored styles.
+    final refitScaledArialRows =
+        scaledArial10Grid &&
+        fixedPrintPercent == 46 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        (gridDefault - 13.2).abs() < 1e-8;
     final scaledLegacyArialRows =
-        scaledArial10Grid && (gridDefault - 12.8).abs() < 1e-8;
+        (scaledArial10Grid && (gridDefault - 12.8).abs() < 1e-8) ||
+        refitScaledArialRows;
     final scaledCustomArialRows =
         scaledArial10Grid && sheet.importedDefaultRowHeightIsCustom;
     final snapScaledArialOrigin =
@@ -3021,6 +3029,60 @@ abstract final class OfficePdfExport {
       return tallest == 0 ? null : math.min(409.5, 14.0 * tallest + 1);
     }
 
+    double refitScaledArialRow(int row) {
+      final sourceRow = sheet.rows[row];
+      final layout = sourceRow?.nativeLayout;
+      final styles = book.styles;
+      final rowStyle = layout?.styleIndex;
+      final borderAllowance =
+          (layout?.thickTop == true || layout?.thickBottom == true) ? 1 : 0;
+      var largestFont = rowStyle == null
+          ? 10.0
+          : styles?.sizeAt(rowStyle) ?? 10;
+      var wrappedHeight = 0;
+      // Styled blanks set the line box. Only unmerged text can reflow it.
+      for (final cell in sourceRow?.cells.values ?? const <SmlCell>[]) {
+        final col = cell.ref.col;
+        if (col < minCol || col > maxCol || sheet.isColumnHidden(col)) continue;
+        largestFont = math.max(largestFont, cell.fontSize);
+        if (cell.fontSize != 12 ||
+            cell.value is! String ||
+            styles?.familyAt(cell.styleIndex)?.toLowerCase() != 'arial' ||
+            sheet.mergeAtRef(cell.ref) != null) {
+          continue;
+        }
+        final shown = _sheetDisplay(book, sheet, cell);
+        if (shown.text.isEmpty || !wraps(cell, shown.text)) continue;
+        final padding = switch (cell.horizontalAlign) {
+          SmlHAlign.center => 5.0,
+          SmlHAlign.right => 5 + indentation(cell),
+          _ => 4 + indentation(cell),
+        };
+        final lines = rowMeasure.lineCount(
+          shown.text,
+          cell.fontSize,
+          maxWidth: math.max(1.0, colPts[col - minCol] - padding),
+          family: 'Arial',
+          bold: cell.fontBold,
+          italic: styles?.italicAt(cell.styleIndex) ?? false,
+          nativeScale: nativeWrappedLabel(cell, shown.text, 'arial') ? 1 : null,
+          richRuns: richLabelRuns(cell, shown.text, 1, shown.color),
+          forceLayout: true,
+          preserveFinalEmptyLine: true,
+        );
+        wrappedHeight = math.max(
+          wrappedHeight,
+          lines * (nativeLineAdvance(12) + 2),
+        );
+      }
+      final lineHeight =
+          nativeLineAdvance(largestFont) + (largestFont == 12 ? 1 : 0);
+      return math.min(
+        409.5,
+        (math.max(lineHeight, wrappedHeight) + borderAllowance).toDouble(),
+      );
+    }
+
     double printRowHeight(int row) {
       final defaultPixels = sheet.effectiveDefaultRowHeightPx;
       var pixels = sheet.rowHeightAt(row);
@@ -3072,6 +3134,9 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (refitScaledArialRows && pixels > 0 && automaticHeight) {
+        return refitScaledArialRow(row);
+      }
       if (authoredRows && pixels > 0 && automaticHeight) {
         return refitShortCalibriCache(row, points) ??
             refitCenteredCalibriCache(row, points) ??
@@ -3279,9 +3344,12 @@ abstract final class OfficePdfExport {
         return 25;
       }
       // Excel can store a fixed row one twip below a whole point and paint
-      // it at that point. The fitted Helvetica grid rounds within two twips.
+      // it at that point. These Arial and fitted Helvetica grids allow two twips.
       final snap = explicitHeight
-          ? (fittedHelvetica && authoredFit && fitHeight > 0 ? 0.1 : 0.05)
+          ? (refitScaledArialRows ||
+                    fittedHelvetica && authoredFit && fitHeight > 0
+                ? 0.1
+                : 0.05)
           : 0.0;
       return (points + snap + 1e-9).floorToDouble();
     }
