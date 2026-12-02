@@ -5152,6 +5152,63 @@ void main() {
       }
     });
 
+    test('automatic Aptos Narrow rows use the largest printed line pitch', () {
+      const sizes = [12, 17, 18, 19, 24];
+      const cachedHeights = [16.0, 22.75, 24.0, 25.25, 32.0];
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="${sizes.length}">
+    ${sizes.map((size) => '<font><sz val="$size"/><name val="Aptos Narrow"/></font>').join()}
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="${sizes.length + 1}">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    ${sizes.asMap().keys.map((index) => '<xf xfId="0" fontId="$index" applyFont="1"/>').join()}
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(name: 'Rows', sheetId: 1, pageSetup: SmlPageSetup())
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(16)
+            ..setColumnWidth(1, 150);
+      for (final (row, height) in cachedHeights.indexed) {
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(height),
+          automatic: true,
+        );
+        sheet.cell(SmlCellRef(0, row))
+          ..value = 'Row $row'
+          ..fontSize = 12;
+        sheet.cell(SmlCellRef(1, row))
+          ..value = 'Sample'
+          ..styleIndex = row + 1
+          ..fontSize = sizes[row].toDouble();
+      }
+      sheet.cell(SmlCellRef(0, sizes.length))
+        ..value = 'Row ${sizes.length}'
+        ..fontSize = 12;
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
+      final runs = pdf.displayList(0).runs;
+      final rows = [
+        for (var row = 0; row <= sizes.length; row++)
+          runs.singleWhere((run) => run.text == 'Row $row').y,
+      ];
+      expect([
+        for (var row = 1; row < rows.length; row++) rows[row] - rows[row - 1],
+      ], [15, 21, 22, 23, 30].map((height) => closeTo(height, 0.01)));
+      final samples = runs.where((run) => run.text == 'Sample').toList();
+      expect(samples, hasLength(sizes.length));
+      for (final sample in samples.skip(1)) {
+        expect(sample.x - samples.first.x, closeTo(1, 0.01));
+      }
+      expect(
+        book.firstSheet.rowHeightAt(2),
+        SmlWorksheet.rowHeightFromExcel(24),
+      );
+    });
+
     test('the native Aptos Narrow grid adjusts fixed print rows', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -6523,10 +6580,13 @@ void main() {
     () {
       final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
         ..pageSetup = SmlPageSetup()
-        ..printArea = SmlRange.parse('A1:A2');
+        ..printArea = SmlRange.parse('A1:B2');
       sheet.setColumnWidth(0, 65 * 4 / 3);
+      sheet.setColumnWidth(1, 82 * 4 / 3);
       sheet.cellA1('A1').value = 1234567890;
       sheet.cellA1('A2').value = 123456789012345;
+      sheet.cellA1('B1').value = 123456789012345;
+      sheet.cellA1('B2').value = 123456789012.5;
       final styles = SmlStyleSheet.parse(
         '<styleSheet xmlns="${OfficeNamespaces.x}">'
         '<cellXfs count="1"><xf numFmtId="0"/></cellXfs></styleSheet>',
@@ -6547,8 +6607,10 @@ void main() {
         rows.putIfAbsent(run.y, StringBuffer.new).write(run.text);
       }
       expect(rows.values.map((row) => row.toString()), [
-        '1234567890',
-        '1,2346E+14',
+        '1234567890'
+            '1,23457E+14',
+        '1,2346E+14'
+            '1,23457E+11',
       ]);
       expect(book.firstSheet.cellA1('A2').value, 123456789012345);
     },

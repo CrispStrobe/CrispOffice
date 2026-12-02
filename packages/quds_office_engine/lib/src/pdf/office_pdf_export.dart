@@ -1515,6 +1515,8 @@ abstract final class OfficePdfExport {
     final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
     final calibri11Grid =
         normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
+    final aptosNarrow12Grid =
+        normalFontFamily == 'aptos narrow' && normalFont?.sizePoints == 12;
     final native15PointCalibriGrid =
         useGridOrigin && calibri11Grid && gridDefault == 15;
     final arial11Grid =
@@ -2219,6 +2221,32 @@ abstract final class OfficePdfExport {
         } else if (cell.fontSize > (largestBlank?.fontSize ?? 0)) {
           largestBlank = cell;
         }
+      }
+      if (aptosNarrow12Grid &&
+          !fit &&
+          fixedPrintPercent == 100 &&
+          !hasThickBorder &&
+          largestPopulatedFont > 0 &&
+          cells.values.every((cell) {
+            if (!cell.hasContent && cell.fontSize <= largestPopulatedFont) {
+              return true;
+            }
+            final family = book.styles
+                ?.familyAt(cell.styleIndex)
+                ?.trim()
+                .toLowerCase();
+            return (family == null || family == 'aptos narrow') &&
+                cell.richString == null &&
+                !cell.asString.contains('\n') &&
+                !wraps(cell, cell.asString) &&
+                sheet.mergeAtRef(cell.ref) == null;
+          })) {
+        // Excel refits single-line automatic Aptos Narrow rows at a
+        // five-quarter font pitch, dropping fractional print points.
+        return math.min(
+          409.5,
+          (math.max(largestCell!.fontSize, 12) * 1.25).floorToDouble(),
+        );
       }
       if (scaledLegacyArialRows &&
           largestCell?.fontSize == 12 &&
@@ -2967,8 +2995,7 @@ abstract final class OfficePdfExport {
         return (points * 0.92).roundToDouble();
       }
       if (explicitHeight &&
-          normalFontFamily == 'aptos narrow' &&
-          normalFont?.sizePoints == 12 &&
+          aptosNarrow12Grid &&
           !fit &&
           fixedPrintPercent == 100 &&
           points >= 17 &&
@@ -4367,6 +4394,11 @@ abstract final class OfficePdfExport {
                   // print zoom. Normal-sized amounts keep the existing inset.
                   final inset = nativeNumeric
                       ? math.max(3, (stored.fontSize / 6 + 0.5).ceil())
+                      : nativePlain &&
+                            family == 'aptos narrow' &&
+                            (align == _TextAlign.auto ||
+                                align == _TextAlign.left)
+                      ? math.max(2, (stored.fontSize / 8).ceil())
                       : authoredRows &&
                             family == 'arial' &&
                             vertical == SmlVAlign.center &&
@@ -4419,8 +4451,11 @@ abstract final class OfficePdfExport {
                       overflowHashes = true;
                     }
                   }
+                  final scientificGeneral =
+                      nativeNumeric &&
+                      (shown.number!.abs() >= 1e11 || shown.text.contains('e'));
                   if (nativeNumeric &&
-                      (width > available || shown.number!.abs() >= 1e11) &&
+                      (width > available || scientificGeneral) &&
                       styles != null &&
                       numberFormat == 'General') {
                     final whole = _sheetGeneralInteger.hasMatch(shown.text);
@@ -4433,35 +4468,27 @@ abstract final class OfficePdfExport {
                       1,
                       decimalExample.length - 1,
                     );
-                    var fitted = shown.text;
-                    if (width > available) {
-                      // A whole number can use the last point of the usual
-                      // right inset before General switches to an exponent.
-                      if (whole && width <= available + scale + 1e-9) {
-                        available += scale;
-                      } else {
-                        fitted = _fitSheetGeneralNumber(
-                          shown.text,
-                          separator,
-                          available,
-                          (candidate) => worksheetRunWidth(
-                            plainLabelRun(stored, candidate, size, color),
-                            scale,
-                          ),
-                        );
-                      }
-                    } else if (whole && shown.number!.abs() >= 1e11) {
-                      // When width permits the full integer, General still
-                      // prints twelve or more digits in scientific notation.
-                      fitted = _sheetScientificNumber(
-                        shown.number!,
+                    if (!scientificGeneral &&
+                        whole &&
+                        width <= available + scale + 1e-9) {
+                      // A whole number can use one point of the left inset
+                      // before General switches to an exponent.
+                      available += scale;
+                    } else {
+                      final fitted = _fitSheetGeneralNumber(
+                        shown.text,
                         separator,
-                        5,
+                        available,
+                        (candidate) => worksheetRunWidth(
+                          plainLabelRun(stored, candidate, size, color),
+                          scale,
+                        ),
+                        scientific: scientificGeneral,
                       );
-                    }
-                    if (fitted != shown.text) {
-                      runs = [plainLabelRun(stored, fitted, size, color)];
-                      width = worksheetRunWidth(runs.single, scale);
+                      if (fitted != shown.text) {
+                        runs = [plainLabelRun(stored, fitted, size, color)];
+                        width = worksheetRunWidth(runs.single, scale);
+                      }
                     }
                   }
                   final slack = available - width;
@@ -4546,7 +4573,7 @@ abstract final class OfficePdfExport {
                       !rtl &&
                       scale == 1 &&
                       family == 'aptos narrow' &&
-                      stored.fontSize == 12 &&
+                      (stored.fontSize == 12 || stored.fontSize == 18) &&
                       shown.number == null &&
                       (align == _TextAlign.auto || align == _TextAlign.left);
                   // The PDF advances can move a sliver of ink over the
@@ -4558,6 +4585,7 @@ abstract final class OfficePdfExport {
                       merge == null &&
                       !splitLabel &&
                       usesAptosPrintAdvances &&
+                      stored.fontSize == 12 &&
                       runX + paintedWidth > inkRight;
                   clipTo(inkRight + (preserveEdgeInk ? 0.25 : 0));
                   final inkClip = clip == null || inkRight == cellRight
@@ -5520,14 +5548,17 @@ abstract final class OfficePdfExport {
     String text,
     String separator,
     double available,
-    double Function(String) measure,
-  ) {
+    double Function(String) measure, {
+    required bool scientific,
+  }) {
     final invariant = text.replaceFirst(separator, '.');
     final value = double.tryParse(invariant);
     if (value == null || !value.isFinite || value == 0) return text;
     // Keep as much precision as the column allows. Print formatting leaves
     // the stored value intact.
-    final decimal = _sheetGeneralDecimal.firstMatch(invariant);
+    final decimal = scientific
+        ? null
+        : _sheetGeneralDecimal.firstMatch(invariant);
     if (decimal != null) {
       for (var digits = decimal[1]!.length - 1; digits >= 0; digits--) {
         final fixed = value.toStringAsFixed(digits);
@@ -5539,11 +5570,13 @@ abstract final class OfficePdfExport {
         if (measure(candidate) <= available + 1e-9) return candidate;
       }
     }
-    // Integers that are too wide, or decimals that would round to zero,
-    // can use General's narrower scientific notation.
-    for (var digits = 14; digits >= 0; digits--) {
+    // General uses at most six significant digits in scientific notation.
+    // Narrow cells can reduce that precision further to fit the exponent.
+    for (var digits = 5; digits >= 0; digits--) {
       final candidate = _sheetScientificNumber(value, separator, digits);
-      if (measure(candidate) <= available + 1e-9) return candidate;
+      // Excel reserves the wider exponent sign when choosing precision.
+      final fitLabel = candidate.replaceFirst('E-', 'E+');
+      if (measure(fitLabel) <= available + 1e-9) return candidate;
     }
     return text;
   }
