@@ -29,6 +29,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
   var _running = false;
   var _stopping = false;
   var _saving = false;
+  var _keepText = true;
   var _completed = 0;
   String? _message;
 
@@ -49,6 +50,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
         readBytes: widget.readBytes,
         pageCount: widget.pageCount,
         title: stem,
+        keepText: _keepText,
         shouldContinue: () => mounted && !_stopping,
         onPage: (completed) => setState(() => _completed = completed),
       );
@@ -106,9 +108,25 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
             children: [
               Text(
                 t(
-                  'Creates a PDF/A-2b with each page rendered as an image at up to 150 dpi. Keep the source PDF for its text, links, forms, signatures, and attachments.',
-                  'Erstellt eine PDF/A-2b mit Seitenbildern bis zu 150 dpi. Bewahren Sie die Quelldatei für Text, Links, Formulare, Signaturen und Anhänge auf.',
-                  'ينشئ ملف PDF/A-2b يحتوي على صور الصفحات بدقة تصل إلى 150 نقطة في البوصة. احتفظ بملف PDF الأصلي للنص والروابط والنماذج والتوقيعات والمرفقات.',
+                  'Creates a PDF/A-2b with rendered pages at up to 150 dpi. Keep the source PDF for its links, forms, signatures, and attachments.',
+                  'Erstellt eine PDF/A-2b mit Seitenbildern bis zu 150 dpi. Bewahren Sie die Quelldatei für Links, Formulare, Signaturen und Anhänge auf.',
+                  'ينشئ ملف PDF/A-2b يحتوي على صور الصفحات بدقة تصل إلى 150 نقطة في البوصة. احتفظ بملف PDF الأصلي للروابط والنماذج والتوقيعات والمرفقات.',
+                ),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _keepText,
+                onChanged: _running
+                    ? null
+                    : (value) => setState(() => _keepText = value ?? true),
+                title: Text(
+                  t(
+                    'Keep selectable text',
+                    'Auswählbaren Text behalten',
+                    'الاحتفاظ بالنص القابل للتحديد',
+                  ),
                 ),
               ),
               if (_running) ...[

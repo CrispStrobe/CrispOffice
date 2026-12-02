@@ -307,6 +307,7 @@ void main() {
       stagedPath ??= path;
       expect(path, stagedPath);
       expect(args['dpi'], 150);
+      expect(args['includeText'], isTrue);
       expect(await File(path).readAsBytes(), snapshot);
       requests.add(index);
       return {
@@ -314,6 +315,22 @@ void main() {
         'width': index == 0 ? 595.28 : 260.0,
         'height': index == 0 ? 841.89 : 400.0,
         'pageCount': 2,
+        'textLines': [
+          {
+            'text': index == 0 ? 'Zürich 東京 𐐷' : 'مرحبا 2026',
+            'x': 30.0,
+            'y': 200.0,
+            'dx': index == 0 ? 150.0 : 0.0,
+            'dy': index == 0 ? 0.0 : -150.0,
+            'height': 14.0,
+            if (index == 0)
+              'words': [
+                {'start': 0.0, 'end': 0.3},
+                {'start': 0.5, 'end': 0.7},
+                {'start': 0.81, 'end': 1.0},
+              ],
+          },
+        ],
       };
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -337,6 +354,16 @@ void main() {
       (595.28, 841.89),
     );
     expect((archive.pageAt(1).width, archive.pageAt(1).height), (260.0, 400.0));
+    expect(archive.displayList(0).plainText, 'Zürich 東京 𐐷');
+    final japanese = archive
+        .displayList(0)
+        .runs
+        .singleWhere((run) => run.text == '東京');
+    expect(japanese.x, closeTo(105.0, .001));
+    final second = archive.displayList(1);
+    expect(second.plainText, 'مرحبا 2026');
+    expect(second.runs.single.width, closeTo(14.0, .001));
+    expect(second.runs.single.height, closeTo(150.0, .001));
   });
 
   for (final stopped in [true, false]) {
@@ -391,15 +418,10 @@ void main() {
     final picker = _ArchivePicker(null, source.path);
     FilePicker.platform = picker;
     addTearDown(() => FilePicker.platform = previous);
-    messenger.setMockMethodCallHandler(
-      channel,
-      (_) async => {
-        'png': png,
-        'width': 300.0,
-        'height': 400.0,
-        'pageCount': 1,
-      },
-    );
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect((call.arguments as Map<dynamic, dynamic>)['includeText'], isFalse);
+      return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 1};
+    });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(
       MaterialApp(
@@ -414,6 +436,8 @@ void main() {
         ),
       ),
     );
+    await tester.tap(find.text('Keep selectable text'));
+    await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.text('Export'));
       final deadline = DateTime.now().add(const Duration(seconds: 10));

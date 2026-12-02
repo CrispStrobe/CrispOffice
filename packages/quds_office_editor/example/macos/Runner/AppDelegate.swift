@@ -24,18 +24,22 @@ class AppDelegate: FlutterAppDelegate {
             let args = call.arguments as? [String: Any],
             let path = args["path"] as? String,
             let pageIndex = args["pageIndex"] as? Int,
-            args["dpi"] == nil || args["dpi"] is Double else {
+            args["dpi"] == nil || args["dpi"] is Double,
+            args["includeText"] == nil || args["includeText"] is Bool else {
         return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
                                    message: nil, details: nil))
       }
       let dpi = args["dpi"] as? Double ?? 150
+      let includeText = args["includeText"] as? Bool ?? false
       self.pdfArchiveQueue.async {
         let response: Any = autoreleasepool {
           do {
-            let page = try PdfArchiveRenderer.renderPage(at: path, pageIndex: pageIndex, dpi: dpi)
+            let page = try PdfArchiveRenderer.renderPage(
+              at: path, pageIndex: pageIndex, dpi: dpi, includeText: includeText)
             return ["png": FlutterStandardTypedData(bytes: page.png),
                     "width": page.width, "height": page.height,
-                    "pageCount": page.pageCount] as [String: Any]
+                    "pageCount": page.pageCount,
+                    "textLines": page.textLines.map(\.channelValue)] as [String: Any]
           } catch {
             let failure = error as? PdfArchiveRenderer.Failure ?? .rendering
             return FlutterError(code: failure.rawValue, message: nil, details: nil)

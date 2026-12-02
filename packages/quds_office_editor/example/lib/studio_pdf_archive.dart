@@ -20,6 +20,7 @@ Future<Uint8List?> studioBuildPdfArchive({
   required String title,
   required bool Function() shouldContinue,
   required void Function(int completed) onPage,
+  bool keepText = true,
 }) async {
   if (pageCount <= 0) throw const FormatException('Archive requires pages');
   if (!shouldContinue()) return null;
@@ -28,12 +29,16 @@ Future<Uint8List?> studioBuildPdfArchive({
     final source = File.fromUri(staging.uri.resolve('source.pdf'));
     await source.writeAsBytes(await readBytes());
     final pages = <PdfImageArchivePage>[];
+    final text = <int, List<PdfOcrLine>>{};
     for (var index = 0; index < pageCount; index++) {
       if (!shouldContinue()) return null;
-      final page = await _pdfArchiveChannel.invokeMapMethod<String, Object?>(
-        'renderPage',
-        {'path': source.path, 'pageIndex': index, 'dpi': 150.0},
-      );
+      final page = await _pdfArchiveChannel
+          .invokeMapMethod<String, Object?>('renderPage', {
+            'path': source.path,
+            'pageIndex': index,
+            'dpi': 150.0,
+            'includeText': keepText,
+          });
       if (!shouldContinue()) return null;
       if (page case {
         'png': final Uint8List png,
@@ -47,6 +52,10 @@ Future<Uint8List?> studioBuildPdfArchive({
             pageSize: (width: width.toDouble(), height: height.toDouble()),
           ),
         );
+        if (keepText) {
+          final lines = _decodeArchiveText(page?['textLines']);
+          if (lines.isNotEmpty) text[index] = lines;
+        }
       } else {
         throw const FormatException('Unexpected archive page result');
       }
@@ -54,11 +63,72 @@ Future<Uint8List?> studioBuildPdfArchive({
       onPage(index + 1);
     }
     if (!shouldContinue()) return null;
-    final archive = await compute(_writeArchive, (pages: pages, title: title));
+    final Uint8List archive;
+    if (text.isEmpty) {
+      archive = await compute(_writeArchive, (pages: pages, title: title));
+    } else {
+      await StudioFiles.installBundledAssets();
+      if (!shouldContinue()) return null;
+      final font = StudioFiles.bundledFont('LiberationSans-Regular.ttf');
+      if (font == null)
+        throw StateError('The archive text font is unavailable');
+      archive = await compute(_writeSearchableArchive, (
+        pages: pages,
+        title: title,
+        text: text,
+        font: font,
+      ));
+    }
     return shouldContinue() ? archive : null;
   } finally {
     await staging.delete(recursive: true);
   }
+}
+
+List<PdfOcrLine> _decodeArchiveText(Object? payload) {
+  if (payload == null) return const [];
+  if (payload is! List)
+    throw const FormatException('Unexpected archive text result');
+  return [
+    for (final item in payload)
+      switch (item) {
+        {
+          'text': final String text,
+          'x': final num x,
+          'y': final num y,
+          'dx': final num dx,
+          'dy': final num dy,
+          'height': final num height,
+        } =>
+          (
+            text: text,
+            x: x.toDouble(),
+            y: y.toDouble(),
+            dx: dx.toDouble(),
+            dy: dy.toDouble(),
+            height: height.toDouble(),
+            words: _decodeArchiveWordPositions((item as Map)['words']),
+          ),
+        _ => throw const FormatException('Unexpected archive text position'),
+      },
+  ];
+}
+
+List<PdfOcrWordRange>? _decodeArchiveWordPositions(Object? payload) {
+  if (payload == null) return null;
+  if (payload is! List) {
+    throw const FormatException('Unexpected archive word result');
+  }
+  return [
+    for (final item in payload)
+      switch (item) {
+        {'start': final num start, 'end': final num end} => (
+          start: start.toDouble(),
+          end: end.toDouble(),
+        ),
+        _ => throw const FormatException('Unexpected archive word position'),
+      },
+  ];
 }
 
 Future<bool> studioExportImageArchive({
@@ -278,3 +348,17 @@ PdfImageArchivePage _encodeArchivePage(
 Uint8List _writeArchive(
   ({List<PdfImageArchivePage> pages, String title}) archive,
 ) => PdfImageArchive.writePages(archive.pages, title: archive.title);
+
+Uint8List _writeSearchableArchive(
+  ({
+    List<PdfImageArchivePage> pages,
+    String title,
+    Map<int, List<PdfOcrLine>> text,
+    SfntFont font,
+  })
+  archive,
+) => PdfOcrTextLayer.write(
+  PdfImageArchive.writePages(archive.pages, title: archive.title),
+  archive.text,
+  font: archive.font,
+);

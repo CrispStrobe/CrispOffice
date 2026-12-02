@@ -570,12 +570,17 @@ On macOS, **File → Convert → PDF to PDF/A…** opens a visual export of the
 current unencrypted PDF. It snapshots all pages, renders the rotated crop
 boxes and visible PDFKit appearances over white, and writes an image-page
 PDF/A-2b at up to 150 dpi. Each output page keeps its physical crop dimensions.
-Export uses one page raster at a time, shows progress, and can stop between
-pages. Keep the source for selectable text, interactive elements, attachments,
-and signatures. The rendered archive can be reopened for OCR. Preserving
-editable content in PDF-to-PDF/A conversion, tagged archival profiles,
-nonrectangular layouts, and more extensive scan damage remain roadmap items.
+**Keep selectable text** is on by default. It adds an invisible Unicode layer
+using PDFKit's visible crop selections and their estimated word positions.
+Text intersecting a redaction annotation is omitted from this layer. Apply
+redactions in the source before exporting a visual copy. Export uses one page
+raster at a time, shows progress, and can stop between pages. Keep the source
+for interactive elements, attachments, and signatures. Open image-only pages
+in the archive to add OCR. Preserving editable content in PDF-to-PDF/A
+conversion, tagged archival profiles, nonrectangular layouts, and more
+extensive scan damage remain roadmap items.
 [PDFKit page drawing](https://developer.apple.com/documentation/pdfkit/pdfpage/draw(with:to:))
+and [PDFKit text selection](https://developer.apple.com/documentation/pdfkit/pdfselection)
 
 From the repository root, run the test with two image-only PDFs after resolving
 the workspace's Dart dependencies. Use an archival scan that matches the
