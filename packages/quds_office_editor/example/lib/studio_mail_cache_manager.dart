@@ -190,7 +190,7 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                       !_retain ||
                       _ocr != true ||
                       _initialOcr != true ||
-                      !studioOcrModel.installed
+                      !studioOcrModel.mailInstalled
                 ? null
                 : () {
                     if (!_current) return;
@@ -353,7 +353,7 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                       value: _ocr!,
                       onChanged:
                           _busy ||
-                              (!studioOcrModel.installed && !_ocr!) ||
+                              (!studioOcrModel.mailInstalled && !_ocr!) ||
                               (!_retain && !_ocr!)
                           ? null
                           : (value) => setState(() => _ocr = value),
@@ -381,7 +381,7 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                       ),
                     ),
                   if (widget.store case final StudioMailAttachmentOcrStore store
-                      when studioOcrModel.installed && _initialOcr == true)
+                      when studioOcrModel.mailInstalled && _initialOcr == true)
                     _ocrScanControls(store),
                   _limit(
                     _messageLimit,

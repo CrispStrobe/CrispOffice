@@ -709,7 +709,7 @@ final class SqliteStudioMailMailboxStore
 
   @override
   bool startAttachmentOcrScan() {
-    if (!_ocrModel.installed || !_ocrModel.reserveScan(this)) return false;
+    if (!_ocrModel.mailInstalled || !_ocrModel.reserveScan(this)) return false;
     cancelAttachmentOcr();
     final stop = _ocrScanStop = Completer<void>();
     unawaited(_scanSavedAttachments(_ocrGeneration, stop));
@@ -730,7 +730,7 @@ final class SqliteStudioMailMailboxStore
       indexed: indexed,
       withoutText: withoutText,
     );
-    bool current() => generation == _ocrGeneration && _ocrModel.installed;
+    bool current() => generation == _ocrGeneration && _ocrModel.mailInstalled;
     publish();
     try {
       await Future.any([_ocrModel.waitForRecognition(), stop.future]);

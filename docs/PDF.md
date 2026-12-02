@@ -482,7 +482,34 @@ builders — same pattern as `QudsWordEditor`.
   true content-stream redaction (remove glyphs + images) is P6.6 and must
   be explicit (`PdfRedactMode.removeContent`)
 
-### 8.2 Out of Phase 6 (do not pretend)
+### 8.2 Local OCR in CrispOffice
+
+On Apple silicon, open a PDF and choose **Recognize text** from the File or
+Review ribbon. Choose an installed model and enter page numbers or a range.
+An empty range scans the whole document. The command reuses selectable text
+when present, with an option to OCR those pages as images as well. Cancellation
+retains completed pages. The result can be selected, copied, or saved as UTF-8
+text. The current PDF and its save state are preserved.
+
+**Manage OCR models** opens the shared Downloads manager filtered to the
+OCR packages. The manager verifies downloaded files and can remove them
+from application storage. The 11.9 MB PP-OCRv6 package pairs its Tiny
+detector with the Small recognizer. The Tiny recognizer's F16 and Q8 exports
+both missed printed-text acceptance fixtures in the bundled runtime.
+PP-OCRv6 Medium pairs the Medium recognizer with the shared Small detector
+for an on-demand printed-text option under 44 MB. TrOCR Small Handwritten
+adds an English handwriting option at 72.4 MB with the shared detector.
+It recovered the reference line in a scanned PDF fixture. Coverage on
+whole handwritten pages depends on line detection and writing style.
+The choice for one PDF does not change Mail's selected model.
+[Paddle detector weights](https://huggingface.co/cstr/PP-OCRv6-tiny-det-GGUF/tree/ea48411f2f3ee9fc72578ddfebec57515a587ed1),
+[TrOCR model card](https://huggingface.co/cstr/trocr-small-handwritten-GGUF/tree/24a118e60533478cd385b581aa9b272210086286).
+
+The worker processes a temporary snapshot one page at a time and removes
+the snapshot after completion or cancellation. A positioned searchable text
+layer in a PDF copy remains a separate roadmap item.
+
+### 8.3 Out of Phase 6
 
 - Rewriting arbitrary body text as if it were Word (reflow, edit a paragraph
   in a magazine PDF)
@@ -492,7 +519,6 @@ builders — same pattern as `QudsWordEditor`.
 - Running SubmitForm / JS
 - Full prepress (PDF/X color-managed print)
 - 3D, video, sound playback
-- OCR (no bitmap-to-text engine in-tree)
 - PDF-to-Office design recovery. `PdfToOffice` places each line and each JPEG/PNG in a page-anchored box, turns a ruled grid into a table, and turns vector bars, wedges, or a polyline into a chart. An outline or a dot-leader list becomes a table of contents. It does not rebuild masters, read a chart that is only a picture, or read a scanned page
 
 ---

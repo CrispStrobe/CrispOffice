@@ -15,6 +15,7 @@ StudioOcrModel createStudioOcrModel() => NativeStudioOcrModel();
 class NativeStudioOcrModel extends StudioOcrModel {
   NativeStudioOcrModel({
     this._directory = getApplicationSupportDirectory,
+    this._temporaryDirectory = getTemporaryDirectory,
     http.Client Function() client = http.Client.new,
     this._channel = const MethodChannel('com.crispoffice/mail_ocr'),
     Uri? source,
@@ -27,6 +28,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
 
   static bool _mac() => Platform.isMacOS;
   final Future<Directory> Function() _directory;
+  final Future<Directory> Function() _temporaryDirectory;
   final http.Client Function() _makeClient;
   final MethodChannel _channel;
   final Uri _source;
@@ -46,6 +48,8 @@ class NativeStudioOcrModel extends StudioOcrModel {
   final _verified = <String, List<File>>{};
   String? _selected;
   String? _runningPackage;
+  Object? _pdfOwner;
+  Completer<void>? _pdfStop;
 
   @override
   List<StudioOcrPackage> get packages => [
@@ -68,7 +72,9 @@ class NativeStudioOcrModel extends StudioOcrModel {
   String? get activePackageId => _verified.containsKey(_selected)
       ? _selected
       : packages
-            .where((package) => _verified.containsKey(package.id))
+            .where(
+              (package) => package.mail && _verified.containsKey(package.id),
+            )
             .firstOrNull
             ?.id;
 
@@ -79,7 +85,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
   @override
   bool get installed => _verified.isNotEmpty;
   @override
-  bool get busy => _working;
+  bool get busy => _working || _pdfOwner != null;
 
   @override
   Future<void> waitForRecognition() async {
@@ -122,7 +128,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
 
   @override
   Future<void> usePackage(String id) async {
-    if (_working || !packageInstalled(id)) return;
+    if (busy || !packageInstalled(id) || !_package(id).mail) return;
     _working = true;
     _revision++;
     Directory? stage;
@@ -147,7 +153,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
 
   @override
   Future<void> refresh() {
-    if (_working) return Future<void>.value();
+    if (busy) return Future<void>.value();
     return _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
   }
 
@@ -191,7 +197,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
     String id,
     void Function(int, int) progress,
   ) async {
-    if (!available || _working) throw StateError('OCR download unavailable');
+    if (!available || busy) throw StateError('OCR download unavailable');
     if (packageInstalled(id)) return;
     final package = _package(id);
     _working = true;
@@ -208,10 +214,12 @@ class NativeStudioOcrModel extends StudioOcrModel {
       for (final weight in package.weights) {
         if (_cancelled) return;
         final partial = File(p.join(staging.path, weight.name));
-        final matchingDetector = _verified.values
-            .expand((files) => files)
-            .where((file) => p.basename(file.path) == 'detector.gguf')
-            .firstOrNull;
+        final matching = [
+          for (final candidate in packages)
+            if (_verified[candidate.id] case final files?)
+              for (final (index, candidateWeight) in candidate.weights.indexed)
+                if (candidateWeight == weight) files[index],
+        ].firstOrNull;
         if (weight.asset case final asset?) {
           final bundled = await rootBundle.load(asset);
           if (bundled.lengthInBytes != weight.bytes) {
@@ -224,10 +232,8 @@ class NativeStudioOcrModel extends StudioOcrModel {
             ),
             flush: true,
           );
-        } else if (weight.name == 'detector.gguf' &&
-            matchingDetector != null &&
-            await _valid(matchingDetector, weight)) {
-          await matchingDetector.copy(partial.path);
+        } else if (matching != null && await _valid(matching, weight)) {
+          await matching.copy(partial.path);
         } else {
           await _downloadWeight(client, weight, partial, (count) {
             progress(received + count, package.bytes);
@@ -316,7 +322,7 @@ class NativeStudioOcrModel extends StudioOcrModel {
 
   @override
   Future<void> removePackage(String id) async {
-    if (_working || !packageInstalled(id)) return;
+    if (busy || !packageInstalled(id)) return;
     _working = true;
     _revision++;
     final removingCurrent = id == activePackageId || id == _runningPackage;
@@ -346,10 +352,78 @@ class NativeStudioOcrModel extends StudioOcrModel {
     required bool pdf,
     Object? owner,
   }) async {
-    if (!available && !_working) await refresh();
+    if (!available && !busy) await refresh();
     final id = activePackageId;
+    if (busy || id == null) return null;
+    return _recognize(id, bytes, pdf: pdf, owner: owner);
+  }
+
+  @override
+  Future<void> recognizePdf({
+    required Future<Uint8List> Function() readBytes,
+    required String packageId,
+    required Iterable<int> pages,
+    required Object owner,
+    required void Function(int page, String? text) onPage,
+    bool forceRaster = false,
+  }) async {
+    if (!available ||
+        busy ||
+        !packageInstalled(packageId) ||
+        !reserveScan(owner)) {
+      throw StateError('OCR is unavailable or in use');
+    }
+    _pdfOwner = owner;
+    final stop = _pdfStop = Completer<void>();
+    notifyListeners();
+    Directory? stage;
+    try {
+      await Future.any([waitForRecognition(), stop.future]);
+      if (stop.isCompleted) return;
+      final bytes = await readBytes();
+      if (stop.isCompleted) return;
+      if (bytes.isEmpty) throw StateError('PDF is empty');
+      final temporary = await _temporaryDirectory();
+      stage = await temporary.createTemp('crispoffice-ocr-');
+      final source = await File(
+        p.join(stage.path, 'source.pdf'),
+      ).writeAsBytes(bytes);
+      final empty = Uint8List(0);
+      for (final page in pages) {
+        if (stop.isCompleted) break;
+        final text = await _recognize(
+          packageId,
+          empty,
+          pdf: true,
+          owner: owner,
+          pdfPath: source.path,
+          pdfPage: page,
+          forceRaster: forceRaster,
+        );
+        if (!stop.isCompleted) onPage(page, text);
+      }
+    } finally {
+      try {
+        await stage?.delete(recursive: true);
+      } finally {
+        _pdfOwner = null;
+        _pdfStop = null;
+        releaseScan(owner);
+      }
+    }
+  }
+
+  Future<String?> _recognize(
+    String id,
+    Uint8List bytes, {
+    required bool pdf,
+    Object? owner,
+    String? pdfPath,
+    int? pdfPage,
+    bool forceRaster = false,
+  }) async {
     final files = _verified[id];
-    if (_working || id == null || files == null || _recognition != null) {
+    if (_working || files == null || _recognition != null) {
       return null;
     }
     final package = _package(id);
@@ -362,6 +436,10 @@ class NativeStudioOcrModel extends StudioOcrModel {
       if (files.length > 1) 'detector': files.first.path,
       if (package.tesseract) 'tesseract': true,
       if (package.visualRtl) 'visualRtl': true,
+      if (package.genericLine) 'genericLine': true,
+      'pdfPath': ?pdfPath,
+      'pdfPage': ?pdfPage,
+      if (forceRaster) 'forceRaster': true,
       'bytes': bytes,
       'pdf': pdf,
     });
@@ -392,6 +470,10 @@ class NativeStudioOcrModel extends StudioOcrModel {
 
   @override
   void cancelRecognition(Object owner) {
+    if (_pdfStop case final stop?
+        when identical(_pdfOwner, owner) && !stop.isCompleted) {
+      stop.complete();
+    }
     if (identical(_owner, owner)) unawaited(_nativeControl('cancel', _job));
   }
 

@@ -31,6 +31,10 @@ final class StudioOcrPackage {
     this.weights, {
     this.tesseract = false,
     this.visualRtl = false,
+    this.genericLine = false,
+    this.mail = true,
+    this.licence = 'Apache 2.0',
+    this.licenceUrl = 'https://www.apache.org/licenses/LICENSE-2.0',
   });
 
   final String id;
@@ -38,6 +42,10 @@ final class StudioOcrPackage {
   final List<StudioOcrWeight> weights;
   final bool tesseract;
   final bool visualRtl;
+  final bool genericLine;
+  final bool mail;
+  final String licence;
+  final String licenceUrl;
   int get bytes => weights.fold(0, (total, weight) => total + weight.bytes);
 }
 
@@ -76,6 +84,15 @@ final _paddleDetector = _weight(
   'ccfce83cb0b360ab13e50c35c19b89e9415c69b8bf3e9fbac9dcb56f16990ca6',
 );
 
+final _paddleSmallRecognizer = _weight(
+  'model.gguf',
+  'cstr/PP-OCRv6_small_rec-GGUF',
+  '7bcdd84946a8046c40fab8c383b274ca2cdf04d9',
+  'PP-OCRv6_small_rec-f16.gguf',
+  11022496,
+  '770fa910a574cb7c4b3924c8b2a8ddce9bc9913d562f9e8eab33397cc7961e98',
+);
+
 StudioOcrWeight _tesseract(String language, int bytes, String digest) =>
     _weight(
       'model.gguf',
@@ -103,17 +120,51 @@ StudioOcrPackage _tesseractPackage(
 
 final studioOcrPackages = <StudioOcrPackage>[
   studioLightOnOcr,
+  StudioOcrPackage('pp-ocr-v6-tiny', 'PP-OCRv6 Tiny detector + Small text', [
+    _weight(
+      'detector.gguf',
+      'cstr/PP-OCRv6-tiny-det-GGUF',
+      'ea48411f2f3ee9fc72578ddfebec57515a587ed1',
+      'PP-OCRv6_tiny_det-f16.gguf',
+      878592,
+      '3b165a16a33b05521a6b374837dad9beff5e8e89164e700b9abe187f9923de50',
+    ),
+    _paddleSmallRecognizer,
+  ]),
   StudioOcrPackage('pp-ocr-v6-small', 'PP-OCRv6 Small (F16)', [
+    _paddleDetector,
+    _paddleSmallRecognizer,
+  ]),
+  StudioOcrPackage('pp-ocr-v6-medium', 'PP-OCRv6 Medium (F16)', [
     _paddleDetector,
     _weight(
       'model.gguf',
-      'cstr/PP-OCRv6_small_rec-GGUF',
-      '7bcdd84946a8046c40fab8c383b274ca2cdf04d9',
-      'PP-OCRv6_small_rec-f16.gguf',
-      11022496,
-      '770fa910a574cb7c4b3924c8b2a8ddce9bc9913d562f9e8eab33397cc7961e98',
+      'cstr/PP-OCRv6_medium_rec-GGUF',
+      'c67c83efd46f8efc4a0183fc26afbc06b6235ae7',
+      'PP-OCRv6_medium_rec-f16.gguf',
+      38756416,
+      '8aeac742d9a7325f3f487f5c05cb69389e4642f333857e4e95b95891a263f2e7',
     ),
-  ]),
+  ], mail: false),
+  StudioOcrPackage(
+    'trocr-small-handwritten',
+    'TrOCR Small Handwritten · English (Q8)',
+    [
+      _paddleDetector,
+      _weight(
+        'model.gguf',
+        'cstr/trocr-small-handwritten-GGUF',
+        '24a118e60533478cd385b581aa9b272210086286',
+        'trocr-small-handwritten-q8_0.gguf',
+        67508320,
+        'b91b684fe6a72d99d6b4babcd628bc1f2a749b1e4741fef86f1f19f57ca0471f',
+      ),
+    ],
+    mail: false,
+    genericLine: true,
+    licence: 'MIT',
+    licenceUrl: 'https://huggingface.co/microsoft/trocr-small-handwritten',
+  ),
   _tesseractPackage(
     'en',
     'English',
@@ -194,16 +245,20 @@ abstract class StudioOcrModel extends ChangeNotifier {
   bool reserveScan(Object owner) {
     if (scanReserved) return false;
     _scanOwner = owner;
+    notifyListeners();
     return true;
   }
 
   void releaseScan(Object owner) {
-    if (identical(_scanOwner, owner)) _scanOwner = null;
+    if (!identical(_scanOwner, owner)) return;
+    _scanOwner = null;
+    notifyListeners();
   }
 
   Future<void> waitForRecognition() async {}
   bool get available;
   bool get installed;
+  bool get mailInstalled => activePackageId != null;
   bool get busy;
   List<StudioOcrPackage> get packages => [studioLightOnOcr];
   String? get activePackageId => installed ? studioOcrModelId : null;
@@ -221,5 +276,14 @@ abstract class StudioOcrModel extends ChangeNotifier {
     required bool pdf,
     Object? owner,
   });
+  Future<void> recognizePdf({
+    required Future<Uint8List> Function() readBytes,
+    required String packageId,
+    required Iterable<int> pages,
+    required Object owner,
+    required void Function(int page, String? text) onPage,
+    bool forceRaster = false,
+  }) => Future.error(UnsupportedError('PDF OCR unavailable'));
+
   void cancelRecognition(Object owner) {}
 }

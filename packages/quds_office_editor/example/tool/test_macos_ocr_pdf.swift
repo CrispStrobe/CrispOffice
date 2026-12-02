@@ -29,7 +29,7 @@ struct MailOcrPdfTest {
     return output as Data
   }
 
-  static func main() {
+  static func main() throws {
     // Embedded text must work even when no native engine or model is present.
     let worker = MailOcrWorker(frameworksPath: nil)
     let first = "Invoice Aurora reference for overdue payment 7421"
@@ -40,6 +40,22 @@ struct MailOcrPdfTest {
                  first + "\n" + third)
     precondition(worker.text(from: pdf(pages: [nil, "2"]), pdf: true, modelPath: "/missing") == nil)
     precondition(worker.text(from: Data([1, 2, 3]), pdf: true, modelPath: "/missing") == nil)
-    print("Embedded PDF text, scanned-page fallback, and the page limit passed.")
+    let staging = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ocr-pdf-test-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: staging) }
+    let path = staging.appendingPathComponent("fixture.pdf")
+    try document.write(to: path)
+    func page(_ index: Int, force: Bool = false) -> String? {
+      worker.pdfPage(at: path.path, index: index, modelPath: "/missing", detectorPath: nil,
+                     tesseract: false, visualRtl: false, genericLine: false, forceRaster: force)
+    }
+    precondition(page(0) == first)
+    precondition(page(1) == nil)
+    precondition(page(2, force: true) == third)
+    precondition(page(3) == fourth)
+    precondition(page(4) == nil)
+    precondition(page(-1) == nil)
+    print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
   }
 }

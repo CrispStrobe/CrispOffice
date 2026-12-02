@@ -63,6 +63,7 @@ class StudioDownloadItem {
     this.remove,
     this.cancel,
     this.active = false,
+    this.canActivate = false,
   });
 
   /// Stable id; also the [StudioDownloadActivity] key.
@@ -73,6 +74,7 @@ class StudioDownloadItem {
   final String language;
   final String title;
   final bool active;
+  final bool canActivate;
 
   /// Download size (and, when [exactSizeOnDisk], the verified size on disk).
   final int bytes;
@@ -227,6 +229,7 @@ List<StudioDownloadItem> studioDownloadCatalog({
     Future<void> Function()? remove,
     Uri? licenceUrl,
     bool active = false,
+    bool canActivate = false,
   }) {
     final short = studioShortLicence(licence);
     final running = activity?[id];
@@ -254,6 +257,7 @@ List<StudioDownloadItem> studioDownloadCatalog({
       requires: requires,
       progress: running?.progress,
       active: active,
+      canActivate: canActivate,
       cancel: running == null ? null : () => activity!.cancel(id),
       remove: installed || problem != null ? remove : null,
     );
@@ -422,11 +426,12 @@ List<StudioDownloadItem> studioDownloadCatalog({
           language: studioOcrGroup,
           title: package.title,
           bytes: package.bytes,
-          licence: 'Apache 2.0',
-          licenceUrl: Uri.parse('https://www.apache.org/licenses/LICENSE-2.0'),
+          licence: package.licence,
+          licenceUrl: Uri.parse(package.licenceUrl),
           review: StudioDownloadReview.ocr,
           installed: host.packageInstalled(package.id),
           active: host.activePackageId == package.id,
+          canActivate: package.mail,
           note: StudioDownloadNote.modelFilesOnly,
           remove: () => host.removePackage(package.id),
         ),

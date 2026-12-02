@@ -24,6 +24,8 @@ Future<void> showStudioDownloadsManager(
   Set<String> languages = const <String>{},
   StudioLanguage language = StudioLanguage.en,
   StudioFontPackHost? fontPacks,
+  StudioOcrModel? ocrModel,
+  bool ocrOnly = false,
 }) {
   // Dialogs are pushed on the root navigator, above the workspace's own
   // Directionality; carry the caller's direction into the route.
@@ -41,7 +43,8 @@ Future<void> showStudioDownloadsManager(
         morphology: studioArabicMorphHost,
         spacy: studioSpacyHost,
         fontPacks: fontPacks ?? studioFontPackHost,
-        ocrModel: studioOcrModel,
+        ocrModel: ocrModel ?? studioOcrModel,
+        ocrOnly: ocrOnly,
       ),
     ),
   );
@@ -60,6 +63,7 @@ class StudioDownloadsManager extends StatefulWidget {
     this.language = StudioLanguage.en,
     this.fontPacks,
     this.ocrModel,
+    this.ocrOnly = false,
     this.activity,
     this.openLicence,
   });
@@ -71,6 +75,7 @@ class StudioDownloadsManager extends StatefulWidget {
   /// Optional open font packs; null keeps the manager language-only (tests).
   final StudioFontPackHost? fontPacks;
   final StudioOcrModel? ocrModel;
+  final bool ocrOnly;
 
   /// The UI language of the dialog's own text.
   final StudioLanguage language;
@@ -109,10 +114,12 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
     unawaited(
       _run(() async {
         await Future.wait<void>(<Future<void>>[
-          widget.hunspell.refresh(),
-          widget.morphology.refresh(),
-          widget.spacy.refresh(),
-          if (widget.fontPacks case final packs?) packs.refresh(),
+          if (!widget.ocrOnly) ...[
+            widget.hunspell.refresh(),
+            widget.morphology.refresh(),
+            widget.spacy.refresh(),
+            if (widget.fontPacks case final packs?) packs.refresh(),
+          ],
           if (widget.ocrModel case final ocr?) ocr.refresh(),
         ]);
       }),
@@ -313,7 +320,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
   Widget _dialog(BuildContext context, Size screen) {
     final theme = Theme.of(context);
     final strings = StudioDownloadStrings(widget.language);
-    final items = studioDownloadCatalog(
+    final catalog = studioDownloadCatalog(
       hunspell: widget.hunspell,
       morphology: widget.morphology,
       spacy: widget.spacy,
@@ -321,6 +328,9 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
       ocrModel: widget.ocrModel,
       activity: _activity,
     );
+    final items = widget.ocrOnly
+        ? catalog.where((item) => item.kind == StudioDownloadKind.ocr).toList()
+        : catalog;
     final titles = <String, String>{
       for (final item in items) item.id: item.title,
     };
@@ -386,36 +396,38 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
       ],
     );
     final children = <Widget>[
-      Text(strings.intro, style: muted),
-      if (widget.languages.isNotEmpty) ...<Widget>[
-        _section(strings.forThisDocument),
-        for (final language in (widget.languages.toList()..sort()))
-          _banner(strings.coverage(language)),
-      ],
-      if (compact)
-        // Phones: a collapsed panel keeps the package rows near the top.
-        ExpansionTile(
-          key: const ValueKey('downloads-included'),
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 8),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          shape: const Border(),
-          collapsedShape: const Border(),
-          title: Text(
-            strings.included,
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: theme.colorScheme.primary,
-              fontWeight: FontWeight.w600,
+      if (!widget.ocrOnly) ...[
+        Text(strings.intro, style: muted),
+        if (widget.languages.isNotEmpty) ...<Widget>[
+          _section(strings.forThisDocument),
+          for (final language in (widget.languages.toList()..sort()))
+            _banner(strings.coverage(language)),
+        ],
+        if (compact)
+          // Phones: a collapsed panel keeps the package rows near the top.
+          ExpansionTile(
+            key: const ValueKey('downloads-included'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            shape: const Border(),
+            collapsedShape: const Border(),
+            title: Text(
+              strings.included,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          subtitle: Text(strings.includedNote, style: muted),
-          children: <Widget>[included],
-        )
-      else ...<Widget>[
-        _section(strings.included, key: const ValueKey('downloads-included')),
-        included,
-        const SizedBox(height: 6),
-        Text(strings.includedNote, style: muted),
+            subtitle: Text(strings.includedNote, style: muted),
+            children: <Widget>[included],
+          )
+        else ...<Widget>[
+          _section(strings.included, key: const ValueKey('downloads-included')),
+          included,
+          const SizedBox(height: 6),
+          Text(strings.includedNote, style: muted),
+        ],
       ],
       if (items.isEmpty) ...<Widget>[
         _section(strings.available),
@@ -449,7 +461,9 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
               enabled:
                   !_busy &&
                   (item.kind != StudioDownloadKind.fonts ||
-                      !(widget.fontPacks?.busy ?? false)),
+                      !(widget.fontPacks?.busy ?? false)) &&
+                  (item.kind != StudioDownloadKind.ocr ||
+                      !(widget.ocrModel?.busy ?? false)),
               onReview: () => _review(item),
               onRemove: item.remove == null ? null : () => _run(item.remove!),
               onLicence: () => _openLicence(item.licenceUrl),
@@ -457,12 +471,14 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
           ),
       ],
       if (widget.fontPacks case final packs?
-          when packs.statuses.isEmpty) ...<Widget>[
+          when !widget.ocrOnly && packs.statuses.isEmpty) ...<Widget>[
         _section(strings.languageName(studioFontGroup)),
         Text(packs.error ?? strings.fontsUnavailable, style: muted),
       ],
       if (widget.fontPacks case final packs?
-          when packs.statuses.isNotEmpty && packs.error != null)
+          when !widget.ocrOnly &&
+              packs.statuses.isNotEmpty &&
+              packs.error != null)
         Text(
           packs.error!,
           style: muted?.copyWith(color: theme.colorScheme.error),
@@ -704,7 +720,7 @@ class StudioDownloadTile extends StatelessWidget {
         ),
       ],
       StudioDownloadState.installed => <Widget>[
-        if (item.kind == StudioDownloadKind.ocr && !item.active)
+        if (item.canActivate && !item.active)
           FilledButton.tonal(
             style: _filled,
             key: ValueKey('download-${item.id}-use'),

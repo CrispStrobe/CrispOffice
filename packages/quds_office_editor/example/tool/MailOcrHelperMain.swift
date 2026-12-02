@@ -23,10 +23,19 @@ struct MailOcrHelperMain {
     while let header = try MailOcrProtocol.read(from: input, limit: MailOcrProtocol.maxRequestBytes),
           let bytes = try MailOcrProtocol.read(from: input, limit: MailOcrProtocol.maxBytes) {
       let request = try JSONDecoder().decode(MailOcrRequest.self, from: header)
-      let text = worker.text(from: bytes, pdf: request.pdf, modelPath: request.model,
-                             detectorPath: request.detector, tesseract: request.tesseract ?? false,
-                             visualRtl: request.visualRtl ?? false) ?? ""
-      try MailOcrProtocol.write(Data(text.utf8), to: response)
+      let text: String?
+      if let path = request.pdfPath, let page = request.pdfPage, request.pdf, bytes.isEmpty {
+        text = worker.pdfPage(at: path, index: page, modelPath: request.model,
+                              detectorPath: request.detector, tesseract: request.tesseract ?? false,
+                              visualRtl: request.visualRtl ?? false,
+                              genericLine: request.genericLine ?? false,
+                              forceRaster: request.forceRaster ?? false)
+      } else {
+        text = worker.text(from: bytes, pdf: request.pdf, modelPath: request.model,
+                           detectorPath: request.detector, tesseract: request.tesseract ?? false,
+                           visualRtl: request.visualRtl ?? false)
+      }
+      try MailOcrProtocol.write(Data((text ?? "").utf8), to: response)
     }
   }
 }

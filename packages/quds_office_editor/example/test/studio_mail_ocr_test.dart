@@ -260,6 +260,105 @@ void main() {
     },
   );
 
+  test(
+    'PDF OCR uses its own model, cancels and cleans up the snapshot',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'office-pdf-ocr-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      const channel = MethodChannel('test/office_pdf_ocr');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final bytes = Uint8List.fromList([25, 50, 75]);
+      final running = Completer<void>();
+      final interrupted = Completer<void>();
+      final requests = <int>[];
+      String? snapshot;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'available':
+            return true;
+          case 'recognize':
+            final args = call.arguments as Map<dynamic, dynamic>;
+            expect(args['model'], endsWith('/pdf-only/model.gguf'));
+            expect(args['bytes'], isEmpty);
+            expect(args['genericLine'], isTrue);
+            expect(args['pdf'], isTrue);
+            snapshot = args['pdfPath'] as String;
+            expect(await File(snapshot!).readAsBytes(), bytes);
+            final page = args['pdfPage'] as int;
+            requests.add(page);
+            if (page == 1) return 'Scanned page';
+            running.complete();
+            await interrupted.future;
+            return 'Cancelled page';
+          case 'cancel':
+            interrupted.complete();
+            return null;
+          default:
+            return null;
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final model = NativeStudioOcrModel(
+        directory: () async => directory,
+        temporaryDirectory: () async => directory,
+        channel: channel,
+        client: () => MockClient((_) async => http.Response.bytes(bytes, 200)),
+        supported: () => true,
+        additionalPackages: [
+          StudioOcrPackage(
+            'pdf-only',
+            'PDF Model',
+            [
+              (
+                name: 'model.gguf',
+                source: Uri.https('example.test', '/model'),
+                bytes: bytes.length,
+                digest: sha256.convert(bytes).toString(),
+                asset: null,
+              ),
+            ],
+            mail: false,
+            genericLine: true,
+          ),
+        ],
+      );
+      addTearDown(model.dispose);
+      await model.refresh();
+      await model.installPackage('pdf-only', (_, _) {});
+      await model.usePackage('pdf-only');
+      expect(model.installed, isTrue);
+      expect(model.activePackageId, isNull);
+      final owner = Object();
+      final recognized = <(int, String?)>[];
+      final scan = model.recognizePdf(
+        readBytes: () async => bytes,
+        packageId: 'pdf-only',
+        pages: [1, 4, 6],
+        owner: owner,
+        onPage: (page, text) => recognized.add((page, text)),
+      );
+      await running.future;
+      expect(model.scanReserved, isTrue);
+      expect(await model.recognize(bytes, pdf: true), isNull);
+      await model.removePackage('pdf-only');
+      expect(model.packageInstalled('pdf-only'), isTrue);
+      model.cancelRecognition(owner);
+      await scan;
+      expect(requests, [1, 4]);
+      expect(recognized, [(1, 'Scanned page')]);
+      expect(await File(snapshot!).parent.exists(), isFalse);
+      expect(model.scanReserved, isFalse);
+      await model.removePackage('pdf-only');
+      expect(
+        await Directory('${directory.path}/ocr-models/pdf-only').exists(),
+        isFalse,
+      );
+    },
+  );
+
   for (final (backfill, optOutWhileRunning) in [
     (false, false),
     (false, true),

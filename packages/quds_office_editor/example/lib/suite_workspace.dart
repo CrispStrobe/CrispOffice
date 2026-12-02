@@ -47,6 +47,8 @@ import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
 import 'studio_pdf_gallery_dialog.dart';
 import 'studio_pdf_office.dart';
+import 'studio_pdf_ocr.dart';
+import 'studio_ocr_model.dart';
 import 'studio_pdf_tools.dart';
 import 'studio_pdf_surface.dart';
 import 'studio_arabic_morph_host.dart';
@@ -3824,7 +3826,36 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
         ],
       ),
+      _pdfOcrGroup(),
     ];
+  }
+
+  StudioRibbonGroup _pdfOcrGroup() => StudioRibbonGroup(
+    id: 'recognize',
+    title: 'OCR',
+    children: [
+      _cmd(
+        Icons.document_scanner_outlined,
+        _t('Recognize text', 'Text erkennen', 'التعرّف على النص'),
+        _opening || _isSaving || _pdf.pageCount == 0 ? null : _openPdfOcr,
+      ),
+    ],
+  );
+
+  Future<void> _openPdfOcr() {
+    final controller = _pdf;
+    return showDialog<void>(
+      context: _themedContext,
+      barrierDismissible: false,
+      builder: (_) => StudioPdfOcrDialog(
+        model: studioOcrModel,
+        language: _language,
+        name: _pdfName,
+        pageCount: controller.pageCount,
+        currentPage: controller.pageIndex,
+        readBytes: controller.saveBytesAsync,
+      ),
+    );
   }
 
   Future<void> _convertOpenPdf(String extension) async {
@@ -4374,6 +4405,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ),
         ],
       ),
+      _pdfOcrGroup(),
     ];
   }
 

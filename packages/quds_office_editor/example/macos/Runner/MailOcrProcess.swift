@@ -7,21 +7,30 @@ struct MailOcrRequest: Codable {
   let detector: String?
   let tesseract: Bool?
   let visualRtl: Bool?
+  let genericLine: Bool?
+  let pdfPath: String?
+  let pdfPage: Int?
+  let forceRaster: Bool?
 
   init(model: String, pdf: Bool, detector: String? = nil, tesseract: Bool? = nil,
-       visualRtl: Bool? = nil) {
+       visualRtl: Bool? = nil, genericLine: Bool? = nil,
+       pdfPath: String? = nil, pdfPage: Int? = nil, forceRaster: Bool? = nil) {
     self.model = model
     self.pdf = pdf
     self.detector = detector
     self.tesseract = tesseract
     self.visualRtl = visualRtl
+    self.genericLine = genericLine
+    self.pdfPath = pdfPath
+    self.pdfPage = pdfPage
+    self.forceRaster = forceRaster
   }
 }
 
 enum MailOcrProtocol {
   static let maxBytes = 8 * 1024 * 1024
   static let maxRequestBytes = 8192
-  static let maxResponseBytes = 16384
+  static let maxResponseBytes = 65536
 
   static func read(from stream: FileHandle, limit: Int) throws -> Data? {
     guard let header = try readExactly(4, from: stream) else { return nil }
@@ -129,7 +138,7 @@ final class MailOcrProcess {
   }
 
   func text(from bytes: Data, request: MailOcrRequest, job: MailOcrJob) -> String? {
-    guard available, !job.isCancelled, !bytes.isEmpty,
+    guard available, !job.isCancelled, request.pdfPath != nil || !bytes.isEmpty,
           bytes.count <= MailOcrProtocol.maxBytes else { return nil }
     do {
       try start()

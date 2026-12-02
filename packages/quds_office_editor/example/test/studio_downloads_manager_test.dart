@@ -22,14 +22,21 @@ import 'package:quds_proofing_spacy/quds_proofing_spacy_install.dart'
 
 class _Ocr extends StudioOcrModel {
   int installs = 0;
+  final extraInstalled = {'pp-ocr-v6-small', 'pp-ocr-v6-medium'};
   String? selected;
   @override
-  List<StudioOcrPackage> get packages => studioOcrPackages.take(2).toList();
+  List<StudioOcrPackage> get packages => studioOcrPackages.take(4).toList();
   @override
   String? get activePackageId => selected ?? super.activePackageId;
   @override
   bool packageInstalled(String id) =>
-      id == 'pp-ocr-v6-small' || super.packageInstalled(id);
+      extraInstalled.contains(id) || super.packageInstalled(id);
+  @override
+  Future<void> removePackage(String id) async {
+    extraInstalled.remove(id);
+    notifyListeners();
+  }
+
   @override
   Future<void> usePackage(String id) async {
     selected = id;
@@ -238,6 +245,18 @@ void main() {
     expect(ocr.activePackageId, 'pp-ocr-v6-small');
     expect(use, findsNothing);
     expect(ocr.installs, 1);
+    expect(
+      find.byKey(const ValueKey('download-pp-ocr-v6-medium-use')),
+      findsNothing,
+    );
+    final remove = find.byKey(
+      const ValueKey('download-pp-ocr-v6-medium-remove'),
+    );
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(ocr.packageInstalled('pp-ocr-v6-medium'), isFalse);
+    expect(ocr.activePackageId, 'pp-ocr-v6-small');
   });
   test('English sample language survives DOCX export and import', () {
     final document = CrispOfficeSample.build();
