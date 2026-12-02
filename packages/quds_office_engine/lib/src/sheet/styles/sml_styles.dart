@@ -530,6 +530,18 @@ class SmlStyleSheet {
   String numberFormatCodeAt(int styleIndex) =>
       numFmts[_numberFormatIdAt(styleIndex)] ?? 'General';
 
+  static final _leadingNumberSpaceFill = RegExp(r'^(?:_.)*\* ');
+
+  /// Whether this numeric section pads its left edge with repeated spaces.
+  bool hasLeadingNumberSpaceFill(num value, int styleIndex) {
+    final code = numberFormatCodeAt(styleIndex);
+    if (!code.contains('* ')) return false;
+    final sections = _numberFormatSections(code);
+    return _leadingNumberSpaceFill.hasMatch(
+      sections[_numberFormatSectionIndex(sections, value)],
+    );
+  }
+
   /// Character whose width the selected numeric section reserves at its end.
   String? numberFormatTrailingSpacer(num value, int styleIndex) {
     final code = numberFormatCodeAt(styleIndex);

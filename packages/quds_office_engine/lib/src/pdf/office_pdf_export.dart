@@ -2052,6 +2052,19 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.scalePercentOverride == null;
+    final scaledCompactCalibriRows =
+        useGridOrigin &&
+        calibri11Grid &&
+        gridDefault == 12.75 &&
+        !fit &&
+        fixedPrintPercent < 100 &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.landscape &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null &&
+        !sheet.importedDefaultRowHeightIsCustom;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
     // The fractional screen cache used by the 46% A4 Arial grid
     // needs whole-point print rows measured from the authored styles.
@@ -3106,6 +3119,68 @@ abstract final class OfficePdfExport {
       );
     }
 
+    double? refitCompactCalibriRow(
+      int row,
+      double points, {
+      required bool explicit,
+      required bool automatic,
+    }) {
+      if (explicit && !automatic) {
+        // Project the worksheet's fixed screen dimensions to the native
+        // print pitch for this 12.75-point Calibri grid.
+        return (points * 14 / 15 + 1e-9).floorToDouble();
+      }
+      final sourceRow = sheet.rows[row];
+      final styles = book.styles;
+      if (sourceRow?.nativeBaselineDescentPx == null || styles == null) {
+        return null;
+      }
+      var height = 0.0;
+      var borderedLabel = false;
+      for (final cell in sourceRow!.cells.values) {
+        final col = cell.ref.col;
+        if (!cell.hasContent ||
+            col < minCol ||
+            col > maxCol ||
+            sheet.isColumnHidden(col)) {
+          continue;
+        }
+        if (styles.familyAt(cell.styleIndex)?.toLowerCase() != 'calibri') {
+          return null;
+        }
+        if (cell.value is! String || cell.asString.isEmpty) continue;
+        final pitch = math.max(14.0, (cell.fontSize * 1.2).roundToDouble());
+        final shown = _sheetDisplay(book, sheet, cell);
+        final merged = sheet.mergeAtRef(cell.ref) != null;
+        final lines = !merged && wraps(cell, shown.text)
+            ? rowMeasure.lineCount(
+                shown.text,
+                cell.fontSize,
+                maxWidth: math.max(1.0, colPts[col - minCol] - 4),
+                family: 'Calibri',
+                bold: cell.fontBold,
+                italic: styles.italicAt(cell.styleIndex),
+                nativeScale: nativeWrappedLabel(cell, shown.text, 'calibri')
+                    ? 1
+                    : null,
+                richRuns: richLabelRuns(cell, shown.text, 1, shown.color),
+                forceLayout: true,
+                preserveFinalEmptyLine: true,
+              )
+            : 1;
+        height = math.max(height, pitch * lines);
+        final borders = styles.bordersAt(cell.styleIndex);
+        borderedLabel |=
+            !merged &&
+            (borders?.top?.widthPoints ?? 0) >= 1.5 &&
+            (borders?.bottom?.widthPoints ?? 0) >= 1.5;
+      }
+      // A repeated number or accounting placeholder alone uses the ordinary
+      // row pitch. A saved short auto-height can include a font allowance.
+      if (height == 0) return points.roundToDouble();
+      return math.min(409.5, height + (borderedLabel ? 1 : 0));
+    }
+
     double printRowHeight(int row) {
       final defaultPixels = sheet.effectiveDefaultRowHeightPx;
       var pixels = sheet.rowHeightAt(row);
@@ -3157,6 +3232,17 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (scaledCompactCalibriRows && pixels > 0) {
+        final refitted = refitCompactCalibriRow(
+          row,
+          points,
+          explicit: explicitHeight,
+          automatic: automaticHeight,
+        );
+        if (refitted != null) {
+          return refitted;
+        }
+      }
       if (refitScaledArialRows && pixels > 0 && automaticHeight) {
         return refitScaledArialRow(row);
       }
@@ -4191,7 +4277,8 @@ abstract final class OfficePdfExport {
             printLeft = ((left / scale + 1e-9).floor() + 1) * scale;
           } else if (snapScaledArialOrigin || singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
-          } else if (snapScaledChartGrid ||
+          } else if (scaledCompactCalibriRows ||
+              snapScaledChartGrid ||
               (fit && arial12Grid && options.fitOverride == null)) {
             printLeft = (left / scale).ceil() * scale;
           } else if (!fit && options.scalePercentOverride == null) {
@@ -4219,7 +4306,7 @@ abstract final class OfficePdfExport {
                   setup?.centerVertically == false =>
             top.floorToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
-          null when scaledLegacyArialRows =>
+          null when scaledLegacyArialRows || scaledCompactCalibriRows =>
             (top.floor() / scale - 1e-9).ceil() * scale,
           null when useGridOrigin && arial12Grid =>
             (top / scale + 1e-9).floor() * scale,
@@ -4567,7 +4654,22 @@ abstract final class OfficePdfExport {
               final size = authoredRows
                   ? scaledSize
                   : math.max(4.0, scaledSize);
+              final cellWrap = wraps(stored, shown.text);
+              // A leading accounting fill keeps the amount in one line and
+              // pushes it to the trailing edge of a left-aligned cell.
+              final leadingNumberFill =
+                  authoredRows &&
+                  !rtl &&
+                  cellWrap &&
+                  stored.horizontalAlign == SmlHAlign.left &&
+                  shown.number != null &&
+                  book.styles?.hasLeadingNumberSpaceFill(
+                        shown.number!,
+                        stored.styleIndex,
+                      ) ==
+                      true;
               final _TextAlign align = switch (stored.horizontalAlign) {
+                _ when leadingNumberFill => _TextAlign.right,
                 SmlHAlign.left => _TextAlign.left,
                 SmlHAlign.center => _TextAlign.center,
                 SmlHAlign.right => _TextAlign.right,
@@ -4577,7 +4679,7 @@ abstract final class OfficePdfExport {
                 SmlHAlign.general =>
                   shown.number != null ? _TextAlign.right : _TextAlign.auto,
               };
-              final wrap = wraps(stored, shown.text);
+              final wrap = cellWrap && !leadingNumberFill;
               final indent = indentation(stored) * scale;
               final insets = wrap || shown.number != null
                   ? (leading: 0.0, trailing: 0.0)
@@ -4736,6 +4838,7 @@ abstract final class OfficePdfExport {
                 final nativePlain =
                     rich.isEmpty &&
                     (fittedCenteredMerge ||
+                        (leadingNumberFill && nativeWesternLabel(shown.text)) ||
                         nativeInlineLabel(stored, shown.text) ||
                         ((nativeScaledArialRows && family == 'arial' ||
                                 fittedHelveticaGrid &&
@@ -4758,10 +4861,16 @@ abstract final class OfficePdfExport {
                   var blankDigits = nativeNumeric && shown.number == 0
                       ? styles?.zeroDigitSpacingAt(stored.styleIndex)
                       : null;
+                  // This space-fill layout keeps the zero dash's question
+                  // marks in the surrounding run of fill spaces.
                   final digitSpacing = blankDigits == null
                       ? 0.0
                       : blankDigits.count *
-                            worksheetGlyphAdvance(runs.single, 0x30, scale);
+                            worksheetGlyphAdvance(
+                              runs.single,
+                              leadingNumberFill ? 0x20 : 0x30,
+                              scale,
+                            );
                   var width =
                       runs.fold<double>(
                         0,
@@ -5195,7 +5304,23 @@ abstract final class OfficePdfExport {
                     stored.fontSize * scale,
                     (largest, run) => math.max(largest, run.size),
                   );
-                  final lineAdvance = authoredRows
+                  // Bold top-aligned captions in fixed rows reserve one
+                  // point at the trailing boundary before printing a wrap.
+                  final compactCalibriCaption =
+                      scaledCompactCalibriRows &&
+                      wrap &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      textVertical == SmlVAlign.top &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'calibri' &&
+                      stored.fontSize == 10 &&
+                      stored.fontBold &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r);
+                  final lineAdvance = compactCalibriCaption
+                      ? 14 * scale
+                      : authoredRows
                       ? nativeLineAdvance(
                               rich.isEmpty ? stored.fontSize : largest / scale,
                             ) *
@@ -5500,7 +5625,10 @@ abstract final class OfficePdfExport {
                     size,
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
-                    lineBreakWidth: inheritedArialCenter || borderedArialWrap
+                    lineBreakWidth:
+                        inheritedArialCenter ||
+                            borderedArialWrap ||
+                            compactCalibriCaption
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,

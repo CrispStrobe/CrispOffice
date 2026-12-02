@@ -5207,6 +5207,78 @@ void main() {
       );
     });
 
+    test('scaled Calibri captions use the printed row and line pitches', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+      final sheet = makeSheet(100, 100)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 9,
+          orientation: SmlPageOrientation.landscape,
+          scale: 78,
+        )
+        ..printArea = SmlRange.parse('A1:A3');
+      for (final (row, value) in ['First\nSecond', 'Third', 'Fourth'].indexed) {
+        sheet.row(row).nativeBaselineDescentPx = .2;
+        sheet.cell(SmlCellRef(0, row))
+          ..value = value
+          ..styleIndex = 1
+          ..fontSize = 10
+          ..fontBold = true
+          ..horizontalAlign = SmlHAlign.left
+          ..wrapText = true;
+      }
+      sheet.importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(57.2),
+        automatic: false,
+      );
+      sheet.importRowHeight(
+        1,
+        SmlWorksheet.rowHeightFromExcel(25.5),
+        automatic: true,
+      );
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final fonts = OfficeFontSet(
+        primary: printFont,
+        faces: [
+          OfficeFontFace(font: printFont, family: 'Calibri', weight: 700),
+        ],
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+      final positions = <double, StringBuffer>{};
+      for (final run in pdf.displayList(0).runs) {
+        positions.putIfAbsent(run.y, StringBuffer.new).write(run.text);
+      }
+      final rows = positions.keys.toList();
+      expect(positions.values.map((label) => label.toString()), [
+        'First',
+        'Second',
+        'Third',
+        'Fourth',
+      ]);
+      expect(rows[1] - rows[0], closeTo(14 * .78, .01));
+      expect(rows[2] - rows[0], closeTo(53 * .78, .01));
+      expect(rows[3] - rows[2], closeTo(14 * .78, .01));
+    });
+
     test('fractional scaled Arial rows use whole-point print pitches', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -7193,6 +7265,63 @@ void main() {
       '123456789012345',
     ]);
     expect(book.firstSheet.cellA1('A2').value, 123456789012345);
+  });
+
+  test('native Accounting print aligns a leading space fill to the right', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="3">
+    <numFmt numFmtId="170" formatCode="_-* #,##0.00_-"/>
+    <numFmt numFmtId="171" formatCode="#,##0.00_-"/>
+    <numFmt numFmtId="172" formatCode="&quot;* &quot;#,##0.00"/>
+  </numFmts>
+  <cellXfs count="4">
+    <xf numFmtId="170" applyAlignment="1">
+      <alignment horizontal="left" vertical="top" wrapText="1"/>
+    </xf>
+    <xf numFmtId="171" applyAlignment="1">
+      <alignment horizontal="right" vertical="top"/>
+    </xf>
+    <xf numFmtId="171" applyAlignment="1">
+      <alignment horizontal="left" vertical="top" wrapText="1"/>
+    </xf>
+    <xf numFmtId="172"/>
+  </cellXfs>
+</styleSheet>''');
+    expect(styles.hasLeadingNumberSpaceFill(200, 0), isTrue);
+    expect(styles.hasLeadingNumberSpaceFill(200, 3), isFalse);
+
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:A3')
+      ..setColumnWidth(0, 130);
+    for (var row = 0; row < 3; row++) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = 200
+        ..styleIndex = row
+        ..horizontalAlign = row == 1 ? SmlHAlign.right : SmlHAlign.left
+        ..wrapText = row != 1;
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: face));
+    final numbers = pdf
+        .displayList(0)
+        .runs
+        .where((run) => run.text.contains('200'))
+        .toList();
+    expect(numbers, hasLength(3));
+    // The full first text run includes a spacer before the visible digits.
+    expect(numbers[0].x, closeTo(numbers[1].x, 4));
+    expect(numbers[0].x, greaterThan(numbers[2].x + 30));
   });
 
   test(
