@@ -3619,6 +3619,44 @@ void main() {
     expect(workbook.firstSheet.rowHeights.keys, [3]);
   });
 
+  test('centered Arial Unicode MS labels use native horizontal advances', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial Unicode MS"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment vertical="center"/></xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: .7)
+      ..printArea = SmlRange.parse('A1')
+      ..cellA1('A1').fontSize = 10
+      ..cellA1('A1').value = 'AA';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial Unicode MS')],
+        ),
+      ),
+    );
+    final glyphs = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'A')
+        .toList();
+    expect(glyphs, hasLength(2));
+    expect(glyphs.first.x, 53);
+    expect(glyphs.last.x - glyphs.first.x, 7);
+  });
+
   test('Calibri top-aligned labels retain native whole-point advances', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

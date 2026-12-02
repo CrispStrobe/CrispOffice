@@ -1636,7 +1636,7 @@ abstract final class OfficePdfExport {
           ?.familyAt(cell.styleIndex)
           ?.trim()
           .toLowerCase();
-      // Arial labels keep the same print advances when vertically centered.
+      // Arial and Arial Unicode MS use grid advances for centered labels.
       // For horizontally centered Franklin labels, retain the separate
       // alignment and faux-bold paint advances.
       return vertical == null ||
@@ -1649,6 +1649,7 @@ abstract final class OfficePdfExport {
                   cell.horizontalAlign == SmlHAlign.left)) ||
           (vertical == SmlVAlign.center &&
               (family == 'arial' ||
+                  family == 'arial unicode ms' ||
                   (cell.horizontalAlign == SmlHAlign.center &&
                       isFranklinGothicBook(family))));
     }
