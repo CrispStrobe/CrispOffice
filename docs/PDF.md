@@ -557,8 +557,13 @@ verify that the Unicode text is searchable, including supplementary-plane
 characters. For PDF/A-3, it also compares the embedded files listed by Poppler.
 The OCR writer removes NUL, U+FEFF, and U+FFFE from text before building the
 Unicode map. The reports record conformance for the supplied inputs.
-Conversion to PDF/A, tagged archival profiles, nonrectangular layouts, and
-more extensive damage remain roadmap items.
+In the PDF editor, **File → Convert → Image to PDF/A…** creates a single-page
+PDF/A-2b from a static PNG or JPEG with decoded sRGB pixels. It keeps the pixel
+dimensions, composites transparency on white, and uses 150 dpi within PDF/A
+page-size limits. The writer embeds the generated LittleCMS sRGB profile
+shared with CrispEmbed. Open the archive in the PDF editor to add a searchable
+OCR layer. General PDF-to-PDF/A conversion, tagged archival profiles,
+nonrectangular layouts, and more extensive scan damage remain roadmap items.
 
 From the repository root, run the test with two image-only PDFs after resolving
 the workspace's Dart dependencies. Use an archival scan that matches the

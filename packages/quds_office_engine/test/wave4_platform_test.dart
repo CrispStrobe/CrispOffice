@@ -89,6 +89,38 @@ void main() {
     expect(ascii, contains('Intro'));
   });
 
+  test('image archive embeds a genuine ICC profile and respects page limits', () {
+    final document = PdfFile.open(PdfImageArchive.write(
+      width: 2,
+      height: 1,
+      rgba: Uint8List.fromList([20, 40, 60, 255, 0, 0, 0, 0]),
+      title: 'Rötlich & Weiß',
+    ));
+    expect(document.pdfAProfile, 'PDF/A-2B');
+    expect(document.info.title, 'Rötlich & Weiß');
+    expect(document.pageAt(0).width, 6);
+    expect(document.pageAt(0).height, 3);
+    final image = document.displayList(0).ops.whereType<PdfDrawImage>().single;
+    expect(image.bytes, [20, 40, 60, 255, 255, 255]);
+    final store = document.store;
+    final root = store.asDict(store.xref.trailer['Root'])!;
+    expect(root['MarkInfo'], isNull);
+    final intents = store.asArray(root['OutputIntents'])!;
+    final intent = store.asDict(intents.items.single)!;
+    final profile = store.streamBytes(intent['DestOutputProfile'])!;
+    expect(ascii.decode(profile.sublist(36, 40)), 'acsp');
+    expect(ascii.decode(profile.sublist(16, 20)), 'RGB ');
+    expect(ByteData.sublistView(profile).getUint32(0), profile.length);
+    expect(
+      () => PdfImageArchive.write(width: 2, height: 1, rgba: Uint8List(3)),
+      throwsFormatException,
+    );
+    expect(
+      () => PdfImageArchive.write(width: 4801, height: 1, rgba: Uint8List(4801 * 4)),
+      throwsFormatException,
+    );
+  });
+
   test('optional PptxMediaIo syncs media parts', () {
     final PmlPresentation deck = PmlPresentation(
       slides: <PmlSlide>[

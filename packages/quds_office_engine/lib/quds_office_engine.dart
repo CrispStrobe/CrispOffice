@@ -61,6 +61,7 @@ export 'src/pdf/pdf_canvas.dart';
 export 'src/pdf/pdf_document.dart';
 export 'src/pdf/pdf_font.dart';
 export 'src/pdf/pdf_image.dart';
+export 'src/pdf/pdf_image_archive.dart';
 export 'src/pdf/pdf_report_builder.dart';
 export 'src/pdf/pdf_save_options.dart';
 export 'src/pdf/pdf_stream.dart';

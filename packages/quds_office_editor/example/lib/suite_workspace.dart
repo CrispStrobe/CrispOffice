@@ -59,6 +59,7 @@ import 'studio_spacy_setup.dart';
 import 'studio_window.dart';
 import 'studio_zotero.dart';
 import 'studio_plural.dart';
+import 'studio_pdf_archive.dart';
 import 'studio_print_dialog.dart';
 
 part 'suite_workspace_settings.dart';
@@ -3824,6 +3825,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _strings.presentations,
             _opening || _isSaving ? null : () => _convertOpenPdf('pptx'),
           ),
+          _cmd(
+            Icons.archive_outlined,
+            _t('Image to PDF/A…', 'Bild als PDF/A…', 'تحويل صورة إلى PDF/A…'),
+            _fileActionsAvailable ? _exportImageArchive : null,
+          ),
         ],
       ),
       _pdfOcrGroup(),
@@ -3858,6 +3864,43 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         archivalProfile: controller.file?.pdfAProfile,
       ),
     );
+  }
+
+  Future<void> _exportImageArchive() async {
+    if (!_fileActionsAvailable) return;
+    setState(() => _savePhase = _SavePhase.picking);
+    try {
+      await studioExportImageArchive(
+        isActive: () => mounted,
+        onConvert: () => setState(() => _savePhase = _SavePhase.saving),
+        onSaveStage: (stage) {
+          if (!mounted) return;
+          setState(() {
+            _savePhase = stage == StudioSaveStage.picking
+                ? _SavePhase.picking
+                : _SavePhase.saving;
+          });
+        },
+      );
+    } on Object catch (error) {
+      if (mounted) {
+        _toast(
+          error is UnsupportedError
+              ? _t(
+                  'Choose an image in sRGB.',
+                  'Wählen Sie ein Bild in sRGB.',
+                  'اختر صورة بألوان sRGB.',
+                )
+              : _t(
+                  'Could not export the image as PDF/A.',
+                  'Das Bild konnte nicht als PDF/A exportiert werden.',
+                  'تعذّر تصدير الصورة بصيغة PDF/A.',
+                ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savePhase = _SavePhase.idle);
+    }
   }
 
   Future<void> _convertOpenPdf(String extension) async {

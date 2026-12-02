@@ -12,6 +12,7 @@ import 'file/io/pdf_appearance.dart';
 import 'office_pdf_export.dart';
 import 'pdf_font.dart';
 import 'pdf_save_options.dart';
+import 'pdf_srgb_profile.dart';
 import 'pdf_stream.dart';
 
 /// One embedded CID face written as `/FontFile2`.
@@ -234,7 +235,7 @@ class PdfDocument {
       outputIntentId = alloc();
       outputProfileId = alloc();
     }
-    if (options.tagged || options.pdfA) {
+    if (options.tagged) {
       markInfoId = alloc();
     }
     if (options.tagged && outlines.isNotEmpty) {
@@ -260,8 +261,7 @@ class PdfDocument {
       _PdfObj(
         infoId,
         '<</Title ${_pdfString(title)}/Author ${_pdfString(author)}'
-        '/Producer ${_pdfString('CrispOffice Engine')}'
-        '${options.pdfA ? '/GTS_PDFXVersion ${_pdfString('PDF/A')}' : ''}>>',
+        '/Producer ${_pdfString('CrispOffice Engine')}>>',
       ),
     );
 
@@ -538,15 +538,15 @@ class PdfDocument {
       );
     }
     if (outputProfileId != null && outputIntentId != null) {
-      // Minimal sRGB ICC stub referenced by OutputIntent (PDF/A-oriented).
       objects.add(
-        _PdfObj.stream(outputProfileId, utf8.encode('sRGB'), extra: '/N 3'),
+        _PdfObj.stream(outputProfileId, pdfSrgbProfile(), extra: '/N 3'),
       );
       objects.add(
         _PdfObj(
           outputIntentId,
           '<</Type /OutputIntent/S /GTS_PDFA1'
           '/OutputConditionIdentifier ${_pdfString('sRGB')}'
+          '/RegistryName ${_pdfString('http://www.color.org')}'
           '/Info ${_pdfString('sRGB IEC61966-2.1')}'
           '/DestOutputProfile $outputProfileId 0 R>>',
         ),
@@ -570,9 +570,6 @@ class PdfDocument {
     }
     if (outputIntentId != null) {
       catalog.write('/OutputIntents [$outputIntentId 0 R]');
-    }
-    if (options.pdfA) {
-      catalog.write('/Lang ${_pdfString('en-US')}');
     }
     if (acroFormId != null) {
       catalog.write('/AcroForm $acroFormId 0 R');
@@ -616,7 +613,9 @@ class PdfDocument {
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
         '<rdf:Description rdf:about="" '
         'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:pdf="http://ns.adobe.com/pdf/1.3/" '
         'xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">'
+        '<pdf:Producer>CrispOffice Engine</pdf:Producer>'
         '<dc:title><rdf:Alt><rdf:li xml:lang="x-default">$safeTitle'
         '</rdf:li></rdf:Alt></dc:title>'
         '<dc:creator><rdf:Seq><rdf:li>$safeAuthor</rdf:li></rdf:Seq></dc:creator>'
