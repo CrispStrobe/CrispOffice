@@ -2279,16 +2279,16 @@ class SheetSerializer {
       pattern = _nativeStyleElement('patternFill', fill);
       fill.addChild(pattern);
     }
-    _setPlainStyleAttribute(pattern, 'patternType', 'solid');
-    var foreground = pattern.firstChild('fgColor', namespaceUri: namespace);
-    if (foreground == null) {
-      foreground = _nativeStyleElement('fgColor', pattern);
-      _insertOrderedStyleChild(pattern, foreground, const [
-        'fgColor',
-        'bgColor',
-      ]);
+    // Keep an imported color slot, including any native pattern. A new
+    // differential fill uses Excel's background-color-only representation.
+    var color =
+        pattern.firstChild('fgColor', namespaceUri: namespace) ??
+        pattern.firstChild('bgColor', namespaceUri: namespace);
+    if (color == null) {
+      color = _nativeStyleElement('bgColor', pattern);
+      pattern.addChild(color);
     }
-    _setDxfColor(foreground, rgb);
+    _setDxfColor(color, rgb);
   }
 
   static void _editDxfFont(XmlElement dxf, String rgb) {

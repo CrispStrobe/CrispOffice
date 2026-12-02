@@ -1250,8 +1250,8 @@ class SmlStyleSheet {
         }
         if (dxf.fillRgb.isNotEmpty) {
           buf.write(
-            '<fill><patternFill patternType="solid">'
-            '<fgColor rgb="FF${dxf.fillRgb}"/></patternFill></fill>',
+            '<fill><patternFill>'
+            '<bgColor rgb="FF${dxf.fillRgb}"/></patternFill></fill>',
           );
         }
         buf.write('</dxf>');

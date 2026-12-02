@@ -296,7 +296,8 @@ class SmlConditionalResolver {
       case SmlConditionalKind.endsWith:
         return text.toLowerCase().endsWith(rule.formula.toLowerCase());
       case SmlConditionalKind.duplicate:
-        return text.isNotEmpty && (_aggregate(rule).counts[text] ?? 0) > 1;
+        return text.isNotEmpty &&
+            (_aggregate(rule).counts[text.toLowerCase()] ?? 0) > 1;
       case SmlConditionalKind.timePeriod:
         return number == null ? false : _matchesTimePeriod(rule, number);
       case SmlConditionalKind.top:
@@ -336,8 +337,10 @@ class SmlConditionalResolver {
           if (!rule.appliesTo(cell.ref)) continue;
           final value = _formulas.cellValue(sheet, cell);
           if (value is FormulaErrorValue) continue;
-          final text = value?.toString() ?? '';
-          if (text.isNotEmpty) counts[text] = (counts[text] ?? 0) + 1;
+          if (rule.kind == SmlConditionalKind.duplicate) {
+            final key = value?.toString().toLowerCase() ?? '';
+            if (key.isNotEmpty) counts[key] = (counts[key] ?? 0) + 1;
+          }
           final number = _number(value);
           if (number != null) numbers.add(number);
         }

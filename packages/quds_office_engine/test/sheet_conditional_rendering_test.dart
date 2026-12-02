@@ -826,6 +826,39 @@ void main() {
     });
   }
 
+  test('duplicate formatting matches case variants within its range', () {
+    final book = SmlWorkbook();
+    final sheet = book.firstSheet;
+    sheet.cellA1('A1').value = 'Match';
+    sheet.cellA1('A2').value = 'mATCH';
+    sheet.cellA1('A3').value = 'Unique';
+    sheet.cellA1('B1').value = 'Match';
+    sheet.conditionalFormats.add(
+      SmlConditionalRule(
+        range: SmlRange.parse('A1:A1048576'),
+        kind: SmlConditionalKind.duplicate,
+        fillRgb: 'FFC7CE',
+        fontRgb: '9C0006',
+      ),
+    );
+    final package = SheetSerializer().write(book);
+    final xml = package.getPart('/xl/styles.xml')!.readText();
+    expect(xml, contains('<patternFill><bgColor rgb="FFFFC7CE"/>'));
+    final reopened = SheetDeserializer().read(package);
+    final resolver = SmlConditionalResolver(
+      sheet: reopened.firstSheet,
+      workbook: reopened,
+    );
+    for (final reference in ['A1', 'A2']) {
+      final style = resolver.resolve(SmlCellRef.parse(reference));
+      expect((style.fillRgb, style.fontRgb), ('FFC7CE', '9C0006'));
+    }
+    for (final reference in ['A3', 'B1']) {
+      final style = resolver.resolve(SmlCellRef.parse(reference));
+      expect((style.fillRgb, style.fontRgb), (null, null));
+    }
+  });
+
   test('worksheet PDF uses conditional fill and font colors', () {
     final book = SmlWorkbook();
     final sheet = book.sheets.single;
