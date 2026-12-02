@@ -4083,8 +4083,6 @@ abstract final class OfficePdfExport {
         hf == null &&
         titleRows == null &&
         sheet.printTitleCols == null &&
-        sheet.importedRowPageBreaks.isEmpty &&
-        sheet.importedColumnPageBreaks.isEmpty &&
         sheet.drawings.isEmpty &&
         checkboxFrames.isEmpty &&
         pageCount > 1) {
@@ -4104,8 +4102,9 @@ abstract final class OfficePdfExport {
           cell.borderRgb.isNotEmpty ||
           book.styles?.bordersAt(cell.styleIndex) != null;
 
-      // Preserve every intervening page. Borders and fills on empty cells
-      // count, as do continuation pages of a marked merged cell.
+      // Preserve every intervening page, including manual break bands.
+      // Borders and fills on empty cells count, as do continuation pages
+      // of a marked merged cell.
       for (final cell in sheet.allCells) {
         if (hasInk(cell) &&
             !sheet.isColumnHidden(cell.ref.col) &&

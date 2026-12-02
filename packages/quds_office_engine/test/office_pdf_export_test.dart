@@ -6365,6 +6365,43 @@ void main() {
     expect(_pageCount(OfficePrint.workbook(book, options: options)), 6);
   });
 
+  test(
+    'manual breaks keep intervening but omit trailing blank print pages',
+    () {
+      final sheet = SmlWorksheet(name: 'Manual breaks', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..setColumnWidth(0, 100)
+        ..setColumnWidth(1, 100)
+        ..cellA1('A1').value = 'First'
+        ..cellA1('A3').value = 'Third'
+        ..cellA1('B1').value = 'Fourth'
+        ..cellA1('B3').fillRgb = 'FFFFFF'
+        ..importManualPageBreak(1, rows: true)
+        ..importManualPageBreak(2, rows: true)
+        ..importManualPageBreak(1, rows: false);
+      const options = PdfSheetPrintOptions(
+        useWorksheetPageSetup: true,
+        paperOverride: (width: 190, height: 160),
+        marginOverride: 10,
+      );
+      final book = SmlWorkbook(sheets: [sheet]);
+      final inferred = PdfFile.open(
+        OfficePrint.workbook(book, options: options),
+      );
+      expect(inferred.pageCount, 4);
+      expect(
+        List.generate(
+          4,
+          (index) => inferred.displayList(index).plainText.trim(),
+        ),
+        ['First', '', 'Third', 'Fourth'],
+      );
+
+      sheet.printArea = SmlRange.parse('A1:B3');
+      expect(_pageCount(OfficePrint.workbook(book, options: options)), 6);
+    },
+  );
+
   test('worksheet PDF prints static form checkboxes in the print area', () {
     final sheet = SmlWorksheet(name: 'Checklist', sheetId: 1)
       ..pageSetup = SmlPageSetup(scale: 80)
