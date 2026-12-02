@@ -5160,11 +5160,14 @@ void main() {
     <font><sz val="10"/><name val="Arial"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="4">
     <xf xfId="0" fontId="0"/>
     <xf xfId="0" fontId="1" applyFont="1"/>
     <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
       <alignment vertical="top" horizontal="left" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="center" horizontal="center" wrapText="1"/>
     </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
@@ -5180,8 +5183,9 @@ void main() {
               },
             )
             ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
-            ..printArea = SmlRange.parse('A1:A5')
-            ..setColumnWidth(0, 130);
+            ..printArea = SmlRange.parse('A1:B5')
+            ..setColumnWidth(0, 130)
+            ..setColumnWidth(1, 58 * 4 / 3);
       const screenHeights = <double?>[null, 22.5, 30, 68.25, null];
       for (final (row, height) in screenHeights.indexed) {
         if (height != null) {
@@ -5193,10 +5197,16 @@ void main() {
           ..fontSize = 10
           ..wrapText = true;
       }
+      sheet.cellA1('B1')
+        ..value = 'WWWWWW'
+        ..styleIndex = 3
+        ..horizontalAlign = SmlHAlign.center
+        ..fontSize = 10
+        ..wrapText = true;
       final book = SmlWorkbook(sheets: [sheet], styles: styles);
       final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
       final labels = <double, StringBuffer>{};
-      for (final run in pdf.displayList(0).runs) {
+      for (final run in pdf.displayList(0).runs.where((run) => run.x < 130)) {
         labels.putIfAbsent(run.y, StringBuffer.new).write(run.text);
       }
       expect(labels.values.map((label) => label.toString()), [
@@ -5209,7 +5219,7 @@ void main() {
       final rows = labels.keys.toList();
       expect([
         for (var row = 1; row < rows.length; row++) rows[row] - rows[row - 1],
-      ], [13, 21, 27, 63].map((height) => closeTo(height, 0.01)));
+      ], [26, 21, 27, 63].map((height) => closeTo(height, 0.01)));
       expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(22.5));
     });
 

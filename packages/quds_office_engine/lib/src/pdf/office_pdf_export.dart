@@ -2920,20 +2920,53 @@ abstract final class OfficePdfExport {
           // on the inherited Arial print grid.
           return (points * .925 + .19).floorToDouble();
         }
-        if (usesSheetDefault) {
-          final wrapped =
-              sheet.rows[row]?.cells.values.any(
-                (cell) =>
-                    cell.hasContent &&
-                    cell.fontSize == 10 &&
-                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
-                        'arial' &&
-                    wraps(cell, cell.asString) &&
-                    sheet.mergeAtRef(cell.ref) == null,
-              ) ??
-              false;
-          return styledDefaultRowHeight! + (wrapped ? 1 : 0);
+        var printedLines = 0;
+        for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
+          final col = cell.ref.col;
+          if (!cell.hasContent ||
+              cell.fontSize != 10 ||
+              book.styles?.familyAt(cell.styleIndex)?.toLowerCase() !=
+                  'arial' ||
+              !wraps(cell, cell.asString) ||
+              col < minCol ||
+              col > maxCol ||
+              sheet.isColumnHidden(col) ||
+              sheet.mergeAtRef(cell.ref) != null) {
+            continue;
+          }
+          final shown = _sheetDisplay(book, sheet, cell);
+          final padding = switch (cell.horizontalAlign) {
+            SmlHAlign.right => 5 + indentation(cell),
+            SmlHAlign.left => 4 + indentation(cell),
+            SmlHAlign.center
+                when book.styles?.verticalAlignAt(cell.styleIndex) ==
+                    SmlVAlign.center =>
+              5.0,
+            _ => 4.0,
+          };
+          final lines = rowMeasure.lineCount(
+            shown.text,
+            cell.fontSize,
+            maxWidth: math.max(1.0, colPts[col - minCol] - padding),
+            family: 'Arial',
+            bold: cell.fontBold,
+            italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+            forceLayout: true,
+            nativeScale: nativeWrappedLabel(cell, shown.text, 'arial')
+                ? 1
+                : null,
+            richRuns: richLabelRuns(cell, shown.text, 1, shown.color),
+            preserveFinalEmptyLine: true,
+          );
+          printedLines = math.max(printedLines, lines);
         }
+        if (printedLines > 0) {
+          return math.min(
+            409.5,
+            (printedLines * nativeLineAdvance(10.0)).toDouble(),
+          );
+        }
+        if (usesSheetDefault) return styledDefaultRowHeight!;
       }
       // A wrapped text cell can grow a default-height row even when Excel
       // did not store an automatic height. A text space still counts.
@@ -5029,13 +5062,15 @@ abstract final class OfficePdfExport {
                             run.baselineOffset == 0,
                       ) &&
                       rich.any((run) => run.size != rich.first.size);
-                  final inheritedArialMergedCenter =
+                  final inheritedArialCenter =
                       nativeArialColumnGrid &&
                       wrap &&
                       textVertical == SmlVAlign.center &&
                       align == _TextAlign.center &&
                       family == 'arial' &&
-                      stored.fontSize == 10 &&
+                      stored.fontSize == 10;
+                  final inheritedArialMergedCenter =
+                      inheritedArialCenter &&
                       merge != null &&
                       merge.r0 != merge.r1;
                   final centeredMergedArial =
@@ -5152,13 +5187,14 @@ abstract final class OfficePdfExport {
                     size,
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
-                    lineBreakWidth: inheritedArialMergedCenter
+                    lineBreakWidth: inheritedArialCenter
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,
                           )
                         : null,
-                    wrappedCenterTopBaseline: inheritedArialMergedCenter
+                    wrappedCenterTopBaseline:
+                        inheritedArialMergedCenter && shown.text.endsWith('\n')
                         ? y + size
                         : null,
                     nativeScale: native ? scale : null,
