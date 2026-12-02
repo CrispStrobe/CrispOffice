@@ -540,7 +540,12 @@ the merged cell's text in its first reading-order slot and leaves the covered
 slots empty. XLSX preserves the rectangular merges and the detected reading
 direction. The searchable layer uses the original positions on the page.
 
-Nonrectangular layouts, heavily damaged rules, and PDF/A conformance testing
+Table detection can reconnect short breaks in straight outer rules and
+interior dividers when ink survives on both sides. A missing divider can still
+identify a genuine merged cell. A long or ambiguous break can leave the table
+unclassified, with the recognized text still available.
+
+Nonrectangular layouts, more extensive damage, and PDF/A conformance testing
 remain roadmap items. The searchable copy adds a PDF revision, which can affect
 certification of signed documents.
 

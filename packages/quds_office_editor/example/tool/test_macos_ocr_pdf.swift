@@ -62,6 +62,7 @@ struct MailOcrPdfTest {
     testTableLayout()
     testBorderlessTables()
     try testMergedCells()
+    testShortMergedSeparator()
     print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
   }
 
@@ -141,8 +142,64 @@ struct MailOcrPdfTest {
     let fallback = try decoder.decode(PdfOcrPageResponse.self, from: limited)
     precondition(limited.count < full.count && fallback.text == rtl.text &&
                  fallback.tables == rtl.tables && fallback.tableLayouts == nil)
+
+    let intact = bitmap
+    func erase(_ x: Int, _ y: Int) {
+      let offset = (y * width + x) * 4
+      bitmap[offset..<(offset + 3)] = [255, 255, 255]
+    }
+    for (breakFrame, breakDivider) in [(true, false), (false, true), (true, true)] {
+      bitmap = intact
+      if breakFrame {
+        for x in 145..<155 { erase(x, 40) }
+        for y in 126..<136 { erase(20, y) }
+      }
+      if breakDivider {
+        // The middle gap leaves less than 75% ink between the end caps.
+        for y in 90..<100 { erase(205, y) }
+      }
+      let recovered = detect()
+      precondition(recovered.count == 1 && recovered[0].columns == columns &&
+                   recovered[0].rows == rows)
+      let result = PdfOcrLayout.arrange(lines, tables: recovered, rightToLeft: false,
+                                        pageOrder: MailOcrWorker.readingOrder)
+      precondition(result.tables == layout.tables && result.order == layout.order &&
+                   result.tableResults.map(\.layout) == [ltrLayout])
+    }
+    bitmap = intact
+    for y in 88..<106 { erase(205, y) }
+    precondition(detect().isEmpty)
+
+    bitmap = intact
     for y in 42..<56 { ink(205, y) }
     precondition(detect().isEmpty)
+  }
+
+  private static func testShortMergedSeparator() {
+    let width = 210
+    let height = 150
+    let columns = [25, 95, 170]
+    let rows = [25, 63, 73, 125]
+    var bitmap = [UInt8](repeating: 255, count: width * height * 4)
+    func ink(_ x: Int, _ y: Int) {
+      let offset = (y * width + x) * 4
+      bitmap[offset..<(offset + 3)] = [0, 0, 0]
+    }
+    for y in rows {
+      for x in columns.first!...columns.last! { ink(x, y) }
+    }
+    for x in columns {
+      for y in rows.first!...rows.last! where x != 95 || !(64..<73).contains(y) {
+        ink(x, y)
+      }
+    }
+    let tables = bitmap.withUnsafeBufferPointer {
+      PdfOcrTable.detect(pixels: $0.baseAddress!, width: width, height: height)
+    }
+    precondition(tables.count == 1 && tables[0].columns == columns && tables[0].rows == rows)
+    precondition(tables[0].layout(rightToLeft: false).merges == [
+      PdfOcrTableMerge(r1: 1, c1: 0, r2: 1, c2: 1),
+    ])
   }
 
   private static func testBorderlessTables() {

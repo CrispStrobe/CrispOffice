@@ -39,6 +39,8 @@ struct PdfOcrTable {
     let maximumRules = 192
     let thicknessLimit = max(4, min(width, height) / 110)
     let tolerance = 3
+    let maximumGap = min(16, max(10, min(width, height) / 100))
+    let anchorLength = 6
 
     func isDark(_ offset: Int) -> Bool {
       Int(pixels[offset]) * 77 + Int(pixels[offset + 1]) * 150
@@ -55,9 +57,12 @@ struct PdfOcrTable {
         var start: Int?
         var end = 0
         var ink = 0
+        var streak = 0
+        var repaired = false
         func finishRun() {
-          defer { start = nil; ink = 0 }
-          guard let start, end - start >= minimumRun, ink * 10 >= (end - start + 1) * 9
+          defer { start = nil; ink = 0; streak = 0; repaired = false }
+          guard let start, end - start >= minimumRun,
+                ink * 10 >= (end - start + 1) * (repaired ? 8 : 9)
           else { return }
           if let index = rules.lastIndex(where: {
             $0.last == position - 1 && abs($0.start - start) <= tolerance &&
@@ -74,10 +79,23 @@ struct PdfOcrTable {
         var offset = startOffset * 4
         for coordinate in parallel {
           if isDark(offset) {
+            let distance = coordinate - end
+            if start != nil && distance > 2 {
+              // Only bridge interrupted rules with substantial collinear ink
+              // immediately on both sides. Cell edges are checked separately.
+              if streak >= anchorLength && distance - 1 <= maximumGap &&
+                coordinate + anchorLength <= parallel.upperBound &&
+                (1..<anchorLength).allSatisfy({ isDark(offset + $0 * step) }) {
+                repaired = true
+              } else {
+                finishRun()
+              }
+            }
             if start == nil { start = coordinate }
             end = coordinate
             ink += 1
-          } else if start != nil && coordinate - end > 2 {
+            streak = distance == 1 ? streak + 1 : 1
+          } else if start != nil && coordinate - end > maximumGap {
             finishRun()
           }
           offset += step
@@ -174,8 +192,24 @@ struct PdfOcrTable {
         }
         func supported(_ rules: [Rule], by other: [Rule]) -> [Rule] {
           rules.filter { rule in
-            other.contains(where: { joins(rule, $0, end: rule.start) }) &&
-              other.contains(where: { joins(rule, $0, end: rule.end) })
+            let startsAtRule = other.contains { joins(rule, $0, end: rule.start) }
+            let endsAtRule = other.contains { joins(rule, $0, end: rule.end) }
+            if startsAtRule && endsAtRule { return true }
+            guard startsAtRule || endsAtRule else { return false }
+            // A longer surviving fragment can establish an axis when its
+            // damaged end falls inside a cell. Dropping that axis would join
+            // cell contents before the raw separator check can assess the gap.
+            var firstCrossing: Int?
+            for perpendicular in other where
+              perpendicular.position >= rule.start && perpendicular.position <= rule.end &&
+              rule.position >= perpendicular.start && rule.position <= perpendicular.end {
+              if let firstCrossing {
+                if abs(perpendicular.position - firstCrossing) > connection * 2 { return true }
+              } else {
+                firstCrossing = perpendicular.position
+              }
+            }
+            return false
           }
         }
         while true {
@@ -199,7 +233,8 @@ struct PdfOcrTable {
               zip(columns, columns.dropFirst()).allSatisfy({ $1 - $0 >= 10 }),
               zip(rows, rows.dropFirst()).allSatisfy({ $1 - $0 >= 8 }) else { continue }
         var table = PdfOcrTable(columns: columns, rows: rows)
-        guard table.readSeparators(width: width, height: height, isDark: isDark) else { continue }
+        guard table.readSeparators(width: width, height: height, maximumGap: maximumGap,
+                                   isDark: isDark) else { continue }
         tables.append(table)
         if tables.count == 8 { return tables }
       }
@@ -207,7 +242,8 @@ struct PdfOcrTable {
     return tables
   }
 
-  private mutating func readSeparators(width: Int, height: Int, isDark: (Int) -> Bool) -> Bool {
+  private mutating func readSeparators(width: Int, height: Int, maximumGap: Int,
+                                       isDark: (Int) -> Bool) -> Bool {
     let rowCount = rows.count - 1
     let columnCount = columns.count - 1
     func present(_ position: Int, _ start: Int, _ end: Int, horizontal: Bool) -> Bool? {
@@ -217,20 +253,32 @@ struct PdfOcrTable {
       let narrow = horizontal ? height : width
       let endZone = max(2, length / 10)
       var covered = 0
-      var touchesEnd = false
+      var firstInk = 0
+      var lastInk = 0
+      var gap = 0
+      var longestGap = 0
       for coordinate in (start + margin)..<(end - margin) {
         if (max(0, position - 2)...min(narrow - 1, position + 2)).contains(where: {
           let offset = horizontal ? $0 * width + coordinate : coordinate * width + $0
           return isDark(offset * 4)
         }) {
           covered += 1
-          if coordinate < start + margin + endZone || coordinate >= end - margin - endZone {
-            touchesEnd = true
-          }
+          if coordinate < start + margin + endZone { firstInk += 1 }
+          if coordinate >= end - margin - endZone { lastInk += 1 }
+          gap = 0
+        } else {
+          gap += 1
+          longestGap = max(longestGap, gap)
         }
       }
       if covered * 4 >= length * 3 { return true }
-      if covered * 8 <= length || (!touchesEnd && covered * 3 <= length) { return false }
+      if covered * 8 <= length || (firstInk + lastInk == 0 && covered * 3 <= length) {
+        return false
+      }
+      // Check the original raster so a completely absent separator still
+      // belongs to a merged cell even when axis discovery bridged across it.
+      if covered * 5 >= length * 3 && firstInk >= 2 && lastInk >= 2 &&
+        longestGap <= min(maximumGap, (end - start) / 3) { return true }
       return nil
     }
     var across = Array(repeating: false, count: rowCount * columnCount)
