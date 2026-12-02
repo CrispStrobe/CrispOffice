@@ -292,6 +292,15 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final snapshot = PdfDocument(title: 'Snapshot').save();
   final png = base64Decode(examples.first.$2);
+  const outlinePayload = [
+    {
+      'title': 'Kapitel Zürich',
+      'isOpen': false,
+      'children': [
+        {'title': 'القسم 東京', 'pageIndex': 1, 'targetX': 25.2, 'targetY': 95.1},
+      ],
+    },
+  ];
 
   testWidgets('renders the staged PDF in order and preserves page boxes', (
     tester,
@@ -299,17 +308,22 @@ void main() {
     final requests = <int>[];
     final progress = <int>[];
     String? stagedPath;
+    var outlineReads = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'renderPage');
       final args = call.arguments as Map<dynamic, dynamic>;
-      final index = args['pageIndex'] as int;
       final path = args['path'] as String;
       stagedPath ??= path;
       expect(path, stagedPath);
+      expect(await File(path).readAsBytes(), snapshot);
+      if (call.method == 'readOutline') {
+        outlineReads++;
+        return outlinePayload;
+      }
+      expect(call.method, 'renderPage');
+      final index = args['pageIndex'] as int;
       expect(args['dpi'], 150);
       expect(args['includeText'], isTrue);
       expect(args['includeLinks'], isTrue);
-      expect(await File(path).readAsBytes(), snapshot);
       requests.add(index);
       return {
         'png': png,
@@ -372,6 +386,7 @@ void main() {
     );
     expect(requests, [0, 1]);
     expect(progress, [1, 2]);
+    expect(outlineReads, 1);
     expect(File(stagedPath!).parent.existsSync(), isFalse);
     final archive = PdfFile.open(bytes!);
     expect(archive.pdfAProfile, 'PDF/A-2B');
@@ -396,6 +411,38 @@ void main() {
     expect(links.first.uri, 'https://example.test/scan');
     expect(links.last.goToPage, 1);
     expect(links.last.goToY, closeTo(304.9, .001));
+    final chapter = archive.outline!.children.single;
+    expect(chapter.title, 'Kapitel Zürich');
+    expect(chapter.pageIndex, isNull);
+    final bookmark = chapter.children.single;
+    expect(bookmark.title, 'القسم 東京');
+    expect(bookmark.pageIndex, 1);
+    expect(bookmark.destY, closeTo(304.9, .001));
+  });
+
+  testWidgets('keeps bookmarks when selectable text is disabled', (
+    tester,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readOutline') return outlinePayload;
+      expect(call.method, 'renderPage');
+      expect((call.arguments as Map)['includeText'], isFalse);
+      return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 2};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final bytes = await tester.runAsync(
+      () => studioBuildPdfArchive(
+        readBytes: () async => snapshot,
+        pageCount: 2,
+        title: 'Snapshot',
+        keepText: false,
+        shouldContinue: () => true,
+        onPage: (_) {},
+      ),
+    );
+    final archive = PdfFile.open(bytes!);
+    expect(archive.outline!.children.single.children.single.pageIndex, 1);
+    expect(archive.displayList(0).plainText, isEmpty);
   });
 
   for (final stopped in [true, false]) {
@@ -451,6 +498,7 @@ void main() {
     FilePicker.platform = picker;
     addTearDown(() => FilePicker.platform = previous);
     messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'renderPage');
       expect((call.arguments as Map<dynamic, dynamic>)['includeText'], isFalse);
       expect(
         (call.arguments as Map<dynamic, dynamic>)['includeLinks'],
@@ -473,7 +521,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('Keep selectable text'));
-    await tester.tap(find.text('Keep web and page links'));
+    await tester.tap(find.text('Keep links and bookmarks'));
     await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.text('Export'));

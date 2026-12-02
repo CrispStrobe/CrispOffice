@@ -17,33 +17,44 @@ class AppDelegate: FlutterAppDelegate {
     let channel = FlutterMethodChannel(
       name: "com.crispoffice/pdf_archive", binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "renderPage" else {
+      guard call.method == "renderPage" || call.method == "readOutline" else {
         return result(FlutterMethodNotImplemented)
       }
       guard let self,
             let args = call.arguments as? [String: Any],
-            let path = args["path"] as? String,
-            let pageIndex = args["pageIndex"] as? Int,
-            args["dpi"] == nil || args["dpi"] is Double,
-            args["includeText"] == nil || args["includeText"] is Bool,
-            args["includeLinks"] == nil || args["includeLinks"] is Bool else {
+            let path = args["path"] as? String else {
         return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
                                    message: nil, details: nil))
       }
-      let dpi = args["dpi"] as? Double ?? 150
-      let includeText = args["includeText"] as? Bool ?? false
-      let includeLinks = args["includeLinks"] as? Bool ?? false
+      let operation: @Sendable () throws -> Any
+      if call.method == "readOutline" {
+        operation = { try PdfArchiveRenderer.readOutline(at: path).map(\.channelValue) }
+      } else {
+        guard let pageIndex = args["pageIndex"] as? Int,
+              args["dpi"] == nil || args["dpi"] is Double,
+              args["includeText"] == nil || args["includeText"] is Bool,
+              args["includeLinks"] == nil || args["includeLinks"] is Bool else {
+          return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
+                                     message: nil, details: nil))
+        }
+        let dpi = args["dpi"] as? Double ?? 150
+        let includeText = args["includeText"] as? Bool ?? false
+        let includeLinks = args["includeLinks"] as? Bool ?? false
+        operation = {
+          let page = try PdfArchiveRenderer.renderPage(
+            at: path, pageIndex: pageIndex, dpi: dpi, includeText: includeText,
+            includeLinks: includeLinks)
+          return ["png": FlutterStandardTypedData(bytes: page.png),
+                  "width": page.width, "height": page.height,
+                  "pageCount": page.pageCount,
+                  "textLines": page.textLines.map(\.channelValue),
+                  "links": page.links.map(\.channelValue)] as [String: Any]
+        }
+      }
       self.pdfArchiveQueue.async {
         let response: Any = autoreleasepool {
           do {
-            let page = try PdfArchiveRenderer.renderPage(
-              at: path, pageIndex: pageIndex, dpi: dpi, includeText: includeText,
-              includeLinks: includeLinks)
-            return ["png": FlutterStandardTypedData(bytes: page.png),
-                    "width": page.width, "height": page.height,
-                    "pageCount": page.pageCount,
-                    "textLines": page.textLines.map(\.channelValue),
-                    "links": page.links.map(\.channelValue)] as [String: Any]
+            return try operation()
           } catch {
             let failure = error as? PdfArchiveRenderer.Failure ?? .rendering
             return FlutterError(code: failure.rawValue, message: nil, details: nil)

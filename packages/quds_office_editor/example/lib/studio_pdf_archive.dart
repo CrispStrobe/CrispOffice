@@ -66,9 +66,21 @@ Future<Uint8List?> studioBuildPdfArchive({
       onPage(index + 1);
     }
     if (!shouldContinue()) return null;
+    final outlines = keepLinks
+        ? _decodeArchiveOutline(
+            await _pdfArchiveChannel.invokeListMethod<Object?>('readOutline', {
+              'path': source.path,
+            }),
+          )
+        : const <PdfOutlineItem>[];
+    if (!shouldContinue()) return null;
     final Uint8List archive;
     if (text.isEmpty) {
-      archive = await compute(_writeArchive, (pages: pages, title: title));
+      archive = await compute(_writeArchive, (
+        pages: pages,
+        title: title,
+        outlines: outlines,
+      ));
     } else {
       await StudioFiles.installBundledAssets();
       if (!shouldContinue()) return null;
@@ -78,6 +90,7 @@ Future<Uint8List?> studioBuildPdfArchive({
       archive = await compute(_writeSearchableArchive, (
         pages: pages,
         title: title,
+        outlines: outlines,
         text: text,
         font: font,
       ));
@@ -147,6 +160,33 @@ List<PdfLinkAnnot> _decodeArchiveLinks(Object? payload) {
   ];
 }
 
+List<PdfOutlineItem> _decodeArchiveOutline(List<Object?>? payload) {
+  if (payload == null) return const [];
+  final outlines = <PdfOutlineItem>[];
+  for (final item in payload) {
+    if (item case {'title': final String title}) {
+      final children = _decodeArchiveOutline(item['children'] as List?);
+      final isOpen = item['isOpen'] != false;
+      outlines.add(switch (item) {
+        {'pageIndex': final int pageIndex} => PdfOutlineItem(
+          title: title,
+          pageIndex: pageIndex,
+          destX: (item['targetX'] as num?)?.toDouble() ?? 0,
+          destY: (item['targetY'] as num?)?.toDouble() ?? 0,
+          children: children,
+          isOpen: isOpen,
+        ),
+        _ => PdfOutlineItem.group(
+          title: title,
+          children: children,
+          isOpen: isOpen,
+        ),
+      });
+    }
+  }
+  return outlines;
+}
+
 List<PdfOcrWordRange>? _decodeArchiveWordPositions(Object? payload) {
   if (payload == null) return null;
   if (payload is! List) {
@@ -192,7 +232,11 @@ Future<bool> studioExportImageArchive({
     pages.add(await _encodePage(image));
     if (!isActive()) return false;
   }
-  final bytes = await compute(_writeArchive, (pages: pages, title: title));
+  final bytes = await compute(_writeArchive, (
+    pages: pages,
+    title: title,
+    outlines: const <PdfOutlineItem>[],
+  ));
   if (!isActive()) return false;
   return StudioFiles.save(
     bytes: bytes,
@@ -383,19 +427,33 @@ PdfImageArchivePage _encodeArchivePage(
 );
 
 Uint8List _writeArchive(
-  ({List<PdfImageArchivePage> pages, String title}) archive,
-) => PdfImageArchive.writePages(archive.pages, title: archive.title);
+  ({
+    List<PdfImageArchivePage> pages,
+    String title,
+    List<PdfOutlineItem> outlines,
+  })
+  archive,
+) => PdfImageArchive.writePages(
+  archive.pages,
+  title: archive.title,
+  outlines: archive.outlines,
+);
 
 Uint8List _writeSearchableArchive(
   ({
     List<PdfImageArchivePage> pages,
     String title,
+    List<PdfOutlineItem> outlines,
     Map<int, List<PdfOcrLine>> text,
     SfntFont font,
   })
   archive,
 ) => PdfOcrTextLayer.write(
-  PdfImageArchive.writePages(archive.pages, title: archive.title),
+  _writeArchive((
+    pages: archive.pages,
+    title: archive.title,
+    outlines: archive.outlines,
+  )),
   archive.text,
   font: archive.font,
 );

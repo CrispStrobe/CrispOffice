@@ -220,6 +220,106 @@ void main() {
     expect(destination.items.skip(2).map(pdfCosNumber), [35, 760, 0]);
   });
 
+  test('archival bookmarks keep nested destinations and branch state', () {
+    final first = PdfImageArchive.encodePage(
+      width: 2,
+      height: 2,
+      rgba: Uint8List(16),
+      pageSize: (width: 300.0, height: 400.0),
+    );
+    final second = PdfImageArchive.encodePage(
+      width: 2,
+      height: 2,
+      rgba: Uint8List(16),
+      pageSize: (width: 520.0, height: 800.0),
+    );
+    final pdf = PdfFile.open(
+      PdfImageArchive.writePages(
+        [first, second],
+        outlines: const [
+          PdfOutlineItem.group(
+            title: 'Abschnitt (ä)',
+            isOpen: false,
+            children: [
+              PdfOutlineItem(
+                title: 'العربية 📖',
+                pageIndex: 1,
+                destX: 35,
+                destY: 40,
+                children: [PdfOutlineItem(title: 'Detail', pageIndex: 0)],
+              ),
+              PdfOutlineItem(
+                title: 'Clipped',
+                pageIndex: 0,
+                destX: 900,
+                destY: -10,
+              ),
+              PdfOutlineItem(title: 'Missing page', pageIndex: 99),
+            ],
+          ),
+          PdfOutlineItem.group(title: 'Without destination', children: []),
+          PdfOutlineItem(title: 'Appendix', pageIndex: 1, destY: double.nan),
+        ],
+      ),
+    );
+    final entries = pdf.outline!.children;
+    expect(entries.map((item) => item.title), ['Abschnitt (ä)', 'Appendix']);
+    final group = entries.first;
+    expect(group.pageIndex, isNull);
+    expect(group.children.map((item) => item.title), ['العربية 📖', 'Clipped']);
+    expect(group.children.first.pageIndex, 1);
+    expect(group.children.first.children.single.pageIndex, 0);
+
+    final store = pdf.store;
+    final catalog = store.asDict(PdfCosRef(pdf.catalogObjectId))!;
+    final root = store.asDict(catalog['Outlines'])!;
+    final groupDict = store.asDict(root['First'])!;
+    final chapter = store.asDict(groupDict['First'])!;
+    final clipped = store.asDict(groupDict['Last'])!;
+    final appendix = store.asDict(root['Last'])!;
+    expect(pdfCosInt(root['Count']), 2);
+    expect(pdfCosInt(groupDict['Count']), -3);
+    expect(pdfCosInt(chapter['Count']), 1);
+    expect(groupDict['Dest'], isNull);
+    expect(groupDict['Parent'], catalog['Outlines']);
+    expect(groupDict['Next'], root['Last']);
+    expect(appendix['Prev'], root['First']);
+    expect(chapter['Parent'], root['First']);
+    expect(chapter['Next'], groupDict['Last']);
+    expect(clipped['Prev'], groupDict['First']);
+    final dest = store.asArray(chapter['Dest'])!.items;
+    expect(dest.first, PdfCosRef(pdf.pageRecs[1].objectId!));
+    expect(dest.skip(2).map(pdfCosNumber), [35, 760, 0]);
+    expect(store.asArray(clipped['Dest'])!.items.skip(2).map(pdfCosNumber), [
+      300,
+      400,
+      0,
+    ]);
+  });
+
+  test('archival bookmark titles stay within PDF/A string limits', () {
+    final page = PdfImageArchive.encodePage(
+      width: 2,
+      height: 2,
+      rgba: Uint8List(16),
+    );
+    final pdf = PdfFile.open(
+      PdfImageArchive.writePages(
+        [page],
+        outlines: [
+          PdfOutlineItem(title: '\u0000${'📖' * 17000}', pageIndex: 0),
+        ],
+      ),
+    );
+    final title = pdf.outline!.children.single.title;
+    expect(title, ' ${'📖' * 8190}');
+    final store = pdf.store;
+    final catalog = store.asDict(PdfCosRef(pdf.catalogObjectId))!;
+    final root = store.asDict(catalog['Outlines'])!;
+    final item = store.asDict(root['First'])!;
+    expect((item['Title'] as PdfCosString).bytes.length, lessThan(32768));
+  });
+
   test('optional PptxMediaIo syncs media parts', () {
     final PmlPresentation deck = PmlPresentation(
       slides: <PmlSlide>[

@@ -573,17 +573,21 @@ PDF/A-2b at up to 150 dpi. Each output page keeps its physical crop dimensions.
 **Keep selectable text** is on by default. It adds an invisible Unicode layer
 using PDFKit's visible crop selections and their estimated word positions.
 Text intersecting a redaction annotation is omitted from this layer. Apply
-redactions in the source before exporting a visual copy. **Keep web and page
-links** is also on by default. It preserves visible HTTP and HTTPS links and
-resolvable links to pages in the same file. Link areas follow the rotated crop
-boxes. Links intersecting redaction annotations are omitted. Export uses one
-page raster at a time, shows progress, and can stop between pages. Keep the
-source for forms, attachments, and signatures. Open image-only pages
+redactions in the source before exporting a visual copy. **Keep links and
+bookmarks** is also on by default. It preserves visible HTTP and HTTPS links,
+resolvable links to pages in the same file, and the bookmark hierarchy with
+its internal destinations. Link areas and bookmark positions follow the
+rotated crop boxes. Links intersecting redaction annotations are omitted.
+Bookmarks that point outside the source file are omitted, though their
+headings can remain as groups for surviving bookmarks. Export uses one page
+raster at a time, shows progress, and can stop between pages. Keep the source
+for forms, attachments, and signatures. Open image-only pages
 in the archive to add OCR. Preserving editable content in PDF-to-PDF/A
 conversion, tagged archival profiles, nonrectangular layouts, and more
 extensive scan damage remain roadmap items.
 [PDFKit page drawing](https://developer.apple.com/documentation/pdfkit/pdfpage/draw(with:to:))
 and [PDFKit text selection](https://developer.apple.com/documentation/pdfkit/pdfselection)
+and [PDFKit document outlines](https://developer.apple.com/documentation/pdfkit/pdfoutline)
 
 From the repository root, run the test with two image-only PDFs after resolving
 the workspace's Dart dependencies. Use an archival scan that matches the

@@ -238,7 +238,11 @@ class PdfDocument {
     if (options.tagged) {
       markInfoId = alloc();
     }
-    if (options.tagged && outlines.isNotEmpty) {
+    final List<PdfOutlineItem> taggedOutlines =
+        options.tagged && pages.isNotEmpty
+        ? outlines.where((item) => item.hasDestination).toList()
+        : const [];
+    if (taggedOutlines.isNotEmpty) {
       structTreeId = alloc();
     }
     final List<List<int>> pageImageIds = <List<int>>[
@@ -271,12 +275,22 @@ class PdfDocument {
     );
 
     int? outlinesId;
-    final List<int> outlineItemIds = <int>[];
     if (outlines.isNotEmpty && pageIds.isNotEmpty) {
       outlinesId = alloc();
-      for (final _ in outlines) {
-        outlineItemIds.add(alloc());
-      }
+      final level = _writeOutlineLevel(
+        outlines,
+        outlinesId,
+        pageIds,
+        objects,
+        alloc,
+      );
+      objects.add(
+        _PdfObj(
+          outlinesId,
+          '<</Type /Outlines/First ${level.first} 0 R'
+          '/Last ${level.last} 0 R/Count ${level.visibleCount}>>',
+        ),
+      );
     }
 
     for (int i = 0; i < embed.length; i++) {
@@ -463,44 +477,16 @@ class PdfDocument {
       objects.add(_PdfObj.stream(contentIds[i], page.content));
     }
 
-    if (outlinesId != null && outlineItemIds.isNotEmpty) {
-      for (int i = 0; i < outlines.length; i++) {
-        final PdfOutlineItem item = outlines[i];
-        final int pageIdx = item.pageIndex.clamp(0, pageIds.length - 1);
-        final double destTop =
-            pages[pageIdx].height - item.destY.clamp(0, pages[pageIdx].height);
-        final StringBuffer dict = StringBuffer(
-          '<</Title ${_pdfString(item.title)}/Parent $outlinesId 0 R'
-          '/Dest [${pageIds[pageIdx]} 0 R /XYZ 0 ${_n(destTop)} 0]',
-        );
-        if (i > 0) {
-          dict.write('/Prev ${outlineItemIds[i - 1]} 0 R');
-        }
-        if (i + 1 < outlineItemIds.length) {
-          dict.write('/Next ${outlineItemIds[i + 1]} 0 R');
-        }
-        dict.write('>>');
-        objects.add(_PdfObj(outlineItemIds[i], dict.toString()));
-      }
-      objects.add(
-        _PdfObj(
-          outlinesId,
-          '<</Type /Outlines/First ${outlineItemIds.first} 0 R'
-          '/Last ${outlineItemIds.last} 0 R/Count ${outlineItemIds.length}>>',
-        ),
-      );
-    }
-
     if (markInfoId != null) {
       objects.add(_PdfObj(markInfoId, '<</Marked true>>'));
     }
     final List<int> structKids = <int>[];
-    if (structTreeId != null && outlinesId != null) {
-      for (final _ in outlines) {
+    if (structTreeId != null) {
+      for (final _ in taggedOutlines) {
         structKids.add(alloc());
       }
-      for (int i = 0; i < outlines.length; i++) {
-        final PdfOutlineItem item = outlines[i];
+      for (int i = 0; i < taggedOutlines.length; i++) {
+        final PdfOutlineItem item = taggedOutlines[i];
         final int pageIdx = item.pageIndex.clamp(0, pageIds.length - 1);
         objects.add(
           _PdfObj(
@@ -629,6 +615,54 @@ class PdfDocument {
 
   static String _n(double v) =>
       v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(3);
+
+  ({int first, int last, int visibleCount}) _writeOutlineLevel(
+    List<PdfOutlineItem> items,
+    int parentId,
+    List<int> pageIds,
+    List<_PdfObj> objects,
+    int Function() alloc,
+  ) {
+    final ids = [for (final _ in items) alloc()];
+    var visibleCount = items.length;
+    for (var index = 0; index < items.length; index++) {
+      final item = items[index];
+      final id = ids[index];
+      final dict = StringBuffer(
+        '<</Title ${_pdfString(item.title)}/Parent $parentId 0 R',
+      );
+      if (item.hasDestination) {
+        final pageIndex = item.pageIndex.clamp(0, pageIds.length - 1);
+        final page = pages[pageIndex];
+        final left = item.destX.clamp(0, page.width).toDouble();
+        final top = page.height - item.destY.clamp(0, page.height);
+        dict.write(
+          '/Dest [${pageIds[pageIndex]} 0 R /XYZ ${_n(left)} ${_n(top)} 0]',
+        );
+      }
+      if (index > 0) dict.write('/Prev ${ids[index - 1]} 0 R');
+      if (index + 1 < items.length) dict.write('/Next ${ids[index + 1]} 0 R');
+      if (item.children.isNotEmpty) {
+        final children = _writeOutlineLevel(
+          item.children,
+          id,
+          pageIds,
+          objects,
+          alloc,
+        );
+        final count = item.isOpen
+            ? children.visibleCount
+            : -children.visibleCount;
+        dict.write(
+          '/First ${children.first} 0 R/Last ${children.last} 0 R/Count $count',
+        );
+        if (item.isOpen) visibleCount += children.visibleCount;
+      }
+      dict.write('>>');
+      objects.add(_PdfObj(id, dict.toString()));
+    }
+    return (first: ids.first, last: ids.last, visibleCount: visibleCount);
+  }
 
   String _linkDict(
     PdfLinkAnnot link, PdfPage page, List<int> pageIds, {
@@ -810,17 +844,42 @@ class PdfOutlineItem {
   const PdfOutlineItem({
     required this.title,
     required this.pageIndex,
+    this.destX = 0,
     this.destY = 0,
-  });
+    this.children = const [],
+    this.isOpen = true,
+  }) : hasDestination = true;
+
+  /// Section heading without a destination of its own.
+  const PdfOutlineItem.group({
+    required this.title,
+    required this.children,
+    this.isOpen = true,
+  }) : hasDestination = false,
+       pageIndex = -1,
+       destX = 0,
+       destY = 0;
 
   /// Visible outline title.
   final String title;
 
-  /// Zero-based index into [PdfDocument.pages].
+  /// Zero-based index into [PdfDocument.pages], or -1 for a group heading.
   final int pageIndex;
+
+  /// Destination X in top-left page space.
+  final double destX;
 
   /// Destination Y in top-left page space.
   final double destY;
+
+  /// Whether clicking this bookmark jumps to a page.
+  final bool hasDestination;
+
+  /// Child bookmarks in document order.
+  final List<PdfOutlineItem> children;
+
+  /// Whether immediate children are initially visible in the bookmarks pane.
+  final bool isOpen;
 }
 
 /// Class PdfLinkAnnot.

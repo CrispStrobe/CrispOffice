@@ -4,7 +4,7 @@ import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
 
-/// Renders one visible PDF page without involving a window or view.
+/// Reads and renders PDF content without involving a window or view.
 enum PdfArchiveRenderer {
   struct TextLine {
     let text: String
@@ -51,6 +51,25 @@ enum PdfArchiveRenderer {
     }
   }
 
+  struct Outline {
+    let title: String
+    let pageIndex: Int?
+    let target: CGPoint?
+    let isOpen: Bool
+    let children: [Outline]
+
+    var channelValue: [String: Any] {
+      var value: [String: Any] = ["title": title, "children": children.map(\.channelValue)]
+      if let pageIndex { value["pageIndex"] = pageIndex }
+      if let target {
+        value["targetX"] = target.x
+        value["targetY"] = target.y
+      }
+      if !children.isEmpty { value["isOpen"] = isOpen }
+      return value
+    }
+  }
+
   private struct PageGeometry {
     let crop: CGRect
     let boxWidth: CGFloat
@@ -80,6 +99,8 @@ enum PdfArchiveRenderer {
   }
 
   private static let wordsPattern = try! NSRegularExpression(pattern: "\\S+")
+  private static let outlineDepthLimit = 32
+  private static let outlineItemLimit = 4096
 
   enum Failure: String, Error {
     case invalidRequest = "pdf_archive_invalid_request"
@@ -93,12 +114,8 @@ enum PdfArchiveRenderer {
                          includeText: Bool = false, includeLinks: Bool = false)
     throws -> (png: Data, width: Double, height: Double, pageCount: Int,
               textLines: [TextLine], links: [Link]) {
-    guard path.hasPrefix("/"), !path.contains("\0"), pageIndex >= 0,
-          (72...600).contains(dpi) else { throw Failure.invalidRequest }
-    guard let document = PDFDocument(url: URL(fileURLWithPath: path)) else {
-      throw Failure.invalidDocument
-    }
-    guard !document.isEncrypted && !document.isLocked else { throw Failure.encrypted }
+    guard pageIndex >= 0, (72...600).contains(dpi) else { throw Failure.invalidRequest }
+    let document = try openDocument(at: path)
     let pageCount = document.pageCount
     guard pageIndex < pageCount, let page = document.page(at: pageIndex) else {
       throw Failure.invalidPage
@@ -149,6 +166,65 @@ enum PdfArchiveRenderer {
     CGImageDestinationAddImage(encoder, image, nil)
     guard CGImageDestinationFinalize(encoder) else { throw Failure.rendering }
     return (png as Data, width, height, pageCount, textLines, links)
+  }
+
+  static func readOutline(at path: String) throws -> [Outline] {
+    let document = try openDocument(at: path)
+    guard let root = document.outlineRoot else { return [] }
+    // The bitmap is only used to read PDFKit's crop transform.
+    guard let context = CGContext(
+      data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    ) else { throw Failure.rendering }
+    let pageCount = document.pageCount
+    var remainingItems = outlineItemLimit
+
+    func children(of parent: PDFOutline, depth: Int) -> [Outline] {
+      guard depth <= outlineDepthLimit else { return [] }
+      var result: [Outline] = []
+      for index in 0..<parent.numberOfChildren {
+        guard remainingItems > 0 else { break }
+        remainingItems -= 1
+        guard let item = parent.child(at: index) else { continue }
+        let nested = children(of: item, depth: depth + 1)
+        guard let title = item.label, title.utf16.count <= 4096,
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          result.append(contentsOf: nested)
+          continue
+        }
+        let destination: PDFDestination?
+        if let action = item.action {
+          destination = (action as? PDFActionGoTo)?.destination
+        } else {
+          destination = item.destination
+        }
+        var targetIndex: Int?
+        var target: CGPoint?
+        if let destination, let page = destination.page {
+          let index = document.index(for: page)
+          if (0..<pageCount).contains(index) {
+            targetIndex = index
+            target = archiveTargetPoint(destination.point, on: page, context: context)
+          }
+        }
+        if targetIndex != nil || !nested.isEmpty {
+          result.append(Outline(title: title, pageIndex: targetIndex, target: target,
+                                isOpen: item.isOpen, children: nested))
+        }
+      }
+      return result
+    }
+
+    return children(of: root, depth: 1)
+  }
+
+  private static func openDocument(at path: String) throws -> PDFDocument {
+    guard path.hasPrefix("/"), !path.contains("\0") else { throw Failure.invalidRequest }
+    guard let document = PDFDocument(url: URL(fileURLWithPath: path)) else {
+      throw Failure.invalidDocument
+    }
+    guard !document.isEncrypted && !document.isLocked else { throw Failure.encrypted }
+    return document
   }
 
   private static func cropTransform(for page: PDFPage, in context: CGContext) -> CGAffineTransform {

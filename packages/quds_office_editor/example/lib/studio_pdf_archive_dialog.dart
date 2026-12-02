@@ -141,9 +141,9 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
                     : (value) => setState(() => _keepLinks = value ?? true),
                 title: Text(
                   t(
-                    'Keep web and page links',
-                    'Web- und Seitenlinks behalten',
-                    'الاحتفاظ بروابط الويب والصفحات',
+                    'Keep links and bookmarks',
+                    'Links und Lesezeichen behalten',
+                    'الاحتفاظ بالروابط والإشارات المرجعية',
                   ),
                 ),
               ),

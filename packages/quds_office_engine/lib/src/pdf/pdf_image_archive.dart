@@ -13,7 +13,8 @@ final class PdfImageArchivePage {
   final PdfPage _page;
 }
 
-/// Writes a rendered PDF/A-2b document from decoded sRGB pixels and links.
+/// Writes a rendered PDF/A-2b document from decoded sRGB pixels, with optional
+/// links and bookmarks.
 abstract final class PdfImageArchive {
   /// Writes a single scan as a PDF/A-2b document.
   static Uint8List write({
@@ -96,10 +97,12 @@ abstract final class PdfImageArchive {
     );
   }
 
-  /// Assembles encoded pages in the supplied order.
+  /// Assembles encoded pages in the supplied order. Bookmark page indices are
+  /// zero-based and refer to that order.
   static Uint8List writePages(
     Iterable<PdfImageArchivePage> pages, {
     String title = 'Scan',
+    List<PdfOutlineItem> outlines = const [],
   }) {
     final safeTitle = title.replaceAll(
       RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]'),
@@ -126,7 +129,71 @@ abstract final class PdfImageArchive {
               ),
       );
     }
+    document.outlines.addAll(_archiveOutlines(outlines, source));
     return document.save(options: const PdfSaveOptions(pdfA: true));
+  }
+
+  static List<PdfOutlineItem> _archiveOutlines(
+    List<PdfOutlineItem> source,
+    List<PdfPage> pages,
+  ) {
+    var remaining = 4096;
+    List<PdfOutlineItem> collect(List<PdfOutlineItem> items, int depth) {
+      if (depth >= 64) return const [];
+      final result = <PdfOutlineItem>[];
+      for (final item in items) {
+        if (remaining == 0) break;
+        remaining--;
+        final title = _archiveOutlineTitle(item.title);
+        final children = collect(item.children, depth + 1);
+        if (title.trim().isEmpty) {
+          result.addAll(children);
+          continue;
+        }
+        final index = item.pageIndex;
+        if (item.hasDestination && index >= 0 && index < pages.length) {
+          result.add(
+            PdfOutlineItem(
+              title: title,
+              pageIndex: index,
+              destX:
+                  _destinationCoordinate(item.destX, pages[index].width) ?? 0,
+              destY:
+                  _destinationCoordinate(item.destY, pages[index].height) ?? 0,
+              children: children,
+              isOpen: item.isOpen,
+            ),
+          );
+        } else if (children.isNotEmpty) {
+          result.add(
+            PdfOutlineItem.group(
+              title: title,
+              children: children,
+              isOpen: item.isOpen,
+            ),
+          );
+        }
+      }
+      return result;
+    }
+
+    return collect(source, 0);
+  }
+
+  static String _archiveOutlineTitle(String title) {
+    final clean = StringBuffer();
+    var units = 0;
+    // Keep even UTF-16BE with its BOM within the PDF/A-2 string limit.
+    for (final rune in title.runes) {
+      units += rune > 0xffff ? 2 : 1;
+      if (units > 16382) break;
+      clean.writeCharCode(switch (rune) {
+        < 32 || 127 => 32,
+        >= 0xd800 && <= 0xdfff || 0xfffe || 0xffff => 0xfffd,
+        _ => rune,
+      });
+    }
+    return clean.toString();
   }
 
   static PdfLinkAnnot? _archiveLink(
