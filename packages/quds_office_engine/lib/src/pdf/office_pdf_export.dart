@@ -2669,6 +2669,11 @@ abstract final class OfficePdfExport {
       'arial' when normalFont?.sizePoints == 10 => 13.0,
       _ => null,
     };
+    final nativeCalibriPrintRows =
+        native15PointCalibriGrid &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        !sheet.importedDefaultRowHeightIsCustom;
     final projectCachedCalibriRows =
         useGridOrigin &&
         calibri1495Grid &&
@@ -2817,16 +2822,22 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
-      if (native15PointCalibriGrid &&
-          !fit &&
-          fixedPrintPercent == 100 &&
-          !sheet.importedDefaultRowHeightIsCustom &&
-          (automaticHeight || !explicitHeight)) {
+      if (nativeCalibriPrintRows && (automaticHeight || !explicitHeight)) {
         final refitted = refitCalibriPrintRow(row);
         if (refitted != null) {
           refittedCalibriRows.add(row);
           return refitted;
         }
+      }
+      if (nativeCalibriPrintRows &&
+          sheet.hasImportedWorksheetView &&
+          explicitHeight &&
+          !automaticHeight) {
+        // Excel retains the worksheet height with a saved view. It rounds
+        // to quarter points, projects the 15-point grid at a 14-point pitch,
+        // then truncates with a tenth-point allowance.
+        final quarterPoints = (_sheetPxToPt(pixels) * 4 + 1e-9).round();
+        return ((quarterPoints * 7 + 3) ~/ 30).toDouble();
       }
       final projectCachedHeight =
           projectCachedCalibriRows &&

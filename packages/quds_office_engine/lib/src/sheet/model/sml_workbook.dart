@@ -742,6 +742,9 @@ class SmlWorksheet {
   /// Excel `sheetView/@rightToLeft`: column A sits on the right.
   bool rightToLeft;
 
+  /// The imported worksheet has a primary view, including a default-only view.
+  bool hasImportedWorksheetView = false;
+
   /// Native zoom and position saved in the primary Excel worksheet view.
   int? viewZoomPercent;
 

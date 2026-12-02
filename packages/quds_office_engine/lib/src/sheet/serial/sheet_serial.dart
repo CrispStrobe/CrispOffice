@@ -524,6 +524,7 @@ class SheetDeserializer {
           reader.depth == 3 &&
           reader.localName == 'sheetView') {
         foundView = readingView = true;
+        sheet.hasImportedWorksheetView = true;
         final String? rtl = reader.getAttribute('rightToLeft');
         sheet.rightToLeft = rtl == '1' || rtl?.toLowerCase() == 'true';
         sheet.viewZoomPercent = _readViewZoom(reader.getAttribute('zoomScale'));
@@ -2850,7 +2851,8 @@ class SheetSerializer {
   }
 
   static void _writeSheetViews(XmlWriter w, SmlWorksheet sheet) {
-    if (!sheet.rightToLeft &&
+    if (!sheet.hasImportedWorksheetView &&
+        !sheet.rightToLeft &&
         sheet.freezeRows <= 0 &&
         sheet.freezeCols <= 0 &&
         sheet.viewZoomPercent == null &&
