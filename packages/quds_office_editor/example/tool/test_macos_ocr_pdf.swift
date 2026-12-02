@@ -56,6 +56,47 @@ struct MailOcrPdfTest {
     precondition(page(3) == fourth)
     precondition(page(4) == nil)
     precondition(page(-1) == nil)
+    testWordRanges()
+    testReadingOrder()
     print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
+  }
+
+  private static func testWordRanges() {
+    let width = 100
+    let height = 20
+    var pixels = [UInt8](repeating: 255, count: width * height * 3)
+    for y in 4..<16 {
+      for x in Array(10..<42) + Array(65..<83) {
+        let offset = (y * width + x) * 3
+        pixels[offset] = 0
+        pixels[offset + 1] = 0
+        pixels[offset + 2] = 0
+      }
+    }
+    func ranges(_ text: String) -> [PdfOcrWordRange]? {
+      pixels.withUnsafeBufferPointer {
+        MailOcrWorker.wordRanges(text: text, pixels: $0.baseAddress!, width: width,
+                                 height: height, pad: 2)
+      }
+    }
+    let words = ranges("invoice 7421")!
+    precondition(words.count == 2 && words[0].end < 0.5 && words[1].start > 0.6)
+    precondition(ranges("one two three") == nil)
+    precondition(ranges("مرحبا بكم") == nil)
+  }
+
+  private static func testReadingOrder() {
+    func line(_ x: Int, _ y: Int, _ width: Int = 125) -> CGRect {
+      CGRect(x: x, y: y, width: width, height: 14)
+    }
+    let columns = [line(0, 0, 375),
+                   line(0, 34), line(250, 34), line(0, 61), line(250, 61),
+                   line(0, 86), line(250, 86), line(0, 120, 375)]
+    precondition(MailOcrWorker.readingOrder(columns, rightToLeft: false) == [0, 1, 3, 5, 2, 4, 6, 7])
+    precondition(MailOcrWorker.readingOrder(columns, rightToLeft: true) == [0, 2, 4, 6, 1, 3, 5, 7])
+    precondition(MailOcrWorker.readingOrder(columns + [line(0, 48, 375)], rightToLeft: false)
+                 == [0, 1, 2, 8, 3, 4, 5, 6, 7])
+    let skewedFragments = [line(120, 21, 40), line(55, 27, 38), line(0, 32, 30)]
+    precondition(MailOcrWorker.readingOrder(skewedFragments, rightToLeft: false) == [2, 1, 0])
   }
 }

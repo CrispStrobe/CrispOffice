@@ -515,9 +515,15 @@ links and document metadata are carried through the original PDF revision.
 Only recognized lines with positions are added, and regions with existing
 selectable text are skipped. The source stays open and can be saved separately.
 
-Word-level placement for skewed lines, multi-column reading order and PDF/A
-conformance testing remain roadmap items. The copy adds a PDF revision,
-which can affect certification of signed documents.
+The OCR layer uses measured whitespace gaps for word placement when the
+recognized words align with the scan. The line's quadrilateral sets its
+baseline on skewed scans. Ambiguous gaps and right-to-left text use line
+placement. For clearly separated columns, the OCR transcript and PDF text
+stream follow column order and retain spanning headings and footers.
+
+Tables, more complex page layouts, and PDF/A conformance testing remain
+roadmap items. The copy adds a PDF revision, which can affect certification
+of signed documents.
 
 ### 8.3 Out of Phase 6
 

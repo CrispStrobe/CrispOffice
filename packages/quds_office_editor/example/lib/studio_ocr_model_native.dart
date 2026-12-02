@@ -8,7 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:quds_office_editor/quds_office_editor.dart' show PdfOcrLine;
+import 'package:quds_office_editor/quds_office_editor.dart'
+    show PdfOcrLine, PdfOcrWordRange;
 
 import 'studio_ocr_model.dart';
 
@@ -429,6 +430,16 @@ class NativeStudioOcrModel extends StudioOcrModel {
         dx: (line['dx'] as num).toDouble(),
         dy: (line['dy'] as num).toDouble(),
         height: (line['height'] as num).toDouble(),
+        words: switch (line['words']) {
+          final List<dynamic> words => <PdfOcrWordRange>[
+            for (final word in words)
+              (
+                start: (word['start'] as num).toDouble(),
+                end: (word['end'] as num).toDouble(),
+              ),
+          ],
+          _ => null,
+        },
       ));
     }
     return (text: page['text'] as String, lines: lines);

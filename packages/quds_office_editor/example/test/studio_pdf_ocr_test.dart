@@ -68,6 +68,7 @@ class _PdfModel extends StudioOcrModel {
           dx: 240.0,
           dy: 0.0,
           height: 12.0,
+          words: null,
         ),
       ],
     ));

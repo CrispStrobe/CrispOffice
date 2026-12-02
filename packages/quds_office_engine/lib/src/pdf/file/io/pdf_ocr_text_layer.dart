@@ -16,7 +16,11 @@ typedef PdfOcrLine = ({
   double dx,
   double dy,
   double height,
+  List<PdfOcrWordRange>? words,
 });
+
+/// Fractional positions along a line's baseline, in reading order.
+typedef PdfOcrWordRange = ({double start, double end});
 
 /// Adds an invisible, searchable text layer as a new PDF revision.
 abstract final class PdfOcrTextLayer {
@@ -126,19 +130,24 @@ abstract final class PdfOcrTextLayer {
         final width = math.sqrt(line.dx * line.dx + line.dy * line.dy);
         final a = line.dx / width;
         final b = line.dy / width;
-        // The CID font assigns an advance of one em to each character.
-        final scale = 100 * width / (line.height * line.text.runes.length);
-        content.writeln(
-          '/$name ${_number(line.height)} Tf ${_number(scale)} Tz',
-        );
-        content.writeln(
-          '${_number(a)} ${_number(b)} ${_number(-b)} ${_number(a)} '
-          '${_number(line.x)} ${_number(line.y)} Tm',
-        );
-        final codes = line.text.runes
-            .map((rune) => encoding[rune]!.toRadixString(16).padLeft(4, '0'))
-            .join();
-        content.writeln('<$codes> Tj');
+        for (final (text, start, end) in _spans(line)) {
+          // The CID font assigns an advance of one em to each character.
+          final scale =
+              100 * width * (end - start) / (line.height * text.runes.length);
+          final x = line.x + line.dx * start;
+          final y = line.y + line.dy * start;
+          content.writeln(
+            '/$name ${_number(line.height)} Tf ${_number(scale)} Tz',
+          );
+          content.writeln(
+            '${_number(a)} ${_number(b)} ${_number(-b)} ${_number(a)} '
+            '${_number(x)} ${_number(y)} Tm',
+          );
+          final codes = text.runes
+              .map((rune) => encoding[rune]!.toRadixString(16).padLeft(4, '0'))
+              .join();
+          content.writeln('<$codes> Tj');
+        }
       }
       content.write('ET\nQ\n');
       final existing = page['Contents'];
@@ -181,6 +190,38 @@ abstract final class PdfOcrTextLayer {
           ..add(original)
           ..add(body.takeBytes()))
         .takeBytes();
+  }
+
+  static List<(String, double, double)> _spans(PdfOcrLine line) {
+    final ranges = line.words;
+    final fullLine = [(line.text, 0.0, 1.0)];
+    if (ranges == null || ranges.isEmpty) return fullLine;
+    final words = RegExp(r'\S+').allMatches(line.text).toList();
+    if (words.length != ranges.length ||
+        words.first.start != 0 ||
+        words.last.end != line.text.length) {
+      return fullLine;
+    }
+    final spans = <(String, double, double)>[];
+    var previousEnd = 0.0;
+    for (final (index, word) in words.indexed) {
+      final range = ranges[index];
+      if (!range.start.isFinite ||
+          !range.end.isFinite ||
+          range.start < 0 ||
+          range.end > 1 ||
+          range.end <= range.start ||
+          (index > 0 && range.start <= previousEnd)) {
+        return fullLine;
+      }
+      if (index > 0) {
+        final space = line.text.substring(words[index - 1].end, word.start);
+        spans.add((space, previousEnd, range.start));
+      }
+      spans.add((word.group(0)!, range.start, range.end));
+      previousEnd = range.end;
+    }
+    return spans;
   }
 
   static PdfCosDict? _resources(PdfFile file, PdfCosDict page) {

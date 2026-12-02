@@ -13,6 +13,12 @@ struct PdfOcrPositionedLine: Codable {
   let dx: Double
   let dy: Double
   let height: Double
+  let words: [PdfOcrWordRange]?
+}
+
+struct PdfOcrWordRange: Codable {
+  let start: Double
+  let end: Double
 }
 
 struct MailOcrRequest: Codable {
@@ -42,7 +48,7 @@ struct MailOcrRequest: Codable {
 enum MailOcrProtocol {
   static let maxBytes = 8 * 1024 * 1024
   static let maxRequestBytes = 8192
-  static let maxResponseBytes = 131072
+  static let maxResponseBytes = 262144
 
   static func read(from stream: FileHandle, limit: Int) throws -> Data? {
     guard let header = try readExactly(4, from: stream) else { return nil }

@@ -45,8 +45,12 @@ void main() {
       const text = 'Zürich 東京 𐐷 مرحبا 2026';
       final output = PdfOcrTextLayer.write(bytes, {
         0: [
-          (text: text, x: 34.0, y: 440.0, dx: 240.0, dy: 0.0, height: 15.0),
-          (text: 'Second scanned line', x: 34.0, y: 412.0, dx: 120.0, dy: 0.0, height: 12.0),
+          (text: text, x: 34.0, y: 440.0, dx: 240.0, dy: 0.0, height: 15.0, words: null),
+          (
+            text: 'Second scanned line',
+            x: 34.0, y: 412.0, dx: 120.0, dy: 0.0, height: 12.0,
+            words: [(start: 0.05, end: 0.32), (start: 0.45, end: 0.72), (start: 0.83, end: 1.0)],
+          ),
         ],
       }, font: font);
       expect(output.sublist(0, bytes.length), bytes);
@@ -59,6 +63,9 @@ void main() {
       expect(line.x, closeTo(34, 0.001));
       expect(line.width, closeTo(240, 0.001));
       expect(line.height, closeTo(15, 0.001));
+      final word = page.runs.singleWhere((run) => run.text == 'scanned');
+      expect(word.x, closeTo(88, 0.001));
+      expect(word.width, closeTo(32.4, 0.001));
       expect(
         page.ops.whereType<PdfDrawText>().map((op) => op.text).join(),
         'Hello PDF',

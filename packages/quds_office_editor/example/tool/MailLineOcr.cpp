@@ -103,7 +103,8 @@ extern "C" void crispoffice_line_ocr_free(void *context) {
     delete static_cast<LineOcr *>(context);
 }
 
-using LineSink = void (*)(void *, const char *, int, float, float, float, float);
+using LineSink = void (*)(void *, const char *, int, const float *,
+                          const uint8_t *, int, int, int);
 
 extern "C" const char *crispoffice_line_ocr_recognize(void *context, const uint8_t *rgba,
     int width, int height, int pdfPage, int *length, LineSink sink, void *target) {
@@ -169,7 +170,8 @@ extern "C" const char *crispoffice_line_ocr_recognize(void *context, const uint8
                 }
                 return std::hypot(box.qx[1] - box.qx[0], box.qy[1] - box.qy[0]) > 1;
             };
-            auto crop = validQuad()
+            const bool rectified = validQuad();
+            auto crop = rectified
                 ? ocr_crop::extract_quad(rgb.data(), stride, rows, 3, box.qx, box.qy, 2, &cw, &ch)
                 : ocr_crop::extract(rgb.data(), stride, rows, 3, int(box.x), int(box.y),
                                     int(box.w), int(box.h), 2, &cw, &ch);
@@ -182,13 +184,27 @@ extern "C" const char *crispoffice_line_ocr_recognize(void *context, const uint8
             if (!ocr.output.empty()) ocr.output.push_back('\n');
             ocr.output.append(text, size);
             if (sink) {
-                const float x = std::clamp(box.x, 0.0f, float(width));
-                const float y = std::clamp(box.y, 0.0f, float(height));
-                const float right = std::clamp(box.x + box.w, x, float(width));
-                const float bottom = std::clamp(box.y + box.h, y, float(height));
-                if (right > x && bottom > y) {
-                    sink(target, text, size, x + left, y + top, right - x, bottom - y);
+                const float x = float(left + std::max(0, int(box.x) - 2));
+                const float y = float(top + std::max(0, int(box.y) - 2));
+                float points[8] = {x, y, x + cw - 1, y,
+                                   x + cw - 1, y + ch - 1, x, y + ch - 1};
+                if (rectified) {
+                    // Same corner order as the recognizer's crop warp.
+                    int order[4] = {};
+                    for (int i = 1; i < 4; ++i) {
+                        const float sum = box.qx[i] + box.qy[i];
+                        const float diff = box.qx[i] - box.qy[i];
+                        if (sum < box.qx[order[0]] + box.qy[order[0]]) order[0] = i;
+                        if (diff > box.qx[order[1]] - box.qy[order[1]]) order[1] = i;
+                        if (sum > box.qx[order[2]] + box.qy[order[2]]) order[2] = i;
+                        if (diff < box.qx[order[3]] - box.qy[order[3]]) order[3] = i;
+                    }
+                    for (int i = 0; i < 4; ++i) {
+                        points[i * 2] = box.qx[order[i]] + left;
+                        points[i * 2 + 1] = box.qy[order[i]] + top;
+                    }
                 }
+                sink(target, text, size, points, crop.data(), cw, ch, rectified ? 2 : 0);
             }
         }
         *length = static_cast<int>(ocr.output.size());

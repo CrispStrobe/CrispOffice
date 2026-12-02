@@ -4,21 +4,38 @@ import ImageIO
 import PDFKit
 
 private final class RasterOcrLines {
-  var entries: [(String, CGRect)] = []
+  struct Line {
+    let text: String
+    let points: [CGPoint]
+    let words: [PdfOcrWordRange]?
+
+    var bounds: CGRect {
+      let xs = points.map(\.x)
+      let ys = points.map(\.y)
+      return CGRect(x: xs.min()!, y: ys.min()!,
+                    width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+    }
+  }
+
+  var entries: [Line] = []
 }
 
 #if MAIL_OCR_HELPER
 private typealias OcrLineSink = @convention(c) (
-  UnsafeMutableRawPointer?, UnsafePointer<CChar>, Int32, Float, Float, Float, Float
+  UnsafeMutableRawPointer?, UnsafePointer<CChar>, Int32, UnsafePointer<Float>,
+  UnsafePointer<UInt8>, Int32, Int32, Int32
 ) -> Void
 
-private let collectOcrLine: OcrLineSink = { target, bytes, count, x, y, width, height in
+private let collectOcrLine: OcrLineSink = { target, bytes, count, points, pixels, width, height, pad in
   guard let target else { return }
   let collector = Unmanaged<RasterOcrLines>.fromOpaque(target).takeUnretainedValue()
   let buffer = UnsafeRawBufferPointer(start: bytes, count: Int(count))
-  collector.entries.append((String(decoding: buffer, as: UTF8.self),
-                            CGRect(x: Double(x), y: Double(y),
-                                   width: Double(width), height: Double(height))))
+  let text = String(decoding: buffer, as: UTF8.self)
+  let quad = (0..<4).map { CGPoint(x: Double(points[$0 * 2]), y: Double(points[$0 * 2 + 1])) }
+  guard quad.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return }
+  let words = MailOcrWorker.wordRanges(text: text, pixels: pixels, width: Int(width),
+                                       height: Int(height), pad: Int(pad))
+  collector.entries.append(.init(text: text, points: quad, words: words))
 }
 
 @_silgen_name("crispoffice_line_ocr_init")
@@ -190,7 +207,15 @@ final class MailOcrWorker {
       let inverse = page.getDrawingTransform(.cropBox, rect: size, rotate: 0,
                                              preserveAspectRatio: true).inverted()
       let hasExistingText = existing?.string?.isEmpty == false
-      let lines = recognized.entries.compactMap { raw, bounds -> PdfOcrPositionedLine? in
+      let order = Self.readingOrder(recognized.entries.map(\.bounds), rightToLeft: visualRtl)
+      var transcript: [String] = []
+      let lines = order.compactMap { index -> PdfOcrPositionedLine? in
+        let line = recognized.entries[index]
+        guard let text = Self.normalizeLine(line.text, visualRtl: tesseract && visualRtl) else {
+          return nil
+        }
+        transcript.append(text)
+        let bounds = line.bounds
         let raster = CGRect(x: bounds.minX, y: size.height - bounds.maxY,
                             width: bounds.width, height: bounds.height)
         if hasExistingText,
@@ -198,22 +223,153 @@ final class MailOcrWorker {
            text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) {
           return nil
         }
-        guard let text = Self.normalizeLine(raw, visualRtl: tesseract && visualRtl) else {
-          return nil
+        let quad = line.points.map {
+          CGPoint(x: $0.x, y: size.height - $0.y).applying(inverse)
         }
-        let baseline = raster.minY + raster.height * 0.15
-        let start = CGPoint(x: raster.minX, y: baseline).applying(inverse)
-        let end = CGPoint(x: raster.maxX, y: baseline).applying(inverse)
-        let top = CGPoint(x: raster.minX, y: raster.maxY).applying(inverse)
+        func baseline(_ top: CGPoint, _ bottom: CGPoint) -> CGPoint {
+          CGPoint(x: bottom.x + (top.x - bottom.x) * 0.15,
+                  y: bottom.y + (top.y - bottom.y) * 0.15)
+        }
+        let start = baseline(quad[0], quad[3])
+        let end = baseline(quad[1], quad[2])
         return PdfOcrPositionedLine(text: text, x: start.x, y: start.y,
                                     dx: end.x - start.x, dy: end.y - start.y,
-                                    height: hypot(top.x - start.x, top.y - start.y))
+                                    height: hypot(quad[0].x - start.x, quad[0].y - start.y),
+                                    words: visualRtl ? nil : line.words)
       }
-      return PdfOcrPageResponse(text: scanned, lines: lines)
+      let orderedText = Self.bounded(transcript.joined(separator: "\n"), limit: Self.pdfTextUnits)
+      return PdfOcrPageResponse(text: orderedText ?? scanned, lines: lines)
     }
     guard let text = existing?.string,
           let bounded = Self.bounded(text, limit: Self.pdfTextUnits) else { return nil }
     return PdfOcrPageResponse(text: bounded, lines: [])
+  }
+
+  /// Resolve inter-word gaps against the rectified line image actually read
+  /// by the recognizer. An ambiguous image keeps the whole-line placement.
+  static func wordRanges(text: String, pixels: UnsafePointer<UInt8>,
+                         width: Int, height: Int, pad: Int) -> [PdfOcrWordRange]? {
+    let words = text.split(whereSeparator: \.isWhitespace)
+    guard words.count > 1, words.count <= 64,
+          width > 2 * pad + 4, height > 2 * pad + 4,
+          !text.unicodeScalars.contains(where: {
+            (0x0590...0x08ff).contains($0.value) || (0xfb1d...0xfeff).contains($0.value)
+          }) else { return nil }
+    let columns = pad..<(width - pad)
+    let rows = pad..<(height - pad)
+    func gray(_ x: Int, _ y: Int) -> Int {
+      let offset = (y * width + x) * 3
+      return (Int(pixels[offset]) * 77 + Int(pixels[offset + 1]) * 150
+              + Int(pixels[offset + 2]) * 29) >> 8
+    }
+    var low = 255
+    var high = 0
+    for y in rows {
+      for x in columns {
+        let value = gray(x, y)
+        low = min(low, value)
+        high = max(high, value)
+      }
+    }
+    guard high - low >= 45 else { return nil }
+    let threshold = (low + high) / 2
+    var ink: [Int] = []
+    let minimumInk = max(1, rows.count / 20)
+    for x in columns {
+      var count = 0
+      for y in rows where gray(x, y) <= threshold {
+        count += 1
+        if count == minimumInk {
+          ink.append(x)
+          break
+        }
+      }
+    }
+    guard let first = ink.first, let last = ink.last, first < last else { return nil }
+    let minimumGap = max(2, rows.count / 12)
+    let gaps = zip(ink, ink.dropFirst())
+      .compactMap { left, right in right - left > minimumGap ? ((left + 1)..<right) : nil }
+      .sorted { $0.count > $1.count }
+    let needed = words.count - 1
+    guard gaps.count >= needed,
+          gaps.count == needed || Double(gaps[needed - 1].count) >= Double(gaps[needed].count) * 1.25
+    else { return nil }
+    let chosen = gaps.prefix(needed).sorted { $0.lowerBound < $1.lowerBound }
+    let starts = [first] + chosen.map(\.upperBound)
+    let ends = chosen.map(\.lowerBound) + [last + 1]
+    let pixelsPerUnit = Double(max(1, columns.count - 1))
+    var ranges: [PdfOcrWordRange] = []
+    for (index, word) in words.enumerated() {
+      let perCharacter = Double(ends[index] - starts[index]) / Double(word.count)
+      guard perCharacter >= Double(rows.count) * 0.08,
+            perCharacter <= Double(rows.count) * 1.5 else { return nil }
+      ranges.append(.init(start: Double(starts[index] - pad) / pixelsPerUnit,
+                          end: min(1, Double(ends[index] - pad) / pixelsPerUnit)))
+    }
+    return ranges
+  }
+
+  /// A clear gutter between overlapping columns takes precedence over row
+  /// order. Full-width headings and footers may surround the column band.
+  static func readingOrder(_ bounds: [CGRect], rightToLeft: Bool) -> [Int] {
+    func topDown(_ indices: [Int]) -> [Int] {
+      let sorted = indices.sorted {
+        if bounds[$0].midY != bounds[$1].midY { return bounds[$0].midY < bounds[$1].midY }
+        return $0 < $1
+      }
+      func horizontal(_ first: Int, _ second: Int) -> Bool {
+        if bounds[first].midX == bounds[second].midX { return first < second }
+        return rightToLeft ? bounds[first].midX > bounds[second].midX
+                           : bounds[first].midX < bounds[second].midX
+      }
+      var output: [Int] = []
+      var row: [Int] = []
+      for index in sorted {
+        let current = bounds[index]
+        if let last = row.last {
+          let previous = bounds[last]
+          let overlap = previous.maxY - current.minY
+          let intersects = row.contains {
+            bounds[$0].minX < current.maxX && bounds[$0].maxX > current.minX
+          }
+          if overlap < min(previous.height, current.height) * 0.45 || intersects {
+            output.append(contentsOf: row.sorted(by: horizontal))
+            row.removeAll(keepingCapacity: true)
+          }
+        }
+        row.append(index)
+      }
+      output.append(contentsOf: row.sorted(by: horizontal))
+      return output
+    }
+    let rows = topDown(Array(bounds.indices))
+    guard bounds.count >= 6 else { return rows }
+    let heights = bounds.map(\.height).sorted()
+    let lineHeight = max(1, heights[heights.count / 2])
+    let edges = Array(Set(bounds.flatMap { [$0.minX, $0.maxX] })).sorted()
+    var best: (score: CGFloat, order: [Int])?
+    for (a, b) in zip(edges, edges.dropFirst()) {
+      let cut = (a + b) / 2
+      let left = rows.filter { bounds[$0].maxX <= cut }
+      let right = rows.filter { bounds[$0].minX >= cut }
+      guard left.count >= 3, right.count >= 3 else { continue }
+      let leftEnd = left.map { bounds[$0].maxX }.max()!
+      let rightStart = right.map { bounds[$0].minX }.min()!
+      let gap = rightStart - leftEnd
+      guard gap >= max(10, lineHeight * 0.85) else { continue }
+      let begin = max(left.map { bounds[$0].minY }.min()!, right.map { bounds[$0].minY }.min()!)
+      let end = min(left.map { bounds[$0].maxY }.max()!, right.map { bounds[$0].maxY }.max()!)
+      guard end - begin >= lineHeight * 2 else { continue }
+      let spanning = rows.filter { bounds[$0].minX < cut && bounds[$0].maxX > cut }
+      let headings = spanning.filter { bounds[$0].maxY <= begin }
+      let footers = spanning.filter { bounds[$0].minY >= end }
+      guard headings.count + footers.count == spanning.count else { continue }
+      let score = gap * CGFloat(min(left.count, right.count))
+      if best.map({ score > $0.score }) ?? true {
+        best = (score, headings + (rightToLeft ? right + left : left + right) + footers)
+      }
+    }
+    return best?.order ?? rows
   }
 
   private static func embeddedText(_ page: PDFPage?, limit: Int = maxTextUnits) -> String? {
