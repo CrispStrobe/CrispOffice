@@ -2764,6 +2764,27 @@ abstract final class OfficePdfExport {
         fixedPrintPercent == 100 &&
         !sheet.importedDefaultRowHeightIsCustom;
     final shortCalibriNativeRows = <int>{};
+    // Some writers cache single-line heights at quarter-point intervals.
+    // The 14-point title's cache distinguishes this layout from 15.75-point
+    // body rows that include an allowance for text with a raised baseline.
+    final quarterPointCalibriCache =
+        nativeCalibriPrintRows &&
+        sheet.rowHeights.entries.any(
+          (entry) =>
+              _sheetPxToPt(entry.value) == 18.75 &&
+              sheet.hasImportedAutomaticRowHeight(entry.key) &&
+              (sheet.rows[entry.key]?.cells.values.any(
+                    (cell) =>
+                        cell.hasContent &&
+                        cell.fontSize == 14 &&
+                        book.styles
+                                ?.familyAt(cell.styleIndex)
+                                ?.trim()
+                                .toLowerCase() ==
+                            'calibri',
+                  ) ??
+                  false),
+        );
 
     double? refitShortCalibriCache(int row, double stored) {
       final source = sheet.rows[row];
@@ -2778,7 +2799,13 @@ abstract final class OfficePdfExport {
         return null;
       }
       final thickBottom = native?.thickBottom == true;
-      if (stored != 16 && stored != 17 && stored != 19) return null;
+      if (stored != 16 &&
+          stored != 17 &&
+          stored != 19 &&
+          !(quarterPointCalibriCache &&
+              (stored == 15.75 || stored == 16.5 || stored == 18.75))) {
+        return null;
+      }
       var largest = 0.0;
       for (final cell in source!.cells.values) {
         if (book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() !=
@@ -2794,6 +2821,8 @@ abstract final class OfficePdfExport {
       final height = switch ((largest, stored, thickBottom)) {
         (14, 19, false) => 17.0,
         (12, 16, false) || (12, 17, true) || (11, 16, true) => 15.0,
+        (14, 18.75, false) => 17.0,
+        (12, 15.75, false) || (12, 16.5, true) || (11, 15.75, true) => 15.0,
         _ => null,
       };
       if (height != null) shortCalibriNativeRows.add(row);
