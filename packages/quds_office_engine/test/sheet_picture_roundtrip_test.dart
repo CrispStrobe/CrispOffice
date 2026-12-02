@@ -178,12 +178,14 @@ void main() {
     book.firstSheet.drawings.add(
       SmlDrawing(visual: drawing.visual, col: 7, row: 5),
     );
-    book.firstSheet.drawings.add(SmlDrawing(visual: drawing.visual.copy()));
+    book.firstSheet.drawings.add(
+      SmlDrawing(visual: drawing.visual.copy(), col: 2, row: 3),
+    );
 
     final reopened = _saveAndRead(book);
     expect(reopened.firstSheet.drawings.map((item) => (item.col, item.row)), [
       (7, 5),
-      (0, 0),
+      (2, 3),
     ]);
   });
 
