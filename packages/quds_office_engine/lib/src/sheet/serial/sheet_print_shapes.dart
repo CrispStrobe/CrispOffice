@@ -1,6 +1,5 @@
 import '../../opc/content_types.dart';
-import '../../opc/opc_archive.dart';
-import '../../opc/relationships.dart';
+import '../../opc/package_part.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
@@ -32,41 +31,15 @@ class SheetPrintShape {
   final double tip;
 
   static List<SheetPrintShape> read(
-    OpcPackage? package,
-    String? sheetUri,
+    PackagePart? part,
     List<String> themeColors,
   ) {
-    if (package == null || sheetUri == null) return const [];
-    final relationships = package.relationshipsFor(sheetUri);
-    if (!relationships
-        .byType(RelationshipTypes.drawing)
-        .any((link) => link.targetMode == RelationshipTargetMode.internal)) {
+    if (part == null ||
+        part.contentType != OfficeContentTypes.spreadsheetDrawing ||
+        part.length > 1024 * 1024) {
       return const [];
     }
-    final sheet = package.getPart(sheetUri);
-    if (sheet == null) return const [];
     try {
-      final id =
-          XmlDocument.parse(
-                sheet.readText(),
-                keepRootChild: (_, child) =>
-                    child.namespaceUri == OfficeNamespaces.x &&
-                    child.localName == 'drawing',
-              ).root
-              ?.firstChild('drawing', namespaceUri: OfficeNamespaces.x)
-              ?.getAttribute('id', namespaceUri: OfficeNamespaces.r);
-      final link = id == null ? null : relationships.byId(id);
-      if (link == null ||
-          link.type != RelationshipTypes.drawing ||
-          link.targetMode != RelationshipTargetMode.internal) {
-        return const [];
-      }
-      final part = package.getPart(relationships.resolve(link));
-      if (part == null ||
-          part.contentType != OfficeContentTypes.spreadsheetDrawing ||
-          part.length > 1024 * 1024) {
-        return const [];
-      }
       final root = XmlDocument.parse(
         part.readText(),
         keepRootChild: (_, child) =>

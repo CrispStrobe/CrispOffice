@@ -326,8 +326,7 @@ abstract final class OfficePdfExport {
     var totalPages = 0;
     for (final sheet in printSheets) {
       final printShapes = SheetPrintShape.read(
-        book.package,
-        sheet.sourcePartUri,
+        sheet.sourceDrawingAttachment?.part,
         book.styles?.themeColors ?? const [],
       );
       if (options.useWorksheetPageSetup &&
