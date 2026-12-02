@@ -4161,6 +4161,88 @@ void main() {
     }
   });
 
+  test('fitted Calibri landscape rows project cached heights and borders', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><i/><sz val="8"/><name val="Calibri"/></font>
+  </fonts>
+  <borders count="2"><border/><border><bottom style="thin"/></border></borders>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf xfId="0" fontId="0" borderId="1" applyBorder="1" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Fitted rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.landscape,
+        fitToPage: true,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 430)
+      ..setColumnWidth(1, 430)
+      ..setColumnWidth(2, 430)
+      ..printArea = SmlRange.parse('A1:C7');
+    for (final (row, screen, automatic) in [
+      (0, 30.0, false),
+      (1, 30.0, true),
+      (2, 23.25, true),
+      (3, 15.75, true),
+    ]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(screen),
+        automatic: automatic,
+      );
+    }
+    for (final row in [2, 3]) {
+      sheet.row(row).nativeLayout = (
+        styleIndex: null,
+        customFormat: false,
+        thickTop: false,
+        thickBottom: true,
+      );
+    }
+    for (var row = 0; row < 7; row++) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = 'X'
+        ..styleIndex = row == 4 ? 1 : 0;
+    }
+    sheet.cellA1('B3')
+      ..value = 'A\nB'
+      ..styleIndex = 2
+      ..fontSize = 8;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    expect(pdf.pageCount, 1);
+    final marks = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'X')
+        .toList();
+    expect(marks, hasLength(7));
+    final scale = marks.first.size / 11;
+    expect(scale, closeTo(.75, .001));
+    const heights = [28, 28, 24, 15, 13, 14];
+    for (final (index, height) in heights.indexed) {
+      expect(marks[index + 1].y - marks[index].y, closeTo(height * scale, .01));
+    }
+  });
+
   for (final (titleHeight, otherHeight) in [(19.0, 16.0), (18.75, 15.75)]) {
     test(
       'Calibri projects short row caches and their border inset ($titleHeight)',

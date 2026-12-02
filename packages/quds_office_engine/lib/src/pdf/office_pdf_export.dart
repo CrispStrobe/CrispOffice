@@ -2088,6 +2088,17 @@ abstract final class OfficePdfExport {
         : options.fitOverride == true
         ? 1
         : setup?.fitToHeight ?? 1;
+    final fittedCalibriLandscape =
+        native15PointCalibriGrid &&
+        authoredFit &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.landscape &&
+        fitWidth == 1 &&
+        fitHeight == 1 &&
+        !rtl &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null;
     final snapWidthFitOrigin =
         fit && authoredFit && calibri1495Grid && fitWidth > 0 && fitHeight == 0;
     final snapScaledChartGrid =
@@ -3232,6 +3243,35 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (fittedCalibriLandscape && pixels > 0) {
+        final sourceRow = sheet.rows[row];
+        if (explicitHeight) {
+          final wrappedBottomBorder =
+              automaticHeight &&
+              sourceRow?.nativeLayout?.thickBottom == true &&
+              sourceRow!.cells.values.any(
+                (cell) => cell.hasContent && wraps(cell, cell.asString),
+              );
+          // The whole-point fit projects saved screen rows to the 14-point
+          // Calibri pitch. A wrapped row with a medium bottom rule includes
+          // a separate screen cache for the resolved text block.
+          return wrappedBottomBorder
+              ? points.ceilToDouble()
+              : (points * 14 / 15).roundToDouble();
+        }
+        if (sheet.rows[row - 1]?.nativeLayout?.thickBottom == true &&
+            (sourceRow?.cells.values.any((cell) {
+                  final borders = book.styles?.bordersAt(cell.styleIndex);
+                  return cell.hasContent &&
+                      borders?.top == null &&
+                      borders?.bottom != null;
+                }) ??
+                false)) {
+          // The previous thick boundary covers the first point of the
+          // neighboring row when the row only supplies a thin bottom rule.
+          return 13;
+        }
+      }
       if (scaledCompactCalibriRows && pixels > 0) {
         final refitted = refitCompactCalibriRow(
           row,
@@ -4278,6 +4318,7 @@ abstract final class OfficePdfExport {
           } else if (snapScaledArialOrigin || singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (scaledCompactCalibriRows ||
+              fittedCalibriLandscape ||
               snapScaledChartGrid ||
               (fit && arial12Grid && options.fitOverride == null)) {
             printLeft = (left / scale).ceil() * scale;
@@ -4306,6 +4347,7 @@ abstract final class OfficePdfExport {
                   setup?.centerVertically == false =>
             top.floorToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
+          null when fittedCalibriLandscape => (top / scale).ceil() * scale,
           null when scaledLegacyArialRows || scaledCompactCalibriRows =>
             (top.floor() / scale - 1e-9).ceil() * scale,
           null when useGridOrigin && arial12Grid =>
