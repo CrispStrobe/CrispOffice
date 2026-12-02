@@ -1488,36 +1488,51 @@ class SheetDeserializer {
     }
   }
 
-  static void _readSheetExtras(
-    SmlWorksheet sheet,
-    OpcPackage package,
-    String sheetUri,
+  static ({List<SmlComment> notes, bool isNative}) _readComments(
+    PackagePart part,
   ) {
-    final PackagePart? comments = _sheetCommentsPart(sheet, package, sheetUri);
-    if (comments != null) {
-      final XmlPullReader reader = XmlPullReader(comments.readText());
-      final List<String> authors = <String>[];
-      String? ref;
-      String author = '';
-      while (reader.next()) {
-        if (reader.eventType == XmlEventType.startElement &&
-            reader.localName == 'author') {
+    final reader = XmlPullReader(part.readText());
+    final authors = <String>[];
+    final notes = <SmlComment>[];
+    var isNative = true;
+    var hasAuthors = false;
+    var hasList = false;
+    String? ref;
+    var author = '';
+    while (reader.next()) {
+      if (reader.eventType != XmlEventType.startElement) continue;
+      final nativeNamespace = reader.namespaceUri == OfficeNamespaces.x;
+      switch (reader.localName) {
+        case 'comments':
+          isNative = isNative && nativeNamespace && reader.depth == 1;
+        case 'authors':
+          hasAuthors = nativeNamespace && reader.depth == 2;
+        case 'commentList':
+          hasList = hasAuthors && nativeNamespace && reader.depth == 2;
+        case 'author':
+          isNative =
+              isNative && nativeNamespace && hasAuthors && reader.depth == 3;
           authors.add(_readText(reader));
-        } else if (reader.eventType == XmlEventType.startElement &&
-            reader.localName == 'comment') {
+        case 'comment':
+          isNative = isNative && ref == null;
           ref = reader.getAttribute('ref');
-          // OOXML stores an index into <authors>; older generators wrote the
-          // name directly, so accept both shapes on import.
-          final String? authorId = reader.getAttribute('authorId');
-          final int? index = int.tryParse(authorId ?? '');
-          final String? name = reader.getAttribute('author');
-          author = index != null && index >= 0 && index < authors.length
-              ? authors[index]
-              : (name ?? '');
-        } else if (reader.eventType == XmlEventType.startElement &&
-            reader.localName == 'text' &&
-            ref != null) {
-          sheet.comments.add(
+          // Older generators wrote the author directly on the comment.
+          final index = int.tryParse(reader.getAttribute('authorId') ?? '');
+          final name = reader.getAttribute('author');
+          final indexedAuthor =
+              index != null && index >= 0 && index < authors.length;
+          author = indexedAuthor ? authors[index] : (name ?? '');
+          isNative =
+              isNative &&
+              nativeNamespace &&
+              hasList &&
+              reader.depth == 3 &&
+              ref != null &&
+              indexedAuthor &&
+              name == null;
+        case 'text' when ref != null:
+          isNative = isNative && nativeNamespace && reader.depth == 4;
+          notes.add(
             SmlComment(
               ref: SmlCellRef.parse(ref),
               text: _readText(reader),
@@ -1525,9 +1540,21 @@ class SheetDeserializer {
             ),
           );
           ref = null;
-        }
       }
     }
+    return (
+      notes: notes,
+      isNative: isNative && hasAuthors && hasList && ref == null,
+    );
+  }
+
+  static void _readSheetExtras(
+    SmlWorksheet sheet,
+    OpcPackage package,
+    String sheetUri,
+  ) {
+    final comments = _sheetCommentsPart(sheet, package, sheetUri);
+    if (comments != null) sheet.comments.addAll(_readComments(comments).notes);
     final PackagePart? tables = package.getPart(
       '/xl/tables${sheet.sheetId}.xml',
     );
@@ -1765,7 +1792,7 @@ class SheetSerializer {
     return package;
   }
 
-  static void _writeSheetExtras(
+  static void _writeSheetComments(
     SmlWorksheet sheet,
     OpcPackage package, {
     required PackagePart? commentsPart,
@@ -1773,6 +1800,14 @@ class SheetSerializer {
     final sheetUri = sheet.sourcePartUri!;
     final relationships = package.relationshipsFor(sheetUri);
     final commentsLink = relationships.firstByType(RelationshipTypes.comments);
+    if (commentsPart != null &&
+        commentsLink != null &&
+        relationships.resolve(commentsLink) == commentsPart.uri) {
+      final (:notes, :isNative) = SheetDeserializer._readComments(commentsPart);
+      // Reusing an unchanged part keeps native rich runs and identifiers.
+      // An edit falls through to the writer, which splits shared ownership.
+      if (isNative && _sameComments(notes, sheet.comments)) return;
+    }
     final legacyPart = package.getPart('/xl/comments${sheet.sheetId}.xml');
     // A new sheet or removal of an authored link can expose an unrelated
     // legacy-named part as the fallback on the next import. Keep a distinct
@@ -1861,6 +1896,29 @@ class SheetSerializer {
         package.deletePart(commentsPart.uri);
       }
     }
+  }
+
+  static bool _sameComments(List<SmlComment> saved, List<SmlComment> current) {
+    if (saved.length != current.length) return false;
+    for (var index = 0; index < saved.length; index++) {
+      final before = saved[index];
+      final after = current[index];
+      if (before.ref.col != after.ref.col ||
+          before.ref.row != after.ref.row ||
+          before.text != after.text ||
+          before.author != after.author) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static void _writeSheetExtras(
+    SmlWorksheet sheet,
+    OpcPackage package, {
+    required PackagePart? commentsPart,
+  }) {
+    _writeSheetComments(sheet, package, commentsPart: commentsPart);
     if (sheet.tables.isNotEmpty) {
       final XmlWriter w = XmlWriter();
       w.writeStartDocument();
