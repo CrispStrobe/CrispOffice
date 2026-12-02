@@ -11,6 +11,9 @@ struct MailOcrHelperMain {
     guard responseDescriptor >= 0, null >= 0 else { return }
     guard dup2(null, STDOUT_FILENO) >= 0, dup2(null, STDERR_FILENO) >= 0 else { return }
     close(null)
+    // The pinned Metal backend can abort during archive serialization in an
+    // inherited macOS sandbox. Keep GPU inference and skip the disk archive.
+    setenv("GGML_METAL_PIPELINE_CACHE_DISABLE", "1", 1)
     let response = FileHandle(fileDescriptor: responseDescriptor, closeOnDealloc: true)
     let frameworks = URL(fileURLWithPath: CommandLine.arguments[0])
       .deletingLastPathComponent().deletingLastPathComponent()
