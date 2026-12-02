@@ -84,7 +84,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('received PNG opens in the reader and exports its original bytes', (
+  testWidgets('generic PNG opens in the reader and exports original bytes', (
     tester,
   ) async {
     final directory = (await tester.runAsync(
@@ -101,7 +101,7 @@ void main() {
       attachments: [
         MailAttachment(
           partPath: '2',
-          mediaType: 'image/png',
+          mediaType: 'application/octet-stream',
           displayName: 'photo.png',
           content: MailBytes(bytes),
         ),

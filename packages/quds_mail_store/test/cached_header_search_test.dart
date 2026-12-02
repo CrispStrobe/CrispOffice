@@ -52,10 +52,12 @@ MailHeaderRecord _header(
 final class _ReadProbe extends QueryInterceptor {
   bool bodyRead = false;
   bool oversizedTransferred = false;
+  int attachmentBlobReads = 0;
 
   void reset() {
     bodyRead = false;
     oversizedTransferred = false;
+    attachmentBlobReads = 0;
   }
 
   @override
@@ -64,6 +66,9 @@ final class _ReadProbe extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) async {
+    if (statement.contains('SELECT b.data FROM blobs b JOIN blob_refs r')) {
+      attachmentBlobReads++;
+    }
     bodyRead |=
         RegExp(r'\bblobs\b|\bdrafts\b|\boutbox\b').hasMatch(statement) ||
         (statement.contains('cached_messages') &&
@@ -738,11 +743,24 @@ void main() {
     database.execute('DELETE FROM cached_attachment_search');
     await store.close();
     store = await open();
+    probe.reset();
     expect(await matches('filename:budget'), [header.id.value]);
+    expect(probe.attachmentBlobReads, 0);
     expect(await matches('attachment:aurora'), [header.id.value]);
+    expect(probe.attachmentBlobReads, greaterThan(0));
+    probe.reset();
     expect(await matches('attachment:"office contract clause"'), [
       header.id.value,
     ]);
+    expect(probe.attachmentBlobReads, 0);
+    expect(
+      database.select('SELECT message FROM cached_attachment_search'),
+      isEmpty,
+    );
+    await saveView([header, _header(2)], revision: 1);
+    probe.reset();
+    expect(await matches('attachment:aurora'), [header.id.value]);
+    expect(probe.attachmentBlobReads, greaterThan(0));
 
     await cache(2, [part('Replacement.txt', 'text/plain', 'New content')]);
     expect(await matches('filename:budget OR attachment:aurora'), isEmpty);

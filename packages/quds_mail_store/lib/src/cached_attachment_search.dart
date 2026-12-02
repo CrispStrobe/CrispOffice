@@ -10,6 +10,7 @@ class _CachedAttachmentProjection {
   static const maxInputBytes = 256 * 1024;
   static const maxNameUnits = 32768;
   static const maxTextUnits = 65536;
+  static const maxLegacyProjections = 32;
 
   final names = StringBuffer();
   final text = StringBuffer();
@@ -92,6 +93,8 @@ extension _CachedAttachmentSearch on SqliteMailRepository {
         : "CASE WHEN a.names IS NOT NULL THEN '' END";
     final rows = await _rows(
       'SELECT '
+      "CASE WHEN typeof(c.raw_hash)='text' AND "
+      'length(CAST(c.raw_hash AS BLOB))=64 THEN c.raw_hash END AS cached_hash, '
       "CASE WHEN typeof(a.names)='text' AND length(CAST(a.names AS BLOB))<=98304 "
       'THEN a.names END AS names, '
       '$contentColumn AS content '
@@ -112,6 +115,20 @@ extension _CachedAttachmentSearch on SqliteMailRepository {
       return (
         names: names,
         content: includeContent ? content : '',
+        readLegacy: false,
+      );
+    }
+
+    final digest = indexed.readNullable<String>('cached_hash');
+    final key = digest == null ? null : (account.value, id.value, digest);
+    // Keep searches read-only and bound the lifetime of decrypted projections.
+    // A profile mutation or close invalidates this cache with the search revision.
+    final previous = _legacyAttachmentProjections.remove(key);
+    if (key != null && previous != null) {
+      _legacyAttachmentProjections[key] = previous;
+      return (
+        names: previous.names,
+        content: includeContent ? previous.content : '',
         readLegacy: false,
       );
     }
@@ -147,6 +164,16 @@ extension _CachedAttachmentSearch on SqliteMailRepository {
         expectedHash: part.hash,
       );
     }
-    return projection.finish(readLegacy: true);
+    final result = projection.finish(readLegacy: true);
+    if (includeContent && key != null && !_closed) {
+      if (_legacyAttachmentProjections.length >=
+          _CachedAttachmentProjection.maxLegacyProjections) {
+        _legacyAttachmentProjections.remove(
+          _legacyAttachmentProjections.keys.first,
+        );
+      }
+      _legacyAttachmentProjections[key] = result;
+    }
+    return result;
   }
 }

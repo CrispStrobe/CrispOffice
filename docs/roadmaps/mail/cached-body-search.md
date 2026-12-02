@@ -75,7 +75,11 @@ Markdown, JSON, XML, inert HTML, supported OOXML and OpenDocument files, and
 PDFs with embedded text.
 Newly cached messages update the index
 with the cached body. An attachment search can also read a bounded set of
-eligible text parts from older caches. Queries do not download missing parts.
+eligible text parts from older caches. The repository keeps up to 32 decoded
+projections in memory so repeated queries can reuse the same data. The
+projections are scoped to the account, message and cached digest and are
+cleared on profile mutations or close. Search stays read-only and queries do
+not download missing parts.
 PDF indexing reads bounded page text. Scanned, encrypted, damaged, and
 out-of-budget PDFs remain searchable by name. OCR remains on the roadmap.
 
@@ -216,5 +220,7 @@ References: [SQLite checkpoint modes](https://www.sqlite.org/pragma.html#pragma_
 and [Darwin atomic rename](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/rename.2.html).
 
 Received attachments now expose their actions directly on short lists. Image
-and PDF previews use decoded MIME bytes in the message reader. Original
+and PDF previews use decoded MIME bytes in the message reader. Supported
+image filenames open in the reader even when the provider supplies a generic
+`application/octet-stream` media type. Original
 attachments can be exported through the existing file and folder pickers.

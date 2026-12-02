@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:quds_office_editor/quds_office_editor.dart'
     show PdfViewerController, QudsPdfViewer;
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -209,15 +210,27 @@ class _StudioMailMessageViewState extends State<StudioMailMessageView> {
     );
   }
 
-  static bool _imagePreviewAvailable(MailAttachment attachment) =>
-      attachment.content.length <= 8 * 1024 * 1024 &&
-      const {
-        'image/png',
-        'image/jpeg',
-        'image/gif',
-        'image/webp',
-        'image/bmp',
-      }.contains(attachment.mediaType.split(';').first.trim().toLowerCase());
+  static bool _imagePreviewAvailable(MailAttachment attachment) {
+    if (attachment.content.length > 8 * 1024 * 1024) return false;
+    final type = attachment.mediaType.split(';').first.trim().toLowerCase();
+    if (type == 'application/octet-stream') {
+      return const {
+        '.png',
+        '.jpg',
+        '.jpeg',
+        '.gif',
+        '.webp',
+        '.bmp',
+      }.contains(p.extension(attachment.displayName).toLowerCase());
+    }
+    return const {
+      'image/png',
+      'image/jpeg',
+      'image/gif',
+      'image/webp',
+      'image/bmp',
+    }.contains(type);
+  }
 
   static bool _pdfPreviewAvailable(MailAttachment attachment) =>
       attachment.content.length <= 16 * 1024 * 1024 &&

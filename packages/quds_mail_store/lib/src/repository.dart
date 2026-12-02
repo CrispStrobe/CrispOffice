@@ -47,6 +47,8 @@ final class SqliteMailRepository
   final Map<(String, String), String> _interrupted = {};
   final Object _flagJournalOwner = Object();
   final Object _cachedSearchOwner = Object();
+  final Map<(String, String, String), _AttachmentProjection>
+  _legacyAttachmentProjections = {};
   Object _cachedSearchRevision = Object();
   bool _closed = false;
 
@@ -120,6 +122,7 @@ final class SqliteMailRepository
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _legacyAttachmentProjections.clear();
     await _db.close();
   }
 
@@ -229,6 +232,7 @@ final class SqliteMailRepository
 
   void _notify() {
     _cachedSearchRevision = Object();
+    _legacyAttachmentProjections.clear();
     _db.notifyUpdates({const TableUpdate('mail_domain')});
   }
 
