@@ -128,6 +128,63 @@ void main() {
     },
   );
 
+  test(
+    'retains authored row-height spelling through saves and edits',
+    () async {
+      const uri = '/xl/worksheets/sheet1.xml';
+      final initial = SmlWorkbook();
+      initial.firstSheet.cellA1('A2').value = 'Manual';
+      initial.firstSheet.cellA1('A4').value = 'Automatic';
+      final source = SheetSerializer().write(initial);
+      final part = source.getPart(uri)!;
+      part.writeText(
+        part
+            .readText()
+            .replaceFirst(
+              '<row r="2">',
+              '<row r="2" ht="24.9" customHeight="1">',
+            )
+            .replaceFirst('<row r="4">', '<row r="4" ht="24.900">'),
+      );
+      final book = await OfficeIsolateOpen.workbook(source.save());
+      final sheet = book.firstSheet;
+
+      Future<List<(String?, String?, String?)>> savedHeights() async {
+        final saved = OpcPackage.openBytes(
+          await OfficeIsolateSave.workbook(book),
+        );
+        final rows = XmlDocument.parse(
+          saved.getPart(uri)!.readText(),
+        ).root!.firstChild('sheetData')!.childrenNamed('row');
+        return [
+          for (final row in rows)
+            (
+              row.getAttribute('r'),
+              row.getAttribute('ht'),
+              row.getAttribute('customHeight'),
+            ),
+        ];
+      }
+
+      expect(await savedHeights(), [('2', '24.9', '1'), ('4', '24.900', null)]);
+      final original = sheet.captureRowHeight(3);
+      sheet.setRowHeight(3, 48);
+      expect(await savedHeights(), [('2', '24.9', '1'), ('4', '36.0', '1')]);
+
+      final resized = {
+        for (final row in sheet.rowHeights.keys)
+          row: sheet.captureRowHeight(row),
+      };
+      final authored = sheet.captureAuthoredRowHeights();
+      sheet.insertRows(0);
+      expect(await savedHeights(), [('3', '24.9', '1'), ('5', '36.0', '1')]);
+      sheet.deleteRows(0);
+      sheet.restoreRowHeights(resized, authoredAttributes: authored);
+      sheet.restoreRowHeight(3, original);
+      expect(await savedHeights(), [('2', '24.9', '1'), ('4', '24.900', null)]);
+    },
+  );
+
   test('absent, empty and space-only formula caches stay distinct', () {
     final book = SmlWorkbook();
     book.firstSheet.cellA1('A1')

@@ -1017,14 +1017,43 @@ class SmlWorksheet {
   /// Stored row heights in CSS pixels, keyed by 0-based row index.
   final Map<int, double> rowHeights;
   final Map<int, double> _importedAutomaticRowHeights = {};
+  final Map<int, ({double pixels, String attribute})> _authoredRowHeights = {};
 
   /// Retains a native height cache separately from manually sized rows.
-  void importRowHeight(int row, double pixels, {required bool automatic}) {
-    rowHeights[row] = pixels;
-    if (automatic) {
-      _importedAutomaticRowHeights[row] = pixels;
-    } else {
-      _importedAutomaticRowHeights.remove(row);
+  void importRowHeight(
+    int row,
+    double pixels, {
+    required bool automatic,
+    String? authoredAttribute,
+  }) {
+    restoreRowHeight(row, (pixels: pixels, automatic: automatic));
+    _authoredRowHeights.remove(row);
+    _rememberAuthoredRowHeight(row, authoredAttribute);
+  }
+
+  /// The original XLSX height in points while its pixel projection remains in use.
+  String? authoredRowHeightAttribute(int row) {
+    final authored = _authoredRowHeights[row];
+    return authored != null && authored.pixels == rowHeights[row]
+        ? authored.attribute
+        : null;
+  }
+
+  /// Captures authored dimensions for structural history, including original
+  /// values that a later resize undo could restore.
+  Map<int, String> captureAuthoredRowHeights() => {
+    for (final entry in _authoredRowHeights.entries)
+      entry.key: entry.value.attribute,
+  };
+
+  void _rememberAuthoredRowHeight(int row, String? attribute) {
+    if (attribute == null) return;
+    final points = double.tryParse(attribute);
+    if (points != null && points.isFinite && points >= 0) {
+      _authoredRowHeights[row] = (
+        pixels: rowHeightFromExcel(points),
+        attribute: attribute,
+      );
     }
   }
 
@@ -1041,19 +1070,34 @@ class SmlWorksheet {
   /// Restores a row height after undo or a canceled resize.
   void restoreRowHeight(int row, SmlRowHeightSnapshot snapshot) {
     final pixels = snapshot.pixels;
-    if (pixels != null) {
-      importRowHeight(row, pixels, automatic: snapshot.automatic);
-    } else {
+    if (pixels == null) {
       rowHeights.remove(row);
+    } else {
+      rowHeights[row] = pixels;
+    }
+    if (pixels != null && snapshot.automatic) {
+      _importedAutomaticRowHeights[row] = pixels;
+    } else {
       _importedAutomaticRowHeights.remove(row);
     }
   }
 
   /// Replaces the stored heights after a structural sheet edit is undone.
-  void restoreRowHeights(Map<int, SmlRowHeightSnapshot> snapshots) {
+  void restoreRowHeights(
+    Map<int, SmlRowHeightSnapshot> snapshots, {
+    Map<int, String>? authoredAttributes,
+  }) {
     rowHeights.clear();
     _importedAutomaticRowHeights.clear();
     snapshots.forEach(restoreRowHeight);
+    if (authoredAttributes != null) {
+      _authoredRowHeights.clear();
+      authoredAttributes.forEach(_rememberAuthoredRowHeight);
+    } else {
+      _authoredRowHeights.removeWhere(
+        (row, authored) => authored.pixels != rowHeights[row],
+      );
+    }
   }
 
   /// Merged cell rectangles (`mergeCells`).
@@ -1410,6 +1454,8 @@ class SmlWorksheet {
       return;
     }
     _importedAutomaticRowHeights.remove(row);
+    // Keep the original attribute available for resize undo. The exporter
+    // uses it only when the stored height matches the original projection.
     final double v = px.clamp(minRowHeightPx, maxRowHeightPx);
     if ((v - effectiveDefaultRowHeightPx).abs() < 0.5) {
       rowHeights.remove(row);
@@ -1720,6 +1766,7 @@ class SmlWorksheet {
       ..addAll(next);
     _shiftKeyedMap(rowHeights, index, count, remove: false);
     _shiftKeyedMap(_importedAutomaticRowHeights, index, count, remove: false);
+    _shiftKeyedMap(_authoredRowHeights, index, count, remove: false);
     _shiftMerges(row: true, index: index, count: count, remove: false);
   }
 
@@ -1759,6 +1806,7 @@ class SmlWorksheet {
       ..addAll(next);
     _shiftKeyedMap(rowHeights, index, count, remove: true);
     _shiftKeyedMap(_importedAutomaticRowHeights, index, count, remove: true);
+    _shiftKeyedMap(_authoredRowHeights, index, count, remove: true);
     _shiftMerges(row: true, index: index, count: count, remove: true);
   }
 

@@ -1143,7 +1143,8 @@ class SheetDeserializer {
           reader.localName == 'row') {
         final int r = (int.tryParse(reader.getAttribute('r') ?? '1') ?? 1) - 1;
         if (r >= 0 && r < SmlWorksheet.excelRowCount) {
-          final ht = double.tryParse(reader.getAttribute('ht') ?? '');
+          final authoredHeight = reader.getAttribute('ht');
+          final ht = double.tryParse(authoredHeight ?? '');
           if (ht != null &&
               ht.isFinite &&
               ht >= 0 &&
@@ -1152,6 +1153,7 @@ class SheetDeserializer {
               r,
               SmlWorksheet.rowHeightFromExcel(ht),
               automatic: !_readBoolean(reader.getAttribute('customHeight')),
+              authoredAttribute: authoredHeight,
             );
           }
           if (_readBoolean(reader.getAttribute('hidden'))) {
@@ -2467,7 +2469,11 @@ class SheetSerializer {
       }
       final double? ht = sheet.rowHeights[r];
       if (ht != null) {
-        w.writeAttribute('ht', '${SmlWorksheet.rowHeightToExcel(ht)}');
+        w.writeAttribute(
+          'ht',
+          sheet.authoredRowHeightAttribute(r) ??
+              '${SmlWorksheet.rowHeightToExcel(ht)}',
+        );
         if (!sheet.hasImportedAutomaticRowHeight(r)) {
           w.writeAttribute('customHeight', '1');
         }
