@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import PDFKit
 
 /// Owns one CrispEmbed context on a serial queue. Only encoded image/PDF
 /// bytes and a verified model path cross the recognition boundary.
@@ -87,11 +88,16 @@ final class MailOcrWorker {
       guard let provider = CGDataProvider(data: bytes as CFData),
             let document = CGPDFDocument(provider),
             !document.isEncrypted, document.numberOfPages > 0 else { return nil }
+      let textDocument = PDFDocument(data: bytes)
       var pages: [String] = []
       for index in 1...min(3, document.numberOfPages) {
-        guard let page = document.page(at: index),
-              let image = Self.rasterize(page) else { continue }
-        if let pageText = text(from: image, modelPath: modelPath) { pages.append(pageText) }
+        if let pageText = Self.embeddedText(textDocument?.page(at: index - 1)) {
+          pages.append(pageText)
+        } else if let page = document.page(at: index),
+                  let image = Self.rasterize(page),
+                  let pageText = text(from: image, modelPath: modelPath) {
+          pages.append(pageText)
+        }
         if pages.reduce(0, { $0 + $1.utf16.count }) >= Self.maxTextUnits { break }
       }
       return Self.bounded(pages.joined(separator: "\n"))
@@ -111,6 +117,18 @@ final class MailOcrWorker {
             kCGImageSourceThumbnailMaxPixelSize: Self.longestSide,
           ] as CFDictionary) else { return nil }
     return text(from: thumbnail, modelPath: modelPath)
+  }
+
+  private static func embeddedText(_ page: PDFPage?) -> String? {
+    guard let text = page?.string else { return nil }
+    let prefix = String(text.unicodeScalars.prefix(maxTextUnits))
+    var readable = 0
+    // A short page number or repeated replacement glyph should still allow OCR.
+    for scalar in prefix.unicodeScalars where CharacterSet.alphanumerics.contains(scalar) {
+      readable += 1
+      if readable == 24 { return bounded(prefix) }
+    }
+    return nil
   }
 
   private static func rasterize(_ page: CGPDFPage) -> CGImage? {

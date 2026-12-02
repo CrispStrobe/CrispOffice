@@ -132,7 +132,10 @@ separate lifecycles.
    and opt-out cancel the active scan. Automatic scheduling of whole-account
    backfill and additional platforms remain separate increments.
    The initial local fixtures recovered text from a PNG and an image-only
-   PDF. OCR can take minutes on a busy M1, so it remains off the read path.
+   PDF. The worker now reuses embedded text on pages with at least 24
+   alphanumeric characters in the bounded prefix and rasterizes sparse or
+   image-only pages. It keeps the three-page limit for both paths. OCR can
+   take minutes on a busy M1, so it remains off the read path.
 4. Let the signed native CrispSorter app request account-scoped search and
    snippets through a revocable XPC grant while CrispOffice is open. Verify
    the caller's signing requirement against its audit identity and check
@@ -140,6 +143,37 @@ separate lifecycles.
    provider credentials private to CrispOffice. Test grant revocation and
    cross-account isolation with signed Debug, Developer ID and TestFlight
    builds before enabling the integration.
+
+### OCR model qualification
+
+The Mail Downloads catalog offers LightOnOCR 2 Q4_K (654,593,120 bytes) with
+CrispEmbed 0.17.19. It is the only selectable model in the current app.
+[Pinned LightOnOCR artifact](https://huggingface.co/cstr/lightonocr-GGUF/tree/f7c097777d5e971df3813e6b28a4ab5647553ffd)
+
+PP-OCRv6 Small is the candidate for faster printed-text indexing. Its F16
+detector and recognizer total 15,963,776 bytes. A macOS ARM64 probe with the
+same CrispEmbed release recovered both fixture lines exactly
+(`Invoice Aurora 7421` and `Überweisung am 2. Dezember`). Aligned input on the
+M1 took 4.29 seconds for the first pass and 2.12 seconds for the next pass,
+plus 0.69 seconds for model loading. These timings apply to the two-line
+fixture.
+[Pinned detector](https://huggingface.co/cstr/PP-OCRv6-small-det-GGUF/tree/a4d2cee6b6370e6219cbccc41ca8757fd9092145),
+[pinned recognizer](https://huggingface.co/cstr/PP-OCRv6_small_rec-GGUF/tree/7bcdd84946a8046c40fab8c383b274ca2cdf04d9)
+
+The lower-level detector's default graph asserted on an unaligned 640 by
+200 RGB buffer. A 640 by 224 buffer worked with the default graph. The
+file-based CrispEmbed path already aligns the detector input to a 32-pixel
+stride and maps the boxes back before cropping. The in-memory adapter needs
+the same geometry contract and a stable interface before enabling this
+model in Downloads. The next qualification should cover scanned A4 pages,
+rotation, reading order, small text and language coverage, then install
+both model files as one verified package.
+
+`packages/quds_office_editor/example/tool/test_macos_ppocrv6.cpp` reproduces
+the two-line test with the release's `ppocrv6_det.h`, `ppocrv6_ocr.h`,
+and `ocr_crop.h`, the pinned macOS dylibs, the two weights, and an 8-bit RGB
+P6 fixture with dimensions divisible by 32. The PDF fast path has a
+separate native fixture in `test_macos_ocr_pdf.swift`.
 
 References: [Apple Keychain guidance](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains),
 [Apple code-signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
