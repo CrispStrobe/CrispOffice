@@ -5,6 +5,7 @@ import 'studio_font_pack_host.dart';
 
 import 'studio_arabic_morph_host.dart';
 import 'studio_hunspell_host.dart';
+import 'studio_ocr_model.dart';
 import 'studio_spacy_host.dart';
 
 /// What a downloadable language package does; drives the leading icon.
@@ -15,6 +16,7 @@ enum StudioDownloadKind {
   analysis,
   entities,
   fonts,
+  ocr,
 }
 
 /// The state a package row shows in its status chip.
@@ -35,7 +37,7 @@ enum StudioDownloadState {
 
 /// Which existing review dialog shows source, files, SHA-256 and licence and
 /// performs the explicit install.
-enum StudioDownloadReview { dictionaries, analysis, fontPack }
+enum StudioDownloadReview { dictionaries, analysis, fontPack, ocr }
 
 /// One downloadable package, read from the hosts. The Language downloads
 /// overview lists exactly these; the review dialogs install them.
@@ -185,6 +187,7 @@ List<StudioDownloadItem> studioDownloadCatalog({
   required StudioArabicMorphHost morphology,
   required StudioSpacyHost spacy,
   StudioFontPackHost? fontPacks,
+  StudioOcrModel? ocrModel,
   StudioDownloadActivity? activity,
 }) {
   final items = <StudioDownloadItem>[];
@@ -406,11 +409,29 @@ List<StudioDownloadItem> studioDownloadCatalog({
       ),
     );
   }
+  if (ocrModel?.available ?? false) {
+    items.add(
+      item(
+        id: studioOcrModelId,
+        kind: StudioDownloadKind.ocr,
+        language: studioOcrGroup,
+        title: studioOcrModelTitle,
+        bytes: studioOcrModelBytes,
+        licence: 'Apache 2.0',
+        licenceUrl: Uri.parse('https://www.apache.org/licenses/LICENSE-2.0'),
+        review: StudioDownloadReview.ocr,
+        installed: ocrModel!.installed,
+        note: StudioDownloadNote.modelFilesOnly,
+        remove: ocrModel.remove,
+      ),
+    );
+  }
   return items;
 }
 
 /// The group key of open font packs; listed after every language.
 const studioFontGroup = 'fonts';
+const studioOcrGroup = 'ocr';
 
 /// Display order of language groups; others follow alphabetically.
 const studioDownloadLanguageOrder = <String>['ar', 'de', 'en', 'fr'];

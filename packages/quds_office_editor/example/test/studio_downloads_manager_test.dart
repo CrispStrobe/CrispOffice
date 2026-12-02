@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:quds_office_studio/main.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/crisp_office_sample.dart';
 import 'package:quds_office_studio/studio_downloads_manager.dart';
+import 'package:quds_office_studio/studio_ocr_model.dart';
 import 'package:quds_office_studio/studio_hunspell_host.dart';
 import 'package:quds_office_studio/studio_arabic_morph_host.dart';
 import 'package:quds_office_studio/studio_spacy_host.dart';
@@ -17,6 +19,35 @@ import 'package:quds_office_studio/studio_spacy_host_native.dart';
 import 'package:quds_office_studio/suite_workspace.dart';
 import 'package:quds_proofing_spacy/quds_proofing_spacy_install.dart'
     show SpacyPackageInstaller;
+
+class _Ocr extends StudioOcrModel {
+  int installs = 0;
+  @override
+  bool get available => true;
+  @override
+  bool get installed => installs > 0;
+  @override
+  bool get busy => false;
+  @override
+  Future<void> refresh() async {}
+  @override
+  Future<void> install(void Function(int, int) progress) async {
+    installs++;
+    progress(100, 100);
+    notifyListeners();
+  }
+
+  @override
+  void cancel() {}
+  @override
+  Future<void> remove() async {}
+  @override
+  Future<String?> recognize(
+    Uint8List bytes, {
+    required bool pdf,
+    Object? owner,
+  }) async => null;
+}
 
 class _Dictionaries extends StudioHunspellHost {
   final calls = <String>[];
@@ -147,6 +178,46 @@ class _Models extends StudioSpacyHost {
 }
 
 void main() {
+  testWidgets('OCR shares Downloads and waits for explicit model approval', (
+    tester,
+  ) async {
+    final ocr = _Ocr();
+    addTearDown(ocr.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudioDownloadsManager(
+            hunspell: _Dictionaries(),
+            morphology: _Morphology(),
+            spacy: _Models(),
+            ocrModel: ocr,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final install = find.byKey(
+      const ValueKey('download-lightonocr-2-q4-install'),
+    );
+    expect(install, findsOneWidget);
+    expect(
+      find.byKey(ValueKey('download-${ayaspellArabic.id}-remove')),
+      findsOneWidget,
+    );
+    expect(ocr.installs, 0);
+    await tester.ensureVisible(install);
+    await tester.tap(install);
+    await tester.pumpAndSettle();
+    expect(find.textContaining(studioOcrModelSha256), findsOneWidget);
+    expect(ocr.installs, 0);
+    await tester.tap(find.text('Install $studioOcrModelTitle'));
+    await tester.pumpAndSettle();
+    expect(ocr.installs, 1);
+    expect(
+      find.byKey(const ValueKey('download-lightonocr-2-q4-remove')),
+      findsOneWidget,
+    );
+  });
   test('English sample language survives DOCX export and import', () {
     final document = CrispOfficeSample.build();
     expect(document.proofingLanguage, 'en-GB');

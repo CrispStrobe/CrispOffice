@@ -11,6 +11,7 @@ import 'studio_font_pack_host.dart';
 import 'studio_font_pack_setup.dart';
 import 'studio_hunspell_host.dart';
 import 'studio_hunspell_setup.dart';
+import 'studio_ocr_model.dart';
 import 'studio_spacy_host.dart';
 import 'studio_spacy_setup.dart';
 import 'studio_strings.dart';
@@ -40,6 +41,7 @@ Future<void> showStudioDownloadsManager(
         morphology: studioArabicMorphHost,
         spacy: studioSpacyHost,
         fontPacks: fontPacks ?? studioFontPackHost,
+        ocrModel: studioOcrModel,
       ),
     ),
   );
@@ -57,6 +59,7 @@ class StudioDownloadsManager extends StatefulWidget {
     this.languages = const <String>{},
     this.language = StudioLanguage.en,
     this.fontPacks,
+    this.ocrModel,
     this.activity,
     this.openLicence,
   });
@@ -67,6 +70,7 @@ class StudioDownloadsManager extends StatefulWidget {
 
   /// Optional open font packs; null keeps the manager language-only (tests).
   final StudioFontPackHost? fontPacks;
+  final StudioOcrModel? ocrModel;
 
   /// The UI language of the dialog's own text.
   final StudioLanguage language;
@@ -100,6 +104,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
     widget.morphology.addListener(_changed);
     widget.spacy.addListener(_changed);
     widget.fontPacks?.addListener(_changed);
+    widget.ocrModel?.addListener(_changed);
     _activity.addListener(_changed);
     unawaited(
       _run(() async {
@@ -108,6 +113,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
           widget.morphology.refresh(),
           widget.spacy.refresh(),
           if (widget.fontPacks case final packs?) packs.refresh(),
+          if (widget.ocrModel case final ocr?) ocr.refresh(),
         ]);
       }),
     );
@@ -119,6 +125,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
     widget.morphology.removeListener(_changed);
     widget.spacy.removeListener(_changed);
     widget.fontPacks?.removeListener(_changed);
+    widget.ocrModel?.removeListener(_changed);
     _activity.removeListener(_changed);
     _scroll.dispose();
     super.dispose();
@@ -143,6 +150,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
   }
 
   Future<void> _review(StudioDownloadItem item) {
+    if (item.review == StudioDownloadReview.ocr) return _reviewOcr(item);
     final fontHost = widget.fontPacks;
     final fontStatus = item.review == StudioDownloadReview.fontPack
         ? fontHost?.statuses
@@ -171,8 +179,39 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
             status: fontStatus!,
             host: fontHost!,
           ),
+          StudioDownloadReview.ocr => const SizedBox.shrink(),
         },
       ),
+    );
+  }
+
+  Future<void> _reviewOcr(StudioDownloadItem item) async {
+    final ocr = widget.ocrModel;
+    if (ocr == null || ocr.busy) return;
+    final strings = StudioDownloadStrings(widget.language);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(item.title),
+        content: SelectableText(
+          '${(item.bytes / (1024 * 1024)).ceil()} MiB · ${item.licence}\n\n'
+          '$studioOcrModelSource\n\nSHA-256\n$studioOcrModelSha256',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(strings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(strings.installLabel(item.title)),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || ocr.busy) return;
+    await _run(
+      () => _activity.track(item.id, cancel: ocr.cancel, download: ocr.install),
     );
   }
 
@@ -265,6 +304,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
       morphology: widget.morphology,
       spacy: widget.spacy,
       fontPacks: widget.fontPacks,
+      ocrModel: widget.ocrModel,
       activity: _activity,
     );
     final titles = <String, String>{
@@ -285,6 +325,9 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
     }
     int rank(String code) {
       if (code == studioFontGroup) {
+        return studioDownloadLanguageOrder.length + 2;
+      }
+      if (code == studioOcrGroup) {
         return studioDownloadLanguageOrder.length + 1;
       }
       final index = studioDownloadLanguageOrder.indexOf(code);
@@ -550,6 +593,7 @@ class StudioDownloadTile extends StatelessWidget {
     StudioDownloadKind.analysis => Icons.manage_search,
     StudioDownloadKind.entities => Icons.label_outline,
     StudioDownloadKind.fonts => Icons.font_download_outlined,
+    StudioDownloadKind.ocr => Icons.document_scanner_outlined,
   };
 
   Widget _leading(ColorScheme scheme) {

@@ -1,0 +1,240 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store_native.dart';
+import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
+import 'package:quds_office_studio/studio_ocr_model.dart';
+import 'package:quds_office_studio/studio_ocr_model_native.dart';
+
+class _Recognizer extends StudioOcrModel {
+  final inputs = <(Uint8List, bool)>[];
+  final called = Completer<void>();
+  final output = Completer<String>();
+  @override
+  bool get available => true;
+  @override
+  bool get installed => true;
+  @override
+  bool get busy => false;
+  @override
+  Future<void> refresh() async {}
+  @override
+  Future<void> install(void Function(int, int) progress) async {}
+  @override
+  void cancel() {}
+  @override
+  Future<void> remove() async {}
+
+  @override
+  Future<String?> recognize(
+    Uint8List bytes, {
+    required bool pdf,
+    Object? owner,
+  }) {
+    inputs.add((bytes, pdf));
+    if (!called.isCompleted) called.complete();
+    return output.future;
+  }
+}
+
+T _success<T>(MailResult<T> result) => (result as MailSuccess<T>).value;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'model download verifies data before publishing and unloads on removal',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'office-ocr-model-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      const channel = MethodChannel('test/office_ocr');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var unloaded = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'available':
+            return true;
+          case 'unload':
+            unloaded = true;
+            return null;
+          case 'recognize':
+            expect(call.arguments['bytes'], [5, 6]);
+            expect(call.arguments['pdf'], isTrue);
+            return 'recognized';
+          default:
+            throw StateError('Unexpected method');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final good = utf8.encode('model weights');
+      var transfer = List<int>.filled(good.length, 0);
+      final model = NativeStudioOcrModel(
+        directory: () async => directory,
+        channel: channel,
+        client: () =>
+            MockClient((request) async => http.Response.bytes(transfer, 200)),
+        source: Uri.https('example.test', '/model'),
+        bytes: good.length,
+        digest: sha256.convert(good).toString(),
+        supported: () => true,
+      );
+      addTearDown(model.dispose);
+      await model.refresh();
+      expect(model.available, isTrue);
+      expect(model.installed, isFalse);
+      await expectLater(model.install((_, _) {}), throwsStateError);
+      expect(model.installed, isFalse);
+      final models = Directory('${directory.path}/ocr-models');
+      expect(await models.list().toList(), isEmpty);
+
+      transfer = good;
+      await model.install((_, _) => model.cancel());
+      expect(model.installed, isFalse);
+      expect(await models.list().toList(), isEmpty);
+      final progress = <int>[];
+      await model.install((received, total) {
+        expect(total, good.length);
+        progress.add(received);
+      });
+      expect(progress.last, good.length);
+      expect(model.installed, isTrue);
+      await model.refresh();
+      expect(model.installed, isTrue);
+      expect(
+        await model.recognize(Uint8List.fromList([5, 6]), pdf: true),
+        'recognized',
+      );
+      await model.remove();
+      expect(unloaded, isTrue);
+      expect(model.installed, isFalse);
+      expect(await models.list().toList(), isEmpty);
+    },
+  );
+
+  for (final optOutWhileRunning in [false, true]) {
+    test(
+      'cached mail OCR ${optOutWhileRunning ? 'drops stale results' : 'indexes and reuses results'}',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'office-mail-ocr-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final profile = MailProfileId('ocr-fixture', hostId: 'test-office');
+        final account = MailAccountId('ocr-fixture', profile: profile);
+        final repository = _success(
+          await openNativeMailStore(appDirectory: directory, profile: profile),
+        );
+        Future<void> pending = Future<void>.value();
+        Future<T> serialize<T>(Future<T> Function() work) {
+          final next = pending.then((_) => work());
+          pending = next.then<void>(
+            (_) {},
+            onError: (Object _, StackTrace _) {},
+          );
+          return next;
+        }
+
+        addTearDown(() async {
+          await pending;
+          await repository.close();
+        });
+        _success(
+          await repository.createAccount(
+            MailStoreAccount(
+              id: account,
+              provider: MailProviderKind.ews,
+              displayName: 'Fixture',
+            ),
+          ),
+        );
+        final model = _Recognizer();
+        addTearDown(model.dispose);
+        final store = SqliteStudioMailMailboxStore(
+          repository: repository,
+          account: account,
+          serialize: serialize,
+          ocrModel: model,
+        );
+        final header = MailHeaderRecord(
+          id: MailMessageId('message'),
+          remote: MailOpaqueIdentity(
+            account: account,
+            provider: MailProviderKind.ews,
+            value: 'server-message',
+          ),
+          envelope: MailEnvelope(subject: 'Synthetic scan'),
+        );
+        final session = MailAccountSession(account);
+        addTearDown(session.dispose);
+        final lease = session.begin();
+        await store.saveView(
+          MailMailbox(
+            id: MailMailboxId('inbox', account: account),
+            displayName: 'Inbox',
+          ),
+          [header],
+          hasMore: false,
+          lease: lease,
+        );
+        const policy = MailCachePolicy(
+          maxMessages: 100,
+          maxBytes: 16 * 1024 * 1024,
+        );
+        final message = MailMessage(
+          raw: MailBytes(Uint8List.fromList([1, 2])),
+          localId: header.id,
+          remoteIdentity: header.remote,
+          envelope: header.envelope,
+          body: const MailBody(plainText: 'Scan attached'),
+          attachments: [
+            MailAttachment(
+              partPath: '2',
+              mediaType: 'application/octet-stream',
+              displayName: 'scan.pdf',
+              content: MailBytes(Uint8List.fromList([3, 4])),
+            ),
+          ],
+        );
+        await store.cacheMessage(header, message, lease: lease);
+        expect(model.inputs, isEmpty);
+        await store.saveCachePolicyWithOcr(policy, true);
+        // An existing cached message is returned before OCR finishes.
+        expect(await store.loadMessage(header), isNotNull);
+        await model.called.future.timeout(const Duration(seconds: 5));
+        expect(model.inputs.single.$1, [3, 4]);
+        expect(model.inputs.single.$2, isTrue);
+        if (optOutWhileRunning) {
+          await store.saveCachePolicyWithOcr(policy, false);
+          await store.saveCachePolicyWithOcr(policy, true);
+        }
+        model.output.complete('Aurora 7421');
+        final stopwatch = Stopwatch()..start();
+        var hits = (await store.searchCachedHeaders('attachment:aurora')).hits;
+        while (!optOutWhileRunning &&
+            hits.isEmpty &&
+            stopwatch.elapsed < const Duration(seconds: 3)) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          hits = (await store.searchCachedHeaders('attachment:aurora')).hits;
+        }
+        expect(hits, hasLength(optOutWhileRunning ? 0 : 1));
+        if (!optOutWhileRunning) {
+          expect(await store.loadMessage(header), isNotNull);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          expect(model.inputs, hasLength(1));
+        }
+      },
+    );
+  }
+}

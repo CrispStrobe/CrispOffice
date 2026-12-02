@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 
+import 'studio_downloads_manager.dart';
 import 'studio_mail_mailbox_store.dart';
+import 'studio_ocr_model.dart';
 import 'studio_strings.dart';
 
 const _mib = 1024 * 1024;
@@ -36,6 +38,8 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
   MailCacheUsage? _usage;
   bool _retain = true;
   bool _automatic = true;
+  bool? _ocr;
+  bool? _initialOcr;
   bool _busy = true;
   bool _failed = false;
   bool _loaded = false;
@@ -60,6 +64,11 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
     if (!_current) return;
     final usage = await widget.store.loadCacheUsage();
     if (!_current) return;
+    if (widget.store case final StudioMailAttachmentOcrStore store) {
+      _initialOcr = _ocr = await store.loadAttachmentOcrEnabled();
+      await studioOcrModel.refresh();
+      if (!_current) return;
+    }
     _retain = policy.retainBodies;
     _automatic = policy.automaticDownload;
     _messageLimit.text = '${policy.maxMessages}';
@@ -86,16 +95,20 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
   Future<void> _save() async {
     if (!_current || !_form.currentState!.validate()) return;
     await _run(() async {
-      await widget.store.saveCachePolicy(
-        MailCachePolicy(
-          retainBodies: _retain,
-          automaticDownload: _automatic,
-          maxMessages: int.parse(_messageLimit.text),
-          maxBytes: int.parse(_sizeLimit.text) * _mib,
-        ),
+      final policy = MailCachePolicy(
+        retainBodies: _retain,
+        automaticDownload: _automatic,
+        maxMessages: int.parse(_messageLimit.text),
+        maxBytes: int.parse(_sizeLimit.text) * _mib,
       );
+      if (widget.store case final StudioMailAttachmentOcrStore store
+          when _ocr != _initialOcr) {
+        await store.saveCachePolicyWithOcr(policy, _ocr!);
+      } else {
+        await widget.store.saveCachePolicy(policy);
+      }
     });
-    if (_current && !_failed) Navigator.of(context).pop();
+    if (mounted && widget.isCurrent() && !_failed) Navigator.of(context).pop();
   }
 
   Future<void> _clear() async {
@@ -228,6 +241,55 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                         ? null
                         : (value) => setState(() => _automatic = value),
                   ),
+                  if (_ocr != null && (studioOcrModel.available || _ocr!))
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        _text(
+                          'Recognize attachment text',
+                          'Text in Anhängen erkennen',
+                          'التعرّف على نص المرفقات',
+                        ),
+                      ),
+                      subtitle: Text(
+                        _text(
+                          'Recognize text in cached images and scanned PDFs on this device.',
+                          'Text in gespeicherten Bildern und gescannten PDFs auf diesem Gerät erkennen.',
+                          'التعرّف على النص في الصور وملفات PDF الممسوحة المخزنة على هذا الجهاز.',
+                        ),
+                      ),
+                      value: _ocr!,
+                      onChanged:
+                          _busy ||
+                              (!studioOcrModel.installed && !_ocr!) ||
+                              (!_retain && !_ocr!)
+                          ? null
+                          : (value) => setState(() => _ocr = value),
+                    ),
+                  if (_ocr != null &&
+                      studioOcrModel.available &&
+                      !studioOcrModel.installed)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                await showStudioDownloadsManager(
+                                  context,
+                                  language: widget.strings.language,
+                                );
+                                if (_current) setState(() {});
+                              },
+                        child: Text(
+                          _text(
+                            'Download OCR model…',
+                            'OCR-Modell herunterladen…',
+                            'تنزيل نموذج التعرّف الضوئي…',
+                          ),
+                        ),
+                      ),
+                    ),
                   _limit(
                     _messageLimit,
                     _text(

@@ -1,0 +1,143 @@
+import Darwin
+import Foundation
+
+struct MailOcrRequest: Codable {
+  let model: String
+  let pdf: Bool
+}
+
+enum MailOcrProtocol {
+  static let maxBytes = 8 * 1024 * 1024
+  static let maxRequestBytes = 8192
+  static let maxResponseBytes = 16384
+
+  static func read(from stream: FileHandle, limit: Int) throws -> Data? {
+    guard let header = try readExactly(4, from: stream) else { return nil }
+    let count = header.reduce(0) { ($0 << 8) | Int($1) }
+    guard count <= limit else { throw CocoaError(.fileReadCorruptFile) }
+    guard let data = try readExactly(count, from: stream) else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    return data
+  }
+
+  private static func readExactly(_ count: Int, from stream: FileHandle) throws -> Data? {
+    var data = Data()
+    while data.count < count {
+      guard let chunk = try stream.read(upToCount: count - data.count), !chunk.isEmpty else {
+        if data.isEmpty { return nil }
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      data.append(chunk)
+    }
+    return data
+  }
+
+  static func write(_ data: Data, to stream: FileHandle) throws {
+    var count = UInt32(data.count).bigEndian
+    try withUnsafeBytes(of: &count) { try stream.write(contentsOf: $0) }
+    try stream.write(contentsOf: data)
+  }
+}
+
+#if !MAIL_OCR_HELPER
+final class MailOcrJob {
+  let id: Int
+  private let lock = NSLock()
+  private var process: Process?
+  private var cancelled = false
+
+  init(id: Int) { self.id = id }
+
+  var isCancelled: Bool { lock.withLock { cancelled } }
+
+  func attach(_ process: Process) {
+    lock.withLock {
+      self.process = process
+      if cancelled, process.isRunning { process.terminate() }
+    }
+  }
+
+  func detach() { lock.withLock { process = nil } }
+
+  func cancel() {
+    lock.withLock {
+      cancelled = true
+      if let process, process.isRunning { process.terminate() }
+    }
+  }
+}
+
+/// Launches one worker on demand. Call on the Mail OCR serial queue.
+final class MailOcrProcess {
+  private var child: Process?
+  private var input: FileHandle?
+  private var output: FileHandle?
+
+  private var executable: URL {
+    Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CrispOfficeOCR")
+  }
+
+  var available: Bool {
+    #if arch(arm64)
+      FileManager.default.isExecutableFile(atPath: executable.path)
+    #else
+      false
+    #endif
+  }
+
+  private func start() throws {
+    if child?.isRunning == true { return }
+    unload()
+    let process = Process()
+    let stdin = Pipe()
+    let stdout = Pipe()
+    guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) >= 0 else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    process.executableURL = executable
+    process.standardInput = stdin
+    process.standardOutput = stdout
+    process.standardError = FileHandle.nullDevice
+    // Suppress inherited engine debugging and tensor dump configuration.
+    process.environment = ["PATH": "/usr/bin:/bin"]
+    try process.run()
+    child = process
+    input = stdin.fileHandleForWriting
+    output = stdout.fileHandleForReading
+  }
+
+  func unload() {
+    try? input?.close()
+    try? output?.close()
+    if let child, child.isRunning { child.terminate() }
+    child = nil
+    input = nil
+    output = nil
+  }
+
+  func text(from bytes: Data, pdf: Bool, modelPath: String, job: MailOcrJob) -> String? {
+    guard available, !job.isCancelled, !bytes.isEmpty,
+          bytes.count <= MailOcrProtocol.maxBytes else { return nil }
+    do {
+      try start()
+      guard let child, let input, let output else { return nil }
+      job.attach(child)
+      defer { job.detach() }
+      let request = try JSONEncoder().encode(MailOcrRequest(model: modelPath, pdf: pdf))
+      guard request.count <= MailOcrProtocol.maxRequestBytes else { return nil }
+      try MailOcrProtocol.write(request, to: input)
+      try MailOcrProtocol.write(bytes, to: input)
+      guard let result = try MailOcrProtocol.read(
+        from: output, limit: MailOcrProtocol.maxResponseBytes) else {
+        unload()
+        return nil
+      }
+      return result.isEmpty || job.isCancelled ? nil : String(decoding: result, as: UTF8.self)
+    } catch {
+      unload()
+      return nil
+    }
+  }
+}
+#endif

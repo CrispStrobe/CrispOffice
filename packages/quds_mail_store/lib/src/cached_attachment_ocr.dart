@@ -13,12 +13,56 @@ extension MailStoreAttachmentOcr on SqliteMailRepository {
         return _attachmentOcrIsEnabled(account);
       });
 
+  /// Completed digests for the current cached message and extractor. A null
+  /// result means recognition is disabled or the cached input has changed.
+  Future<MailResult<Set<String>?>> cachedAttachmentOcrProgress(
+    MailAccountId account,
+    MailMessageId message, {
+    required String rawHash,
+    required int extractorVersion,
+  }) => _run(
+    () => _db.transaction(() async {
+      await _account(account);
+      final policy = await _configuredCachePolicy(account);
+      if (policy?.retainBodies == false ||
+          !await _attachmentOcrIsEnabled(account)) {
+        return null;
+      }
+      final rows = await _rows(
+        'SELECT o.part_hash FROM cached_messages c LEFT JOIN cached_attachment_ocr o '
+        'ON o.account=c.account AND o.message=c.message AND o.extractor_version>=? '
+        'WHERE c.account=? AND c.message=? AND c.raw_hash=? LIMIT ?',
+        [
+          extractorVersion,
+          account.value,
+          message.value,
+          rawHash,
+          _maxOcrPartsPerMessage,
+        ],
+      );
+      if (rows.isEmpty) return null;
+      return {
+        for (final row in rows)
+          if (row.readNullable<String>('part_hash') case final String hash)
+            hash,
+      };
+    }),
+  );
+
   /// Turning OCR off removes its derived text in the same transaction.
   Future<MailResult<MailUnit>> setAttachmentOcrEnabled(
     MailAccountId account,
     bool enabled,
   ) => _write(() async {
     await _account(account);
+    await _setAttachmentOcrEnabled(account, enabled);
+    return MailUnit.value;
+  });
+
+  Future<void> _setAttachmentOcrEnabled(
+    MailAccountId account,
+    bool enabled,
+  ) async {
     if (enabled) {
       await _db.customStatement(
         'INSERT OR IGNORE INTO account_attachment_ocr(account) VALUES(?)',
@@ -35,8 +79,7 @@ extension MailStoreAttachmentOcr on SqliteMailRepository {
         [account.value],
       );
     }
-    return MailUnit.value;
-  });
+  }
 
   /// Persists an OCR result only if its cached message and attachment still
   /// exist. Version numbers increase when the extractor changes.

@@ -113,14 +113,20 @@ separate lifecycles.
    wrong or locked keys, and every supported release signature. Account removal
    must revoke grants and delete cache key material. Existing drafts and the
    Outbox must survive migration and cache resets.
-3. Use the repository OCR opt-in and result store from the Mail host. Wire
-   the preference into the Mail cache manager once a worker is available.
-   Use a bounded local CrispEmbed
-   worker with in-memory image input and no key or database access. The current
-   public orchestrator accepts files. CrispEmbed's lower-level pipeline
-   already accepts raw pixels. Reuse that input when exposing the worker
-   bridge. Check cancellation on opt-out and during cache invalidation.
-   Qualify image and scanned-PDF results with synthetic local fixtures.
+3. On Apple silicon, install LightOnOCR 2 from the shared Downloads manager
+   alongside the spelling and grammar packages. The manager streams and checks
+   the fixed model digest before publishing the file. The signed app bundles
+   the CrispEmbed runtime used by CrispSorter and a worker helper.
+   The Mail cache manager enables OCR per account. New cached messages and
+   reopened saved messages can schedule recognition without waiting for it.
+   The helper keeps one model loaded, receives bounded image/PDF bytes over
+   pipes, and gives CrispEmbed pixels in memory. Engine diagnostics are
+   discarded because the runtime can emit recognized text. The worker receives
+   no database or Keychain handles. Cache resets and opt-out cancel work and
+   invalidate pending results. Bounded automatic backfill of the entire
+   retained mailbox and additional platforms remain separate increments.
+   The initial local fixtures recovered text from a PNG and an image-only
+   PDF. OCR can take minutes on a busy M1, so it remains off the read path.
 4. Let the signed native CrispSorter app request account-scoped search and
    snippets through a revocable XPC grant while CrispOffice is open. Verify
    the caller's signing requirement against its audit identity and check

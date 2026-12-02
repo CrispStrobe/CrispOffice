@@ -5,6 +5,54 @@ import Security
 @main
 class AppDelegate: FlutterAppDelegate {
   private var terminationPending = false
+  private let mailOcrWorker = MailOcrProcess()
+  private let mailOcrQueue = DispatchQueue(label: "com.crispoffice.mail-ocr", qos: .utility)
+  private var mailOcrChannel: FlutterMethodChannel?
+  private var mailOcrJob: MailOcrJob?
+
+  func registerMailOcrChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard mailOcrChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/mail_ocr", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(nil) }
+      switch call.method {
+      case "available":
+        result(self.mailOcrWorker.available)
+      case "cancel":
+        if let job = self.mailOcrJob, job.id == (call.arguments as? Int) { job.cancel() }
+        result(nil)
+      case "unload":
+        self.mailOcrQueue.async {
+          self.mailOcrWorker.unload()
+          DispatchQueue.main.async { result(nil) }
+        }
+      case "recognize":
+        guard self.mailOcrJob == nil,
+              let args = call.arguments as? [String: Any],
+              let id = args["job"] as? Int,
+              let model = args["model"] as? String,
+              let pdf = args["pdf"] as? Bool,
+              let bytes = (args["bytes"] as? FlutterStandardTypedData)?.data,
+              bytes.count <= MailOcrProtocol.maxBytes else { return result(nil) }
+        let job = MailOcrJob(id: id)
+        self.mailOcrJob = job
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180) {
+          job.cancel()
+        }
+        self.mailOcrQueue.async {
+          let text = self.mailOcrWorker.text(from: bytes, pdf: pdf, modelPath: model, job: job)
+          DispatchQueue.main.async {
+            self.mailOcrJob = nil
+            result(text)
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    mailOcrChannel = channel
+  }
 
   private var mailCacheKeychainChannel: FlutterMethodChannel?
   private let mailCacheKeychainQueue = DispatchQueue(label: "com.crispoffice.mail-cache-keychain")
@@ -169,6 +217,7 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    mailOcrJob?.cancel()
     if terminationPending { return .terminateLater }
     guard let controller = mainFlutterWindow?.contentViewController as? FlutterViewController else {
       return .terminateNow

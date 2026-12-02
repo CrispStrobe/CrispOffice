@@ -290,6 +290,13 @@ python3 "$PACKAGES/quds_arabic_morph/tool/build.py" --native --jobs "$JOBS" \
 python3 "$PACKAGES/quds_language_id/tool/build.py" --native --jobs "$JOBS" \
   --install-native "$FRAMEWORKS" --install-licenses "$RESOURCES/language-id-licenses" >/dev/null
 LIBRARIES=(libquds_proofing_hunspell.dylib libquds_arabic_morph.dylib libquds_language_id.dylib)
+OCR_LIBRARIES=()
+if [[ "$(uname -m)" == arm64 ]] &&
+   lipo -verify_arch arm64 "$APP/Contents/MacOS/CrispOffice"; then
+  bash "$EXAMPLE/tool/install_macos_ocr_runtime.sh" "$APP" "$EXAMPLE/build/crispembed-ocr"
+  OCR_LIBRARIES=(libcrispembed.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-blas.dylib libggml-metal.dylib)
+  LIBRARIES+=("${OCR_LIBRARIES[@]}")
+fi
 if [[ "${QUDS_SKIP_HARPER:-0}" != 1 ]]; then
   # Harper's installer puts its notices next to the library; keep code and
   # notices apart in the bundle (Frameworks may hold only code).
@@ -386,6 +393,10 @@ for library in "${LIBRARIES[@]}"; do
   fi
   codesign "${SIGN_ARGS[@]}" "$FRAMEWORKS/$library"
 done
+if [[ -x "$SIGNED_APP/Contents/Helpers/CrispOfficeOCR" ]]; then
+  codesign "${SIGN_ARGS[@]}" --entitlements "$EXAMPLE/tool/mail-ocr-helper.entitlements" \
+    "$SIGNED_APP/Contents/Helpers/CrispOfficeOCR"
+fi
 if [[ "$SIGN_MODE" != adhoc ]]; then
   # Flutter and plugin frameworks carry Xcode's ad hoc signature; inside out.
   while IFS= read -r framework; do
@@ -544,9 +555,14 @@ for library in "${LIBRARIES[@]}"; do
   # older systems the app claims to support (the host SDK leaks in when a
   # build does not pin its deployment target).
   verify_library_minimum_os "$path" "$APP_MINIMUM_OS" || exit 1
-  # Only system libraries (or the library itself) may be referenced.
+  # CrispEmbed uses its sibling ggml libraries. Other plugins are self-contained.
   foreign="$(otool -L "$path" | tail -n +2 | awk '{print $1}' \
     | grep -v -e '^/usr/lib/' -e '^/System/' -e "$library\$" || true)"
+  if [[ " ${OCR_LIBRARIES[*]:-} " == *" $library "* ]]; then
+    for bundled in "${OCR_LIBRARIES[@]}"; do
+      foreign="$(grep -Fvx "@rpath/$bundled" <<<"$foreign" || true)"
+    done
+  fi
   [[ -z "$foreign" ]] || { echo "$library links outside the system: $foreign" >&2; exit 1; }
   python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$path"
   echo "ok  $library"

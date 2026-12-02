@@ -17,9 +17,9 @@ final class StudioDownloadStrings {
 
   String get title => _t('Downloads', 'Downloads', 'التنزيلات');
   String get intro => _t(
-    'Review language and font support, size, source and licence before installing. Downloads start only when you choose Install in the package review. Removing downloaded data leaves your documents unchanged.',
-    'Sprach- und Schriftunterstützung, Größe, Quelle und Lizenz vor der Installation prüfen. Downloads beginnen erst, wenn Sie in der Paketprüfung „Installieren“ wählen. Das Entfernen heruntergeladener Daten lässt Ihre Dokumente unverändert.',
-    'راجع دعم اللغات والخطوط والحجم والمصدر والترخيص قبل التثبيت. لا يبدأ التنزيل إلا عند اختيار «تثبيت» في مراجعة الحزمة. إزالة البيانات المنزّلة لا تغيّر مستنداتك.',
+    'Review language, font and OCR packages before installing.',
+    'Sprach-, Schrift- und OCR-Pakete vor der Installation prüfen.',
+    'راجع حزم اللغات والخطوط والتعرّف الضوئي قبل التثبيت.',
   );
   String summary(int installed, int total, String size) =>
       '${studioPackagesInstalled(language, installed, total)} · '
@@ -97,6 +97,11 @@ final class StudioDownloadStrings {
     'en' => _t('English', 'Englisch', 'الإنجليزية'),
     'fr' => _t('French', 'Französisch', 'الفرنسية'),
     studioFontGroup => _t('Fonts', 'Schriften', 'الخطوط'),
+    studioOcrGroup => _t(
+      'Text recognition',
+      'Texterkennung',
+      'التعرّف على النص',
+    ),
     _ => code,
   };
 
@@ -127,6 +132,11 @@ final class StudioDownloadStrings {
       'نموذج أسماء الأعلام',
     ),
     StudioDownloadKind.fonts => _t('Font pack', 'Schriftpaket', 'حزمة خطوط'),
+    StudioDownloadKind.ocr => _t(
+      'OCR model',
+      'OCR-Modell',
+      'نموذج التعرّف الضوئي',
+    ),
   };
 
   String note(StudioDownloadNote note) => switch (note) {

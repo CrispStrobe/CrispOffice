@@ -167,9 +167,8 @@ final class StudioMailDraftStoreException implements Exception {
   String toString() => 'StudioMailDraftStoreException(${code.name})';
 }
 
-typedef StudioMailDraftStoreFactory = Future<StudioMailDraftStore> Function(
-  StudioMailDraftAccount account,
-);
+typedef StudioMailDraftStoreFactory =
+    Future<StudioMailDraftStore> Function(StudioMailDraftAccount account);
 
 /// One selected foreground draft per scoped account, never an automatic sender.
 /// Hosts may additionally expose [StudioMailDraftCatalog] when implemented.
@@ -240,11 +239,12 @@ final class SqliteStudioMailDraftStore
         serialize: _serialize,
       );
   @override
-  late final StudioMailMailboxStore mailboxStore = SqliteStudioMailMailboxStore(
-    repository: _repository,
-    account: account,
-    serialize: _serialize,
-  );
+  late final SqliteStudioMailMailboxStore mailboxStore =
+      SqliteStudioMailMailboxStore(
+        repository: _repository,
+        account: account,
+        serialize: _serialize,
+      );
   final DateTime Function() _clock;
   @override
   final MailAccountId account;
@@ -876,6 +876,7 @@ final class SqliteStudioMailDraftStore
   Future<void> close() {
     if (_closeResult case final result?) return result;
     _closing = true;
+    mailboxStore.cancelAttachmentOcr();
     final result = _pending.then((_) async {
       if (ownsRepository) await _repository.close();
     });

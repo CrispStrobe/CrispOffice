@@ -1,0 +1,175 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+/// Owns one CrispEmbed context on a serial queue. Only encoded image/PDF
+/// bytes and a verified model path cross the recognition boundary.
+final class MailOcrWorker {
+  private typealias Initialize = @convention(c) (UnsafePointer<CChar>, Int32) -> OpaquePointer?
+  private typealias Recognize = @convention(c) (
+    OpaquePointer, UnsafePointer<UInt8>, Int32, Int32, Int32, UnsafeMutablePointer<Int32>
+  ) -> UnsafePointer<CChar>?
+  private typealias SetLimit = @convention(c) (OpaquePointer, Int32) -> Void
+  private typealias Free = @convention(c) (OpaquePointer) -> Void
+
+  static let maxBytes = 8 * 1024 * 1024
+  private static let longestSide = 1024
+  private static let maxTextUnits = 4096
+  private let libraryPath: String?
+  private var library: UnsafeMutableRawPointer?
+  private var initialize: Initialize?
+  private var recognize: Recognize?
+  private var setLimit: SetLimit?
+  private var free: Free?
+  private var model: OpaquePointer?
+  private var loadedPath: String?
+
+  init(frameworksPath: String? = Bundle.main.privateFrameworksPath) {
+    libraryPath = frameworksPath.map {
+      URL(fileURLWithPath: $0).appendingPathComponent("libcrispembed.dylib").path
+    }
+  }
+
+  var available: Bool {
+    #if arch(arm64)
+      libraryPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+    #else
+      false
+    #endif
+  }
+
+  private func openRuntime() -> Bool {
+    if library != nil { return true }
+    guard available, let libraryPath, let handle = dlopen(libraryPath, RTLD_NOW | RTLD_LOCAL) else {
+      return false
+    }
+    guard let initSymbol = dlsym(handle, "crispembed_ocr_model_init"),
+          let recognizeSymbol = dlsym(handle, "crispembed_ocr_model_recognize"),
+          let limitSymbol = dlsym(handle, "crispembed_ocr_model_set_max_tokens"),
+          let freeSymbol = dlsym(handle, "crispembed_ocr_model_free") else {
+      dlclose(handle)
+      return false
+    }
+    initialize = unsafeBitCast(initSymbol, to: Initialize.self)
+    recognize = unsafeBitCast(recognizeSymbol, to: Recognize.self)
+    setLimit = unsafeBitCast(limitSymbol, to: SetLimit.self)
+    free = unsafeBitCast(freeSymbol, to: Free.self)
+    library = handle
+    return true
+  }
+
+  func unload() {
+    if let model { free?(model) }
+    model = nil
+    loadedPath = nil
+  }
+
+  deinit {
+    unload()
+    if let library { dlclose(library) }
+  }
+
+  private func loadModel(_ path: String) -> OpaquePointer? {
+    if loadedPath == path { return model }
+    unload()
+    guard openRuntime(), let initialize else { return nil }
+    model = path.withCString { initialize($0, 2) }
+    if let model {
+      loadedPath = path
+      setLimit?(model, 512)
+    }
+    return model
+  }
+
+  func text(from bytes: Data, pdf: Bool, modelPath: String) -> String? {
+    guard !bytes.isEmpty, bytes.count <= Self.maxBytes else { return nil }
+    if pdf {
+      guard let provider = CGDataProvider(data: bytes as CFData),
+            let document = CGPDFDocument(provider),
+            !document.isEncrypted, document.numberOfPages > 0 else { return nil }
+      var pages: [String] = []
+      for index in 1...min(3, document.numberOfPages) {
+        guard let page = document.page(at: index),
+              let image = Self.rasterize(page) else { continue }
+        if let pageText = text(from: image, modelPath: modelPath) { pages.append(pageText) }
+        if pages.reduce(0, { $0 + $1.utf16.count }) >= Self.maxTextUnits { break }
+      }
+      return Self.bounded(pages.joined(separator: "\n"))
+    }
+
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(bytes as CFData, options),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options)
+            as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Int,
+          let height = properties[kCGImagePropertyPixelHeight] as? Int,
+          width > 0, height > 0, width <= 12_000, height <= 12_000,
+          width * height <= 40_000_000,
+          let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Self.longestSide,
+          ] as CFDictionary) else { return nil }
+    return text(from: thumbnail, modelPath: modelPath)
+  }
+
+  private static func rasterize(_ page: CGPDFPage) -> CGImage? {
+    let box = page.getBoxRect(.cropBox)
+    let rotated = !page.rotationAngle.isMultiple(of: 180)
+    let width = rotated ? box.height : box.width
+    let height = rotated ? box.width : box.height
+    guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+    let longest = max(width, height)
+    let scale = min(1.5, CGFloat(longestSide) / longest)
+    let size = CGRect(
+      x: 0, y: 0,
+      width: max(1, (width * scale).rounded()),
+      height: max(1, (height * scale).rounded()))
+    guard let context = bitmap(width: Int(size.width), height: Int(size.height)) else {
+      return nil
+    }
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(size)
+    context.concatenate(page.getDrawingTransform(.cropBox, rect: size, rotate: 0,
+                                                  preserveAspectRatio: true))
+    context.drawPDFPage(page)
+    return context.makeImage()
+  }
+
+  private static func bitmap(width: Int, height: Int) -> CGContext? {
+    CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+              bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue |
+                          CGBitmapInfo.byteOrder32Big.rawValue)
+  }
+
+  private func text(from image: CGImage, modelPath: String) -> String? {
+    guard image.width <= Self.longestSide, image.height <= Self.longestSide,
+          let bitmap = Self.bitmap(width: image.width, height: image.height),
+          let model = loadModel(modelPath), let recognize else { return nil }
+    let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    bitmap.setFillColor(gray: 1, alpha: 1)
+    bitmap.fill(rect)
+    bitmap.draw(image, in: rect)
+    guard let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    var length: Int32 = 0
+    guard let text = recognize(model, pixels, Int32(image.width), Int32(image.height), 4, &length),
+          length > 0, length <= 65_536 else { return nil }
+    let buffer = UnsafeRawBufferPointer(start: text, count: Int(length))
+    return Self.bounded(String(decoding: buffer, as: UTF8.self))
+  }
+
+  private static func bounded(_ value: String) -> String? {
+    let normalized = value.replacingOccurrences(of: "\0", with: "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if normalized.isEmpty { return nil }
+    var prefix = String()
+    var units = 0
+    for scalar in normalized.unicodeScalars {
+      units += scalar.value <= 0xffff ? 1 : 2
+      if units > maxTextUnits { break }
+      prefix.unicodeScalars.append(scalar)
+    }
+    return prefix
+  }
+}

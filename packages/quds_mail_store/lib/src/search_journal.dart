@@ -217,8 +217,9 @@ extension MailStoreLocalOperations on SqliteMailRepository {
 
   Future<MailResult<MailUnit>> saveCachePolicy(
     MailAccountId account,
-    MailCachePolicy policy,
-  ) => _write(() async {
+    MailCachePolicy policy, {
+    bool? attachmentOcr,
+  }) => _write(() async {
     await _account(account);
     if (policy.maxMessages < 1 ||
         policy.maxMessages > limits.maxMessagesPerAccount ||
@@ -241,6 +242,9 @@ extension MailStoreLocalOperations on SqliteMailRepository {
         policy.maxBytes,
       ],
     );
+    if (attachmentOcr != null) {
+      await _setAttachmentOcrEnabled(account, attachmentOcr);
+    }
     return MailUnit.value;
   });
 

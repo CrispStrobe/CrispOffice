@@ -1,8 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
+
+import 'studio_ocr_model.dart';
+
+abstract interface class StudioMailAttachmentOcrStore {
+  Future<bool> loadAttachmentOcrEnabled();
+  Future<void> saveCachePolicyWithOcr(MailCachePolicy policy, bool enabled);
+}
 
 /// Account-owned controls for the cache that the message reader and sync share.
 abstract interface class StudioMailCacheManagerStore {
@@ -193,6 +201,7 @@ final class SqliteStudioMailMailboxStore
         StudioMailMailboxStore,
         StudioMailCachedBodyPresence,
         StudioMailCacheManagerStore,
+        StudioMailAttachmentOcrStore,
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
         StudioMailScopedHeaderSearchStore,
@@ -205,10 +214,15 @@ final class SqliteStudioMailMailboxStore
     required this._repository,
     required this.account,
     required this._serialize,
-  });
+    StudioOcrModel? ocrModel,
+  }) : _ocrModel = ocrModel ?? studioOcrModel;
 
   final SqliteMailRepository _repository;
   final StudioMailStorageQueue _serialize;
+  final StudioOcrModel _ocrModel;
+  bool _ocrPending = false;
+  int _ocrGeneration = 0;
+  static const _ocrVersion = 1;
   @override
   final MailAccountId account;
 
@@ -511,18 +525,26 @@ final class SqliteStudioMailMailboxStore
     MailHeaderRecord header,
     MailMessage message, {
     required MailOperationLease lease,
-  }) => _serialize(() async {
-    _scope(header.remote.account);
-    _scope(lease.account);
-    lease.checkCurrent();
-    if (message.remoteIdentity != header.remote ||
-        message.localId != header.id) {
-      throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
-    }
-    _value(
-      await _repository.cacheMessage(account, header.id, message, lease: lease),
-    );
-  });
+  }) async {
+    await _serialize(() async {
+      _scope(header.remote.account);
+      _scope(lease.account);
+      lease.checkCurrent();
+      if (message.remoteIdentity != header.remote ||
+          message.localId != header.id) {
+        throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
+      }
+      _value(
+        await _repository.cacheMessage(
+          account,
+          header.id,
+          message,
+          lease: lease,
+        ),
+      );
+    });
+    _scheduleAttachmentOcr(header.id, message, lease: lease);
+  }
 
   @override
   Future<bool> hasCachedBody(MailHeaderRecord header) => _serialize(() async {
@@ -531,19 +553,113 @@ final class SqliteStudioMailMailboxStore
   });
 
   @override
-  Future<MailMessage?> loadMessage(MailHeaderRecord header) =>
-      _serialize(() async {
-        _scope(header.remote.account);
-        final message = _value(
-          await _repository.loadCachedMessage(account, header.id),
+  Future<MailMessage?> loadMessage(MailHeaderRecord header) async {
+    final message = await _serialize(() async {
+      _scope(header.remote.account);
+      final message = _value(
+        await _repository.loadCachedMessage(account, header.id),
+      );
+      if (message != null &&
+          (message.remoteIdentity != header.remote ||
+              message.localId != header.id)) {
+        throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
+      }
+      return message;
+    });
+    if (message != null) _scheduleAttachmentOcr(header.id, message);
+    return message;
+  }
+
+  void _scheduleAttachmentOcr(
+    MailMessageId id,
+    MailMessage message, {
+    MailOperationLease? lease,
+  }) {
+    if (_ocrPending || _ocrModel.busy) return;
+    final candidates = message.attachments
+        .where((part) {
+          if (part.content.length == 0 ||
+              part.content.length > 8 * 1024 * 1024) {
+            return false;
+          }
+          final type = part.mediaType.split(';').first.trim().toLowerCase();
+          if (isMailPdfAttachment(type, part.displayName)) return true;
+          const raster = {
+            'png',
+            'jpg',
+            'jpeg',
+            'tif',
+            'tiff',
+            'webp',
+            'bmp',
+            'heic',
+          };
+          if (type == 'application/octet-stream') {
+            return raster.contains(
+              part.displayName.split('.').last.toLowerCase(),
+            );
+          }
+          return type.startsWith('image/') &&
+              raster.contains(type.substring(6));
+        })
+        .take(4)
+        .toList();
+    if (candidates.isEmpty) return;
+    final generation = _ocrGeneration;
+    _ocrPending = true;
+    unawaited(() async {
+      bool current() {
+        lease?.checkCurrent();
+        return generation == _ocrGeneration;
+      }
+
+      try {
+        final digest = message.raw.sha256;
+        final completed = await _serialize(
+          () async => _value(
+            await _repository.cachedAttachmentOcrProgress(
+              account,
+              id,
+              rawHash: digest,
+              extractorVersion: _ocrVersion,
+            ),
+          ),
         );
-        if (message != null &&
-            (message.remoteIdentity != header.remote ||
-                message.localId != header.id)) {
-          throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
+        if (completed == null || !current()) return;
+        for (final part in candidates) {
+          if (!current()) return;
+          final hash = part.content.sha256;
+          if (!completed.add(hash)) continue;
+          final text = await _ocrModel.recognize(
+            part.content.bytes,
+            owner: this,
+            pdf: isMailPdfAttachment(
+              part.mediaType.split(';').first.trim().toLowerCase(),
+              part.displayName,
+            ),
+          );
+          if (text == null) continue;
+          await _serialize(() async {
+            if (!current()) return;
+            _value(
+              await _repository.saveCachedAttachmentOcr(
+                account,
+                id,
+                rawHash: digest,
+                attachmentHash: hash,
+                extractorVersion: _ocrVersion,
+                text: text,
+              ),
+            );
+          });
         }
-        return message;
-      });
+      } on Object {
+        // Optional recognition cannot fail mailbox reads or refreshes.
+      } finally {
+        _ocrPending = false;
+      }
+    }());
+  }
 
   Future<int> expireMailboxViews(DateTime capturedBefore) => _serialize(
     () async => _value(
@@ -570,26 +686,56 @@ final class SqliteStudioMailMailboxStore
   });
 
   @override
-  Future<int> evictCachedBodies() => _serialize(
-    () async => _value(
-      await _repository.evictCache(
-        account,
-        limit: _repository.limits.maxPageSize.clamp(1, 100),
-      ),
-    ),
+  Future<bool> loadAttachmentOcrEnabled() => _serialize(
+    () async => _value(await _repository.loadAttachmentOcrEnabled(account)),
   );
 
   @override
-  Future<MailCacheCleanupReport> clearCache() => _serialize(
-    () async => _value(
-      await _repository.clearMailboxCache(
-        account,
-        limit: _repository.limits.maxPageSize < 1000
-            ? _repository.limits.maxPageSize
-            : 1000,
+  Future<void> saveCachePolicyWithOcr(MailCachePolicy policy, bool enabled) {
+    cancelAttachmentOcr();
+    return _serialize(() async {
+      _value(
+        await _repository.saveCachePolicy(
+          account,
+          policy,
+          attachmentOcr: enabled,
+        ),
+      );
+    });
+  }
+
+  void cancelAttachmentOcr() {
+    _ocrGeneration++;
+    _ocrModel.cancelRecognition(this);
+  }
+
+  @override
+  Future<int> evictCachedBodies() {
+    cancelAttachmentOcr();
+    return _serialize(
+      () async => _value(
+        await _repository.evictCache(
+          account,
+          limit: _repository.limits.maxPageSize.clamp(1, 100),
+        ),
       ),
-    ),
-  );
+    );
+  }
+
+  @override
+  Future<MailCacheCleanupReport> clearCache() {
+    cancelAttachmentOcr();
+    return _serialize(
+      () async => _value(
+        await _repository.clearMailboxCache(
+          account,
+          limit: _repository.limits.maxPageSize < 1000
+              ? _repository.limits.maxPageSize
+              : 1000,
+        ),
+      ),
+    );
+  }
 }
 
 /// One live connection's write authority into a stable account namespace.
