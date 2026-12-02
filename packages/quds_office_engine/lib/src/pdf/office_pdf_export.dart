@@ -1766,12 +1766,12 @@ abstract final class OfficePdfExport {
       final rich = cell.richString;
       if (rich == null || rich.runs.isEmpty) return const [];
       final sourceText = rich.runs.map((run) => run.text).join();
-      final inlineBreaks =
+      final removeLayoutControls =
           book.package != null &&
           !_wrapsSheetCell(book.styles, cell) &&
-          _cellLineBreaks.hasMatch(sourceText);
-      final richText = inlineBreaks
-          ? sourceText.replaceAll(_cellLineBreaks, '')
+          _unwrappedPrintControls.hasMatch(sourceText);
+      final richText = removeLayoutControls
+          ? sourceText.replaceAll(_unwrappedPrintControls, '')
           : sourceText;
       if (richText != text ||
           (!canUseNativeRichMetrics(cell, text) &&
@@ -1791,8 +1791,8 @@ abstract final class OfficePdfExport {
           _worksheetWebLink(cell.hyperlink) != null;
       final runs = <_SheetLabelRun>[];
       for (final run in rich.runs) {
-        final runText = inlineBreaks
-            ? run.text.replaceAll(_cellLineBreaks, '')
+        final runText = removeLayoutControls
+            ? run.text.replaceAll(_unwrappedPrintControls, '')
             : run.text;
         if (runText.isEmpty) continue;
         final familyName = run.family ?? family;
@@ -2041,6 +2041,19 @@ abstract final class OfficePdfExport {
     }
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
+    final nativeCustomArialGrid =
+        useGridOrigin &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        gridDefault == 15.75 &&
+        sheet.importedDefaultRowHeightIsCustom &&
+        normalFontFamily == 'arial' &&
+        normalFont?.sizePoints == 10 &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.landscapeOverride == null;
     final scaledArial10Grid =
         useGridOrigin &&
         !fit &&
@@ -3316,6 +3329,12 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (nativeCustomArialGrid && pixels > 0) {
+        // This fixed row grid has a 15-point print pitch. Its imported
+        // automatic heights already include the native wrapped row layout.
+        if (points == gridDefault) return 15;
+        if (automaticHeight) return points;
+      }
       if (compactArialColumnRows &&
           (explicitHeight
               ? automaticHeight && (points == 12.5 || points == 15.5)
@@ -3893,9 +3912,8 @@ abstract final class OfficePdfExport {
     final useManualBreaks = options.useWorksheetPageSetup && !fit;
     final firstPackedRow = dataRowPts.isEmpty ? minRow : dataMinRow;
     final nativePrintLeft = (left + 1e-9).floorToDouble() + 1;
-    // Native A4 packing uses the printable span after snapping both
-    // horizontal boundaries. A column touching the far margin moves to
-    // the next page because the grid starts one point inside the near one.
+    // The printer truncates the paper and far margin separately. The grid
+    // still starts one point inside the near margin.
     final nativeColumnBudget =
         useGridOrigin &&
             !setup.centerHorizontally &&
@@ -3907,7 +3925,10 @@ abstract final class OfficePdfExport {
             options.marginOverride == null &&
             options.paperOverride == null &&
             options.landscapeOverride == null
-        ? (pageW - right + 1e-9).floorToDouble() - nativePrintLeft - gutter
+        ? pageW.floorToDouble() -
+              (right + 1e-9).floorToDouble() -
+              nativePrintLeft -
+              gutter
         : fittedPageWidth;
     final List<({int start, int end})> colBands = _packSheetAxis(
       colPts,
@@ -4065,7 +4086,14 @@ abstract final class OfficePdfExport {
     final acrossThenDown = setup?.printAcrossThenDown ?? true;
     final outerBands = acrossThenDown ? rowBands : colBands;
     final innerBands = acrossThenDown ? colBands : rowBands;
+    // This authored print grid keeps the rectangular set of automatic
+    // bands, including unmarked pages at the end of the last column band.
+    final preserveAutomaticBands =
+        nativeCustomArialGrid &&
+        sheet.importedRowPageBreaks.isEmpty &&
+        sheet.importedColumnPageBreaks.isEmpty;
     if (options.useWorksheetPageSetup &&
+        !preserveAutomaticBands &&
         area == null &&
         !showHeadings &&
         !showGridlines &&
@@ -5372,6 +5400,18 @@ abstract final class OfficePdfExport {
                           (bottomRule?.widthPoints ?? 0) >= 1.5
                       ? bottomRule!.widthPoints.ceil() * scale
                       : 0.0;
+                  final nativeArialRichMetrics =
+                      nativeCustomArialGrid &&
+                      rich.isNotEmpty &&
+                      rich.every(
+                        (run) =>
+                            run.family?.toLowerCase() == 'arial' &&
+                            run.size == largest &&
+                            run.baselineOffset == 0,
+                      );
+                  final richBaselineInset = nativeArialRichMetrics
+                      ? (largest * 0.28 / scale).ceil() * scale
+                      : largest * 0.28;
                   final baseline =
                       y +
                       switch (vertical) {
@@ -5385,7 +5425,7 @@ abstract final class OfficePdfExport {
                           spanH -
                               (nativePlain
                                   ? bottomInset + borderClearance
-                                  : math.max(2 * cellInset, largest * 0.28)),
+                                  : math.max(2 * cellInset, richBaselineInset)),
                       };
                   // Use the full source label only when it fits inside this
                   // cell and page. A clipped label exports its visible fragment.
@@ -5470,7 +5510,8 @@ abstract final class OfficePdfExport {
                       var advance = gridAdvance;
                       final gridAdvanceEm = gridAdvance * 1000 / run.size;
                       if ((quantizeClippedAptosAdvances ||
-                              quantizeClippedCalibriAdvances) &&
+                              quantizeClippedCalibriAdvances ||
+                              nativeArialRichMetrics && splitLabel) &&
                           gridAdvance > 0) {
                         // Excel's PDF writer sets character spacing from the
                         // first glyph. It emits that spacing to one decimal
@@ -6686,7 +6727,7 @@ abstract final class OfficePdfExport {
     return '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
   }
 
-  static final _cellLineBreaks = RegExp(r'[\r\n]');
+  static final _unwrappedPrintControls = RegExp(r'[\r\n\u200B]');
   static final _trailingLineBreaks = RegExp(r'(?:\r?\n)+$');
 
   static bool _wrapsSheetCell(SmlStyleSheet? styles, SmlCell cell) =>
@@ -6698,12 +6739,13 @@ abstract final class OfficePdfExport {
     String text, {
     required bool nativeSource,
   }) {
-    if (!_cellLineBreaks.hasMatch(text) || _wrapsSheetCell(styles, cell)) {
+    if (!_unwrappedPrintControls.hasMatch(text) ||
+        _wrapsSheetCell(styles, cell)) {
       return text;
     }
     // Excel lays out an authored unwrapped cell as one print line, omitting
-    // line breaks from the label without changing the worksheet value.
-    if (nativeSource) return text.replaceAll(_cellLineBreaks, '');
+    // break opportunities from the label without changing the worksheet value.
+    if (nativeSource) return text.replaceAll(_unwrappedPrintControls, '');
     if (cell.richString == null && text.endsWith('\n')) {
       final trimmed = text.replaceFirst(_trailingLineBreaks, '');
       if (!trimmed.contains('\n')) return trimmed;

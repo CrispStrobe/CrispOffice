@@ -781,7 +781,7 @@ void main() {
     expect(_inflated(actual), _inflated(OfficePrint.workbook(imported)));
   });
 
-  test('unwrapped rich text prints CRLF across styled runs inline', () {
+  test('unwrapped rich text prints break opportunities inline', () {
     SmlWorkbook imported(String first, String second) {
       final strings = SharedStringTable.parse(
         '<sst xmlns="${OfficeNamespaces.x}"><si>'
@@ -808,6 +808,13 @@ void main() {
     );
     expect(printed, inline);
     expect(printed.join(), contains('1 0 0 rg'));
+
+    final withSoftBreak = imported('Hea\u200Bding', 'Continued');
+    expect(
+      withSoftBreak.firstSheet.cellA1('A1').value,
+      'Hea\u200BdingContinued',
+    );
+    expect(_inflated(OfficePrint.workbook(withSoftBreak)), inline);
   });
 
   test('whole-row print area limits a full-width merged row to the sheet', () {
@@ -3574,6 +3581,66 @@ void main() {
     expect(_pageCount(pdf), 2);
   });
 
+  test('custom Arial print uses its native row heights and page bands', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .75)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15.75)
+      ..importedDefaultRowHeightIsCustom = true
+      ..importRowHeight(
+        1,
+        SmlWorksheet.rowHeightFromExcel(15.75),
+        automatic: false,
+      )
+      ..importRowHeight(2, SmlWorksheet.rowHeightFromExcel(42), automatic: true)
+      ..cellA1('A1').value = 'First'
+      ..cellA1('A2').value = 'Fixed'
+      ..cellA1('A3').value = 'Wrapped row'
+      ..cellA1('A4').value = 'Last';
+    sheet.cellA1('B3')
+      ..styleIndex = 1
+      ..value = 'One\nTwo\nThree\nFour';
+    final rich = SharedStringTable.parse('''
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><rPr><rFont val="Arial"/><sz val="11"/></rPr><t>Styled</t></r>
+</si></sst>''');
+    sheet.cellA1('B2')
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0);
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final runs = PdfFile.open(OfficePrint.workbook(book)).displayList(0).runs;
+    double top(String label) => runs.singleWhere((run) => run.text == label).y;
+    expect(top('Fixed') - top('First'), closeTo(15, .001));
+    expect(top('Last') - top('Fixed'), closeTo(57, .001));
+    // Two rows at 15 points, a four-point baseline inset and 11-point type.
+    expect(top('Styled'), closeTo(54 + 30 - 4 - 11, .001));
+    expect(book.firstSheet.authoredRowHeightAttribute(1), '15.75');
+    expect(book.firstSheet.hasImportedAutomaticRowHeight(2), isTrue);
+
+    book.firstSheet
+      ..setColumnWidth(0, 400 * 4 / 3)
+      ..setColumnWidth(1, 200 * 4 / 3)
+      ..cellA1('B1').value = 'Next column'
+      ..cellA1('A100').value = 'Last row';
+    final bands = PdfFile.open(OfficePrint.workbook(book));
+    expect(bands.pageCount, 6);
+    expect(bands.displayList(2).plainText, 'Last row');
+    expect(bands.displayList(5).plainText, isEmpty);
+  });
+
   test('Calibri screen row heights are projected to whole print points', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -6302,6 +6369,29 @@ void main() {
     );
     expect(overridden.pageCount, 1);
   });
+
+  test(
+    'native A4 packing truncates the paper and fractional margin separately',
+    () {
+      final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+        ..pageSetup = SmlPageSetup(
+          paperSize: 9,
+          marginLeftIn: .7,
+          marginRightIn: .7,
+        )
+        ..printArea = SmlRange.parse('A1:B1')
+        ..setColumnWidth(0, 274 * 4 / 3)
+        ..setColumnWidth(1, 220 * 4 / 3)
+        ..cellA1('A1').value = 'First'
+        ..cellA1('B1').value = 'Next';
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book));
+      expect(pdf.pageCount, 1);
+      expect(pdf.displayList(0).runs.map((run) => run.text), ['First', 'Next']);
+    },
+  );
 
   test('workbook PDF prints only visible sheets in the requested range', () {
     final first = SmlWorksheet(name: 'First', sheetId: 1)
