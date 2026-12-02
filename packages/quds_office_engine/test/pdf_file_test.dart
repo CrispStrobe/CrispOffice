@@ -78,6 +78,95 @@ void main() {
     },
   );
 
+  test('reads nested page-label ranges with independent styles and prefixes', () {
+    final pdf = PdfFile.open(
+      _pdfParts([
+        ascii.encode(
+          '1 0 obj << /Type /Catalog /Pages 2 0 R /PageLabels 12 0 R >> endobj\n',
+        ),
+        ascii.encode(
+          '2 0 obj << /Type /Pages /Count 9 /Kids [${[for (var index = 3; index <= 11; index++) '$index 0 R'].join(' ')}] >> endobj\n',
+        ),
+        for (var index = 3; index <= 11; index++)
+          ascii.encode(
+            '$index 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >> endobj\n',
+          ),
+        ascii.encode('12 0 obj << /Kids [13 0 R 14 0 R] >> endobj\n'),
+        ascii.encode(
+          '13 0 obj << /Limits [0 2] /Nums [0 << /S /r /St 4 >> 2 << /S /A /P (Annex-) /St 26 >>] >> endobj\n',
+        ),
+        ascii.encode(
+          '14 0 obj << /Limits [4 8] /Kids [15 0 R 12 0 R] >> endobj\n',
+        ),
+        ascii.encode(
+          '15 0 obj << /Limits [4 8] /Nums [-1 << /P (invalid) >> 4 << /P <feff7ae000200661> >> 5 << /S /D >> 6 << /S /R /St 9 >> 7 << /S /a /St 28 >> 8 << /P () >> 99 << /P (invalid) >>] >> endobj\n',
+        ),
+      ]),
+    );
+    expect(
+      [for (var p = 0; p < pdf.pageCount; p++) pdf.pageAt(p).label],
+      ['iv', 'v', 'Annex-Z', 'Annex-AA', '章 ١', '1', 'IX', 'bb', ''],
+    );
+  });
+
+  test('visual PDF/A keeps page labels through the incremental OCR layer', () {
+    final labels = [null, 'iv', 'iv', null, '', '', '章 ١ 📖', '8', 'A (b) \\'];
+    final bytes = PdfImageArchive.writePages([
+      for (final label in labels)
+        PdfImageArchive.encodePage(
+          width: 2,
+          height: 2,
+          rgba: Uint8List(16),
+          pageSize: (width: 300, height: 400),
+          label: label,
+          links: [
+            if (label == '章 ١ 📖')
+              const PdfLinkAnnot(
+                x: 0,
+                y: 0,
+                width: 12,
+                height: 12,
+                destPage: 0,
+              ),
+          ],
+        ),
+    ]);
+    final font = SfntFont.parse(
+      File('../quds_office_editor/fonts/LiberationSans-Regular.ttf')
+          .readAsBytesSync(),
+    );
+    final output = PdfOcrTextLayer.write(bytes, {
+      6: [
+        (
+          text: 'Search',
+          x: 34.0,
+          y: 40.0,
+          dx: 50.0,
+          dy: 0.0,
+          height: 12.0,
+          words: null,
+        ),
+      ],
+    }, font: font);
+    expect(output.sublist(0, bytes.length), bytes);
+    final pdf = PdfFile.open(output);
+    expect(pdf.pdfAProfile, 'PDF/A-2B');
+    expect(pdf.displayList(6).plainText, 'Search');
+    expect(pdf.annotsOn(6).single.goToPage, 0);
+    expect(
+      [for (var p = 0; p < pdf.pageCount; p++) pdf.pageAt(p).label],
+      ['1', 'iv', 'iv', '4', '', '', '章 ١ 📖', '8', 'A (b) \\'],
+    );
+    final store = pdf.store;
+    final catalog = store.asDict(PdfCosRef(pdf.catalogObjectId))!;
+    final tree = store.asDict(catalog['PageLabels'])!;
+    final entries = store.asArray(tree['Nums'])!.items;
+    expect(
+      [for (var i = 0; i < entries.length; i += 2) pdfCosInt(entries[i])],
+      [0, 1, 3, 4, 6, 7, 8],
+    );
+  });
+
   test('large ICC RGB page image renders under the general stream cap', () {
     const width = 5000;
     const height = 4500;

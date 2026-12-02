@@ -727,37 +727,105 @@ class PdfFile {
     PdfCosDict catalog,
     List<PdfPageRec> pages,
   ) {
-    final PdfCosDict? nums = store.asDict(catalog['PageLabels']);
-    final PdfCosArray? arr = nums == null ? null : store.asArray(nums['Nums']);
-    if (arr == null) {
-      return;
-    }
-    var style = 'D';
-    var prefix = '';
-    var start = 1;
-    var from = 0;
-    for (int i = 0; i + 1 < arr.items.length; i += 2) {
-      from = pdfCosInt(arr.items[i]) ?? 0;
-      final PdfCosDict? spec = store.asDict(arr.items[i + 1]);
-      if (spec != null) {
-        style = pdfCosName(spec['S']) ?? style;
-        prefix = pdfCosText(spec['P']) ?? prefix;
-        start = pdfCosInt(spec['St']) ?? 1;
+    final root = catalog['PageLabels'];
+    if (root == null || pages.isEmpty) return;
+    final ranges = <int, PdfCosDict>{};
+    final visited = <PdfCosRef>{};
+    var remainingNodes = 32768;
+    var remainingEntries = 32768;
+    void collect(PdfCos node, int depth) {
+      if (depth > 32 || remainingNodes == 0 || remainingEntries == 0) return;
+      remainingNodes--;
+      if (node is PdfCosRef && !visited.add(node)) return;
+      final dict = store.asDict(node);
+      if (dict == null) return;
+      final entries = store.asArray(dict['Nums'])?.items ?? const [];
+      for (var index = 0; index + 1 < entries.length; index += 2) {
+        if (remainingEntries == 0) break;
+        remainingEntries--;
+        final key = store.deref(entries[index]);
+        if (key is! PdfCosInt || key.value < 0 || key.value >= pages.length) {
+          continue;
+        }
+        final spec = store.asDict(entries[index + 1]);
+        if (spec != null) ranges[key.value] = spec;
       }
-      for (int p = from; p < pages.length; p++) {
-        final int n = start + (p - from);
-        pages[p].info = PdfPageInfo(
-          index: pages[p].info.index,
-          mediaBox: pages[p].info.mediaBox,
-          cropBox: pages[p].info.cropBox,
-          bleedBox: pages[p].info.bleedBox,
-          trimBox: pages[p].info.trimBox,
-          artBox: pages[p].info.artBox,
-          rotate: pages[p].info.rotate,
-          label: '$prefix$n',
+      if (depth == 32) return;
+      for (final child in store.asArray(dict['Kids'])?.items ?? const []) {
+        if (remainingNodes == 0 || remainingEntries == 0) break;
+        collect(child, depth + 1);
+      }
+    }
+
+    collect(root, 0);
+    final starts = ranges.keys.toList()..sort();
+    for (var range = 0; range < starts.length; range++) {
+      final from = starts[range];
+      final to = range + 1 < starts.length ? starts[range + 1] : pages.length;
+      final spec = ranges[from]!;
+      final style = pdfCosName(store.deref(spec['S']));
+      final prefix = pdfCosText(store.deref(spec['P'])) ?? '';
+      final explicitStart = store.deref(spec['St']);
+      // PDF integer values within the signed 32-bit range are portable.
+      final start =
+          explicitStart is PdfCosInt &&
+              explicitStart.value >= 1 &&
+              explicitStart.value <= 0x7fffffff
+          ? explicitStart.value
+          : 1;
+      for (var pageIndex = from; pageIndex < to; pageIndex++) {
+        final page = pages[pageIndex];
+        final info = page.info;
+        final suffix = _pageLabelSuffix(style, start + pageIndex - from);
+        page.info = PdfPageInfo(
+          index: info.index,
+          mediaBox: info.mediaBox,
+          cropBox: info.cropBox,
+          bleedBox: info.bleedBox,
+          trimBox: info.trimBox,
+          artBox: info.artBox,
+          rotate: info.rotate,
+          label: suffix.isEmpty ? prefix : '$prefix$suffix',
         );
       }
     }
+  }
+
+  static String _pageLabelSuffix(String? style, int number) {
+    // Unusually large ordinals can otherwise expand to millions of letters.
+    if (style == 'A' || style == 'a') {
+      final index = number - 1;
+      final copies = index ~/ 26 + 1;
+      if (copies > 256) return '$number';
+      final first = style == 'A' ? 65 : 97;
+      return String.fromCharCode(first + index % 26) * copies;
+    }
+    if (style == 'R' || style == 'r') {
+      if (number >= 250000) return '$number';
+      var remaining = number;
+      final roman = StringBuffer();
+      for (final (value, letter) in const [
+        (1000, 'M'),
+        (900, 'CM'),
+        (500, 'D'),
+        (400, 'CD'),
+        (100, 'C'),
+        (90, 'XC'),
+        (50, 'L'),
+        (40, 'XL'),
+        (10, 'X'),
+        (9, 'IX'),
+        (5, 'V'),
+        (4, 'IV'),
+        (1, 'I'),
+      ]) {
+        roman.write(letter * (remaining ~/ value));
+        remaining %= value;
+      }
+      final result = roman.toString();
+      return style == 'r' ? result.toLowerCase() : result;
+    }
+    return style == null ? '' : '$number';
   }
 
   static PdfDocInfo _readInfo(PdfCosStore store, PdfCosDict trailer) {

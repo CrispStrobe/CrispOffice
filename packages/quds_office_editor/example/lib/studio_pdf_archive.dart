@@ -52,6 +52,7 @@ Future<Uint8List?> studioBuildPdfArchive({
           await _encodePage(
             png,
             pageSize: (width: width.toDouble(), height: height.toDouble()),
+            label: page?['label'] as String?,
             links: keepLinks ? _decodeArchiveLinks(page?['links']) : const [],
           ),
         );
@@ -358,6 +359,7 @@ Future<Uint8List> _readImage(PlatformFile file) async {
 Future<PdfImageArchivePage> _encodePage(
   Uint8List bytes, {
   ({double width, double height})? pageSize,
+  String? label,
   List<PdfLinkAnnot> links = const [],
 }) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
@@ -405,6 +407,7 @@ Future<PdfImageArchivePage> _encodePage(
     height: height,
     rgba: data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
     pageSize: pageSize,
+    label: label,
     links: links,
   ));
 }
@@ -415,6 +418,7 @@ PdfImageArchivePage _encodeArchivePage(
     int height,
     Uint8List rgba,
     ({double width, double height})? pageSize,
+    String? label,
     List<PdfLinkAnnot> links,
   })
   image,
@@ -423,6 +427,7 @@ PdfImageArchivePage _encodeArchivePage(
   height: image.height,
   rgba: image.rgba,
   pageSize: image.pageSize,
+  label: image.label,
   links: image.links,
 );
 

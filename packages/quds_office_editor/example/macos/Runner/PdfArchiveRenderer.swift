@@ -113,7 +113,7 @@ enum PdfArchiveRenderer {
   static func renderPage(at path: String, pageIndex: Int, dpi: Double = 150,
                          includeText: Bool = false, includeLinks: Bool = false)
     throws -> (png: Data, width: Double, height: Double, pageCount: Int,
-              textLines: [TextLine], links: [Link]) {
+              textLines: [TextLine], links: [Link], label: String?) {
     guard pageIndex >= 0, (72...600).contains(dpi) else { throw Failure.invalidRequest }
     let document = try openDocument(at: path)
     let pageCount = document.pageCount
@@ -165,7 +165,11 @@ enum PdfArchiveRenderer {
           ) else { throw Failure.rendering }
     CGImageDestinationAddImage(encoder, image, nil)
     guard CGImageDestinationFinalize(encoder) else { throw Failure.rendering }
-    return (png as Data, width, height, pageCount, textLines, links)
+    // PDFKit supplies physical numbering even when there is no PageLabels
+    // tree. Leave equivalent defaults implicit and preserve explicit blanks.
+    let label = page.label
+    return (png as Data, width, height, pageCount, textLines, links,
+            label == String(pageIndex + 1) ? nil : label)
   }
 
   static func readOutline(at path: String) throws -> [Outline] {

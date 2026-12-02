@@ -535,6 +535,12 @@ class PdfDocument {
     final StringBuffer catalog = StringBuffer(
       '<</Type /Catalog/Pages $pagesId 0 R',
     );
+    final pageLabels = _pageLabelTree();
+    if (pageLabels != null) {
+      final pageLabelsId = alloc();
+      catalog.write('/PageLabels $pageLabelsId 0 R');
+      objects.add(_PdfObj(pageLabelsId, pageLabels));
+    }
     if (outlinesId != null) {
       catalog.write('/Outlines $outlinesId 0 R');
     }
@@ -615,6 +621,27 @@ class PdfDocument {
 
   static String _n(double v) =>
       v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(3);
+
+  String? _pageLabelTree() {
+    if (!pages.any((page) => page.label != null)) return null;
+    final entries = StringBuffer();
+    String? previous;
+    var hasCustom = false;
+    for (var index = 0; index < pages.length; index++) {
+      final number = index + 1;
+      var label = pages[index].label;
+      if (label == '$number') label = null;
+      if (index != 0 && label == previous) continue;
+      if (label == null) {
+        entries.write('$index <</S /D/St $number>> ');
+      } else {
+        entries.write('$index <</P ${_pdfString(label)}>> ');
+        hasCustom = true;
+      }
+      previous = label;
+    }
+    return hasCustom ? '<</Nums [$entries]>>' : null;
+  }
 
   ({int first, int last, int visibleCount}) _writeOutlineLevel(
     List<PdfOutlineItem> items,
@@ -932,6 +959,7 @@ class PdfPage {
     required this.width,
     required this.height,
     required this.content,
+    this.label,
     this.images = const <PdfEmbeddedImage>[],
     this.links = const <PdfLinkAnnot>[],
     this.acroFields = const <PdfAcroField>[],
@@ -946,6 +974,9 @@ class PdfPage {
 
   /// content API.
   final Uint8List content;
+
+  /// Optional alternate page label. Null uses the one-based page number.
+  final String? label;
 
   /// images API.
   final List<PdfEmbeddedImage> images;

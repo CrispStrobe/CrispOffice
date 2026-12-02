@@ -589,6 +589,11 @@ extensive scan damage remain roadmap items.
 and [PDFKit text selection](https://developer.apple.com/documentation/pdfkit/pdfselection)
 and [PDFKit document outlines](https://developer.apple.com/documentation/pdfkit/pdfoutline)
 
+Visual PDF/A export preserves displayed page labels, including Roman numerals,
+prefixes, and explicitly blank labels. CrispOffice shows custom labels beside
+physical page numbers in previews and the status bar.
+[PDFKit page labels](https://developer.apple.com/documentation/pdfkit/pdfpage/label)
+
 From the repository root, run the test with two image-only PDFs after resolving
 the workspace's Dart dependencies. Use an archival scan that matches the
 selected profile and a regular PDF as the ordinary input. Use a PDF/A-3 source

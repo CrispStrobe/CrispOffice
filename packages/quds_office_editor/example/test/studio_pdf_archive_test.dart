@@ -330,6 +330,7 @@ void main() {
         'width': index == 0 ? 595.28 : 260.0,
         'height': index == 0 ? 841.89 : 400.0,
         'pageCount': 2,
+        'label': index == 0 ? 'iv' : 'ملحق 章',
         if (index == 0)
           'links': [
             {
@@ -396,6 +397,10 @@ void main() {
       (595.28, 841.89),
     );
     expect((archive.pageAt(1).width, archive.pageAt(1).height), (260.0, 400.0));
+    expect(
+      [archive.pageAt(0).label, archive.pageAt(1).label],
+      ['iv', 'ملحق 章'],
+    );
     expect(archive.displayList(0).plainText, 'Zürich 東京 𐐷');
     final japanese = archive
         .displayList(0)
@@ -427,7 +432,13 @@ void main() {
       if (call.method == 'readOutline') return outlinePayload;
       expect(call.method, 'renderPage');
       expect((call.arguments as Map)['includeText'], isFalse);
-      return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 2};
+      return {
+        'png': png,
+        'width': 300.0,
+        'height': 400.0,
+        'pageCount': 2,
+        'label': '',
+      };
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final bytes = await tester.runAsync(
@@ -443,6 +454,9 @@ void main() {
     final archive = PdfFile.open(bytes!);
     expect(archive.outline!.children.single.children.single.pageIndex, 1);
     expect(archive.displayList(0).plainText, isEmpty);
+    expect(archive.pageAt(0).label, isEmpty);
+    final catalog = archive.store.asDict(PdfCosRef(archive.catalogObjectId))!;
+    expect(archive.store.asDict(catalog['PageLabels']), isNotNull);
   });
 
   for (final stopped in [true, false]) {

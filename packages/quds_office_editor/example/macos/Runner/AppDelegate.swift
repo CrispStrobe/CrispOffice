@@ -44,11 +44,15 @@ class AppDelegate: FlutterAppDelegate {
           let page = try PdfArchiveRenderer.renderPage(
             at: path, pageIndex: pageIndex, dpi: dpi, includeText: includeText,
             includeLinks: includeLinks)
-          return ["png": FlutterStandardTypedData(bytes: page.png),
-                  "width": page.width, "height": page.height,
-                  "pageCount": page.pageCount,
-                  "textLines": page.textLines.map(\.channelValue),
-                  "links": page.links.map(\.channelValue)] as [String: Any]
+          var response: [String: Any] = [
+            "png": FlutterStandardTypedData(bytes: page.png),
+            "width": page.width, "height": page.height,
+            "pageCount": page.pageCount,
+            "textLines": page.textLines.map(\.channelValue),
+            "links": page.links.map(\.channelValue)
+          ]
+          if let label = page.label { response["label"] = label }
+          return response
         }
       }
       self.pdfArchiveQueue.async {

@@ -14,7 +14,7 @@ final class PdfImageArchivePage {
 }
 
 /// Writes a rendered PDF/A-2b document from decoded sRGB pixels, with optional
-/// links and bookmarks.
+/// links, bookmarks, and page labels.
 abstract final class PdfImageArchive {
   /// Writes a single scan as a PDF/A-2b document.
   static Uint8List write({
@@ -29,11 +29,13 @@ abstract final class PdfImageArchive {
   /// [rgba] contains straight (unpremultiplied) 8-bit RGBA samples in row order.
   /// Transparency is composited on white. The page uses 150 dpi when its
   /// aspect ratio and the PDF/A page-boundary limits allow it.
+  /// A [label] replaces the physical page number, and an empty label is valid.
   static PdfImageArchivePage encodePage({
     required int width,
     required int height,
     required Uint8List rgba,
     ({double width, double height})? pageSize,
+    String? label,
     List<PdfLinkAnnot> links = const [],
   }) {
     if (width <= 0 ||
@@ -84,6 +86,7 @@ abstract final class PdfImageArchive {
         width: pageWidth,
         height: pageHeight,
         content: canvas.toStream(),
+        label: label == null ? null : _archiveNavigationText(label),
         links: List.unmodifiable(links),
         images: [
           PdfEmbeddedImage.flateRgb(
@@ -121,6 +124,7 @@ abstract final class PdfImageArchive {
                 width: page.width,
                 height: page.height,
                 content: page.content,
+                label: page.label,
                 images: page.images,
                 links: [
                   for (final link in page.links)
@@ -144,7 +148,7 @@ abstract final class PdfImageArchive {
       for (final item in items) {
         if (remaining == 0) break;
         remaining--;
-        final title = _archiveOutlineTitle(item.title);
+        final title = _archiveNavigationText(item.title);
         final children = collect(item.children, depth + 1);
         if (title.trim().isEmpty) {
           result.addAll(children);
@@ -180,11 +184,11 @@ abstract final class PdfImageArchive {
     return collect(source, 0);
   }
 
-  static String _archiveOutlineTitle(String title) {
+  static String _archiveNavigationText(String text) {
     final clean = StringBuffer();
     var units = 0;
     // Keep even UTF-16BE with its BOM within the PDF/A-2 string limit.
-    for (final rune in title.runes) {
+    for (final rune in text.runes) {
       units += rune > 0xffff ? 2 : 1;
       if (units > 16382) break;
       clean.writeCharCode(switch (rune) {

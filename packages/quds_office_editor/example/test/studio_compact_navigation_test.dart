@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/main.dart';
 import 'package:quds_office_studio/studio_chrome.dart';
 import 'package:quds_office_studio/studio_pdf_surface.dart';
@@ -76,6 +77,18 @@ void main() {
     await _finishTransition(tester);
     expect(inside(find.text('Page 1  ·  current')), findsOneWidget);
     expect(inside(find.text('Page 2  ·  current')), findsNothing);
+
+    final labeledPdf = PdfDocument()
+      ..addPage(PdfPage(width: 350, height: 260, content: Uint8List(0)))
+      ..addPage(
+        PdfPage(width: 350, height: 260, content: Uint8List(0), label: 'iv'),
+      );
+    await tester.runAsync(() => controller.loadBytesAsync(labeledPdf.save()));
+    controller.goToPage(1);
+    await _finishTransition(tester);
+    expect(inside(find.text('Page 2 (iv)  ·  current')), findsOneWidget);
+    controller.goToPage(0);
+    await _finishTransition(tester);
 
     Navigator.of(tester.element(sheet)).pop();
     await _finishTransition(tester);

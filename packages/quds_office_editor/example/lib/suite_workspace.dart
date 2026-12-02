@@ -13578,8 +13578,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       const SizedBox(height: 6),
                       Text(
                         '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${index + 1}'
+                        '${_pdfPageLabelSuffix(index)}'
                         '${selected ? (_t('  ·  current', StudioStrings.de('  ·  current'), '  ·  الحالية')) : ''}',
                         textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: selected
@@ -14011,6 +14014,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   static const Duration _wordFooterDelay = Duration(milliseconds: 700);
 
+  String _pdfPageLabelSuffix(int index) {
+    final file = _pdf.file;
+    if (file == null || index < 0 || index >= file.pageCount) return '';
+    final label = file.pageAt(index).label;
+    return label.isEmpty || label == '${index + 1}' ? '' : ' ($label)';
+  }
+
   String _statusDetail() => switch (_app) {
     SuiteApp.word =>
       '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${_word.visiblePageIndex + 1}'
@@ -14039,6 +14049,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           '${_slides.isDirty ? ' · •' : ''}',
     SuiteApp.pdf =>
       '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${_pdf.pageIndex + 1}/${_pdf.pageCount}'
+          '${_pdfPageLabelSuffix(_pdf.pageIndex)}'
           '${_pdfNightMode ? (_t(' · night', StudioStrings.de(' · night'), ' · ليلي')) : ''}'
           '${_pdfSwipeHorizontal ? (_t(' · horizontal', StudioStrings.de(' · horizontal'), ' · أفقي')) : ''}'
           '${_pdfPageSnap ? (_t(' · snap', StudioStrings.de(' · snap'), ' · محاذاة')) : ''}'
