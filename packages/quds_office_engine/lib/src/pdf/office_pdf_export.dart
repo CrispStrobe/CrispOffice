@@ -3130,6 +3130,14 @@ abstract final class OfficePdfExport {
       for (int row = minRow; row <= maxRow; row++) packedRowHeight(row),
     ];
 
+    final fittedArialPortraitGrid =
+        nativeFittedArialRows &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        gridDefault == 12.75 &&
+        fitWidth == 1 &&
+        fitHeight == 1 &&
+        options.landscapeOverride == null &&
+        !rtl;
     final double usableW = pageW - left - right - gutter;
     final fitInferredOversizedColumns =
         authoredFit &&
@@ -3186,6 +3194,7 @@ abstract final class OfficePdfExport {
         final width = switch (options.fitOverride) {
           true => usableW - 0.01,
           null when singlePageArialLandscapeFit => fittedPageWidth,
+          null when fittedArialPortraitGrid => usableW,
           null when authoredFit && fitHeight > 0 => math.max(
             0.0,
             authoredWidth - 2,
@@ -5091,9 +5100,14 @@ abstract final class OfficePdfExport {
                   final fitTrailingSpaces =
                       native &&
                       wrap &&
-                      rich.isEmpty &&
                       shown.number == null &&
-                      usesArialWrapInset(stored, family);
+                      ((rich.isEmpty && usesArialWrapInset(stored, family)) ||
+                          (fittedArialPortraitGrid &&
+                              merge != null &&
+                              family == 'arial' &&
+                              stored.fontSize == 10 &&
+                              textVertical == SmlVAlign.top &&
+                              align == _TextAlign.left));
                   final fitCalibriBreakSpace =
                       native &&
                       merge == null &&

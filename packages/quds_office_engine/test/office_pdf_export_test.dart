@@ -6078,6 +6078,38 @@ void main() {
     );
   }
 
+  test('a fitted Arial portrait grid uses all printable width', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Portrait', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        fitToPage: true,
+        marginLeftIn: .7,
+        marginRightIn: .7,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
+      ..printArea = SmlRange.parse('A1:B1')
+      ..setColumnWidth(0, 465 * 4 / 3)
+      ..setColumnWidth(1, 466 * 4 / 3);
+    sheet.cellA1('A1')
+      ..value = 'Test'
+      ..fontSize = 10;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    );
+    expect(pdf.pageCount, 1);
+    expect(
+      pdf.displayList(0).ops.whereType<PdfDrawText>().first.size,
+      closeTo(5.3, .01),
+    );
+  });
+
   test('snapped A4 band edges retain clipped Aptos ink', () {
     final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
