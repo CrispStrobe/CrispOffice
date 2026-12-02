@@ -6656,6 +6656,33 @@ void main() {
     expect(pdf.displayList(0).plainText, isNot(contains('clipped suffix')));
   });
 
+  test(
+    'centered worksheet labels spill until a neighboring cell blocks them',
+    () {
+      const label = 'A centered label across two neighboring cells';
+      final sheet = SmlWorksheet(name: 'Spill', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1:E2');
+      for (var col = 0; col < 5; col++) {
+        sheet.setColumnWidth(col, 66);
+      }
+      for (final reference in ['C1', 'C2']) {
+        sheet.cellA1(reference)
+          ..value = label
+          ..horizontalAlign = SmlHAlign.center;
+      }
+      sheet.cellA1('B2').value = 'Left';
+      sheet.cellA1('D2').value = 'Right';
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      final runs = pdf.displayList(0).runs;
+      expect(runs.where((run) => run.text == label), hasLength(1));
+      expect(runs.map((run) => run.text), containsAll(['Left', 'Right']));
+    },
+  );
+
   test('a printed overflowing label hides the border it crosses', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

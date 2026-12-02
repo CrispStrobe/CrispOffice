@@ -4761,8 +4761,51 @@ abstract final class OfficePdfExport {
                 math.max(2 * cellInset, printInset),
                 merge == null || merge.r0 == merge.r1 ? rowInset : 0,
               );
-              final cellLeft = x + cellInset;
-              final cellRight = x + textSpan - cellInset;
+              var labelFirstCol = anchor;
+              var labelLastCol = anchor;
+              // Keep a centered label aligned within its original cell
+              // while allowing its ink to cross adjacent empty cells.
+              if (authoredRows &&
+                  !rtl &&
+                  merge == null &&
+                  !splitLabel &&
+                  stored.horizontalAlign == SmlHAlign.center &&
+                  stored.type != SmlCellType.error &&
+                  shown.number == null &&
+                  nativeInlineLabel(stored, shown.text) &&
+                  stored.richString == null) {
+                final labelWidth = worksheetRunWidth(
+                  plainLabelRun(stored, shown.text, size, shown.color),
+                  scale,
+                );
+                final leftEdge =
+                    x +
+                    (spanW - labelWidth + leadingIndent - trailingIndent) / 2;
+                final rightEdge = leftEdge + labelWidth;
+                final fill = cellFill(anchor, r, stored);
+                while (labelFirstCol > firstCol &&
+                    leftEdge < colX(labelFirstCol) + cellInset &&
+                    !blocksOverflow(labelFirstCol - 1, r, fill)) {
+                  labelFirstCol--;
+                }
+                while (labelLastCol < lastCol &&
+                    rightEdge >
+                        colX(labelLastCol) + colWAt(labelLastCol) - cellInset &&
+                    !blocksOverflow(labelLastCol + 1, r, fill)) {
+                  labelLastCol++;
+                }
+              }
+              final centeredSpill =
+                  labelFirstCol < anchor || labelLastCol > anchor;
+              final cellLeft = centeredSpill
+                  ? math.max(printedLeft, colX(labelFirstCol) + cellInset)
+                  : x + cellInset;
+              final cellRight = centeredSpill
+                  ? math.min(
+                      printedLeft + printedWidth,
+                      colX(labelLastCol) + colWAt(labelLastCol) - cellInset,
+                    )
+                  : x + textSpan - cellInset;
               final clipExtension =
                   wrap &&
                       vertical == SmlVAlign.top &&
@@ -5096,7 +5139,15 @@ abstract final class OfficePdfExport {
                       }
                     }
                   }
-                  if (authoredRows &&
+                  if (centeredSpill) {
+                    for (
+                      var boundary = labelFirstCol + 1;
+                      boundary <= labelLastCol;
+                      boundary++
+                    ) {
+                      (overflowBoundaries[r] ??= {}).add(boundary);
+                    }
+                  } else if (authoredRows &&
                       !rtl &&
                       merge == null &&
                       !splitLabel &&
@@ -5699,6 +5750,7 @@ abstract final class OfficePdfExport {
               if (clipExtension > 0) {
                 edgeLabels.add(paintLabel);
               } else if (textSpan > spanW ||
+                  centeredSpill ||
                   (align == _TextAlign.right &&
                       usesFranklinBoldSpacing(family, stored.fontBold))) {
                 overflowingLabels.add(paintLabel);
