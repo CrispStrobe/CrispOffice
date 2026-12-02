@@ -5943,6 +5943,13 @@ abstract final class OfficePdfExport {
                             family == 'arial' &&
                             stored.fontSize == 12 =>
                       3,
+                    _TextAlign.center
+                        when nativeCustomArialGrid &&
+                            wrap &&
+                            family == 'arial' &&
+                            stored.fontSize == 10 &&
+                            webLink != null =>
+                      3,
                     _TextAlign.auto || _TextAlign.left
                         when fitTrailingSpaces || scaledRichWrap =>
                       3,
