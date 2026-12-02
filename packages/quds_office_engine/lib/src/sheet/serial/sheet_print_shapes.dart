@@ -1,12 +1,30 @@
+import 'dart:math' as math;
+
 import '../../opc/content_types.dart';
 import '../../opc/package_part.dart';
+import '../../slide/model/pml_presentation.dart';
+import '../../slide/shapes/slide_rich_text.dart';
 import '../../visual/office_visual.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../model/sml_workbook.dart';
 
-enum SheetPrintShapePreset { rightBrace, line }
+enum SheetPrintShapePreset { rightBrace, line, textRectangle }
+
+typedef SheetPrintTextbox = ({
+  String? fill,
+  String? stroke,
+  double strokeWidth,
+  double left,
+  double top,
+  double right,
+  double bottom,
+  String family,
+  String color,
+  bool wrap,
+  List<PmlTextParagraph> paragraphs,
+});
 
 /// An authored DrawingML shape projected only for worksheet print output.
 class SheetPrintShape {
@@ -19,6 +37,7 @@ class SheetPrintShape {
     required this.flipVertical,
     required this.bend,
     required this.tip,
+    this.textbox,
   });
 
   final SheetPrintShapePreset preset;
@@ -29,11 +48,13 @@ class SheetPrintShape {
   final bool flipVertical;
   final double bend;
   final double tip;
+  final SheetPrintTextbox? textbox;
 
   static List<SheetPrintShape> read(
     PackagePart? part,
-    List<String> themeColors,
-  ) {
+    List<String> themeColors, {
+    Map<String, String> themeFonts = const {},
+  }) {
     if (part == null ||
         part.contentType != OfficeContentTypes.spreadsheetDrawing ||
         part.length > 1024 * 1024) {
@@ -53,7 +74,7 @@ class SheetPrintShape {
       }
       return [
         for (final anchor in root.childElements)
-          ?_readAnchor(anchor, themeColors),
+          ?_readAnchor(anchor, themeColors, themeFonts),
       ];
     } on XmlParseException {
       return const [];
@@ -65,6 +86,7 @@ class SheetPrintShape {
   static SheetPrintShape? _readAnchor(
     XmlElement anchor,
     List<String> themeColors,
+    Map<String, String> themeFonts,
   ) {
     const xdr = OfficeNamespaces.xdr;
     const a = OfficeNamespaces.a;
@@ -93,18 +115,36 @@ class SheetPrintShape {
         .firstChild(connector ? 'nvCxnSpPr' : 'nvSpPr', namespaceUri: xdr)
         ?.firstChild('cNvPr', namespaceUri: xdr);
     final hidden = nonVisual?.getAttribute('hidden', namespaceUri: '');
-    if (hidden == '1' ||
-        hidden == 'true' ||
-        (shape
-                .firstChild('txBody', namespaceUri: xdr)
-                ?.text
-                .trim()
-                .isNotEmpty ??
-            false)) {
-      return null;
-    }
+    if (hidden == '1' || hidden == 'true') return null;
     final properties = shape.firstChild('spPr', namespaceUri: xdr);
-    if (properties == null ||
+    if (properties == null) return null;
+    final geometry = properties.firstChild('prstGeom', namespaceUri: a);
+    final text = shape.firstChild('txBody', namespaceUri: xdr);
+    if (!connector &&
+        geometry?.getAttribute('prst', namespaceUri: '') == 'rect' &&
+        text != null &&
+        text.text.trim().isNotEmpty) {
+      final textbox = _readTextbox(
+        shape,
+        properties,
+        text,
+        themeColors,
+        themeFonts,
+      );
+      if (textbox == null) return null;
+      return SheetPrintShape._(
+        preset: SheetPrintShapePreset.textRectangle,
+        start: start,
+        end: end,
+        color: '',
+        flipHorizontal: false,
+        flipVertical: false,
+        bend: 0,
+        tip: 0,
+        textbox: textbox,
+      );
+    }
+    if ((text?.text.trim().isNotEmpty ?? false) ||
         properties.childElements.any(
           (child) =>
               child.namespaceUri != a ||
@@ -112,7 +152,6 @@ class SheetPrintShape {
         )) {
       return null;
     }
-    final geometry = properties.firstChild('prstGeom', namespaceUri: a);
     final preset = switch (geometry?.getAttribute('prst', namespaceUri: '')) {
       'rightBrace' when !connector => SheetPrintShapePreset.rightBrace,
       'line' when connector => SheetPrintShapePreset.line,
@@ -191,6 +230,197 @@ class SheetPrintShape {
       bend: bend / 100000,
       tip: tip / 100000,
     );
+  }
+
+  static SheetPrintTextbox? _readTextbox(
+    XmlElement shape,
+    XmlElement properties,
+    XmlElement text,
+    List<String> themeColors,
+    Map<String, String> themeFonts,
+  ) {
+    const xdr = OfficeNamespaces.xdr;
+    const a = OfficeNamespaces.a;
+    if (properties.childElements.any(
+      (child) =>
+          child.namespaceUri != a ||
+          !const {
+            'xfrm',
+            'prstGeom',
+            'noFill',
+            'solidFill',
+            'ln',
+          }.contains(child.localName),
+    )) {
+      return null;
+    }
+    final transform = properties.firstChild('xfrm', namespaceUri: a);
+    if (transform != null &&
+        ['rot', 'flipH', 'flipV'].any((name) {
+          final value = transform.getAttribute(name, namespaceUri: '');
+          return value != null && value != '0' && value != 'false';
+        })) {
+      return null;
+    }
+    final body = text.firstChild('bodyPr', namespaceUri: a);
+    if (body == null ||
+        !const {
+          null,
+          'horz',
+        }.contains(body.getAttribute('vert', namespaceUri: '')) ||
+        !const {
+          null,
+          't',
+        }.contains(body.getAttribute('anchor', namespaceUri: '')) ||
+        !const {
+          null,
+          'square',
+          'none',
+        }.contains(body.getAttribute('wrap', namespaceUri: '')) ||
+        body.childElements.any(
+          (element) =>
+              element.namespaceUri != a || element.localName != 'noAutofit',
+        ) ||
+        text
+                .firstChild('lstStyle', namespaceUri: a)
+                ?.childElements
+                .isNotEmpty ==
+            true) {
+      return null;
+    }
+    double inset(String name, double fallback) {
+      final value = int.tryParse(
+        body.getAttribute(name, namespaceUri: '') ?? '',
+      );
+      return value != null && value >= 0 ? value / 12700 : fallback;
+    }
+
+    const names = [
+      'dk1',
+      'lt1',
+      'dk2',
+      'lt2',
+      'accent1',
+      'accent2',
+      'accent3',
+      'accent4',
+      'accent5',
+      'accent6',
+      'hlink',
+      'folHlink',
+    ];
+    final palette = {
+      'dk1': '000000',
+      'lt1': 'FFFFFF',
+      for (
+        var index = 0;
+        index < names.length && index < themeColors.length;
+        index++
+      )
+        names[index]: themeColors[index],
+    };
+    final solidFill = properties.firstChild('solidFill', namespaceUri: a);
+    final fill = _textboxColor(solidFill?.childElements.singleOrNull, palette);
+    if (solidFill != null && fill == null) return null;
+
+    final line = properties.firstChild('ln', namespaceUri: a);
+    if (line != null &&
+        (!const {
+              null,
+              'sng',
+            }.contains(line.getAttribute('cmpd', namespaceUri: '')) ||
+            line.childElements.any(
+              (element) =>
+                  element.namespaceUri != a ||
+                  !const {'noFill', 'solidFill'}.contains(element.localName),
+            ))) {
+      return null;
+    }
+    final lineFill = line?.firstChild('solidFill', namespaceUri: a);
+    final stroke = _textboxColor(lineFill?.childElements.singleOrNull, palette);
+    if (lineFill != null && stroke == null) return null;
+    final strokeEmu =
+        int.tryParse(line?.getAttribute('w', namespaceUri: '') ?? '') ?? 12700;
+    if (strokeEmu < 0 || strokeEmu > 1270000) return null;
+    final style = shape.firstChild('style', namespaceUri: xdr);
+    String? styleIndex(String name) => style
+        ?.firstChild(name, namespaceUri: a)
+        ?.getAttribute('idx', namespaceUri: '');
+    if (!const {null, '0'}.contains(styleIndex('effectRef')) ||
+        (solidFill == null &&
+            !const {null, '0'}.contains(styleIndex('fillRef'))) ||
+        (line == null && !const {null, '0'}.contains(styleIndex('lnRef')))) {
+      return null;
+    }
+    final font = style?.firstChild('fontRef', namespaceUri: a);
+    final paragraphs = parseDrawingmlParagraphs(text, palette);
+    if (paragraphs.isEmpty ||
+        paragraphs.any(
+          (paragraph) =>
+              paragraph.definedProperties.isNotEmpty ||
+              paragraph.runs.any(
+                (run) =>
+                    run.underline ||
+                    run.strike ||
+                    run.baseline != 0 ||
+                    (run.letterSpacingPt ?? 0) != 0,
+              ),
+        )) {
+      return null;
+    }
+    return (
+      fill: fill,
+      stroke: stroke,
+      strokeWidth: (strokeEmu / 12700).ceilToDouble(),
+      left: inset('lIns', 7.2),
+      top: inset('tIns', 3.6),
+      right: inset('rIns', 7.2),
+      bottom: inset('bIns', 3.6),
+      family:
+          themeFonts[font?.getAttribute('idx', namespaceUri: '')] ?? 'Calibri',
+      color:
+          _textboxColor(font?.childElements.singleOrNull, palette) ?? '000000',
+      wrap: body.getAttribute('wrap', namespaceUri: '') != 'none',
+      paragraphs: paragraphs,
+    );
+  }
+
+  static String? _textboxColor(XmlElement? paint, Map<String, String> colors) {
+    if (paint == null || paint.namespaceUri != OfficeNamespaces.a) return null;
+    final value = paint.getAttribute('val', namespaceUri: '');
+    final color = switch (paint.localName) {
+      'schemeClr' => colors[value],
+      'srgbClr' => value,
+      _ => null,
+    };
+    if (color == null || !_rgb.hasMatch(color)) return null;
+    if (paint.childElements.isEmpty) return color;
+    final shade = paint.childElements.singleOrNull;
+    final amount = int.tryParse(
+      shade?.getAttribute('val', namespaceUri: '') ?? '',
+    );
+    if (shade?.namespaceUri != OfficeNamespaces.a ||
+        shade?.localName != 'shade' ||
+        amount == null ||
+        amount < 0 ||
+        amount > 100000) {
+      return null;
+    }
+    // Excel applies shade in linear light and then encodes the result in sRGB.
+    final rgb = int.parse(color, radix: 16);
+    final result = StringBuffer();
+    for (final shift in [16, 8, 0]) {
+      final encoded = ((rgb >> shift) & 255) / 255;
+      final linear = encoded <= 0.04045
+          ? encoded / 12.92
+          : math.pow((encoded + 0.055) / 1.055, 2.4);
+      final adjusted = linear * amount / 100000;
+      final channel = adjusted <= 0.0031308
+          ? adjusted * 12.92
+          : 1.055 * math.pow(adjusted, 1 / 2.4) - 0.055;
+      result.write((channel * 255).round().toRadixString(16).padLeft(2, '0'));
+    }
+    return result.toString().toUpperCase();
   }
 
   static final _rgb = RegExp(r'^[0-9a-fA-F]{6}$');

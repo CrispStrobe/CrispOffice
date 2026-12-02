@@ -6350,6 +6350,88 @@ void main() {
     expect(saved.getPart(drawingUri)!.readBytes(), original);
   });
 
+  test('native worksheet text boxes expand and clip the print range', () {
+    final sheet = SmlWorksheet(name: 'Textboxes', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    sheet.cellA1('A1').value = 'First row';
+    for (var row = 0; row < 7; row++) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(16));
+    }
+    final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    const drawingUri = '/xl/drawings/textbox.xml';
+    final drawing = package.createPart(
+      drawingUri,
+      OfficeContentTypes.spreadsheetDrawing,
+    );
+    drawing.writeText("""
+<xdr:wsDr xmlns:xdr="${OfficeNamespaces.xdr}" xmlns:a="${OfficeNamespaces.a}">
+  <xdr:twoCellAnchor>
+    <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff>
+      <xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff>
+      <xdr:row>7</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:sp>
+      <xdr:spPr>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:schemeClr val="lt1"/></a:solidFill>
+        <a:ln w="9525"><a:solidFill>
+          <a:schemeClr val="lt1"><a:shade val="50000"/></a:schemeClr>
+        </a:solidFill></a:ln>
+      </xdr:spPr>
+      <xdr:txBody>
+        <a:bodyPr anchor="t"/><a:lstStyle/>
+        ${List.generate(7, (i) => '<a:p><a:r><a:rPr sz="1000"/><a:t>Textbox line ${i + 1}</a:t></a:r></a:p>').join()}
+      </xdr:txBody>
+    </xdr:sp>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>""");
+    final link = package
+        .relationshipsFor(sheetUri)
+        .add(
+          type: RelationshipTypes.drawing,
+          target: '../drawings/textbox.xml',
+        );
+    final worksheet = package.getPart(sheetUri)!;
+    worksheet.writeText(
+      worksheet.readText().replaceFirst(
+        '</worksheet>',
+        '<drawing xmlns:r="${OfficeNamespaces.r}" r:id="${link.id}"/></worksheet>',
+      ),
+    );
+
+    final book = SheetDeserializer().read(package);
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        font: font,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 170, height: 100),
+          landscapeOverride: true,
+          marginOverride: 10,
+        ),
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    for (var page = 0; page < 2; page++) {
+      final strokes = pdf.displayList(page).ops.whereType<PdfStrokePath>();
+      expect(strokes.any((stroke) => stroke.color == 0xFFBCBCBC), isTrue);
+      expect(pdf.displayList(page).ops.whereType<PdfClipPath>(), isNotEmpty);
+      final text = pdf.displayList(page).runs.map((run) => run.text).join();
+      expect(text, contains(page == 0 ? 'Textbox line 1' : 'Textbox line 7'));
+      expect(
+        text,
+        isNot(contains(page == 0 ? 'Textbox line 7' : 'Textbox line 1')),
+      );
+    }
+    expect(
+      SheetSerializer().write(book).getPart(drawingUri)!.readBytes(),
+      drawing.readBytes(),
+    );
+  });
+
   test('the native Light 1 table prints top and bottom rules', () {
     final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
       ..pageSetup = SmlPageSetup();

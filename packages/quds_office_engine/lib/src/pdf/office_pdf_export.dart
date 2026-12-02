@@ -272,7 +272,23 @@ abstract final class OfficePdfExport {
         .where((sheet) => !sheet.hidden)
         .toList();
     final Set<int> cps = <int>{0x2b, 0x2d, 0x2e, 0x2c};
+    final printShapesBySheet = <SmlWorksheet, List<SheetPrintShape>>{};
     for (final sheet in printSheets) {
+      final printShapes = SheetPrintShape.read(
+        sheet.sourceDrawingAttachment?.part,
+        book.styles?.themeColors ?? const [],
+        themeFonts: book.styles?.themeFontFamilies ?? const {},
+      );
+      printShapesBySheet[sheet] = printShapes;
+      for (final shape in printShapes) {
+        final textbox = shape.textbox;
+        if (textbox == null) continue;
+        for (final paragraph in textbox.paragraphs) {
+          for (final run in paragraph.runs) {
+            _collectShaped(run.text, cps);
+          }
+        }
+      }
       _collectShaped(sheet.name, cps);
       for (final SmlCell cell in sheet.allCells) {
         _collectShaped(_sheetDisplay(book, sheet, cell).text, cps);
@@ -325,10 +341,7 @@ abstract final class OfficePdfExport {
     (double, double)? jobPaper;
     var totalPages = 0;
     for (final sheet in printSheets) {
-      final printShapes = SheetPrintShape.read(
-        sheet.sourceDrawingAttachment?.part,
-        book.styles?.themeColors ?? const [],
-      );
+      final printShapes = printShapesBySheet[sheet]!;
       if (options.useWorksheetPageSetup &&
           sheet.allCells.isEmpty &&
           sheet.drawings.isEmpty &&
@@ -3703,6 +3716,24 @@ abstract final class OfficePdfExport {
           bottom: markerY(checkbox.end),
         ),
     ];
+    double shapeBottom(SheetPrintShape shape) {
+      final end = shape.end;
+      final row = end.row - minRow;
+      if (shape.textbox != null &&
+          end.row == shape.start.row &&
+          row >= 0 &&
+          row < rowPts.length) {
+        final inset = DrawingmlVisualIo.emuToPoints(end.rowEmu);
+        final height = rowPts[row];
+        if (height > 0 && inset * scale > height) {
+          // A stale same-row marker is bounded by the printed row. Excel
+          // retains the fractional marker offset beyond that boundary.
+          return rowOffsets[row] + height + (inset % 1) * scale;
+        }
+      }
+      return markerY(end);
+    }
+
     final shapeFrames = [
       for (final shape in printShapes)
         (
@@ -3710,7 +3741,7 @@ abstract final class OfficePdfExport {
           left: markerX(shape.start),
           right: markerX(shape.end),
           top: markerY(shape.start),
-          bottom: markerY(shape.end),
+          bottom: shapeBottom(shape),
         ),
     ];
     for (final drawing in sheet.drawings) {
@@ -6049,16 +6080,32 @@ abstract final class OfficePdfExport {
               clipRight - clipLeft,
               bandBottom - bandTop,
             );
-            _paintSheetShape(
-              sink.canvas,
-              frame.shape,
-              x,
-              y,
-              width,
-              height,
-              scale: scale,
-              reflect: rtl,
-            );
+            if (frame.shape.textbox case final textbox?) {
+              _paintSheetTextbox(
+                sink,
+                textbox,
+                x,
+                y,
+                width,
+                height,
+                scale,
+                pageTop: bandTop,
+                pageBottom: bandBottom,
+                pageLeft: clipLeft,
+                pageRight: clipRight,
+              );
+            } else {
+              _paintSheetShape(
+                sink.canvas,
+                frame.shape,
+                x,
+                y,
+                width,
+                height,
+                scale: scale,
+                reflect: rtl,
+              );
+            }
             sink.canvas.restore();
           }
         }
@@ -6129,6 +6176,127 @@ abstract final class OfficePdfExport {
           : null,
       draw: draw,
     );
+  }
+
+  static void _paintSheetTextbox(
+    _PageSink sink,
+    SheetPrintTextbox textbox,
+    double x,
+    double y,
+    double width,
+    double height,
+    double scale, {
+    required double pageTop,
+    required double pageBottom,
+    required double pageLeft,
+    required double pageRight,
+  }) {
+    final canvas = sink.canvas;
+    if (textbox.fill case final fill?) {
+      canvas.fillRect(x, y, width, height, fill);
+    }
+    if (textbox.stroke case final stroke? when textbox.strokeWidth > 0) {
+      canvas.setLineWidth(textbox.strokeWidth * scale);
+      canvas.strokeRect(x, y, width, height, stroke);
+    }
+    final left = x + textbox.left * scale;
+    final right = x + width - textbox.right * scale;
+    final top = y + textbox.top * scale;
+    final bottom = y + height - textbox.bottom * scale;
+    if (right <= left || bottom <= top) return;
+    canvas.save();
+    canvas.clipRect(left, top, right - left, bottom - top);
+    var topOfLine = top;
+    for (final paragraph in textbox.paragraphs) {
+      final text = paragraph.runs.map((run) => run.text).join();
+      final defaultSize = paragraph.defaultFontSizePt > 0
+          ? paragraph.defaultFontSizePt
+          : 11.0;
+      final runs = <_SheetLabelRun>[
+        for (final run in paragraph.runs)
+          (
+            text: run.text,
+            size: (run.fontSizePt > 0 ? run.fontSizePt : defaultSize) * scale,
+            family: run.fontFamily.isNotEmpty
+                ? run.fontFamily
+                : paragraph.defaultFontFamily.isNotEmpty
+                ? paragraph.defaultFontFamily
+                : textbox.family,
+            bold: run.bold,
+            italic: run.italic,
+            color: run.color.isNotEmpty ? run.color : textbox.color,
+            underline: 'none',
+            segmentedUnderline: false,
+            baselineOffset: 0,
+          ),
+      ];
+      final size = runs.isEmpty
+          ? defaultSize * scale
+          : runs.fold<double>(0, (max, run) => math.max(max, run.size));
+      final lineAdvance = (size / scale * 1.2).round() * scale;
+      if (text.isEmpty) {
+        topOfLine += lineAdvance;
+        continue;
+      }
+      final styles = _PageSink._sheetRunStyles(runs);
+      final lines = sink._layoutLines(
+        text,
+        size,
+        maxWidth: textbox.wrap ? right - left : 1e9,
+        bold: false,
+        italic: false,
+        family: textbox.family,
+        baseLevel: paragraph.rightToLeft ? 1 : 0,
+        justify: false,
+        runStyles: styles,
+      );
+      for (var index = 0; index < lines.length; index++) {
+        final line = lines[index];
+        final baseline = ((topOfLine + size) / scale + 1e-9).floor() * scale;
+        if (baseline + size * .2 > bottom) break;
+        topOfLine += lineAdvance;
+        if (baseline - size >= pageBottom ||
+            baseline + size * .2 <= pageTop ||
+            left >= pageRight ||
+            left + line.width <= pageLeft) {
+          continue;
+        }
+        final logical = _brokenLineActualText(text, line, first: index == 0);
+        if (logical != null) canvas.beginActualText(logical);
+        // Native textbox print positions letters on a whole-point grid and
+        // restarts each word at its snapped shaped position. A repeated
+        // underscore rule retains part of its fractional glyph advance.
+        var cursor = left;
+        var naturalCursor = left;
+        final rule =
+            line.glyphs.length > 1 &&
+            line.glyphs.every((glyph) => glyph.codePoint == 0x5f);
+        for (final glyph in line.glyphs) {
+          if (glyph.codePoint < 32) continue;
+          final style = styles[glyph.logicalIndex];
+          final snapped = (glyph.advance / scale).round() * scale;
+          final advance = rule ? (snapped + glyph.advance) / 2 : snapped;
+          sink._emit(
+            oldGid: glyph.glyphId,
+            codePoint: glyph.codePoint,
+            x: cursor + glyph.paintDx,
+            y: baseline - glyph.paintDy,
+            size: style.size,
+            color: style.color,
+            bold: style.bold,
+            italic: style.italic,
+            family: style.family,
+            advance: advance,
+          );
+          naturalCursor += glyph.advance;
+          cursor = glyph.isSpace
+              ? left + ((naturalCursor - left) / scale).round() * scale
+              : cursor + advance;
+        }
+        if (logical != null) canvas.endActualText();
+      }
+    }
+    canvas.restore();
   }
 
   static void _paintSheetShape(
