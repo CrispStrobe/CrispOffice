@@ -478,58 +478,68 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
             ),
           ),
           actions: [
-            if (hasText) ...[
-              TextButton(
-                onPressed: _saving
-                    ? null
-                    : () =>
-                          Clipboard.setData(ClipboardData(text: _output.text)),
-                child: Text(_t('Copy text', 'Text kopieren', 'نسخ النص')),
-              ),
-              TextButton(
-                onPressed: _saving ? null : () => _save(),
-                child: Text(_t('Save text…', 'Text speichern…', 'حفظ النص…')),
-              ),
-            ],
-            if (!_running && _tables.isNotEmpty) ...[
-              _tableExportMenu(workbook: false),
-              _tableExportMenu(workbook: true),
-            ],
-            if (!_running && _snapshot != null && _positioned.isNotEmpty)
-              FilledButton.tonal(
-                key: const ValueKey('pdf-ocr-save-searchable'),
-                onPressed: _saving ? null : () => _save(pdf: true),
-                child: Text(
-                  _t(
-                    'Save searchable PDF…',
-                    'Durchsuchbare PDF speichern…',
-                    'حفظ PDF قابل للبحث…',
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (hasText) ...[
+                  TextButton(
+                    onPressed: _saving
+                        ? null
+                        : () => Clipboard.setData(
+                            ClipboardData(text: _output.text),
+                          ),
+                    child: Text(_t('Copy text', 'Text kopieren', 'نسخ النص')),
+                  ),
+                  TextButton(
+                    onPressed: _saving ? null : () => _save(),
+                    child: Text(
+                      _t('Save text…', 'Text speichern…', 'حفظ النص…'),
+                    ),
+                  ),
+                ],
+                if (!_running && _tables.isNotEmpty) ...[
+                  _tableExportMenu(workbook: false),
+                  _tableExportMenu(workbook: true),
+                ],
+                if (!_running && _snapshot != null && _positioned.isNotEmpty)
+                  FilledButton.tonal(
+                    key: const ValueKey('pdf-ocr-save-searchable'),
+                    onPressed: _saving ? null : () => _save(pdf: true),
+                    child: Text(
+                      _t(
+                        'Save searchable PDF…',
+                        'Durchsuchbare PDF speichern…',
+                        'حفظ PDF قابل للبحث…',
+                      ),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: _saving || (_running && _stopped)
+                      ? null
+                      : () {
+                          if (_running) {
+                            widget.model.cancelRecognition(this);
+                            setState(() => _stopped = true);
+                          } else {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                  child: Text(
+                    _running
+                        ? _t('Stop', 'Stoppen', 'إيقاف')
+                        : _t('Close', 'Schließen', 'إغلاق'),
                   ),
                 ),
-              ),
-            TextButton(
-              onPressed: _saving || (_running && _stopped)
-                  ? null
-                  : () {
-                      if (_running) {
-                        widget.model.cancelRecognition(this);
-                        setState(() => _stopped = true);
-                      } else {
-                        Navigator.of(context).pop();
-                      }
-                    },
-              child: Text(
-                _running
-                    ? _t('Stop', 'Stoppen', 'إيقاف')
-                    : _t('Close', 'Schließen', 'إغلاق'),
-              ),
+                if (!_running)
+                  FilledButton(
+                    key: const ValueKey('pdf-ocr-run'),
+                    onPressed: canRun ? () => _run(selected.id) : null,
+                    child: Text(_t('Recognize', 'Erkennen', 'تعرّف')),
+                  ),
+              ],
             ),
-            if (!_running)
-              FilledButton(
-                key: const ValueKey('pdf-ocr-run'),
-                onPressed: canRun ? () => _run(selected.id) : null,
-                child: Text(_t('Recognize', 'Erkennen', 'تعرّف')),
-              ),
           ],
         ),
       );
