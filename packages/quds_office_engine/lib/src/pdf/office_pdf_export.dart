@@ -2106,6 +2106,22 @@ abstract final class OfficePdfExport {
         firstColumnStyle != null &&
         book.styles?.familyAt(firstColumnStyle)?.toLowerCase() == 'arial' &&
         book.styles?.sizeAt(firstColumnStyle) == 10;
+    final inferredPortraitFiraGrid =
+        useGridOrigin &&
+        setup.importedWithoutPageSetup &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        setup.paperSize == 9 &&
+        !fit &&
+        !rtl &&
+        fixedPrintPercent == 100 &&
+        normalFontFamily == 'fira sans' &&
+        normalFont?.sizePoints == 11 &&
+        gridDefault == 12.5 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
     // The fractional screen cache used by the 46% A4 Arial grid
     // needs whole-point print rows measured from the authored styles.
@@ -2280,6 +2296,27 @@ abstract final class OfficePdfExport {
           thickAllowance;
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
+      final cachedLines = inferredPortraitFiraGrid
+          ? (stored / gridDefault).round()
+          : 0;
+      final projectWrappedArial =
+          inferredPortraitFiraGrid &&
+          cachedLines >= 2 &&
+          stored == cachedLines * gridDefault &&
+          !hasThickBorder &&
+          cells.values.every(
+            (cell) =>
+                cell.fontSize == 10 &&
+                book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                    'arial' &&
+                cell.richString == null,
+          );
+      if (projectWrappedArial) {
+        // This screen grid caches 12.5 points per line. Its Arial printer
+        // box uses 14-point rows, with 13-point painted line spacing.
+        needed = (cachedLines * 14).toDouble();
+      }
+
       if (useGridOrigin &&
           normalFontFamily == 'aptos narrow' &&
           normalFont?.sizePoints == 11 &&
@@ -2595,7 +2632,7 @@ abstract final class OfficePdfExport {
             native &&
             rich.isEmpty &&
             shown.number == null &&
-            usesArialWrapInset(cell, family);
+            (projectWrappedArial || usesArialWrapInset(cell, family));
         final fitCalibriBreakSpace =
             canCenterRefitCalibri &&
             native &&
@@ -2603,7 +2640,11 @@ abstract final class OfficePdfExport {
             alignment == SmlVAlign.center;
         final centeredCalibriLeadingBreak =
             fitCalibriBreakSpace && shown.text.startsWith('\n');
-        final padding = native
+        // The printer measures the text with a wider inset than its paint
+        // box, so a row may keep an extra line while its text fits visually.
+        final padding = projectWrappedArial && native
+            ? 9
+            : native
             ? (fitTrailingSpaces ||
                       centeredCalibriLeadingBreak ||
                       cell.horizontalAlign == SmlHAlign.right
@@ -2688,7 +2729,9 @@ abstract final class OfficePdfExport {
             family?.trim().toLowerCase() == 'arial';
         // A newly wrapped Arial row fits native line advances and reserves
         // its outside padding once, even when another cell uses Arial 11.
-        final measured = fittedArialText
+        final measured = projectWrappedArial && native
+            ? lines * 14
+            : fittedArialText
             ? lines * (nativeLineAdvance(largest) + 1)
             : uncachedArialText
             ? lines * nativeLineAdvance(largest) + (largest == 10 ? 2 : 0)
@@ -3481,6 +3524,7 @@ abstract final class OfficePdfExport {
             sheet.importedDefaultRowHeightPx != null) {
           return gridDefault.roundToDouble();
         }
+        if (inferredPortraitFiraGrid) return gridDefault.roundToDouble();
         var height =
             styledDefaultRowHeight ??
             normalDefaultRowHeight ??
@@ -4454,6 +4498,7 @@ abstract final class OfficePdfExport {
                   setup?.centerVertically == false =>
             top.floorToDouble(),
           null when compactArialColumnRows => top.floorToDouble(),
+          null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
           null when scaledLegacyArialRows || scaledCompactCalibriRows =>

@@ -5750,6 +5750,66 @@ void main() {
       expect(marks[4].y - marks[3].y, greaterThan(12));
     });
 
+    test('inferred portrait print refits wrapped Arial screen rows', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Fira Sans"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(
+              name: 'Wrapped rows',
+              sheetId: 1,
+              pageSetup: SmlPageSetup()..importedWithoutPageSetup = true,
+            )
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.5)
+            ..printArea = SmlRange.parse('A1:B5')
+            ..setColumnWidth(0, 100)
+            ..setColumnWidth(1, 140 * 4 / 3);
+      for (final row in [0, 1, 3, 4]) {
+        sheet.cell(SmlCellRef(0, row))
+          ..value = 'X'
+          ..styleIndex = 1
+          ..fontSize = 10;
+      }
+      for (final (row, label) in ['One\nTwo', 'First\n${'A' * 19}'].indexed) {
+        sheet.cell(SmlCellRef(1, row))
+          ..value = label
+          ..styleIndex = 2
+          ..fontSize = 10
+          ..wrapText = true;
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(25),
+          automatic: true,
+        );
+      }
+      sheet.setRowHeight(3, SmlWorksheet.rowHeightFromExcel(25));
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      final marks = PdfFile.open(
+        OfficePrint.workbook(book, font: printFont),
+      ).displayList(0).runs.where((run) => run.text == 'X').toList();
+      expect(marks, hasLength(4));
+      expect(marks[1].y - marks[0].y, closeTo(28, .01));
+      expect(marks[2].y - marks[1].y, closeTo(42 + 13, .01));
+      expect(marks[3].y - marks[2].y, closeTo(25, .01));
+    });
+
     test('an inherited Arial grid projects fixed and automatic print rows', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
