@@ -349,7 +349,7 @@ abstract final class SheetDrawingIo {
     if (part == null) {
       return;
     }
-    final (:drawings, :pictures, :anchorCount) = _parse(
+    final (:drawings, :pictures) = _parse(
       part.readText(),
       package,
       drawingUri,
@@ -359,10 +359,10 @@ abstract final class SheetDrawingIo {
     sheet.drawings
       ..clear()
       ..addAll(drawings);
+    // Every editable drawing must be backed by a known embedded picture.
+    // Opaque anchors remain in the native part alongside that projection.
     final pictureSource =
-        pictures.isNotEmpty &&
-            pictures.length == anchorCount &&
-            pictures.length == drawings.length
+        pictures.isNotEmpty && pictures.length == drawings.length
         ? (
             markup: part.bytesView,
             projection: _drawingXml(sheet, const []),
@@ -378,12 +378,7 @@ abstract final class SheetDrawingIo {
     );
   }
 
-  static ({
-    List<SmlDrawing> drawings,
-    List<SmlSourcePicture> pictures,
-    int anchorCount,
-  })
-  _parse(
+  static ({List<SmlDrawing> drawings, List<SmlSourcePicture> pictures}) _parse(
     String xml,
     OpcPackage package,
     String drawingUri,
@@ -394,7 +389,6 @@ abstract final class SheetDrawingIo {
     final pictures = <SmlSourcePicture>[];
     final drawingRels = package.relationshipsFor(drawingUri);
     final XmlPullReader reader = XmlPullReader(xml);
-    var anchorCount = 0;
     String? embed;
     String? chartId;
     var cx = 0;
@@ -415,7 +409,6 @@ abstract final class SheetDrawingIo {
     final PictureAdjust adj = PictureAdjust();
     String name = 'Picture';
     void flush() {
-      anchorCount++;
       OfficeVisual? visual;
       String? sourceChartUri;
       ({String? sheet, SmlRange range})? values;
@@ -643,7 +636,7 @@ abstract final class SheetDrawingIo {
           adj.lockAspect = lock != '0' && lock?.toLowerCase() != 'false';
       }
     }
-    return (drawings: drawings, pictures: pictures, anchorCount: anchorCount);
+    return (drawings: drawings, pictures: pictures);
   }
 
   static void _applyTitleStyle(XmlElement? node, ChartDisplay display) {

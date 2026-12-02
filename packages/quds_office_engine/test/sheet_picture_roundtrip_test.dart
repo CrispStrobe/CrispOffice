@@ -33,9 +33,23 @@ String _anchor(int id) =>
   <xdr:clientData/>
 </xdr:twoCellAnchor>''';
 
+const _opaqueAnchor = '''
+<xdr:twoCellAnchor editAs="oneCell">
+  <xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff>
+    <xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+  <xdr:to><xdr:col>1</xdr:col><xdr:colOff>15000</xdr:colOff>
+    <xdr:row>0</xdr:row><xdr:rowOff>15000</xdr:rowOff></xdr:to>
+  <xdr:sp>
+    <xdr:nvSpPr><xdr:cNvPr id="1025" name="Shape" hidden="1"/><xdr:cNvSpPr/></xdr:nvSpPr>
+    <xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></xdr:spPr>
+  </xdr:sp>
+  <xdr:clientData/>
+</xdr:twoCellAnchor>''';
+
 OpcPackage _picturePackage({
   bool twoPictures = false,
   bool sharedDrawing = false,
+  bool opaqueAnchor = false,
 }) {
   final package = sharedDrawing
       ? SheetSerializer().write(
@@ -80,6 +94,7 @@ OpcPackage _picturePackage({
     utf8.encode('''
 <xdr:wsDr xmlns:xdr="${OfficeNamespaces.xdr}" xmlns:a="${OfficeNamespaces.a}"
   xmlns:r="${OfficeNamespaces.r}">
+  ${opaqueAnchor ? _opaqueAnchor : ''}
   ${_anchor(3)}
   ${twoPictures ? _anchor(4) : ''}
 </xdr:wsDr>'''),
@@ -132,6 +147,45 @@ void main() {
       );
     },
   );
+
+  test(
+    'cell edits retain an opaque anchor beside a projected picture',
+    () async {
+      final package = _picturePackage(opaqueAnchor: true);
+      final originalMarkup = package.getPart(_drawingUri)!.readBytes();
+      final book = await OfficeIsolateOpen.workbook(package.save());
+      expect(book.firstSheet.drawings, hasLength(1));
+      book.firstSheet.cellA1('A1').value = 42;
+
+      final reopened = SheetDeserializer().readBytes(
+        await OfficeIsolateSave.workbook(book),
+      );
+      final output = reopened.package!;
+      expect(reopened.firstSheet.drawings, hasLength(1));
+      expect(reopened.firstSheet.cellA1('A1').value, 42);
+      expect(output.getPart(_drawingUri)!.readBytes(), originalMarkup);
+      expect(output.relationshipsFor(_drawingUri).items.single.id, 'rIdImage');
+      expect(
+        output.parts.where((part) => part.uri.startsWith('/xl/media/')),
+        hasLength(1),
+      );
+    },
+  );
+
+  test('picture edits still write through a mixed drawing snapshot', () {
+    final book = SheetDeserializer().read(_picturePackage(opaqueAnchor: true));
+    final drawing = book.firstSheet.drawings.removeLast();
+    book.firstSheet.drawings.add(
+      SmlDrawing(visual: drawing.visual, col: 7, row: 5),
+    );
+    book.firstSheet.drawings.add(SmlDrawing(visual: drawing.visual.copy()));
+
+    final reopened = _saveAndRead(book);
+    expect(reopened.firstSheet.drawings.map((item) => (item.col, item.row)), [
+      (7, 5),
+      (0, 0),
+    ]);
+  });
 
   test(
     'picture edits still serialize instead of retaining the native anchor',
@@ -188,9 +242,13 @@ void main() {
   );
 
   test(
-    'isolated deletion of all pictures detaches only their worksheet link',
+    'isolated deletion of all pictures detaches only their mixed drawing link',
     () async {
-      final package = _picturePackage(twoPictures: true, sharedDrawing: true);
+      final package = _picturePackage(
+        twoPictures: true,
+        sharedDrawing: true,
+        opaqueAnchor: true,
+      );
       final originalMarkup = package.getPart(_drawingUri)!.readBytes();
       final originalImage = package.getPart(_imageUri)!.readBytes();
       final book = SheetDeserializer().readBytes(package.save());
