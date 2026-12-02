@@ -516,8 +516,9 @@ Only recognized lines with positions are added, and regions with existing
 selectable text are skipped. The source stays open and can be saved separately.
 
 The OCR layer uses measured whitespace gaps for word placement when the
-recognized words align with the scan. The line's quadrilateral sets its
-baseline on skewed scans. Ambiguous gaps and right-to-left text use line
+recognized words align with the scan. The baseline uses the detected
+quadrilateral and corrects residual tilt when the ink supports it.
+Ambiguous gaps and right-to-left text use line
 placement. For clearly separated columns, the OCR transcript and PDF text
 stream follow column order and retain spanning headings and footers.
 

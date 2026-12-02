@@ -8,6 +8,7 @@ private final class RasterOcrLines {
     let text: String
     let points: [CGPoint]
     let words: [PdfOcrWordRange]?
+    let baseline: (left: Double, right: Double, height: Double)?
 
     var bounds: CGRect {
       let xs = points.map(\.x)
@@ -35,7 +36,9 @@ private let collectOcrLine: OcrLineSink = { target, bytes, count, points, pixels
   guard quad.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return }
   let words = MailOcrWorker.wordRanges(text: text, pixels: pixels, width: Int(width),
                                        height: Int(height), pad: Int(pad))
-  collector.entries.append(.init(text: text, points: quad, words: words))
+  let baseline = MailOcrWorker.skewedBaseline(pixels: pixels, width: Int(width),
+                                              height: Int(height), pad: Int(pad))
+  collector.entries.append(.init(text: text, points: quad, words: words, baseline: baseline))
 }
 
 @_silgen_name("crispoffice_line_ocr_init")
@@ -226,15 +229,16 @@ final class MailOcrWorker {
         let quad = line.points.map {
           CGPoint(x: $0.x, y: size.height - $0.y).applying(inverse)
         }
-        func baseline(_ top: CGPoint, _ bottom: CGPoint) -> CGPoint {
-          CGPoint(x: bottom.x + (top.x - bottom.x) * 0.15,
-                  y: bottom.y + (top.y - bottom.y) * 0.15)
+        func atHeight(_ top: CGPoint, _ bottom: CGPoint, _ fraction: Double) -> CGPoint {
+          CGPoint(x: top.x + (bottom.x - top.x) * fraction,
+                  y: top.y + (bottom.y - top.y) * fraction)
         }
-        let start = baseline(quad[0], quad[3])
-        let end = baseline(quad[1], quad[2])
+        let start = atHeight(quad[0], quad[3], line.baseline?.left ?? 0.85)
+        let end = atHeight(quad[1], quad[2], line.baseline?.right ?? 0.85)
+        let height = hypot(quad[3].x - quad[0].x, quad[3].y - quad[0].y)
         return PdfOcrPositionedLine(text: text, x: start.x, y: start.y,
                                     dx: end.x - start.x, dy: end.y - start.y,
-                                    height: hypot(quad[0].x - start.x, quad[0].y - start.y),
+                                    height: height * (line.baseline?.height ?? 0.85),
                                     words: visualRtl ? nil : line.words)
       }
       let orderedText = Self.bounded(transcript.joined(separator: "\n"), limit: Self.pdfTextUnits)
@@ -243,6 +247,55 @@ final class MailOcrWorker {
     guard let text = existing?.string,
           let bounded = Self.bounded(text, limit: Self.pdfTextUnits) else { return nil }
     return PdfOcrPageResponse(text: bounded, lines: [])
+  }
+
+  /// Detect tilt left in a crop when the detector only supplies an
+  /// axis-aligned box. A horizontal projection peaks at the text baseline.
+  static func skewedBaseline(pixels: UnsafePointer<UInt8>, width: Int, height: Int,
+                             pad: Int) -> (left: Double, right: Double, height: Double)? {
+    let innerWidth = width - 2 * pad
+    let innerHeight = height - 2 * pad
+    guard innerWidth >= innerHeight * 3, innerHeight >= 10 else { return nil }
+    let center = Double(innerWidth - 1) / 2
+    var ink: [(x: Double, y: Double)] = []
+    let strideX = max(2, innerWidth / 256)
+    let strideY = max(2, innerHeight / 48)
+    for y in stride(from: pad, to: height - pad, by: strideY) {
+      for x in stride(from: pad, to: width - pad, by: strideX) {
+        let offset = (y * width + x) * 3
+        let value = Int(pixels[offset]) * 77 + Int(pixels[offset + 1]) * 150
+                    + Int(pixels[offset + 2]) * 29
+        if value < 170 * 256 { ink.append((Double(x - pad) - center, Double(y - pad))) }
+      }
+    }
+    guard ink.count >= 40, ink.count * strideX * strideY < innerWidth * innerHeight / 2
+    else { return nil }
+    let margin = Int(ceil(center * 0.15)) + 2
+    func concentration(_ slope: Double) -> Int {
+      var bins = [Int](repeating: 0, count: innerHeight + 2 * margin)
+      var score = 0
+      for point in ink {
+        let bin = (Int((point.y - slope * point.x).rounded()) + margin) / strideY
+        score += 2 * bins[bin] + 1
+        bins[bin] += 1
+      }
+      return score
+    }
+    let flat = concentration(0)
+    var best = (score: flat, slope: 0.0)
+    for step in -10...10 where step != 0 {
+      let slope = Double(step) * 0.015
+      let score = concentration(slope)
+      if score > best.score { best = (score, slope) }
+    }
+    guard abs(best.slope) >= 0.03, best.score >= flat + flat / 12 else { return nil }
+    let aligned = ink.map { $0.y - best.slope * $0.x }.sorted()
+    let top = aligned[aligned.count / 20]
+    let bottom = aligned[aligned.count * 19 / 20]
+    let scale = Double(innerHeight - 1)
+    let rise = best.slope * center
+    return ((bottom - rise) / scale, (bottom + rise) / scale,
+            min(1, max(0.25, (bottom - top + Double(strideY)) / scale)))
   }
 
   /// Resolve inter-word gaps against the rectified line image actually read

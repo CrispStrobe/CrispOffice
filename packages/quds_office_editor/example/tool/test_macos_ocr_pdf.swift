@@ -57,8 +57,29 @@ struct MailOcrPdfTest {
     precondition(page(4) == nil)
     precondition(page(-1) == nil)
     testWordRanges()
+    testSkewedBaseline()
     testReadingOrder()
     print("Embedded text, scanned-page fallback, and editor and mail page scopes passed.")
+  }
+
+  private static func testSkewedBaseline() {
+    let width = 240
+    let height = 50
+    var pixels = [UInt8](repeating: 255, count: width * height * 3)
+    for x in 10..<230 where x % 14 < 9 {
+      let top = 27 - Int(Double(x) * 0.075)
+      for y in top..<(top + 14) {
+        let offset = (y * width + x) * 3
+        pixels[offset] = 0
+        pixels[offset + 1] = 0
+        pixels[offset + 2] = 0
+      }
+    }
+    let baseline = pixels.withUnsafeBufferPointer {
+      MailOcrWorker.skewedBaseline(pixels: $0.baseAddress!, width: width,
+                                   height: height, pad: 0)
+    }
+    precondition(baseline != nil && baseline!.left - baseline!.right > 0.25)
   }
 
   private static func testWordRanges() {
