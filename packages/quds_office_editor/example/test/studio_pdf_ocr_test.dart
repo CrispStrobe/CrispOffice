@@ -134,6 +134,7 @@ void main() {
             pageCount: 6,
             currentPage: 2,
             readBytes: () async => Uint8List.fromList([1, 2]),
+            archivalProfile: 'PDF/A-2B',
           ),
         ),
       ),
@@ -141,6 +142,10 @@ void main() {
     await tester.pumpAndSettle();
     final pages = find.byKey(const ValueKey('pdf-ocr-pages'));
     final run = find.byKey(const ValueKey('pdf-ocr-run'));
+    final archivalWarning = find.text(
+      'This file declares PDF/A-2B. Validate the searchable copy before archiving.',
+    );
+    expect(archivalWarning, findsNothing);
     expect(tester.widget<TextField>(pages).controller!.text, '3');
     await tester.enterText(pages, '7');
     await tester.tap(run);
@@ -166,6 +171,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(model.cancelled, isTrue);
     expect(find.text('Stopped after 1 of 3 pages.'), findsOneWidget);
+    expect(archivalWarning, findsOneWidget);
     final text = tester.widget<TextField>(
       find.byKey(const ValueKey('pdf-ocr-result')),
     );

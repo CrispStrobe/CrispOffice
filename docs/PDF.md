@@ -545,9 +545,34 @@ interior dividers when ink survives on both sides. A missing divider can still
 identify a genuine merged cell. A long or ambiguous break can leave the table
 unclassified, with the recognized text still available.
 
-Nonrectangular layouts, more extensive damage, and PDF/A conformance testing
-remain roadmap items. The searchable copy adds a PDF revision, which can affect
+The reader recognizes PDF/A declarations in XMP attributes and elements. When
+a source declares PDF/A, the OCR dialog asks the user to validate its searchable
+copy before archiving. The searchable copy adds a PDF revision, which can affect
 certification of signed documents.
+
+The PDF/A-2b preservation test uses veraPDF on an independent archival scan, on
+the searchable copy, and on an ordinary scan after the same OCR write. It also
+uses Poppler to compare the rendered page and verify that the added text is
+searchable. The reports record conformance for these inputs. Conversion to
+PDF/A, preservation across more PDF/A profiles, nonrectangular layouts, and
+more extensive damage remain roadmap items.
+
+From the repository root, run the test with two image-only PDFs after resolving
+the workspace's Dart dependencies. Use a known PDF/A-2b scan as the archival
+input and a regular PDF as the ordinary input. The test overlays the same
+positioned Unicode text on each source, so it can run without OCR weights.
+veraPDF and Poppler must be available to the test process.
+
+```sh
+python3 tool/office-validation/test_ocr_pdfa_live.py \
+  --archival-scan "$archival_scan" --ordinary-scan "$ordinary_scan" \
+  --artifacts "$report_directory"
+```
+
+The source and its searchable copy must pass the forced PDF/A-2b profile. The
+ordinary searchable copy must produce a valid report with failed rules.
+The output directory keeps the PDFs and the full reports.
+[veraPDF CLI validation](https://docs.verapdf.org/cli/validation/)
 
 ### 8.3 Out of Phase 6
 

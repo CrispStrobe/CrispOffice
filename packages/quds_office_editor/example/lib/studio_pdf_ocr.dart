@@ -23,6 +23,7 @@ class StudioPdfOcrDialog extends StatefulWidget {
     required this.currentPage,
     required this.readBytes,
     this.sourcePath,
+    this.archivalProfile,
   });
 
   final StudioOcrModel model;
@@ -32,6 +33,7 @@ class StudioPdfOcrDialog extends StatefulWidget {
   final int currentPage;
   final Future<Uint8List> Function() readBytes;
   final String? sourcePath;
+  final String? archivalProfile;
 
   @override
   State<StudioPdfOcrDialog> createState() => _StudioPdfOcrDialogState();
@@ -453,6 +455,18 @@ class _StudioPdfOcrDialogState extends State<StudioPdfOcrDialog> {
                     const SizedBox(height: 12),
                     Text(message, style: theme.textTheme.bodySmall),
                   ],
+                  if (!_running && _positioned.isNotEmpty)
+                    if (widget.archivalProfile case final profile?) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _t(
+                          'This file declares $profile. Validate the searchable copy before archiving.',
+                          'Diese Datei deklariert $profile. Prüfen Sie die durchsuchbare Kopie vor der Archivierung.',
+                          'يعلن هذا الملف عن $profile. تحقّق من النسخة القابلة للبحث قبل الأرشفة.',
+                        ),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
                   if (hasText) ...[
                     const SizedBox(height: 12),
                     SizedBox(

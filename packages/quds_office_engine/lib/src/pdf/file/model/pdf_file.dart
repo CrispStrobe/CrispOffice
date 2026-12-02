@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../../fonts/sfnt_parser.dart';
+import '../../../xml/xml_node.dart';
+import '../../../xml/xml_reader.dart' show XmlParseException;
 import '../cos/pdf_cos.dart';
 import '../cos/pdf_cos_reader.dart';
 import '../cos/pdf_open_error.dart';
@@ -760,24 +762,12 @@ class PdfFile {
 
   static PdfDocInfo _readInfo(PdfCosStore store, PdfCosDict trailer) {
     final PdfCosDict? info = store.asDict(trailer['Info']);
-    String xmp = '';
-    String? part;
-    String? conf;
     final PdfCosDict? catalog = store.asDict(trailer['Root']);
     final Uint8List? meta = catalog == null
         ? null
         : store.streamBytes(catalog['Metadata']);
-    if (meta != null) {
-      xmp = utf8.decode(meta, allowMalformed: true);
-      final RegExpMatch? p = RegExp(
-        r'pdfaid:part[>\"]+\s*(\d+)',
-      ).firstMatch(xmp);
-      final RegExpMatch? c = RegExp(
-        r'pdfaid:conformance[>\"]+\s*([A-Z])',
-      ).firstMatch(xmp);
-      part = p?.group(1);
-      conf = c?.group(1);
-    }
+    final xmp = meta == null ? '' : utf8.decode(meta, allowMalformed: true);
+    final (part, conformance) = _pdfADeclaration(xmp);
     return PdfDocInfo(
       title: pdfCosText(info?['Title']) ?? '',
       author: pdfCosText(info?['Author']) ?? '',
@@ -787,8 +777,48 @@ class PdfFile {
       producer: pdfCosText(info?['Producer']) ?? '',
       xmp: xmp,
       pdfAPart: part,
-      pdfAConformance: conf,
+      pdfAConformance: conformance,
     );
+  }
+
+  static (String?, String?) _pdfADeclaration(String xmp) {
+    const pdfa = 'http://www.aiim.org/pdfa/ns/id/';
+    const rdf = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+    if (!xmp.contains(pdfa)) return (null, null);
+    try {
+      final root = XmlDocument.parse(xmp).root;
+      final graph = root?.localName == 'RDF' && root?.namespaceUri == rdf
+          ? root
+          : root?.firstChild('RDF', namespaceUri: rdf);
+      if (graph == null) return (null, null);
+      Set<String> values(Iterable<XmlElement> descriptions, String name) => {
+        for (final node in descriptions) ...[
+          if (node.getAttribute(name, namespaceUri: pdfa) case final value?)
+            value.trim(),
+          for (final child in node.childrenNamed(name, namespaceUri: pdfa))
+            if (child.childElements.isEmpty) child.text.trim(),
+        ],
+      };
+      final descriptions = graph
+          .childrenNamed('Description', namespaceUri: rdf)
+          .where(
+            (node) =>
+                (node.getAttribute('about', namespaceUri: rdf) ?? '').isEmpty,
+          );
+      final parts = values(descriptions, 'part');
+      final levels = values(descriptions, 'conformance');
+      if (parts.length != 1 ||
+          !RegExp(r'^[1-9][0-9]*$').hasMatch(parts.single) ||
+          levels.length > 1)
+        return (null, null);
+      final level = levels.singleOrNull;
+      return (
+        parts.single,
+        level != null && RegExp(r'^[A-Z]$').hasMatch(level) ? level : null,
+      );
+    } on XmlParseException {
+      return (null, null);
+    }
   }
 
   static PdfOutlineNode? _readOutline(

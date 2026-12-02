@@ -129,6 +129,66 @@ void main() {
     expect(image.bytes.take(3), [210, 100, 20]);
   });
 
+  test('reads PDF/A declarations by namespace in both XMP forms', () {
+    const schema = 'http://www.aiim.org/pdfa/ns/id/';
+    PdfFile withXmp(String body, {String namespace = schema}) {
+      final xmp =
+          '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+          '<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+          'xmlns:a="$namespace">'
+          '$body</r:RDF></x:xmpmeta>';
+      return PdfFile.open(
+        _pdfParts([
+          utf8.encode(
+            '1 0 obj << /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >> endobj\n',
+          ),
+          utf8.encode(
+            '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n',
+          ),
+          utf8.encode(
+            '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 120 80] >> endobj\n',
+          ),
+          utf8.encode(
+            '4 0 obj << /Type /Metadata /Subtype /XML /Length ${utf8.encode(xmp).length} >>\n'
+            'stream\n$xmp\nendstream\nendobj\n',
+          ),
+        ]),
+      );
+    }
+
+    final attributes = withXmp(
+      "<r:Description r:about='' a:part='2' a:conformance='B'/>",
+    );
+    expect(attributes.pdfAProfile, 'PDF/A-2B');
+    expect(attributes.incrementalSaveWarnsPdfA, isTrue);
+    final elements = withXmp(
+      '<r:Description><a:part>3</a:part><a:conformance>U</a:conformance></r:Description>',
+    );
+    expect(elements.pdfAProfile, 'PDF/A-3U');
+    expect(
+      withXmp(
+        "<r:Description a:part='2'/>",
+        namespace: 'urn:other',
+      ).pdfAProfile,
+      isNull,
+    );
+    expect(
+      withXmp(
+        "<r:Description r:about='urn:other-file' a:part='2'/>",
+      ).pdfAProfile,
+      isNull,
+    );
+    expect(
+      withXmp(
+        "<r:Description a:part='2'><a:part>3</a:part></r:Description>",
+      ).pdfAProfile,
+      isNull,
+    );
+    final malformed = withXmp("<r:Description a:part='2'>");
+    expect(malformed.pdfAProfile, isNull);
+    expect(malformed.info.xmp, contains(schema));
+  });
+
   test('Flate output limits stop expansion bombs with a typed limit error', () {
     final Uint8List bomb = PdfFlate.compress(Uint8List(1024 * 1024));
     expect(

@@ -3855,6 +3855,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         currentPage: controller.pageIndex,
         readBytes: controller.saveBytesAsync,
         sourcePath: _pdfPath,
+        archivalProfile: controller.file?.pdfAProfile,
       ),
     );
   }
