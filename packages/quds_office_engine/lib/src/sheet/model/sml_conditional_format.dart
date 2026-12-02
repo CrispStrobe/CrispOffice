@@ -210,15 +210,27 @@ class SmlConditionalResolver {
   }
 
   bool matches(SmlConditionalRule rule, SmlCell cell) {
-    Object? formula(String source) => _formulas.evaluate(
-      source,
-      sheet,
-      cell.ref,
-      rows: cell.ref.row - rule.range.minRow,
-      columns: cell.ref.col - rule.range.minCol,
-    );
-    if (rule.kind == SmlConditionalKind.expression) {
-      final value = formula(rule.formula);
+    Object? formula(String source) {
+      final anchor = rule.formulaAnchor;
+      return _formulas.evaluate(
+        source,
+        sheet,
+        cell.ref,
+        rows: cell.ref.row - anchor.row,
+        columns: cell.ref.col - anchor.col,
+      );
+    }
+
+    if (rule.kind == SmlConditionalKind.expression || rule.isBlankTest) {
+      final value = formula(
+        rule.isBlankTest ? rule.blankTestFormula : rule.formula,
+      );
+      if (value is FormulaErrorValue) {
+        // Excel considers a native error to be nonblank. Unsupported
+        // formulas still provide no style.
+        return rule.kind == SmlConditionalKind.notContainsBlanks &&
+            !value.isUnsupported;
+      }
       return value is bool
           ? value
           : value is num && value.isFinite && value != 0;
@@ -229,6 +241,8 @@ class SmlConditionalResolver {
     final number = _number(value);
     switch (rule.kind) {
       case SmlConditionalKind.expression:
+      case SmlConditionalKind.containsBlanks:
+      case SmlConditionalKind.notContainsBlanks:
       case SmlConditionalKind.colorScale:
       case SmlConditionalKind.dataBar:
       case SmlConditionalKind.iconSet:

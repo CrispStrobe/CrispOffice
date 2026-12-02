@@ -396,7 +396,10 @@ abstract final class FormulaFunctions {
       case 'LEN':
         return formulaString(vals[0]).length.toDouble();
       case 'TRIM':
-        return formulaString(vals[0]).trim().replaceAll(RegExp(r'\s+'), ' ');
+        // Excel only trims and collapses ordinary U+0020 spaces.
+        return formulaString(
+          vals[0],
+        ).split(' ').where((part) => part.isNotEmpty).join(' ');
       case 'UPPER':
         return formulaString(vals[0]).toUpperCase();
       case 'LOWER':

@@ -727,6 +727,10 @@ class SheetDeserializer {
             };
           case 'containsText':
             kind = SmlConditionalKind.contains;
+          case 'containsBlanks':
+            kind = SmlConditionalKind.containsBlanks;
+          case 'notContainsBlanks':
+            kind = SmlConditionalKind.notContainsBlanks;
           case 'expression':
             kind = SmlConditionalKind.expression;
           case 'colorScale':
@@ -2487,6 +2491,9 @@ class SheetSerializer {
                   : 'endsWith',
             );
             w.writeAttribute('text', rule.formula);
+          case SmlConditionalKind.containsBlanks:
+          case SmlConditionalKind.notContainsBlanks:
+            w.writeAttribute('type', rule.kind.name);
           case SmlConditionalKind.expression:
             w.writeAttribute('type', 'expression');
           case SmlConditionalKind.colorScale:
@@ -2534,6 +2541,8 @@ class SheetSerializer {
               SmlConditionalKind.contains ||
               SmlConditionalKind.beginsWith ||
               SmlConditionalKind.endsWith ||
+              SmlConditionalKind.containsBlanks ||
+              SmlConditionalKind.notContainsBlanks ||
               SmlConditionalKind.expression ||
               SmlConditionalKind.duplicate ||
               SmlConditionalKind.top ||
@@ -2608,9 +2617,12 @@ class SheetSerializer {
             rule.kind != SmlConditionalKind.dataBar &&
             rule.kind != SmlConditionalKind.iconSet &&
             rule.kind != SmlConditionalKind.timePeriod) {
-          if (rule.formula.isNotEmpty) {
+          final formula = rule.isBlankTest
+              ? rule.blankTestFormula
+              : rule.formula;
+          if (formula.isNotEmpty) {
             w.writeStartElement('formula');
-            w.writeText(rule.formula);
+            w.writeText(formula);
             w.writeEndElement();
           }
           if (rule.formula2.isNotEmpty) {

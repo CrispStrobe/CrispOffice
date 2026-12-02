@@ -762,6 +762,106 @@ void main() {
     expectStyle(SheetDeserializer().read(package), 'AAFF33');
   });
 
+  test('blank XLSX rules use the origin of the combined target area', () {
+    final book = _native(
+      '<cfRule type="containsBlanks" priority="7" stopIfTrue="1">'
+      '<formula>LEN(TRIM(B2))=0</formula></cfRule>',
+      sqref: 'C2:C5 A3:A5',
+    );
+    final sheet = book.sheets[1]
+      ..cellA1('A3').value = 'target text'
+      ..cellA1('B3').value = '  '
+      ..cellA1('D3').value = 'neighbor text'
+      ..cellA1('B4').value = '\u00a0'
+      ..cellA1('B5').formula = '=""';
+    final rule = sheet.conditionalFormats.single..fillRgb = 'FFFFCC';
+    expect(rule.kind, SmlConditionalKind.containsBlanks);
+    expect(rule.formulaAnchor.a1, 'A2');
+
+    void expectStyle(SmlWorkbook workbook, String fill) {
+      final rules = workbook.sheets[1];
+      final resolver = SmlConditionalResolver(sheet: rules, workbook: workbook);
+      expect(
+        [
+          for (final address in ['A2', 'A3', 'A4', 'A5', 'C2', 'C3'])
+            resolver.resolve(SmlCellRef.parse(address)).fillRgb,
+        ],
+        [null, fill, null, fill, fill, null],
+      );
+      expect(rules.cellOrNull(SmlCellRef.parse('C2')), isNull);
+    }
+
+    expectStyle(book, 'FFFFCC');
+    rule.fillRgb = 'FFCCFF';
+    final package = SheetSerializer().write(book, recalculate: false);
+    final xml = XmlDocument.parse(package.getPart(_worksheetUri)!.readText());
+    final native = xml.root!.childrenNamed('conditionalFormatting').single;
+    expect(native.getAttribute('sqref'), 'C2:C5 A3:A5');
+    final savedRule = native.childrenNamed('cfRule').single;
+    expect(savedRule.getAttribute('type'), 'containsBlanks');
+    expect(savedRule.getAttribute('priority'), '7');
+    expect(savedRule.getAttribute('stopIfTrue'), '1');
+    expect(savedRule.firstChild('formula')!.text, 'LEN(TRIM(B2))=0');
+    expectStyle(SheetDeserializer().read(package), 'FFCCFF');
+  });
+
+  test('nonblank XLSX rules preserve meaningful whitespace and zero', () {
+    final sheet = SmlWorksheet(name: 'Rules', sheetId: 1)
+      ..cellA1('A2').value = ' '
+      ..cellA1('A3').value = '\u00a0'
+      ..cellA1('A4').value = '\t'
+      ..cellA1('A5').value = '\n'
+      ..cellA1('A6').value = 0
+      ..cellA1('A7').formula = '=""';
+    sheet.cellA1('A8')
+      ..value = '#DIV/0!'
+      ..type = SmlCellType.error;
+    sheet.conditionalFormats.add(
+      SmlConditionalRule(
+        range: SmlRange.parse('A1:A8'),
+        kind: SmlConditionalKind.notContainsBlanks,
+        fillRgb: 'FFCCFF',
+      ),
+    );
+    final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    final workbook = SheetDeserializer().read(package);
+    final reopened = workbook.firstSheet;
+    expect(
+      reopened.conditionalFormats.single.kind,
+      SmlConditionalKind.notContainsBlanks,
+    );
+    expect(reopened.conditionalFormats.single.formula, 'LEN(TRIM(A1))>0');
+    final resolver = SmlConditionalResolver(
+      sheet: reopened,
+      workbook: workbook,
+    );
+    expect(
+      List.generate(8, (row) => resolver.resolve(SmlCellRef(0, row)).fillRgb),
+      [null, null, 'FFCCFF', 'FFCCFF', 'FFCCFF', 'FFCCFF', null, 'FFCCFF'],
+    );
+  });
+
+  test(
+    'nonblank XLSX rules distinguish native errors from unsupported formulas',
+    () {
+      final sheet = SmlWorksheet(name: 'Rules', sheetId: 1);
+      final rule = SmlConditionalRule(
+        range: SmlRange.parse('A1'),
+        kind: SmlConditionalKind.notContainsBlanks,
+        fillRgb: 'FFCCFF',
+        formula: '1/0',
+      );
+      sheet.conditionalFormats.add(rule);
+      final ref = SmlCellRef.parse('A1');
+      expect(
+        SmlConditionalResolver(sheet: sheet).resolve(ref).fillRgb,
+        'FFCCFF',
+      );
+      rule.formula = 'INDIRECT("B2")';
+      expect(SmlConditionalResolver(sheet: sheet).resolve(ref).fillRgb, isNull);
+    },
+  );
+
   test('disjoint rule aggregates only covered cells once', () {
     final book = _native(
       '<cfRule type="top10" rank="2" priority="7"/>',

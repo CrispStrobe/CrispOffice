@@ -255,6 +255,8 @@ enum SmlConditionalKind {
   contains,
   beginsWith,
   endsWith,
+  containsBlanks,
+  notContainsBlanks,
   top,
   bottom,
   topPercent,
@@ -359,7 +361,7 @@ class SmlConditionalRule {
   }) : additionalRanges = List.unmodifiable(additionalRanges),
        colorScaleStops = colorScaleStops ?? <SmlColorScaleStop>[];
 
-  /// First target and the anchor for relative formulas.
+  /// First target in workbook order.
   SmlRange range;
 
   /// Remaining targets in workbook order.
@@ -369,6 +371,31 @@ class SmlConditionalRule {
   Iterable<SmlRange> get ranges sync* {
     yield range;
     yield* additionalRanges;
+  }
+
+  /// Blank tests use the upper-left corner of all target areas.
+  /// Other rules use the first target as their relative formula origin.
+  SmlCellRef get formulaAnchor {
+    var col = range.minCol;
+    var row = range.minRow;
+    if (!isBlankTest) return SmlCellRef(col, row);
+    for (final area in additionalRanges) {
+      if (area.minCol < col) col = area.minCol;
+      if (area.minRow < row) row = area.minRow;
+    }
+    return SmlCellRef(col, row);
+  }
+
+  /// Whether the rule uses Excel's blank or nonblank condition.
+  bool get isBlankTest =>
+      kind == SmlConditionalKind.containsBlanks ||
+      kind == SmlConditionalKind.notContainsBlanks;
+
+  /// Supplies Excel's predicate for newly created blank-cell rules.
+  String get blankTestFormula {
+    if (formula.isNotEmpty) return formula;
+    final comparison = kind == SmlConditionalKind.containsBlanks ? '=0' : '>0';
+    return 'LEN(TRIM(${formulaAnchor.a1}))$comparison';
   }
 
   /// Whether this rule applies at [ref].
