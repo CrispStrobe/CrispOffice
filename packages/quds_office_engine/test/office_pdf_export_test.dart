@@ -758,7 +758,7 @@ void main() {
       ..pageSetup = SmlPageSetup(paperSize: 9)
       ..setColumnWidth(0, 170)
       ..setColumnWidth(1, 170)
-      ..cellA1('A1').value = 'First\nSecond'
+      ..cellA1('A1').value = 'First\nSec\rond'
       ..cellA1('B1').value = 'Reference'
       ..cellA1('A2').value = 'Next row';
     final wrapped = sheet.cellA1('A3')
@@ -767,7 +767,7 @@ void main() {
     final original = SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet]));
     final imported = SheetDeserializer().readBytes(original);
     final importedCell = imported.sheets.single.cellA1('A1');
-    expect(importedCell.value, 'First\nSecond');
+    expect(importedCell.value, 'First\nSec\rond');
     expect(imported.sheets.single.cellA1('A3').value, wrapped.value);
 
     final actual = OfficePrint.workbook(imported);

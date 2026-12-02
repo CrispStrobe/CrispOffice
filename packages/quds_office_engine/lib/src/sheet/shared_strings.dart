@@ -6,15 +6,24 @@ import 'styles/sml_styles.dart';
 
 final _spreadsheetEscape = RegExp(r'_x([0-9A-Fa-f]{4})_');
 final _spreadsheetLiteralEscape = RegExp(r'_(?=x[0-9A-Fa-f]{4}_)');
+final _spreadsheetEscapedCharacters = RegExp(
+  r'[\x00-\x08\x0B-\x1F\uD800-\uDFFF\uFFFE\uFFFF]',
+  unicode: true,
+);
 
-String _decodeText(String text) => text.replaceAllMapped(
+/// Decode SpreadsheetML string escapes in shared strings and formula caches.
+String decodeSpreadsheetString(String text) => text.replaceAllMapped(
   _spreadsheetEscape,
   (match) => String.fromCharCode(int.parse(match[1]!, radix: 16)),
 );
 
-String _encodeText(String text) => text
+/// Encode spreadsheet text for use in an XML element.
+String encodeSpreadsheetString(String text) => text
     .replaceAll(_spreadsheetLiteralEscape, '_x005F_')
-    .replaceAll('\r', '_x000D_');
+    .replaceAllMapped(_spreadsheetEscapedCharacters, (match) {
+      final hex = match[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0');
+      return '_x${hex.toUpperCase()}_';
+    });
 
 /// Native text and run properties for one imported XLSX string.
 class SmlRichString {
@@ -60,7 +69,7 @@ class SmlRichString {
     if (source.contains('\r')) {
       element.text = source.replaceAll('\r', '_x000D_');
     }
-    return _decodeText(source);
+    return decodeSpreadsheetString(source);
   }
 
   void _writeSharedItem(XmlWriter writer) {
@@ -211,7 +220,7 @@ class SharedStringTable {
       w.writeStartElement('si');
       w.writeStartElement('t');
       w.writeAttribute('xml:space', 'preserve');
-      w.writeText(_encodeText(value));
+      w.writeText(encodeSpreadsheetString(value));
       w.writeEndElement();
       w.writeEndElement();
     }

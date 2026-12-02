@@ -1769,7 +1769,7 @@ abstract final class OfficePdfExport {
       final inlineBreaks =
           book.package != null &&
           !_wrapsSheetCell(book.styles, cell) &&
-          sourceText.contains('\n');
+          _cellLineBreaks.hasMatch(sourceText);
       final richText = inlineBreaks
           ? sourceText.replaceAll(_cellLineBreaks, '')
           : sourceText;
@@ -1790,21 +1790,10 @@ abstract final class OfficePdfExport {
           text.runes.any(_mayUseColorGlyph) &&
           _worksheetWebLink(cell.hyperlink) != null;
       final runs = <_SheetLabelRun>[];
-      final visibleRuns = inlineBreaks
-          ? rich.runs.where((run) => run.text.isNotEmpty).toList()
-          : rich.runs;
-      for (var index = 0; index < visibleRuns.length; index++) {
-        final run = visibleRuns[index];
-        var runText = run.text;
-        if (inlineBreaks) {
-          // A CRLF can straddle differently formatted runs.
-          if (runText.endsWith('\r') &&
-              index + 1 < visibleRuns.length &&
-              visibleRuns[index + 1].text.startsWith('\n')) {
-            runText = runText.substring(0, runText.length - 1);
-          }
-          runText = runText.replaceAll(_cellLineBreaks, '');
-        }
+      for (final run in rich.runs) {
+        final runText = inlineBreaks
+            ? run.text.replaceAll(_cellLineBreaks, '')
+            : run.text;
         if (runText.isEmpty) continue;
         final familyName = run.family ?? family;
         final authoredSize = run.size ?? cell.fontSize;
@@ -6697,7 +6686,7 @@ abstract final class OfficePdfExport {
     return '${coefficient.replaceFirst('.', separator)}E$sign$magnitude';
   }
 
-  static final _cellLineBreaks = RegExp(r'\r?\n');
+  static final _cellLineBreaks = RegExp(r'[\r\n]');
   static final _trailingLineBreaks = RegExp(r'(?:\r?\n)+$');
 
   static bool _wrapsSheetCell(SmlStyleSheet? styles, SmlCell cell) =>
@@ -6709,11 +6698,11 @@ abstract final class OfficePdfExport {
     String text, {
     required bool nativeSource,
   }) {
-    if (!text.contains('\n') || _wrapsSheetCell(styles, cell)) {
+    if (!_cellLineBreaks.hasMatch(text) || _wrapsSheetCell(styles, cell)) {
       return text;
     }
     // Excel lays out an authored unwrapped cell as one print line, omitting
-    // the line feeds from the label without changing the worksheet value.
+    // line breaks from the label without changing the worksheet value.
     if (nativeSource) return text.replaceAll(_cellLineBreaks, '');
     if (cell.richString == null && text.endsWith('\n')) {
       final trimmed = text.replaceFirst(_trailingLineBreaks, '');

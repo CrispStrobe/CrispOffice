@@ -233,6 +233,17 @@ class SmlCell {
   /// formula API.
   String? formula;
 
+  /// Metadata retained for an imported array formula occupying one cell.
+  ({
+    String formula,
+    String address,
+    String range,
+    int? metadataIndex,
+    bool? alwaysCalculateArray,
+    bool? calculate,
+  })?
+  importedSingleCellArray;
+
   /// External URL or internal `Sheet!A1` location.
   String? hyperlink;
 

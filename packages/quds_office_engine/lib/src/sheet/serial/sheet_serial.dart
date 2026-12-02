@@ -506,6 +506,7 @@ class SheetDeserializer {
     );
     SmlCell? current;
     String? valueType;
+    int? cellMetadataIndex;
     // `t="shared"` masters by `si`: formula text and the cell it is written for.
     final Map<String, ({String formula, SmlCellRef anchor})> shared =
         <String, ({String formula, SmlCellRef anchor})>{};
@@ -1204,6 +1205,7 @@ class SheetDeserializer {
         final String? nativeStyle = reader.getAttribute('s');
         final int s = int.parse(nativeStyle ?? '0');
         current = sheet.cellA1(ref);
+        cellMetadataIndex = int.tryParse(reader.getAttribute('cm') ?? '');
         current.styleIndex = s;
         current.hasExplicitStyleIndex = nativeStyle != null;
         current.horizontalAlign = styles?.alignAt(s) ?? SmlHAlign.general;
@@ -1253,6 +1255,15 @@ class SheetDeserializer {
         final sharedRange = formulaKind == 'shared'
             ? reader.getAttribute('ref')
             : null;
+        final arrayRange = formulaKind == 'array'
+            ? reader.getAttribute('ref')
+            : null;
+        final arrayCalculation = arrayRange == null
+            ? null
+            : reader.getAttribute('aca');
+        final calculation = arrayRange == null
+            ? null
+            : reader.getAttribute('ca');
         final String text = _readText(reader);
         if (name == 'f') {
           String? formula = text;
@@ -1265,7 +1276,7 @@ class SheetDeserializer {
               if (groupIndex != null &&
                   groupIndex >= 0 &&
                   groupIndex <= 0xffffffff) {
-                final range = _sharedFormulaRange(sharedRange, current.ref);
+                final range = _nativeFormulaRange(sharedRange, current.ref);
                 if (master == null &&
                     range != null &&
                     !sheet.importedSharedFormulas.containsKey(groupIndex)) {
@@ -1292,6 +1303,29 @@ class SheetDeserializer {
             }
           }
           if (formula != null && formula.isNotEmpty) {
+            if (arrayRange != null &&
+                _nativeFormulaRange(
+                      arrayRange,
+                      current.ref,
+                      singleCell: true,
+                    ) !=
+                    null) {
+              final index = cellMetadataIndex;
+              current.importedSingleCellArray = (
+                formula: formula,
+                address: current.ref.a1,
+                range: arrayRange,
+                metadataIndex: index != null && index > 0 && index <= 0xffffffff
+                    ? index
+                    : null,
+                alwaysCalculateArray: arrayCalculation == null
+                    ? null
+                    : _readBoolean(arrayCalculation),
+                calculate: calculation == null
+                    ? null
+                    : _readBoolean(calculation),
+              );
+            }
             current.formula = formula;
             current.type = valueType == 'e'
                 ? SmlCellType.error
@@ -1313,7 +1347,9 @@ class SheetDeserializer {
         } else if (valueType == 'str' ||
             valueType == 'inlineStr' ||
             valueType == 'e') {
-          current.value = text;
+          current.value = valueType == 'str'
+              ? decodeSpreadsheetString(text)
+              : text;
         } else {
           current.value = double.tryParse(text) ?? text;
         }
@@ -1455,7 +1491,11 @@ class SheetDeserializer {
     return ranges;
   }
 
-  static SmlRange? _sharedFormulaRange(String? address, SmlCellRef master) {
+  static SmlRange? _nativeFormulaRange(
+    String? address,
+    SmlCellRef master, {
+    bool singleCell = false,
+  }) {
     if (address == null || address.length > 32) return null;
     try {
       final range = SmlRange.parse(address);
@@ -1465,7 +1505,7 @@ class SheetDeserializer {
               range.minRow == master.row &&
               range.maxCol < SmlWorksheet.excelColumnCount &&
               range.maxRow < SmlWorksheet.excelRowCount &&
-              !range.isSingleCell
+              range.isSingleCell == singleCell
           ? range
           : null;
     } on FormatException {
@@ -2554,6 +2594,17 @@ class SheetSerializer {
             w.writeAttribute('t', cell.type == SmlCellType.error ? 'e' : 'str');
           }
           final shared = sharedFormulas[(c, r)];
+          final formula = cell.formula!;
+          final sourceArray = cell.importedSingleCellArray;
+          final array =
+              shared == null &&
+                  sourceArray?.formula == formula &&
+                  sourceArray?.address == cell.ref.a1
+              ? sourceArray
+              : null;
+          if (array?.metadataIndex case final index?) {
+            w.writeAttribute('cm', '$index');
+          }
           if (shared != null && shared.range == null) {
             w.writeEmptyElement(
               'f',
@@ -2565,8 +2616,16 @@ class SheetSerializer {
               w.writeAttribute('t', 'shared');
               w.writeAttribute('si', '${shared.index}');
               w.writeAttribute('ref', shared.range!);
+            } else if (array != null) {
+              w.writeAttribute('t', 'array');
+              w.writeAttribute('ref', array.range);
+              if (array.alwaysCalculateArray case final flag?) {
+                w.writeAttribute('aca', flag ? '1' : '0');
+              }
+              if (array.calculate case final flag?) {
+                w.writeAttribute('ca', flag ? '1' : '0');
+              }
             }
-            final formula = cell.formula!;
             w.writeText(
               formula.startsWith('=') ? formula.substring(1) : formula,
             );
@@ -2578,7 +2637,12 @@ class SheetSerializer {
             if (value is String && value.trim() != value) {
               w.writeAttribute('xml:space', 'preserve');
             }
-            w.writeText(value is bool ? (value ? '1' : '0') : cell.asString);
+            w.writeText(switch (value) {
+              bool() => value ? '1' : '0',
+              String() when cell.type != SmlCellType.error =>
+                encodeSpreadsheetString(value),
+              _ => cell.asString,
+            });
             w.writeEndElement();
           }
         } else if (cell.type == SmlCellType.error) {
