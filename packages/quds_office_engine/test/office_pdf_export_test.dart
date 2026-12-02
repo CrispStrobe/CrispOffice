@@ -5896,6 +5896,114 @@ void main() {
     );
   });
 
+  test('worksheet PDF clips and preserves authored braces and connectors', () {
+    final sheet = SmlWorksheet(name: 'Shapes', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:B8');
+    for (var row = 0; row < 8; row++) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(16));
+    }
+    final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    const drawingUri = '/xl/drawings/print-shapes.xml';
+    final drawing = package.createPart(
+      drawingUri,
+      OfficeContentTypes.spreadsheetDrawing,
+    );
+    String marker(String name, int col, int row, int x, int y) =>
+        """
+<xdr:$name><xdr:col>$col</xdr:col><xdr:colOff>$x</xdr:colOff>
+<xdr:row>$row</xdr:row><xdr:rowOff>$y</xdr:rowOff></xdr:$name>""";
+    String shape({
+      required String start,
+      required String end,
+      required String preset,
+      required String rgb,
+      bool flip = false,
+      bool print = true,
+      String override = '',
+    }) {
+      final tag = preset == 'line' ? 'cxnSp' : 'sp';
+      return """
+<xdr:twoCellAnchor>
+  $start$end<xdr:$tag>
+    <xdr:spPr>
+      <a:xfrm flipV="${flip ? 1 : 0}"/><a:prstGeom prst="$preset"><a:avLst/></a:prstGeom>
+      $override
+    </xdr:spPr>
+    <xdr:style>
+      <a:lnRef idx="1"><a:srgbClr val="$rgb"/></a:lnRef>
+      <a:fillRef idx="0"/><a:effectRef idx="0"/>
+    </xdr:style>
+  </xdr:$tag>
+  <xdr:clientData fPrintsWithSheet="${print ? 1 : 0}"/>
+</xdr:twoCellAnchor>""";
+    }
+
+    final horizontal = marker('from', 0, 0, 127000, 38100);
+    final horizontalEnd = marker('to', 1, 0, 127000, 38100);
+    drawing.writeText("""
+<xdr:wsDr xmlns:xdr="${OfficeNamespaces.xdr}" xmlns:a="${OfficeNamespaces.a}">
+  ${shape(start: marker('from', 0, 1, 127000, 0), end: marker('to', 0, 7, 381000, 0), preset: 'rightBrace', rgb: '000000')}
+  ${shape(start: horizontal, end: horizontalEnd, preset: 'line', rgb: 'CC0000')}
+  ${shape(start: marker('from', 0, 0, 127000, 38100), end: marker('to', 1, 0, 127000, 127000), preset: 'line', rgb: '0000CC', flip: true)}
+  ${shape(start: horizontal, end: horizontalEnd, preset: 'line', rgb: '00CC00', print: false)}
+  ${shape(start: horizontal, end: horizontalEnd, preset: 'line', rgb: 'AA00CC', override: '<a:ln><a:noFill/></a:ln>')}
+</xdr:wsDr>""");
+    final original = drawing.readBytes();
+    final link = package
+        .relationshipsFor(sheetUri)
+        .add(
+          type: RelationshipTypes.drawing,
+          target: '../drawings/print-shapes.xml',
+        );
+    final worksheet = package.getPart(sheetUri)!;
+    worksheet.writeText(
+      worksheet.readText().replaceFirst('</worksheet>', """
+<drawing xmlns:r="${OfficeNamespaces.r}" r:id="${link.id}"/>
+</worksheet>"""),
+    );
+
+    final book = SheetDeserializer().readBytes(package.save());
+    expect(book.firstSheet.drawings, isEmpty);
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        options: const PdfSheetPrintOptions(
+          useWorksheetPageSetup: true,
+          paperOverride: (width: 170, height: 100),
+          landscapeOverride: true,
+          marginOverride: 10,
+        ),
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    final first = pdf.displayList(0).ops.whereType<PdfStrokePath>().toList();
+    final second = pdf.displayList(1).ops.whereType<PdfStrokePath>().toList();
+    expect(first, hasLength(3));
+    expect(second.map((stroke) => stroke.color), isNot(contains(0xFFCC0000)));
+    expect(second.map((stroke) => stroke.color), isNot(contains(0xFF0000CC)));
+    final continuedBrace = second.singleWhere(
+      (stroke) => stroke.points.any((point) => point.kind == PdfPathKind.cubic),
+    );
+    expect(
+      continuedBrace.points.where((point) => point.kind == PdfPathKind.cubic),
+      hasLength(4),
+    );
+    expect(
+      first.first.points.where((point) => point.kind == PdfPathKind.cubic),
+      hasLength(4),
+    );
+    expect(first[1].points.first.y, first[1].points.last.y);
+    expect(first[2].points.first.y, greaterThan(first[2].points.last.y));
+    expect(first[1].width, closeTo(1, .01));
+    expect(first[1].color, 0xFFCC0000);
+    expect(pdf.displayList(1).ops.whereType<PdfClipPath>(), isNotEmpty);
+
+    final saved = SheetSerializer().write(book);
+    expect(saved.getPart(drawingUri)!.readBytes(), original);
+  });
+
   test('the native Light 1 table prints top and bottom rules', () {
     final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
       ..pageSetup = SmlPageSetup();

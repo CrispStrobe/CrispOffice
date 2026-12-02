@@ -19,6 +19,7 @@ import '../sheet/model/sml_conditional_format.dart';
 import '../sheet/model/sml_workbook.dart';
 import '../sheet/serial/sheet_print_checkboxes.dart';
 import '../sheet/serial/sheet_print_pictures.dart';
+import '../sheet/serial/sheet_print_shapes.dart';
 import '../sheet/serial/sheet_serial.dart';
 import '../sheet/shared_strings.dart';
 import '../sheet/styles/sml_styles.dart';
@@ -324,9 +325,15 @@ abstract final class OfficePdfExport {
     (double, double)? jobPaper;
     var totalPages = 0;
     for (final sheet in printSheets) {
+      final printShapes = SheetPrintShape.read(
+        book.package,
+        sheet.sourcePartUri,
+        book.styles?.themeColors ?? const [],
+      );
       if (options.useWorksheetPageSetup &&
           sheet.allCells.isEmpty &&
           sheet.drawings.isEmpty &&
+          printShapes.isEmpty &&
           sheet.merges.isEmpty &&
           sheet.printArea == null) {
         continue;
@@ -347,6 +354,7 @@ abstract final class OfficePdfExport {
         _sheetPrintDirectory(workbookDirectory),
         jobPrintTime,
         jobPaper,
+        printShapes,
       );
       plans.add((sheet.name, plan));
       totalPages += plan.pageCount;
@@ -1335,6 +1343,7 @@ abstract final class OfficePdfExport {
     String workbookDirectory,
     DateTime printTime,
     (double, double)? jobPaper,
+    List<SheetPrintShape> printShapes,
   ) {
     final conditionalFormats = SmlConditionalResolver(
       sheet: sheet,
@@ -1464,6 +1473,20 @@ abstract final class OfficePdfExport {
           end == null
               ? drawing.row + 8
               : math.max(drawing.row, end.row - (end.rowEmu == 0 ? 1 : 0)),
+        );
+      }
+      for (final shape in printShapes) {
+        include(
+          shape.start.col,
+          shape.start.row,
+          math.max(
+            shape.start.col,
+            shape.end.col - (shape.end.colEmu == 0 ? 1 : 0),
+          ),
+          math.max(
+            shape.start.row,
+            shape.end.row - (shape.end.rowEmu == 0 ? 1 : 0),
+          ),
         );
       }
       for (final checkbox in printCheckboxes) {
@@ -3315,6 +3338,7 @@ abstract final class OfficePdfExport {
 
     final rowOffsets = <double>[0];
     if (printCheckboxes.isNotEmpty ||
+        printShapes.isNotEmpty ||
         sheet.drawings.any((drawing) => drawing.twoCellEnd != null)) {
       for (final height in rowPts) {
         rowOffsets.add(rowOffsets.last + height);
@@ -3342,42 +3366,31 @@ abstract final class OfficePdfExport {
           _sheetPxToPt(gridPosition(cell) - gridPosition(first + edge)) * scale;
     }
 
+    double markerX(SmlDrawingMarker marker) =>
+        markerPosition(marker.col, minCol, columnOffsets, sheet.columnLeft) +
+        DrawingmlVisualIo.emuToPoints(marker.colEmu) * scale;
+    double markerY(SmlDrawingMarker marker) =>
+        markerPosition(marker.row, minRow, rowOffsets, sheet.rowTop) +
+        DrawingmlVisualIo.emuToPoints(marker.rowEmu) * scale;
+
     final checkboxFrames = [
       for (final checkbox in printCheckboxes)
         (
           checkbox: checkbox,
-          left:
-              markerPosition(
-                checkbox.start.col,
-                minCol,
-                columnOffsets,
-                sheet.columnLeft,
-              ) +
-              DrawingmlVisualIo.emuToPoints(checkbox.start.colEmu) * scale,
-          right:
-              markerPosition(
-                checkbox.end.col,
-                minCol,
-                columnOffsets,
-                sheet.columnLeft,
-              ) +
-              DrawingmlVisualIo.emuToPoints(checkbox.end.colEmu) * scale,
-          top:
-              markerPosition(
-                checkbox.start.row,
-                minRow,
-                rowOffsets,
-                sheet.rowTop,
-              ) +
-              DrawingmlVisualIo.emuToPoints(checkbox.start.rowEmu) * scale,
-          bottom:
-              markerPosition(
-                checkbox.end.row,
-                minRow,
-                rowOffsets,
-                sheet.rowTop,
-              ) +
-              DrawingmlVisualIo.emuToPoints(checkbox.end.rowEmu) * scale,
+          left: markerX(checkbox.start),
+          right: markerX(checkbox.end),
+          top: markerY(checkbox.start),
+          bottom: markerY(checkbox.end),
+        ),
+    ];
+    final shapeFrames = [
+      for (final shape in printShapes)
+        (
+          shape: shape,
+          left: markerX(shape.start),
+          right: markerX(shape.end),
+          top: markerY(shape.start),
+          bottom: markerY(shape.end),
         ),
     ];
     for (final drawing in sheet.drawings) {
@@ -3648,6 +3661,18 @@ abstract final class OfficePdfExport {
       }
       for (final (table, _) in lightTables) {
         mark(table.maxCol, table.maxRow);
+      }
+      for (final shape in printShapes) {
+        mark(
+          math.max(
+            shape.start.col,
+            shape.end.col - (shape.end.colEmu == 0 ? 1 : 0),
+          ),
+          math.max(
+            shape.start.row,
+            shape.end.row - (shape.end.rowEmu == 0 ? 1 : 0),
+          ),
+        );
       }
       for (final row in labelOverflow.entries) {
         for (final end in row.value.values) {
@@ -5499,6 +5524,75 @@ abstract final class OfficePdfExport {
           );
           sink.canvas.restore();
         }
+        void paintPrintShapes(int firstRow, int lastRow, double yOffset) {
+          if (shapeFrames.isEmpty) return;
+          // Excel's drawing layer starts at the snapped page margin, one
+          // point before the inner cell-grid origin in an unscaled print.
+          final nativeOrigin =
+              useGridOrigin &&
+              !rtl &&
+              scale == 1 &&
+              !setup.centerHorizontally &&
+              !setup.centerVertically &&
+              options.marginOverride == null;
+          final nearEdge = nativeOrigin ? gridLeft - 1 : gridLeft;
+          final bandTop = nativeOrigin ? yOffset.floorToDouble() : yOffset;
+          final firstOffset = rowOffsets[firstRow - minRow];
+          final bandBottom = math.min(
+            pageH - bottom,
+            bandTop + rowOffsets[lastRow - minRow + 1] - firstOffset,
+          );
+          final clipLeft = nativeOrigin ? printedLeft - 1 : printedLeft;
+          final clipRight = printedLeft + printedWidth;
+          if (clipRight <= clipLeft || bandBottom <= bandTop) return;
+          final halfStroke = scale / 2;
+          for (final frame in shapeFrames) {
+            final width = frame.right - frame.left;
+            final height = frame.bottom - frame.top;
+            final line = frame.shape.preset == SheetPrintShapePreset.line;
+            if (width < 0 ||
+                height < 0 ||
+                (line
+                    ? width == 0 && height == 0
+                    : width == 0 || height == 0)) {
+              continue;
+            }
+            final x = rtl
+                ? gridRight + bandOffset - frame.right
+                : nearEdge + frame.left - bandOffset;
+            final y = bandTop + frame.top - firstOffset;
+            // Keep the entire stroke, even when a connector has a
+            // zero-height anchor or a brace crosses a page boundary.
+            if (x + width + halfStroke <= clipLeft ||
+                x - halfStroke >= clipRight ||
+                y + height + halfStroke <= bandTop ||
+                y - halfStroke >= bandBottom) {
+              continue;
+            }
+            sink.canvas.save();
+            sink.canvas.clipRect(
+              clipLeft,
+              bandTop,
+              clipRight - clipLeft,
+              bandBottom - bandTop,
+            );
+            _paintSheetShape(
+              sink.canvas,
+              frame.shape,
+              x,
+              y,
+              width,
+              height,
+              scale: scale,
+              reflect: rtl,
+            );
+            sink.canvas.restore();
+          }
+        }
+
+        if (repeatsTitles) paintPrintShapes(titleR0, titleR1, gridY + headingH);
+        paintPrintShapes(bandStartAbs, bandEndAbs, bodyY);
+
         void paintCheckboxes(int firstRow, int lastRow, double yOffset) {
           if (checkboxFrames.isEmpty) return;
           final nativeAnchor =
@@ -5562,6 +5656,61 @@ abstract final class OfficePdfExport {
           : null,
       draw: draw,
     );
+  }
+
+  static void _paintSheetShape(
+    PdfCanvas canvas,
+    SheetPrintShape shape,
+    double x,
+    double y,
+    double width,
+    double height, {
+    required double scale,
+    required bool reflect,
+  }) {
+    final flipHorizontal = shape.flipHorizontal != reflect;
+    double px(double u) => x + (flipHorizontal ? width - u : u);
+    double py(double v) => y + (shape.flipVertical ? height - v : v);
+    void line(double u, double v) => canvas.lineTo(px(u), py(v));
+    void curve(
+      double u1,
+      double v1,
+      double u2,
+      double v2,
+      double u,
+      double v,
+    ) => canvas.curveTo(px(u1), py(v1), px(u2), py(v2), px(u), py(v));
+
+    canvas.setStrokeColor(shape.color);
+    canvas.setLineWidth(scale);
+    canvas.moveTo(px(0), py(0));
+    if (shape.preset == SheetPrintShapePreset.line) {
+      line(width, height);
+    } else {
+      final middle = width / 2;
+      final tip = height * shape.tip;
+      final bend = math.min(
+        math.min(width, height) * shape.bend,
+        math.min(tip, height - tip),
+      );
+      const kappa = 0.5522847498;
+      final horizontal = middle * kappa;
+      final vertical = bend * (1 - kappa);
+      curve(horizontal, 0, middle, vertical, middle, bend);
+      line(middle, tip - bend);
+      curve(middle, tip - vertical, width - horizontal, tip, width, tip);
+      curve(
+        width - horizontal,
+        tip,
+        middle,
+        tip + vertical,
+        middle,
+        tip + bend,
+      );
+      line(middle, height - bend);
+      curve(middle, height - vertical, horizontal, height, 0, height);
+    }
+    canvas.stroke();
   }
 
   static void _paintSheetCheckbox(
