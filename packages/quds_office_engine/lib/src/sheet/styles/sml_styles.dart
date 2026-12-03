@@ -74,6 +74,7 @@ class SmlStyleSheet {
   final List<SmlCellBorders> _borders = [];
   final List<int> _cellXfsBorderIds = [];
   final List<String?> _verticalAlignments = [];
+  final List<bool> _horizontalJustification = [];
   final List<int> _indentations = [];
 
   /// SmlStyleSheet API.
@@ -453,6 +454,11 @@ class SmlStyleSheet {
           ? baseAlignments[baseId]
           : null;
       final usesDirect = alignment != null && apply != '0' && apply != 'false';
+      final appliedAlignment = usesDirect ? alignment : inherited ?? alignment;
+      sheet._horizontalJustification.add(
+        appliedAlignment != null &&
+            _attribute(appliedAlignment, 'horizontal') == 'justify',
+      );
       sheet._verticalAlignments.add(
         usesDirect
             ? vertical(alignment)
@@ -675,6 +681,17 @@ class SmlStyleSheet {
       return cellXfsAlign[styleIndex];
     }
     return SmlHAlign.general;
+  }
+
+  /// Whether this style explicitly justifies wrapped lines in the worksheet.
+  bool isJustifiedAt(int styleIndex) {
+    var index = styleIndex;
+    while (index >= _horizontalJustification.length) {
+      final base = _xfBases[index];
+      if (base == null || alignAt(index) != SmlHAlign.general) return false;
+      index = base;
+    }
+    return index >= 0 && _horizontalJustification[index];
   }
 
   /// Authored vertical placement, including styles derived by unrelated edits.

@@ -1120,6 +1120,46 @@ void main() {
     expect(third.y - second.y, closeTo(13 * .84, .01));
   });
 
+  test('authored worksheet justification stretches wrapped lines only', () {
+    List<PdfDrawText> printMarks(String alignment) {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0" applyAlignment="1">
+    <alignment horizontal="$alignment" vertical="top" wrapText="1"/>
+  </xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..setColumnWidth(0, 85 * 4 / 3)
+        ..setRowHeight(0, 96);
+      sheet.cellA1('A1')
+        ..fontSize = 10
+        ..wrapText = true
+        ..value = 'Alpha beta gamma delta epsilon zeta eta theta iota';
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          font: font,
+        ),
+      );
+      return pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    }
+
+    final left = printMarks('left');
+    final justified = printMarks('justify');
+    final justStarts = justified.where((mark) => mark.y == justified.first.y);
+    final leftStarts = left.where((mark) => mark.y == left.first.y);
+    expect(
+      justStarts.map((mark) => mark.text),
+      leftStarts.map((mark) => mark.text),
+    );
+    expect(justStarts.last.x, greaterThan(leftStarts.last.x));
+    expect(justified.last.x, closeTo(left.last.x, .001));
+  });
+
   test('width-fitted Arial rows retain their native print pitch', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -9242,6 +9282,73 @@ void main() {
       expect((top + bottom) / 2, closeTo(center, 0.01));
     },
   );
+
+  test('scaled Arial prose adds leading only to the raised text line', () {
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="16"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyAlignment="1">
+      <alignment horizontal="justify" vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Prose', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
+      ..setColumnWidth(0, 420)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(80.75),
+        automatic: true,
+      );
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t>A\nB</t></r>'
+      '<r><rPr><vertAlign val="superscript"/></rPr><t>*</t></r>'
+      '<r><t>\nC</t></r>'
+      '</si></sst>',
+    );
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 16
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0)
+      ..wrapText = true;
+    sheet.rows[0]!.nativeBaselineDescentPx = .2;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: font, family: 'Arial')],
+        ),
+      ),
+    );
+    final glyphs = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark,
+    };
+    expect(glyphs['B']!.y - glyphs['A']!.y, closeTo(23 * .7, .001));
+    expect(glyphs['C']!.y - glyphs['B']!.y, closeTo(19 * .7, .001));
+    final raised = glyphs['*']!;
+    final normal = glyphs['B']!;
+    expect(
+      normal.y + normal.size - raised.y - raised.size,
+      closeTo(8 * .7, .001),
+    );
+    expect(glyphs['*']!.size, closeTo(11 * .7, .001));
+  });
 
   test('XLSX rich text prints smaller raised and lowered scripts', () {
     final sheet = SmlWorksheet(name: 'Scripts', sheetId: 1)

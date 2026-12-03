@@ -1813,6 +1813,7 @@ abstract final class OfficePdfExport {
       double scale,
       String color, {
       String? conditionalColor,
+      bool roundScriptSize = false,
     }) {
       final rich = cell.richString;
       if (rich == null || rich.runs.isEmpty) return const [];
@@ -1858,7 +1859,13 @@ abstract final class OfficePdfExport {
             : authoredSize;
         final position = run.verticalPosition;
         // Excel reduces and positions scripts in whole points before zoom.
-        final scriptSize = math.max(1.0, (base * 2 / 3).floorToDouble());
+        final reducedSize = base * 2 / 3;
+        final scriptSize = math.max(
+          1.0,
+          roundScriptSize
+              ? reducedSize.roundToDouble()
+              : reducedSize.floorToDouble(),
+        );
         final offset = switch (position) {
           SmlRunVerticalPosition.superscript => -(base / 2).floorToDouble(),
           SmlRunVerticalPosition.subscript => (base / 5).floorToDouble(),
@@ -2234,6 +2241,17 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
+    final scaledArialProseGrid =
+        nativeScaledArialRows &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        gridDefault == 13 &&
+        colPts.length == 1 &&
+        sheet.allCells.any(
+          (cell) =>
+              cell.hasContent &&
+              book.styles?.isJustifiedAt(cell.styleIndex) == true &&
+              sheet.rows[cell.ref.row]?.nativeBaselineDescentPx != null,
+        );
     // The fractional screen cache used by the 46% A4 Arial grid
     // needs whole-point print rows measured from the authored styles.
     final refitScaledArialRows =
@@ -3509,7 +3527,9 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
-      if (widthFittedArialGrid && explicitHeight && pixels > 0) {
+      if ((widthFittedArialGrid || scaledArialProseGrid) &&
+          explicitHeight &&
+          pixels > 0) {
         // This print grid keeps the saved line wrapping in explicit row
         // heights. Truncate each screen row before applying the page scale.
         return (points + 1e-9).floorToDouble();
@@ -5405,6 +5425,7 @@ abstract final class OfficePdfExport {
                   scale,
                   shown.color,
                   conditionalColor: conditionalFontColor,
+                  roundScriptSize: scaledArialProseGrid,
                 );
                 final styles = book.styles;
                 final trailingSpacer =
@@ -5996,8 +6017,36 @@ abstract final class OfficePdfExport {
                       stored.fontBold &&
                       sheet.rowHeights.containsKey(r) &&
                       !sheet.hasImportedAutomaticRowHeight(r);
+                  final scaledArialProse =
+                      scaledArialProseGrid &&
+                      wrap &&
+                      family == 'arial' &&
+                      rich.every(
+                        (run) =>
+                            run.family?.toLowerCase() == 'arial' &&
+                            run.size <= size,
+                      ) &&
+                      textVertical == SmlVAlign.top;
+                  final proseFace = scaledArialProse
+                      ? pack.fontFor(
+                          0x41,
+                          family: family,
+                          weight: stored.fontBold ? 700 : 400,
+                          italic: styles?.italicAt(stored.styleIndex) ?? false,
+                        )
+                      : null;
+                  // This printer quantizes the Arial ascent and descent
+                  // separately, before the worksheet's zoom is applied.
+                  final proseAscent = proseFace
+                      ?.unitsToPoints(proseFace.ascender, stored.fontSize)
+                      .ceil();
+                  final proseDescent = proseFace
+                      ?.unitsToPoints(-proseFace.descender, stored.fontSize)
+                      .ceil();
                   final lineAdvance = compactCalibriCaption
                       ? 14 * scale
+                      : proseAscent != null && proseDescent != null
+                      ? (proseAscent + proseDescent) * scale
                       : authoredRows
                       ? nativeLineAdvance(
                               rich.isEmpty ? stored.fontSize : largest / scale,
@@ -6140,10 +6189,19 @@ abstract final class OfficePdfExport {
                       );
                   // Explicit vertical centering still uses Aptos's
                   // native horizontal inset and glyph advances.
+                  final nativeArialProseLabel =
+                      scaledArialProse &&
+                      shown.text.runes.every(
+                        (cp) =>
+                            cp < 32 ||
+                            _PageSink._isWinAnsi(cp) ||
+                            (cp >= 0x0100 && cp <= 0x024f),
+                      );
                   final native =
                       fittedTopLabel ||
                       fittedGreekLabel ||
                       nativeUnicodeHyphenLabel ||
+                      nativeArialProseLabel ||
                       (wrap
                           ? nativeWrappedLabel(stored, shown.text, family)
                           : vertical == SmlVAlign.center &&
@@ -6208,9 +6266,12 @@ abstract final class OfficePdfExport {
                       onWidthFittedArialGrid &&
                       native &&
                       (stored.fontSize == 10 || nativeUnicodeHyphenLabel);
+                  final proseInset = math.max(3, (stored.fontSize / 4).floor());
                   final leftInset =
                       (native
-                          ? (centeredMixedArial || widthFittedArialWrap
+                          ? (scaledArialProse
+                                    ? proseInset
+                                    : centeredMixedArial || widthFittedArialWrap
                                     ? 3
                                     : 2) *
                                 scale
@@ -6260,6 +6321,7 @@ abstract final class OfficePdfExport {
                       rich.isNotEmpty &&
                       (align == _TextAlign.auto || align == _TextAlign.left);
                   final nativeRightInset = switch (align) {
+                    _ when scaledArialProse => 3,
                     _TextAlign.right => 3,
                     _TextAlign.center
                         when scaledLegacyArialRows &&
@@ -6385,10 +6447,18 @@ abstract final class OfficePdfExport {
                     align: align,
                     splitMergeLabel: splitMerge,
                     lineAdvance: wrap ? lineAdvance : null,
-                    firstLineBaseline: inheritedArialTop
+                    firstLineBaseline: proseAscent != null && native
+                        ? y + proseAscent * scale
+                        : inheritedArialTop
                         ? y + 11 * scale
                         : fittedWrappedBaseline
                         ? y + size
+                        : null,
+                    proseScriptAscent:
+                        proseAscent != null &&
+                            native &&
+                            rich.any((run) => run.baselineOffset < 0)
+                        ? proseAscent * scale
                         : null,
                     authoredLineBottom: authoredLineBottom,
                     anchorWrappedBottom:
@@ -6409,6 +6479,11 @@ abstract final class OfficePdfExport {
                         ? printedLeft + printedWidth
                         : null,
                     wrapText: !authoredRows || wrap,
+                    justifyParagraph:
+                        wrap &&
+                        shown.number == null &&
+                        stored.horizontalAlign == SmlHAlign.general &&
+                        styles?.isJustifiedAt(stored.styleIndex) == true,
                     keepUnicodeHyphens: nativeUnicodeHyphenLabel,
                     fitTrailingSpaces:
                         fitTrailingSpaces ||
@@ -9405,6 +9480,7 @@ class _PageSink {
     int? baseLevel,
     double? lineAdvance,
     double? firstLineBaseline,
+    double? proseScriptAscent,
     double? lineBreakWidth,
     double? wrappedCenterTopBaseline,
     double? authoredLineBottom,
@@ -9414,6 +9490,7 @@ class _PageSink {
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
     bool wrapText = true,
+    bool justifyParagraph = false,
     bool fitTrailingSpaces = false,
     bool keepUnicodeHyphens = false,
     double hardHyphenOverhang = 0,
@@ -9458,7 +9535,7 @@ class _PageSink {
         italic: italic,
         family: family,
         baseLevel: baseLevel,
-        justify: cellBox == null,
+        justify: cellBox == null || justifyParagraph,
         runStyles: styles,
         flags: flags,
         nativeScale: nativeScale,
@@ -9587,6 +9664,33 @@ class _PageSink {
           cy += advance;
           continue;
         }
+        if (proseScriptAscent != null && nativeScale != null) {
+          var lineAscent = proseScriptAscent;
+          for (final style in {
+            for (final glyph in line.glyphs)
+              if (styles[glyph.logicalIndex].baselineOffset < 0)
+                styles[glyph.logicalIndex],
+          }) {
+            final face = pack.fontFor(
+              0x41,
+              family: style.family,
+              weight: style.bold ? 700 : 400,
+              italic: style.italic,
+            );
+            final ascent =
+                face?.unitsToPoints(
+                  face.ascender + math.max(0, face.lineGap),
+                  style.size,
+                ) ??
+                style.size * .9;
+            final raisedAscent = ascent - style.baselineOffset;
+            lineAscent = math.max(
+              lineAscent,
+              (raisedAscent / nativeScale).ceil() * nativeScale,
+            );
+          }
+          cy += lineAscent - proseScriptAscent;
+        }
         final rtl =
             worksheetRtl ?? line.glyphs.any((ShapedGlyph g) => g.level.isOdd);
         var cx = x;
@@ -9641,7 +9745,14 @@ class _PageSink {
             return _clippedCalibriAdvance(glyph.advance, size);
           }
           final glyphSize = style?.size ?? size;
-          if (!quantizeCenteredMerge || glyphSize <= 0) return glyph.advance;
+          if (!quantizeCenteredMerge || glyphSize <= 0) {
+            // LineBreaker expresses the extra space in units of its
+            // default three-point stretch.
+            return glyph.advance +
+                (justifyParagraph && glyph.isSpace
+                    ? line.justificationRatio * 3
+                    : 0);
+          }
           // The grid determines the fitting advance in points. Excel then
           // positions glyphs at the corresponding thousandth of an em.
           return (glyph.advance * 1000 / glyphSize).round() * glyphSize / 1000;
