@@ -7353,7 +7353,7 @@ void main() {
     );
   });
 
-  test('grouped worksheet pictures print using their child coordinates', () {
+  test('grouped worksheet artwork prints in child coordinates and order', () {
     final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
       ..pageSetup = SmlPageSetup();
     final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
@@ -7394,6 +7394,25 @@ void main() {
               <a:chOff x="200" y="300"/><a:chExt cx="1000" cy="800"/>
             </a:xfrm></xdr:grpSpPr>
             ${picture(300, 500)}
+            <xdr:sp>
+              <xdr:spPr>
+                <a:xfrm><a:off x="350" y="500"/><a:ext cx="500" cy="400"/></a:xfrm>
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                <a:solidFill><a:srgbClr val="494748">
+                  <a:alpha val="25000"/>
+                </a:srgbClr></a:solidFill>
+              </xdr:spPr>
+              <xdr:txBody>
+                <a:bodyPr anchor="ctr" lIns="0" rIns="0" tIns="0" bIns="0"/>
+                <a:lstStyle/>
+                <a:p>
+                  <a:pPr algn="ctr"/>
+                  <a:r><a:rPr sz="900" u="sng"><a:latin typeface="Fixture Drawing Face"/></a:rPr>
+                    <a:t>ABC</a:t>
+                  </a:r>
+                </a:p>
+              </xdr:txBody>
+            </xdr:sp>
             ${picture(700, 700)}
           </xdr:grpSp>
           <xdr:clientData/>
@@ -7411,8 +7430,12 @@ void main() {
     );
 
     final book = SheetDeserializer().read(package);
-    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
-    final pictures = pdf.displayList(0).ops.whereType<PdfDrawImage>().toList();
+    expect(OfficePrint.workbookDrawingFontFamilies(book), {
+      'Fixture Drawing Face',
+    });
+    final pdfBytes = OfficePrint.workbook(book, font: font);
+    final display = PdfFile.open(pdfBytes).displayList(0);
+    final pictures = display.ops.whereType<PdfDrawImage>().toList();
     expect(pictures, hasLength(2));
     expect(pictures.last.width, closeTo(pictures.first.width, 0.001));
     expect(pictures.last.height, closeTo(pictures.first.height, 0.001));
@@ -7423,6 +7446,26 @@ void main() {
     expect(
       pictures.last.y - pictures.first.y,
       closeTo(pictures.first.height, 0.001),
+    );
+    final fill = display.ops.whereType<PdfFillPath>().singleWhere(
+      (op) => op.color == 0x40494748,
+    );
+    final glyphs = display.ops.whereType<PdfDrawText>().toList();
+    expect(glyphs.map((op) => op.text).join(), 'ABC');
+    expect(
+      display.ops.indexOf(fill),
+      greaterThan(display.ops.indexOf(pictures.first)),
+    );
+    expect(
+      display.ops.indexOf(glyphs.last),
+      lessThan(display.ops.indexOf(pictures.last)),
+    );
+    final center = pictures.first.x + pictures.first.width;
+    expect(glyphs.first.x, lessThan(center));
+    expect(glyphs.last.x, greaterThan(center));
+    expect(
+      glyphs.first.y,
+      closeTo(pictures.first.y + pictures.first.height, 9),
     );
   });
 

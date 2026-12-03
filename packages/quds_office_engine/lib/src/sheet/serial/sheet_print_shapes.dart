@@ -13,8 +13,7 @@ import '../model/sml_workbook.dart';
 
 enum SheetPrintShapePreset { rightBrace, line, textRectangle, picture }
 
-typedef SheetPrintGroupPicture = ({
-  OfficeVisual visual,
+typedef SheetPrintGroupFrame = ({
   double left,
   double top,
   double right,
@@ -23,6 +22,7 @@ typedef SheetPrintGroupPicture = ({
 
 typedef SheetPrintTextbox = ({
   String? fill,
+  double fillOpacity,
   String? stroke,
   double strokeWidth,
   double left,
@@ -32,6 +32,9 @@ typedef SheetPrintTextbox = ({
   String family,
   String color,
   bool wrap,
+  String anchor,
+  double textScale,
+  double lineSpacingReduction,
   List<PmlTextParagraph> paragraphs,
 });
 
@@ -48,6 +51,7 @@ class SheetPrintShape {
     required this.tip,
     this.textbox,
     this.picture,
+    this.groupFrame,
   });
 
   final SheetPrintShapePreset preset;
@@ -59,12 +63,14 @@ class SheetPrintShape {
   final double bend;
   final double tip;
   final SheetPrintTextbox? textbox;
-  final SheetPrintGroupPicture? picture;
+  final OfficeVisual? picture;
+  final SheetPrintGroupFrame? groupFrame;
 
   static List<SheetPrintShape> read(
     PackagePart? part,
     List<String> themeColors, {
     Map<String, String> themeFonts = const {},
+    bool loadPictures = true,
   }) {
     if (part == null ||
         part.contentType != OfficeContentTypes.spreadsheetDrawing ||
@@ -87,7 +93,14 @@ class SheetPrintShape {
         for (final anchor in root.childElements)
           if (anchor.firstChild('grpSp', namespaceUri: OfficeNamespaces.xdr)
               case final group?)
-            ..._readGroupPictures(part, anchor, group)
+            ..._readGroup(
+              part,
+              anchor,
+              group,
+              themeColors,
+              themeFonts,
+              loadPictures,
+            )
           else
             ?_readAnchor(anchor, themeColors, themeFonts),
       ];
@@ -259,10 +272,13 @@ class SheetPrintShape {
 
   /// Projects axis-aligned children into the outer two-cell anchor. The
   /// child's space is scaled against the printed grid later, after pagination.
-  static Iterable<SheetPrintShape> _readGroupPictures(
+  static Iterable<SheetPrintShape> _readGroup(
     PackagePart part,
     XmlElement anchor,
     XmlElement group,
+    List<String> themeColors,
+    Map<String, String> themeFonts,
+    bool loadPictures,
   ) sync* {
     const xdr = OfficeNamespaces.xdr;
     const a = OfficeNamespaces.a;
@@ -289,15 +305,17 @@ class SheetPrintShape {
       return;
     }
 
-    final relationships = part.relationships;
-    for (final picture in group.childElements) {
-      if (picture.namespaceUri != xdr ||
-          picture.localName != 'pic' ||
-          _hidden(picture, 'nvPicPr')) {
-        continue;
-      }
-      final properties = picture.firstChild('spPr', namespaceUri: xdr);
-      final frame = properties?.firstChild('xfrm', namespaceUri: a);
+    for (final child in group.childElements) {
+      if (child.namespaceUri != xdr) continue;
+      final nonVisual = switch (child.localName) {
+        'pic' => 'nvPicPr',
+        'sp' => 'nvSpPr',
+        _ => null,
+      };
+      if (nonVisual == null || _hidden(child, nonVisual)) continue;
+      final properties = child.firstChild('spPr', namespaceUri: xdr);
+      if (properties == null) continue;
+      final frame = properties.firstChild('xfrm', namespaceUri: a);
       if (frame == null || _hasRotationOrFlip(frame)) continue;
       final offset = frame.firstChild('off', namespaceUri: a);
       final size = frame.firstChild('ext', namespaceUri: a);
@@ -314,29 +332,36 @@ class SheetPrintShape {
         continue;
       }
 
-      final fill = picture.firstChild('blipFill', namespaceUri: xdr);
-      final embed = fill
-          ?.firstChild('blip', namespaceUri: a)
-          ?.getAttribute('embed', namespaceUri: OfficeNamespaces.r);
-      final stretch = fill?.firstChild('stretch', namespaceUri: a);
-      final fillRect = stretch?.firstChild('fillRect', namespaceUri: a);
-      if (embed == null ||
-          stretch == null ||
-          fillRect?.attributes.isNotEmpty == true) {
-        continue;
-      }
-      final relationship = relationships.byId(embed);
-      if (relationship == null ||
-          relationship.type != RelationshipTypes.image ||
-          relationship.targetMode != RelationshipTargetMode.internal) {
-        continue;
-      }
-      final media = part.package.getPart(relationships.resolve(relationship));
-      if (media == null || media.length == 0) continue;
-      final crop = fill?.firstChild('srcRect', namespaceUri: a);
-      double cropFraction(String side) => (number(crop, side) ?? 0) / 100000;
+      final childFrame = (
+        left: (x - left) / width,
+        top: (y - top) / height,
+        right: (x - left + cx) / width,
+        bottom: (y - top + cy) / height,
+      );
+      final picture = loadPictures && child.localName == 'pic'
+          ? _readPicture(part, child)
+          : null;
+      final isRectangle =
+          child.localName == 'sp' &&
+          properties
+                  .firstChild('prstGeom', namespaceUri: a)
+                  ?.getAttribute('prst', namespaceUri: '') ==
+              'rect';
+      final textbox = isRectangle
+          ? _readTextbox(
+              child,
+              properties,
+              child.firstChild('txBody', namespaceUri: xdr),
+              themeColors,
+              themeFonts,
+              grouped: true,
+            )
+          : null;
+      if (picture == null && textbox == null) continue;
       yield SheetPrintShape._(
-        preset: SheetPrintShapePreset.picture,
+        preset: picture == null
+            ? SheetPrintShapePreset.textRectangle
+            : SheetPrintShapePreset.picture,
         start: bounds.start,
         end: bounds.end,
         color: '',
@@ -344,23 +369,51 @@ class SheetPrintShape {
         flipVertical: false,
         bend: 0,
         tip: 0,
-        picture: (
-          visual: OfficeVisual(
-            kind: OfficeVisualKind.picture,
-            imageBytes: media.bytesView,
-            picture: PictureAdjust()
-              ..cropLeft = cropFraction('l')
-              ..cropTop = cropFraction('t')
-              ..cropRight = cropFraction('r')
-              ..cropBottom = cropFraction('b'),
-          ),
-          left: (x - left) / width,
-          top: (y - top) / height,
-          right: (x - left + cx) / width,
-          bottom: (y - top + cy) / height,
-        ),
+        picture: picture,
+        textbox: textbox,
+        groupFrame: childFrame,
       );
     }
+  }
+
+  static OfficeVisual? _readPicture(PackagePart part, XmlElement picture) {
+    const a = OfficeNamespaces.a;
+    final fill = picture.firstChild(
+      'blipFill',
+      namespaceUri: OfficeNamespaces.xdr,
+    );
+    final embed = fill
+        ?.firstChild('blip', namespaceUri: a)
+        ?.getAttribute('embed', namespaceUri: OfficeNamespaces.r);
+    final stretch = fill?.firstChild('stretch', namespaceUri: a);
+    final fillRect = stretch?.firstChild('fillRect', namespaceUri: a);
+    if (embed == null ||
+        stretch == null ||
+        fillRect?.attributes.isNotEmpty == true) {
+      return null;
+    }
+    final relationships = part.relationships;
+    final relationship = relationships.byId(embed);
+    if (relationship == null ||
+        relationship.type != RelationshipTypes.image ||
+        relationship.targetMode != RelationshipTargetMode.internal) {
+      return null;
+    }
+    final media = part.package.getPart(relationships.resolve(relationship));
+    if (media == null || media.length == 0) return null;
+    final crop = fill?.firstChild('srcRect', namespaceUri: a);
+    double cropFraction(String side) =>
+        (int.tryParse(crop?.getAttribute(side, namespaceUri: '') ?? '') ?? 0) /
+        100000;
+    return OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      imageBytes: media.bytesView,
+      picture: PictureAdjust()
+        ..cropLeft = cropFraction('l')
+        ..cropTop = cropFraction('t')
+        ..cropRight = cropFraction('r')
+        ..cropBottom = cropFraction('b'),
+    );
   }
 
   static bool _hidden(XmlElement element, String nonVisual) =>
@@ -380,10 +433,11 @@ class SheetPrintShape {
   static SheetPrintTextbox? _readTextbox(
     XmlElement shape,
     XmlElement properties,
-    XmlElement text,
+    XmlElement? text,
     List<String> themeColors,
-    Map<String, String> themeFonts,
-  ) {
+    Map<String, String> themeFonts, {
+    bool grouped = false,
+  }) {
     const xdr = OfficeNamespaces.xdr;
     const a = OfficeNamespaces.a;
     if (properties.childElements.any(
@@ -400,42 +454,53 @@ class SheetPrintShape {
       return null;
     }
     final transform = properties.firstChild('xfrm', namespaceUri: a);
-    if (transform != null &&
-        ['rot', 'flipH', 'flipV'].any((name) {
-          final value = transform.getAttribute(name, namespaceUri: '');
-          return value != null && value != '0' && value != 'false';
-        })) {
-      return null;
-    }
-    final body = text.firstChild('bodyPr', namespaceUri: a);
-    if (body == null ||
+    if (transform != null && _hasRotationOrFlip(transform)) return null;
+    final body = text?.firstChild('bodyPr', namespaceUri: a);
+    final anchor = body?.getAttribute('anchor', namespaceUri: '') ?? 't';
+    if ((!grouped && body == null) ||
         !const {
           null,
           'horz',
-        }.contains(body.getAttribute('vert', namespaceUri: '')) ||
-        !const {
-          null,
-          't',
-        }.contains(body.getAttribute('anchor', namespaceUri: '')) ||
+        }.contains(body?.getAttribute('vert', namespaceUri: '')) ||
+        !(grouped ? const {'t', 'ctr', 'b'} : const {'t'}).contains(anchor) ||
         !const {
           null,
           'square',
           'none',
-        }.contains(body.getAttribute('wrap', namespaceUri: '')) ||
-        body.childElements.any(
-          (element) =>
-              element.namespaceUri != a || element.localName != 'noAutofit',
-        ) ||
-        text
-                .firstChild('lstStyle', namespaceUri: a)
-                ?.childElements
-                .isNotEmpty ==
-            true) {
+        }.contains(body?.getAttribute('wrap', namespaceUri: '')) ||
+        (body?.childElements.any(
+              (element) =>
+                  element.namespaceUri != a ||
+                  switch (element.localName) {
+                    'noAutofit' => false,
+                    'spAutoFit' || 'normAutofit' => !grouped,
+                    'prstTxWarp' =>
+                      !grouped ||
+                          element.getAttribute('prst', namespaceUri: '') !=
+                              'textNoShape',
+                    _ => true,
+                  },
+            ) ??
+            false) ||
+        (!grouped &&
+            text
+                    ?.firstChild('lstStyle', namespaceUri: a)
+                    ?.childElements
+                    .isNotEmpty ==
+                true)) {
       return null;
     }
+    final autofit = body?.firstChild('normAutofit', namespaceUri: a);
+    double percentage(XmlElement? element, String attribute, double fallback) {
+      final units = int.tryParse(
+        element?.getAttribute(attribute, namespaceUri: '') ?? '',
+      );
+      return units == null ? fallback : (units / 100000).clamp(0, 1);
+    }
+
     double inset(String name, double fallback) {
       final value = int.tryParse(
-        body.getAttribute(name, namespaceUri: '') ?? '',
+        body?.getAttribute(name, namespaceUri: '') ?? '',
       );
       return value != null && value >= 0 ? value / 12700 : fallback;
     }
@@ -464,8 +529,17 @@ class SheetPrintShape {
       )
         names[index]: themeColors[index],
     };
+    if (grouped) {
+      palette.addAll({
+        'bg1': palette['lt1']!,
+        'tx1': palette['dk1']!,
+        'bg2': palette['lt2'] ?? 'FFFFFF',
+        'tx2': palette['dk2'] ?? '000000',
+      });
+    }
     final solidFill = properties.firstChild('solidFill', namespaceUri: a);
-    final fill = _textboxColor(solidFill?.childElements.singleOrNull, palette);
+    final fillPaint = solidFill?.childElements.singleOrNull;
+    final fill = _textboxColor(fillPaint, palette, allowAlpha: grouped);
     if (solidFill != null && fill == null) return null;
 
     final line = properties.firstChild('ln', namespaceUri: a);
@@ -498,14 +572,21 @@ class SheetPrintShape {
       return null;
     }
     final font = style?.firstChild('fontRef', namespaceUri: a);
-    final paragraphs = parseDrawingmlParagraphs(text, palette);
-    if (paragraphs.isEmpty ||
+    final paragraphs = text == null
+        ? const <PmlTextParagraph>[]
+        : parseDrawingmlParagraphs(text, palette);
+    if ((!grouped && paragraphs.isEmpty) ||
+        (fill == null &&
+            stroke == null &&
+            paragraphs.every((p) => p.runs.isEmpty)) ||
         paragraphs.any(
           (paragraph) =>
-              paragraph.definedProperties.isNotEmpty ||
+              (grouped
+                  ? paragraph.bullet != null || paragraph.indentPt != 0
+                  : paragraph.definedProperties.isNotEmpty) ||
               paragraph.runs.any(
                 (run) =>
-                    run.underline ||
+                    (!grouped && run.underline) ||
                     run.strike ||
                     run.baseline != 0 ||
                     (run.letterSpacingPt ?? 0) != 0,
@@ -515,6 +596,11 @@ class SheetPrintShape {
     }
     return (
       fill: fill,
+      fillOpacity: percentage(
+        fillPaint?.firstChild('alpha', namespaceUri: a),
+        'val',
+        1,
+      ),
       stroke: stroke,
       strokeWidth: (strokeEmu / 12700).ceilToDouble(),
       left: inset('lIns', 7.2),
@@ -525,12 +611,19 @@ class SheetPrintShape {
           themeFonts[font?.getAttribute('idx', namespaceUri: '')] ?? 'Calibri',
       color:
           _textboxColor(font?.childElements.singleOrNull, palette) ?? '000000',
-      wrap: body.getAttribute('wrap', namespaceUri: '') != 'none',
+      wrap: body?.getAttribute('wrap', namespaceUri: '') != 'none',
+      anchor: anchor,
+      textScale: percentage(autofit, 'fontScale', 1),
+      lineSpacingReduction: percentage(autofit, 'lnSpcReduction', 0),
       paragraphs: paragraphs,
     );
   }
 
-  static String? _textboxColor(XmlElement? paint, Map<String, String> colors) {
+  static String? _textboxColor(
+    XmlElement? paint,
+    Map<String, String> colors, {
+    bool allowAlpha = false,
+  }) {
     if (paint == null || paint.namespaceUri != OfficeNamespaces.a) return null;
     final value = paint.getAttribute('val', namespaceUri: '');
     final color = switch (paint.localName) {
@@ -541,6 +634,14 @@ class SheetPrintShape {
     if (color == null || !_rgb.hasMatch(color)) return null;
     if (paint.childElements.isEmpty) return color;
     final shade = paint.childElements.singleOrNull;
+    if (allowAlpha &&
+        shade?.namespaceUri == OfficeNamespaces.a &&
+        shade?.localName == 'alpha') {
+      final alpha = int.tryParse(
+        shade?.getAttribute('val', namespaceUri: '') ?? '',
+      );
+      return alpha != null && alpha >= 0 && alpha <= 100000 ? color : null;
+    }
     final amount = int.tryParse(
       shade?.getAttribute('val', namespaceUri: '') ?? '',
     );

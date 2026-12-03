@@ -158,6 +158,7 @@ List<PmlTextParagraph> parseDrawingmlParagraphs(
           baseline:
               (int.tryParse(rPr?.getAttribute('baseline') ?? '') ?? 0) / 100000,
           letterSpacingPt: _letterSpacing(rPr?.getAttribute('spc')),
+          kerningMinSizePt: _letterSpacing(runAttr(rPr, 'kern')),
           color: ink(rPr),
           fontFamily: [
             face(rPr),

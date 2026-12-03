@@ -4023,8 +4023,8 @@ abstract final class OfficePdfExport {
       // A marker inside a hidden row follows the collapsed row edge.
       final top = markerY(shape.start, collapseHiddenInset: true);
       final bottom = shapeBottom(shape);
-      final picture = shape.picture;
-      if (picture == null) {
+      final child = shape.groupFrame;
+      if (child == null) {
         return (
           shape: shape,
           left: left,
@@ -4037,10 +4037,10 @@ abstract final class OfficePdfExport {
       final height = bottom - top;
       return (
         shape: shape,
-        left: left + width * picture.left,
-        right: left + width * picture.right,
-        top: top + height * picture.top,
-        bottom: top + height * picture.bottom,
+        left: left + width * child.left,
+        right: left + width * child.right,
+        top: top + height * child.top,
+        bottom: top + height * child.bottom,
       );
     }).toList();
     for (final drawing in sheet.drawings) {
@@ -6638,7 +6638,7 @@ abstract final class OfficePdfExport {
                 y,
                 width,
                 height,
-                picture.visual,
+                picture,
                 sink.images,
                 drawText: sink.drawText,
                 nextImageName: sink.nextImageName,
@@ -6652,6 +6652,7 @@ abstract final class OfficePdfExport {
                 width,
                 height,
                 scale,
+                grouped: frame.shape.groupFrame != null,
                 pageTop: bandTop,
                 pageBottom: bandBottom,
                 pageLeft: clipLeft,
@@ -6749,14 +6750,21 @@ abstract final class OfficePdfExport {
     double width,
     double height,
     double scale, {
+    required bool grouped,
     required double pageTop,
     required double pageBottom,
     required double pageLeft,
     required double pageRight,
   }) {
     final canvas = sink.canvas;
-    if (textbox.fill case final fill?) {
+    if (textbox.fill case final fill? when textbox.fillOpacity > 0) {
+      final translucent = textbox.fillOpacity < 1;
+      if (translucent) {
+        canvas.save();
+        canvas.setAlpha(textbox.fillOpacity);
+      }
       canvas.fillRect(x, y, width, height, fill);
+      if (translucent) canvas.restore();
     }
     if (textbox.stroke case final stroke? when textbox.strokeWidth > 0) {
       canvas.setLineWidth(textbox.strokeWidth * scale);
@@ -6769,6 +6777,11 @@ abstract final class OfficePdfExport {
     if (right <= left || bottom <= top) return;
     canvas.save();
     canvas.clipRect(left, top, right - left, bottom - top);
+    if (grouped) {
+      _paintGroupedSheetText(sink, textbox, left, top, right, bottom, scale);
+      canvas.restore();
+      return;
+    }
     var topOfLine = top;
     for (final paragraph in textbox.paragraphs) {
       final text = paragraph.runs.map((run) => run.text).join();
@@ -6860,6 +6873,281 @@ abstract final class OfficePdfExport {
       }
     }
     canvas.restore();
+  }
+
+  static void _paintGroupedSheetText(
+    _PageSink sink,
+    SheetPrintTextbox textbox,
+    double left,
+    double top,
+    double right,
+    double bottom,
+    double scale,
+  ) {
+    final paintLines =
+        <
+          ({
+            BrokenLine line,
+            String text,
+            List<_SheetLabelRun> styles,
+            List<bool> kerning,
+            double x,
+            double baseline,
+            bool first,
+            bool justify,
+          })
+        >[];
+    var textHeight = 0.0;
+    double snap(double points) => (points / scale).round() * scale;
+    for (final paragraph in textbox.paragraphs) {
+      final defaultSize = paragraph.defaultFontSizePt > 0
+          ? paragraph.defaultFontSizePt
+          : 11.0;
+      final defaultFamily = paragraph.defaultFontFamily.isNotEmpty
+          ? paragraph.defaultFontFamily
+          : textbox.family;
+      final fontScale = textbox.textScale * scale;
+      final runs = <_SheetLabelRun>[
+        for (final run in paragraph.runs)
+          (
+            text: run.text,
+            size:
+                (run.fontSizePt > 0 ? run.fontSizePt : defaultSize) * fontScale,
+            family: run.fontFamily.isNotEmpty ? run.fontFamily : defaultFamily,
+            bold: run.bold,
+            italic: run.italic,
+            color: run.color.isNotEmpty ? run.color : textbox.color,
+            underline: run.underline ? 'single' : 'none',
+            segmentedUnderline: false,
+            baselineOffset: 0,
+          ),
+      ];
+      final styles = _PageSink._sheetRunStyles(runs);
+      final kerning = [
+        for (final (index, run) in paragraph.runs.indexed)
+          for (var offset = 0; offset < run.text.length; offset++)
+            runs[index].size / scale >=
+                (run.kerningMinSizePt ?? double.infinity),
+      ];
+      final text = runs.map((run) => run.text).join();
+      final paragraphLeft = left + paragraph.marginLeftPt * scale;
+      final paragraphRight = right - paragraph.marginRightPt * scale;
+      final available = paragraphRight - paragraphLeft;
+      if (available <= 0) continue;
+      final lines = sink._layoutLines(
+        text,
+        defaultSize * fontScale,
+        maxWidth: textbox.wrap ? available : 1e9,
+        family: defaultFamily,
+        baseLevel: paragraph.rightToLeft ? 1 : 0,
+        justify: paragraph.align == PmlTextAlign.justify,
+        runStyles: styles,
+        nativeScale: scale,
+        preserveFinalEmptyLine: true,
+      );
+      ({double ascent, double height}) metrics(
+        double size,
+        String? family,
+        bool bold,
+        bool italic,
+      ) {
+        final face = sink.pack.fontFor(
+          65,
+          family: family,
+          weight: bold ? 700 : 400,
+          italic: italic,
+        );
+        if (face == null) return (ascent: size, height: size * 1.25);
+        final measured = FontMetrics(font: face, fontSizePoints: size);
+        return (
+          ascent: measured.typographicAscender,
+          height: measured.typographicLineHeight,
+        );
+      }
+
+      final primary = runs.isEmpty
+          ? metrics(
+              defaultSize * fontScale,
+              defaultFamily,
+              paragraph.defaultBold,
+              paragraph.defaultItalic,
+            )
+          : metrics(
+              runs.first.size,
+              runs.first.family,
+              runs.first.bold,
+              runs.first.italic,
+            );
+      textHeight +=
+          paragraph.spaceBeforePt * scale +
+          paragraph.spaceBeforeLineRatio * primary.height;
+      if (lines.isEmpty) textHeight += primary.height;
+      for (final (index, line) in lines.indexed) {
+        var ascent = 0.0;
+        var lineHeight = 0.0;
+        for (final style in {
+          for (final glyph in line.glyphs)
+            if (glyph.codePoint >= 32) styles[glyph.logicalIndex],
+        }) {
+          final measured = metrics(
+            style.size,
+            style.family,
+            style.bold,
+            style.italic,
+          );
+          ascent = math.max(ascent, measured.ascent);
+          lineHeight = math.max(lineHeight, measured.height);
+        }
+        if (lineHeight == 0) {
+          ascent = primary.ascent;
+          lineHeight = primary.height;
+        }
+        final fixed = paragraph.lineSpacingPt;
+        final reduction = fixed == null
+            ? lineHeight * textbox.lineSpacingReduction
+            : 0.0;
+        final advance = fixed == null
+            ? math.max(0.0, lineHeight * paragraph.lineSpacing - reduction)
+            : fixed * scale;
+        final x = switch (paragraph.align) {
+          PmlTextAlign.center =>
+            paragraphLeft + snap((available - line.width) / 2),
+          PmlTextAlign.right => paragraphRight - line.width,
+          PmlTextAlign.left || PmlTextAlign.justify => paragraphLeft,
+        };
+        paintLines.add((
+          line: line,
+          text: text,
+          styles: styles,
+          kerning: kerning,
+          x: x,
+          baseline: textHeight + ascent - reduction,
+          first: index == 0,
+          justify: line.justificationRatio != 0,
+        ));
+        textHeight += advance;
+      }
+      textHeight +=
+          paragraph.spaceAfterPt * scale +
+          paragraph.spaceAfterLineRatio * primary.height;
+    }
+
+    final spare = bottom - top - textHeight;
+    final start =
+        top +
+        switch (textbox.anchor) {
+          'ctr' => spare / 2,
+          'b' => spare,
+          _ => 0.0,
+        };
+    final canvas = sink.canvas;
+    for (final plan in paintLines) {
+      final baseline = snap(start + plan.baseline);
+      final logical = _brokenLineActualText(
+        plan.text,
+        plan.line,
+        first: plan.first,
+      );
+      if (logical != null) canvas.beginActualText(logical);
+      var cursor = plan.x;
+      var natural = 0.0;
+      final underlines = <({double from, double to, _SheetLabelRun style})>[];
+      final glyphs = plan.line.glyphs;
+      for (final (index, glyph) in glyphs.indexed) {
+        if (glyph.codePoint < 32) continue;
+        final style = plan.styles[glyph.logicalIndex];
+        final following = index + 1 < glyphs.length ? glyphs[index + 1] : null;
+        final kern =
+            plan.kerning[glyph.logicalIndex] &&
+                following != null &&
+                plan.kerning[following.logicalIndex] &&
+                plan.styles[following.logicalIndex] == style
+            ? sink.pack.kerningOf(
+                glyph.codePoint,
+                following.codePoint,
+                style.size,
+                family: style.family,
+                weight: style.bold ? 700 : 400,
+                italic: style.italic,
+              )
+            : 0.0;
+        final width = glyph.advance == 0
+            ? 0.0
+            : sink.pack.widthOf(
+                    glyph.codePoint,
+                    style.size,
+                    family: style.family,
+                    weight: style.bold ? 700 : 400,
+                    italic: style.italic,
+                  ) +
+                  kern;
+        natural += width;
+        // Excel quantizes glyph advances with kerning, then restarts words
+        // from their cumulative font advances to avoid drifting across a line.
+        final next = plan.justify
+            ? cursor + glyph.advance
+            : glyph.isSpace
+            ? plan.x + snap(natural)
+            : cursor + snap(width);
+        sink._emit(
+          oldGid: glyph.glyphId,
+          codePoint: glyph.codePoint,
+          x: cursor + glyph.paintDx,
+          y: baseline - glyph.paintDy,
+          size: style.size,
+          color: style.color,
+          bold: style.bold,
+          italic: style.italic,
+          family: style.family,
+          advance: next - cursor,
+        );
+        if (style.underline != 'none' && next > cursor) {
+          if (underlines.isNotEmpty &&
+              underlines.last.to == cursor &&
+              underlines.last.style == style) {
+            final last = underlines.removeLast();
+            underlines.add((from: last.from, to: next, style: style));
+          } else {
+            underlines.add((from: cursor, to: next, style: style));
+          }
+        }
+        cursor = next;
+      }
+      if (logical != null) canvas.endActualText();
+      for (final underline in underlines) {
+        final style = underline.style;
+        final face = sink.pack.fontFor(
+          65,
+          family: style.family,
+          weight: style.bold ? 700 : 400,
+          italic: style.italic,
+        );
+        final post = face?.tables['post'];
+        final double offset;
+        final double thickness;
+        if (face != null && post != null && post.length >= 12) {
+          final metrics = ByteData.sublistView(face.tableBytes('post'));
+          final rawThickness = face.unitsToPoints(
+            metrics.getInt16(10),
+            style.size,
+          );
+          offset =
+              face.unitsToPoints(-metrics.getInt16(8), style.size) +
+              rawThickness / 2;
+          thickness = math.max(scale, snap(rawThickness));
+        } else {
+          offset = style.size * .12;
+          thickness = scale;
+        }
+        canvas.fillRect(
+          underline.from,
+          baseline + offset,
+          underline.to - underline.from,
+          thickness,
+          style.color,
+        );
+      }
+    }
   }
 
   static void _paintSheetShape(
@@ -8613,8 +8901,20 @@ class _FontPack {
   final List<PdfEmbeddedFace> faces = <PdfEmbeddedFace>[];
   final Map<(SfntFont, double), FontMetrics> _metrics = {};
 
-  double kerningOf(int leftCp, int rightCp, double size) {
-    final SfntFont? font = fontFor(leftCp);
+  double kerningOf(
+    int leftCp,
+    int rightCp,
+    double size, {
+    String? family,
+    int weight = 400,
+    bool italic = false,
+  }) {
+    final SfntFont? font = fontFor(
+      leftCp,
+      family: family,
+      weight: weight,
+      italic: italic,
+    );
     if (font == null || font.unitsPerEm <= 0) return 0;
     final int left = font.glyphIdFor(leftCp);
     final int right = font.glyphIdFor(rightCp);
