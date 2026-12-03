@@ -28,9 +28,7 @@ final class MailReaderController extends ChangeNotifier {
                ? const MailReadBudget.preview()
                : const MailReadBudget()),
        _result = result,
-       _requestedContent = preferHtml
-           ? MailReaderContentMode.html
-           : MailReaderContentMode.plain,
+       _requestedContent = preferHtml ? MailReaderContentMode.html : null,
        _includeHeaders = includeHeaders {
     _presentation = _buildPresentation();
   }
@@ -67,7 +65,7 @@ final class MailReaderController extends ChangeNotifier {
   final MailReaderLabels labels;
   MailParseResult _result;
   late MailReaderPresentation _presentation;
-  MailReaderContentMode _requestedContent;
+  MailReaderContentMode? _requestedContent;
   bool _includeHeaders;
   bool _disposed = false;
   int _revision = 0;
@@ -109,7 +107,13 @@ final class MailReaderController extends ChangeNotifier {
 
   MailReaderContentMode get contentMode {
     final available = availableContentModes;
-    if (available.contains(_requestedContent)) return _requestedContent;
+    final requested = _requestedContent;
+    if (requested != null && available.contains(requested)) return requested;
+    // Prefer a supplied plain-text alternative by default. HTML-only mail
+    // still opens in HTML unless the user explicitly chooses Plain text.
+    if (requested == null && _result.message?.body.plainText != null) {
+      return MailReaderContentMode.plain;
+    }
     if (available.contains(MailReaderContentMode.html)) {
       return MailReaderContentMode.html;
     }

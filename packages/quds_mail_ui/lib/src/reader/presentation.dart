@@ -351,7 +351,9 @@ MailReaderPresentation buildMailPresentation(
       usedHtml: useHtml,
       safeHtml: safeHtml,
       blockedResourceCount: builder.blocked,
-      remoteImageUrls: useRtf ? const [] : builder.remoteImageUrls,
+      remoteImageUrls: !useRtf && externalImagePlaceholders
+          ? builder.remoteImageUrls
+          : const [],
     );
   } on _AdmissionFailure catch (failure) {
     return reject(
