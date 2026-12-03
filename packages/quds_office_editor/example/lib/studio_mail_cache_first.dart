@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
@@ -20,6 +21,7 @@ class StudioMailCacheFirstView extends StatefulWidget {
     required this.store,
     required this.mailbox,
     required this.refreshing,
+    this.fetchStatus,
     required this.strings,
     required this.child,
   });
@@ -27,6 +29,7 @@ class StudioMailCacheFirstView extends StatefulWidget {
   final StudioMailMailboxStore store;
   final MailMailboxId mailbox;
   final bool refreshing;
+  final ValueListenable<MailMessageFetchStatus?>? fetchStatus;
   final StudioStrings strings;
   final Widget child;
 
@@ -185,6 +188,7 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
               ),
           ],
           folderTotal: _total,
+          fetchStatus: widget.fetchStatus,
           selectedId: _selected,
           strings: strings.mailMessageListStrings,
           onOpen: (id) => unawaited(_open(id)),

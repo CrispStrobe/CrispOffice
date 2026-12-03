@@ -70,6 +70,8 @@ import 'studio_mail_organization_dialog.dart';
 import 'studio_mail_reply.dart';
 import 'studio_mail_strings.dart';
 import 'studio_mail_workspace_strings.dart';
+import 'studio_mail_fetch_activity.dart';
+import 'studio_mail_polling.dart';
 import 'studio_mail_folder_activity.dart';
 import 'studio_mail_submission.dart';
 import 'studio_mail_sync_dialog.dart';
@@ -279,6 +281,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       ],
     );
   }
+
+  final _fetchActivity = StudioMailFetchActivity();
+  final _pollLog = ValueNotifier<List<String>>(const []);
+  Timer? _mailPollTimer;
+  MailMailbox? _pollInboxMailbox;
+  DateTime? _pollRetryAfter;
+  int _pollMinutes = StudioMailPollPreferences.defaultMinutes;
+  Object? _pollAttempt;
 
   MailMailbox? _mailbox;
   List<MailHeaderRecord> _headers = const [];
@@ -674,6 +684,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   @override
   void dispose() {
+    _cancelMailPolling();
+    _pollLog.dispose();
+    _fetchActivity.dispose();
     _folderActivity.dispose();
     if (!_cloud) {
       studioProductivityAccountChanges.removeListener(_sharedAccountsChanged);
@@ -1230,10 +1243,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _validateActiveAccount();
       if (!_current(provider, lease)) return;
       onConnected?.call();
-      final response = await provider.fetchHeaders(
-        inbox.id,
-        limit: _pageSize,
-        lease: lease,
+      final response = await _fetchActivity.run(
+        MailMessageFetchStage.openingFolder,
+        () => provider.fetchHeaders(inbox.id, limit: _pageSize, lease: lease),
       );
       if (!_current(provider, lease)) return;
       final page = _value(response);
@@ -1259,6 +1271,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           _refreshingHeaders = false;
           if (saved == false) _notice = widget.strings.mailKeychainSaveFailed;
         });
+        unawaited(_startMailPolling(provider, lease, inbox));
       }
     } on Object catch (error) {
       if (!_current(provider, lease)) return;
@@ -1432,6 +1445,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         (_navigating || _routeRetired || _retiredDraftStore != null)) {
       return;
     }
+    _cancelMailPolling();
+    _fetchActivity.clear();
     _usingSharedAccount = null;
     _sharedVaultRevision = null;
     if (!forNavigation) _accountEpoch++;
@@ -2034,6 +2049,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     MailMailboxId mailbox, {
     MailCursor? cursor,
     required int limit,
+    bool continuing = true,
   }) {
     final next = page.next;
     final kind = switch (widget.cloudService) {
@@ -2042,7 +2058,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       null => MailProviderKind.ews,
     };
     if (page.messages.length > limit ||
-        _usedHeaderCursors.length >= _maxHeaders) {
+        continuing && _usedHeaderCursors.length >= _maxHeaders) {
       throw const _EwsUiFailure(MailProblem(MailProblemCode.quotaExceeded));
     }
     if (page.messages.any(
@@ -2058,7 +2074,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             (next.mailbox != mailbox ||
                 next.value.isEmpty ||
                 next.value == cursor?.value ||
-                _usedHeaderCursors.contains(next.value))) {
+                continuing && _usedHeaderCursors.contains(next.value))) {
       throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));
     }
   }
@@ -2113,11 +2129,18 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final remaining = _maxHeaders - (more ? _headers.length : 0);
     final limit = remaining < _pageSize ? remaining : _pageSize;
     try {
-      final response = await provider.fetchHeaders(
-        mailbox.id,
-        cursor: cursor,
-        limit: limit,
-        lease: lease,
+      final response = await _fetchActivity.run(
+        more
+            ? MailMessageFetchStage.olderHeaders
+            : MailMessageFetchStage.openingFolder,
+        () => provider.fetchHeaders(
+          mailbox.id,
+          cursor: cursor,
+          limit: limit,
+          lease: lease,
+        ),
+        loaded: more ? _headers.length : null,
+        total: more ? mailbox.totalCount : null,
       );
       if (!_current(provider, lease)) return;
       final page = _value(response);
@@ -2160,6 +2183,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       if (!_current(provider, lease)) return;
       setState(() {
         _busy = false;
+        _refreshingHeaders = false;
         if (error is _EwsUiFailure &&
             error.problem.code == MailProblemCode.conflict) {
           _needsRefresh = true;
@@ -2171,6 +2195,193 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         }
       });
     }
+  }
+
+  void _cancelMailPolling() {
+    _mailPollTimer?.cancel();
+    _mailPollTimer = null;
+    _pollInboxMailbox = null;
+    _pollAttempt = null;
+    _pollRetryAfter = null;
+  }
+
+  Future<void> _startMailPolling(
+    MailProvider provider,
+    MailOperationLease lease,
+    MailMailbox inbox,
+  ) async {
+    var interval = StudioMailPollPreferences.defaultMinutes;
+    try {
+      interval = await StudioMailPollPreferences.load(provider.account.value);
+    } on Object {
+      // The default continues to apply if the preferences cannot be read.
+    }
+    if (!_current(provider, lease)) return;
+    setState(() {
+      _pollInboxMailbox = inbox;
+      _pollLog.value = const [];
+      _scheduleMailPolling(interval);
+    });
+  }
+
+  void _scheduleMailPolling(int minutes) {
+    _mailPollTimer?.cancel();
+    _pollMinutes = minutes;
+    _mailPollTimer = minutes == 0
+        ? null
+        : Timer.periodic(Duration(minutes: minutes), (_) {
+            unawaited(_pollInbox());
+          });
+  }
+
+  void _recordMailPoll(String event) {
+    final entries = _pollLog.value;
+    _pollLog.value = [
+      ...entries.skip(entries.length >= 80 ? entries.length - 79 : 0),
+      '${DateTime.now().toUtc().toIso8601String()} $event',
+    ];
+  }
+
+  Future<void> _pollInbox() async {
+    final provider = _provider;
+    final session = _session;
+    final inbox = _pollInboxMailbox;
+    final retryAfter = _pollRetryAfter;
+    if (!widget.inboxActive ||
+        provider == null ||
+        session == null ||
+        inbox == null ||
+        _blocked ||
+        _pollAttempt != null ||
+        retryAfter != null && DateTime.now().isBefore(retryAfter)) {
+      return;
+    }
+    final lease = session.begin();
+    final attempt = Object();
+    final priorHeaders = _headers;
+    final originatedInInbox = _mailbox?.id == inbox.id;
+    final mailboxGeneration = _mailboxGeneration;
+    _pollAttempt = attempt;
+    bool current() =>
+        _current(provider, lease) && identical(_pollAttempt, attempt);
+    try {
+      final result = await _fetchActivity.run(
+        MailMessageFetchStage.checkingInbox,
+        () => provider.fetchHeaders(inbox.id, limit: _pageSize, lease: lease),
+      );
+      if (!current()) return;
+      final page = _value(result);
+      _validateHeaderPage(page, inbox.id, limit: _pageSize, continuing: false);
+      _recordMailPoll('Inbox check complete, headers=${page.messages.length}');
+      if (!originatedInInbox ||
+          !widget.inboxActive ||
+          _blocked ||
+          _needsRefresh ||
+          _mailbox?.id != inbox.id ||
+          mailboxGeneration != _mailboxGeneration ||
+          !identical(priorHeaders, _headers) ||
+          _sameInboxHead(priorHeaders, page, _next)) {
+        return;
+      }
+      final observed = {
+        for (final header in page.messages) header.remote: header,
+      };
+      // Keep the loaded older rows and reader. Continue from the refreshed head
+      // since server offsets/tokens may have shifted since the previous fetch.
+      final priorPositions = {
+        for (var index = 0; index < priorHeaders.length; index++)
+          priorHeaders[index].remote: index,
+      };
+      var lastCommon = -1;
+      for (final remote in observed.keys) {
+        final index = priorPositions[remote];
+        if (index != null && index > lastCommon) lastCommon = index;
+      }
+      final retained = [
+        ...observed.values,
+        if (page.next != null)
+          for (final header in priorHeaders.skip(lastCommon + 1))
+            if (!observed.containsKey(header.remote)) header,
+      ].take(_maxHeaders).toList();
+      if (retained.map((header) => header.id).toSet().length !=
+          retained.length) {
+        throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));
+      }
+      setState(() {
+        _busy = true;
+        _headers = retained;
+        _next = page.next;
+        _usedHeaderCursors.clear();
+        for (final header in page.messages) {
+          if (header.flags == null) continue;
+          _confirmedRead.remove(header.remote);
+          _confirmedFlagged.remove(header.remote);
+        }
+      });
+      try {
+        await _saveCachedView(provider, lease);
+      } finally {
+        if (current()) setState(() => _busy = false);
+      }
+    } on Object catch (error) {
+      if (!current()) return;
+      if (error case _EwsUiFailure(:final problem)) {
+        if (problem.retryAfter case final delay?) {
+          _pollRetryAfter = DateTime.now().add(delay);
+        }
+        _recordMailPoll('Inbox check failed (${problem.code.name})');
+      } else {
+        _recordMailPoll('Inbox check failed (${error.runtimeType})');
+      }
+    } finally {
+      if (identical(_pollAttempt, attempt)) _pollAttempt = null;
+    }
+  }
+
+  bool _sameInboxHead(
+    List<MailHeaderRecord> current,
+    MailHeaderPage observed,
+    MailCursor? cursor,
+  ) {
+    final count = observed.messages.length;
+    if (current.length < count ||
+        observed.next == null && current.length != count ||
+        current.length == count &&
+            (cursor == null) != (observed.next == null)) {
+      return false;
+    }
+    for (var index = 0; index < count; index++) {
+      final before = current[index];
+      final after = observed.messages[index];
+      if (before.remote != after.remote ||
+          _isRead(before) != (after.flags?.isRead ?? _isRead(before)) ||
+          _isFlagged(before) !=
+              (after.flags?.isFlagged ?? _isFlagged(before))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _openInboxPolling() async {
+    final provider = _provider;
+    final session = _session;
+    if (provider == null || session == null || _pollInboxMailbox == null)
+      return;
+    final lease = session.begin();
+    await showStudioMailPolling(
+      context,
+      strings: widget.strings,
+      label: _sender,
+      interval: _pollMinutes,
+      activity: _pollLog,
+      save: (minutes) async {
+        if (!_current(provider, lease)) return;
+        await StudioMailPollPreferences.save(provider.account.value, minutes);
+        if (_current(provider, lease)) _scheduleMailPolling(minutes);
+      },
+      poll: _pollInbox,
+    );
   }
 
   Future<void> _openMessage(MailHeaderRecord header) async {
@@ -4350,6 +4561,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : _forCurrentConnection(_openFlagHistory),
           ),
+        if (_pollInboxMailbox != null)
+          IconButton(
+            key: const ValueKey('studio-mail-account-settings'),
+            tooltip: widget.strings.productivity('Inbox polling'),
+            icon: const Icon(Icons.manage_history_outlined),
+            onPressed: _blocked ? null : _openInboxPolling,
+          ),
         if (_draft != null)
           IconButton(
             tooltip: widget.strings.mailDiscardDraft,
@@ -4828,6 +5046,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       store: store,
       mailbox: MailMailboxId(id, account: store.account),
       refreshing: _refreshingHeaders,
+      fetchStatus: _fetchActivity,
       strings: widget.strings,
       child: child,
     );
@@ -5094,6 +5313,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         Expanded(
           child: MailMessageList(
             key: _messageListKey,
+            fetchStatus: _fetchActivity,
             scopeId: '${identityHashCode(_provider)}:${_mailbox?.id.value}',
             folderTotal: _mailbox == null ? null : _folderTotal(_mailbox!),
             selectionScopeId: '$mailboxGeneration',

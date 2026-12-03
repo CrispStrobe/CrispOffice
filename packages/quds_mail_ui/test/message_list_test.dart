@@ -1319,31 +1319,90 @@ void main() {
     expect(y('mail-list-selected-count'), isNot(y('mail-list-search')));
   });
 
-  testWidgets('auto-load requests the next page without a load-more button', (
+  testWidgets('auto-load attempts once and keeps an idle retry', (
     tester,
   ) async {
     var loads = 0;
-    await tester.pumpWidget(
-      _app(
-        SizedBox(
-          height: 520,
-          child: MailMessageList(
-            items: _items,
-            strings: _strings,
-            onOpen: (_) {},
-            hasMore: true,
-            autoLoadMore: true,
-            onLoadMore: () => loads++,
-          ),
+    Widget surface({bool busy = false}) => _app(
+      SizedBox(
+        height: 520,
+        child: MailMessageList(
+          items: _items,
+          strings: _strings,
+          onOpen: (_) {},
+          hasMore: true,
+          busy: busy,
+          autoLoadMore: true,
+          onLoadMore: () => loads++,
         ),
       ),
     );
+    await tester.pumpWidget(surface());
     await tester.pump();
     await tester.pump();
     expect(loads, 1);
-    expect(find.byKey(const ValueKey('mail-list-load-more')), findsNothing);
-    expect(find.byKey(const ValueKey('mail-list-auto-load')), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    final more = find.byKey(const ValueKey('mail-list-load-more'));
+    expect(more, findsOneWidget);
+    // A provider error clears busy but leaves the same cursor retryable.
+    await tester.pumpWidget(surface(busy: true));
+    await tester.pumpWidget(surface());
+    await tester.pumpAndSettle();
+    expect(loads, 1);
+    await tester.tap(more);
+    expect(loads, 2);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
+
+  testWidgets(
+    'footer shows only active fetches and keeps exact counts in its tooltip',
+    (tester) async {
+      final activity = ValueNotifier<MailMessageFetchStatus?>(null);
+      addTearDown(activity.dispose);
+      Widget surface(double width) => _app(
+        MailMessageList(
+          items: _items,
+          strings: _strings,
+          onOpen: (_) {},
+          hasMore: true,
+          fetchStatus: activity,
+          onLoadMore: () {},
+        ),
+        width: width,
+      );
+      await tester.pumpWidget(surface(500));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      activity.value = (
+        stage: MailMessageFetchStage.olderHeaders,
+        loaded: 6123,
+        total: 12800,
+      );
+      await tester.pump();
+      expect(find.text('Fetching older mail: 6123/12800'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.pumpWidget(surface(150));
+      expect(find.text('6.1k/12.8k'), findsOneWidget);
+      expect(find.byTooltip('Fetching older mail: 6123/12800'), findsOneWidget);
+
+      activity.value = (
+        stage: MailMessageFetchStage.olderHeaders,
+        loaded: 6123,
+        total: null,
+      );
+      await tester.pumpWidget(surface(500));
+      expect(find.text('Fetching older mail: 6123'), findsOneWidget);
+      activity.value = (
+        stage: MailMessageFetchStage.checkingInbox,
+        loaded: null,
+        total: null,
+      );
+      await tester.pump();
+      expect(find.text(_strings.checkingInbox), findsOneWidget);
+      activity.value = null;
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    },
+  );
 
   testWidgets('shows bounded local tag names in row metadata', (tester) async {
     await tester.pumpWidget(

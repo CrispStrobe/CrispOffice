@@ -56,10 +56,10 @@ Future<void> showStudioMailPolling(
   required StudioStrings strings,
   required String label,
   required int interval,
-  required int snapshotDays,
+  int snapshotDays = 0,
   required ValueNotifier<List<String>> activity,
   required Future<void> Function(int) save,
-  required Future<void> Function(int) saveSnapshotDays,
+  Future<void> Function(int)? saveSnapshotDays,
   required Future<void> Function() poll,
 }) async {
   String text(String en, String de, String ar) => switch (strings.language) {
@@ -138,53 +138,60 @@ Future<void> showStudioMailPolling(
                           }
                         },
                 ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  key: ValueKey(('snapshot-retention', retention)),
-                  initialValue: retention,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: text(
-                      'Keep offline folder snapshots',
-                      'Offline-Ordneransichten behalten',
-                      'الاحتفاظ بلقطات المجلدات دون اتصال',
-                    ),
-                  ),
-                  items: [
-                    for (final days in StudioMailPollPreferences.snapshotDays)
-                      DropdownMenuItem(
-                        value: days,
-                        child: Text(
-                          days == 0
-                              ? text(
-                                  'No expiry',
-                                  'Ohne Ablaufdatum',
-                                  'بدون انتهاء',
-                                )
-                              : text('$days days', '$days Tage', '$days يومًا'),
-                        ),
+                if (saveSnapshotDays != null) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(('snapshot-retention', retention)),
+                    initialValue: retention,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: text(
+                        'Keep offline folder snapshots',
+                        'Offline-Ordneransichten behalten',
+                        'الاحتفاظ بلقطات المجلدات دون اتصال',
                       ),
-                  ],
-                  onChanged: saving
-                      ? null
-                      : (value) async {
-                          if (value == null || value == retention) return;
-                          final previous = retention;
-                          setState(() {
-                            retention = value;
-                            saving = true;
-                            failed = false;
-                          });
-                          try {
-                            await saveSnapshotDays(value);
-                          } on Object {
-                            retention = previous;
-                            failed = true;
-                          } finally {
-                            if (context.mounted) setState(() => saving = false);
-                          }
-                        },
-                ),
+                    ),
+                    items: [
+                      for (final days in StudioMailPollPreferences.snapshotDays)
+                        DropdownMenuItem(
+                          value: days,
+                          child: Text(
+                            days == 0
+                                ? text(
+                                    'No expiry',
+                                    'Ohne Ablaufdatum',
+                                    'بدون انتهاء',
+                                  )
+                                : text(
+                                    '$days days',
+                                    '$days Tage',
+                                    '$days يومًا',
+                                  ),
+                          ),
+                        ),
+                    ],
+                    onChanged: saving
+                        ? null
+                        : (value) async {
+                            if (value == null || value == retention) return;
+                            final previous = retention;
+                            setState(() {
+                              retention = value;
+                              saving = true;
+                              failed = false;
+                            });
+                            try {
+                              await saveSnapshotDays(value);
+                            } on Object {
+                              retention = previous;
+                              failed = true;
+                            } finally {
+                              if (context.mounted)
+                                setState(() => saving = false);
+                            }
+                          },
+                  ),
+                ],
                 if (failed)
                   Text(
                     text(
@@ -197,7 +204,11 @@ Future<void> showStudioMailPolling(
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   title: Text(
-                    text('IMAP activity', 'IMAP-Aktivität', 'نشاط IMAP'),
+                    text(
+                      'Inbox activity',
+                      'Posteingangsaktivität',
+                      'نشاط الوارد',
+                    ),
                   ),
                   children: [
                     ValueListenableBuilder(

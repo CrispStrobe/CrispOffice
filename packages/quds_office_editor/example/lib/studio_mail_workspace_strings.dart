@@ -55,6 +55,16 @@ extension StudioMailWorkspaceStrings on StudioStrings {
     ),
     loadMore: ewsLoadMore,
     loading: _text('Loading…', 'Wird geladen…', 'جارٍ التحميل…'),
+    checkingInbox: _text(
+      'Checking for new mail…',
+      'Posteingang wird geprüft…',
+      'جارٍ التحقق من البريد الجديد…',
+    ),
+    fetchingOlder: _text(
+      'Fetching older mail',
+      'Ältere E-Mails werden abgerufen',
+      'جارٍ جلب البريد الأقدم',
+    ),
     loadedScope: _text(
       'Search, filters and sorting apply only to loaded headers in this folder.',
       'Suche, Filter und Sortierung gelten nur für geladene Nachrichtenköpfe dieses Ordners.',

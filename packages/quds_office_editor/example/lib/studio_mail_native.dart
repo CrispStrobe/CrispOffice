@@ -82,6 +82,7 @@ import 'studio_mail_outbox_dialog.dart';
 import 'studio_mail_outbox_strings.dart';
 import 'studio_mail_presets.dart';
 import 'studio_mail_polling.dart';
+import 'studio_mail_fetch_activity.dart';
 import 'studio_mail_inbox_layout.dart';
 import 'studio_mail_remote_images.dart';
 import 'studio_mail_reply.dart';
@@ -389,6 +390,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   final _expandedFolders = <String>{};
   bool _unreadOnly = false;
   Timer? _mailPollTimer;
+  final _fetchActivity = StudioMailFetchActivity();
   NativeStudioMailMessageLoader? _pollProbe;
   mail.Mailbox? _pollInboxMailbox;
   int _pollMinutes = StudioMailPollPreferences.defaultMinutes;
@@ -977,6 +979,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     if (exchange != null && !exchange.isCompleted) exchange.complete();
     _embeddedExchangeResult = null;
     _cancelMailPolling();
+    _fetchActivity.dispose();
     _mailPollActivity.dispose();
     studioProductivityAccountChanges.removeListener(
       _reloadSharedExchangeAccounts,
@@ -1814,28 +1817,37 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               ),
       );
       if (!_currentSession(client, generation)) return;
-      final StudioMailHeaderPage page;
-      final mail.Mailbox observedMailbox;
-      if (loader is StudioMailMailboxBrowser) {
-        final selected = await client.selectMailbox(inbox);
-        if (!_currentAttempt(generation)) return;
-        if (!restored) await validateNavigation();
-        if (!_currentAttempt(generation)) return;
-        observedMailbox = (client.selectedMailbox ?? selected).copyWith();
-        page = await (loader as StudioMailMailboxBrowser).fetchHeaders(
-          observedMailbox,
-          limit: _pageSize,
-        );
-      } else {
-        // Existing reader-only host adapters retain their bounded first page.
-        final messages = await client.fetchMessages(
-          mailbox: inbox,
-          count: _pageSize,
-          fetchPreference: mail.FetchPreference.envelope,
-        );
-        observedMailbox = (client.selectedMailbox ?? inbox).copyWith();
-        page = StudioMailHeaderPage(messages: messages);
-      }
+      final result = await _fetchActivity.run(
+        MailMessageFetchStage.openingFolder,
+        () async {
+          if (loader is StudioMailMailboxBrowser) {
+            final selected = await client.selectMailbox(inbox);
+            if (!_currentAttempt(generation)) return null;
+            if (!restored) await validateNavigation();
+            if (!_currentAttempt(generation)) return null;
+            final observed = (client.selectedMailbox ?? selected).copyWith();
+            return (
+              mailbox: observed,
+              page: await (loader as StudioMailMailboxBrowser).fetchHeaders(
+                observed,
+                limit: _pageSize,
+              ),
+            );
+          }
+          // Reader-only host adapters retain their bounded first page.
+          final messages = await client.fetchMessages(
+            mailbox: inbox,
+            count: _pageSize,
+            fetchPreference: mail.FetchPreference.envelope,
+          );
+          return (
+            mailbox: (client.selectedMailbox ?? inbox).copyWith(),
+            page: StudioMailHeaderPage(messages: messages),
+          );
+        },
+      );
+      if (result == null) return;
+      final (mailbox: observedMailbox, :page) = result;
       if (!_currentAttempt(generation)) return;
       if (!restored) await validateNavigation();
       if (!_currentAttempt(generation)) return;
@@ -2031,32 +2043,41 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     });
     _retireReader(previous);
     try {
-      final mail.Mailbox observedMailbox;
-      if (more) {
-        observedMailbox = _messageMailbox!;
-      } else {
-        final selected = await client.selectMailbox(mailbox);
-        if (!_currentSession(client, generation)) return;
-        observedMailbox = (client.selectedMailbox ?? selected).copyWith();
-      }
       final remaining = _maxHeaders - (more ? _messages.length : 0);
       final limit = remaining < _pageSize ? remaining : _pageSize;
-      final StudioMailHeaderPage page;
-      if (loader is StudioMailMailboxBrowser) {
-        page = await (loader as StudioMailMailboxBrowser).fetchHeaders(
-          observedMailbox,
-          cursor: cursor,
-          limit: limit,
-        );
-      } else {
-        page = StudioMailHeaderPage(
-          messages: await client.fetchMessages(
-            mailbox: mailbox,
-            count: limit,
-            fetchPreference: mail.FetchPreference.envelope,
-          ),
-        );
-      }
+      final result = await _fetchActivity.run(
+        more
+            ? MailMessageFetchStage.olderHeaders
+            : MailMessageFetchStage.openingFolder,
+        () async {
+          final mail.Mailbox observed;
+          if (more) {
+            observed = _messageMailbox!;
+          } else {
+            final selected = await client.selectMailbox(mailbox);
+            if (!_currentSession(client, generation)) return null;
+            observed = (client.selectedMailbox ?? selected).copyWith();
+          }
+          final page = loader is StudioMailMailboxBrowser
+              ? await (loader as StudioMailMailboxBrowser).fetchHeaders(
+                  observed,
+                  cursor: cursor,
+                  limit: limit,
+                )
+              : StudioMailHeaderPage(
+                  messages: await client.fetchMessages(
+                    mailbox: mailbox,
+                    count: limit,
+                    fetchPreference: mail.FetchPreference.envelope,
+                  ),
+                );
+          return (mailbox: observed, page: page);
+        },
+        loaded: more ? _messages.length : null,
+        total: more ? _messageMailbox?.messagesExists : null,
+      );
+      if (result == null) return;
+      final (mailbox: observedMailbox, :page) = result;
       if (!_currentSession(client, generation)) return;
       _validateHeaderPage(page, observedMailbox, cursor: cursor, limit: limit);
       final membershipCapabilities = more
@@ -2101,6 +2122,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (_currentSession(client, generation)) {
         setState(() {
           _busy = false;
+          _refreshingHeaders = false;
           if (error is StudioMailMessageLoadException &&
               error.code == MailProblemCode.conflict) {
             _needsRefresh = true;
@@ -4919,7 +4941,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         persistentAccount: _imapLocalIdentity(account).account,
       );
       _pollProbe = probe;
-      final observed = await probe.fetchHeaders(inbox, limit: _pageSize);
+      final observed = await _fetchActivity.run(
+        MailMessageFetchStage.checkingInbox,
+        () => probe!.fetchHeaders(inbox, limit: _pageSize),
+      );
       if (_currentSession(client, generation)) {
         unawaited(_expireMailSnapshots(client, account, generation));
       }
@@ -4943,15 +4968,26 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         if (newHeaders != 0 || manual) {
           setState(() => _busy = true);
           try {
-            final page = await loader.fetchHeaders(openInbox, limit: _pageSize);
+            final page = await _fetchActivity.run(
+              MailMessageFetchStage.checkingInbox,
+              () => loader.fetchHeaders(openInbox, limit: _pageSize),
+            );
             if (!_currentSession(client, generation)) return;
             _validateHeaderPage(page, openInbox, limit: _pageSize);
             setState(() {
-              _messages = page.messages;
+              final oldest = page.messages.lastOrNull?.uid;
+              // The refreshed cursor starts at the new head. Keep already
+              // loaded older UIDs visible while it catches up on demand.
+              _messages = [
+                ...page.messages,
+                if (page.next != null && oldest != null)
+                  for (final prior in _messages)
+                    if ((prior.uid ?? oldest) < oldest) prior,
+              ].take(_maxHeaders).toList();
               _nextHeaders = page.next;
               _usedHeaderCursors.clear();
               final retained = Set<mail.MimeMessage>.identity()
-                ..addAll(page.messages);
+                ..addAll(_messages);
               _confirmedFlags.removeWhere(
                 (message, _) => !retained.contains(message),
               );
@@ -5225,6 +5261,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _bulkCancellation?.cancel(MailCancellationReason.accountChanged);
     _bulkCancellation = null;
     _cancelMailPolling();
+    _fetchActivity.clear();
     _sessionGeneration++;
     final admissionPending = _draftRestoreInFlight != null;
     if (admissionPending) {
@@ -7531,6 +7568,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       store: store,
       mailbox: MailMailboxId(path, account: store.account),
       refreshing: _refreshingHeaders,
+      fetchStatus: _fetchActivity,
       strings: widget.strings,
       child: child,
     );
@@ -8109,12 +8147,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   Widget _messageList() {
     final mailboxGeneration = _mailboxGeneration;
     final cancellation = _bulkCancellation;
+    final total = _messageMailbox?.messagesExists ?? _mailbox?.messagesExists;
     return MailMessageList(
       key: _messageListKey,
       scopeId: '$_sessionGeneration:${_mailbox?.path}',
-      folderTotal: (_mailbox?.messagesExists ?? 0) >= _messages.length
-          ? _mailbox?.messagesExists
-          : null,
+      fetchStatus: _fetchActivity,
+      folderTotal: total != null && total >= _messages.length ? total : null,
       selectionScopeId: '$mailboxGeneration',
       bulkStatus: _bulkStatus(),
       strings: widget.strings.mailMessageListStrings,

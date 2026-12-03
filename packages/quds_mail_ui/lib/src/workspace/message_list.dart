@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -65,6 +66,15 @@ enum MailMessageListSort {
   subjectAscending,
 }
 
+/// A live header request as reported by the mailbox host.
+enum MailMessageFetchStage { checkingInbox, openingFolder, olderHeaders }
+
+typedef MailMessageFetchStatus = ({
+  MailMessageFetchStage stage,
+  int? loaded,
+  int? total,
+});
+
 /// Host-localized copy; the shared list has no application localization global.
 final class MailMessageListStrings {
   const MailMessageListStrings({
@@ -77,6 +87,8 @@ final class MailMessageListStrings {
     required this.loading,
     required this.loadedScope,
     required this.count,
+    this.checkingInbox = 'Checking for new mail…',
+    this.fetchingOlder = 'Fetching older mail',
     this.clearSearch = 'Clear search',
     this.searchHelp = 'Search help',
     this.filter = 'Filters',
@@ -147,6 +159,8 @@ final class MailMessageListStrings {
        ),
        selectShown = selectShown ?? selectVisible ?? 'Select shown';
 
+  final String checkingInbox;
+  final String fetchingOlder;
   final String searchLoaded;
   final String unread;
   final String flagged;
@@ -280,6 +294,7 @@ class MailMessageList extends StatefulWidget {
     this.folderTotal,
     this.onLoadMore,
     this.autoLoadMore = false,
+    this.fetchStatus,
     this.limitNotice,
     this.loadMoreKey,
     this.onBulkAction,
@@ -331,9 +346,12 @@ class MailMessageList extends StatefulWidget {
   final int? folderTotal;
   final VoidCallback? onLoadMore;
 
-  /// When true, approaching the end requests the next page automatically and
-  /// the explicit Load more button is replaced by a progress indicator.
+  /// Request one next page when an unfiltered list approaches its end.
   final bool autoLoadMore;
+
+  /// Active header work only. A continuation cursor or a generic [busy] state
+  /// does not imply a fetch. Updates repaint the footer independently.
+  final ValueListenable<MailMessageFetchStatus?>? fetchStatus;
   final String? limitNotice;
   final Key? loadMoreKey;
 
@@ -582,47 +600,48 @@ class _MailMessageListState extends State<MailMessageList> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_scheduleAutoLoad);
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleAutoLoad());
   }
 
+  void _onScroll() {
+    if (_scroll.hasClients && _scroll.position.extentAfter > _itemExtent * 3) {
+      _autoLoadSent = false;
+      return;
+    }
+    _scheduleAutoLoad();
+  }
+
+  bool get _canAutoLoad =>
+      mounted &&
+      widget.autoLoadMore &&
+      !_autoLoadSent &&
+      widget.hasMore &&
+      widget.onLoadMore != null &&
+      !widget.busy &&
+      !_filtered &&
+      !_conversations &&
+      _scroll.hasClients &&
+      _scroll.position.extentAfter <= _itemExtent * 3 &&
+      widget.items.isNotEmpty;
+
   void _scheduleAutoLoad() {
-    if (!widget.autoLoadMore ||
-        _autoLoadSent ||
-        _autoLoadScheduled ||
-        !widget.hasMore ||
-        widget.onLoadMore == null ||
-        widget.busy ||
-        !mounted) {
-      return;
-    }
-    if (!_scroll.hasClients) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleAutoLoad());
-      return;
-    }
-    if (_scroll.position.extentAfter > _itemExtent * 3) return;
-    if (_visible.isEmpty) return;
+    if (_autoLoadScheduled || !_canAutoLoad) return;
     _autoLoadScheduled = true;
+    final scope = widget.scopeId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoLoadScheduled = false;
-      if (!mounted ||
-          _autoLoadSent ||
-          !widget.autoLoadMore ||
-          !widget.hasMore ||
-          widget.busy) {
-        return;
-      }
+      if (!_canAutoLoad || widget.scopeId != scope) return;
       _autoLoadSent = true;
-      widget.onLoadMore?.call();
+      widget.onLoadMore!.call();
     });
   }
 
   @override
   void didUpdateWidget(MailMessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.hasMore != widget.hasMore ||
-        oldWidget.items.length != widget.items.length ||
-        oldWidget.busy && !widget.busy) {
+    if (oldWidget.scopeId != widget.scopeId ||
+        !oldWidget.hasMore && widget.hasMore) {
       _autoLoadSent = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleAutoLoad());
     }
@@ -662,7 +681,7 @@ class _MailMessageListState extends State<MailMessageList> {
     _query.dispose();
     _listFocus.dispose();
     _headerScroll.dispose();
-    _scroll.removeListener(_scheduleAutoLoad);
+    _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
   }
@@ -1491,28 +1510,120 @@ class _MailMessageListState extends State<MailMessageList> {
             padding: const EdgeInsets.all(10),
             child: Text(notice, style: Theme.of(context).textTheme.bodySmall),
           ),
-        if (widget.hasMore)
-          widget.autoLoadMore
-              ? const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: Center(
-                    child: SizedBox(
-                      key: ValueKey('mail-list-auto-load'),
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                )
-              : TextButton.icon(
-                  key:
-                      widget.loadMoreKey ??
-                      const ValueKey('mail-list-load-more'),
-                  onPressed: widget.busy ? null : widget.onLoadMore,
-                  icon: const Icon(Icons.expand_more),
-                  label: Text(widget.busy ? strings.loading : strings.loadMore),
-                ),
+        if (widget.fetchStatus case final activity?)
+          ValueListenableBuilder<MailMessageFetchStatus?>(
+            valueListenable: activity,
+            builder: (context, fetch, _) => _fetchFooter(context, fetch),
+          )
+        else
+          _fetchFooter(context, null),
       ],
+    );
+  }
+
+  Widget _fetchFooter(BuildContext context, MailMessageFetchStatus? fetch) {
+    final strings = widget.strings;
+    if (fetch == null) {
+      if (!widget.hasMore || widget.onLoadMore == null) {
+        return const SizedBox.shrink();
+      }
+      return Center(
+        child: TextButton.icon(
+          key: widget.loadMoreKey ?? const ValueKey('mail-list-load-more'),
+          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+          onPressed: widget.busy
+              ? null
+              : () {
+                  _autoLoadSent = true;
+                  widget.onLoadMore!.call();
+                },
+          icon: const Icon(Icons.expand_more, size: 15),
+          label: Text(strings.loadMore),
+        ),
+      );
+    }
+    final (:stage, :loaded, :total) = fetch;
+    final action = switch (stage) {
+      MailMessageFetchStage.checkingInbox => strings.checkingInbox,
+      MailMessageFetchStage.openingFolder => strings.loading,
+      MailMessageFetchStage.olderHeaders => strings.fetchingOlder,
+    };
+    String? counts({required bool compact}) {
+      if (loaded == null) return null;
+      final format = compact ? compactMailCount : (int value) => '$value';
+      return '${format(loaded)}${total == null ? '' : '/${format(total)}'}';
+    }
+
+    final exact = counts(compact: false);
+    final label = exact == null ? action : '$action: $exact';
+    final style = Theme.of(context).textTheme.labelSmall;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: Semantics(
+          label: label,
+          liveRegion: true,
+          excludeSemantics: true,
+          child: Row(
+            key: const ValueKey('mail-list-fetch-status'),
+            children: [
+              const SizedBox(
+                width: 11,
+                height: 11,
+                child: CircularProgressIndicator(strokeWidth: 1.5),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final painter = TextPainter(
+                      text: TextSpan(text: label, style: style),
+                      textDirection: Directionality.of(context),
+                      textScaler: MediaQuery.textScalerOf(context),
+                    )..layout();
+                    final fits = painter.width <= constraints.maxWidth;
+                    painter.dispose();
+                    if (fits || exact == null) {
+                      return Text(
+                        label,
+                        key: const ValueKey('mail-list-fetch-text'),
+                        style: style,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            action,
+                            style: style,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            counts(compact: true)!,
+                            key: const ValueKey('mail-list-fetch-text'),
+                            style: style,
+                            textDirection: TextDirection.ltr,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

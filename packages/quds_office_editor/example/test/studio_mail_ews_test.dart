@@ -505,6 +505,62 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
 
 void main() {
   testWidgets(
+    'Exchange checks at the configured interval and preserves the reader',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late _Provider provider;
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _Provider(configuration, credentials),
+      );
+      await _connect(tester);
+      await tester.tap(find.text('First Exchange message'));
+      await _pump(tester);
+      expect(find.byType(MailMessageView), findsOneWidget);
+      final firstCalls = provider.cursors.length;
+      expect(
+        find.byKey(const ValueKey('mail-list-fetch-status')),
+        findsNothing,
+      );
+
+      final gate = provider.headerGate =
+          Completer<MailResult<MailHeaderPage>>();
+      await tester.pump(const Duration(minutes: 4));
+      expect(provider.cursors.length, firstCalls);
+      await tester.pump(const Duration(minutes: 1));
+      expect(provider.cursors.length, firstCalls + 1);
+      expect(find.text('Checking for new mail…'), findsOneWidget);
+      expect(find.byType(MailMessageView), findsOneWidget);
+      await tester.pump(const Duration(minutes: 5));
+      expect(provider.cursors.length, firstCalls + 1);
+
+      gate.complete(
+        MailSuccess(
+          MailHeaderPage(
+            messages: [
+              provider.header('new', 'New Exchange message'),
+              provider.header(
+                provider.firstMessageId,
+                'First Exchange message',
+              ),
+            ],
+          ),
+        ),
+      );
+      await _pump(tester);
+      expect(find.text('New Exchange message'), findsOneWidget);
+      expect(find.byType(MailMessageView), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('mail-list-fetch-status')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Exchange password can be remembered, reused after reopening, and forgotten',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
