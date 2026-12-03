@@ -78,13 +78,15 @@ abstract final class FormulaFunctions {
     if (n == 'SUMIF' || n == 'COUNTIF' || n == 'AVERAGEIF') {
       return _conditionalSingle(ctx, args, operation: n);
     }
-    final List<Object?> vals = args
-        .map(
-          (FormulaNode a) => n == 'SUM' && a is WholeAxisRangeNode
-              ? a.valuesForSum(ctx)
-              : a.eval(ctx),
-        )
-        .toList();
+    final List<Object?> vals = n == 'CELL'
+        ? _cellArguments(args, ctx)
+        : args
+              .map(
+                (FormulaNode a) => n == 'SUM' && a is WholeAxisRangeNode
+                    ? a.valuesForSum(ctx)
+                    : a.eval(ctx),
+              )
+              .toList();
     // Missing capability is never a native Excel error or ordinary text that
     // COUNT, ISERROR, lookups, Boolean or text functions may consume safely.
     final unsupported = FormulaErrorValue.unsupportedIn(vals);
@@ -740,6 +742,33 @@ abstract final class FormulaFunctions {
         }
         return const FormulaErrorValue('#NAME?', isUnsupported: true);
     }
+  }
+
+  static List<Object?> _cellArguments(
+    List<FormulaNode> args,
+    FormulaContext ctx,
+  ) {
+    if (args.isEmpty) return const [];
+    final info = args.first.eval(ctx);
+    final locationOnly = switch (formulaString(info).toLowerCase()) {
+      'address' ||
+      'row' ||
+      'col' ||
+      'column' ||
+      'filename' ||
+      'dateiname' => true,
+      _ => false,
+    };
+    return [
+      info,
+      // Location metadata refers to the address itself. Reading its current
+      // value would manufacture a cycle when a formula names its own cell.
+      for (final (index, arg) in args.indexed.skip(1))
+        if (index == 1 && locationOnly && (arg is CellNode || arg is RangeNode))
+          null
+        else
+          arg.eval(ctx),
+    ];
   }
 
   /// Drops the `_xlfn.` / `_xlws.` prefixes Excel stores on functions added

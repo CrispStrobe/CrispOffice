@@ -79,6 +79,55 @@ void main() {
     expect(reopened.firstSheet.allCells.length, 4);
   });
 
+  test('CELL location metadata does not read its own formula result', () {
+    final book = SmlWorkbook();
+    final sheet = book.firstSheet;
+    final filename = _formula(
+      sheet,
+      'A1',
+      r'RIGHT(CELL("Dateiname",$A$1),8)',
+      '#VALUE!',
+      type: SmlCellType.error,
+    );
+    final address = _formula(sheet, 'B2', 'CELL("address",B2:C3)', null);
+    final row = _formula(sheet, 'C3', 'CELL("r"&"ow",C3)', null);
+    final column = _formula(sheet, 'D4', 'CELL("column",D4)', null);
+
+    final graph = FormulaDepGraph(book)..recalculate();
+    expect(graph.circular, isEmpty);
+    expect(filename.value, '#VALUE!');
+    expect(filename.type, SmlCellType.error);
+    expect(address.value, 'B2');
+    expect(row.value, 3);
+    expect(column.value, 4);
+
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    final saved = reopened.firstSheet.cellA1('A1');
+    expect(saved.formula, filename.formula);
+    expect(saved.value, '#VALUE!');
+    expect(saved.type, SmlCellType.error);
+  });
+
+  test('CELL contents and type still depend on the referenced value', () {
+    final book = SmlWorkbook();
+    final sheet = book.firstSheet;
+    final contents = _formula(sheet, 'A1', 'CELL("contents",A1)', 42);
+    final type = _formula(sheet, 'B2', 'CELL("type",B2)', 42);
+    final result = _formula(sheet, 'C3', 'CELL("contents",D4)', null);
+    _formula(sheet, 'D4', '6*7', 0);
+
+    final graph = FormulaDepGraph(book)..recalculate();
+    expect(
+      graph.circular,
+      unorderedEquals(['${sheet.name}!A1', '${sheet.name}!B2']),
+    );
+    expect(contents.value, '#CIRC!');
+    expect(type.value, '#CIRC!');
+    expect(result.value, 42);
+  });
+
   test('SUM coerces scalar arguments and ignores text and logical cells', () {
     final book = SmlWorkbook();
     final sheet = book.firstSheet;
