@@ -552,11 +552,53 @@ void main() {
         MailProviderKind.graph,
       ]);
 
-      await switchAccount(gmail.authLease!.account);
+      await tap(_field('studio-mail-account-menu'));
+      await tap(_field('studio-mail-unified-inbox-menu'));
+      expect(find.text('Cloud message'), findsNWidgets(2));
+      final gmailPageCount = gmail.provider!.headerLimits.length;
+      final graphPageCount = graph.provider!.headerLimits.length;
+      gmail.provider!.headerPage = (mailbox, cursor) {
+        expect(mailbox, gmail.provider!.box('inbox'));
+        expect(cursor, isNull);
+        return MailHeaderPage(
+          messages: [
+            MailHeaderRecord(
+              id: MailMessageId('cloud-message'),
+              remote: gmail.provider!.identity('remote-message'),
+              envelope: MailEnvelope(
+                subject: 'Refreshed Gmail subject',
+                sentAt: DateTime.utc(2026, 12, 3),
+              ),
+            ),
+          ],
+        );
+      };
+      graph.provider!.headerGate = Completer<MailResult<MailHeaderPage>>()
+        ..complete(
+          const MailFailure(MailProblem(MailProblemCode.providerFailure)),
+        );
+      await tap(find.byTooltip('Refresh Inbox accounts'));
+      expect(gmail.provider!.headerLimits.length, gmailPageCount + 1);
+      expect(graph.provider!.headerLimits.length, graphPageCount + 1);
+      expect(find.text('Refreshed Gmail subject'), findsOneWidget);
+      expect(find.text('Cloud message'), findsOneWidget);
+      expect(gmail.authorizations, 1);
+      expect(graph.authorizations, 1);
+      await tap(find.byTooltip('Inbox coverage'));
+      expect(find.textContaining('Refresh failed'), findsOneWidget);
+      await tap(find.text('Close'));
+      await tap(find.text('Refreshed Gmail subject'));
+      expect(
+        find.text('Message body unavailable on this device'),
+        findsOneWidget,
+      );
+      expect(gmail.provider!.reads, 1);
+      await tap(find.text('Open account'));
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(gmailReader),
       );
+      graph.provider!.headerGate = null;
       await switchAccount(graph.authLease!.account);
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,

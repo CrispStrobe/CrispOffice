@@ -83,6 +83,7 @@ import 'studio_mail_sync_dialog.dart';
 import 'studio_mail_sync_strings.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
+import 'studio_mail_unified_inbox.dart';
 import 'studio_mail_remote_message_view.dart';
 
 typedef StudioEwsProviderFactory =
@@ -170,6 +171,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.inboxTab = false,
     this.closeInboxTab = false,
     this.inboxActive = true,
+    this.unifiedInboxSource,
     this.claimWorkspaceAccount,
     this.workspaceAccountHeader,
   }) : cloudService = null,
@@ -201,6 +203,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.inboxTab = false,
     this.closeInboxTab = false,
     this.inboxActive = true,
+    this.unifiedInboxSource,
     this.claimWorkspaceAccount,
     this.workspaceAccountHeader,
   }) : autoConnectSaved = false,
@@ -210,6 +213,7 @@ class StudioMailEwsDialog extends StatefulWidget {
   final bool inboxTab;
   final bool closeInboxTab;
   final bool inboxActive;
+  final StudioMailUnifiedInboxSource? unifiedInboxSource;
 
   /// Reserves the exact account before creating a provider or authenticating.
   final bool Function(StudioMailDraftAccount)? claimWorkspaceAccount;
@@ -1347,6 +1351,16 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           if (saved == false) _notice = widget.strings.mailKeychainSaveFailed;
         });
         _attachOfflineDownloads(provider, lease);
+        final source = widget.unifiedInboxSource;
+        if (source != null && _knownInbox(_mailboxes)?.id == inbox.id) {
+          source.attach(
+            inbox.id,
+            label: sender,
+            refresh: () => _pollInbox(fromUnified: true),
+            store: _mailboxCapture?.store,
+          );
+          source.update(inbox.id, page.messages, hasOlder: page.next != null);
+        }
         unawaited(_startMailPolling(provider, lease, inbox));
       }
     } on Object catch (error) {
@@ -2493,6 +2507,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           _notice = widget.strings.mailWorkspaceLimit;
         }
       });
+      if (!more) {
+        widget.unifiedInboxSource?.update(
+          mailbox.id,
+          page.messages,
+          hasOlder: page.next != null,
+        );
+      }
       await _saveCachedView(provider, lease, discoverHistory: refreshing);
       if (_current(provider, lease)) {
         setState(() {
@@ -2528,6 +2549,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   }
 
   void _cancelMailPolling() {
+    widget.unifiedInboxSource?.detach();
     _mailPollTimer?.cancel();
     _mailPollTimer = null;
     _pollInboxMailbox = null;
@@ -2540,6 +2562,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     MailOperationLease lease,
     MailMailbox inbox,
   ) async {
+    if (!_current(provider, lease)) return;
+    setState(() {
+      _pollInboxMailbox = inbox;
+      _pollLog.value = const [];
+    });
     var interval = StudioMailPollPreferences.defaultMinutes;
     try {
       interval = await StudioMailPollPreferences.load(provider.account.value);
@@ -2548,8 +2575,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
     if (!_current(provider, lease)) return;
     setState(() {
-      _pollInboxMailbox = inbox;
-      _pollLog.value = const [];
       _scheduleMailPolling(interval);
     });
   }
@@ -2572,12 +2597,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     ];
   }
 
-  Future<void> _pollInbox() async {
+  Future<void> _pollInbox({bool fromUnified = false}) async {
     final provider = _provider;
     final session = _session;
     final inbox = _pollInboxMailbox;
     final retryAfter = _pollRetryAfter;
-    if (!widget.inboxActive ||
+    if ((!widget.inboxActive && !fromUnified) ||
         provider == null ||
         session == null ||
         inbox == null ||
@@ -2603,8 +2628,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       final page = _value(result);
       _validateHeaderPage(page, inbox.id, limit: _pageSize, continuing: false);
       _pollRetryAfter = null;
+      widget.unifiedInboxSource?.update(
+        inbox.id,
+        page.messages,
+        hasOlder: page.next != null,
+      );
       unawaited(_inboxChecks.succeeded());
       _recordMailPoll('Inbox check complete, headers=${page.messages.length}');
+      if (fromUnified) return;
       final mailbox = _mailbox;
       if (!widget.inboxActive ||
           _blocked ||
@@ -2675,6 +2706,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       } else {
         _recordMailPoll('Inbox check failed (${error.runtimeType})');
       }
+      widget.unifiedInboxSource?.failed();
       _inboxChecks.failed(retryAt: _pollRetryAfter);
     } finally {
       if (identical(_pollAttempt, attempt)) _pollAttempt = null;

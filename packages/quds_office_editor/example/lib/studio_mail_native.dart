@@ -100,6 +100,7 @@ import 'studio_mail_sync_strings.dart';
 import 'studio_saved_mail.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
+import 'studio_mail_unified_inbox.dart';
 
 /// Never salvage a partial or oversized References header from an IMAP page.
 /// The shared conversation index validates every token before creating a link.
@@ -173,6 +174,7 @@ class StudioMailDialog extends StatefulWidget {
     this.inboxLayoutStore,
     this.inboxPane = false,
     this.inboxPaneActive = true,
+    this.unifiedInboxSource,
     this.inboxPaneGeneration = 0,
     this.workspaceKeychainRevision = 0,
     this.claimWorkspaceAccount,
@@ -223,6 +225,7 @@ class StudioMailDialog extends StatefulWidget {
 
   final bool inboxPane;
   final bool inboxPaneActive;
+  final StudioMailUnifiedInboxSource? unifiedInboxSource;
   final int inboxPaneGeneration;
   final int workspaceKeychainRevision;
   final bool Function(StudioMailDraftAccount)? claimWorkspaceAccount;
@@ -290,6 +293,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   final _extraInboxes = <_ProviderInbox>[];
   late _ProviderInbox _activeInbox = _primaryInbox;
   int _inboxActivation = 0;
+  bool _unifiedInboxVisible = false;
+  bool _unifiedInboxOpened = false;
+
+  StudioMailUnifiedInboxSource? get _unifiedSource =>
+      _inboxTabs ? _primaryInbox.unifiedSource : widget.unifiedInboxSource;
   bool _inboxLayoutLoading = false;
   bool _inboxLayoutFailed = false;
   bool _explicitInboxSignIn = false;
@@ -316,7 +324,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   bool get _inboxTabs => widget.enableInboxTabs;
   bool get _imapPaneActive =>
-      widget.inboxPaneActive && (!_inboxTabs || _activeInbox == _primaryInbox);
+      widget.inboxPaneActive &&
+      (!_inboxTabs || !_unifiedInboxVisible && _activeInbox == _primaryInbox);
 
   Widget? _embeddedExchange;
   Completer<StudioMailAccountNavigationTarget?>? _embeddedExchangeResult;
@@ -1981,6 +1990,23 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         );
       }
       if (loader is NativeStudioMailMessageLoader && inbox.isInbox) {
+        if (_unifiedSource case final source?) {
+          final id = MailMailboxId(
+            observedMailbox.path,
+            account: loader.account,
+          );
+          final headers = [
+            for (final message in page.messages)
+              loader.observedHeader(observedMailbox, message),
+          ];
+          source.attach(
+            id,
+            label: account.email,
+            refresh: () => _pollInbox(manual: true, fromUnified: true),
+            store: mailboxStore,
+          );
+          source.update(id, headers, hasOlder: page.next != null);
+        }
         unawaited(
           _startMailPolling(client, account, observedMailbox, generation),
         );
@@ -2239,6 +2265,15 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         membershipCapabilities: membershipCapabilities,
         cursor: cursor,
       );
+      if (!more && loader is NativeStudioMailMessageLoader) {
+        _unifiedSource?.update(
+          MailMailboxId(observedMailbox.path, account: loader.account),
+          page.messages.map(
+            (message) => loader.observedHeader(observedMailbox, message),
+          ),
+          hasOlder: page.next != null,
+        );
+      }
       await _saveCachedView(client, generation, discoverHistory: refreshing);
       if (_currentSession(client, generation)) {
         setState(() {
@@ -5054,6 +5089,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   }
 
   void _cancelMailPolling() {
+    _unifiedSource?.detach();
     _offlineHistory.cancel();
     _mailPollTimer?.cancel();
     _mailPollTimer = null;
@@ -5069,6 +5105,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     mail.Mailbox inbox,
     int generation,
   ) async {
+    if (!_currentSession(client, generation)) return;
+    setState(() => _pollInboxMailbox = inbox);
     final key = _imapLocalIdentity(account).account.value;
     var interval = StudioMailPollPreferences.defaultMinutes;
     var retention = 0;
@@ -5081,7 +5119,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
     if (!_currentSession(client, generation)) return;
     setState(() {
-      _pollInboxMailbox = inbox;
       _snapshotRetention = retention;
     });
     _scheduleMailPolling(key, interval);
@@ -5146,8 +5183,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     ];
   }
 
-  Future<void> _pollInbox({bool manual = false}) async {
-    if (!_imapPaneActive) return;
+  Future<void> _pollInbox({
+    bool manual = false,
+    bool fromUnified = false,
+  }) async {
+    if (!_imapPaneActive && !fromUnified) return;
     final client = _client;
     final account = _account;
     final inbox = _pollInboxMailbox;
@@ -5176,19 +5216,29 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _logMailActivity(account, 'INBOX $source check started');
     NativeStudioMailMessageLoader? probe;
     try {
-      probe = NativeStudioMailMessageLoader(
-        account,
-        persistentAccount: _imapLocalIdentity(account).account,
-      );
+      final reader = loader.openInboxProbe(account);
+      probe = reader;
       _pollProbe = probe;
       final observed = await _fetchActivity.run(
         MailMessageFetchStage.checkingInbox,
-        () => probe!.fetchHeaders(inbox, limit: _pageSize),
+        () => reader.fetchHeaders(inbox, limit: _pageSize),
       );
       if (_currentSession(client, generation)) {
         unawaited(_expireMailSnapshots(client, account, generation));
       }
       if (!_currentSession(client, generation)) return;
+      _validateHeaderPage(observed, inbox, limit: _pageSize);
+      _unifiedSource?.update(
+        MailMailboxId(inbox.path, account: loader.account),
+        observed.messages.map(
+          (message) => reader.observedHeader(inbox, message),
+        ),
+        hasOlder: observed.next != null,
+      );
+      if (fromUnified) {
+        unawaited(_inboxChecks.succeeded());
+        return;
+      }
       var newHeaders = 0;
       var refreshedView = false;
       final openInbox = _messageMailbox;
@@ -5259,6 +5309,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       );
     } on Object catch (error) {
       if (_currentSession(client, generation)) {
+        _unifiedSource?.failed();
         _inboxChecks.failed();
         final code = error is StudioMailMessageLoadException
             ? error.code.name
@@ -5946,9 +5997,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   }
 
   void _selectInbox(_ProviderInbox inbox, {bool saveLayout = true}) {
-    if (_activeInbox == inbox) return;
+    if (_activeInbox == inbox && !_unifiedInboxVisible) return;
     widget.registerNewItem?.call(null);
     setState(() {
+      _unifiedInboxVisible = false;
       _activeInbox = inbox;
       inbox.deferred = false;
       _inboxActivation++;
@@ -5980,6 +6032,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       } else {
         _extraInboxes.add(inbox);
       }
+      _unifiedInboxVisible = false;
       _activeInbox = inbox;
       _inboxActivation++;
     });
@@ -5990,7 +6043,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _openInbox(target.provider, target: target);
 
   Widget _providerInbox(_ProviderInbox inbox) {
-    final active = inbox == _activeInbox;
+    final active = !_unifiedInboxVisible && inbox == _activeInbox;
     final extra = _extraInboxes.contains(inbox);
     void close() {
       if (_activeInbox == inbox) {
@@ -6017,6 +6070,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         autoConnectSavedAccount: false,
         inboxPane: true,
         inboxPaneActive: active,
+        unifiedInboxSource: inbox.unifiedSource,
         inboxPaneGeneration: _inboxActivation,
         workspaceKeychainRevision: _workspaceKeychainRevision,
         claimWorkspaceAccount: claim,
@@ -6049,6 +6103,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         inboxTab: true,
         closeInboxTab: extra,
         inboxActive: active,
+        unifiedInboxSource: inbox.unifiedSource,
         claimWorkspaceAccount: claim,
         onClose: close,
         onAccountNavigation: _openSavedInbox,
@@ -6071,6 +6126,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       inboxTab: true,
       closeInboxTab: extra,
       inboxActive: active,
+      unifiedInboxSource: inbox.unifiedSource,
       claimWorkspaceAccount: claim,
       onClose: close,
       onAccountNavigation: _openSavedInbox,
@@ -6096,7 +6152,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       provider == MailProviderKind.ews ? 'exchange' : provider.name;
 
   Widget _inboxPane(_ProviderInbox inbox) {
-    final active = inbox == _activeInbox;
+    final active = !_unifiedInboxVisible && inbox == _activeInbox;
     return ExcludeFocus(
       key: ObjectKey(inbox),
       excluding: !active,
@@ -6238,13 +6294,30 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       ),
       onOpen: () => unawaited(_refreshWorkspaceAccounts()),
       menuChildren: [
+        MenuItemButton(
+          key: const ValueKey('studio-mail-unified-inbox-menu'),
+          leadingIcon: Icon(
+            _unifiedInboxVisible ? Icons.check : Icons.all_inbox_outlined,
+          ),
+          onPressed: () {
+            if (_unifiedInboxVisible) return;
+            widget.registerNewItem?.call(null);
+            setState(() {
+              _unifiedInboxOpened = _unifiedInboxVisible = true;
+              _inboxActivation++;
+            });
+          },
+          child: Text(studioMailUnifiedInboxTitle(strings)),
+        ),
         for (final inbox in open)
           MenuItemButton(
             key: inbox.account == null
                 ? ObjectKey(inbox)
                 : ValueKey('studio-mail-${inbox.account!.value}-inbox-account'),
             leadingIcon: Icon(
-              inbox == active ? Icons.check : Icons.mail_outline,
+              !_unifiedInboxVisible && inbox == active
+                  ? Icons.check
+                  : Icons.mail_outline,
             ),
             onPressed: () => _selectInbox(inbox),
             child: accountLabel(
@@ -6320,10 +6393,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           children: [
             Expanded(
               child: Text(
-                active.sender ??
-                    (fallback.isEmpty
-                        ? strings.mailChooseInboxAccount
-                        : fallback),
+                _unifiedInboxVisible
+                    ? studioMailUnifiedInboxTitle(strings)
+                    : active.sender ??
+                          (fallback.isEmpty
+                              ? strings.mailChooseInboxAccount
+                              : fallback),
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
@@ -6351,8 +6426,34 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                   ),
                 )
               : IndexedStack(
-                  index: _openInboxes.toList().indexOf(_activeInbox),
+                  index: _unifiedInboxVisible
+                      ? 0
+                      : 1 + _openInboxes.toList().indexOf(_activeInbox),
                   children: [
+                    ExcludeFocus(
+                      excluding: !_unifiedInboxVisible,
+                      child: TickerMode(
+                        enabled: _unifiedInboxVisible,
+                        child: _unifiedInboxOpened
+                            ? StudioMailUnifiedInbox(
+                                active: _unifiedInboxVisible,
+                                strings: widget.strings,
+                                accountMenu: _workspaceAccountMenu(''),
+                                accounts: [
+                                  for (final inbox in _openInboxes)
+                                    if (!inbox.deferred)
+                                      (
+                                        source: inbox.unifiedSource,
+                                        fallback:
+                                            inbox.sender ??
+                                            _inboxLabel(inbox.provider),
+                                        openAccount: () => _selectInbox(inbox),
+                                      ),
+                                ],
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ),
                     for (final inbox in _openInboxes) _inboxPane(inbox),
                   ],
                 ),
@@ -8622,6 +8723,7 @@ final class _ProviderInbox {
   _ProviderInbox(this.provider, {this.target, this.deferred = false});
 
   bool deferred;
+  final unifiedSource = StudioMailUnifiedInboxSource();
 
   final MailProviderKind provider;
   final StudioMailAccountNavigationTarget? target;

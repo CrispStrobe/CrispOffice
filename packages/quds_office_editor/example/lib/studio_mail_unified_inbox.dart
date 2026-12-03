@@ -1,0 +1,557 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_ui/quds_mail_ui.dart';
+
+import 'studio_mail_mailbox_store.dart';
+import 'studio_mail_message_view.dart';
+import 'studio_mail_reader_labels.dart';
+import 'studio_strings.dart';
+
+class StudioMailUnifiedInboxSource extends ChangeNotifier {
+  MailMailboxId? _inbox;
+  String? _label;
+  Future<void> Function()? _refresh;
+  StudioMailMailboxStore? _store;
+  Object? _connection;
+  List<MailHeaderRecord> _headers = const [];
+  DateTime? _checkedAt;
+  bool _hasOlder = false;
+  bool _failed = false;
+  bool _deferred = false;
+
+  void attach(
+    MailMailboxId inbox, {
+    required String label,
+    required Future<void> Function() refresh,
+    required StudioMailMailboxStore? store,
+  }) {
+    _connection = Object();
+    _inbox = inbox;
+    _label = label;
+    _refresh = refresh;
+    _store = store;
+    _headers = const [];
+    _checkedAt = null;
+    _hasOlder = _failed = _deferred = false;
+    notifyListeners();
+  }
+
+  void detach() {
+    if (_connection == null) return;
+    _connection = null;
+    _inbox = null;
+    _label = null;
+    _refresh = null;
+    _store = null;
+    _headers = const [];
+    _checkedAt = null;
+    _hasOlder = _failed = _deferred = false;
+    notifyListeners();
+  }
+
+  void update(
+    MailMailboxId inbox,
+    Iterable<MailHeaderRecord> headers, {
+    required bool hasOlder,
+  }) {
+    if (_inbox != inbox) return;
+    final verified = <MailRemoteIdentity, MailHeaderRecord>{};
+    for (final header in headers) {
+      final remote = header.remote;
+      if (remote.account != inbox.account ||
+          remote is MailImapIdentity && remote.mailbox != inbox) {
+        continue;
+      }
+      verified[remote] = studioMailCachedHeader(header);
+    }
+    _headers = List.unmodifiable(verified.values);
+    _hasOlder = hasOlder;
+    _checkedAt = DateTime.now();
+    _failed = _deferred = false;
+    notifyListeners();
+  }
+
+  void failed() {
+    if (_connection == null) return;
+    _failed = true;
+    _deferred = false;
+    notifyListeners();
+  }
+
+  Future<void> refresh() async {
+    final connection = _connection;
+    final checkedAt = _checkedAt;
+    final refresh = _refresh;
+    if (refresh == null) return;
+    _failed = _deferred = false;
+    try {
+      await refresh();
+    } on Object {
+      if (_connection == connection) failed();
+    }
+    if (_connection == connection &&
+        identical(checkedAt, _checkedAt) &&
+        !_failed) {
+      _deferred = true;
+      notifyListeners();
+    }
+  }
+
+  Future<MailMessage?> _read(StudioMailUnifiedInboxRow row) async {
+    if (_connection != row.connection) return null;
+    final message = await _store?.loadMessage(row.header);
+    if (_connection != row.connection ||
+        message?.localId != row.header.id ||
+        message?.remoteIdentity != row.header.remote) {
+      return null;
+    }
+    return message;
+  }
+
+  static List<StudioMailUnifiedInboxRow> merge(
+    Iterable<StudioMailUnifiedInboxSource> sources,
+  ) {
+    final rows = <StudioMailUnifiedInboxRow>[
+      for (final source in sources)
+        if (source._connection case final connection?)
+          for (final header in source._headers)
+            (
+              source: source,
+              connection: connection,
+              account: source._label!,
+              header: header,
+            ),
+    ];
+    rows.sort((a, b) {
+      final date = (b.header.envelope.sentAt ?? _oldest).compareTo(
+        a.header.envelope.sentAt ?? _oldest,
+      );
+      if (date != 0) return date;
+      final account = a.account.compareTo(b.account);
+      return account == 0
+          ? a.header.id.value.compareTo(b.header.id.value)
+          : account;
+    });
+    return rows;
+  }
+
+  static final _oldest = DateTime.fromMillisecondsSinceEpoch(-8640000000000000);
+}
+
+typedef StudioMailUnifiedInboxRow = ({
+  StudioMailUnifiedInboxSource source,
+  Object connection,
+  String account,
+  MailHeaderRecord header,
+});
+
+typedef StudioMailUnifiedInboxEntry = ({
+  StudioMailUnifiedInboxSource source,
+  String fallback,
+  VoidCallback openAccount,
+});
+
+String studioMailUnifiedInboxTitle(StudioStrings strings) => _text(
+  strings,
+  'Unified Inbox',
+  'Gemeinsamer Posteingang',
+  'صندوق الوارد الموحد',
+);
+
+String _text(StudioStrings strings, String en, String de, String ar) =>
+    switch (strings.language) {
+      StudioLanguage.en => en,
+      StudioLanguage.de => de,
+      StudioLanguage.ar => ar,
+    };
+
+class StudioMailUnifiedInbox extends StatefulWidget {
+  const StudioMailUnifiedInbox({
+    super.key,
+    required this.strings,
+    required this.accounts,
+    required this.accountMenu,
+    required this.active,
+  });
+
+  final StudioStrings strings;
+  final List<StudioMailUnifiedInboxEntry> accounts;
+  final Widget accountMenu;
+  final bool active;
+
+  @override
+  State<StudioMailUnifiedInbox> createState() => _StudioMailUnifiedInboxState();
+}
+
+class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
+  List<StudioMailUnifiedInboxRow> _rows = const [];
+  StudioMailUnifiedInboxRow? _selected;
+  MailReaderController? _reader;
+  bool _reading = false;
+  bool _readFailed = false;
+  bool _refreshing = false;
+  bool _rebuildQueued = false;
+  int _readRevision = 0;
+
+  String t(String en, String de, String ar) =>
+      _text(widget.strings, en, de, ar);
+
+  Iterable<StudioMailUnifiedInboxSource> get _sources =>
+      widget.accounts.map((account) => account.source);
+
+  @override
+  void initState() {
+    super.initState();
+    for (final source in _sources) {
+      source.addListener(_scheduleUpdate);
+    }
+    _rows = StudioMailUnifiedInboxSource.merge(_sources);
+  }
+
+  @override
+  void didUpdateWidget(StudioMailUnifiedInbox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldSources = oldWidget.accounts
+        .map((account) => account.source)
+        .toSet();
+    final sources = _sources.toSet();
+    for (final source in oldSources.difference(sources)) {
+      source.removeListener(_scheduleUpdate);
+    }
+    for (final source in sources.difference(oldSources)) {
+      source.addListener(_scheduleUpdate);
+    }
+    if (!oldSources.containsAll(sources) || !sources.containsAll(oldSources)) {
+      _updateRows();
+    }
+  }
+
+  void _scheduleUpdate() {
+    if (_rebuildQueued) return;
+    _rebuildQueued = true;
+    scheduleMicrotask(() {
+      _rebuildQueued = false;
+      if (mounted) setState(_updateRows);
+    });
+  }
+
+  void _updateRows() {
+    _rows = StudioMailUnifiedInboxSource.merge(_sources);
+    if (_selected case final selected?) {
+      if (!_sources.contains(selected.source) ||
+          selected.source._connection != selected.connection) {
+        _selected = null;
+        _reading = false;
+        _readRevision++;
+        _retireReader();
+      }
+    }
+  }
+
+  void _retireReader() {
+    final reader = _reader;
+    _reader = null;
+    if (reader != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => reader.dispose());
+    }
+  }
+
+  Future<void> _select(StudioMailUnifiedInboxRow row) async {
+    final revision = ++_readRevision;
+    setState(() {
+      _selected = row;
+      _retireReader();
+      _reading = true;
+      _readFailed = false;
+    });
+    MailMessage? message;
+    var failed = false;
+    try {
+      message = await row.source._read(row);
+    } on Object {
+      failed = true;
+    }
+    if (!mounted ||
+        revision != _readRevision ||
+        row.connection != row.source._connection) {
+      return;
+    }
+    setState(() {
+      _reading = false;
+      _readFailed = failed;
+      if (message != null) {
+        _reader = MailReaderController(
+          result: MailParseResult(
+            status: MailParseStatus.complete,
+            message: message,
+          ),
+          labels: StudioMailReaderLabels(widget.strings.language),
+        );
+      }
+    });
+  }
+
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    final sources = [
+      for (final source in _sources)
+        if (source._connection case final connection?) (source, connection),
+    ];
+    setState(() => _refreshing = true);
+    try {
+      for (final (source, connection) in sources) {
+        if (!mounted || !widget.active) break;
+        if (_sources.contains(source) && source._connection == connection) {
+          await source.refresh();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final source in _sources) {
+      source.removeListener(_scheduleUpdate);
+    }
+    _reader?.dispose();
+    super.dispose();
+  }
+
+  String _date(DateTime date) {
+    final local = date.toLocal();
+    final labels = MaterialLocalizations.of(context);
+    return '${labels.formatShortDate(local)} · '
+        '${labels.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+  }
+
+  void _showCoverage() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          t('Inbox coverage', 'Umfang des Posteingangs', 'نطاق صندوق الوارد'),
+        ),
+        content: SizedBox(
+          width: 460,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final account in widget.accounts)
+                ListTile(
+                  title: Text(account.source._label ?? account.fallback),
+                  subtitle: Text(_coverage(account.source)),
+                  trailing: TextButton(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      account.openAccount();
+                    },
+                    child: Text(_openAccountLabel),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _coverage(StudioMailUnifiedInboxSource source) {
+    final checkedAt = source._checkedAt;
+    if (checkedAt == null) {
+      return t(
+        'Inbox unavailable',
+        'Posteingang nicht verfügbar',
+        'صندوق الوارد غير متاح',
+      );
+    }
+    final count = source._headers.length;
+    return [
+      t('$count loaded', '$count geladen', 'تم تحميل $count'),
+      if (source._hasOlder)
+        t(
+          'Older messages available in account',
+          'Ältere Nachrichten im Konto verfügbar',
+          'توجد رسائل أقدم في الحساب',
+        ),
+      if (source._failed)
+        t('Refresh failed', 'Aktualisierung fehlgeschlagen', 'فشل التحديث'),
+      if (source._deferred)
+        t(
+          'Refresh deferred',
+          'Aktualisierung zurückgestellt',
+          'تم تأجيل التحديث',
+        ),
+      _date(checkedAt),
+    ].join(' · ');
+  }
+
+  String get _openAccountLabel =>
+      t('Open account', 'Konto öffnen', 'فتح الحساب');
+
+  Widget _list() => _rows.isEmpty
+      ? Center(
+          child: Text(
+            t(
+              'No recent Inbox messages',
+              'Keine aktuellen Nachrichten im Posteingang',
+              'لا توجد رسائل واردة حديثة',
+            ),
+          ),
+        )
+      : ListView.builder(
+          itemCount: _rows.length,
+          itemBuilder: (context, index) {
+            final row = _rows[index];
+            final envelope = row.header.envelope;
+            final from = envelope.from.firstOrNull;
+            final date = envelope.sentAt;
+            return ListTile(
+              key: ValueKey(row.header.remote),
+              selected: _selected?.header.remote == row.header.remote,
+              title: Text(
+                envelope.subject.isEmpty
+                    ? t('(No subject)', '(Kein Betreff)', '(بلا موضوع)')
+                    : envelope.subject,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                [
+                  if (from != null) from.displayName ?? from.address,
+                  row.account,
+                  if (date != null) _date(date),
+                ].join(' · '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => unawaited(_select(row)),
+            );
+          },
+        );
+
+  Widget _preview(StudioMailUnifiedInboxRow row) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ListTile(
+        leading: IconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => setState(() {
+            _readRevision++;
+            _reading = false;
+            _selected = null;
+            _retireReader();
+          }),
+        ),
+        title: Text(
+          row.header.envelope.subject,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(row.account),
+        trailing: TextButton(
+          onPressed: widget.accounts
+              .firstWhere((account) => account.source == row.source)
+              .openAccount,
+          child: Text(_openAccountLabel),
+        ),
+      ),
+      const Divider(height: 1),
+      Expanded(
+        child: _reading
+            ? const Center(child: CircularProgressIndicator())
+            : _reader != null
+            ? StudioMailMessageView(controller: _reader!)
+            : Center(
+                child: Text(
+                  _readFailed
+                      ? t(
+                          'Could not read the saved message',
+                          'Gespeicherte Nachricht konnte nicht gelesen werden',
+                          'تعذرت قراءة الرسالة المحفوظة',
+                        )
+                      : t(
+                          'Message body unavailable on this device',
+                          'Nachrichteninhalt auf diesem Gerät nicht verfügbar',
+                          'محتوى الرسالة غير متاح على هذا الجهاز',
+                        ),
+                ),
+              ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: SizedBox(width: 255, child: widget.accountMenu),
+            ),
+          ),
+          if (_refreshing)
+            const SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          IconButton(
+            tooltip: t(
+              'Refresh Inbox accounts',
+              'Posteingänge aktualisieren',
+              'تحديث الحسابات الواردة',
+            ),
+            onPressed:
+                _refreshing ||
+                    !_sources.any((source) => source._connection != null)
+                ? null
+                : () => unawaited(_refresh()),
+            icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: t(
+              'Inbox coverage',
+              'Umfang des Posteingangs',
+              'نطاق صندوق الوارد',
+            ),
+            onPressed: _showCoverage,
+            icon: Icon(
+              _sources.any((source) => source._failed || source._deferred)
+                  ? Icons.info
+                  : Icons.info_outline,
+            ),
+          ),
+        ],
+      ),
+      const Divider(height: 1),
+      Expanded(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final selected = _selected;
+            if (selected == null) return _list();
+            if (constraints.maxWidth < 720) return _preview(selected);
+            return Row(
+              children: [
+                SizedBox(width: 320, child: _list()),
+                const VerticalDivider(width: 1),
+                Expanded(child: _preview(selected)),
+              ],
+            );
+          },
+        ),
+      ),
+    ],
+  );
+}

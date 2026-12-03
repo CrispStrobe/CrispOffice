@@ -380,6 +380,16 @@ final class NativeStudioMailMessageLoader
     return record;
   }
 
+  /// Creates an independent Inbox probe with the same provider configuration.
+  NativeStudioMailMessageLoader openInboxProbe(mail.MailAccount mailAccount) =>
+      NativeStudioMailMessageLoader(
+        mailAccount,
+        providerFactory: _providerFactory,
+        budget: budget,
+        limits: limits,
+        persistentAccount: account,
+      );
+
   /// Uses the current account credentials on an independent native reader.
   MailProvider openOfflineProvider() {
     if (_session.isDisposed) {

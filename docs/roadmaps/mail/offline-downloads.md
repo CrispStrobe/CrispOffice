@@ -153,8 +153,10 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Build the unified inbox and conversations on the saved folder query boundary.
-   Extend indexed words to attachment text and multi-account search.
+2. Extend the [Unified Inbox](account-workspace-and-images.md#4-unified-inbox-and-everyday-parity)
+   from connected recent pages to retained history and conversations on the
+   saved folder query boundary. Extend indexed words to attachment text and
+   multi-account search.
 3. Extend the existing command journal to move/archive/delete with
    provider-specific destinations and uncertain-outcome recovery.
 4. Continue server Drafts conflicts, signatures/templates, rich composition,

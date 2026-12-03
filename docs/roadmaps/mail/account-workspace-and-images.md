@@ -166,10 +166,18 @@ session.
 
 ## 4. Unified Inbox and everyday parity
 
-- Add an optional live aggregate Inbox, with account labels and exact
-  originating identities for each result. Keep per-account inboxes available.
-  Show partial coverage, account refresh failures, offline dates and paging.
-  Cross-account search and saved views share this account attribution.
+- The account menu now opens a Unified Inbox. It combines the recent Inbox
+  pages held by connected account tabs, sorts by message date, and keeps each
+  row tied to its source account. Its coverage dialog shows each loaded count,
+  last successful check, older-history availability, and refresh failures.
+  Refresh checks the connected accounts in sequence and keeps the last successful
+  rows on partial failure. The reader opens saved bodies through the source
+  account's cache. Opening the source account preserves its existing folder,
+  reader and draft.
+- Extend the unified Inbox to retained history and cross-account conversations.
+  Add an explicit scope for saved mail from disconnected accounts, global paging,
+  scheduling while the aggregate is open, and source-scoped message commands.
+  Cross-account search and saved views share the same account attribution.
 - Follow with provider Drafts/Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.
   Preserve local conflict and uncertain-send recovery and qualify capabilities
