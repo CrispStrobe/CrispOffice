@@ -442,6 +442,136 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
 void main() {
   _bulkWorkspaceTests();
   _peerBulkWorkspaceTests();
+  for (final fail in [false, true]) {
+    testWidgets('IMAP manual refresh retains the workspace (failed: $fail)', (
+      tester,
+    ) async {
+      final browser = _Browser();
+      await _show(tester, browser);
+      _mailList(tester).onOpen(_mailList(tester).items.first.id);
+      await _pump(tester);
+      final readerFinder = find.byType(MailMessageView);
+      final reader = tester.widget<MailMessageView>(readerFinder).controller;
+      final scope = _mailList(tester).selectionScopeId;
+      final pending = Completer<StudioMailHeaderPage>();
+      browser.pages = (_, _, _) => pending.future;
+
+      await tester.tap(_button(_strings.refresh));
+      await _pump(tester);
+      expect(_mailList(tester).items.map((item) => item.subject), [
+        'Newest message',
+        'Read message',
+      ]);
+      expect(find.widgetWithText(ListTile, 'Archive'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Inbox'), findsOneWidget);
+      expect(
+        tester.widget<MailMessageView>(readerFinder).controller,
+        same(reader),
+      );
+      expect(reader.presentation.text, contains('Body for UID 300'));
+      expect(
+        _mailList(tester).fetchStatus!.value!.stage,
+        MailMessageFetchStage.checkingInbox,
+      );
+      expect(browser.requests, hasLength(2));
+
+      if (fail) {
+        pending.completeError(
+          const StudioMailMessageLoadException(MailProblemCode.providerFailure),
+        );
+      } else {
+        pending.complete(
+          StudioMailHeaderPage(
+            messages: [
+              _header(400, 'New arrival'),
+              _header(300, 'Newest message'),
+            ],
+          ),
+        );
+      }
+      await _pump(tester);
+      expect(
+        tester.widget<MailMessageView>(readerFinder).controller,
+        same(reader),
+      );
+      expect(reader.presentation.text, contains('Body for UID 300'));
+      expect(_mailList(tester).selectedId, 'imap-message-91:300');
+      expect(_mailList(tester).fetchStatus!.value, isNull);
+      expect(browser.reads, 1);
+      expect(
+        _mailList(tester).items.map((item) => item.subject),
+        fail
+            ? ['Newest message', 'Read message']
+            : ['New arrival', 'Newest message'],
+      );
+      expect(
+        find.text(_strings.mailMailboxRefreshFailed),
+        fail ? findsOneWidget : findsNothing,
+      );
+      expect(_mailList(tester).selectionScopeId, fail ? scope : isNot(scope));
+    });
+  }
+
+  testWidgets(
+    'IMAP manual refresh verifies retained older rows on the next page',
+    (tester) async {
+      final browser = _Browser();
+      await _show(tester, browser);
+      _mailList(tester).onLoadMore!();
+      await _pump(tester);
+      expect(_mailList(tester).items.last.subject, 'Older flagged message');
+      final next = browser.cursor('refresh-older');
+      browser.pages = (_, cursor, _) async => cursor == null
+          ? StudioMailHeaderPage(
+              messages: [
+                _header(400, 'New arrival'),
+                _header(300, 'Newest message'),
+              ],
+              next: next,
+            )
+          : StudioMailHeaderPage(
+              messages: [_header(200, 'Read message', read: true)],
+            );
+      await tester.tap(_button(_strings.refresh));
+      await _pump(tester);
+      expect(_mailList(tester).items.map((item) => item.subject), [
+        'New arrival',
+        'Newest message',
+        'Read message',
+        'Older flagged message',
+      ]);
+      _mailList(tester).onLoadMore!();
+      await _pump(tester);
+      expect(_mailList(tester).items.map((item) => item.subject), [
+        'New arrival',
+        'Newest message',
+        'Read message',
+      ]);
+      expect(browser.requests.last.$2, next);
+      expect(_mailList(tester).hasMore, isFalse);
+    },
+  );
+
+  testWidgets('IMAP manual refresh never attaches a reader to a reused UID', (
+    tester,
+  ) async {
+    final browser = _Browser();
+    final client = await _show(tester, browser);
+    _mailList(tester).onOpen(_mailList(tester).items.first.id);
+    await _pump(tester);
+    expect(find.byType(MailMessageView), findsOneWidget);
+    client.boxes.first.uidValidity = 99;
+    browser.pages = (_, _, _) async => StudioMailHeaderPage(
+      messages: [_header(300, 'Different message after mailbox reset')],
+    );
+    await tester.tap(_button(_strings.refresh));
+    await _pump(tester);
+    expect(find.byType(MailMessageView), findsNothing);
+    expect(_mailList(tester).selectedId, isNull);
+    expect(_mailList(tester).items.single.id, 'imap-message-99:300');
+    expect(browser.reads, 1);
+  });
+
   testWidgets(
     'remote images require the explicit action and resume keeps the reader',
     (tester) async {
