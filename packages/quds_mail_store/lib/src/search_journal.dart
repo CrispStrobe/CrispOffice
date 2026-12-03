@@ -215,6 +215,38 @@ extension MailStoreLocalOperations on SqliteMailRepository {
             );
       });
 
+  static const _maxFolderOfflineRules = 1000;
+
+  /// Account-scoped folders with an explicit automatic download rule.
+  /// Rules can outlive folders, so callers must resolve them in their catalog.
+  Future<MailResult<List<MailMailboxId>>> listAutomaticOfflineFolders(
+    MailAccountId account,
+  ) => _run(() async {
+    await _account(account);
+    final rows = await _rows(
+      'SELECT substr(mailbox,1,1025) AS mailbox FROM folder_offline_policy '
+      'WHERE account=? AND mode IN (?,?,?,?) ORDER BY mailbox LIMIT ?',
+      [
+        account.value,
+        MailFolderOfflinePolicy.days30.name,
+        MailFolderOfflinePolicy.days90.name,
+        MailFolderOfflinePolicy.days365.name,
+        MailFolderOfflinePolicy.allDates.name,
+        _maxFolderOfflineRules + 1,
+      ],
+    );
+    if (rows.length > _maxFolderOfflineRules) {
+      SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
+    }
+    final folders = <MailMailboxId>[];
+    for (final row in rows) {
+      final id = row.read<String>('mailbox');
+      _id(id);
+      folders.add(MailMailboxId(id, account: account));
+    }
+    return List.unmodifiable(folders);
+  });
+
   Future<MailResult<MailFolderOfflinePolicy>> loadFolderOfflinePolicy(
     MailMailboxId mailbox,
   ) => _run(() async {
@@ -335,12 +367,11 @@ extension MailStoreLocalOperations on SqliteMailRepository {
           [account.value, mailbox.value],
         );
       } else {
-        const maxRules = 1000;
         final row = (await _rows(
           'SELECT count(*) AS n FROM folder_offline_policy WHERE account=?',
           [account.value],
         )).single;
-        if (row.read<int>('n') >= maxRules &&
+        if (row.read<int>('n') >= _maxFolderOfflineRules &&
             (await _rows(
               'SELECT 1 FROM folder_offline_policy WHERE account=? AND mailbox=?',
               [account.value, mailbox.value],

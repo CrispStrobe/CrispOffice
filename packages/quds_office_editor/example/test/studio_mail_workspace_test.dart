@@ -504,9 +504,10 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
   );
 }
 
-void main() {
+void _testImapHistory({required bool unopened}) {
   testWidgets(
-    'IMAP refresh retains the visible window while saving offline history',
+    'IMAP refresh keeps the Inbox visible while saving offline history '
+    '${unopened ? 'for an unopened folder' : 'for the open folder'}',
     (tester) async {
       final directory = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('imap-history-ui-'),
@@ -517,7 +518,11 @@ void main() {
         login: 'reader@example.test',
         sender: 'reader@example.test',
       );
-      final inbox = MailMailboxId('Inbox', account: identity.account);
+      final folder = MailMailboxId(
+        unopened ? 'Archive' : 'Inbox',
+        account: identity.account,
+      );
+      final uidValidity = unopened ? 92 : 91;
       final response = Completer<MailResult<MailSyncPage>>();
       MailMailboxId? historyScope;
       StudioMailMailboxStore? store;
@@ -576,7 +581,7 @@ void main() {
                   maxMessages: 50,
                   maxBytes: 16 * 1024 * 1024,
                 ),
-                inbox,
+                folder,
                 MailFolderOfflinePolicy.allDates,
               );
           return owner;
@@ -592,29 +597,29 @@ void main() {
 
       await tester.tap(_button(_strings.refresh));
       await waitFor(() => historyScope != null);
-      expect(historyScope, inbox);
+      expect(historyScope, folder);
       expect(_mailList(tester).items.single.subject, 'Recent IMAP message');
       response.complete(
         MailSuccess(
           MailSyncPage(
-            mailbox: inbox,
+            mailbox: folder,
             upserts: [
               MailHeaderRecord(
                 id: MailMessageId('history'),
                 remote: MailImapIdentity(
-                  mailbox: inbox,
-                  uidValidity: 91,
+                  mailbox: folder,
+                  uidValidity: uidValidity,
                   uid: 1,
                 ),
                 envelope: MailEnvelope(subject: 'Older IMAP message'),
               ),
             ],
             tombstones: [],
-            next: MailCursor(mailbox: inbox, value: 'history-checkpoint'),
+            next: MailCursor(mailbox: folder, value: 'history-checkpoint'),
             hasMore: false,
             imapRange: MailImapSyncRange(
-              mailbox: inbox,
-              uidValidity: 91,
+              mailbox: folder,
+              uidValidity: uidValidity,
               firstUid: 1,
               lastUid: 1,
             ),
@@ -628,7 +633,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 10));
         final result = await awaitOutboxOperation(
           tester,
-          sync.loadSyncMailbox(inbox),
+          sync.loadSyncMailbox(folder),
         );
         saved = (result as MailSuccess<MailMailboxSyncSnapshot?>).value;
       }
@@ -636,7 +641,11 @@ void main() {
       expect(_mailList(tester).items.single.subject, 'Recent IMAP message');
     },
   );
+}
 
+void main() {
+  _testImapHistory(unopened: false);
+  _testImapHistory(unopened: true);
   _bulkWorkspaceTests();
   _peerBulkWorkspaceTests();
   for (final fail in [false, true]) {

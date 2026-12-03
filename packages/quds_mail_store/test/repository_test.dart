@@ -130,6 +130,52 @@ void main() {
   });
   tearDown(() async => store.close());
 
+  test(
+    'automatic offline folder discovery lists only explicit account rules',
+    () async {
+      const policy = MailCachePolicy(maxMessages: 300, maxBytes: 1024 * 1024);
+      final archive = MailMailboxId('archive', account: account);
+      final old = MailMailboxId('old', account: account);
+      final otherAccount = MailAccountId('different', profile: profile);
+      final foreign = MailMailboxId('inbox', account: otherAccount);
+      value(
+        await store.createAccount(
+          MailStoreAccount(
+            id: otherAccount,
+            provider: MailProviderKind.imap,
+            displayName: 'Second test account',
+          ),
+        ),
+      );
+      Future<void> rule(MailMailboxId id, MailFolderOfflinePolicy mode) async {
+        value(
+          await store.saveCachePolicy(
+            id.account,
+            policy,
+            folder: (mailbox: id, policy: mode),
+          ),
+        );
+      }
+
+      expect(value(await store.listAutomaticOfflineFolders(account)), isEmpty);
+      await rule(mailbox, MailFolderOfflinePolicy.days30);
+      await rule(archive, MailFolderOfflinePolicy.allDates);
+      await rule(old, MailFolderOfflinePolicy.manual);
+      await rule(foreign, MailFolderOfflinePolicy.days90);
+      expect(value(await store.listAutomaticOfflineFolders(account)), [
+        archive,
+        mailbox,
+      ]);
+      expect(value(await store.listAutomaticOfflineFolders(otherAccount)), [
+        foreign,
+      ]);
+      await rule(mailbox, MailFolderOfflinePolicy.accountDefault);
+      expect(value(await store.listAutomaticOfflineFolders(account)), [
+        archive,
+      ]);
+    },
+  );
+
   test('offline history scan position resets only on a changed rule', () async {
     const policy = MailCachePolicy(maxMessages: 300, maxBytes: 1024 * 1024);
     Future<void> setRule(MailFolderOfflinePolicy rule) async {

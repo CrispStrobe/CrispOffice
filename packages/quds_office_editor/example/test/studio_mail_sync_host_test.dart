@@ -44,6 +44,7 @@ final class _Provider extends Fake
   int bodyReads = 0;
   int browseCount = 0;
   bool historyOnly = false;
+  String historyFolder = 'inbox';
   String inboxLabel = 'Inbox';
   int inboxResolutions = 0;
   MailProblem? headerProblem;
@@ -75,14 +76,21 @@ final class _Provider extends Fake
     flags: const MailMessageFlags(isRead: true),
   );
 
-  MailSyncPage page(String cursor, {required int number, bool more = false}) =>
-      MailSyncPage(
-        mailbox: inbox,
-        upserts: [header(number)],
-        tombstones: const [],
-        next: MailCursor(mailbox: inbox, value: cursor),
-        hasMore: more,
-      );
+  MailSyncPage page(
+    String cursor, {
+    required int number,
+    bool more = false,
+    MailMailboxId? target,
+  }) {
+    final mailbox = target ?? inbox;
+    return MailSyncPage(
+      mailbox: mailbox,
+      upserts: [header(number)],
+      tombstones: const [],
+      next: MailCursor(mailbox: mailbox, value: cursor),
+      hasMore: more,
+    );
+  }
 
   @override
   Future<MailResult<MailCapabilities>> capabilities(
@@ -94,7 +102,14 @@ final class _Provider extends Fake
   @override
   Future<MailResult<List<MailMailbox>>> listMailboxes(
     MailOperationLease lease,
-  ) async => MailSuccess([MailMailbox(id: inbox, displayName: inboxLabel)]);
+  ) async => MailSuccess([
+    MailMailbox(id: inbox, displayName: inboxLabel),
+    if (historyFolder != inbox.value)
+      MailMailbox(
+        id: MailMailboxId(historyFolder, account: originalAccount),
+        displayName: 'Archive',
+      ),
+  ]);
 
   @override
   Future<MailResult<MailMailboxId?>> resolveInbox(
@@ -132,15 +147,18 @@ final class _Provider extends Fake
     required MailOperationLease lease,
   }) async {
     if (historyOnly) {
-      if (mailbox != inbox || lease.account != originalAccount || limit > 24) {
+      if (mailbox.value != historyFolder ||
+          mailbox.account != originalAccount ||
+          lease.account != originalAccount ||
+          limit > 24) {
         throw StateError('History request exceeded its fixture scope.');
       }
       cursors.add(cursor);
       syncLease = lease;
       if (syncGate case final gate?) return gate.future;
       return MailSuccess(switch (cursor?.value) {
-        null => page('page-1', number: 2, more: true),
-        'page-1' => page('page-2', number: 3),
+        null => page('page-1', number: 2, more: true, target: mailbox),
+        'page-1' => page('page-2', number: 3, target: mailbox),
         _ => throw StateError('Unexpected fixture history cursor.'),
       });
     }
@@ -262,6 +280,7 @@ final class _Harness {
   MailCloudTokenSource? offlineTokens;
   bool automaticBodies = false;
   bool history = false;
+  String historyFolder = 'inbox';
   final owners = <_Owner>[];
   final identities = <StudioMailDraftAccount>[];
   final localAccounts = MemoryMailLocalAccounts();
@@ -278,7 +297,7 @@ final class _Harness {
       final folders = owner.mailboxStore as StudioMailFolderOfflineStore;
       await folders.saveFolderOfflineSettings(
         const MailCachePolicy(maxMessages: 50, maxBytes: 16 * 1024 * 1024),
-        MailMailboxId('inbox', account: identity.account),
+        MailMailboxId(historyFolder, account: identity.account),
         MailFolderOfflinePolicy.days30,
       );
     }
@@ -292,6 +311,7 @@ final class _Harness {
       provider
         ..browseCount = history ? 1 : 15
         ..historyOnly = history
+        ..historyFolder = historyFolder
         ..serveBodies = true;
       if (kind == MailProviderKind.graph)
         provider.inboxLabel = 'Boîte de réception';
@@ -324,6 +344,7 @@ final class _Harness {
                       _Provider(configuration.account, kind)
                         ..bodyGate = history ? null : Completer<void>()
                         ..historyOnly = history
+                        ..historyFolder = historyFolder
                         ..serveBodies = true;
                 }
               : null,
@@ -475,7 +496,12 @@ Future<MailMailboxSyncSnapshot?> _readSync(
 ) async => _value(
   await awaitOutboxOperation(
     tester,
-    harness.owners.last.syncStore.loadSyncMailbox(harness.providers.last.inbox),
+    harness.owners.last.syncStore.loadSyncMailbox(
+      MailMailboxId(
+        harness.historyFolder,
+        account: harness.providers.last.originalAccount,
+      ),
+    ),
   ),
 );
 
@@ -489,12 +515,13 @@ MailMessageList _syncList(WidgetTester tester) =>
 
 void main() {
   testWidgets(
-    'offline history resumes its saved cursor after reconnect and applies the age rule',
+    'offline history resumes an unopened folder after reconnect and applies the age rule',
     (tester) async {
       final harness = await _fixture(tester, MailProviderKind.gmail);
       harness
         ..automaticBodies = true
-        ..history = true;
+        ..history = true
+        ..historyFolder = 'archive';
 
       Future<void> checkNow() async {
         await _until(
@@ -581,7 +608,15 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       expect(lateLease.isCurrent, isFalse);
-      gate.complete(MailSuccess(next.page('page-3', number: 4)));
+      gate.complete(
+        MailSuccess(
+          next.page(
+            'page-3',
+            number: 4,
+            target: MailMailboxId('archive', account: next.account),
+          ),
+        ),
+      );
       await awaitOutboxOperation(tester, harness.owners.last.whenClosed);
       final reopened = await awaitOutboxOperation(
         tester,

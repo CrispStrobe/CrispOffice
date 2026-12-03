@@ -171,6 +171,97 @@ void main() {
   );
 
   test(
+    'configured folders rotate and honor mailbox and server backoff',
+    () async {
+      MailMailbox folder(String name) => MailMailbox(
+        id: MailMailboxId(name, account: identity.account),
+        displayName: name,
+      );
+      final inbox = folder('INBOX');
+      final archive = folder('Archive');
+      final projects = folder('Projects');
+      final manual = folder('Manual');
+      final deleted = folder('Deleted on server');
+      final mailboxStore = (owner as StudioMailMailboxStoreOwner).mailboxStore;
+      final rules = mailboxStore as StudioMailFolderOfflineStore;
+      const policy = MailCachePolicy(
+        maxMessages: 50,
+        maxBytes: 16 * 1024 * 1024,
+      );
+      for (final box in [archive, projects, deleted]) {
+        await rules.saveFolderOfflineSettings(
+          policy,
+          box.id,
+          MailFolderOfflinePolicy.allDates,
+        );
+      }
+      await rules.saveFolderOfflineSettings(
+        policy,
+        manual.id,
+        MailFolderOfflinePolicy.manual,
+      );
+
+      final calls = <MailMailboxId>[];
+      final cursors = <String?>[];
+      final native = loader((mailbox, cursor, lease) async {
+        calls.add(mailbox);
+        cursors.add(cursor?.value);
+        if (calls.length == 1) {
+          return const MailFailure(MailProblem(MailProblemCode.unavailable));
+        }
+        if (calls.length == 4) {
+          return const MailFailure(
+            MailProblem(
+              MailProblemCode.unavailable,
+              retryAfter: Duration(minutes: 5),
+            ),
+          );
+        }
+        return MailSuccess(
+          _page(mailbox, cursor: 'checkpoint-${calls.length}'),
+        );
+      }, fetch: (remote, _, _) async => MailSuccess(_message(remote)));
+      final history = StudioMailOfflineHistory();
+      final session = MailAccountSession(identity.account);
+      addTearDown(session.dispose);
+      final start = DateTime.utc(2026, 12);
+      Future<void> refresh(int seconds) => history.advanceAfterRefresh(
+        mailbox: inbox,
+        availableFolders: [projects, manual, inbox, archive],
+        session: session,
+        store: mailboxStore,
+        openProvider: native.openOfflineProvider,
+        isCurrent: () => true,
+        clock: () => start.add(Duration(seconds: seconds)),
+      );
+
+      await refresh(0);
+      await refresh(1);
+      await refresh(2);
+      expect(calls, [archive.id, projects.id, projects.id]);
+      expect(cursors, [null, null, 'checkpoint-2']);
+      await refresh(61);
+      expect(calls.last, archive.id);
+      await refresh(62);
+      expect(calls, hasLength(4));
+      await refresh(362);
+      expect(calls.last, projects.id);
+      expect(cursors.last, 'checkpoint-3');
+
+      final manager = mailboxStore as StudioMailCacheManagerStore;
+      await manager.saveCachePolicy(
+        const MailCachePolicy(
+          maxMessages: 50,
+          maxBytes: 16 * 1024 * 1024,
+          automaticDownload: false,
+        ),
+      );
+      await refresh(363);
+      expect(calls, hasLength(5));
+    },
+  );
+
+  test(
     'native IMAP history resumes after an interrupted pass and a reopen',
     () async {
       final mailbox = MailMailbox(

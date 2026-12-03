@@ -1558,8 +1558,17 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           if (!discoverHistory || !current()) return;
           final session = MailAccountSession(loader.account);
           try {
-            await _offlineHistory.advance(
+            await _offlineHistory.advanceAfterRefresh(
               mailbox: mailbox,
+              availableFolders: [
+                for (final folder in _mailboxes)
+                  if (!folder.isNotSelectable)
+                    MailMailbox(
+                      id: MailMailboxId(folder.path, account: loader.account),
+                      displayName: folder.name,
+                      isInbox: folder.isInbox,
+                    ),
+              ],
               session: session,
               store: capture.store,
               openProvider: loader.openOfflineProvider,

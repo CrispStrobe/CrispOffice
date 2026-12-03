@@ -11,10 +11,85 @@ final class StudioMailOfflineHistory {
   static const _pageSize = 24;
   static const _bodyLimit = 4;
   MailCancellationSource? _active;
-  MailMailboxId? _folder;
-  DateTime? _retryAt;
+  MailAccountId? _account;
+  String? _lastOtherFolder;
+  final _folderRetry = <MailMailboxId, DateTime>{};
+  DateTime? _accountRetry;
+  int _cancellationRevision = 0;
 
-  void cancel() => _active?.cancel(MailCancellationReason.accountChanged);
+  void cancel() {
+    _cancellationRevision++;
+    _active?.cancel(MailCancellationReason.accountChanged);
+  }
+
+  /// Keep the current folder's normal prefetch and advance at most one other
+  /// configured folder per refresh, rotating through the current catalog.
+  Future<void> advanceAfterRefresh({
+    required MailMailbox mailbox,
+    required Iterable<MailMailbox> availableFolders,
+    required MailAccountSession session,
+    required StudioMailMailboxStore store,
+    required MailProvider Function() openProvider,
+    required bool Function() isCurrent,
+    Future<void> Function()? prefetchCurrent,
+    DateTime Function()? clock,
+  }) async {
+    final revision = _cancellationRevision;
+    bool current() =>
+        revision == _cancellationRevision && !session.isDisposed && isCurrent();
+    final now = clock ?? DateTime.now;
+    final handled = await advance(
+      mailbox: mailbox,
+      session: session,
+      store: store,
+      openProvider: openProvider,
+      isCurrent: current,
+      clock: now,
+    );
+    if (!current() || _isBackingOff(now())) return;
+    if (!handled && prefetchCurrent != null) await prefetchCurrent();
+    if (!current() ||
+        session.account != store.account ||
+        store is! StudioMailOfflineScanStore ||
+        _isBackingOff(now())) {
+      return;
+    }
+
+    try {
+      final configured = await (store as StudioMailOfflineScanStore)
+          .listAutomaticOfflineFolders();
+      if (!current()) return;
+      final catalog = {
+        for (final folder in availableFolders)
+          if (folder.id.account == store.account) folder.id: folder,
+      };
+      final today = now();
+      // Resolve saved rules through the provider catalog. Rules may outlive
+      // their folders and cannot on their own authorize a network request.
+      final eligible = [
+        for (final id in configured)
+          if (id != mailbox.id && !_isBackingOff(today, mailbox: id))
+            if (catalog[id] case final folder?) folder,
+      ]..sort((a, b) => a.id.value.compareTo(b.id.value));
+      if (eligible.isEmpty) return;
+      final last = _lastOtherFolder;
+      final next = eligible.firstWhere(
+        (folder) => last == null || folder.id.value.compareTo(last) > 0,
+        orElse: () => eligible.first,
+      );
+      _lastOtherFolder = next.id.value;
+      await advance(
+        mailbox: next,
+        session: session,
+        store: store,
+        openProvider: openProvider,
+        isCurrent: current,
+        clock: now,
+      );
+    } on Object {
+      // The account remains readable while its optional offline store closes.
+    }
+  }
 
   /// Returns false when this folder uses the ordinary Inbox policy instead.
   Future<bool> advance({
@@ -52,18 +127,19 @@ final class StudioMailOfflineHistory {
       if (mailbox.id.account != sync.account || lease.account != sync.account) {
         return true;
       }
+      if (_account != sync.account) {
+        _account = sync.account;
+        _lastOtherFolder = null;
+        _folderRetry.clear();
+        _accountRetry = null;
+      }
+      final today = now();
+      _folderRetry.removeWhere((_, retryAt) => !today.isBefore(retryAt));
       final rule = await folders.loadFolderOfflinePolicy(mailbox.id);
       check();
       if (rule == MailFolderOfflinePolicy.accountDefault) return false;
       if (rule == MailFolderOfflinePolicy.manual) return true;
-      if (_folder != mailbox.id) {
-        _folder = mailbox.id;
-        _retryAt = null;
-      }
-      final today = now();
-      if (_retryAt case final retryAt? when today.isBefore(retryAt)) {
-        return true;
-      }
+      if (_isBackingOff(today, mailbox: mailbox.id)) return true;
 
       final policy = await manager.loadCachePolicy();
       check();
@@ -94,7 +170,7 @@ final class StudioMailOfflineHistory {
             problem.code == MailProblemCode.permissionDenied) {
           return false;
         }
-        _delay(problem, now());
+        _delay(mailbox.id, problem, now());
         return true;
       }
 
@@ -151,7 +227,7 @@ final class StudioMailOfflineHistory {
           if (download.problem case final problem?
               when problem.code != MailProblemCode.quotaExceeded ||
                   problem.retryAfter != null) {
-            _delay(problem, now());
+            _delay(mailbox.id, problem, now());
             examined--; // Retry a transient failure at the next eligible pass.
             break;
           }
@@ -173,7 +249,7 @@ final class StudioMailOfflineHistory {
     } on MailCancelled {
       return true;
     } on Object {
-      _retryAt = now().add(const Duration(minutes: 1));
+      _folderRetry[mailbox.id] = now().add(const Duration(minutes: 1));
       return true;
     } finally {
       cancellation.cancel(MailCancellationReason.disposed);
@@ -181,12 +257,19 @@ final class StudioMailOfflineHistory {
     }
   }
 
-  void _delay(MailProblem problem, DateTime now) {
+  bool _isBackingOff(DateTime now, {MailMailboxId? mailbox}) {
+    final accountRetry = _accountRetry;
+    final folderRetry = _folderRetry[mailbox];
+    return (accountRetry != null && now.isBefore(accountRetry)) ||
+        (folderRetry != null && now.isBefore(folderRetry));
+  }
+
+  void _delay(MailMailboxId mailbox, MailProblem problem, DateTime now) {
     final delay = problem.retryAfter;
-    _retryAt = now.add(
-      delay != null && delay > Duration.zero
-          ? delay
-          : const Duration(minutes: 1),
-    );
+    if (delay != null && delay > Duration.zero) {
+      _accountRetry = now.add(delay);
+    } else {
+      _folderRetry[mailbox] = now.add(const Duration(minutes: 1));
+    }
   }
 }

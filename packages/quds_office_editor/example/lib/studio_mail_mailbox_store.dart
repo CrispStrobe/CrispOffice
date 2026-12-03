@@ -57,6 +57,7 @@ abstract interface class StudioMailFolderOfflineStore {
 }
 
 abstract interface class StudioMailOfflineScanStore {
+  Future<List<MailMailboxId>> listAutomaticOfflineFolders();
   Future<int> loadOfflineScanOffset(MailMailboxId mailbox);
   Future<void> saveOfflineScanOffset(
     MailMailboxId mailbox,
@@ -877,6 +878,11 @@ final class SqliteStudioMailMailboxStore
     _checkOfflineFolder(mailbox);
     return _value(await _repository.loadFolderOfflineCoverage(mailbox));
   });
+
+  @override
+  Future<List<MailMailboxId>> listAutomaticOfflineFolders() => _serialize(
+    () async => _value(await _repository.listAutomaticOfflineFolders(account)),
+  );
 
   @override
   Future<int> loadOfflineScanOffset(MailMailboxId mailbox) =>

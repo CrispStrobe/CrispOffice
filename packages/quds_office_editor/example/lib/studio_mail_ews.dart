@@ -2092,13 +2092,16 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
     final lease = session.begin();
     final generation = _mailboxGeneration;
+    final viewGeneration = _mailboxViewGeneration;
     bool current() =>
         _current(provider, lease) &&
         widget.inboxActive &&
         !_dialogOpen &&
         _mailboxGeneration == generation &&
+        _mailboxViewGeneration == viewGeneration &&
         _mailbox?.id == mailbox.id &&
         identical(_mailboxCapture, capture);
+    if (!current()) return;
     if (_offlinePass case final pending?) {
       if (discoverHistory && !_queuedOfflineHistory) {
         _queuedOfflineHistory = true;
@@ -2136,29 +2139,29 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       return connection;
     }
 
+    Future<void> prefetch() => capture.prefetchBodies(
+      headers,
+      (identity, budget, bodyLease) =>
+          open().fetchMessage(identity, budget: budget, lease: bodyLease),
+      mailbox: scope,
+    );
+
     late final Future<void> pass;
     pass =
-        () async {
-          if (discoverHistory &&
-              await _offlineHistory.advance(
-                mailbox: scope,
-                session: session,
-                store: capture.store,
-                openProvider: open,
-                isCurrent: current,
-              )) {
-            return;
-          }
-          if (!current()) return;
-          await capture.prefetchBodies(
-            headers,
-            (identity, budget, bodyLease) =>
-                open().fetchMessage(identity, budget: budget, lease: bodyLease),
-            mailbox: scope,
-          );
-        }().whenComplete(() {
-          if (identical(_offlinePass, pass)) _offlinePass = null;
-        });
+        (discoverHistory
+                ? _offlineHistory.advanceAfterRefresh(
+                    mailbox: scope,
+                    availableFolders: _mailboxes,
+                    session: session,
+                    store: capture.store,
+                    openProvider: open,
+                    isCurrent: current,
+                    prefetchCurrent: prefetch,
+                  )
+                : prefetch())
+            .whenComplete(() {
+              if (identical(_offlinePass, pass)) _offlinePass = null;
+            });
     _offlinePass = pass;
     unawaited(pass);
   }
@@ -3734,6 +3737,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                     MailProblemCode.unavailable,
                   );
                 }
+                _offlineHistory.cancel();
                 _mailboxCapture?.cancelBodyPrefetch();
                 return mailbox.clearCache();
               },

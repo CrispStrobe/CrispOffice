@@ -52,13 +52,16 @@ connection under the connected account's OAuth session. Account settings
 show the last successful Inbox check and indicate a failed check.
 
 For an explicit date range or All dates, IMAP, Exchange EWS, Gmail and
-Microsoft 365 can also discover older messages in the currently open folder.
-A successful Inbox check or same-folder refresh can commit one history page
-of up to 24 headers and try up to four missing bodies. Discovery can save older headers in the local
-folder list. The chosen date range decides which bodies are downloaded.
-The sync checkpoint and body scan position resume after reconnect or restart.
-Completed bodies are skipped, and changing the folder's age rule resets the
-body scan position.
+Microsoft 365 discover older messages after a successful Inbox check or
+same-folder refresh. Each pass handles the open folder and up to one other
+configured folder. The other folders take turns and can be downloaded even
+when they have never been opened in the current connection. Saved rules apply
+to folders in the connected account's mailbox list.
+
+Each folder pass can commit up to 24 headers and try up to four missing bodies.
+The date range controls which bodies are downloaded. The sync checkpoint and
+body scan position resume after reconnect or restart. Completed bodies are
+skipped, and changing a folder's age rule resets its body scan position.
 Switching folder or opening the explicit Offline Mail workflow retires the
 current history pass. The browse window and open reader keep their own state.
 IMAP history opens a separate connection for each request and checkpoints
@@ -132,9 +135,7 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Extend history discovery to configured folders the user has not opened in
-   the current connection. Continue explicit page downloads after
-   the dialog closes and persist their queue across restart. Surface automatic
+2. Continue explicit page downloads after the dialog closes and persist their queue across restart. Surface automatic
    body-download coverage and backoff in the workspace, and keep the last
    successful Inbox check across reconnects.
 3. Add account/folder-wide indexed queries with coverage and deduplication,
