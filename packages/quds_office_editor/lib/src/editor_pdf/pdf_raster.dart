@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:quds_office_engine/pdf_file.dart';
 
 /// Decodes PDF image XObjects for [ui.Canvas] (JPEG, PNG, or raw RGB).
 abstract final class PdfRaster {
   static const _maxImagePixels = 32 * 1024 * 1024;
+  static const _workerPixelThreshold = 512 * 512;
+  static Future<void> _rawPixelWorker = Future<void>.value();
 
   /// Invokes [onReady] when a viewer image decodes successfully.
   static void decode(PdfDrawImage op, void Function(ui.Image image) onReady) {
@@ -44,23 +47,43 @@ abstract final class PdfRaster {
     if (op.bytes.length < count * (op.hasAlpha ? 4 : 3)) {
       throw const FormatException('Incomplete PDF image pixels');
     }
-    if (op.hasAlpha) {
+    final pixels = (bytes: op.bytes, count: count, hasAlpha: op.hasAlpha);
+    final Uint8List rgba;
+    if (!kIsWeb && count >= _workerPixelThreshold) {
+      // Scans can require tens of megabytes of pixel conversion. Serialize
+      // large jobs to limit concurrent buffer copies when a page loads images.
+      final work = _rawPixelWorker.then(
+        (_) => compute(_convertRawPixels, pixels, debugLabel: 'PDF raw pixels'),
+      );
+      _rawPixelWorker = work.then<void>((_) {}, onError: (Object _) {});
+      rgba = await work;
+    } else {
+      rgba = _convertRawPixels(pixels);
+    }
+    return _decodeRaw(rgba, width, height);
+  }
+
+  static Uint8List _convertRawPixels(
+    ({Uint8List bytes, int count, bool hasAlpha}) pixels,
+  ) {
+    final (:bytes, :count, :hasAlpha) = pixels;
+    if (hasAlpha) {
       final rgba = Uint8List.fromList(
-        Uint8List.sublistView(op.bytes, 0, count * 4),
+        Uint8List.sublistView(bytes, 0, count * 4),
       );
       for (var i = 0; i < rgba.length; i += 4) {
         _premultiply(rgba, i, rgba[i + 3]);
       }
-      return _decodeRaw(rgba, width, height);
+      return rgba;
     }
     final rgba = Uint8List(count * 4);
     for (var i = 0, source = 0; i < rgba.length; i += 4, source += 3) {
-      rgba[i] = op.bytes[source];
-      rgba[i + 1] = op.bytes[source + 1];
-      rgba[i + 2] = op.bytes[source + 2];
+      rgba[i] = bytes[source];
+      rgba[i + 1] = bytes[source + 1];
+      rgba[i + 2] = bytes[source + 2];
       rgba[i + 3] = 255;
     }
-    return _decodeRaw(rgba, width, height);
+    return rgba;
   }
 
   static void _checkDimensions(int width, int height, int maxPixels) {

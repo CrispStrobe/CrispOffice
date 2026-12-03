@@ -942,7 +942,43 @@ cross-platform renderer remain open.
   decoding before storing a page.
 - Scroll regression tests use a 4,096-page document in both stack directions.
   The Studio demo test samples all three page 7 gradients in the main view and
-  thumbnail. Measure native frame times next with long and image-heavy PDFs.
+  thumbnail.
+- Native PDF raster decoding converts large raw RGB and RGBA images on a worker
+  isolate. The viewer can paint and respond to scroll events while scans decode.
+  Conversion jobs run one at a time to bound simultaneous pixel buffer copies.
+
+#### Scroll timing for scanned pages
+
+```bash
+cd packages/quds_office_editor
+QUDS_PDF_SCROLL_BENCHMARK=1 flutter test --no-pub \
+  test/pdf_scroll_benchmark_test.dart --concurrency=1 -r expanded
+```
+
+The offscreen Flutter harness scrolls a 760 × 540 viewport across 29 pages of
+1,600 × 2,200 raw image pixels alternating RGB and RGBA. It warms up the first
+five pages and measures twelve cold frames of each format. It then measures
+sixty precise scroll frames within the last page after eight warm-up events.
+The `PDF_SCROLL_BENCHMARK` JSON line reports microsecond percentiles for input
+dispatch through the first painted frame, time until a decoded page raster is
+painted, and offscreen image readback. Run the same harness in a baseline
+checkout to compare revisions and repeat runs to account for machine load.
+
+On an Apple M1 with macOS 26.2 and Flutter 3.50.1, the median of three run
+medians compared with `f6d944823` was:
+
+| Metric | Baseline | Worker conversion |
+|---|---:|---:|
+| Cold RGB input through paint | 23.291 ms | 3.349 ms |
+| Cold RGBA input through paint | 22.736 ms | 3.747 ms |
+| Cold decoded page raster ready | 196.197 ms | 188.619 ms |
+| Cached-page input through paint | 1.631 ms | 1.237 ms |
+| Cached-page offscreen readback | 6.481 ms | 6.428 ms |
+
+The main gain is first-frame responsiveness during scan loading. Completing and
+presenting a new decoded page raster still takes around 190 ms in this workload.
+These are debug Flutter engine measurements with simulated frame intervals.
+Native macOS screen presentation and GPU frame pacing remain open.
 
 ---
 
