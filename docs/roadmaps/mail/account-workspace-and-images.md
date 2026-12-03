@@ -16,6 +16,8 @@ and [HTML reader](html-rendering.md) describe their current implementations.
 - Native Studio groups Mail, Calendar and Tasks in one app-bar menu. Each
   view keeps its own ribbon and account selector. Account Settings lists
   configured routes and supports a startup default per service.
+- Calendar defaults to Month and restores the last range chosen from the
+  ribbon. Opening an individual day from the month grid keeps the saved range.
 - Calendar and Tasks can use a verified Mail Exchange session while it is
   connected, or reopen a Mail Exchange route with its explicitly saved
   sign-in. Calendar includes the first calendar for newly discovered
@@ -28,6 +30,9 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   **Connect with saved password**. Existing shared Calendar/Tasks routes
   can still reuse their own credentials. The local Mail directory stores
   only routing data and account identity.
+- To, Cc and Bcc suggest recent contacts from the active account's retained
+  mailbox views, Sent headers, and accepted Outbox records. The composer
+  loads a bounded local sample once and filters it as the recipient changes.
 - The rich reader admits CID images from supported message attachments.
   Remote images require an explicit load action. The host owns the bounded
   request and cancels it when its reader is retired.

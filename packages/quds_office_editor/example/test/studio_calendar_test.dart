@@ -68,6 +68,44 @@ final class _ExchangeDirectory implements StudioMailLocalAccountStore {
 
 void main() {
   _writeWorkflow();
+  testWidgets(
+    'Calendar opens in Month and remembers an explicit Week selection',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => InMemorySecureStorage(),
+      );
+      addTearDown(storage.dispose);
+      Widget calendar() => MaterialApp(
+        home: StudioCalendarPage(
+          title: 'Calendar',
+          chromeBuilder: (_) => const SizedBox.shrink(),
+          openConnections: () {},
+          credentialStorage: storage,
+        ),
+      );
+      await tester.pumpWidget(calendar());
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Range: Month'), findsOneWidget);
+      expect(find.byTooltip('Next month'), findsOneWidget);
+      await tester.tap(find.byTooltip('Range: Month'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Week'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Range: Week'), findsOneWidget);
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getString(studioCalendarPeriodPreferenceKey), 'week');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(calendar());
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Range: Week'), findsOneWidget);
+      expect(find.byTooltip('Next week'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test(
     'Organizer reuses the saved Mail authentication and honors credential removal',
     () async {
@@ -200,7 +238,9 @@ void main() {
   testWidgets('Calendar reads the saved Tasks DAV account and shows its events', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      studioCalendarPeriodPreferenceKey: StudioCalendarPeriod.week.name,
+    });
     final vault = InMemorySecureStorage();
     await _seedDav(vault);
     final storage = StudioCredentialStorage(
@@ -300,6 +340,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(StudioCalendarGrid), findsNothing);
     expect(reports, hasLength(4));
+    await tester.tap(find.byTooltip('Show grid'));
+    await tester.pumpAndSettle();
+    final grid = tester.widget<StudioCalendarGrid>(
+      find.byType(StudioCalendarGrid),
+    );
+    grid.openDay(DateTime(2026, 12, 14));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Range: Day'), findsOneWidget);
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString(studioCalendarPeriodPreferenceKey), 'month');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

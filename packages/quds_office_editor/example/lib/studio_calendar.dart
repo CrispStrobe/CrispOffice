@@ -15,6 +15,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav_native.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'credentials/utils/async_lock.dart';
 import 'studio_live_productivity.dart';
@@ -29,6 +30,9 @@ import 'studio_mail_local_accounts.dart';
 import 'studio_organizer_exchange.dart';
 import 'studio_productivity_accounts.dart';
 import 'studio_strings.dart';
+
+const studioCalendarPeriodPreferenceKey = 'studio.calendar.range.v1';
+final _calendarPeriodPreferences = AsyncLock();
 
 Widget buildStudioCalendar(
   String title,
@@ -170,7 +174,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   CalDavAgenda? _agenda;
   final _search = TextEditingController();
   late DateTime _anchor = _day(widget.initialDate ?? DateTime.now());
-  StudioCalendarPeriod _period = StudioCalendarPeriod.week;
+  StudioCalendarPeriod _period = StudioCalendarPeriod.month;
+  bool _periodLoaded = false;
   bool _grid = false;
 
   DateTime get _start => _period.start(_anchor);
@@ -238,7 +243,53 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     _storage.addListener(_reload);
     studioProductivityAccountChanges.addListener(_accountsChanged);
     studioOrganizerExchangeChanges.addListener(_accountsChanged);
-    unawaited(_reload());
+    unawaited(_restorePeriod());
+  }
+
+  Future<void> _restorePeriod() async {
+    String? saved;
+    try {
+      saved = await _calendarPeriodPreferences.synchronized(() async {
+        final preferences = await SharedPreferences.getInstance();
+        return preferences.getString(studioCalendarPeriodPreferenceKey);
+      });
+    } on Object {
+      // Calendar remains available with its default view.
+    }
+    if (!mounted) return;
+    _period =
+        StudioCalendarPeriod.values
+            .where((period) => period.name == saved)
+            .firstOrNull ??
+        StudioCalendarPeriod.month;
+    _periodLoaded = true;
+    await _reload();
+  }
+
+  void _selectPeriod(StudioCalendarPeriod period) {
+    unawaited(_savePeriod(period));
+    if (_period == period) return;
+    _period = period;
+    unawaited(_reload(rediscover: false));
+  }
+
+  Future<void> _savePeriod(StudioCalendarPeriod period) async {
+    try {
+      final saved = await _calendarPeriodPreferences.synchronized(() async {
+        final preferences = await SharedPreferences.getInstance();
+        return preferences.setString(
+          studioCalendarPeriodPreferenceKey,
+          period.name,
+        );
+      });
+      if (saved) return;
+    } on Object {
+      // The selected range still applies for this session.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('Calendar range could not be saved.')),
+    );
   }
 
   void _accountsChanged() {
@@ -336,6 +387,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   }
 
   Future<void> _reload({bool rediscover = true}) async {
+    if (!_periodLoaded || !mounted) return;
     final generation = ++_generation;
     final revision = _storage.revision;
     bool current() =>
@@ -1700,13 +1752,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                             command(
                               option.icon,
                               option.label,
-                              _busy
-                                  ? null
-                                  : () {
-                                      if (_period == option) return;
-                                      _period = option;
-                                      unawaited(_reload(rediscover: false));
-                                    },
+                              _busy ? null : () => _selectPeriod(option),
                               selected: option == _period,
                             ),
                         ],
