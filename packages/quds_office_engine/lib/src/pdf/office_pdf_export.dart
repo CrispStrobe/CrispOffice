@@ -2306,6 +2306,18 @@ abstract final class OfficePdfExport {
         options.paperOverride == null;
     final snapWidthFitOrigin =
         fit && authoredFit && calibri1495Grid && fitWidth > 0 && fitHeight == 0;
+    final cachedCalibriPortraitFitRows =
+        authoredFit &&
+        calibri11Grid &&
+        gridDefault == 14 &&
+        setup?.paperSize == 9 &&
+        setup?.orientation == SmlPageOrientation.portrait &&
+        fitWidth == 1 &&
+        fitHeight == 1 &&
+        !rtl &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null;
     final snapScaledChartGrid =
         snapWidthFitOrigin ||
         (useGridOrigin &&
@@ -3535,6 +3547,11 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (cachedCalibriPortraitFitRows &&
+          automaticHeight &&
+          sheet.rows[row]?.nativeBaselineDescentPx != null) {
+        return (points + 1e-9).floorToDouble();
+      }
       if ((widthFittedArialGrid || scaledArialProseGrid) &&
           explicitHeight &&
           pixels > 0) {
@@ -4557,6 +4574,11 @@ abstract final class OfficePdfExport {
             if (template.isEmpty) continue;
             final useScaledBand =
                 usesArialPageGrid && (footer ? slot == 2 : slot == 0);
+            final fittedLeftHeader =
+                cachedCalibriPortraitFitRows &&
+                hf?.scaleWithDocument == true &&
+                !footer &&
+                slot == 0;
             var lines = _sheetPrintLines(
               template,
               initial,
@@ -4567,7 +4589,8 @@ abstract final class OfficePdfExport {
               pageCount: totalPages,
               printTime: printTime,
               locale: book.formulaLocale ?? 'en_US',
-              nativeStyleNames: nativeArialPageBands || useScaledBand,
+              nativeStyleNames:
+                  nativeArialPageBands || useScaledBand || fittedLeftHeader,
             );
             final usesArial10 = lines
                 .expand((line) => line)
@@ -4585,6 +4608,11 @@ abstract final class OfficePdfExport {
                 textScale < 1;
             final scaledRightFooter = useScaledBand && footer && usesArial10;
             final scaledLeftHeader = useScaledBand && !footer;
+            final fittedArialHeader =
+                fittedLeftHeader &&
+                lines
+                    .expand((line) => line)
+                    .every((run) => run.style.family?.toLowerCase() == 'arial');
             final fittedRightHeader =
                 singlePageArialLandscapeFit &&
                 usesArialPageGrid &&
@@ -4634,6 +4662,7 @@ abstract final class OfficePdfExport {
                     nativeArialPageBands ||
                     scaledRightFooter ||
                     scaledLeftHeader ||
+                    fittedArialHeader ||
                     independentFooter
                 ? textScale
                 : null;
@@ -4661,6 +4690,19 @@ abstract final class OfficePdfExport {
               y =
                   ((edge / textScale).floor() + inset) * textScale +
                   heights.first;
+            }
+            if (fittedArialHeader) {
+              final first = lines.first.firstOrNull;
+              final face = pack.fontFor(
+                0x41,
+                family: first?.style.family,
+                italic: first?.style.italic ?? false,
+                weight: first?.style.bold == true ? 700 : 400,
+              );
+              final size = heights.first / textScale;
+              final ascent =
+                  face?.unitsToPoints(face.ascender, size) ?? size * .9;
+              y = ((edge / textScale).floor() + ascent.ceil()) * textScale;
             }
             for (final (index, line) in lines.indexed) {
               final widths = [
@@ -4720,6 +4762,8 @@ abstract final class OfficePdfExport {
                   ? ((headerLeft / textScale).floor() +
                             (textScale == 1 ? 1 : 0)) *
                         textScale
+                  : fittedArialHeader
+                  ? (headerLeft.floor() / textScale).ceil() * textScale
                   : nativeArialPageBands
                   ? textScale *
                         switch (slot) {
@@ -4753,7 +4797,7 @@ abstract final class OfficePdfExport {
                                 (lines.length - index - 1) * 13 -
                                 2) *
                             textScale
-                      : scaledLeftHeader
+                      : scaledLeftHeader || fittedArialHeader
                       ? y
                       : y + heights[index],
                   run.style.size * textScale,
@@ -4767,6 +4811,8 @@ abstract final class OfficePdfExport {
               }
               y += scaledLeftHeader
                   ? nativeLineAdvance(heights[index] / textScale) * textScale
+                  : fittedArialHeader
+                  ? (heights[index] * lineStep / textScale).round() * textScale
                   : heights[index] * lineStep;
             }
           }

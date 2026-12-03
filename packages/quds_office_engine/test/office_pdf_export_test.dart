@@ -4791,6 +4791,40 @@ void main() {
     }
   });
 
+  test('fitted portrait rows keep their cached whole-point heights', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Portrait', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, fitToPage: true)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14)
+      ..setColumnWidth(0, 900);
+    for (final (row, cell) in ['X', 'Y'].indexed) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(15.5),
+        automatic: true,
+      );
+      sheet.row(row).nativeBaselineDescentPx = .35;
+      sheet.cell(SmlCellRef(0, row)).value = cell;
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    expect(marks.map((mark) => mark.text), ['X', 'Y']);
+    final scale = marks.first.size / 11;
+    expect(scale, lessThan(1));
+    expect(marks.last.y - marks.first.y, closeTo(15 * scale, .001));
+  });
+
   test('fitted Calibri landscape projects rows, borders, and footer', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
