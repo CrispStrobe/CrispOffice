@@ -507,9 +507,16 @@ extension StudioMailFeedback on StudioStrings {
     'Als ungelesen markieren',
     'وضع علامة كغير مقروء',
   );
-  String get ewsFlag => _mailText('Flag', 'Kennzeichnen', 'وضع علامة');
-  String get ewsUnflag =>
-      _mailText('Remove flag', 'Kennzeichnung entfernen', 'إزالة العلامة');
+  String get ewsFlag => _mailText(
+    'Flag this message for follow-up',
+    'Nachricht zur Nachverfolgung kennzeichnen',
+    'وضع علامة متابعة على الرسالة',
+  );
+  String get ewsUnflag => _mailText(
+    'Remove follow-up flag from this message',
+    'Kennzeichnung dieser Nachricht entfernen',
+    'إزالة علامة المتابعة من الرسالة',
+  );
   String get ewsMove =>
       _mailText('Move to folder', 'In Ordner verschieben', 'نقل إلى مجلد');
   String get ewsDelete => _mailText(

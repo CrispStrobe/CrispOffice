@@ -327,6 +327,6 @@ void main() {
     expect(find.text('Load external image'), findsOneWidget);
     await tester.tap(find.text('Load external image'));
     expect(loaded, 1);
-    expect(find.byKey(const ValueKey('mail-copy')), findsNothing);
+    expect(find.byKey(const ValueKey('mail-copy')), findsOneWidget);
   });
 }

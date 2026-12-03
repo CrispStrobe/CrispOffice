@@ -199,6 +199,178 @@ void main() {
     },
   );
 
+  testWidgets(
+    'address lines stay compact and copy full addresses from the dialog',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(380, 650));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const addresses = [
+        MailAddress(
+          'first@example.test',
+          displayName: 'First recipient with a long display name',
+        ),
+        MailAddress('second@example.test', displayName: 'Second recipient'),
+      ];
+      final bytes = MailBytes(
+        utf8.encode('From: sender@example.test\r\n\r\nBody.'),
+      );
+      final controller = MailReaderController(
+        result: MailParseResult(
+          status: MailParseStatus.complete,
+          message: MailMessage(
+            raw: bytes,
+            envelope: MailEnvelope(subject: 'Long address list', to: addresses),
+            body: const MailBody(plainText: 'Body.'),
+          ),
+        ),
+      );
+      addTearDown(controller.dispose);
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(_app(MailMessageView(controller: controller)));
+      final addressLine = tester.widget<Text>(
+        find.byKey(const ValueKey('mail-metadata-to')),
+      );
+      expect(addressLine.maxLines, 1);
+      expect(addressLine.overflow, TextOverflow.ellipsis);
+      expect(
+        find.byTooltip(
+          'First recipient with a long display name <first@example.test>, '
+          'Second recipient <second@example.test>',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-open-to')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectableText), findsNWidgets(2));
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-copy-1')));
+      expect(copied, ['second@example.test']);
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-copy-all')));
+      expect(copied, [
+        'second@example.test',
+        'first@example.test, second@example.test',
+      ]);
+      controller.replaceResult(mailFixture());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-copy-all')));
+      expect(copied, hasLength(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'one attachment shows a compact tile without repeated inventory',
+    (tester) async {
+      final attachment = byteAttachment(mediaType: 'application/pdf');
+      final controller = MailReaderController(
+        result: mailFixture(
+          plainText: 'Attachments:\nThe writer included this heading.',
+          attachments: [attachment],
+        ),
+        includeHeaders: false,
+      );
+      addTearDown(controller.dispose);
+      final opened = <MailAttachment>[], saved = <MailAttachment>[];
+      await tester.pumpWidget(
+        _app(
+          MailMessageView(
+            controller: controller,
+            onOpenAttachment: (part) async => opened.add(part),
+            onSaveAttachment: (part) async => saved.add(part),
+            onSaveAllAttachments: (_) async {},
+          ),
+        ),
+      );
+      expect(find.byType(ExpansionTile), findsNothing);
+      expect(find.text('Attachments (1)'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('mail-attachment-count')),
+        findsOneWidget,
+      );
+      expect(find.text('original.bin'), findsOneWidget);
+      expect(find.text('4 bytes'), findsOneWidget);
+      expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
+      expect(
+        find.byTooltip('original.bin\napplication/pdf · 4 bytes'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('mail-attachment-save-all')),
+        findsNothing,
+      );
+      expect(
+        controller.decodedText.trim(),
+        'Attachments:\nThe writer included this heading.',
+      );
+      await tester.tap(find.byKey(const ValueKey('mail-attachment-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mail-attachment-save-0')));
+      await tester.pumpAndSettle();
+      expect(opened, [attachment]);
+      expect(saved, [attachment]);
+    },
+  );
+
+  testWidgets('attachment tiles adapt from three columns to two and one', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final attachments = [
+      for (var index = 0; index < 3; index++)
+        byteAttachment(partPath: '1.${index + 2}'),
+    ];
+    final controller = MailReaderController(
+      result: mailFixture(attachments: attachments),
+    );
+    addTearDown(controller.dispose);
+    final batches = <List<MailAttachment>>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          onOpenAttachment: (_) async {},
+          onSaveAttachment: (_) async {},
+          onSaveAllAttachments: (parts) async => batches.add(parts),
+        ),
+      ),
+    );
+    double row(int index) => tester
+        .getTopLeft(find.byKey(ValueKey('mail-attachment-tile-$index')))
+        .dy;
+    expect(row(0), row(1));
+    expect(row(1), row(2));
+    await tester.tap(find.byKey(const ValueKey('mail-attachment-save-all')));
+    await tester.pumpAndSettle();
+    expect(batches, [attachments]);
+
+    await tester.binding.setSurfaceSize(const Size(600, 700));
+    await tester.pumpAndSettle();
+    expect(row(0), row(1));
+    expect(row(2), greaterThan(row(1)));
+
+    await tester.binding.setSurfaceSize(const Size(340, 700));
+    await tester.pumpAndSettle();
+    expect(row(1), greaterThan(row(0)));
+    expect(row(2), greaterThan(row(1)));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows envelope metadata and opens raw headers', (tester) async {
     final raw = utf8.encode(
       'From: Alice <alice@example.test>\r\n'
@@ -341,10 +513,12 @@ void main() {
         'original.bin',
       );
       await tester.pumpAndSettle();
-      expect(controller.searchMatches, hasLength(1));
+      expect(controller.searchMatches, isEmpty);
+      expect(controller.attachmentSearchMatches, [0]);
       expect(find.text('1 match'), findsOneWidget);
       await tester.tap(find.byTooltip('Next match (F3)'));
       await tester.pumpAndSettle();
+      expect(controller.activeSearchAttachment, 0);
       expect(controller.selectedText, 'original.bin');
       await tester.pumpWidget(const SizedBox());
       controller.dispose();

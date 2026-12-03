@@ -87,8 +87,12 @@ class MailReaderLabels {
   String get inspectHeaders => 'Inspect headers';
   String get headers => 'Message headers';
   String get copyHeaders => 'Copy headers';
+  String get copyAddress => 'Copy address';
+  String get copyAllAddresses => 'Copy all';
   String get headersUnavailable =>
       'Raw headers are unavailable for this message.';
+  String get messageFormat => 'Message format';
+  String get plainTextFormat => 'Plain text';
   String get showPlainText => 'Show plain text';
   String get showStaticHtml => 'Show formatted';
   String matches(int count, {required bool more}) =>

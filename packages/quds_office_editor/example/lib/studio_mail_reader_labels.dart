@@ -250,11 +250,25 @@ class StudioMailReaderLabels extends MailReaderLabels {
   String get copyHeaders =>
       _t('Copy headers', 'Kopfzeilen kopieren', 'نسخ الرؤوس');
   @override
+  String get copyAddress =>
+      _t('Copy address', 'Adresse kopieren', 'نسخ العنوان');
+
+  @override
+  String get copyAllAddresses => _t('Copy all', 'Alle kopieren', 'نسخ الكل');
+
+  @override
   String get headersUnavailable => _t(
     'Raw headers are unavailable for this message.',
     'Die Rohkopfzeilen dieser Nachricht sind nicht verfügbar.',
     'الرؤوس الخام غير متاحة لهذه الرسالة.',
   );
+  @override
+  String get messageFormat =>
+      _t('Message format', 'Nachrichtenformat', 'تنسيق الرسالة');
+
+  @override
+  String get plainTextFormat => _t('Plain text', 'Klartext', 'نص عادي');
+
   @override
   String get showPlainText =>
       _t('Show plain text', 'Als Text anzeigen', 'عرض النص العادي');

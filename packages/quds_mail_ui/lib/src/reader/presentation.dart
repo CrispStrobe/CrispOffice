@@ -106,7 +106,9 @@ MailReaderPresentation buildMailPresentation(
   MailReadBudget budget = const MailReadBudget(),
   MailReaderLabels labels = const MailReaderLabels(),
   bool preferHtml = true,
+  bool preferRtf = false,
   bool includeHeaders = true,
+  bool includeAttachmentSummary = true,
   bool externalImagePlaceholders = true,
   Iterable<MailInlineImage> externalImages = const [],
 }) {
@@ -229,7 +231,11 @@ MailReaderPresentation buildMailPresentation(
   }
   final body = message.body;
   var bodyBytes = 0;
-  for (final text in [body.plainText, body.html]) {
+  for (final text in [
+    body.plainText,
+    body.html,
+    if (body.rtfHtml != body.html) body.rtfHtml,
+  ]) {
     if (text == null) continue;
     final bytes = _utf8Length(text, budget.maxBodyBytes);
     bodyBytes += bytes;
@@ -251,7 +257,13 @@ MailReaderPresentation buildMailPresentation(
       );
     }
   }
-  final useHtml = body.html != null && (preferHtml || body.plainText == null);
+  final useRtf = preferRtf && body.rtfHtml != null;
+  final selectedMarkup = useRtf
+      ? body.rtfHtml
+      : preferHtml || body.plainText == null
+      ? body.html ?? body.rtfHtml
+      : null;
+  final useHtml = selectedMarkup != null;
   final builder = _Projection(
     budget,
     message.attachments,
@@ -296,12 +308,12 @@ MailReaderPresentation buildMailPresentation(
     }
     final bodyStart = builder.text.length;
     if (useHtml) {
-      builder.html(body.html!);
+      builder.html(selectedMarkup);
     } else {
       builder.add(body.plainText ?? labels.noBody);
     }
     final bodyEnd = builder.text.length;
-    if (message.attachments.isNotEmpty) {
+    if (includeAttachmentSummary && message.attachments.isNotEmpty) {
       builder.add('\n${labels.attachments}:\n', bold: true);
       for (final attachment in message.attachments) {
         builder.add(
@@ -325,7 +337,7 @@ MailReaderPresentation buildMailPresentation(
     diagnostics.addAll(builder.diagnostics);
     String? safeHtml;
     if (useHtml) {
-      final safe = sanitizeMailHtml(body.html!, budget: budget);
+      final safe = sanitizeMailHtml(selectedMarkup, budget: budget);
       safeHtml = safe.html;
       diagnostics.addAll(safe.diagnostics);
     }
@@ -339,7 +351,7 @@ MailReaderPresentation buildMailPresentation(
       usedHtml: useHtml,
       safeHtml: safeHtml,
       blockedResourceCount: builder.blocked,
-      remoteImageUrls: builder.remoteImageUrls,
+      remoteImageUrls: useRtf ? const [] : builder.remoteImageUrls,
     );
   } on _AdmissionFailure catch (failure) {
     return reject(
