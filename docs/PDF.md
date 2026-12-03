@@ -116,8 +116,8 @@ permission, choose the pages in preview and send an image-only job at up to
 150 DPI. The raster uses the page's rotated crop and physical dimensions,
 including /UserUnit. Print-layer usage and printable annotation appearances
 are applied to the preview and job. Preparation can be stopped between pages.
-The spool contains page images and generic job metadata. **Save As** keeps
-the original encryption. The vector spool requires full-quality permission.
+The spool contains page images and generic job metadata. The vector spool
+requires full-quality permission.
 Independently generated qpdf fixtures cover all three print permissions,
 including a rotated, cropped, two-page low-resolution PDF.
 [Adobe Acrobat printing permissions](https://helpx.adobe.com/acrobat/desktop/protect-documents/protect-with-passwords/restrict-printing-editing-and-copying-pdfs.html)
