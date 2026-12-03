@@ -4375,10 +4375,16 @@ abstract final class OfficePdfExport {
       if (!pictureToken.hasMatch(pictureTemplates[picture.slot] ?? '')) {
         continue;
       }
-      final raster = PdfImageCodec.decode(picture.part.readBytes());
-      if (raster == null) continue;
+      final source = PdfImageCodec.decode(picture.part.readBytes());
+      if (source == null) continue;
       final width = picture.width * headerFooterScale;
       final height = picture.height * headerFooterScale;
+      final thumbnail = PdfImageCodec.worksheetPrintThumbnail(
+        source,
+        widthPoints: width,
+        heightPoints: height,
+      );
+      final raster = thumbnail ?? source;
       final x = switch (picture.slot[0]) {
         'L' => headerLeft,
         'C' => (headerLeft + pageW - headerRight - width) / 2,
@@ -4397,6 +4403,7 @@ abstract final class OfficePdfExport {
           bytes: raster.jpegBytes ?? raster.rgb,
           jpeg: raster.isJpeg,
           maskBytes: raster.alpha,
+          interpolate: thumbnail != null,
           colorProfile: raster.jpegBytes == null
               ? null
               : PdfImageCodec.jpegPrintColorProfile(raster.jpegBytes!),
@@ -5898,6 +5905,16 @@ abstract final class OfficePdfExport {
                       shown.number == null &&
                       (align == _TextAlign.auto || align == _TextAlign.left) &&
                       (clippedCalibriCell || clippedCalibriBand);
+                  final alignAccountingMinus =
+                      nativeNumeric &&
+                      !overflowHashes &&
+                      !rtl &&
+                      runs.single.text.startsWith('-') &&
+                      styles?.hasAccountingMinusSpaceFill(
+                            shown.number!,
+                            stored.styleIndex,
+                          ) ==
+                          true;
                   for (final run in runs) {
                     final start = runX;
                     final fragment =
@@ -5925,6 +5942,8 @@ abstract final class OfficePdfExport {
                     double? characterSpacing;
                     for (final codePoint
                         in (textWithLineFeeds ?? run.text).runes) {
+                      final accountingMinus =
+                          alignAccountingMinus && sourceOffset == 0;
                       if (sourceOffset == blankDigits?.offset) {
                         runX += digitSpacing;
                       }
@@ -5968,12 +5987,14 @@ abstract final class OfficePdfExport {
                             run.size /
                             1000;
                       }
-                      final x = runX;
+                      final glyphX = accountingMinus
+                          ? math.min(runX, x + 2 * scale)
+                          : runX;
                       runX += advance;
                       if (inkClip != null &&
                           !sink._sheetGlyphIntersects(
                             codePoint,
-                            x,
+                            glyphX,
                             advance,
                             inkClip,
                             size: run.size,
@@ -5984,11 +6005,11 @@ abstract final class OfficePdfExport {
                         continue;
                       }
                       if (fragment == null) {
-                        emit(codePoint, x, advance);
+                        emit(codePoint, glyphX, advance);
                       } else {
                         fragment.add((
                           codePoint: codePoint,
-                          x: x,
+                          x: glyphX,
                           advance: advance,
                         ));
                       }
@@ -6243,11 +6264,10 @@ abstract final class OfficePdfExport {
                       stored.fontSize == 10 &&
                       textVertical == SmlVAlign.top &&
                       rich.isEmpty;
-                  final centeredMixedArial =
+                  final mixedArial =
                       nativeScaledArialRows &&
                       native &&
                       wrap &&
-                      textVertical == SmlVAlign.center &&
                       rich.isNotEmpty &&
                       rich.every(
                         (run) =>
@@ -6255,6 +6275,12 @@ abstract final class OfficePdfExport {
                             run.baselineOffset == 0,
                       ) &&
                       rich.any((run) => run.size != rich.first.size);
+                  final centeredMixedArial =
+                      mixedArial && textVertical == SmlVAlign.center;
+                  final topMixedArial =
+                      mixedArial &&
+                      textVertical == SmlVAlign.top &&
+                      align == _TextAlign.right;
                   final inheritedArialCenter =
                       nativeArialColumnGrid &&
                       wrap &&
@@ -6414,6 +6440,20 @@ abstract final class OfficePdfExport {
                       family == 'arial' &&
                       stored.fontSize == 12 &&
                       styles?.bordersAt(stored.styleIndex)?.right != null;
+                  final narrowArialHeading =
+                      useGridOrigin &&
+                      scale < 1 &&
+                      setup.orientation == SmlPageOrientation.landscape &&
+                      native &&
+                      wrap &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      textVertical == SmlVAlign.top &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      stored.fontBold &&
+                      spanW < 5 * size &&
+                      styles?.bordersAt(stored.styleIndex)?.right != null;
                   // A capped rich paragraph can wrap beyond its printed
                   // height. Keep the top inset while its final lines clip.
                   final leadingBlankOrigin =
@@ -6468,6 +6508,7 @@ abstract final class OfficePdfExport {
                     lineBreakWidth:
                         inheritedArialCenter ||
                             borderedArialWrap ||
+                            narrowArialHeading ||
                             compactCalibriCaption
                         ? math.max(
                             1.0,
@@ -6514,6 +6555,7 @@ abstract final class OfficePdfExport {
                         scaledArialBottom ||
                         bandWrappedArial,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
+                    topMixedWorksheetMetrics: topMixedArial,
                     snapBitmapX: fittedTopLabel,
                     richRuns: plainUnderline
                         ? [plainLabelRun(stored, shown.text, size, color)]
@@ -6865,7 +6907,8 @@ abstract final class OfficePdfExport {
           );
           final topInset = nativeAnchor ? scale : 0.0;
           for (final frame in checkboxFrames) {
-            final width = frame.right - frame.left;
+            // Both the right and top anchor include their final print point.
+            final width = frame.right - frame.left + topInset;
             final height = frame.bottom - frame.top + topInset;
             final x = rtl
                 ? gridRight + bandOffset - frame.right
@@ -9537,6 +9580,7 @@ class _PageSink {
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
     bool centeredMixedWorksheetMetrics = false,
+    bool topMixedWorksheetMetrics = false,
     bool snapBitmapX = false,
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
@@ -9608,11 +9652,11 @@ class _PageSink {
           centeredMixedWorksheetMetrics &&
               cellBox != null &&
               nativeScale != null
-          ? _centeredWorksheetBaselines(
+          ? _worksheetMixedBaselines(
               lines,
               styles,
-              cellBox.height,
               nativeScale,
+              centeredHeight: cellBox.height,
             )
           : null;
       if (firstLineBaseline != null) {
@@ -9714,9 +9758,16 @@ class _PageSink {
               };
         }
       }
+      final topBaselines = topMixedWorksheetMetrics && nativeScale != null
+          ? _worksheetMixedBaselines(lines, styles, nativeScale)
+          : null;
+      final firstBaseline = cy;
       for (int i = 0; i < lines.length; i++) {
         final BrokenLine line = lines[i];
         if (mixedBaselines != null) cy = y + mixedBaselines[i];
+        if (topBaselines != null) {
+          cy = firstBaseline + topBaselines[i] - topBaselines.first;
+        }
         if (line.glyphs.isEmpty) {
           cy += advance;
           continue;
@@ -10129,12 +10180,12 @@ class _PageSink {
   static bool _needsAuthoredLtr(String text, int? baseLevel) =>
       baseLevel == 0 && !_letters.hasMatch(text);
 
-  List<double> _centeredWorksheetBaselines(
+  List<double> _worksheetMixedBaselines(
     List<BrokenLine> lines,
     List<_SheetLabelRun> styles,
-    double height,
-    double scale,
-  ) {
+    double scale, {
+    double? centeredHeight,
+  }) {
     final metrics = <_SheetLabelRun, ({int ascent, int descent, int gap})>{};
     ({int ascent, int descent, int gap}) measure(_SheetLabelRun style) {
       final face = pack.fontFor(
@@ -10184,7 +10235,9 @@ class _PageSink {
       );
     }
     final blockHeight = offsets.last + lineMetrics.last.descent;
-    final top = ((height / scale - blockHeight) / 2 + 1e-9).floor();
+    final top = centeredHeight == null
+        ? 0
+        : ((centeredHeight / scale - blockHeight) / 2 + 1e-9).floor();
     return [for (final baseline in offsets) (top + baseline) * scale];
   }
 

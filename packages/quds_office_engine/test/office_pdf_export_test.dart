@@ -1191,6 +1191,53 @@ void main() {
     },
   );
 
+  test('top-aligned print headings use the size of each wrapped line', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0" applyAlignment="1">
+    <alignment horizontal="right" vertical="top" wrapText="1"/>
+  </xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+      ..setColumnWidth(0, 100)
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(45));
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t>X\n</t></r>'
+      '<r><rPr><rFont val="Arial"/><sz val="8"/></rPr><t>Y\nZ</t></r>'
+      '</si></sst>',
+    );
+    sheet.cellA1('A1')
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0)
+      ..fontSize = 10
+      ..wrapText = true
+      ..horizontalAlign = SmlHAlign.right;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final marks = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark,
+    };
+    expect(marks['Y']!.size, closeTo(8 * .7, .001));
+    expect(marks['Z']!.y - marks['Y']!.y, closeTo(11 * .7, .001));
+  });
+
   test('authored worksheet justification stretches wrapped lines only', () {
     List<PdfDrawText> printMarks(String alignment) {
       final styles = SmlStyleSheet.parse('''
@@ -8628,6 +8675,47 @@ void main() {
     expect(euros, hasLength(2));
     expect(dashes[1].x - dashes[0].x, closeTo(8.4, .01));
     expect(euros[0].x, closeTo(euros[1].x, .01));
+  });
+
+  test('accounting space fill separates the minus sign from the amount', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="0;&#92;-* 0_x"/>
+    <numFmt numFmtId="165" formatCode="0;&#92;-0_x"/>
+  </numFmts>
+  <cellXfs count="2">
+    <xf numFmtId="164" applyNumberFormat="1"/>
+    <xf numFmtId="165" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup(scale: 70)
+      ..setColumnWidth(0, 120);
+    sheet.cellA1('A1')
+      ..value = -5
+      ..styleIndex = 0;
+    sheet.cellA1('A2')
+      ..value = -5
+      ..styleIndex = 1;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: face));
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final signs = marks.where((mark) => mark.text == '-').toList();
+    final digits = marks.where((mark) => mark.text == '5').toList();
+    expect(signs, hasLength(2));
+    expect(digits, hasLength(2));
+    expect(signs[0].x, lessThan(signs[1].x - 30));
+    expect(digits[0].x, closeTo(digits[1].x, .001));
   });
 
   test('native indent uses three Normal font spaces per level', () {

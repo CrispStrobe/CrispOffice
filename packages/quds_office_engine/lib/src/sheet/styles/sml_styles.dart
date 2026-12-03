@@ -548,6 +548,19 @@ class SmlStyleSheet {
     );
   }
 
+  static final _minusThenSpaceFill = RegExp(r'^(?:\\?-|"-")\* ');
+
+  /// Whether fill spaces separate the minus sign from a negative amount.
+  bool hasAccountingMinusSpaceFill(num value, int styleIndex) {
+    if (value >= 0) return false;
+    final code = numberFormatCodeAt(styleIndex);
+    if (!code.contains('* ')) return false;
+    final sections = _numberFormatSections(code);
+    return _minusThenSpaceFill.hasMatch(
+      sections[_numberFormatSectionIndex(sections, value)],
+    );
+  }
+
   /// Character whose width the selected numeric section reserves at its end.
   String? numberFormatTrailingSpacer(num value, int styleIndex) {
     final code = numberFormatCodeAt(styleIndex);

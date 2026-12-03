@@ -7,6 +7,8 @@ import '../visual/office_emf_bitmap.dart';
 
 import 'pdf_print_color_profile_stub.dart'
     if (dart.library.io) 'pdf_print_color_profile_io.dart';
+import 'pdf_print_thumbnail_stub.dart'
+    if (dart.library.io) 'pdf_print_thumbnail_io.dart';
 
 /// Decoded raster ready for a PDF image XObject.
 class PdfRaster {
@@ -72,6 +74,34 @@ abstract final class PdfImageCodec {
       rgb: Uint8List(0),
       jpegBytes: bytes,
     );
+  }
+
+  /// Samples a dense worksheet print image in sRGB using the Mac print path.
+  ///
+  /// The original embedded JPEG remains available on other platforms and
+  /// when native thumbnail creation fails.
+  static PdfRaster? worksheetPrintThumbnail(
+    PdfRaster raster, {
+    required double widthPoints,
+    required double heightPoints,
+  }) {
+    final jpeg = raster.jpegBytes;
+    const maxPrintDpi = 400;
+    const pointsPerInch = 72;
+    if (jpeg == null ||
+        widthPoints <= 0 ||
+        heightPoints <= 0 ||
+        raster.width * pointsPerInch <= widthPoints * maxPrintDpi ||
+        raster.height * pointsPerInch <= heightPoints * maxPrintDpi ||
+        jpegFrame(jpeg)?.components != 3) {
+      return null;
+    }
+    final width = (raster.width + 1) ~/ 2;
+    final height = (raster.height + 1) ~/ 2;
+    final rgb = macPrintThumbnail(jpeg, width, height);
+    return rgb == null
+        ? null
+        : PdfRaster(width: width, height: height, rgb: rgb);
   }
 
   /// Reads the component count and Adobe polarity without decoding JPEG pixels.
