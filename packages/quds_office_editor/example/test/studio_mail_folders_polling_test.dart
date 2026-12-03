@@ -1,7 +1,9 @@
 import 'package:enough_mail/enough_mail.dart' as mail;
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_studio/studio_mail_folders.dart';
 import 'package:quds_office_studio/studio_mail_polling.dart';
+import 'package:quds_office_studio/studio_strings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 mail.Mailbox _folder(String path, [mail.MailboxFlag? role]) => mail.Mailbox(
@@ -12,6 +14,41 @@ mail.Mailbox _folder(String path, [mail.MailboxFlag? role]) => mail.Mailbox(
 );
 
 void main() {
+  testWidgets(
+    'a failed check retains the last success and explains retry in German',
+    (tester) async {
+      final status = StudioMailInboxChecks();
+      addTearDown(status.dispose);
+      status.succeeded();
+      final last = status.value!.lastSuccess;
+      final retry = DateTime.now().add(const Duration(minutes: 5));
+      status.failed(retryAt: retry);
+      expect(status.value, (lastSuccess: last, failed: true, retryAt: retry));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Text(
+              studioMailInboxCheckLabel(
+                context,
+                const StudioStrings(StudioLanguage.de),
+                status.value!,
+              ),
+            ),
+          ),
+        ),
+      );
+      final label = tester
+          .widget<Text>(find.textContaining('Abruf fehlgeschlagen'))
+          .data;
+      expect(label, contains('Zuletzt geprüft'));
+      expect(label, contains('Erneuter Versuch ab'));
+
+      status.succeeded();
+      expect(status.value!.failed, isFalse);
+      expect(status.value!.retryAt, isNull);
+    },
+  );
+
   test('system folders lead the tree and IMAP descendants stay grouped', () {
     final folders = [
       _folder('inbox.Tech'),

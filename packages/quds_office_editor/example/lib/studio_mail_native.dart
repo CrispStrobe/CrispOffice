@@ -396,6 +396,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   int _pollMinutes = StudioMailPollPreferences.defaultMinutes;
   int _snapshotRetention = 0;
   final _mailPollActivity = ValueNotifier<List<String>>([]);
+  final _inboxChecks = StudioMailInboxChecks();
   String? _pollAccount;
   mail.Mailbox? _mailbox;
   List<mail.MimeMessage> _messages = const <mail.MimeMessage>[];
@@ -983,6 +984,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _cancelMailPolling();
     _fetchActivity.dispose();
     _mailPollActivity.dispose();
+    _inboxChecks.dispose();
     studioProductivityAccountChanges.removeListener(
       _reloadSharedExchangeAccounts,
     );
@@ -4927,6 +4929,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     if (!_currentSession(client, generation)) return;
     setState(() {
       _pollInboxMailbox = inbox;
+      _inboxChecks.succeeded();
       _snapshotRetention = retention;
     });
     _scheduleMailPolling(key, interval);
@@ -5074,6 +5077,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           }
         }
       }
+      if (_currentSession(client, generation)) _inboxChecks.succeeded();
       _logMailActivity(
         account,
         'INBOX $source check ok, ${timer.elapsedMilliseconds} ms, '
@@ -5081,6 +5085,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       );
     } on Object catch (error) {
       if (_currentSession(client, generation)) {
+        _inboxChecks.failed();
         final code = error is StudioMailMessageLoadException
             ? error.code.name
             : null;
@@ -5111,6 +5116,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       interval: _pollMinutes,
       snapshotDays: _snapshotRetention,
       activity: _mailPollActivity,
+      status: _inboxChecks,
       save: (minutes) async {
         await StudioMailPollPreferences.save(key, minutes);
         if (_currentSession(client, generation)) {

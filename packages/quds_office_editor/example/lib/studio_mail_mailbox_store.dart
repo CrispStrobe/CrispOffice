@@ -1248,6 +1248,8 @@ final class StudioMailMailboxCapture {
     );
   }
 
+  bool get isPrefetchingBodies => _prefetch != null;
+
   void cancelBodyPrefetch() {
     _prefetch?.cancel(MailCancellationReason.accountChanged);
     _prefetch = null;

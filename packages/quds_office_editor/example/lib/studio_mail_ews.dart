@@ -102,6 +102,47 @@ typedef StudioCloudProviderFactory =
       MailCloudLogSink? log,
     });
 
+/// Share token rotation at the lifetime of the connected account. A retired
+/// body request cannot receive the result, but cannot cancel another reader's
+/// in-flight refresh either. This adapter does not own the underlying tokens.
+final class _AccountCloudTokens implements MailCloudTokenSource {
+  const _AccountCloudTokens(this.source, this.session);
+  final MailCloudTokenSource source;
+  final MailAccountSession session;
+
+  @override
+  Future<MailResult<MailCloudAccessToken>> accessToken(
+    MailOperationLease lease, {
+    bool forceRefresh = false,
+  }) async {
+    if (lease.account != session.account) {
+      return const MailFailure(MailProblem(MailProblemCode.invalidInput));
+    }
+    try {
+      lease.checkCurrent();
+      final accountLease = session.begin();
+      final result = await source.accessToken(
+        accountLease,
+        forceRefresh: forceRefresh,
+      );
+      accountLease.checkCurrent();
+      lease.checkCurrent();
+      return result;
+    } on MailCancelled {
+      return MailFailure(
+        MailProblem(
+          lease.cancellation?.isCancelled == true
+              ? MailProblemCode.cancelled
+              : MailProblemCode.staleOperation,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {}
+}
+
 /// Foreground Exchange Server or cloud mailbox host. Credentials belong to the
 /// session; drafts, visited views and explicitly opened messages use optional
 /// account-scoped local storage.
@@ -129,6 +170,7 @@ class StudioMailEwsDialog extends StatefulWidget {
   }) : cloudService = null,
        cloudAuthorizer = null,
        cloudProviderFactory = null,
+       offlineCloudProviderFactory = null,
        openBrowser = null,
        initialClientId = null;
 
@@ -139,6 +181,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     required MailCloudService service,
     this.cloudAuthorizer,
     this.cloudProviderFactory,
+    this.offlineCloudProviderFactory,
     this.openBrowser,
     this.initialClientId,
     this.archiveWriter,
@@ -174,6 +217,7 @@ class StudioMailEwsDialog extends StatefulWidget {
   final MailCloudService? cloudService;
   final StudioCloudAuthorizer? cloudAuthorizer;
   final StudioCloudProviderFactory? cloudProviderFactory;
+  final StudioCloudProviderFactory? offlineCloudProviderFactory;
   final Future<bool> Function(Uri)? openBrowser;
   final String? initialClientId;
   final StudioMailArchiveWriter? archiveWriter;
@@ -218,6 +262,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   MailProvider? _provider;
   MailSubmissionProvider? _submission;
   MailCloudProvider? _cloudProvider;
+  MailCloudProvider? _cloudOfflineProvider;
+  MailCloudProvider Function()? _openCloudOfflineProvider;
   MailCloudTokenSource? _tokens;
   final _clientId = TextEditingController();
   final _tenant = TextEditingController(text: 'common');
@@ -284,6 +330,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   final _fetchActivity = StudioMailFetchActivity();
   final _pollLog = ValueNotifier<List<String>>(const []);
+  final _inboxChecks = StudioMailInboxChecks();
   Timer? _mailPollTimer;
   MailMailbox? _pollInboxMailbox;
   DateTime? _pollRetryAfter;
@@ -476,7 +523,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   @override
   void didUpdateWidget(covariant StudioMailEwsDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.inboxActive != widget.inboxActive) _inboxActivation++;
+    if (oldWidget.inboxActive != widget.inboxActive) {
+      _inboxActivation++;
+      if (!widget.inboxActive) _mailboxCapture?.cancelBodyPrefetch();
+    }
     if (!identical(oldWidget.initialAccount, widget.initialAccount) ||
         !identical(oldWidget.localAccountStore, widget.localAccountStore) ||
         !identical(oldWidget.draftStoreFactory, widget.draftStoreFactory) ||
@@ -509,13 +559,18 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   void _closeCloud() {
     final provider = _cloudProvider;
+    final offline = _cloudOfflineProvider;
     final tokens = _tokens;
     _cloudProvider = null;
+    _cloudOfflineProvider = null;
+    _openCloudOfflineProvider = null;
     _tokens = null;
-    try {
-      provider?.dispose();
-    } on Object {
-      /* Complete independent cleanup. */
+    for (final connection in [offline, provider]) {
+      try {
+        connection?.dispose();
+      } on Object {
+        /* Complete independent cleanup. */
+      }
     }
     try {
       tokens?.dispose();
@@ -686,6 +741,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   void dispose() {
     _cancelMailPolling();
     _pollLog.dispose();
+    _inboxChecks.dispose();
     _fetchActivity.dispose();
     _folderActivity.dispose();
     if (!_cloud) {
@@ -1197,22 +1253,22 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       if (!_current(provider, lease)) return;
       final folders = await provider.listMailboxes(lease);
       if (!_current(provider, lease)) return;
-      final boxes = _value(folders);
+      var boxes = _value(folders);
       if (boxes.isEmpty) {
         throw const _EwsUiFailure(MailProblem(MailProblemCode.unavailable));
       }
-      final inbox =
-          boxes.where((box) => box.isInbox).firstOrNull ??
-          boxes
-              .where(
-                (box) => const {
-                  'inbox',
-                  'posteingang',
-                  'علبة الوارد',
-                }.contains(box.displayName.toLowerCase()),
-              )
-              .firstOrNull ??
-          boxes.first;
+      if (_knownInbox(boxes) == null && provider is MailCloudInboxResolver) {
+        final resolved = await (provider as MailCloudInboxResolver)
+            .resolveInbox(lease);
+        if (!_current(provider, lease)) return;
+        if (resolved case MailSuccess<MailMailboxId?>(value: final id?)) {
+          boxes = [
+            for (final box in boxes)
+              if (box.id == id) _withInboxRole(box) else box,
+          ];
+        }
+      }
+      final inbox = _knownInbox(boxes) ?? boxes.first;
       await _validateActiveAccount();
       await validateCredential?.call();
       bool current() => _current(provider, lease);
@@ -1297,6 +1353,26 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
+  MailMailbox? _knownInbox(List<MailMailbox> boxes) =>
+      boxes.where((box) => box.isInbox).firstOrNull ??
+      boxes
+          .where(
+            (box) => const {
+              'inbox',
+              'posteingang',
+              'علبة الوارد',
+            }.contains(box.displayName.trim().toLowerCase()),
+          )
+          .singleOrNull;
+
+  MailMailbox _withInboxRole(MailMailbox mailbox) => MailMailbox(
+    id: mailbox.id,
+    displayName: mailbox.displayName,
+    isLabel: mailbox.isLabel,
+    isInbox: true,
+    totalCount: mailbox.totalCount,
+  );
+
   Future<void> _connectCloud() async {
     final sender = _email.text.trim();
     late final StudioMailDraftAccount identity;
@@ -1374,12 +1450,29 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _tokens = tokens;
       await _validateActiveAccount();
       if (!current()) return;
-      final provider = (widget.cloudProviderFactory ?? createMailCloudProvider)(
+      final accountTokens = _AccountCloudTokens(tokens, session);
+      final foregroundFactory = widget.cloudProviderFactory;
+      final offlineFactory = widget.offlineCloudProviderFactory;
+      final provider = (foregroundFactory ?? createMailCloudProvider)(
         configuration: configuration,
-        tokenSource: tokens,
+        tokenSource: foregroundFactory == null ? accountTokens : tokens,
         log: log,
       );
       _cloudProvider = provider;
+      if (offlineFactory != null) {
+        _openCloudOfflineProvider = () => offlineFactory(
+          configuration: configuration,
+          tokenSource: accountTokens,
+          log: log,
+        );
+      } else if (foregroundFactory == null) {
+        _openCloudOfflineProvider = () => createMailCloudProvider(
+          configuration: configuration,
+          tokenSource: accountTokens,
+          limits: const MailCloudLimits(maxResponseBytes: 2 * 1024 * 1024),
+          log: log,
+        );
+      }
       if (provider.account != configuration.account) {
         throw const FormatException();
       }
@@ -1952,28 +2045,71 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
       _mailboxViewSubscription = session.changes.listen(accept);
       await session.select(saved.mailbox.id);
-      final configuration = _bodyPrefetchConfiguration;
-      final credentials = _credentials;
-      if (current() && configuration != null && credentials != null) {
-        final background = createMailEwsProvider(
-          configuration: configuration,
-          credentialStore: credentials,
-          limits: const MailEwsLimits(maxResponseBytes: 2 * 1024 * 1024),
-        );
-        unawaited(
-          capture.prefetchBodies(
-            headers,
-            (identity, budget, lease) =>
-                background.fetchMessage(identity, budget: budget, lease: lease),
-            mailbox: mailbox,
-          ),
-        );
-      }
+      if (current()) _scheduleOfflineBodies(capture, mailbox, headers);
     } on Object {
       if (current()) {
         setState(() => _cacheViewWarning = widget.strings.mailCacheSaveFailed);
       }
     }
+  }
+
+  void _scheduleOfflineBodies(
+    StudioMailMailboxCapture capture,
+    MailMailbox mailbox,
+    List<MailHeaderRecord> headers,
+  ) {
+    if (!widget.inboxActive || capture.isPrefetchingBodies) return;
+    // Legacy hosts can provide the Inbox without its explicit role.
+    final scope = !mailbox.isInbox && _knownInbox(_mailboxes)?.id == mailbox.id
+        ? _withInboxRole(mailbox)
+        : mailbox;
+    if (_openCloudOfflineProvider != null) {
+      unawaited(
+        capture.prefetchBodies(headers, _fetchOfflineCloudBody, mailbox: scope),
+      );
+      return;
+    }
+    final configuration = _bodyPrefetchConfiguration;
+    final credentials = _credentials;
+    if (configuration == null || credentials == null) return;
+    final background = createMailEwsProvider(
+      configuration: configuration,
+      credentialStore: credentials,
+      limits: const MailEwsLimits(maxResponseBytes: 2 * 1024 * 1024),
+    );
+    unawaited(
+      capture.prefetchBodies(
+        headers,
+        (identity, budget, lease) =>
+            background.fetchMessage(identity, budget: budget, lease: lease),
+        mailbox: scope,
+      ),
+    );
+  }
+
+  Future<MailResult<MailMessage>> _fetchOfflineCloudBody(
+    MailRemoteIdentity identity,
+    MailReadBudget budget,
+    MailOperationLease lease,
+  ) async {
+    final open = _openCloudOfflineProvider;
+    if (open == null || lease.account != _cloudProvider?.account) {
+      return const MailFailure(MailProblem(MailProblemCode.staleOperation));
+    }
+    lease.checkCurrent();
+    var connection = _cloudOfflineProvider;
+    if (connection == null) {
+      connection = open();
+      if (identical(connection, _cloudProvider)) {
+        return const MailFailure(MailProblem(MailProblemCode.conflict));
+      }
+      if (connection.account != lease.account) {
+        connection.dispose();
+        return const MailFailure(MailProblem(MailProblemCode.conflict));
+      }
+      _cloudOfflineProvider = connection;
+    }
+    return connection.fetchMessage(identity, budget: budget, lease: lease);
   }
 
   MailHeaderRecord _capturedHeader(MailHeaderRecord observed) {
@@ -2265,6 +2401,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (!_current(provider, lease)) return;
     setState(() {
       _pollInboxMailbox = inbox;
+      _inboxChecks.succeeded();
       _pollLog.value = const [];
       _scheduleMailPolling(interval);
     });
@@ -2318,15 +2455,22 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       if (!current()) return;
       final page = _value(result);
       _validateHeaderPage(page, inbox.id, limit: _pageSize, continuing: false);
+      _pollRetryAfter = null;
+      _inboxChecks.succeeded();
       _recordMailPoll('Inbox check complete, headers=${page.messages.length}');
-      if (!originatedInInbox ||
-          !widget.inboxActive ||
+      final mailbox = _mailbox;
+      if (!widget.inboxActive ||
           _blocked ||
           _needsRefresh ||
-          _mailbox?.id != inbox.id ||
+          mailbox == null ||
           mailboxGeneration != _mailboxGeneration ||
-          !identical(priorHeaders, _headers) ||
-          _sameInboxHead(priorHeaders, page, _next)) {
+          !identical(priorHeaders, _headers)) {
+        return;
+      }
+      if (!originatedInInbox || _sameInboxHead(priorHeaders, page, _next)) {
+        if (_mailboxCapture case final capture?) {
+          _scheduleOfflineBodies(capture, mailbox, priorHeaders);
+        }
         return;
       }
       final observed = {
@@ -2379,6 +2523,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       } else {
         _recordMailPoll('Inbox check failed (${error.runtimeType})');
       }
+      _inboxChecks.failed(retryAt: _pollRetryAfter);
     } finally {
       if (identical(_pollAttempt, attempt)) _pollAttempt = null;
     }
@@ -2412,11 +2557,20 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   bool get _pollButtonInRibbon =>
       widget.onClose != null || MediaQuery.sizeOf(context).width >= 1000;
 
-  Widget _pollSettingsButton() => IconButton(
-    key: const ValueKey('studio-mail-account-settings'),
-    tooltip: widget.strings.productivity('Inbox polling'),
-    icon: const Icon(Icons.manage_history_outlined),
-    onPressed: _blocked ? null : _openInboxPolling,
+  Widget
+  _pollSettingsButton() => ValueListenableBuilder<StudioMailInboxCheckStatus?>(
+    valueListenable: _inboxChecks,
+    builder: (context, status, _) {
+      final title = widget.strings.productivity('Inbox polling');
+      return IconButton(
+        key: const ValueKey('studio-mail-account-settings'),
+        tooltip: status == null
+            ? title
+            : '$title\n${studioMailInboxCheckLabel(context, widget.strings, status)}',
+        icon: const Icon(Icons.manage_history_outlined),
+        onPressed: _blocked ? null : _openInboxPolling,
+      );
+    },
   );
 
   Future<void> _openInboxPolling() async {
@@ -2431,6 +2585,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       label: _sender,
       interval: _pollMinutes,
       activity: _pollLog,
+      status: _inboxChecks,
       save: (minutes) async {
         if (!_current(provider, lease)) return;
         await StudioMailPollPreferences.save(provider.account.value, minutes);
@@ -3807,7 +3962,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         context: context,
         barrierDismissible: false,
         builder: (_) => StudioMailSyncDialog(
-          supportsFolderAutoDownload: widget.cloudService == null,
+          supportsFolderAutoDownload:
+              !_cloud || _openCloudOfflineProvider != null,
           strings: widget.strings,
           mailboxStore: store,
           syncStore: syncStore,

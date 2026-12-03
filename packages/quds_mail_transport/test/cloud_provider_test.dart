@@ -274,6 +274,34 @@ final class _Harness {
 }
 
 void main() {
+  test(
+    'Microsoft 365 resolves the Inbox by its well-known folder alias',
+    () async {
+      final h = _Harness(MailCloudService.microsoft365);
+      h.transport.handler = (request) {
+        expect(request.uri.path, '/v1.0/me/mailFolders/inbox');
+        expect(request.uri.queryParameters[r'$select'], 'id');
+        return _json({'id': 'localized-inbox-id'});
+      };
+      expect(
+        _value(await h.provider.resolveInbox(h.lease)),
+        MailMailboxId('localized-inbox-id', account: h.provider.account),
+      );
+    },
+  );
+
+  test('Gmail identifies the Inbox independently of the label name', () async {
+    final h = _Harness(MailCloudService.gmail);
+    h.transport.handler = (_) => _json({
+      'labels': [
+        {'id': 'INBOX', 'name': 'Posteingang'},
+        {'id': 'Label_1', 'name': 'Project'},
+      ],
+    });
+    final folders = _value(await h.provider.listMailboxes(h.lease));
+    expect(folders.where((folder) => folder.isInbox).single.id.value, 'INBOX');
+  });
+
   group('provider-side search', () {
     test(
       'Gmail uses literal field query, label scope and approximate count',
@@ -2172,6 +2200,12 @@ void main() {
               lease: h.lease,
             ),
             MailProblemCode.quotaExceeded,
+          );
+          expect(
+            h.transport.lastResponseLimit,
+            service == MailCloudService.gmail
+                ? const MailCloudLimits().maxHeaderBytes + 16
+                : 10,
           );
         },
       );

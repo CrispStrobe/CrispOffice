@@ -848,9 +848,12 @@ class _StudioMailCachedMailDialogState
         context: context,
         barrierDismissible: false,
         builder: (_) => StudioMailSyncDialog(
-          supportsFolderAutoDownload:
-              widget.identity.provider == 'imap' ||
-              widget.identity.provider == 'ews',
+          supportsFolderAutoDownload: const {
+            'imap',
+            'ews',
+            'gmail',
+            'graph',
+          }.contains(widget.identity.provider),
           strings: widget.strings,
           mailboxStore: store,
           syncStore: store as StudioMailSyncStore,

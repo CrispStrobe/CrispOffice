@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
@@ -41,6 +42,9 @@ final class _Provider extends Fake
   final cursors = <MailCursor?>[];
   int headerReads = 0;
   int bodyReads = 0;
+  int browseCount = 0;
+  Completer<void>? bodyGate;
+  MailOperationLease? bodyLease;
   bool serveBodies = false;
   int disposals = 0;
   MailOperationLease? syncLease;
@@ -93,7 +97,13 @@ final class _Provider extends Fake
     headerReads++;
     // Foreground browsing deliberately sees an empty window. The sync result
     // must come from authoritative persisted memberships, not this cache.
-    return MailSuccess(MailHeaderPage(messages: const []));
+    return MailSuccess(
+      MailHeaderPage(
+        messages: [
+          for (var index = 1; index <= browseCount; index++) header(index),
+        ],
+      ),
+    );
   }
 
   @override
@@ -124,12 +134,16 @@ final class _Provider extends Fake
     required MailOperationLease lease,
   }) async {
     bodyReads++;
+    bodyLease = lease;
+    if (bodyGate case final gate?) await gate.future;
     if (serveBodies) {
       lease.checkCurrent();
-      expect(identity.account, account);
-      final number = (identity as MailOpaqueIdentity).value.endsWith('1')
-          ? 1
-          : 2;
+      if (identity.account != account || lease.account != account) {
+        throw StateError('A fixture body request used a different account.');
+      }
+      final number = int.parse(
+        (identity as MailOpaqueIdentity).value.split('-').last,
+      );
       final source = header(number);
       return MailSuccess(
         MailMessage(
@@ -213,6 +227,9 @@ final class _Harness {
   final MailProviderKind kind;
   final Directory directory;
   final providers = <_Provider>[];
+  _Provider? offlineProvider;
+  MailCloudTokenSource? offlineTokens;
+  bool automaticBodies = false;
   final owners = <_Owner>[];
   final identities = <StudioMailDraftAccount>[];
   final localAccounts = MemoryMailLocalAccounts();
@@ -231,6 +248,11 @@ final class _Harness {
 
   _Provider create(MailAccountId account) {
     final provider = _Provider(account, kind);
+    if (automaticBodies) {
+      provider
+        ..browseCount = 15
+        ..serveBodies = true;
+    }
     providers.add(provider);
     return provider;
   }
@@ -252,6 +274,15 @@ final class _Harness {
           localAccountStore: localAccounts,
           initialClientId: 'sync-host-client',
           openBrowser: (_) async => true,
+          offlineProviderFactory: automaticBodies
+              ? ({required configuration, required tokenSource, log}) {
+                  offlineTokens = tokenSource;
+                  return offlineProvider =
+                      _Provider(configuration.account, kind)
+                        ..bodyGate = Completer<void>()
+                        ..serveBodies = true;
+                }
+              : null,
           authorizer:
               ({
                 required configuration,
@@ -302,8 +333,15 @@ Future<_Harness> _fixture(WidgetTester tester, MailProviderKind kind) async {
     () => Directory.systemTemp.createTemp('mail-sync-host-'),
   ))!;
   final harness = _Harness(kind, directory);
-  await tester.binding.setSurfaceSize(const Size(1440, 1000));
+  SharedPreferences.setMockInitialValues({});
+  tester.view
+    ..physicalSize = const Size(1440, 1000)
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(() async {
+    final bodyGate = harness.offlineProvider?.bodyGate;
+    if (bodyGate != null && !bodyGate.isCompleted) bodyGate.complete();
     for (final provider in harness.providers) {
       final gate = provider.syncGate;
       if (gate != null && !gate.isCompleted) {
@@ -317,7 +355,6 @@ Future<_Harness> _fixture(WidgetTester tester, MailProviderKind kind) async {
       await awaitOutboxOperation(tester, owner.whenClosed);
     }
     await tester.runAsync(() => directory.delete(recursive: true));
-    await tester.binding.setSurfaceSize(null);
   });
   return harness;
 }
@@ -407,6 +444,101 @@ MailMessageList _syncList(WidgetTester tester) =>
     );
 
 void main() {
+  for (final kind in [MailProviderKind.gmail, MailProviderKind.graph]) {
+    testWidgets(
+      '${kind.name} automatic retention uses a separate connection and continues after an unchanged poll',
+      (tester) async {
+        final harness = await _fixture(tester, kind);
+        harness.automaticBodies = true;
+        await _showHost(tester, harness);
+        await _until(tester, () => harness.offlineProvider?.bodyReads == 1);
+        final foreground = harness.providers.single;
+        final offline = harness.offlineProvider!;
+        final firstLease = offline.bodyLease!;
+        expect(foreground.bodyReads, 0);
+        expect(offline.account, foreground.account);
+
+        await _until(
+          tester,
+          () => _buttonReady(tester, 'studio-mail-account-settings'),
+        );
+        void openBody(int number) {
+          final list = tester.widget<MailMessageList>(
+            find.byType(MailMessageList),
+          );
+          list.onOpen(
+            list.items
+                .singleWhere(
+                  (item) => item.subject == 'Synchronized message $number',
+                )
+                .id,
+          );
+        }
+
+        openBody(15);
+        await _until(
+          tester,
+          () =>
+              find.byType(MailMessageView).evaluate().isNotEmpty ||
+              _key('studio-mail-dismiss-message').evaluate().isNotEmpty,
+        );
+        expect(
+          find.byType(MailMessageView),
+          findsOneWidget,
+          reason:
+              'Opening a message must work while the offline request is held.',
+        );
+        expect(foreground.bodyReads, 1);
+        expect(firstLease.isCurrent, isTrue);
+        offline.bodyGate!.complete();
+        await _until(
+          tester,
+          () =>
+              offline.bodyReads == 12 && offline.bodyLease?.isCurrent == false,
+        );
+
+        await tester.tap(_key('studio-mail-account-settings'));
+        await _until(
+          tester,
+          () => find.text('Check now').evaluate().isNotEmpty,
+        );
+        expect(
+          tester.widget<Text>(_key('studio-mail-last-inbox-check')).data,
+          startsWith('Last checked '),
+        );
+        await tester.tap(find.text('Check now'));
+        await _until(
+          tester,
+          () =>
+              offline.bodyReads == 14 && offline.bodyLease?.isCurrent == false,
+        );
+        expect(foreground.headerReads, 2);
+        expect(foreground.bodyReads, 1);
+        expect(find.byType(MailMessageView), findsOneWidget);
+
+        openBody(14);
+        await _until(
+          tester,
+          () => tester
+              .widgetList<MailMessageView>(find.byType(MailMessageView))
+              .any(
+                (view) =>
+                    view.controller.result.message?.body.plainText ==
+                    'Downloaded offline body 14',
+              ),
+        );
+        expect(foreground.bodyReads, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        expect(offline.disposals, 1);
+        expect(foreground.disposals, 1);
+        final stale = await harness.offlineTokens!.accessToken(firstLease);
+        expect(stale, isA<MailFailure<MailCloudAccessToken>>());
+      },
+    );
+  }
+
   for (final kind in [
     MailProviderKind.ews,
     MailProviderKind.gmail,

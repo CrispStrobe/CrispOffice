@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -48,6 +49,60 @@ abstract final class StudioMailPollPreferences {
   }
 }
 
+typedef StudioMailInboxCheckStatus = ({
+  DateTime? lastSuccess,
+  bool failed,
+  DateTime? retryAt,
+});
+
+class StudioMailInboxChecks extends ValueNotifier<StudioMailInboxCheckStatus?> {
+  StudioMailInboxChecks() : super(null);
+
+  void succeeded() =>
+      value = (lastSuccess: DateTime.now(), failed: false, retryAt: null);
+
+  void failed({DateTime? retryAt}) =>
+      value = (lastSuccess: value?.lastSuccess, failed: true, retryAt: retryAt);
+}
+
+String studioMailInboxCheckLabel(
+  BuildContext context,
+  StudioStrings strings,
+  StudioMailInboxCheckStatus status,
+) {
+  String text(String en, String de, String ar) => switch (strings.language) {
+    StudioLanguage.en => en,
+    StudioLanguage.de => de,
+    StudioLanguage.ar => ar,
+  };
+  final format = MaterialLocalizations.of(context);
+  String stamp(DateTime date) {
+    final local = date.toLocal();
+    final time = format.formatTimeOfDay(
+      TimeOfDay.fromDateTime(local),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return '${format.formatCompactDate(local)} $time';
+  }
+
+  return [
+    if (status.failed)
+      text('Inbox check failed', 'Abruf fehlgeschlagen', 'تعذّر فحص الوارد'),
+    if (status.lastSuccess case final date?)
+      text(
+        'Last checked ${stamp(date)}',
+        'Zuletzt geprüft ${stamp(date)}',
+        'آخر فحص ${stamp(date)}',
+      ),
+    if (status.retryAt case final date? when date.isAfter(DateTime.now()))
+      text(
+        'Retry after ${stamp(date)}',
+        'Erneuter Versuch ab ${stamp(date)}',
+        'إعادة المحاولة بعد ${stamp(date)}',
+      ),
+  ].join(' · ');
+}
+
 String studioMailPollFailure(Object error, {String? code}) =>
     code ?? error.runtimeType.toString();
 
@@ -58,6 +113,7 @@ Future<void> showStudioMailPolling(
   required int interval,
   int snapshotDays = 0,
   required ValueNotifier<List<String>> activity,
+  ValueListenable<StudioMailInboxCheckStatus?>? status,
   required Future<void> Function(int) save,
   Future<void> Function(int)? saveSnapshotDays,
   required Future<void> Function() poll,
@@ -91,6 +147,17 @@ Future<void> showStudioMailPolling(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(label, textDirection: TextDirection.ltr),
+                if (status != null)
+                  ValueListenableBuilder<StudioMailInboxCheckStatus?>(
+                    valueListenable: status,
+                    builder: (context, value, _) => value == null
+                        ? const SizedBox.shrink()
+                        : Text(
+                            studioMailInboxCheckLabel(context, strings, value),
+                            key: const ValueKey('studio-mail-last-inbox-check'),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                  ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<int>(
                   key: ValueKey(('poll-interval', selected)),

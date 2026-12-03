@@ -35,8 +35,9 @@ readable message. Coverage counts refer to the committed list and its exact
 message identities. New cached copies preserve the inert RTF alternative
 alongside plain text and HTML when the message contains it.
 
-IMAP and Exchange EWS keep the Inbox default and let each folder inherit it,
-use manual downloads, or download from the last 30, 90 or 365 days or all dates.
+IMAP, Exchange EWS, Gmail and Microsoft 365 let each folder inherit the
+Inbox default, use manual downloads, or download from the last 30, 90 or 365
+days or all dates.
 Rules survive restart and share the account's enable switches and quotas.
 A configured rule considers the captured browse window (up to 1,000 loaded
 headers), skips existing bodies, and makes at most 12 small requests per pass.
@@ -44,6 +45,11 @@ The age filters use the sent date. Undated messages are eligible under All
 dates. Larger messages can be opened or explicitly downloaded. A rule applies
 on the next connected browse or refresh of that folder. Automatic downloads
 respect server retry delays and pause briefly after a network failure.
+The connected Exchange and cloud workspace can continue the next batch from
+its current captured window after a successful Inbox check, even when the
+Inbox has no new headers. Gmail and Microsoft 365 use a separate read
+connection under the connected account's OAuth session. Account settings
+show the last successful Inbox check and indicate a failed check.
 
 ## Bounded and recoverable behavior
 
@@ -112,9 +118,8 @@ items:
    error states and reader/composer ownership.
 2. Let bounded downloads continue after the dialog closes and resume across
    restart. Use saved folder choices for background discovery beyond the
-   current browse window and extend automatic retention to Gmail and Microsoft
-   365. Surface network failure, backoff and last successful refresh in the
-   workspace.
+   current browse window. Surface body-download coverage and backoff in the
+   workspace, and keep the last successful Inbox check across reconnects.
 3. Add account/folder-wide indexed queries with coverage and deduplication,
    then a unified inbox and conversations.
 4. Extend the existing command journal to move/archive/delete with
