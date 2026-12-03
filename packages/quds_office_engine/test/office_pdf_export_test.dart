@@ -4906,6 +4906,67 @@ void main() {
     expect(commands, matches(r'1 0 0 1 [-.0-9]+ 86 cm\n0\.000 -1 1'));
   });
 
+  test('wrapped text-format numbers use the automatic Calibri print pitch', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" numFmtId="49" applyNumberFormat="1" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..importRowHeight(
+        1,
+        SmlWorksheet.rowHeightFromExcel(14.45),
+        automatic: true,
+      )
+      ..setRowHeight(5, SmlWorksheet.rowHeightFromExcel(17));
+    for (final (row, label, value) in [
+      (1, 'P', '402'),
+      (2, 'Q', 402),
+      (3, 'R', '402'),
+      (4, 'S', 402),
+      (5, 'T', '402'),
+      (6, 'U', 402),
+    ]) {
+      sheet.cellA1('A$row').value = label;
+      sheet.cellA1('B$row')
+        ..value = value
+        ..styleIndex = 1
+        ..wrapText = true;
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final marks = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark.y,
+    };
+    for (final (before, after, pitch) in [
+      ('P', 'Q', 14),
+      ('Q', 'R', 15),
+      ('R', 'S', 14),
+      ('S', 'T', 15),
+      ('T', 'U', 17),
+    ]) {
+      expect(
+        marks[after]! - marks[before]!,
+        closeTo(pitch, .001),
+        reason: after,
+      );
+    }
+  });
+
   test('a rotated blank style preserves a cached Calibri print row', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

@@ -3253,6 +3253,7 @@ abstract final class OfficePdfExport {
       final sourceRow = sheet.rows[row];
       if (sourceRow == null) return null;
       var tallest = 0;
+      var wrapsOnlyTextFormatNumbers = true;
       for (final cell in sourceRow.cells.values) {
         if (cell.fontSize > 11) return null;
         if (!cell.hasContent) continue;
@@ -3330,6 +3331,10 @@ abstract final class OfficePdfExport {
             return null;
           }
         }
+        wrapsOnlyTextFormatNumbers =
+            wrapsOnlyTextFormatNumbers &&
+            cell.value is num &&
+            book.styles?.numberFormatCodeAt(cell.styleIndex) == '@';
         tallest = math.max(tallest, lines);
       }
       if (tallest == 0) return null;
@@ -3339,7 +3344,17 @@ abstract final class OfficePdfExport {
       final edgeAllowance =
           (borders?.thickTop == true ? 1 : 0) +
           (borders?.thickBottom == true ? 1 : 0);
-      final height = math.max(15, tallest * 15 - 1 + edgeAllowance);
+      final stored = _sheetPxToPt(sheet.rowHeightAt(row));
+      final compactNumberRow =
+          wrapsOnlyTextFormatNumbers &&
+          tallest == 1 &&
+          (sheet.hasImportedAutomaticRowHeight(row)
+              ? (stored - 14.45).abs() < 1e-8
+              : stored == gridDefault);
+      // A number in a wrapped text-format cell uses the same automatic
+      // print height as an unwrapped value when it fits on one line.
+      final minimumHeight = compactNumberRow ? 14 : 15;
+      final height = math.max(minimumHeight, tallest * 15 - 1 + edgeAllowance);
       return math.min(409.5, height.toDouble());
     }
 
