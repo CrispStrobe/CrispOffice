@@ -1706,6 +1706,13 @@ abstract final class OfficePdfExport {
     bool usesArialTopOnCalibriGrid(SmlCell cell, String? family) =>
         native15PointCalibriGrid && family == 'arial' && cell.fontSize == 10;
 
+    bool usesFractionalPrintFace(String? family, bool bold, bool italic) =>
+        pack.set.usesFractionalWorksheetAdvances(
+          family,
+          weight: bold ? 700 : 400,
+          italic: italic,
+        );
+
     bool nativeInlineLabel(SmlCell cell, String text) {
       if (!authoredRows || !simpleInlineLabel(cell, text)) return false;
       final vertical = book.styles?.verticalAlignAt(cell.styleIndex);
@@ -1714,8 +1721,8 @@ abstract final class OfficePdfExport {
           ?.trim()
           .toLowerCase();
       // Arial and Arial Unicode MS use grid advances for centered labels.
-      // For horizontally centered Franklin labels, retain the separate
-      // alignment and faux-bold paint advances.
+      // Horizontally centered Franklin labels and pasted captions with a
+      // hidden line feed also use separate alignment and paint advances.
       return vertical == null ||
           (native15PointCalibriGrid &&
               vertical == SmlVAlign.top &&
@@ -1728,7 +1735,13 @@ abstract final class OfficePdfExport {
               (family == 'arial' ||
                   family == 'arial unicode ms' ||
                   (cell.horizontalAlign == SmlHAlign.center &&
-                      isFranklinGothicBook(family))));
+                      (isFranklinGothicBook(family) ||
+                          cell.asString.contains('\n') &&
+                              usesFractionalPrintFace(
+                                family,
+                                cell.fontBold,
+                                book.styles?.italicAt(cell.styleIndex) ?? false,
+                              )))));
     }
 
     _SheetLabelRun plainLabelRun(
@@ -1873,8 +1886,19 @@ abstract final class OfficePdfExport {
     bool usesFranklinBoldSpacing(String? family, bool bold) =>
         authoredRows && bold && isFranklinGothicBook(family);
 
-    bool usesFractionalAdvances(_SheetLabelRun run) => pack.set
-        .usesFractionalWorksheetAdvances(run.family, italic: run.italic);
+    bool usesFractionalAdvances(_SheetLabelRun run) =>
+        usesFractionalPrintFace(run.family, run.bold, run.italic);
+
+    String? fractionalInlineSource(SmlCell cell, _SheetLabelRun run) {
+      if (!usesFractionalAdvances(run) || cell.value is! String) return null;
+      final source = cell.asString;
+      if (!source.contains('\n')) return null;
+      final controls = _singleLinePrintControls(source);
+      if (source.replaceAll(controls, '') != run.text) return null;
+      return source.replaceAllMapped(controls, (match) {
+        return match[0] == '\n' ? '\n' : '';
+      });
+    }
 
     double worksheetGlyphAdvance(
       _SheetLabelRun run,
@@ -2094,12 +2118,14 @@ abstract final class OfficePdfExport {
                   ),
             )
           : gridWidth;
-      if (!nativeCustomArialGrid || run.family?.toLowerCase() != 'arial') {
-        return alignmentWidth;
-      }
-      // The unwrapped label paints without its line breaks. Excel counts
-      // their space advances when locating the center of the original text.
-      final breaks = '\n'.allMatches(source).length;
+      final sourceWithLineFeeds =
+          nativeCustomArialGrid && run.family?.toLowerCase() == 'arial'
+          ? source
+          : fractionalInlineSource(cell, run);
+      if (sourceWithLineFeeds == null) return alignmentWidth;
+      // The unwrapped label uses each hidden line feed's space advance
+      // when locating the center of the original text.
+      final breaks = '\n'.allMatches(sourceWithLineFeeds).length;
       return alignmentWidth +
           (breaks == 0 ? 0 : breaks * worksheetGlyphAdvance(run, 0x20, scale));
     }
@@ -5418,19 +5444,36 @@ abstract final class OfficePdfExport {
                           usesFractionalAdvances(runs.single)) {
                     runX = (runX / scale + 1e-9).floor() * scale;
                   }
+                  final textWithLineFeeds =
+                      nativePlain && align == _TextAlign.center
+                      ? fractionalInlineSource(stored, runs.single)
+                      : null;
+                  // A hidden line feed still moves the next painted glyph.
+                  final lineFeedPaintAdvance = textWithLineFeeds == null
+                      ? 0.0
+                      : worksheetGlyphAdvance(
+                          runs.single,
+                          0x20,
+                          scale,
+                          painting: true,
+                        );
                   final paintedWidth =
-                      runs.any(
-                        (run) =>
-                            usesFranklinBoldSpacing(run.family, run.bold) ||
-                            usesFractionalAdvances(run),
-                      )
-                      ? runs.fold<double>(
-                          0,
-                          (sum, run) =>
-                              sum +
-                              worksheetRunWidth(run, scale, painting: true),
-                        )
-                      : width;
+                      (runs.any(
+                            (run) =>
+                                usesFranklinBoldSpacing(run.family, run.bold) ||
+                                usesFractionalAdvances(run),
+                          )
+                          ? runs.fold<double>(
+                              0,
+                              (sum, run) =>
+                                  sum +
+                                  worksheetRunWidth(run, scale, painting: true),
+                            )
+                          : width) +
+                      (textWithLineFeeds == null
+                          ? 0
+                          : '\n'.allMatches(textWithLineFeeds).length *
+                                lineFeedPaintAdvance);
                   var inkRight = cellRight;
                   if (!splitLabel &&
                       !rtl &&
@@ -5654,11 +5697,13 @@ abstract final class OfficePdfExport {
 
                     var sourceOffset = 0;
                     double? characterSpacing;
-                    for (final codePoint in run.text.runes) {
+                    for (final codePoint
+                        in (textWithLineFeeds ?? run.text).runes) {
                       if (sourceOffset == blankDigits?.offset) {
                         runX += digitSpacing;
                       }
                       sourceOffset += codePoint > 0xffff ? 2 : 1;
+                      if (codePoint == 0x0a) runX += lineFeedPaintAdvance;
                       if (codePoint < 32) continue;
                       final gridAdvance = worksheetGlyphAdvance(
                         run,

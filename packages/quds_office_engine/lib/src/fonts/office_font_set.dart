@@ -96,6 +96,7 @@ class OfficeFontDiagnostics {
 /// [primary]/[fallbacks] callers retain their original coverage-only ordering.
 /// CFF faces are intentionally excluded by the current PDF embedder.
 class OfficeFontSet {
+  static const _quotedGoogleSansText = '"google sans text"';
   static const _quotedHelveticaNeue = '"helvetica neue"';
   const OfficeFontSet({
     this.primary,
@@ -128,14 +129,23 @@ class OfficeFontSet {
       switch (family.trim().toLowerCase()) {
         '-webkit-standard' => const ['Times New Roman'],
         _quotedHelveticaNeue => const ['Times New Roman', 'Helvetica'],
+        _quotedGoogleSansText => const ['Helvetica'],
         _ => const [],
       };
 
   /// These pasted fonts align against the grid but paint with face advances.
-  bool usesFractionalWorksheetAdvances(String? family, {bool italic = false}) =>
+  bool usesFractionalWorksheetAdvances(
+    String? family, {
+    int weight = 400,
+    bool italic = false,
+  }) =>
       _worksheetPrint &&
       !italic &&
-      family?.trim().toLowerCase() == _quotedHelveticaNeue;
+      switch (family?.trim().toLowerCase()) {
+        _quotedHelveticaNeue => true,
+        _quotedGoogleSansText => weight >= 600,
+        _ => false,
+      };
 
   factory OfficeFontSet.single(SfntFont? font) => OfficeFontSet(primary: font);
   bool get isEmpty => primary == null && fallbacks.isEmpty && faces.isEmpty;
@@ -215,6 +225,9 @@ class OfficeFontSet {
           // The native worksheet printer substitutes different faces by weight.
           _quotedHelveticaNeue when _worksheetPrint && !italic =>
             weight >= 600 ? 'helvetica' : 'times new roman',
+          _quotedGoogleSansText
+              when _worksheetPrint && !italic && weight >= 600 =>
+            'helvetica',
           _ => null,
         };
         if (replacement != null) selected = chooseFamily(replacement);
