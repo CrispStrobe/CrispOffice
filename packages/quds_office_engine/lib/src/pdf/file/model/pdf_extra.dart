@@ -227,6 +227,28 @@ class PdfSignatureInfo {
   bool get trusted => false;
 }
 
+/// Why a PDF signature could or could not be passed to a native CMS verifier.
+enum PdfSignatureInputStatus { ready, unsupported, malformed, earlierRevision }
+
+/// The byte-range gap of a current-revision PDF signature, matched to the
+/// physical signature dictionary in the file. The host verifies [cms] with
+/// bytes before [gapStart] and after [gapEnd].
+class PdfSignatureInput {
+  const PdfSignatureInput({
+    required this.fieldName,
+    required this.status,
+    this.cms,
+    this.gapStart = 0,
+    this.gapEnd = 0,
+  });
+
+  final String fieldName;
+  final PdfSignatureInputStatus status;
+  final Uint8List? cms;
+  final int gapStart;
+  final int gapEnd;
+}
+
 /// Visual markup vs content-removal redaction (ISO 32000-1 §12.5.6).
 enum PdfRedactMode {
   /// Annotation only; glyphs stay in the stream.

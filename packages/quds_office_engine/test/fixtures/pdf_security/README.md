@@ -21,3 +21,8 @@ All credentials are fixture values.
 | r6-unicode.pdf | Rätsel-北 | ägare-京都 | printing and editing disabled |
 | r6-normalized.pdf | pass café IX | second owner | full-resolution printing |
 | r6-literal.pdf | e + U+0301 followed by 124 lowercase x characters | literal owner | used to verify literal UTF‑8 and the 127-byte boundary |
+
+`signed-current.pdf` is a synthetic PDF signed with an independently generated
+RSA/SHA-256 detached CMS signature from OpenSSL. Its self-signed certificate is
+intentionally absent from the host trust store. The native test checks the
+signature and rejects changes to both the covered bytes and the signature.

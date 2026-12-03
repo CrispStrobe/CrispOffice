@@ -214,7 +214,7 @@ preserve unknown annotation keys.
 | `/Tx` (text, multiline, password, comb) | P6.4 | Custom IME on the PDF canvas — not `TextField` |
 | `/Btn` (checkbox, radio, push) | P6.4 | |
 | `/Ch` (combo, list) | P6.4 | Host chrome may draw the dropdown **outside** the page; the value is written to the field |
-| `/Sig` | P6.6 | **Display** existing appearance; CMS `messageDigest` vs ByteRange (`valid`/`invalid`); RSA/ECDSA and create-signature stay out |
+| `/Sig` | P6.6 | Display existing appearance. macOS Studio checks eligible detached CMS signatures and reports certificate trust separately |
 | Calculate / validate / format JS | Never | Do not run JS. Optional host callback for “field changed” |
 | XFA (`/XFA`) | Out | Deprecated; `PdfAcroForm.hasXfa` only — extract nothing |
 | FDF / XFDF import-export | P6.5 | |
@@ -877,7 +877,20 @@ such as whether tag order matches the intended reading order needs review.
 - AES-256 Revision 6 password opening qualified against qpdf fixtures.
 - Low-resolution printing for protected PDFs through a bounded raster spool. Qualify print color management and physical printer behavior on representative hardware.
 - Optional write encryption
-- Signature **verify**; visual Sig field
+**Document properties → Signatures** on macOS verifies single-signer
+detached CMS signatures that cover the current saved file. It checks that
+the ByteRange gap matches the physical Contents token before Security.framework
+receives the signed bytes. It reports the public-key result separately from
+current certificate trust on the host. Certificate checks use the macOS
+trust store with network fetching disabled.
+
+The tab handles earlier byte ranges, unsupported formats, and malformed
+ranges explicitly. Encrypted files, historical revision verification,
+trusted timestamps, online revocation, PAdES profiles, and signature creation
+remain open. The SDK's legacy `PdfFile.signatures` digest status stays
+available for existing callers. Use `signatureInputs()` for host verification.
+[Apple CMS verification](https://developer.apple.com/documentation/security/cmsdecodercopysignerstatus%28_%3A_%3A_%3A_%3A_%3A_%3A_%3A%29)
+[RFC 5652 Cryptographic Message Syntax](https://www.rfc-editor.org/rfc/rfc5652.html)
 **File or Review → Redact PDF…** opens the redaction review for an
 unencrypted PDF on macOS. Drag rectangles on the page preview, or seed marks
 with **Redact selected text…** in the canvas menu or **Redact search matches…**

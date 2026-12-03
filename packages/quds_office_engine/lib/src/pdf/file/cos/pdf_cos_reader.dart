@@ -181,6 +181,65 @@ class PdfCosReader {
     return _parseIndirectBody();
   }
 
+  /// Finds the physical token for a direct, top-level signature Contents.
+  /// The caller bounds this reader to the signed revision and object budget.
+  ({PdfCosDict dictionary, int start, int end, int objectEnd})?
+  readSignatureObject(PdfCosRef reference) {
+    if (_readIntToken() != reference.id || _readIntToken() != reference.gen) {
+      return null;
+    }
+    skipWsAndComments();
+    if (!_startsWith('obj')) return null;
+    offset += 3;
+    skipWsAndComments();
+    if (!_startsWith('<<')) return null;
+    offset += 2;
+    final values = <String, PdfCos>{};
+    ({int start, int end})? span;
+    while (hasMore) {
+      skipWsAndComments();
+      if (_startsWith('>>')) {
+        offset += 2;
+        skipWsAndComments();
+        if (!_startsWith('endobj') || span == null) return null;
+        return (
+          dictionary: PdfCosDict(values),
+          start: span.start,
+          end: span.end,
+          objectEnd: offset + 6,
+        );
+      }
+      final key = parseValue();
+      if (key is! PdfCosName || values.containsKey(key.value)) return null;
+      skipWsAndComments();
+      final start = offset;
+      final value = parseValue();
+      values[key.value] = value;
+      if (key.value == 'Contents') {
+        if (value is! PdfCosString || !value.hex || _byte(offset - 1) != 0x3e) {
+          return null;
+        }
+        var digits = 0;
+        for (var index = start + 1; index < offset - 1; index++) {
+          final byte = bytes[index];
+          if (_hexVal(byte) >= 0) {
+            digits++;
+          } else if (byte != 0 &&
+              byte != 9 &&
+              byte != 10 &&
+              byte != 12 &&
+              byte != 13 &&
+              byte != 32) {
+            return null;
+          }
+        }
+        if (digits.isOdd) return null;
+        span = (start: start, end: offset);
+      }
+    }
+    return null;
+  }
+
   void _skipObjectHeader() {
     skipWsAndComments();
     _readIntToken();

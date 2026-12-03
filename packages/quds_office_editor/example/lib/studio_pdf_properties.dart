@@ -6,6 +6,7 @@ import 'package:quds_office_engine/pdf_file.dart'
     show PdfConformanceInspection, PdfDocInfo, PdfFile;
 
 import 'studio_pdf_standards.dart';
+import 'studio_pdf_signatures.dart';
 
 typedef _Translate = String Function(String, String, String);
 
@@ -44,7 +45,7 @@ Future<void> showStudioPdfProperties(
   ),
 );
 
-enum _PdfPropertiesTab { metadata, details, standards, xmp }
+enum _PdfPropertiesTab { metadata, details, standards, signatures, xmp }
 
 enum _PdfMetadataField { title, author, subject, keywords, creator, language }
 
@@ -73,10 +74,17 @@ class _PdfPropertiesDialog extends StatefulWidget {
 
 class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     with SingleTickerProviderStateMixin {
+  late final _hasSignatureFields = widget.file.form.fields.any(
+    (field) => field.type == 'Sig',
+  );
+  late final _availableTabs = [
+    for (final tab in _PdfPropertiesTab.values)
+      if (tab != _PdfPropertiesTab.signatures || _hasSignatureFields) tab,
+  ];
   late final _tabs = TabController(
-    length: _PdfPropertiesTab.values.length,
+    length: _availableTabs.length,
     vsync: this,
-    initialIndex: _currentTab.index,
+    initialIndex: _availableTabs.indexOf(_currentTab),
   )..addListener(_tabChanged);
   late _PdfPropertiesTab _currentTab = widget.showStandards
       ? _PdfPropertiesTab.standards
@@ -117,7 +125,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
   }
 
   void _tabChanged() {
-    final tab = _PdfPropertiesTab.values[_tabs.index];
+    final tab = _availableTabs[_tabs.index];
     if (tab == _currentTab) return;
     setState(() {
       _currentTab = tab;
@@ -243,7 +251,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
       child: Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         child: SizedBox(
-          width: 580,
+          width: _hasSignatureFields ? 660 : 580,
           height: 610,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -275,6 +283,10 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
                     report: _standards,
                     t: t,
                     copyAllowed: _copyAllowed,
+                  ),
+                  _PdfPropertiesTab.signatures => StudioPdfSignatures(
+                    file: widget.file,
+                    t: t,
                   ),
                   _PdfPropertiesTab.xmp => _rawXmp(),
                 },
@@ -353,6 +365,11 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
             Icons.info_outline,
           ),
           tab(t('Standards', 'Standards', 'المعايير'), Icons.verified_outlined),
+          if (_hasSignatureFields)
+            tab(
+              t('Signatures', 'Signaturen', 'التوقيعات'),
+              Icons.assignment_turned_in_outlined,
+            ),
           const Tab(text: 'XMP'),
         ],
       );

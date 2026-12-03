@@ -35,6 +35,8 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     (NSApplication.shared.delegate as? AppDelegate)?.registerPdfArchiveChannel(
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    (NSApplication.shared.delegate as? AppDelegate)?.registerPdfSignatureChannel(
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
 
     (NSApplication.shared.delegate as? AppDelegate)?.registerFontCatalogChannel(
       binaryMessenger: flutterViewController.engine.binaryMessenger)

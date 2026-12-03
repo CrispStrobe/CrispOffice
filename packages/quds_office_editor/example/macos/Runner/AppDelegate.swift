@@ -11,6 +11,26 @@ class AppDelegate: FlutterAppDelegate {
   private var mailOcrJob: MailOcrJob?
   private var pdfArchiveChannel: FlutterMethodChannel?
   private let pdfArchiveQueue = DispatchQueue(label: "com.crispoffice.pdf-archive", qos: .utility)
+  private var pdfSignatureChannel: FlutterMethodChannel?
+  private let pdfSignatureQueue = DispatchQueue(label: "com.crispoffice.pdf-signatures", qos: .utility)
+
+  func registerPdfSignatureChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard pdfSignatureChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/pdf_signatures", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "verifyDetached" else { return result(FlutterMethodNotImplemented) }
+      guard let self, let args = call.arguments as? [String: FlutterStandardTypedData],
+            let cms = args["cms"]?.data, let signed = args["signed"]?.data,
+            cms.count <= 1024 * 1024, signed.count <= 64 * 1024 * 1024
+      else { return result(PdfSignatureVerifier.Result.unavailable.rawValue) }
+      self.pdfSignatureQueue.async {
+        let status = autoreleasepool { PdfSignatureVerifier.verify(cms: cms, detached: signed) }
+        DispatchQueue.main.async { result(status.rawValue) }
+      }
+    }
+    pdfSignatureChannel = channel
+  }
 
   func registerPdfArchiveChannel(binaryMessenger: FlutterBinaryMessenger) {
     guard pdfArchiveChannel == nil else { return }

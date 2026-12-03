@@ -1302,6 +1302,106 @@ class PdfFile {
     return out;
   }
 
+  /// Maximum number of signature fields inspected per document.
+  static const maxSignatureInputs = 16;
+
+  /// Largest PDF admitted to the in-memory signature verification path.
+  static const maxSignatureSourceBytes = 64 * 1024 * 1024;
+
+  /// Inputs for host verification of detached CMS signatures. A valid range
+  /// omits exactly the signature dictionary's direct hexadecimal Contents.
+  List<PdfSignatureInput> signatureInputs() => [
+    for (final field
+        in form.fields
+            .where((field) => field.type == 'Sig')
+            .take(maxSignatureInputs))
+      _signatureInput(field),
+  ];
+
+  PdfSignatureInput _signatureInput(PdfFormField field) {
+    PdfSignatureInput result(PdfSignatureInputStatus status) =>
+        PdfSignatureInput(fieldName: field.name, status: status);
+    final malformed = result(PdfSignatureInputStatus.malformed);
+    final unsupported = result(PdfSignatureInputStatus.unsupported);
+    if (encrypted || originalBytes.length > maxSignatureSourceBytes)
+      return unsupported;
+    try {
+      final fieldId = field.objectId;
+      final fieldEntry = fieldId == null ? null : store.xref.entries[fieldId];
+      if (fieldId == null || fieldEntry == null || !fieldEntry.inUse) {
+        return malformed;
+      }
+      final widget = store.asDict(PdfCosRef(fieldId, fieldEntry.gen));
+      final reference = widget?['V'];
+      if (reference is! PdfCosRef) return unsupported;
+      final entry = store.xref.entries[reference.id];
+      if (entry == null ||
+          !entry.inUse ||
+          entry.gen != reference.gen ||
+          entry.objectStreamId != null ||
+          entry.offset <= 0 ||
+          entry.offset >= originalBytes.length) {
+        return malformed;
+      }
+      final limit = (entry.offset + 2 * 1024 * 1024).clamp(
+        entry.offset,
+        originalBytes.length,
+      );
+      final reader = PdfCosReader(
+        Uint8List.sublistView(originalBytes, entry.offset, limit),
+        searchBudget: PdfSearchBudget(0),
+      );
+      final object = reader.readSignatureObject(reference);
+      if (object == null) return malformed;
+      final dict = object.dictionary;
+      final subfilter = pdfCosName(dict['SubFilter']);
+      if (subfilter != 'adbe.pkcs7.detached' &&
+          subfilter != 'ETSI.CAdES.detached') {
+        return unsupported;
+      }
+      final range = dict['ByteRange'];
+      if (range is! PdfCosArray ||
+          range.items.length != 4 ||
+          pdfCosInt(range.items[0]) != 0) {
+        return malformed;
+      }
+      final start = pdfCosInt(range.items[1]) ?? -1;
+      final end = pdfCosInt(range.items[2]) ?? -1;
+      final trailing = pdfCosInt(range.items[3]) ?? -1;
+      if (start <= entry.offset ||
+          end <= start ||
+          end > originalBytes.length ||
+          trailing <= 0 ||
+          trailing > originalBytes.length - end ||
+          end - entry.offset > 2 * 1024 * 1024) {
+        return malformed;
+      }
+      final signedEnd = end + trailing;
+      if (object.start + entry.offset != start ||
+          object.end + entry.offset != end ||
+          object.objectEnd + entry.offset > signedEnd) {
+        return malformed;
+      }
+      final contents = dict['Contents'];
+      final cms = contents is PdfCosString
+          ? PdfCms.unpad(contents.bytes)
+          : null;
+      if (cms == null) return unsupported;
+      if (signedEnd != originalBytes.length) {
+        return result(PdfSignatureInputStatus.earlierRevision);
+      }
+      return PdfSignatureInput(
+        fieldName: field.name,
+        status: PdfSignatureInputStatus.ready,
+        cms: cms,
+        gapStart: start,
+        gapEnd: end,
+      );
+    } on PdfOpenException {
+      return malformed;
+    }
+  }
+
   PdfSignatureStatus _signatureStatus(PdfCosDict? value) {
     if (value == null) {
       return PdfSignatureStatus.broken;
