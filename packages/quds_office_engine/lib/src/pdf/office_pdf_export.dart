@@ -5349,12 +5349,16 @@ abstract final class OfficePdfExport {
                   ? math.min(y + spanH, rangeBottom)
                   : y + spanH;
               if (clipBottom <= clipTop) continue;
-              void clipToBand() => sink.canvas.clipRect(
-                printedLeft,
-                clipTop,
-                printedWidth,
-                clipBottom - clipTop,
-              );
+              void clipToBand({bool snapTop = false}) {
+                final start = snapTop ? clipTop.roundToDouble() : clipTop;
+                sink.canvas.clipRect(
+                  printedLeft,
+                  start,
+                  printedWidth,
+                  clipBottom - start,
+                );
+              }
+
               if (splitMerge || splitMergeRows) {
                 sink.canvas.save();
                 clipToBand();
@@ -5632,10 +5636,19 @@ abstract final class OfficePdfExport {
                   : authoredRows
                   ? (left: cellLeft, right: cellRight)
                   : null;
+              final nativeCenteredContinuation =
+                  nativeClipPaperHeight != null &&
+                  native15PointCalibriGrid &&
+                  anchorRow < r0 &&
+                  family == 'calibri' &&
+                  vertical == SmlVAlign.center &&
+                  !wrap;
               void paintLabel() {
                 if (splitLabel) {
                   sink.canvas.save();
-                  clipToBand();
+                  // A centered Calibri merge continued from the preceding
+                  // page clips its text at the whole-point print origin.
+                  clipToBand(snapTop: nativeCenteredContinuation);
                 }
                 sink.canvas.save();
                 void clipTo(
@@ -6740,7 +6753,7 @@ abstract final class OfficePdfExport {
                         : cappedCalibriLeadingBlank
                         ? leadingBlankOrigin
                         : textVertical != null
-                        ? y + cellInset
+                        ? y + (nativeCenteredContinuation ? 0 : cellInset)
                         : wrap
                         ? y + size
                         : y + spanH - bottomInset,

@@ -2617,6 +2617,43 @@ void main() {
     },
   );
 
+  test('centered Calibri continuation text clips at the print origin', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Merge', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: 20 / 25.4)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 80)
+      ..importManualPageBreak(1, rows: true)
+      ..mergeAndCenter(SmlRange.parse('A1:A3'));
+    for (var row = 0; row < 3; row++) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(20));
+    }
+    sheet.cellA1('A1').value = 'Talk';
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    final stream = pdf.store.streamBytes(pdf.pageDict(1)['Contents'])!;
+    expect(
+      String.fromCharCodes(stream),
+      matches(
+        RegExp(r'^[-.0-9]+ 57 [-.0-9]+ [-.0-9]+ re\nW n$', multiLine: true),
+      ),
+    );
+    final label = pdf.displayList(1).runs.single;
+    expect(label.text, 'Talk');
+    expect(label.y, closeTo(58, .02));
+  });
+
   test('native small Arial rich labels keep narrow nonbreaking spaces', () {
     final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
