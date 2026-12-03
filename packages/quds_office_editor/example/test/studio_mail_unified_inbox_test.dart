@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
 import 'package:quds_office_studio/studio_mail_unified_inbox.dart';
 import 'package:quds_office_studio/studio_strings.dart';
@@ -116,10 +117,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(homeRow, findsNothing);
-    expect(
-      find.textContaining('Retired home body', findRichText: true),
-      findsNothing,
-    );
+    expect(find.byType(MailMessageView), findsNothing);
 
     await tester.tap(workRow);
     await tester.pump();
@@ -134,10 +132,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Saved work body', findRichText: true),
-      findsOneWidget,
-    );
+    final view = tester.widget<MailMessageView>(find.byType(MailMessageView));
+    expect(view.controller.decodedText, contains('Saved work body'));
+    expect(view.controller.result.message?.remoteIdentity, workHeader.remote);
     expect(tester.takeException(), isNull);
   });
 }
