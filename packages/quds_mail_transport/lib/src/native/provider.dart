@@ -465,13 +465,19 @@ final class NativeMailImapProvider
         // A contradictory SELECT cannot authorize deletion of the old range.
         throw const _Failure(MailProblemCode.providerFailure);
       }
-      var last = ceiling;
+      final searchCeiling = limits.boundedSyncDiscovery
+          ? math.min<int>(
+              ceiling,
+              first + math.min<int>(limits.maxDiscoveredUids, 2048) - 1,
+            )
+          : ceiling;
+      var last = searchCeiling;
       final upserts = <MailHeaderRecord>[];
       MailImapSyncRange? range;
       if (first <= ceiling) {
         final discovered = await client.uidSearchRaw(
           firstUid: first,
-          lastUid: ceiling,
+          lastUid: searchCeiling,
           maxUids: limits.maxDiscoveredUids,
           responseTimeout: limits.operationTimeout,
         );

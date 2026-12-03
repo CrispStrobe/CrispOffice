@@ -11,6 +11,7 @@ import 'package:quds_office_studio/studio_mail_draft_store.dart';
 import 'package:quds_office_studio/studio_mail_draft_store_native.dart';
 import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
 import 'package:quds_office_studio/studio_mail_message_loader.dart';
+import 'package:quds_office_studio/studio_mail_offline_history.dart';
 
 typedef _MessageFetch =
     Future<MailResult<MailMessage>> Function(
@@ -167,6 +168,109 @@ void main() {
     repository: store,
     cancellation: (cancel ?? MailCancellationSource()).token,
     onProgress: progress ?? (_) {},
+  );
+
+  test(
+    'native IMAP history resumes after an interrupted pass and a reopen',
+    () async {
+      final mailbox = MailMailbox(
+        id: MailMailboxId('INBOX', account: identity.account),
+        displayName: 'Inbox',
+        isInbox: true,
+      );
+      final responses = <MailCursor?>[];
+      final requests = <MailRemoteIdentity>[];
+      final reached = Completer<void>();
+      final delayed = Completer<MailResult<MailSyncPage>>();
+      final first = loader(
+        (requested, cursor, lease) async {
+          expect(requested, mailbox.id);
+          responses.add(cursor);
+          if (cursor != null) {
+            reached.complete();
+            return delayed.future;
+          }
+          return MailSuccess(_page(requested, hasMore: true, cursor: 'resume'));
+        },
+        fetch: (remote, budget, lease) async {
+          lease.checkCurrent();
+          requests.add(remote);
+          return MailSuccess(_message(remote));
+        },
+      );
+      final history = StudioMailOfflineHistory();
+      Future<bool> advance(
+        StudioMailOfflineHistory worker,
+        NativeStudioMailMessageLoader native,
+      ) async {
+        final session = MailAccountSession(identity.account);
+        try {
+          return await worker.advance(
+            mailbox: mailbox,
+            session: session,
+            store: (owner as StudioMailMailboxStoreOwner).mailboxStore,
+            openProvider: native.openOfflineProvider,
+            isCurrent: () => true,
+          );
+        } finally {
+          session.dispose();
+        }
+      }
+
+      expect(await advance(history, first), isFalse);
+      expect(responses, isEmpty);
+      final mailboxStore = (owner as StudioMailMailboxStoreOwner).mailboxStore;
+      await (mailboxStore as StudioMailFolderOfflineStore)
+          .saveFolderOfflineSettings(
+            const MailCachePolicy(maxMessages: 50, maxBytes: 16 * 1024 * 1024),
+            mailbox.id,
+            MailFolderOfflinePolicy.allDates,
+          );
+      expect(await advance(history, first), isTrue);
+      expect(responses, [null]);
+      expect(requests, hasLength(1));
+
+      final interrupted = advance(history, first);
+      await reached.future;
+      history.cancel();
+      delayed.complete(MailSuccess(_page(mailbox.id, cursor: 'stale')));
+      expect(await interrupted, isTrue);
+      first.dispose();
+
+      await owner.close();
+      owner = await openStudioMailDraftStore(identity, appDirectory: directory);
+      final reopened = (owner as StudioMailMailboxStoreOwner).mailboxStore;
+      final sync = reopened as StudioMailSyncStore;
+      final checkpoint =
+          (await sync.readCursor(mailbox.id) as MailSuccess<MailCursor?>).value;
+      expect(checkpoint?.value, 'resume');
+
+      final next = loader(
+        (requested, cursor, lease) async {
+          expect(cursor?.value, checkpoint?.value);
+          responses.add(cursor);
+          return MailSuccess(_page(requested, cursor: 'complete'));
+        },
+        fetch: (remote, budget, lease) async {
+          requests.add(remote);
+          return MailSuccess(_message(remote));
+        },
+      );
+      expect(await advance(StudioMailOfflineHistory(), next), isTrue);
+      final snapshot =
+          (await sync.loadSyncMailbox(mailbox.id)
+                  as MailSuccess<MailMailboxSyncSnapshot?>)
+              .value!;
+      expect(snapshot.headerCount, 1);
+      expect(snapshot.hasMore, isFalse);
+      expect(requests, [snapshot.headers.single.remote]);
+      expect(await reopened.loadMessage(snapshot.headers.single), isNotNull);
+      expect(responses.map((cursor) => cursor?.value), [
+        null,
+        'resume',
+        'resume',
+      ]);
+    },
   );
 
   test(

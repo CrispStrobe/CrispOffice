@@ -73,6 +73,7 @@ import 'studio_mail_local_drafts.dart';
 import 'studio_mail_message_loader.dart';
 import 'studio_mail_mutation_strings.dart';
 import 'studio_mail_mailbox_store.dart';
+import 'studio_mail_offline_history.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_session.dart';
 import 'studio_mail_operation.dart';
@@ -408,6 +409,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   StudioMailDraftStore? _draftStore;
   StudioMailOutboxDialog? _outboxFolder;
   StudioMailMailboxCapture? _mailboxCapture;
+  final _offlineHistory = StudioMailOfflineHistory();
+  Future<void>? _offlineBodiesPass;
   StudioMailMailboxSession? _mailboxViewSession;
   StreamSubscription<StudioMailMailboxSnapshot>? _mailboxViewSubscription;
   Future<void> _mailboxViewClosing = Future<void>.value();
@@ -499,6 +502,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   @override
   void didUpdateWidget(covariant StudioMailDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!_imapPaneActive) _offlineHistory.cancel();
     if (widget.workspaceKeychainRevision !=
             oldWidget.workspaceKeychainRevision &&
         _client == null &&
@@ -1375,7 +1379,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   }
 
-  Future<void> _saveCachedView(mail.MailClient client, int generation) async {
+  Future<void> _saveCachedView(
+    mail.MailClient client,
+    int generation, {
+    bool discoverHistory = false,
+  }) async {
     final capture = _mailboxCapture;
     final loader = switch (_messageLoader) {
       StudioMailMailboxRecords value => value,
@@ -1492,10 +1500,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       await session.select(saved.mailbox.id);
       if (current() && loader is NativeStudioMailMessageLoader) {
         unawaited(
-          capture.prefetchBodies(
-            records,
-            loader.fetchForBodyCache,
-            mailbox: capturedMailbox,
+          _advanceOfflineBodies(
+            capture,
+            loader,
+            capturedMailbox,
+            headers: records,
+            discoverHistory: discoverHistory,
           ),
         );
       }
@@ -1504,6 +1514,65 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         setState(() => _cacheViewWarning = widget.strings.mailCacheSaveFailed);
       }
     }
+  }
+
+  Future<void> _advanceOfflineBodies(
+    StudioMailMailboxCapture capture,
+    NativeStudioMailMessageLoader loader,
+    MailMailbox mailbox, {
+    List<MailHeaderRecord>? headers,
+    bool discoverHistory = true,
+  }) async {
+    final generation = _mailboxViewGeneration;
+    bool current() =>
+        mounted &&
+        _imapPaneActive &&
+        !_dialogOpen &&
+        !_accountNavigationPending &&
+        !_navigationReleaseRequired &&
+        generation == _mailboxViewGeneration &&
+        identical(capture, _mailboxCapture) &&
+        identical(loader, _messageLoader) &&
+        _messageMailbox?.path == mailbox.id.value &&
+        _mailbox?.path == mailbox.id.value;
+    if (!current()) return;
+    final pending = _offlineBodiesPass;
+    // Refresh and folder changes revoke the previous pass. Let it release its
+    // connection before starting the new one. An overlapping poll can wait
+    // for the next scheduled check.
+    if (pending != null) {
+      if (headers == null) return;
+      await pending;
+      if (!current()) return;
+    }
+    late final Future<void> pass;
+    pass =
+        () async {
+          if (headers != null) {
+            await capture.prefetchBodies(
+              headers,
+              loader.fetchForBodyCache,
+              mailbox: mailbox,
+            );
+          }
+          if (!discoverHistory || !current()) return;
+          final session = MailAccountSession(loader.account);
+          try {
+            await _offlineHistory.advance(
+              mailbox: mailbox,
+              session: session,
+              store: capture.store,
+              openProvider: loader.openOfflineProvider,
+              isCurrent: current,
+            );
+          } finally {
+            session.dispose();
+          }
+        }().whenComplete(() {
+          if (identical(_offlineBodiesPass, pass)) _offlineBodiesPass = null;
+        });
+    _offlineBodiesPass = pass;
+    await pass;
   }
 
   MailHeaderRecord _capturedHeader(
@@ -1534,6 +1603,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   }
 
   Future<void> _stopCachedView({bool retainMetadata = false}) {
+    _offlineHistory.cancel();
     _mailboxViewGeneration++;
     final session = _mailboxViewSession;
     final subscription = _mailboxViewSubscription;
@@ -2130,7 +2200,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         membershipCapabilities: membershipCapabilities,
         cursor: cursor,
       );
-      await _saveCachedView(client, generation);
+      await _saveCachedView(client, generation, discoverHistory: refreshing);
       if (_currentSession(client, generation)) {
         setState(() {
           _busy = false;
@@ -2716,6 +2786,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                       MailProblemCode.unavailable,
                     );
                   }
+                  _offlineHistory.cancel();
                   _mailboxCapture?.cancelBodyPrefetch();
                   return mailbox.clearCache();
                 },
@@ -4338,6 +4409,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       id: MailMailboxId(frozen.path, account: store.account),
       displayName: frozen.name,
     );
+    _offlineHistory.cancel();
+    _mailboxCapture?.cancelBodyPrefetch();
     setState(() => _dialogOpen = true);
     try {
       await showDialog<void>(
@@ -4902,6 +4975,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   }
 
   void _cancelMailPolling() {
+    _offlineHistory.cancel();
     _mailPollTimer?.cancel();
     _mailPollTimer = null;
     _pollProbe?.dispose();
@@ -5038,6 +5112,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       }
       if (!_currentSession(client, generation)) return;
       var newHeaders = 0;
+      var refreshedView = false;
       final openInbox = _messageMailbox;
       if (openInbox != null &&
           openInbox.path == inbox.path &&
@@ -5069,7 +5144,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               refreshing: true,
               membershipCapabilities: _membershipCapabilities,
             );
-            await _saveCachedView(client, generation);
+            refreshedView = true;
+            await _saveCachedView(client, generation, discoverHistory: true);
           } finally {
             if (_currentSession(client, generation)) {
               setState(() => _busy = false);
@@ -5077,7 +5153,27 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           }
         }
       }
-      if (_currentSession(client, generation)) _inboxChecks.succeeded();
+      if (!_currentSession(client, generation)) return;
+      _inboxChecks.succeeded();
+      final selected = _messageMailbox;
+      final capture = _mailboxCapture;
+      if (!refreshedView &&
+          !_busy &&
+          _mailboxViewSession != null &&
+          capture != null &&
+          selected != null) {
+        unawaited(
+          _advanceOfflineBodies(
+            capture,
+            loader,
+            MailMailbox(
+              id: MailMailboxId(selected.path, account: loader.account),
+              displayName: selected.name,
+              isInbox: selected.isInbox,
+            ),
+          ),
+        );
+      }
       _logMailActivity(
         account,
         'INBOX $source check ok, ${timer.elapsedMilliseconds} ms, '

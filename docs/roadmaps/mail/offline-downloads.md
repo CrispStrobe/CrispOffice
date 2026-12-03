@@ -51,8 +51,8 @@ Inbox has no new headers. Gmail and Microsoft 365 use a separate read
 connection under the connected account's OAuth session. Account settings
 show the last successful Inbox check and indicate a failed check.
 
-For an explicit date range or All dates, Exchange EWS, Gmail and Microsoft 365
-can also discover older messages in the currently open folder. Each successful
+For an explicit date range or All dates, IMAP, Exchange EWS, Gmail and
+Microsoft 365 can also discover older messages in the currently open folder. Each successful
 Inbox check or same-folder refresh can commit one page of up to 24 headers and
 try up to four missing bodies. Discovery can save older headers in the local
 folder list. The chosen date range decides which bodies are downloaded.
@@ -61,6 +61,11 @@ Completed bodies are skipped, and changing the folder's age rule resets the
 body scan position.
 Switching folder or opening the explicit Offline Mail workflow retires the
 current history pass. The browse window and open reader keep their own state.
+IMAP history opens a separate connection for each request and checkpoints
+bounded UID ranges, including empty ranges in sparse folders. The transport
+checks UIDVALIDITY before reading bodies and reconciles a changed generation
+through the existing sync store. Recent IMAP messages still get the normal
+saved-window prefetch when opening or refreshing a folder.
 
 ## Bounded and recoverable behavior
 
@@ -127,8 +132,8 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Extend history discovery to IMAP and configured folders the user has not
-   opened in the current connection. Continue explicit page downloads after
+2. Extend history discovery to configured folders the user has not opened in
+   the current connection. Continue explicit page downloads after
    the dialog closes and persist their queue across restart. Surface automatic
    body-download coverage and backoff in the workspace, and keep the last
    successful Inbox check across reconnects.

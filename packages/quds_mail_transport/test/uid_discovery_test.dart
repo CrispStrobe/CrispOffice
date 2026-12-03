@@ -47,6 +47,43 @@ Iterable<String> _fetches(ImapFixture fixture) =>
 
 void main() {
   test(
+    'bounded discovery checkpoints sparse windows under the UID quota',
+    () async {
+      final fixture = ImapFixture(
+        uidNext: 10,
+        messages: {1: _message(), 2: _message(), 7: _message(), 9: _message()},
+      );
+      MailProvider provider() => fixture.provider(
+        limits: const MailTransportLimits(
+          maxDiscoveredUids: 3,
+          boundedSyncDiscovery: true,
+        ),
+      );
+      final first = _page(await _pull(fixture, provider: provider()));
+      expect(_uids(first), [1, 2]);
+      expect(first.imapRange!.lastUid, 3);
+
+      final gap = _page(
+        await _pull(fixture, provider: provider(), cursor: first.next),
+      );
+      expect(_uids(gap), isEmpty);
+      expect(gap.imapRange!.firstUid, 4);
+      expect(gap.imapRange!.lastUid, 6);
+      expect(gap.hasMore, isTrue);
+
+      final last = _page(
+        await _pull(fixture, provider: provider(), cursor: gap.next),
+      );
+      expect(_uids(last), [7, 9]);
+      expect(last.hasMore, isFalse);
+      expect(
+        fixture.commands.where((command) => command.startsWith('UID SEARCH')),
+        ['UID SEARCH UID 1:3', 'UID SEARCH UID 4:6', 'UID SEARCH UID 7:9'],
+      );
+    },
+  );
+
+  test(
     'sparse unordered discovery pages near the 32-bit UID ceiling',
     () async {
       final fixture = ImapFixture(
