@@ -3785,6 +3785,49 @@ void main() {
     expect(bands.displayList(5).plainText, isEmpty);
   });
 
+  test('clipped Arial print labels truncate the signed text origin', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginTopIn: 0.75)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15.75)
+      ..importedDefaultRowHeightIsCustom = true
+      ..setColumnWidth(0, 112)
+      ..setColumnWidth(1, 112);
+    for (final col in [0, 1]) {
+      sheet.cell(SmlCellRef(col, 0))
+        ..value = 'MMMMMMMMMMMM\nMMMMMMMMMMMM'
+        ..fontSize = 10
+        ..horizontalAlign = SmlHAlign.center;
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final commands = _inflated(OfficePrint.workbook(book)).join();
+    final clippedRuns = RegExp(r'(\d+) 55 \d+ 13 re\nW n\n([\s\S]*?)\nQ\n')
+        .allMatches(commands)
+        .toList();
+    expect(clippedRuns.map((match) => match[1]), ['51', '135']);
+    final glyphStart = RegExp(r'1 0 0 -1 ([\d.]+) [\d.]+ Tm');
+    // The full label origins are -4.5 and 79.5 before truncation.
+    // The seventh glyph is the first with ink inside each cell's clip.
+    expect(clippedRuns.map((match) => glyphStart.firstMatch(match[2]!)![1]), [
+      '44',
+      '127',
+    ]);
+  });
+
   test('custom Arial print fits centered wraps before rounding advances', () {
     final face =
         _tryPath('/System/Library/Fonts/Supplemental/Arial.ttf') ?? font;

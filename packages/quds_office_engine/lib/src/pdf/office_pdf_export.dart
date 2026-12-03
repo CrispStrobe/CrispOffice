@@ -5221,11 +5221,16 @@ abstract final class OfficePdfExport {
                   clipToBand();
                 }
                 sink.canvas.save();
-                void clipTo(double right, {bool includeBottomInset = false}) {
+                void clipTo(
+                  double right, {
+                  double? left,
+                  bool includeBottomInset = false,
+                }) {
+                  final start = left ?? cellLeft;
                   sink.canvas.clipRect(
-                    cellLeft,
+                    start,
                     y + cellInset,
-                    right - cellLeft,
+                    right - start,
                     includeBottomInset
                         ? spanH - cellInset + clipExtension
                         : spanH - 2 * cellInset,
@@ -5434,9 +5439,22 @@ abstract final class OfficePdfExport {
                         _TextAlign.center => slack / 2,
                         _ => 0,
                       };
+                  final clippedCenteredArialLabel =
+                      nativeCustomArialGrid &&
+                      !rtl &&
+                      nativePlain &&
+                      align == _TextAlign.center &&
+                      family == 'arial' &&
+                      stored.asString.contains('\n') &&
+                      (runX < cellLeft || runX + width > cellRight);
                   if (overflowHashes) {
                     runX =
                         x + ((textSpan - width) / (2 * scale)).floor() * scale;
+                  } else if (clippedCenteredArialLabel) {
+                    // The native printer truncates the signed text origin.
+                    // A long label can start to the left of the sheet page.
+                    final unscaled = runX / scale;
+                    runX = (unscaled + 1e-9 * unscaled.sign).truncate() * scale;
                   } else if (fittedCenteredMerge ||
                       align == _TextAlign.center &&
                           nativePlain &&
@@ -5542,10 +5560,26 @@ abstract final class OfficePdfExport {
                       usesAptosPrintAdvances &&
                       stored.fontSize == 12 &&
                       runX + paintedWidth > inkRight;
-                  clipTo(inkRight + (preserveEdgeInk ? 0.25 : 0));
-                  final inkClip = clip == null || inkRight == cellRight
+                  // A clipped centered label paints to the cell's leading
+                  // boundary, which cannot extend beyond the print band.
+                  final inkLeft = clippedCenteredArialLabel && runX < cellLeft
+                      ? math.min(
+                          cellLeft,
+                          math.max(printedLeft, cellLeft - cellInset),
+                        )
+                      : cellLeft;
+                  clipTo(
+                    inkRight + (preserveEdgeInk ? 0.25 : 0),
+                    left: inkLeft,
+                  );
+                  final inkClip =
+                      clip == null ||
+                          (inkLeft == cellLeft && inkRight == cellRight)
                       ? clip
-                      : (left: clip.left, right: inkRight);
+                      : (
+                          left: inkLeft == cellLeft ? clip.left : inkLeft,
+                          right: inkRight == cellRight ? clip.right : inkRight,
+                        );
                   if (authoredRows && merge == null && textSpan > spanW) {
                     // Printed labels hide vertical borders they cross when
                     // spilling into empty cells with the same fill.
