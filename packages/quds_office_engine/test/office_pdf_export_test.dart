@@ -4753,6 +4753,91 @@ void main() {
     );
   }
 
+  test(
+    'Calibri projects enlarged headings and centered text rows for print',
+    () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="14"/><name val="Calibri"/></font>
+    <font><sz val="16"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="5">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="2" applyFont="1"/>
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="center"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Checklist', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .787401575)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..setColumnWidth(0, 130);
+      for (final (row, label, style, size, height) in [
+        (0, 'X', 2, 16.0, 21.0),
+        (1, 'Y', 1, 14.0, 20.0),
+        (2, 'A\nB\nC\nD', 3, 11.0, 64.0),
+      ]) {
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(height),
+          automatic: true,
+        );
+        sheet.row(row).nativeBaselineDescentPx = .25;
+        sheet.cellA1('A${row + 1}')
+          ..value = label
+          ..styleIndex = style
+          ..fontSize = size;
+      }
+      sheet.row(1).nativeLayout = (
+        styleIndex: null,
+        customFormat: false,
+        thickTop: false,
+        thickBottom: true,
+      );
+      sheet.cellA1('A4').value = 'Z';
+      sheet.cellA1('A5')
+        ..styleIndex = 4
+        ..value = '1  =';
+      final font = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      final output = PdfFile.open(
+        OfficePrint.workbook(
+          book,
+          fonts: OfficeFontSet(
+            faces: [OfficeFontFace(font: font, family: 'Calibri')],
+          ),
+        ),
+      );
+      final marks = output.displayList(0).ops.whereType<PdfDrawText>();
+      PdfDrawText mark(String text) =>
+          marks.singleWhere((op) => op.text == text);
+      double baseline(String text) => mark(text).y + mark(text).size;
+      expect([baseline('X'), baseline('Y'), baseline('Z')], [71, 88, 163]);
+      final metrics = FontMetrics(font: font, fontSizePoints: 11);
+      expect(
+        mark('=').x - mark('1').x,
+        closeTo(
+          metrics.characterWidth(0x31).round() +
+              2 * metrics.characterWidth(0x20).round(),
+          .001,
+        ),
+      );
+    },
+  );
+
   test('bordered centered Calibri rows refit their cached height', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

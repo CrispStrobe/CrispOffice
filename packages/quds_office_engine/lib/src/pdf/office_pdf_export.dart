@@ -1734,6 +1734,11 @@ abstract final class OfficePdfExport {
           (vertical == SmlVAlign.center &&
               (family == 'arial' ||
                   family == 'arial unicode ms' ||
+                  (native15PointCalibriGrid &&
+                      family == 'calibri' &&
+                      cell.fontSize == 11 &&
+                      (cell.horizontalAlign == SmlHAlign.general ||
+                          cell.horizontalAlign == SmlHAlign.left)) ||
                   (cell.horizontalAlign == SmlHAlign.center &&
                       (isFranklinGothicBook(family) ||
                           usesFractionalPrintFace(
@@ -3031,6 +3036,8 @@ abstract final class OfficePdfExport {
       if (stored != 16 &&
           stored != 17 &&
           stored != 19 &&
+          stored != 20 &&
+          stored != 21 &&
           !(quarterPointCalibriCache &&
               (stored == 15.75 || stored == 16.5 || stored == 18.75))) {
         return null;
@@ -3049,6 +3056,8 @@ abstract final class OfficePdfExport {
       // border. Project its printed height before packing page bands.
       final height = switch ((largest, stored, thickBottom)) {
         (14, 19, false) => 17.0,
+        (14, 20, true) => 18.0,
+        (16, 21, false) => 19.0,
         (12, 16, false) || (12, 17, true) || (11, 16, true) => 15.0,
         (14, 18.75, false) => 17.0,
         (12, 15.75, false) || (12, 16.5, true) || (11, 15.75, true) => 15.0,
@@ -3160,11 +3169,20 @@ abstract final class OfficePdfExport {
           richRuns: rich,
           preserveFinalEmptyLine: true,
         );
-        // Shorter Arial cells and single-line centered Calibri cells can
-        // share this row. Their multiline blocks use separate print metrics.
-        if (shortArial || alignment == SmlVAlign.center) {
+        // Short Arial labels do not determine the Calibri row's pitch.
+        if (shortArial) {
           if (lines > 1) return null;
           continue;
+        }
+        if (alignment == SmlVAlign.center) {
+          if (lines == 1) continue;
+          // A cached plain Calibri paragraph with authored line breaks uses
+          // the same print row pitch when its text is vertically centered.
+          if (!sheet.hasImportedAutomaticRowHeight(row) ||
+              rich.isNotEmpty ||
+              !shown.text.contains('\n')) {
+            return null;
+          }
         }
         tallest = math.max(tallest, lines);
       }
