@@ -827,7 +827,11 @@ void main() {
       () => find.byType(MailMessageView).evaluate().isNotEmpty,
     );
     final reader = tester.widget<MailMessageView>(find.byType(MailMessageView));
-    expect(reader.controller.presentation.text, 'Rare indexed atlas');
+    expect(
+      reader.controller.result.message?.body.plainText,
+      'Rare indexed atlas',
+    );
+    expect(reader.controller.presentation.text, contains('Rare indexed atlas'));
     expect(provider.headerReads, headerReads);
     expect(provider.bodyReads, 0);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);

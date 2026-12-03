@@ -24,6 +24,14 @@ message bytes when a result is opened. Query edits and scope changes retire
 previous results and reads. An index or membership change invalidates pending
 pagination and the user can run the query again.
 
+## Verification
+
+A 601-message SQLite fixture finds a rare body term by reading one matching
+header from the index. The first Boolean body-search page inspects 500
+headers before reaching that message. Additional fixtures cover label
+deduplication, exact folder scopes, index coverage and the connected Mail
+reader with a saved body.
+
 ## Remaining work
 
 - Add indexed attachment text, relevance ordering and index backfill controls.
