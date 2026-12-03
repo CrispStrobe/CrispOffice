@@ -8645,6 +8645,48 @@ void main() {
     }
   });
 
+  test('compact Calibri lists reserve one trailing point when wrapping', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="bottom" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final label = '1/2,${'1' * 60}';
+    final metrics = FontMetrics(font: face, fontSizePoints: 11);
+    final labelWidth = label.runes.fold<int>(
+      0,
+      (width, cp) => width + metrics.characterWidth(cp).round(),
+    );
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, (labelWidth + 4) * 4 / 3)
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(45));
+    sheet.cellA1('A1')
+      ..value = label
+      ..wrapText = true;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(family: 'Calibri', font: face)],
+        ),
+      ),
+    );
+    expect(pdf.displayList(0).runs.map((run) => run.y).toSet(), hasLength(2));
+  });
+
   test('Carlito print grid uses a five-point inset for a final Arial line', () {
     final face = SfntFont.parse(
       File(
