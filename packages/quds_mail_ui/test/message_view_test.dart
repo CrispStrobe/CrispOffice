@@ -112,6 +112,13 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.pump();
         expect(await selection(), startsWith('Mail line'));
+        clipboard = null;
+        await tester.tap(
+          find.byKey(const ValueKey('mail-copy')),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        expect(clipboard, startsWith('Mail line'));
 
         final scroll = find.byKey(const ValueKey('mail-reader-scroll'));
         final viewport = tester.getRect(scroll);
