@@ -1403,11 +1403,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       };
       await _stopCachedView(retainMetadata: true);
       if (!current()) return;
+      final capturedMailbox = MailMailbox(
+        id: MailMailboxId(mailbox.path, account: loader.account),
+        displayName: mailbox.name,
+        isInbox: mailbox.isInbox,
+      );
       final saved = await capture.saveView(
-        MailMailbox(
-          id: MailMailboxId(mailbox.path, account: loader.account),
-          displayName: mailbox.name,
-        ),
+        capturedMailbox,
         records,
         hasMore: _nextHeaders != null,
       );
@@ -1491,7 +1493,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           capture.prefetchBodies(
             records,
             loader.fetchForBodyCache,
-            mailbox: mailbox,
+            mailbox: capturedMailbox,
           ),
         );
       }
