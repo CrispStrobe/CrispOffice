@@ -59,6 +59,7 @@ final class _ExchangeReader implements EwsCalendarReader {
 
   String? get appointmentRevision => null;
   String get appointmentTitle => 'Exchange appointment';
+  List<String> get appointmentCategories => const [];
 
   @override
   Future<TaskResult<List<EwsCalendar>>> calendars(
@@ -101,6 +102,7 @@ final class _ExchangeReader implements EwsCalendarReader {
         start: DateTime.utc(2026, 11, 25, 12),
         end: DateTime.utc(2026, 11, 25, 13),
         location: 'Meeting room',
+        categories: appointmentCategories,
         appointmentRevision: appointmentRevision,
       ),
     ]);
@@ -108,7 +110,7 @@ final class _ExchangeReader implements EwsCalendarReader {
 }
 
 final class _ExchangeWriter extends _ExchangeReader
-    implements EwsCalendarWriter {
+    implements EwsCalendarCategoryWriter {
   _ExchangeWriter(super.account, super.configuration, super.credentials);
 
   @override
@@ -116,6 +118,11 @@ final class _ExchangeWriter extends _ExchangeReader
 
   @override
   String appointmentTitle = 'Exchange appointment';
+  List<String>? savedCategories;
+
+  @override
+  List<String> get appointmentCategories =>
+      savedCategories ?? const ['Original category'];
 
   @override
   bool get canDeleteAppointments => false;
@@ -137,6 +144,7 @@ final class _ExchangeWriter extends _ExchangeReader
     EwsAppointmentFields fields,
     MailOperationLease lease, {
     bool Function()? canWrite,
+    List<String>? categories,
   }) async => throw StateError('Unexpected creation');
 
   @override
@@ -146,12 +154,14 @@ final class _ExchangeWriter extends _ExchangeReader
     EwsAppointmentFields fields,
     MailOperationLease lease, {
     bool Function()? canWrite,
+    List<String>? categories,
   }) async {
     expect(calendar.value, 'main');
     expect(canWrite?.call(), isTrue);
     expect(fields.start, observed.start);
     expect(fields.end, observed.end);
     appointmentTitle = fields.title;
+    savedCategories = categories;
     return const TaskSuccess(TaskUnit.value);
   }
 
@@ -393,7 +403,7 @@ void main() {
 
       await tester.tap(find.text('Team meeting'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+      await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'Title'),
@@ -416,7 +426,7 @@ void main() {
       expect(find.text('Revised work meeting'), findsOneWidget);
       await tester.tap(find.text('Revised work meeting'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextButton, 'Edit'), findsNothing);
+      expect(find.text('Edit'), findsNothing);
       expect(find.widgetWithText(TextButton, 'Delete'), findsNothing);
       await tester.tap(find.widgetWithText(TextButton, 'Close'));
       await tester.pumpAndSettle();
@@ -537,7 +547,7 @@ void main() {
       await tester.tap(find.text('Team appointment'));
       await tester.pumpAndSettle();
       expect(find.text('Meeting room'), findsOneWidget);
-      expect(find.widgetWithText(TextButton, 'Edit'), findsNothing);
+      expect(find.text('Edit'), findsNothing);
       expect(find.widgetWithText(TextButton, 'Delete'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(exchange.leases.every((lease) => !lease.isCurrent), isTrue);
@@ -582,7 +592,7 @@ void main() {
     await tester.tap(find.text('Exchange appointment'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextButton, 'Delete'), findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+    await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(find.text('All day'), findsNothing);
     expect(find.byTooltip('Remove end'), findsNothing);
@@ -590,9 +600,16 @@ void main() {
       find.widgetWithText(TextField, 'Title'),
       'Changed appointment',
     );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Categories'),
+      'New category',
+    );
     await tester.tap(find.text('Save event'));
     await tester.pumpAndSettle();
     expect(find.text('Changed appointment'), findsOneWidget);
+    await tester.tap(find.text('Changed appointment'));
+    await tester.pumpAndSettle();
+    expect(find.text('New category'), findsOneWidget);
   });
   testWidgets('fits month rows and expands event overflow inside its week', (
     tester,

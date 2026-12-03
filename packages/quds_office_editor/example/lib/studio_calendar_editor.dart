@@ -15,6 +15,7 @@ final class StudioCalendarEditor extends StatefulWidget {
     required this.save,
     this.event,
     this.timedOnly = false,
+    this.canEditCategories = true,
   });
 
   final DateTime initial;
@@ -22,6 +23,7 @@ final class StudioCalendarEditor extends StatefulWidget {
   final Future<StudioCalendarSaveFailure?> Function(CalDavEventFields) save;
   final CalDavEvent? event;
   final bool timedOnly;
+  final bool canEditCategories;
 
   @override
   State<StudioCalendarEditor> createState() => _StudioCalendarEditorState();
@@ -33,6 +35,9 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
   late final _description = TextEditingController(
     text: widget.event?.description,
   );
+
+  late final _initialCategories = widget.event?.categories.join('\n') ?? '';
+  late final _categories = TextEditingController(text: _initialCategories);
 
   late bool _allDay = widget.event?.start.kind == CalDavDateKind.date;
   late bool _hasEnd = widget.event == null || widget.event!.end != null;
@@ -61,6 +66,7 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
     _title.dispose();
     _location.dispose();
     _description.dispose();
+    _categories.dispose();
     super.dispose();
   }
 
@@ -206,6 +212,25 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
       }
       String? optionalText(String draft, String? original) =>
           draft.isEmpty && original != '' ? null : draft;
+      final categories = _categories.text == _initialCategories
+          ? null
+          : _categories.text
+                .split(RegExp(r'\r?\n'))
+                .map((category) => category.trim())
+                .where((category) => category.isNotEmpty)
+                .toSet()
+                .toList(growable: false);
+      if (categories != null &&
+          (categories.length > 32 ||
+              categories.any(
+                (category) =>
+                    category.length > 255 ||
+                    category.contains(RegExp(r'[\x00-\x1f\x7f\ufffe\uffff]')),
+              ))) {
+        throw const FormatException(
+          'Use up to 32 categories of 255 characters each.',
+        );
+      }
       fields = CalDavEventFields(
         title: _title.text == widget.event?.title
             ? _title.text
@@ -214,6 +239,7 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
         end: end,
         location: optionalText(_location.text, widget.event?.location),
         description: optionalText(_description.text, widget.event?.description),
+        categories: categories,
       );
     } on FormatException catch (error) {
       setState(() => _error = error.message);
@@ -366,6 +392,19 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
               maxLines: 3,
               decoration: const InputDecoration(labelText: 'Description'),
             ),
+            if (widget.canEditCategories) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _categories,
+                readOnly: _saving,
+                minLines: 1,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Categories',
+                  hintText: 'One category per line',
+                ),
+              ),
+            ],
             if (_error case final error?)
               Padding(
                 padding: const EdgeInsets.only(top: 8),

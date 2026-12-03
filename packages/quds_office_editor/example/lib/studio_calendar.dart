@@ -17,6 +17,7 @@ import 'package:quds_tasks_caldav/quds_tasks_caldav_native.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'credentials/keychain_interaction.dart';
 import 'credentials/utils/async_lock.dart';
 import 'studio_live_productivity.dart';
 import 'studio_productivity_export.dart';
@@ -121,6 +122,7 @@ typedef _CalendarWrites = ({
   bool canUpdate,
   bool canDelete,
   bool timedOnly,
+  bool canEditCategories,
   bool Function(CalDavEvent) hasRevision,
   Future<TaskResult<_EditableAppointment>> Function(CalDavEvent) open,
 });
@@ -409,8 +411,10 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         _closeConnections();
         _discovered = false;
 
-        final vault = await _storage.storage;
-        final catalog = await StudioTaskAccountCatalog.load(vault);
+        final (vault, catalog) = await withoutStudioKeychainPrompt(() async {
+          final vault = await _storage.storage;
+          return (vault, await StudioTaskAccountCatalog.load(vault));
+        });
         final exchange = await loadStudioOrganizerExchange(
           _storage,
           catalog,
@@ -425,10 +429,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         final accounts = [
           for (final entry in records.entries)
             if (const {'caldav', 'ews'}.contains(entry.key.provider) &&
-                (await studioAccountServices(
-                  vault,
-                  entry.key,
-                  entry.value,
+                (await withoutStudioKeychainPrompt(
+                  () => studioAccountServices(vault, entry.key, entry.value),
                 )).contains(StudioProductivityService.calendar))
               entry,
         ];
@@ -453,7 +455,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
               label = studioTaskAccountLabel(account, entry.value);
               Future<String?> password() async {
                 if (!authorized()) return null;
-                final fresh = await StudioTaskAccountCatalog.load(vault);
+                final fresh = await withoutStudioKeychainPrompt(
+                  () => StudioTaskAccountCatalog.load(vault),
+                );
                 if (!authorized()) return null;
                 final record = fresh.records[account];
                 const route = [
@@ -630,6 +634,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       canUpdate: calendar.canUpdate,
       canDelete: calendar.canDelete,
       timedOnly: false,
+      canEditCategories: true,
       hasRevision: (event) => provider.hasEventRevision(calendar, event),
       create: (fields, _) {
         final random = Random.secure();
@@ -689,7 +694,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     _ewsSessions.add(session);
     final credentials = StudioEwsCredentials(reference, () async {
       if (session.isDisposed) return null;
-      final secret = await password();
+      final secret = await withoutStudioKeychainPrompt(password);
       return session.isDisposed ? null : secret;
     });
     final reader =
@@ -797,6 +802,27 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         location: fields.location,
         description: fields.description,
       );
+      if (writer is EwsCalendarCategoryWriter) {
+        return run(
+          (lease) => observed == null
+              ? writer.createAppointment(
+                  calendar.id,
+                  values,
+                  lease,
+                  canWrite: current,
+                  categories: fields.categories,
+                )
+              : writer.updateAppointment(
+                  calendar.id,
+                  observed,
+                  values,
+                  lease,
+                  canWrite: current,
+                  categories: fields.categories,
+                ),
+          current,
+        );
+      }
       return run(
         (lease) => observed == null
             ? writer.createAppointment(
@@ -821,6 +847,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       canUpdate: true,
       canDelete: writer.canDeleteAppointments,
       timedOnly: true,
+      canEditCategories: writer is EwsCalendarCategoryWriter,
       hasRevision: (event) => observations[event]?.appointmentRevision != null,
       create: (fields, current) => save(fields, current),
       open: (event) async {
@@ -887,6 +914,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       location: event.location,
       description: event.description,
       categories: event.categories,
+      isRecurring: event.isRecurring,
+      isMeeting: event.isMeeting,
     );
   }
 
@@ -946,73 +975,134 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     await _reload(rediscover: false);
   }
 
+  _CalendarTarget? _mutationTarget(CalDavEvent event) {
+    final source = _eventSources[event];
+    if (_busy ||
+        source == null ||
+        event.isRecurring ||
+        event.recurrenceId != null ||
+        event.isMeeting ||
+        event.hasDuration ||
+        (event.start.kind != CalDavDateKind.utc &&
+            event.start.kind != CalDavDateKind.date)) {
+      return null;
+    }
+    final target = _targetFor(source);
+    return target != null &&
+            _currentTarget(target) &&
+            target.writes.hasRevision(event)
+        ? target
+        : null;
+  }
+
+  String _eventStatus(String value) => switch (value.toUpperCase()) {
+    'ACCEPTED' => 'Accepted',
+    'DECLINED' => 'Declined',
+    'TENTATIVE' => 'Tentative',
+    'CONFIRMED' => 'Confirmed',
+    'NEEDS-ACTION' => 'Awaiting response',
+    'DELEGATED' => 'Delegated',
+    _ => value,
+  };
+
   Future<void> _showEvent(CalDavEvent event) async {
     final locale = MaterialLocalizations.of(context);
     final title = event.title.isEmpty ? 'Untitled event' : event.title;
     final source = _eventSources[event];
-    final target = source == null ? null : _targetFor(source);
-    final hasRevision =
-        !_busy &&
-        target != null &&
-        _currentTarget(target) &&
-        target.writes.hasRevision(event);
+    final target = _mutationTarget(event);
+    final canEdit = target?.writes.canUpdate == true;
+    final canDelete = target?.writes.canDelete == true;
+    final attendeeLabels = [
+      for (final attendee in event.attendees)
+        if (attendee.participationStatus case final status?)
+          '${attendee.label} · ${_eventStatus(status)}'
+        else
+          attendee.label,
+    ];
     final action = await showDialog<_EventAction>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(
-          child: ListBody(
+      builder: (context) {
+        Widget detail(String label, String value) => Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (source != null && _visibleSources.length > 1)
-                Text(_sourceName(source)),
-              Text(_format(event.start, locale, showLocalZone: true)),
-              if (event.end case final end?
-                  when end.kind != CalDavDateKind.date)
-                Text('Ends ${_format(end, locale, showLocalZone: true)}'),
-              if (event.end?.toTaskDate() case TaskDate(
-                :final year,
-                :final month,
-                :final day,
-              ))
-                if (DateTime.utc(year, month, day - 1) case final last
-                    when studioCalendarDisplayTime(event.start).isBefore(last))
-                  Text('Through ${locale.formatMediumDate(last)}'),
-              if (event.location case final location? when location.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: SelectableText(location),
-                ),
-              if (event.description case final description?
-                  when description.trim().isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: SelectableText(description),
-                ),
+              Text(label, style: Theme.of(context).textTheme.labelMedium),
+              SelectableText(value),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-          if (hasRevision && target.writes.canDelete)
-            TextButton(
-              onPressed: () => Navigator.pop(context, _EventAction.delete),
-              child: const Text('Delete'),
+        );
+        return AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: ListBody(
+                children: [
+                  if (source != null) detail('Calendar', _sourceName(source)),
+                  detail(
+                    'Starts',
+                    _format(event.start, locale, showLocalZone: true),
+                  ),
+                  if (event.end case final end?
+                      when end.kind != CalDavDateKind.date)
+                    detail('Ends', _format(end, locale, showLocalZone: true)),
+                  if (event.end?.toTaskDate() case TaskDate(
+                    :final year,
+                    :final month,
+                    :final day,
+                  ))
+                    if (DateTime.utc(year, month, day - 1) case final last
+                        when studioCalendarDisplayTime(
+                          event.start,
+                        ).isBefore(last))
+                      detail('Through', locale.formatMediumDate(last)),
+                  if (event.isRecurring || event.recurrenceId != null)
+                    detail('Recurrence', 'Occurrence of a recurring event'),
+                  if (event.isMeeting) detail('Event type', 'Meeting'),
+                  if (event.status case final status? when status.isNotEmpty)
+                    detail('Status', _eventStatus(status)),
+                  if (event.location case final location?
+                      when location.isNotEmpty)
+                    detail('Location', location),
+                  if (event.categories.isNotEmpty)
+                    detail('Categories', event.categories.join(', ')),
+                  if (event.organizer case final organizer?)
+                    detail('Organizer', organizer.label),
+                  if (attendeeLabels.isNotEmpty)
+                    detail('Attendees', attendeeLabels.join('\n')),
+                  if (event.description case final description?
+                      when description.trim().isNotEmpty)
+                    detail('Description', description),
+                  if (!canEdit) const Text('Read-only'),
+                ],
+              ),
             ),
-          if (hasRevision && target.writes.canUpdate)
-            TextButton(
-              onPressed: () => Navigator.pop(context, _EventAction.edit),
-              child: const Text('Edit'),
-            ),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(context, _EventAction.followUp),
-            icon: const Icon(Icons.add_task_outlined),
-            label: const Text('Create follow-up task'),
           ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+            TextButton.icon(
+              onPressed: () => Navigator.pop(context, _EventAction.followUp),
+              icon: const Icon(Icons.add_task_outlined),
+              label: const Text('Create follow-up task'),
+            ),
+            if (canDelete)
+              TextButton(
+                onPressed: () => Navigator.pop(context, _EventAction.delete),
+                child: const Text('Delete'),
+              ),
+            if (canEdit)
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(context, _EventAction.edit),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Edit'),
+              ),
+          ],
+        );
+      },
     );
     if (!mounted || action == null) return;
     if (action != _EventAction.followUp) {
@@ -1068,9 +1158,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     if (_busy || canSave?.call() == false) return;
     final target = event == null
         ? await _chooseCreationTarget()
-        : _eventSources[event] == null
-        ? null
-        : _targetFor(_eventSources[event]!);
+        : _mutationTarget(event);
     if (target == null ||
         !_currentTarget(target) ||
         canSave?.call() == false ||
@@ -1094,6 +1182,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             ? _sourceName(target.source)
             : target.source.name,
         timedOnly: target.writes.timedOnly,
+        canEditCategories: target.writes.canEditCategories,
         event: editable?.event ?? draft,
         save: (fields) async {
           if (canSave?.call() == false) {
@@ -1964,6 +2053,14 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                         title: Text(
                           event.title.isEmpty ? 'Untitled event' : event.title,
                         ),
+                        trailing:
+                            _mutationTarget(event)?.writes.canUpdate == true
+                            ? IconButton(
+                                tooltip: 'Edit event',
+                                icon: const Icon(Icons.edit_outlined),
+                                onPressed: () => _editEvent(event: event),
+                              )
+                            : null,
                         subtitle: Text(
                           [
                             when,

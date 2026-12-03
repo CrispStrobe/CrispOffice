@@ -21,6 +21,8 @@ final class EwsCalendarEvent {
     this.appointmentRevision,
     this.description,
     this.categories = const [],
+    this.isRecurring = false,
+    this.isMeeting = false,
   });
 
   final String id;
@@ -30,6 +32,8 @@ final class EwsCalendarEvent {
   final String? location;
   final String? description;
   final List<String> categories;
+  final bool isRecurring;
+  final bool isMeeting;
 
   /// Present only for a standalone timed appointment without invitations.
   final String? appointmentRevision;
@@ -95,5 +99,28 @@ abstract interface class EwsCalendarWriter implements EwsCalendarReader {
     EwsCalendarEvent observed,
     MailOperationLease lease, {
     bool Function()? canWrite,
+  });
+}
+
+/// Write capability for providers that can persist appointment categories.
+abstract interface class EwsCalendarCategoryWriter
+    implements EwsCalendarWriter {
+  @override
+  Future<TaskResult<TaskUnit>> createAppointment(
+    TaskListId calendar,
+    EwsAppointmentFields fields,
+    MailOperationLease lease, {
+    bool Function()? canWrite,
+    List<String>? categories,
+  });
+
+  @override
+  Future<TaskResult<TaskUnit>> updateAppointment(
+    TaskListId calendar,
+    EwsCalendarEvent observed,
+    EwsAppointmentFields fields,
+    MailOperationLease lease, {
+    bool Function()? canWrite,
+    List<String>? categories,
   });
 }

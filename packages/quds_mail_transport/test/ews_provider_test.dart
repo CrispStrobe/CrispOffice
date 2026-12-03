@@ -330,6 +330,8 @@ void main() {
       description: 'Keep notes',
     );
 
+    const categories = ['Travel & training', 'Work'];
+
     test('creates in the chosen folder and makes sparse conditional updates', () async {
       final fixture = _Fixture();
       final reader = NativeEwsCalendarReader(
@@ -379,6 +381,13 @@ void main() {
               );
               expect(request, isNot(contains('FieldURI="item:Body"')));
               expect(request, isNot(contains('FieldURI="calendar:Start"')));
+              expect(request, contains('FieldURI="item:Categories"'));
+              expect(
+                request,
+                contains(
+                  '<t:Categories><t:String>Travel &amp; training</t:String><t:String>Work</t:String></t:Categories>',
+                ),
+              );
               return _response(
                 'UpdateItem',
                 _success(
@@ -402,7 +411,12 @@ void main() {
           (result as TaskSuccess<List<EwsCalendarEvent>>).value.single;
       expect(listed.appointmentRevision, 'event-key');
       expect(
-        await reader.createAppointment(id, updated, fixture.session.begin()),
+        await reader.createAppointment(
+          id,
+          updated,
+          fixture.session.begin(),
+          categories: categories,
+        ),
         isA<TaskSuccess<TaskUnit>>(),
       );
       expect(
@@ -411,6 +425,7 @@ void main() {
           listed,
           updated,
           fixture.session.begin(),
+          categories: categories,
         ),
         isA<TaskSuccess<TaskUnit>>(),
       );

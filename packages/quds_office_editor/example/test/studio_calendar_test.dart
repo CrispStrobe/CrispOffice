@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_studio/credentials/keychain_interaction.dart';
 import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_calendar.dart';
 import 'package:quds_office_studio/studio_calendar_grid.dart';
@@ -40,6 +41,16 @@ String _multi(String href, String props) =>
     '<D:response><D:href>$href</D:href><D:propstat><D:prop>$props</D:prop>'
     '<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
     '</D:multistatus>';
+
+final class _CalendarQuietStorage extends InMemorySecureStorage {
+  final readsAllowingPrompts = <bool>[];
+
+  @override
+  Future<String?> read(String key) {
+    readsAllowingPrompts.add(studioKeychainPromptsAllowed);
+    return super.read(key);
+  }
+}
 
 final class _ExchangeDirectory implements StudioMailLocalAccountStore {
   _ExchangeDirectory(this.identity);
@@ -241,10 +252,13 @@ void main() {
     SharedPreferences.setMockInitialValues({
       studioCalendarPeriodPreferenceKey: StudioCalendarPeriod.week.name,
     });
-    final vault = InMemorySecureStorage();
+    final vault = _CalendarQuietStorage();
     await _seedDav(vault);
     final storage = StudioCredentialStorage(
-      systemStorageFactory: () async => vault,
+      systemStorageFactory: () async {
+        expect(studioKeychainPromptsAllowed, isFalse);
+        return vault;
+      },
     );
     addTearDown(storage.dispose);
     final paths = <String>[];
@@ -252,6 +266,8 @@ void main() {
     const event =
         'BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\n'
         'UID:fixture\nDTSTART;VALUE=DATE:20261125\nSUMMARY:Fixture appointment\nDESCRIPTION:Bring the signed form\n'
+        'CATEGORIES:Planning,Work\nORGANIZER;CN=Alex:mailto:alex@example.test\n'
+        'ATTENDEE;CN=Bea;PARTSTAT=ACCEPTED:mailto:bea@example.test\n'
         'END:VEVENT\nBEGIN:VEVENT\nUID:repeat\nDTSTART;VALUE=DATE:20261125\n'
         'RRULE:FREQ=DAILY;COUNT=2\nSUMMARY:Recurring appointment\nEND:VEVENT\nEND:VCALENDAR';
 
@@ -301,9 +317,16 @@ void main() {
     expect(find.text('Fixture appointment'), findsOneWidget);
     expect(find.text('Recurring appointment'), findsNWidgets(2));
     expect(paths, ['/', '/home/', '/home/events/']);
+    expect(vault.readsAllowingPrompts, isNotEmpty);
+    expect(vault.readsAllowingPrompts, everyElement(isFalse));
     await tester.tap(find.text('Fixture appointment'));
     await tester.pumpAndSettle();
     expect(find.text('Bring the signed form'), findsOneWidget);
+    expect(find.text('Planning, Work'), findsOneWidget);
+    expect(find.text('Alex (alex@example.test)'), findsOneWidget);
+    expect(find.text('Bea (bea@example.test) · Accepted'), findsOneWidget);
+    expect(find.text('Read-only'), findsOneWidget);
+    expect(find.text('Edit'), findsNothing);
     await tester.tap(find.text('Create follow-up task'));
     await tester.pumpAndSettle();
     expect(
@@ -460,20 +483,23 @@ void _writeWorkflow() {
     expect(find.text('Dental check'), findsOneWidget);
     expect(find.text('Event created.'), findsOneWidget);
 
-    await tester.tap(find.text('Dental check'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+    await tester.tap(find.byTooltip('Edit event'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Checkup');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Categories'),
+      'Personal\nMedical',
+    );
     await tester.tap(find.text('Save event'));
     await tester.pumpAndSettle();
+    expect(raw, contains('CATEGORIES:Personal,Medical'));
     expect(find.text('Checkup'), findsOneWidget);
     expect(find.text('Event saved.'), findsOneWidget);
 
     rejectUpdate = true;
     await tester.tap(find.text('Checkup'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+    await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Title'),
