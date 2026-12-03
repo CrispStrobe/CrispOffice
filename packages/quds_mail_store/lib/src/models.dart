@@ -56,6 +56,23 @@ final class MailCachePolicy {
   final int maxBytes;
 }
 
+/// Overrides automatic body downloads for one folder. Account storage switches
+/// and quotas still apply. The date window refers to the message's sent date.
+enum MailFolderOfflinePolicy {
+  accountDefault(null),
+  manual(null),
+  days30(30),
+  days90(90),
+  days365(365),
+  allDates(null);
+
+  const MailFolderOfflinePolicy(this.maxAgeDays);
+  final int? maxAgeDays;
+}
+
+/// Complete local bodies among the headers in the saved folder list.
+typedef MailFolderOfflineCoverage = ({int headers, int readable});
+
 /// Logical bytes attributable to the cache. SQLite pages and other account
 /// data (including drafts and the Outbox) are outside this figure.
 final class MailCacheUsage {

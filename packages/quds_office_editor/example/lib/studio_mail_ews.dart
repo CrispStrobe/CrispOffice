@@ -1954,10 +1954,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await session.select(saved.mailbox.id);
       final configuration = _bodyPrefetchConfiguration;
       final credentials = _credentials;
-      if (current() &&
-          mailbox.isInbox &&
-          configuration != null &&
-          credentials != null) {
+      if (current() && configuration != null && credentials != null) {
         final background = createMailEwsProvider(
           configuration: configuration,
           credentialStore: credentials,
@@ -1968,6 +1965,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             headers,
             (identity, budget, lease) =>
                 background.fetchMessage(identity, budget: budget, lease: lease),
+            mailbox: mailbox,
           ),
         );
       }
@@ -3809,6 +3807,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         context: context,
         barrierDismissible: false,
         builder: (_) => StudioMailSyncDialog(
+          supportsFolderAutoDownload: widget.cloudService == null,
           strings: widget.strings,
           mailboxStore: store,
           syncStore: syncStore,

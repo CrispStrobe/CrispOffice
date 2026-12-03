@@ -1486,10 +1486,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
       _mailboxViewSubscription = session.changes.listen(accept);
       await session.select(saved.mailbox.id);
-      if (current() &&
-          mailbox.isInbox &&
-          loader is NativeStudioMailMessageLoader) {
-        unawaited(capture.prefetchBodies(records, loader.fetchForBodyCache));
+      if (current() && loader is NativeStudioMailMessageLoader) {
+        unawaited(
+          capture.prefetchBodies(
+            records,
+            loader.fetchForBodyCache,
+            mailbox: mailbox,
+          ),
+        );
       }
     } on Object {
       if (current()) {
@@ -4336,6 +4340,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         context: context,
         barrierDismissible: false,
         builder: (_) => StudioMailSyncDialog(
+          supportsFolderAutoDownload: loader is NativeStudioMailMessageLoader,
           strings: widget.strings,
           mailboxStore: store,
           syncStore: syncStore,

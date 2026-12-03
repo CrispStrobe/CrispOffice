@@ -215,6 +215,16 @@ final class MailStoreDatabase extends GeneratedDatabase {
       // This derived index is additive. Older builds can still open the same
       // account cache, and their deletes expire entries through the parent FK.
       await customStatement(_cachedAttachmentSearchSchema);
+      // Older builds can still read the base cached-message encoding.
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS cached_message_rtf (
+          account TEXT NOT NULL, message TEXT NOT NULL, raw_hash TEXT NOT NULL,
+          projection TEXT, part_path TEXT,
+          PRIMARY KEY(account,message),
+          FOREIGN KEY(account,message) REFERENCES cached_messages(account,message)
+            ON DELETE CASCADE
+        )
+      """);
       for (final statement in _cachedAttachmentOcrSchema) {
         await customStatement(statement);
       }
@@ -225,6 +235,14 @@ final class MailStoreDatabase extends GeneratedDatabase {
           automatic_download INTEGER NOT NULL CHECK(automatic_download IN (0,1)),
           max_messages INTEGER NOT NULL CHECK(max_messages > 0),
           max_bytes INTEGER NOT NULL CHECK(max_bytes > 0)
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS folder_offline_policy (
+          account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          mailbox TEXT NOT NULL,
+          mode TEXT NOT NULL CHECK(mode IN ('manual','days30','days90','days365','allDates')),
+          PRIMARY KEY(account,mailbox)
         )
       """);
     },

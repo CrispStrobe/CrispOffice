@@ -224,6 +224,12 @@ extension StudioMailSyncStrings on StudioStrings {
     );
   }
 
+  String mailSyncOfflineCoverage(int readable, int headers) => _text(
+    '$readable/$headers readable offline',
+    '$readable/$headers offline lesbar',
+    '$readable/$headers متاحة للقراءة دون اتصال',
+  );
+
   String mailSyncProgress(int pages, int processed) => _text(
     'List entries processed $processed · Batches saved $pages',
     'Listeneinträge verarbeitet $processed · Abschnitte gespeichert $pages',

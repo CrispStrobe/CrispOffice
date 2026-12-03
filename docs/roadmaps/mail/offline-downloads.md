@@ -30,10 +30,20 @@ body on screen. Show refresh activity near the list and preserve the last valid
 view if a request fails. Neither reading an offline copy nor downloading one
 marks the message as read.
 
-Automatic Inbox downloads in IMAP and Exchange EWS reuse the account's
-retention limits. Each pass looks at up to 100 recent rows and makes at most 12
-small body requests. Already saved rows leave room to continue on later passes.
-Larger messages can be opened or explicitly downloaded.
+Offline mail reports how many entries in the saved folder list have a locally
+readable message. Coverage counts refer to the committed list and its exact
+message identities. New cached copies preserve the inert RTF alternative
+alongside plain text and HTML when the message contains it.
+
+IMAP and Exchange EWS keep the Inbox default and let each folder inherit it,
+use manual downloads, or download from the last 30, 90 or 365 days or all dates.
+Rules survive restart and share the account's enable switches and quotas.
+A configured rule considers the captured browse window (up to 1,000 loaded
+headers), skips existing bodies, and makes at most 12 small requests per pass.
+The age filters use the sent date. Undated messages are eligible under All
+dates. Larger messages can be opened or explicitly downloaded. A rule applies
+on the next connected browse or refresh of that folder. Automatic downloads
+respect server retry delays and pause briefly after a network failure.
 
 ## Bounded and recoverable behavior
 
@@ -100,10 +110,11 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Extend the existing per-account count and storage limits to per-folder
-   offline choices with an age range or all mail. Let bounded downloads continue
-   after the dialog closes, persist progress across restart, and report coverage,
-   network failure, backoff and last successful refresh in the workspace.
+2. Let bounded downloads continue after the dialog closes and resume across
+   restart. Use saved folder choices for background discovery beyond the
+   current browse window and extend automatic retention to Gmail and Microsoft
+   365. Surface network failure, backoff and last successful refresh in the
+   workspace.
 3. Add account/folder-wide indexed queries with coverage and deduplication,
    then a unified inbox and conversations.
 4. Extend the existing command journal to move/archive/delete with

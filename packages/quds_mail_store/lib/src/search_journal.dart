@@ -215,10 +215,43 @@ extension MailStoreLocalOperations on SqliteMailRepository {
             );
       });
 
+  Future<MailResult<MailFolderOfflinePolicy>> loadFolderOfflinePolicy(
+    MailMailboxId mailbox,
+  ) => _run(() async {
+    await _account(mailbox.account);
+    _id(mailbox.value);
+    final row = (await _rows(
+      'SELECT mode FROM folder_offline_policy WHERE account=? AND mailbox=?',
+      [mailbox.account.value, mailbox.value],
+    )).singleOrNull;
+    return row == null
+        ? MailFolderOfflinePolicy.accountDefault
+        : MailFolderOfflinePolicy.values.byName(row.read<String>('mode'));
+  });
+
+  Future<MailResult<MailFolderOfflineCoverage>> loadFolderOfflineCoverage(
+    MailMailboxId mailbox,
+  ) => _run(() async {
+    await _account(mailbox.account);
+    _id(mailbox.value);
+    final row = (await _rows(
+      'SELECT count(*) AS headers, count(c.message) AS readable '
+      'FROM memberships m LEFT JOIN cached_messages c '
+      'ON c.account=m.account AND c.message=m.message '
+      'WHERE m.account=? AND m.mailbox=?',
+      [mailbox.account.value, mailbox.value],
+    )).single;
+    return (
+      headers: row.read<int>('headers'),
+      readable: row.read<int>('readable'),
+    );
+  });
+
   Future<MailResult<MailUnit>> saveCachePolicy(
     MailAccountId account,
     MailCachePolicy policy, {
     bool? attachmentOcr,
+    ({MailMailboxId mailbox, MailFolderOfflinePolicy policy})? folder,
   }) => _write(() async {
     await _account(account);
     if (policy.maxMessages < 1 ||
@@ -245,6 +278,37 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     if (attachmentOcr != null) {
       await _setAttachmentOcrEnabled(account, attachmentOcr);
     }
+    if (folder != null) {
+      final mailbox = folder.mailbox;
+      if (mailbox.account != account) {
+        SqliteMailRepository._fail(MailProblemCode.invalidInput);
+      }
+      _id(mailbox.value);
+      if (folder.policy == MailFolderOfflinePolicy.accountDefault) {
+        await _db.customStatement(
+          'DELETE FROM folder_offline_policy WHERE account=? AND mailbox=?',
+          [account.value, mailbox.value],
+        );
+      } else {
+        const maxRules = 1000;
+        final row = (await _rows(
+          'SELECT count(*) AS n FROM folder_offline_policy WHERE account=?',
+          [account.value],
+        )).single;
+        if (row.read<int>('n') >= maxRules &&
+            (await _rows(
+              'SELECT 1 FROM folder_offline_policy WHERE account=? AND mailbox=?',
+              [account.value, mailbox.value],
+            )).isEmpty) {
+          SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
+        }
+        await _db.customStatement(
+          'INSERT INTO folder_offline_policy(account,mailbox,mode) VALUES(?,?,?) '
+          'ON CONFLICT(account,mailbox) DO UPDATE SET mode=excluded.mode',
+          [account.value, mailbox.value, folder.policy.name],
+        );
+      }
+    }
     return MailUnit.value;
   });
 
@@ -254,6 +318,10 @@ extension MailStoreLocalOperations on SqliteMailRepository {
         SELECT count(*) AS messages,
           coalesce(sum(length(CAST(data AS BLOB))),0) AS bytes
         FROM cached_messages WHERE account=?
+      ), rich_text AS (
+        SELECT coalesce(sum(coalesce(length(CAST(projection AS BLOB)),0) +
+          coalesce(length(CAST(part_path AS BLOB)),0)),0) AS bytes
+        FROM cached_message_rtf WHERE account=?
       ), attachments AS (
         SELECT coalesce(sum(length(CAST(names AS BLOB)) +
           length(CAST(content AS BLOB))),0) AS bytes
@@ -267,9 +335,10 @@ extension MailStoreLocalOperations on SqliteMailRepository {
           SELECT DISTINCT hash FROM blob_refs WHERE account=? AND owner_kind='cache'
         ) r ON b.hash=r.hash WHERE b.account=?
       )
-      SELECT bodies.messages, bodies.bytes + attachments.bytes + payloads.bytes AS bytes,
-        attachments.bytes AS attachment_bytes FROM bodies, attachments, payloads
-      """, List.filled(5, account.value))).single;
+      SELECT bodies.messages,
+        bodies.bytes + rich_text.bytes + attachments.bytes + payloads.bytes AS bytes,
+        attachments.bytes AS attachment_bytes FROM bodies, rich_text, attachments, payloads
+      """, List.filled(6, account.value))).single;
     return MailCacheUsage(
       messages: row.read<int>('messages'),
       bytes: row.read<int>('bytes'),
@@ -339,6 +408,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
         'ON CONFLICT(account,message) DO UPDATE SET raw_hash=excluded.raw_hash,data=excluded.data',
         [account.value, id.value, message.raw.sha256, encoded.data],
       );
+      await _saveCachedRtf(account, id, message);
       await _collectBlobs(account);
       await _index(account, id, header.envelope, message.body.plainText);
       await _indexCachedAttachments(account, id, message);
@@ -355,6 +425,75 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       return MailUnit.value;
     }),
   );
+
+  Future<void> _saveCachedRtf(
+    MailAccountId account,
+    MailMessageId id,
+    MailMessage message,
+  ) async {
+    final body = message.body;
+    final rtf = body.rtfHtml;
+    if (rtf == null) {
+      await _db.customStatement(
+        'DELETE FROM cached_message_rtf WHERE account=? AND message=?',
+        [account.value, id.value],
+      );
+      return;
+    }
+    if (body.rtfPartPath case final part?) _id(part);
+    await _db.customStatement(
+      'INSERT INTO cached_message_rtf(account,message,raw_hash,projection,part_path) '
+      'VALUES(?,?,?,?,?) ON CONFLICT(account,message) DO UPDATE SET '
+      'raw_hash=excluded.raw_hash,projection=excluded.projection,part_path=excluded.part_path',
+      [
+        account.value,
+        id.value,
+        message.raw.sha256,
+        rtf == body.html ? null : rtf,
+        body.rtfPartPath,
+      ],
+    );
+  }
+
+  Future<MailBody> _loadCachedRtf(
+    MailAccountId account,
+    MailMessageId id,
+    String hash,
+    MailBody body,
+  ) async {
+    final args = [account.value, id.value, hash];
+    const scope =
+        'FROM cached_message_rtf WHERE account=? AND message=? AND raw_hash=?';
+    final size = (await _rows(
+      'SELECT coalesce(length(CAST(projection AS BLOB)),0) AS bytes, '
+      'coalesce(length(CAST(part_path AS BLOB)),0) AS part_bytes $scope',
+      args,
+    )).singleOrNull;
+    if (size == null) return body;
+    if (size.read<int>('bytes') > limits.maxMetadataCodeUnits * 4 ||
+        size.read<int>('part_bytes') > 4096) {
+      SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
+    }
+    final row = (await _rows(
+      'SELECT projection,part_path $scope',
+      args,
+    )).single;
+    final projection = row.readNullable<String>('projection');
+    final part = row.readNullable<String>('part_path');
+    if ((projection?.length ?? 0) + (part?.length ?? 0) >
+        limits.maxMetadataCodeUnits) {
+      SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
+    }
+    if (part != null) _id(part);
+    return MailBody(
+      plainText: body.plainText,
+      html: body.html,
+      plainPartPath: body.plainPartPath,
+      htmlPartPath: body.htmlPartPath,
+      rtfHtml: projection ?? body.html,
+      rtfPartPath: part,
+    );
+  }
 
   Future<MailResult<bool>> hasCachedMessage(
     MailAccountId account,
@@ -390,14 +529,15 @@ extension MailStoreLocalOperations on SqliteMailRepository {
         revision: 0,
         blobs: blobs,
       );
-      final raw = blobs[row.read<String>('raw_hash')];
+      final hash = row.read<String>('raw_hash');
+      final raw = blobs[hash];
       if (raw == null) {
         SqliteMailRepository._fail(MailProblemCode.storageFailure);
       }
       return MailMessage(
         raw: raw,
         envelope: envelope,
-        body: body.body,
+        body: await _loadCachedRtf(account, id, hash, body.body),
         attachments: body.attachments,
         localId: id,
         remoteIdentity: MailStoreCodec.decodeRemote(
@@ -941,6 +1081,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       'account_compose_settings',
       'account_archive_settings',
       'account_cache_policy',
+      'folder_offline_policy',
       'account_attachment_ocr',
       'blob_refs',
       'blobs',

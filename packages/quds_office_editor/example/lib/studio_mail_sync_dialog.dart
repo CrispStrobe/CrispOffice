@@ -40,6 +40,7 @@ class StudioMailSyncDialog extends StatefulWidget {
     this.mailbox,
     this.run,
     this.download,
+    this.supportsFolderAutoDownload = true,
   }) : assert((mailbox == null) == (run == null)),
        assert(download == null || run != null);
 
@@ -50,6 +51,7 @@ class StudioMailSyncDialog extends StatefulWidget {
   final MailMailbox? mailbox;
   final StudioMailSyncRun? run;
   final StudioMailBodyDownloadRun? download;
+  final bool supportsFolderAutoDownload;
 
   @override
   State<StudioMailSyncDialog> createState() => _StudioMailSyncDialogState();
@@ -65,6 +67,8 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
   List<MailMailboxSyncSummary> _folders = const [];
   MailMailbox? _mailbox;
   MailMailboxSyncSnapshot? _view;
+  MailFolderOfflineCoverage? _offlineCoverage;
+  int _coverageRequest = 0;
   MailHeaderRecord? _selected;
   MailReaderController? _reader;
   MailCancellationSource? _cancellation;
@@ -215,6 +219,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
     setState(() {
       _mailbox = null;
       _view = null;
+      _offlineCoverage = null;
       _offset = 0;
       _viewBusy = false;
       _clearMessage();
@@ -239,6 +244,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
     setState(() {
       _mailbox = mailbox;
       _view = null;
+      _offlineCoverage = null;
       _offset = 0;
       _clearMessage();
     });
@@ -359,6 +365,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                 )
                 .firstOrNull;
       final previous = retained == null ? _reader : null;
+      final previousRevision = _view?.revision;
       setState(() {
         _view = view;
         _viewFailed = false;
@@ -366,8 +373,29 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
         if (retained == null) _clearMessage();
       });
       _retire(previous);
+      if (!_working && view != null && previousRevision != view.revision) {
+        unawaited(_work(() => _loadCoverage(mailbox, generation)));
+      }
     } on Object {
       _viewError(mailbox, generation);
+    }
+  }
+
+  Future<void> _loadCoverage(MailMailboxId mailbox, int generation) async {
+    final store = widget.mailboxStore;
+    if (store is! StudioMailFolderOfflineStore ||
+        !_viewCurrent(mailbox, generation))
+      return;
+    final request = ++_coverageRequest;
+    MailFolderOfflineCoverage? coverage;
+    try {
+      coverage = await (store as StudioMailFolderOfflineStore)
+          .loadFolderOfflineCoverage(mailbox);
+    } on Object {
+      // Coverage is optional. A failure leaves the saved list readable.
+    }
+    if (_viewCurrent(mailbox, generation) && request == _coverageRequest) {
+      setState(() => _offlineCoverage = coverage);
     }
   }
 
@@ -436,6 +464,8 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
         _mailbox?.id != widget.mailbox?.id) {
       return;
     }
+    final mailbox = _mailbox!.id;
+    final generation = _viewGeneration;
     final cancellation = MailCancellationSource();
     setState(() {
       _cancellation = cancellation;
@@ -475,6 +505,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
         if (_current) setState(() => _stopping = false);
       }
     }
+    await _loadCoverage(mailbox, generation);
   }
 
   void _stop() {
@@ -567,17 +598,19 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
       }
     } finally {
       if (identical(_downloadCancellation, cancellation)) {
+        // Reopen the selection from the local cache before enabling another run.
+        // Coverage can refresh separately after the reader has its body.
+        if (_viewCurrent(mailbox, generation) &&
+            selectedId != null &&
+            _selected?.id.value == selectedId) {
+          await _openMessage(selectedId);
+        }
         _downloadCancellation = null;
         _downloadHeaders = const [];
         if (_current) setState(() => _stopping = false);
       }
     }
-    // Refresh only from the local cache. Selecting a message never downloads it.
-    if (_viewCurrent(mailbox, generation) &&
-        selectedId != null &&
-        _selected?.id.value == selectedId) {
-      await _openMessage(selectedId);
-    }
+    await _loadCoverage(mailbox, generation);
   }
 
   Future<void> _drain() async {
@@ -855,6 +888,15 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
         if (!_connected) Text(widget.strings.mailSyncOffline),
         if (view != null) ...[
           Text(widget.strings.mailSyncSaved(view.updatedAt, view.headerCount)),
+          if (_offlineCoverage case final coverage?
+              when coverage.headers == view.headerCount && coverage.headers > 0)
+            Text(
+              widget.strings.mailSyncOfflineCoverage(
+                coverage.readable,
+                coverage.headers,
+              ),
+              key: const ValueKey('studio-mail-sync-offline-coverage'),
+            ),
           Text(
             view.hasMore
                 ? widget.strings.mailSyncPartial
@@ -954,6 +996,9 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                                 builder: (context) => StudioMailCacheManager(
                                   strings: widget.strings,
                                   store: manager,
+                                  mailbox: widget.supportsFolderAutoDownload
+                                      ? _mailbox
+                                      : null,
                                   isCurrent: () => _current,
                                 ),
                               ),

@@ -33,6 +33,22 @@ abstract interface class StudioMailCacheManagerStore {
   Future<int> evictCachedBodies();
 }
 
+/// Optional per-folder rules shared by the connected and offline readers.
+abstract interface class StudioMailFolderOfflineStore {
+  Future<MailFolderOfflinePolicy> loadFolderOfflinePolicy(
+    MailMailboxId mailbox,
+  );
+  Future<MailFolderOfflineCoverage> loadFolderOfflineCoverage(
+    MailMailboxId mailbox,
+  );
+  Future<void> saveFolderOfflineSettings(
+    MailCachePolicy accountPolicy,
+    MailMailboxId mailbox,
+    MailFolderOfflinePolicy folderPolicy, {
+    bool? attachmentOcr,
+  });
+}
+
 /// Optional mailbox access through the already-owned local draft repository.
 /// The enclosing draft store retains sole responsibility for closing it.
 abstract interface class StudioMailMailboxStoreOwner {
@@ -245,6 +261,13 @@ abstract interface class StudioMailCachedBodyPresence {
   Future<bool> hasCachedBody(MailHeaderRecord header);
 }
 
+abstract interface class StudioMailCachedBodyWindow {
+  Future<Set<MailMessageId>> missingBodiesInWindow(
+    MailMailboxId mailbox,
+    int revision,
+  );
+}
+
 /// Durable synchronization is separate from a saved foreground browse window.
 /// The draft owner keeps the same exclusive repository lease for both ports.
 abstract interface class StudioMailSyncStore implements MailSyncRepository {
@@ -313,7 +336,9 @@ final class SqliteStudioMailMailboxStore
     implements
         StudioMailMailboxStore,
         StudioMailCachedBodyPresence,
+        StudioMailCachedBodyWindow,
         StudioMailCacheManagerStore,
+        StudioMailFolderOfflineStore,
         StudioMailAttachmentOcrStore,
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
@@ -679,6 +704,17 @@ final class SqliteStudioMailMailboxStore
   }
 
   @override
+  Future<Set<MailMessageId>> missingBodiesInWindow(
+    MailMailboxId mailbox,
+    int revision,
+  ) => _serialize(() async {
+    _checkOfflineFolder(mailbox);
+    return _value(
+      await _repository.missingMailboxViewBodies(mailbox, revision: revision),
+    );
+  });
+
+  @override
   Future<bool> hasCachedBody(MailHeaderRecord header) => _serialize(() async {
     _scope(header.remote.account);
     return _value(await _repository.hasCachedMessage(account, header.id));
@@ -799,6 +835,50 @@ final class SqliteStudioMailMailboxStore
     if (!policy.retainBodies) cancelAttachmentOcr();
     return _serialize(() async {
       _value(await _repository.saveCachePolicy(account, policy));
+    });
+  }
+
+  void _checkOfflineFolder(MailMailboxId mailbox) {
+    if (mailbox.account != account) {
+      throw const StudioMailMailboxStoreException(MailProblemCode.invalidInput);
+    }
+  }
+
+  @override
+  Future<MailFolderOfflinePolicy> loadFolderOfflinePolicy(
+    MailMailboxId mailbox,
+  ) => _serialize(() async {
+    _checkOfflineFolder(mailbox);
+    return _value(await _repository.loadFolderOfflinePolicy(mailbox));
+  });
+
+  @override
+  Future<MailFolderOfflineCoverage> loadFolderOfflineCoverage(
+    MailMailboxId mailbox,
+  ) => _serialize(() async {
+    _checkOfflineFolder(mailbox);
+    return _value(await _repository.loadFolderOfflineCoverage(mailbox));
+  });
+
+  @override
+  Future<void> saveFolderOfflineSettings(
+    MailCachePolicy accountPolicy,
+    MailMailboxId mailbox,
+    MailFolderOfflinePolicy folderPolicy, {
+    bool? attachmentOcr,
+  }) {
+    _checkOfflineFolder(mailbox);
+    if (!accountPolicy.retainBodies || attachmentOcr != null)
+      cancelAttachmentOcr();
+    return _serialize(() async {
+      _value(
+        await _repository.saveCachePolicy(
+          account,
+          accountPolicy,
+          attachmentOcr: attachmentOcr,
+          folder: (mailbox: mailbox, policy: folderPolicy),
+        ),
+      );
     });
   }
 
@@ -984,6 +1064,7 @@ final class StudioMailMailboxCapture {
   final MailAccountSession _session;
   int _windowGeneration = 0;
   MailCancellationSource? _prefetch;
+  DateTime? _prefetchRetryAfter;
   final _oversizedPrefetchBodies = <MailRemoteIdentity>{};
   MailCachedMailboxView? _savedWindow;
   Map<MailMessageId, MailHeaderRecord> _sources = const {};
@@ -1181,9 +1262,16 @@ final class StudioMailMailboxCapture {
       MailReadBudget,
       MailOperationLease,
     )
-    fetch,
-  ) async {
+    fetch, {
+    MailMailbox? mailbox,
+    DateTime? now,
+  }) async {
     if (!_isCurrent() || _session.isDisposed) return;
+    final startedAt = now ?? DateTime.now();
+    if (_prefetchRetryAfter case final retryAt?
+        when startedAt.isBefore(retryAt)) {
+      return;
+    }
     cancelBodyPrefetch();
     final cancellation = MailCancellationSource();
     _prefetch = cancellation;
@@ -1205,10 +1293,48 @@ final class StudioMailMailboxCapture {
           return;
         }
       }
+      var folderPolicy = MailFolderOfflinePolicy.accountDefault;
+      if ((mailbox, store) case (
+        final folder?,
+        final StudioMailFolderOfflineStore folders,
+      )) {
+        final local = cachedMailboxId(folder.id);
+        if (_savedWindow?.mailbox.id != local) return;
+        folderPolicy = await folders.loadFolderOfflinePolicy(local);
+      }
+      if (folderPolicy == MailFolderOfflinePolicy.manual ||
+          folderPolicy == MailFolderOfflinePolicy.accountDefault &&
+              mailbox?.isInbox == false) {
+        return;
+      }
+      final age = folderPolicy.maxAgeDays;
+      final cutoff = age == null
+          ? null
+          : startedAt.subtract(Duration(days: age));
       const maxRequests = 12;
-      const maxCandidates = 100;
+      const maxDefaultCandidates = 100;
+      Iterable<MailHeaderRecord> candidates = headers.take(
+        maxDefaultCandidates,
+      );
+      if ((_savedWindow, store) case (
+        final window?,
+        final StudioMailCachedBodyWindow windowStore,
+      ) when folderPolicy != MailFolderOfflinePolicy.accountDefault) {
+        final sources = _sources;
+        final missing = await windowStore.missingBodiesInWindow(
+          window.mailbox.id,
+          _projectedRevision,
+        );
+        lease.checkCurrent();
+        candidates = [
+          for (final entry in sources.entries)
+            if (missing.contains(entry.key)) entry.value,
+        ];
+      }
       var requests = 0;
-      for (final header in headers.take(maxCandidates)) {
+      for (final header in candidates) {
+        final sent = header.envelope.sentAt;
+        if (cutoff != null && (sent == null || sent.isBefore(cutoff))) continue;
         if (requests == maxRequests) break;
         lease.checkCurrent();
         if (header.flags?.isDraft == true ||
@@ -1234,6 +1360,18 @@ final class StudioMailMailboxCapture {
             }
             await cacheMessage(header, value, cancellation: cancellation.token);
           case MailFailure(:final problem):
+            final delay = problem.retryAfter;
+            if (delay != null && delay > Duration.zero) {
+              _prefetchRetryAfter = (now ?? DateTime.now()).add(delay);
+              return;
+            }
+            if (problem.code == MailProblemCode.unavailable ||
+                problem.code == MailProblemCode.providerFailure) {
+              _prefetchRetryAfter = (now ?? DateTime.now()).add(
+                const Duration(minutes: 1),
+              );
+              return;
+            }
             if (problem.code != MailProblemCode.quotaExceeded) return;
             _rememberOversizedPrefetchBody(header.remote);
         }

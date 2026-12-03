@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 
 import 'studio_downloads_manager.dart';
@@ -21,11 +22,13 @@ class StudioMailCacheManager extends StatefulWidget {
     required this.strings,
     required this.store,
     required this.isCurrent,
+    this.mailbox,
   });
 
   final StudioStrings strings;
   final StudioMailCacheManagerStore store;
   final bool Function() isCurrent;
+  final MailMailbox? mailbox;
 
   @override
   State<StudioMailCacheManager> createState() => _StudioMailCacheManagerState();
@@ -38,6 +41,7 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
   MailCacheUsage? _usage;
   bool _retain = true;
   bool _automatic = true;
+  MailFolderOfflinePolicy? _folderPolicy;
   bool? _ocr;
   bool? _initialOcr;
   bool _busy = true;
@@ -68,6 +72,13 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
     if (widget.store case final StudioMailAttachmentOcrStore store) {
       _initialOcr = _ocr = await store.loadAttachmentOcrEnabled();
       await studioOcrModel.refresh();
+      if (!_current) return;
+    }
+    if ((widget.store, widget.mailbox) case (
+      final StudioMailFolderOfflineStore folders,
+      final mailbox?,
+    )) {
+      _folderPolicy = await folders.loadFolderOfflinePolicy(mailbox.id);
       if (!_current) return;
     }
     _retain = policy.retainBodies;
@@ -102,7 +113,18 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
         maxMessages: int.parse(_messageLimit.text),
         maxBytes: int.parse(_sizeLimit.text) * _mib,
       );
-      if (widget.store case final StudioMailAttachmentOcrStore store
+      if ((widget.store, widget.mailbox, _folderPolicy) case (
+        final StudioMailFolderOfflineStore folders,
+        final mailbox?,
+        final folderPolicy?,
+      )) {
+        await folders.saveFolderOfflineSettings(
+          policy,
+          mailbox.id,
+          folderPolicy,
+          attachmentOcr: _ocr != _initialOcr ? _ocr : null,
+        );
+      } else if (widget.store case final StudioMailAttachmentOcrStore store
           when _ocr != _initialOcr) {
         await store.saveCachePolicyWithOcr(policy, _ocr!);
       } else {
@@ -264,6 +286,63 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
         onFieldSubmitted: _busy ? null : (_) => _save(),
       );
 
+  String _folderRuleLabel(MailFolderOfflinePolicy policy) => switch (policy) {
+    MailFolderOfflinePolicy.accountDefault => _text(
+      'Account default',
+      'Kontostandard',
+      'إعداد الحساب الافتراضي',
+    ),
+    MailFolderOfflinePolicy.manual => _text(
+      'Manual downloads',
+      'Nur manuell herunterladen',
+      'التنزيل اليدوي',
+    ),
+    MailFolderOfflinePolicy.days30 => _text(
+      'Last 30 days',
+      'Letzte 30 Tage',
+      'آخر ٣٠ يومًا',
+    ),
+    MailFolderOfflinePolicy.days90 => _text(
+      'Last 90 days',
+      'Letzte 90 Tage',
+      'آخر ٩٠ يومًا',
+    ),
+    MailFolderOfflinePolicy.days365 => _text(
+      'Last year',
+      'Letztes Jahr',
+      'آخر سنة',
+    ),
+    MailFolderOfflinePolicy.allDates => _text(
+      'All dates',
+      'Alle Zeiträume',
+      'كل التواريخ',
+    ),
+  };
+
+  Widget _folderRule(MailFolderOfflinePolicy policy) =>
+      DropdownButtonFormField<MailFolderOfflinePolicy>(
+        initialValue: policy,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: _text(
+            'Automatic downloads in this folder',
+            'Automatische Downloads in diesem Ordner',
+            'التنزيل التلقائي في هذا المجلد',
+          ),
+          helperText: widget.mailbox?.displayName,
+        ),
+        items: [
+          for (final option in MailFolderOfflinePolicy.values)
+            DropdownMenuItem(
+              value: option,
+              child: Text(_folderRuleLabel(option)),
+            ),
+        ],
+        onChanged: _busy || !_retain || !_automatic
+            ? null
+            : (value) => setState(() => _folderPolicy = value),
+      );
+
   String _size(int bytes) => bytes == 0
       ? '0 B'
       : bytes < _mib
@@ -342,6 +421,7 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
                         ? null
                         : (value) => setState(() => _automatic = value),
                   ),
+                  if (_folderPolicy case final policy?) _folderRule(policy),
                   if (_ocr != null && (studioOcrModel.available || _ocr!))
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,

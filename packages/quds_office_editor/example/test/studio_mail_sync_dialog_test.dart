@@ -444,7 +444,66 @@ final class _CacheStore extends _Store implements StudioMailCacheManagerStore {
   }
 }
 
+final class _FolderCacheStore extends _CacheStore
+    implements StudioMailFolderOfflineStore {
+  MailFolderOfflinePolicy rule = MailFolderOfflinePolicy.accountDefault;
+
+  @override
+  Future<MailFolderOfflinePolicy> loadFolderOfflinePolicy(
+    MailMailboxId mailbox,
+  ) async => rule;
+
+  @override
+  Future<MailFolderOfflineCoverage> loadFolderOfflineCoverage(
+    MailMailboxId mailbox,
+  ) async {
+    final entries = headers[mailbox] ?? const [];
+    return (
+      headers: entries.length,
+      readable: entries.where((entry) => bodies.containsKey(entry.id)).length,
+    );
+  }
+
+  @override
+  Future<void> saveFolderOfflineSettings(
+    MailCachePolicy accountPolicy,
+    MailMailboxId mailbox,
+    MailFolderOfflinePolicy folderPolicy, {
+    bool? attachmentOcr,
+  }) async {
+    await saveCachePolicy(accountPolicy);
+    rule = folderPolicy;
+  }
+}
+
 void main() {
+  testWidgets(
+    'German offline mail shows body coverage and saves the folder rule',
+    (tester) async {
+      final first = _header(1);
+      final store = _FolderCacheStore()
+        ..save([first, _header(2)])
+        ..bodies[first.id] = _message(first);
+      await _show(tester, store, language: StudioLanguage.de);
+      expect(find.text('1/2 offline lesbar'), findsOneWidget);
+      await tester.tap(_key('studio-mail-cache-manager'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kontostandard'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Letzte 90 Tage').last);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          FilledButton,
+          const StudioStrings(StudioLanguage.de).save,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(store.rule, MailFolderOfflinePolicy.days90);
+      expect(find.byType(StudioMailCacheManager), findsNothing);
+    },
+  );
+
   testWidgets('shows a cached reader throughout a delayed live refresh', (
     tester,
   ) async {

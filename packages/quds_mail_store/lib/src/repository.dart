@@ -706,6 +706,10 @@ final class SqliteMailRepository
         (draft.body.html?.length ?? 0) +
         (draft.body.plainPartPath?.length ?? 0) +
         (draft.body.htmlPartPath?.length ?? 0) +
+        (draft.body.rtfHtml == draft.body.html
+            ? 0
+            : (draft.body.rtfHtml?.length ?? 0)) +
+        (draft.body.rtfPartPath?.length ?? 0) +
         (draft.editorState?.to.length ?? 0) +
         (draft.editorState?.cc.length ?? 0) +
         (draft.editorState?.bcc.length ?? 0);
@@ -851,6 +855,11 @@ final class SqliteMailRepository
       ('blobs', ['hash', 'data']),
       ('blob_refs', ['owner_kind', 'owner_id', 'hash']),
       ('cached_messages', ['message', 'raw_hash', 'data']),
+      (
+        'cached_message_rtf',
+        ['message', 'raw_hash', 'projection', 'part_path'],
+      ),
+      ('folder_offline_policy', ['mailbox', 'mode']),
       ('cached_attachment_search', ['message', 'raw_hash', 'names', 'content']),
       ('account_attachment_ocr', []),
       (
