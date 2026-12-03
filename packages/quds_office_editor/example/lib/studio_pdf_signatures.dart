@@ -12,7 +12,12 @@ enum _Result {
   earlierRevision,
 }
 
-typedef _Inspection = ({String name, _Result result, int laterRevisions});
+typedef _Inspection = ({
+  String name,
+  _Result result,
+  int laterRevisions,
+  PdfSignatureModifications? modifications,
+});
 
 const _channel = MethodChannel('com.crispoffice/pdf_signatures');
 
@@ -88,10 +93,16 @@ class _StudioPdfSignaturesState extends State<StudioPdfSignatures> {
     final entries = <_Inspection>[];
     for (final input in inputs) {
       if (!mounted) break;
+      final result = await _verify(input, file.originalBytes);
       entries.add((
         name: input.fieldName,
-        result: await _verify(input, file.originalBytes),
+        result: result,
         laterRevisions: input.laterRevisions,
+        modifications:
+            result == _Result.verifiedTrusted ||
+                result == _Result.verifiedUntrusted
+            ? input.modifications
+            : null,
       ));
     }
     return entries;
@@ -157,26 +168,109 @@ class _StudioPdfSignaturesState extends State<StudioPdfSignatures> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: entry.laterRevisions == 0
-                    ? Text(_label(entry.result))
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(_label(entry.result, earlier: true)),
-                          Text(
-                            t(
-                              'Earlier revision only. Later revisions are outside this signature check.',
-                              'Nur frühere Revision. Spätere Revisionen sind von dieser Signaturprüfung ausgenommen.',
-                              'يشمل الفحص مراجعة سابقة فقط. المراجعات اللاحقة خارج نطاق هذا التحقق من التوقيع.',
-                            ),
-                          ),
-                        ],
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _label(entry.result, earlier: entry.laterRevisions > 0),
+                    ),
+                    if (entry.laterRevisions > 0)
+                      Text(
+                        t(
+                          'Earlier revision only. Later revisions are outside this signature check.',
+                          'Nur frühere Revision. Spätere Revisionen sind von dieser Signaturprüfung ausgenommen.',
+                          'يشمل الفحص مراجعة سابقة فقط. المراجعات اللاحقة خارج نطاق هذا التحقق من التوقيع.',
+                        ),
                       ),
+                    if (entry.modifications case final modifications?)
+                      ..._modificationLabels(
+                        modifications,
+                        entry.laterRevisions > 0,
+                      ).map((label) => Text(label)),
+                  ],
+                ),
               ),
           ],
         );
       },
     );
+  }
+
+  Iterable<String> _modificationLabels(
+    PdfSignatureModifications changes,
+    bool earlier,
+  ) sync* {
+    final t = widget.t;
+    switch (changes.certification) {
+      case PdfCertificationPermission.noChanges:
+        yield t(
+          'Certification prohibits ordinary document changes.',
+          'Die Zertifizierung verbietet gewöhnliche Dokumentänderungen.',
+          'يحظر التصديق التغييرات العادية في المستند.',
+        );
+      case PdfCertificationPermission.formsAndSignatures:
+        yield t(
+          'Certification permits form filling, signing, and page templates.',
+          'Die Zertifizierung erlaubt das Ausfüllen, Signieren und Einfügen von Seitenvorlagen.',
+          'يسمح التصديق بتعبئة النماذج والتوقيع وإنشاء صفحات من القوالب.',
+        );
+      case PdfCertificationPermission.annotations:
+        yield t(
+          'Certification permits form filling, signing, page templates, and annotation changes.',
+          'Die Zertifizierung erlaubt das Ausfüllen, Signieren, Einfügen von Seitenvorlagen und Ändern von Anmerkungen.',
+          'يسمح التصديق بتعبئة النماذج والتوقيع وإنشاء صفحات من القوالب وتعديل التعليقات التوضيحية.',
+        );
+      case null:
+        break;
+    }
+    final fields = changes.fieldNames.take(8).join(', ');
+    final names = changes.fieldNames.length > 8 ? '$fields …' : fields;
+    switch (changes.fieldScope) {
+      case PdfSignedFieldScope.all:
+        yield t(
+          'The signature locks all fields.',
+          'Die Signatur sperrt alle Felder.',
+          'يقفل التوقيع جميع الحقول.',
+        );
+      case PdfSignedFieldScope.include:
+        yield t(
+          'Fields locked by this signature: $names',
+          'Durch diese Signatur gesperrte Felder: $names',
+          'الحقول التي يقفلها التوقيع: $names',
+        );
+      case PdfSignedFieldScope.exclude:
+        yield t(
+          'Fields exempt from this signature’s lock: $names',
+          'Von dieser Signatursperre ausgenommene Felder: $names',
+          'الحقول المستثناة من القفل: $names',
+        );
+      case null:
+        break;
+    }
+    if (changes.changedFields.isNotEmpty) {
+      final fields = changes.changedFields.take(8).join(', ');
+      final names = changes.changedFields.length > 8 ? '$fields …' : fields;
+      yield t(
+        'Restricted fields changed or removed: $names',
+        'Geschützte Felder geändert oder entfernt: $names',
+        'تم تغيير حقول مقيدة أو إزالتها: $names',
+      );
+    }
+    if (changes.changedPages.isNotEmpty) {
+      final pages = changes.changedPages.join(', ');
+      yield t(
+        'Content streams differ on certified pages: $pages',
+        'Inhaltsdaten zertifizierter Seiten unterscheiden sich: $pages',
+        'تختلف بيانات المحتوى في الصفحات المصدّقة: $pages',
+      );
+    }
+    if (earlier || changes.limited) {
+      yield t(
+        'Review of modification permissions is partial.',
+        'Die Prüfung der Änderungsberechtigungen ist unvollständig.',
+        'مراجعة أذونات التعديل جزئية.',
+      );
+    }
   }
 
   String _label(_Result result, {bool earlier = false}) {

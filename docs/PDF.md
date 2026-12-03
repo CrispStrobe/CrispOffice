@@ -888,7 +888,16 @@ revision if its signed endpoint is linked by the file's cross-reference
 history and its field and signature dictionary resolve in that revision.
 The result names the field as it appeared in the signed revision and
 explicitly scopes verification to that revision. Later updates are outside
-the check. DocMDP and FieldMDP modification analysis remain open.
+the check.
+
+After CMS verification, Studio can read DocMDP certification permissions
+and FieldMDP locks from the signed revision. It compares supported saved
+AcroForm values and decoded content streams on pages that exist in both
+revisions. Findings identify restricted fields that changed or were removed
+and certified pages whose content streams differ. The comparison covers
+the two endpoints. Annotation changes, template instantiation, resource
+changes, and changes reverted in intermediate revisions remain outside this
+partial review.
 
 Encrypted files, hybrid cross-reference histories, historical signatures
 removed from the open form, trusted timestamps, online revocation,

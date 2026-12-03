@@ -52,7 +52,7 @@ only after their corresponding behavior is implemented and verified.
   - XLSX is those ruled tables, with a number cell when the whole cell parses as a number, plus one sheet of labels and values per recovered chart. Prose that is not in a table is one column of lines. It is not a reconstructed spreadsheet
   - PPTX is one freeform slide per page (positioned text boxes). Pictures are PNG only, because the slide part stores PNG. JPEG stays in the DOCX
   - One rectangle, a borderless alignment, a master, or a text box that only looks like a table is left as lines. Scanned pixels are never read
-- PKCS#7 public-key encryption; **creating** digital signatures; signature modification policy and trusted timestamps for PDFs
+- PKCS#7 public-key encryption, digital signature creation, comprehensive signature modification review, and trusted timestamps for PDFs
 - Full CFF font as a PDF text face (Type 2 charstrings rasterize; the host OTTO wrap remains for FontLoader). Raw Type 1 `/FontFile` PFB; Independent JBIG2 conformance qualification; JPEG 2000 Part 2/HTJ2K and non-device PDF color spaces; ICC profile apply ( `/N` fallback only); Type 1/2/3 patterns; shadings other than Type 2/3 strips
 - Redaction of unencrypted PDFs in macOS Studio exports a fresh image-only copy. Vector-preserving redaction and selectable text in redacted copies remain open. See [PDF.md](PDF.md).
 - Full PDF encryption of the **written** OOXML-export file; certified PDF/A or PDF/UA authoring

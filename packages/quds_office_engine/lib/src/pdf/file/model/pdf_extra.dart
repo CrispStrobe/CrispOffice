@@ -230,6 +230,36 @@ class PdfSignatureInfo {
 /// Why a PDF signature could or could not be passed to a native CMS verifier.
 enum PdfSignatureInputStatus { ready, unsupported, malformed, earlierRevision }
 
+/// Certification permissions declared by the signer in the PDF DocMDP transform.
+enum PdfCertificationPermission { noChanges, formsAndSignatures, annotations }
+
+/// Scope of a FieldMDP lock in the signed revision.
+enum PdfSignedFieldScope { all, include, exclude }
+
+/// Bounded observations about signed restrictions and the opened revision.
+/// An empty list of differences does not establish DocMDP or FieldMDP compliance.
+class PdfSignatureModifications {
+  const PdfSignatureModifications({
+    this.certification,
+    this.fieldScope,
+    this.fieldNames = const [],
+    this.changedFields = const [],
+    this.changedPages = const [],
+    this.limited = false,
+  });
+
+  final PdfCertificationPermission? certification;
+  final PdfSignedFieldScope? fieldScope;
+  final List<String> fieldNames;
+  final List<String> changedFields;
+
+  /// One-based opened-page numbers whose existing content streams differ.
+  final List<int> changedPages;
+
+  /// A policy or comparison encountered unsupported data or reached a limit.
+  final bool limited;
+}
+
 /// A signature's byte ranges, matched to its physical PDF dictionary.
 /// The host verifies [cms] using bytes from zero to [gapStart] and from
 /// [gapEnd] to [signedEnd]. Later bytes belong outside this verification.
@@ -242,6 +272,7 @@ class PdfSignatureInput {
     this.gapEnd = 0,
     this.signedEnd = 0,
     this.laterRevisions = 0,
+    this.modifications,
   });
 
   final String fieldName;
@@ -251,6 +282,7 @@ class PdfSignatureInput {
   final int gapEnd;
   final int signedEnd;
   final int laterRevisions;
+  final PdfSignatureModifications? modifications;
 }
 
 /// Visual markup vs content-removal redaction (ISO 32000-1 §12.5.6).

@@ -11,6 +11,21 @@ Uint8List _fixture() =>
 Uint8List _incremental() =>
     File('test/fixtures/pdf_security/signed-incremental.pdf').readAsBytesSync();
 
+Uint8List _certified({bool incremental = false}) => File(
+  'test/fixtures/pdf_security/certified-${incremental ? 'incremental' : 'current'}.pdf',
+).readAsBytesSync();
+
+// These parser tests replace tokens without moving the signed byte ranges.
+// The unmodified fixtures are also exercised by the native CMS test.
+Uint8List _replacePolicy(String token, String replacement) {
+  assert(replacement.length <= token.length);
+  return latin1.encode(
+    latin1
+        .decode(_certified(incremental: true))
+        .replaceFirst(token, replacement.padRight(token.length)),
+  );
+}
+
 Uint8List _append(
   Uint8List original,
   Map<int, String> objects, {
@@ -202,5 +217,102 @@ void main() {
       bytes.length,
     ]);
     expect(signatures.map((input) => input.laterRevisions), [3, 0]);
+  });
+
+  test('reads supported restrictions on the current signed file', () {
+    final signature = PdfFile.open(_certified()).signatureInputs().single;
+    expect(signature.status, PdfSignatureInputStatus.ready);
+    final report = signature.modifications!;
+    expect(report.certification, PdfCertificationPermission.formsAndSignatures);
+    expect(report.fieldScope, PdfSignedFieldScope.include);
+    expect(report.fieldNames, ['account']);
+    expect(report.changedFields, isEmpty);
+    expect(report.changedPages, isEmpty);
+    expect(report.limited, isFalse);
+  });
+
+  test('uses the earlier catalog policy and detects later differences', () {
+    final signature = PdfFile.open(
+      _certified(incremental: true),
+    ).signatureInputs().single;
+    expect(signature.signedEnd, _certified().length);
+    expect(signature.laterRevisions, 1);
+    final report = signature.modifications!;
+    expect(report.certification, PdfCertificationPermission.formsAndSignatures);
+    expect(report.fieldScope, PdfSignedFieldScope.include);
+    expect(report.changedFields, ['account']);
+    expect(report.changedPages, [1]);
+    expect(report.limited, isFalse);
+  });
+
+  test('handles FieldMDP exclusion and all-fields scope', () {
+    final excluded = PdfFile.open(
+      _replacePolicy('/Action/Include', '/Action/Exclude'),
+    ).signatureInputs().single.modifications!;
+    expect(excluded.fieldScope, PdfSignedFieldScope.exclude);
+    expect(excluded.changedFields, ['note']);
+    final all = PdfFile.open(
+      _replacePolicy('/Action/Include /Fields[(account)]', '/Action/All'),
+    ).signatureInputs().single.modifications!;
+    expect(all.fieldScope, PdfSignedFieldScope.all);
+    expect(all.changedFields, ['account', 'note']);
+  });
+
+  test('interprets the three DocMDP levels and the omitted default', () {
+    final strict = PdfFile.open(
+      _replacePolicy('/P 2', '/P 1'),
+    ).signatureInputs().single.modifications!;
+    expect(strict.certification, PdfCertificationPermission.noChanges);
+    expect(strict.changedFields, ['account', 'note']);
+    final annotations = PdfFile.open(
+      _replacePolicy('/P 2', '/P 3'),
+    ).signatureInputs().single.modifications!;
+    expect(annotations.certification, PdfCertificationPermission.annotations);
+    final implicit = PdfFile.open(
+      _replacePolicy('/P 2', ''),
+    ).signatureInputs().single.modifications!;
+    expect(
+      implicit.certification,
+      PdfCertificationPermission.formsAndSignatures,
+    );
+  });
+
+  test('cannot attribute certification without the signed catalog pointer', () {
+    final report = PdfFile.open(
+      _replacePolicy('/Perms<</DocMDP 6 0 R>>', ''),
+    ).signatureInputs().single.modifications!;
+    expect(report.certification, isNull);
+    expect(report.changedPages, isEmpty);
+    expect(report.changedFields, ['account']);
+    expect(report.limited, isTrue);
+  });
+
+  test(
+    'reports unsupported field policy parameters without applying a lock',
+    () {
+      final report = PdfFile.open(
+        _replacePolicy('/Data 1 0 R', '/Data 2 0 R'),
+      ).signatureInputs().single.modifications!;
+      expect(report.fieldScope, isNull);
+      expect(report.changedFields, isEmpty);
+      expect(report.changedPages, [1]);
+      expect(report.limited, isTrue);
+    },
+  );
+
+  test('saved values exclude editor changes and compare decoded page streams', () {
+    final content = ascii.encode('0 0 1 rg 20 20 30 30 re f\n');
+    final hex =
+        '${content.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}>';
+    final edited = _append(_certified(), {
+      4: '<</Length ${hex.length} /Filter/ASCIIHexDecode>>\nstream\n$hex\nendstream',
+      8: '<</FT/Tx /T(note) /V(Changed note)>>',
+    });
+    final file = PdfFile.open(edited);
+    file.form.field('account')!.value = 'Unsaved account';
+    final report = file.signatureInputs().single.modifications!;
+    expect(report.changedPages, isEmpty);
+    expect(report.changedFields, isEmpty);
+    expect(report.limited, isFalse);
   });
 }

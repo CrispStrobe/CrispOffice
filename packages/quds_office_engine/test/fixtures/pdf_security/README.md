@@ -35,3 +35,11 @@ payload extended with the later bytes.
 `signed-twice.pdf` appends an ECDSA CMS signature to that file. Its first
 signature covers the original revision and its second signature covers
 the complete fixture.
+
+`certified-current.pdf` uses OpenSSL RSA/SHA-256 CMS and declares DocMDP
+level 2 plus a FieldMDP lock on `account`. Its certificate is synthetic
+and intentionally absent from the host trust store. `certified-incremental.pdf`
+adds later page content and edits to `account` and the unlocked `note`.
+The later catalog omits the certification pointer. Inspection still
+recovers the signed policy and limits cryptographic verification to the
+signed prefix.

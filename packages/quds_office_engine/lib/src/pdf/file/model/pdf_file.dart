@@ -22,6 +22,7 @@ import 'pdf_optional_content.dart';
 import 'pdf_page_info.dart';
 
 part 'pdf_struct_tree.dart';
+part 'pdf_signature_policy.dart';
 
 /// Opened PDF file (ISO 32000). Parallel to OOXML models — not the writer.
 class PdfFile {
@@ -1311,7 +1312,7 @@ class PdfFile {
   /// Inputs for host verification of detached CMS signatures. A valid range
   /// omits exactly the signature dictionary's direct hexadecimal Contents.
   List<PdfSignatureInput> signatureInputs() {
-    final history = <int, ({PdfCosStore store, PdfAcroForm form})?>{};
+    final history = <int, _PdfSignatureSnapshot?>{};
     return [
       for (final field
           in form.fields
@@ -1323,14 +1324,15 @@ class PdfFile {
 
   PdfSignatureInput _signatureInput(
     PdfFormField field,
-    Map<int, ({PdfCosStore store, PdfAcroForm form})?> history,
+    Map<int, _PdfSignatureSnapshot?> history,
   ) {
     PdfSignatureInput result(PdfSignatureInputStatus status) =>
         PdfSignatureInput(fieldName: field.name, status: status);
     final malformed = result(PdfSignatureInputStatus.malformed);
     final unsupported = result(PdfSignatureInputStatus.unsupported);
-    if (encrypted || originalBytes.length > maxSignatureSourceBytes)
+    if (encrypted || originalBytes.length > maxSignatureSourceBytes) {
       return unsupported;
+    }
     try {
       final fieldId = field.objectId;
       final fieldEntry = fieldId == null ? null : store.xref.entries[fieldId];
@@ -1409,6 +1411,7 @@ class PdfFile {
             : malformed;
       }
       var fieldName = field.name;
+      _PdfSignatureSnapshot? snapshot;
       if (historical) {
         if (revision < 1 ||
             signedEnd > revisions[revision - 1].offset ||
@@ -1421,12 +1424,13 @@ class PdfFile {
             return result(PdfSignatureInputStatus.earlierRevision);
           }
         }
-        final snapshot = history.putIfAbsent(
+        snapshot = history.putIfAbsent(
           signedEnd,
           () => _signatureRevision(signedEnd, revisions[revision].offset),
         );
-        if (snapshot == null)
+        if (snapshot == null) {
           return result(PdfSignatureInputStatus.earlierRevision);
+        }
         final previousField = snapshot.store.xref.entries[fieldId];
         final previousSignature = snapshot.store.xref.entries[reference.id];
         final signedField = snapshot.form.fields
@@ -1454,16 +1458,19 @@ class PdfFile {
         gapEnd: end,
         signedEnd: signedEnd,
         laterRevisions: revision,
+        modifications: _signatureModifications(
+          dict,
+          reference,
+          snapshot,
+          history,
+        ),
       );
     } on PdfOpenException {
       return malformed;
     }
   }
 
-  ({PdfCosStore store, PdfAcroForm form})? _signatureRevision(
-    int end,
-    int xrefOffset,
-  ) {
+  _PdfSignatureSnapshot? _signatureRevision(int end, int xrefOffset) {
     try {
       final bytes = Uint8List.sublistView(originalBytes, 0, end);
       final reader = PdfCosReader(bytes, searchBudget: PdfSearchBudget(0));
@@ -1477,10 +1484,7 @@ class PdfFile {
       if (catalog == null || pdfCosName(catalog['Type']) != 'Catalog') {
         return null;
       }
-      return (
-        store: store,
-        form: _readForm(store, catalog['AcroForm'], const []),
-      );
+      return _PdfSignatureSnapshot(store, catalog);
     } on PdfOpenException {
       return null;
     }
@@ -2123,8 +2127,9 @@ class PdfFile {
   static PdfAcroForm _readForm(
     PdfCosStore store,
     PdfCos? acro,
-    List<PdfPageRec> pages,
-  ) {
+    List<PdfPageRec> pages, {
+    Map<String, _PdfPolicyField?>? signatureValues,
+  }) {
     final dictionary = store.asDict(acro);
     if (dictionary == null) return PdfAcroForm();
     final form = PdfAcroForm(
@@ -2216,6 +2221,11 @@ class PdfFile {
         }
         final options = _formOptions(store, properties['Opt']);
         final value = properties['V'];
+        if (signatureValues != null && name.isNotEmpty) {
+          signatureValues[name] = signatureValues.containsKey(name)
+              ? null
+              : (type: type, value: _policyValue(store, type, value));
+        }
         final text =
             pdfCosText(value) ??
             pdfCosName(value) ??

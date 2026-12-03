@@ -7,12 +7,21 @@ import 'package:quds_office_engine/pdf_file.dart';
 import 'package:quds_office_studio/studio_pdf_properties.dart';
 
 void main() {
-  for (final historical in [false, true]) {
-    final fixture = historical ? 'signed-incremental' : 'signed-current';
-    final status = historical
+  for (final (fixture, nativeStatus) in [
+    ('signed-current', 'verifiedUntrusted'),
+    ('signed-incremental', 'verifiedUntrusted'),
+    ('certified-incremental', 'verifiedUntrusted'),
+    ('certified-incremental', 'invalid'),
+  ]) {
+    final historical = fixture.endsWith('incremental');
+    final certified = fixture.startsWith('certified');
+    final verified = nativeStatus != 'invalid';
+    final status = !verified
+        ? 'Signature verification failed.'
+        : historical
         ? 'Earlier revision signature verified. Certificate trust could not be established.'
         : 'Signature verified. Certificate trust could not be established.';
-    testWidgets('properties pass only covered bytes for $fixture', (
+    testWidgets('properties pass only covered bytes for $fixture $nativeStatus', (
       tester,
     ) async {
       final bytes = File(
@@ -32,7 +41,7 @@ void main() {
           ...bytes.take(input.gapStart),
           ...bytes.getRange(input.gapEnd, input.signedEnd),
         ]);
-        return 'verifiedUntrusted';
+        return nativeStatus;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await tester.pumpWidget(
@@ -76,10 +85,34 @@ void main() {
         ),
         historical ? findsOneWidget : findsNothing,
       );
-      expect(find.text('Synthetic PDF signer'), findsOneWidget);
+      expect(
+        find.text(
+          certified ? 'Synthetic PDF certification' : 'Synthetic PDF signer',
+        ),
+        findsOneWidget,
+      );
       expect(
         find.text('Signature verified. Certificate trusted on this Mac.'),
         findsNothing,
+      );
+      final policyVisible = certified && verified
+          ? findsOneWidget
+          : findsNothing;
+      expect(
+        find.text('Fields locked by this signature: account'),
+        policyVisible,
+      );
+      expect(
+        find.text('Restricted fields changed or removed: account'),
+        policyVisible,
+      );
+      expect(
+        find.text('Content streams differ on certified pages: 1'),
+        policyVisible,
+      );
+      expect(
+        find.text('Review of modification permissions is partial.'),
+        policyVisible,
       );
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
   }
