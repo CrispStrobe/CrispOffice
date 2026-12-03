@@ -31,3 +31,7 @@ signature and rejects changes to both the covered bytes and the signature.
 two cross-reference-linked updates that change page paint and document
 metadata. The native regression checks the signed revision and rejects a
 payload extended with the later bytes.
+
+`signed-twice.pdf` appends an ECDSA CMS signature to that file. Its first
+signature covers the original revision and its second signature covers
+the complete fixture.

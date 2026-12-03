@@ -183,4 +183,24 @@ void main() {
     expect(signature.status, PdfSignatureInputStatus.earlierRevision);
     expect(signature.cms, isNull);
   });
+
+  test('two signatures use their own signed endpoints in one document', () {
+    final bytes = File(
+      'test/fixtures/pdf_security/signed-twice.pdf',
+    ).readAsBytesSync();
+    final signatures = PdfFile.open(bytes).signatureInputs();
+    expect(
+      signatures.map((input) => input.status),
+      everyElement(PdfSignatureInputStatus.ready),
+    );
+    expect(signatures.map((input) => input.fieldName), [
+      'Synthetic PDF signer',
+      'Synthetic PDF second signer',
+    ]);
+    expect(signatures.map((input) => input.signedEnd), [
+      _fixture().length,
+      bytes.length,
+    ]);
+    expect(signatures.map((input) => input.laterRevisions), [3, 0]);
+  });
 }
