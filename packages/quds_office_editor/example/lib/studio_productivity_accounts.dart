@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'credentials/secure_storage_service.dart';
 import 'studio_mail_credentials.dart';
+import 'studio_mail_draft_store.dart';
 
 const studioTasksLegacyKey = 'crispoffice.tasks.account.v1';
 const studioTasksAccountsKey = 'crispoffice.tasks.accounts.v2';
@@ -97,6 +99,35 @@ enum StudioProductivityService { mail, tasks, calendar }
 
 final studioProductivityAccountChanges = ValueNotifier<int>(0);
 
+String studioOrganizerTaskPreference(TaskAccountId id) =>
+    jsonEncode([id.provider, id.value]);
+
+String _defaultKey(StudioProductivityService service) =>
+    'studio.organizer.default.${service.name}.v1';
+
+Future<String?> studioOrganizerDefault(
+  StudioProductivityService service,
+) async {
+  try {
+    return (await SharedPreferences.getInstance()).getString(
+      _defaultKey(service),
+    );
+  } on Object {
+    return null;
+  }
+}
+
+Future<void> setStudioOrganizerDefault(
+  StudioProductivityService service,
+  String? account,
+) async {
+  final preferences = await SharedPreferences.getInstance();
+  final saved = account == null
+      ? await preferences.remove(_defaultKey(service))
+      : await preferences.setString(_defaultKey(service), account);
+  if (!saved) throw StateError('Could not write default account');
+}
+
 String _serviceKey(TaskAccountId account) =>
     'crispoffice.account.services.${base64Url.encode(utf8.encode(jsonEncode([account.provider, account.value])))}';
 
@@ -175,6 +206,8 @@ Future<void> resetStudioAccountServices(
 typedef StudioProductivityAccount = ({
   String label,
   TaskAccountId? id,
+  String? mailId,
+  String protocol,
   Set<StudioProductivityService> services,
   Set<StudioProductivityService> available,
 });
@@ -206,6 +239,8 @@ Future<List<StudioProductivityAccountGroup>> loadStudioProductivityAccounts(
     (groups['email:$email'] ??= []).add((
       label: email,
       id: null,
+      mailId: null,
+      protocol: 'IMAP / SMTP',
       services: const {StudioProductivityService.mail},
       available: const <StudioProductivityService>{},
     ));
@@ -218,6 +253,14 @@ Future<List<StudioProductivityAccountGroup>> loadStudioProductivityAccounts(
     (groups[group] ??= []).add((
       label: studioTaskAccountLabel(key, value),
       id: key,
+      mailId: _exchangeMailId(key, value),
+      protocol: switch (key.provider) {
+        'caldav' => 'CalDAV',
+        'ews' => 'Exchange EWS',
+        'google' => 'Google Tasks',
+        'graph' => 'Microsoft To Do',
+        final value => value,
+      },
       services: await studioAccountServices(vault, key, value),
       available: studioAvailableServices(key, value),
     ));
@@ -225,4 +268,19 @@ Future<List<StudioProductivityAccountGroup>> loadStudioProductivityAccounts(
   return List.unmodifiable(
     groups.values.map(StudioProductivityAccountGroup.new),
   );
+}
+
+String? _exchangeMailId(TaskAccountId key, Map<String, Object?> row) {
+  final mailbox = studioExchangeMailbox(row);
+  if (key.provider != 'ews' || mailbox == null) return null;
+  try {
+    return StudioMailDraftAccount(
+      provider: 'ews',
+      endpoint: row['url'] as String,
+      login: jsonEncode([row['domain'] ?? '', row['login']]),
+      sender: mailbox,
+    ).account.value;
+  } on Object {
+    return null;
+  }
 }

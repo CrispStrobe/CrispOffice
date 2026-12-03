@@ -1417,7 +1417,13 @@ void main() {
     }
     expect(browser.requests, hasLength(20));
     expect(browser.requests.every((request) => request.$3 == 50), isTrue);
-    _expectCounts(tester, 1000, 1000);
+    for (final key in ['mail-list-shown-count', 'mail-list-loaded-count']) {
+      expect(tester.widget<Text>(_key(key)).data, '1k');
+    }
+    expect(
+      find.byTooltip(_strings.mailMessageListStrings.count(1000, 1000)),
+      findsWidgets,
+    );
     expect(find.text(_strings.mailWorkspaceLimit), findsOneWidget);
     expect(_key('imap-load-more'), findsNothing);
     expect(browser.reads, 0);

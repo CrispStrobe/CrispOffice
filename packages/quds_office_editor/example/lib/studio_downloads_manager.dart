@@ -378,57 +378,11 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final included = Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: <Widget>[
-        for (final label in strings.includedItems)
-          Chip(
-            avatar: Icon(
-              Icons.check_circle_outline,
-              size: 16,
-              color: theme.colorScheme.primary,
-            ),
-            label: Text(label),
-            labelStyle: theme.textTheme.labelMedium,
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-      ],
-    );
     final children = <Widget>[
-      if (!widget.ocrOnly) ...[
-        Text(strings.intro, style: muted),
-        if (widget.languages.isNotEmpty) ...<Widget>[
-          _section(strings.forThisDocument),
-          for (final language in (widget.languages.toList()..sort()))
-            _banner(strings.coverage(language)),
-        ],
-        if (compact)
-          // Phones: a collapsed panel keeps the package rows near the top.
-          ExpansionTile(
-            key: const ValueKey('downloads-included'),
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: 8),
-            expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            shape: const Border(),
-            collapsedShape: const Border(),
-            title: Text(
-              strings.included,
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            subtitle: Text(strings.includedNote, style: muted),
-            children: <Widget>[included],
-          )
-        else ...<Widget>[
-          _section(strings.included, key: const ValueKey('downloads-included')),
-          included,
-          const SizedBox(height: 6),
-          Text(strings.includedNote, style: muted),
-        ],
+      if (!widget.ocrOnly && widget.languages.isNotEmpty) ...<Widget>[
+        _section(strings.forThisDocument),
+        for (final language in (widget.languages.toList()..sort()))
+          _banner(strings.coverage(language)),
       ],
       if (items.isEmpty) ...<Widget>[
         _section(strings.available),
@@ -488,7 +442,7 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
 
     return AlertDialog(
       insetPadding: inset,
-      titlePadding: EdgeInsets.fromLTRB(sidePadding, 20, sidePadding, 12),
+      titlePadding: EdgeInsets.fromLTRB(sidePadding, 8, sidePadding, 4),
       contentPadding: EdgeInsets.symmetric(horizontal: sidePadding),
       actionsPadding: EdgeInsets.fromLTRB(sidePadding, 8, sidePadding, 12),
       title: Column(
@@ -496,24 +450,51 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Row(
-            children: <Widget>[
-              Icon(
-                Icons.download_for_offline_outlined,
-                color: theme.colorScheme.primary,
-              ),
+            children: [
+              Text(strings.title),
               const SizedBox(width: 12),
-              Expanded(child: Text(strings.title)),
+              Expanded(
+                child: Text(
+                  strings.summary(
+                    installed.length,
+                    offered.length,
+                    _isolate(context, _megabytes(installedBytes)),
+                  ),
+                  key: const ValueKey('downloads-summary'),
+                  style: muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (!widget.ocrOnly)
+                IconButton(
+                  key: const ValueKey('downloads-included'),
+                  tooltip: strings.included,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.help_outline),
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => AlertDialog(
+                      title: Text(strings.included),
+                      content: SingleChildScrollView(
+                        child: Text(
+                          [
+                            ...strings.includedItems,
+                            '',
+                            strings.includedNote,
+                          ].join('\n'),
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: Text(strings.close),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            strings.summary(
-              installed.length,
-              offered.length,
-              _isolate(context, _megabytes(installedBytes)),
-            ),
-            key: const ValueKey('downloads-summary'),
-            style: muted,
           ),
           if (_busy || (widget.fontPacks?.busy ?? false)) ...<Widget>[
             const SizedBox(height: 8),

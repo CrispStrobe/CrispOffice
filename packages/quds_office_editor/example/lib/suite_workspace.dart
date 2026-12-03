@@ -872,7 +872,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                   buildStudioTasks(
                                     _t('Tasks', 'Aufgaben', 'المهام'),
                                     _closeTasks,
-                                    openConnections: _openConnections,
                                     registerNewItem: (action) =>
                                         _newTaskItem = action,
                                     language: _language,
@@ -892,6 +891,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                     (_) => _titleBar(calendar: true),
                                     _openConnections,
                                     active: _calendarOpen,
+                                    language: _language,
                                     registerNewItem: (action) =>
                                         _newCalendarItem = action,
                                     compactRibbon: _ribbonPreferences.compact,
@@ -2379,36 +2379,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                                 selected: document && _app == SuiteApp.pdf,
                                 onTap: () => switchWorkspace(SuiteApp.pdf),
                               ),
-                              StudioAppSwitcher(
-                                label: _strings.mail,
-                                icon: Icons.mail_outline,
-                                selected: mailContext != null,
-                                onTap: mailContext != null
-                                    ? () {}
-                                    : () {
-                                        if (tasks) _closeTasks();
-                                        if (calendar) _closeCalendar();
-                                        _openMail();
-                                      },
-                              ),
-                              if (!kIsWeb)
+                              if (kIsWeb)
                                 StudioAppSwitcher(
-                                  label: _t('Tasks', 'Aufgaben', 'المهام'),
-                                  icon: Icons.checklist_outlined,
-                                  selected: tasks,
-                                  onTap: tasks
-                                      ? () {}
-                                      : () {
-                                          if (calendar) _closeCalendar();
-                                          _openTasks();
-                                        },
-                                ),
-                              if (!kIsWeb)
-                                StudioAppSwitcher(
-                                  label: _t('Calendar', 'Kalender', 'التقويم'),
-                                  icon: Icons.calendar_month_outlined,
-                                  selected: calendar,
-                                  onTap: calendar ? () {} : _openCalendar,
+                                  label: _strings.mail,
+                                  icon: Icons.mail_outline,
+                                  selected: mailContext != null,
+                                  onTap: _openMail,
+                                )
+                              else
+                                _organizerSwitcher(
+                                  mail: mailContext != null,
+                                  tasks: tasks,
+                                  calendar: calendar,
                                 ),
                             ],
                           ),
@@ -2464,25 +2446,30 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     ),
                     onPressed: _openSettings,
                   ),
-                  IconButton(
-                    key: document ? _accountButtonKey : null,
-                    tooltip: _strings.account,
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 36,
+                  if (document)
+                    IconButton(
+                      key: _accountButtonKey,
+                      tooltip: _strings.account,
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 36,
+                      ),
+                      icon: const Icon(
+                        Icons.person_outline,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+                      onPressed: _openAccount,
                     ),
-                    icon: const Icon(
-                      Icons.person_outline,
-                      color: Colors.white,
-                      size: 16,
-                    ),
-                    onPressed: _openAccount,
-                  ),
                   if (!kIsWeb)
                     IconButton(
-                      tooltip: _t('Connections', 'Verbindungen', 'الاتصالات'),
+                      tooltip: _t(
+                        'Account settings',
+                        'Kontoeinstellungen',
+                        'إعدادات الحساب',
+                      ),
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(
@@ -3076,10 +3063,80 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
+  Widget _organizerSwitcher({
+    required bool mail,
+    required bool tasks,
+    required bool calendar,
+  }) {
+    final foreground = Colors.white;
+    final selected = mail || tasks || calendar;
+    return PopupMenuButton<int>(
+      key: const ValueKey('studio-organizer-menu'),
+      tooltip: _t(
+        'Mail, Calendar and Tasks',
+        'Mail, Kalender und Aufgaben',
+        'البريد والتقويم والمهام',
+      ),
+      onSelected: (mode) {
+        switch (mode) {
+          case 0:
+            unawaited(_openMail());
+          case 1:
+            _openCalendar();
+          case 2:
+            _openTasks();
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: selected ? foreground.withValues(alpha: .18) : null,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  tasks
+                      ? Icons.checklist_outlined
+                      : calendar
+                      ? Icons.calendar_month_outlined
+                      : Icons.mail_outline,
+                  color: foreground,
+                  size: 17,
+                ),
+                Icon(Icons.arrow_drop_down, color: foreground, size: 15),
+              ],
+            ),
+          ),
+        ),
+      ),
+      itemBuilder: (_) => [
+        CheckedPopupMenuItem(
+          value: 0,
+          checked: mail,
+          child: Text(_strings.mail),
+        ),
+        CheckedPopupMenuItem(
+          value: 1,
+          checked: calendar,
+          child: Text(_t('Calendar', 'Kalender', 'التقويم')),
+        ),
+        CheckedPopupMenuItem(
+          value: 2,
+          checked: tasks,
+          child: Text(_t('Tasks', 'Aufgaben', 'المهام')),
+        ),
+      ],
+    );
+  }
+
   Future<void> _openMail() async {
     recordStudioDiagnostic(StudioDiagnosticEvent.mailRequested);
     _zoteroHostGeneration++;
-    await StudioWindow.setTitle('${_strings.mailTitle} — CrispOffice');
     if (!mounted) return;
     _workspaceDirectionChord.reset();
     setState(() {
@@ -3088,6 +3145,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _tasksOpen = false;
       _calendarOpen = false;
     });
+    await StudioWindow.setTitle('${_strings.mailTitle} — CrispOffice');
   }
 
   void _openTasks() {
@@ -3097,6 +3155,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _tasksEverOpened = true;
       _tasksOpen = true;
       _calendarOpen = false;
+      _mailOpen = false;
     });
     unawaited(
       StudioWindow.setTitle(
@@ -3111,6 +3170,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     setState(() {
       _calendarOpen = true;
       _calendarEverOpened = true;
+      _tasksOpen = false;
+      _mailOpen = false;
     });
     unawaited(
       StudioWindow.setTitle(
@@ -3191,14 +3252,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     },
   );
 
-  void _cycleLanguage() {
-    setState(() {
-      _language = switch (_language) {
-        StudioLanguage.en => StudioLanguage.de,
-        StudioLanguage.de => StudioLanguage.ar,
-        StudioLanguage.ar => StudioLanguage.en,
-      };
-    });
+  void _setLanguage(StudioLanguage language) {
+    if (_language == language) return;
+    setState(() => _language = language);
     unawaited(_syncSpacyGrammar());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
@@ -3478,12 +3534,45 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   !_ribbonPreferences.collapsed,
                 ),
               ),
-              StudioIconCmd(
-                icon: Icons.translate,
+              PopupMenuButton<StudioLanguage>(
+                key: const ValueKey('studio-language-dropdown'),
                 tooltip: _strings.languageLabel,
-                accent: _accent,
-                foreground: _officeTheme.chromeText,
-                onPressed: _cycleLanguage,
+                initialValue: _language,
+                onSelected: _setLanguage,
+                padding: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.translate,
+                        size: 16,
+                        color: _officeTheme.chromeText,
+                      ),
+                      Icon(
+                        Icons.arrow_drop_down,
+                        size: 16,
+                        color: _officeTheme.chromeText,
+                      ),
+                    ],
+                  ),
+                ),
+                itemBuilder: (_) => [
+                  for (final (language, name) in [
+                    (StudioLanguage.en, 'English'),
+                    (StudioLanguage.de, 'Deutsch'),
+                    (StudioLanguage.ar, 'العربية'),
+                  ])
+                    CheckedPopupMenuItem(
+                      value: language,
+                      checked: _language == language,
+                      child: Text(name),
+                    ),
+                ],
               ),
               const SizedBox(width: 8),
             ],

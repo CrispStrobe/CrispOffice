@@ -5486,17 +5486,37 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   ) async {
     try {
       final layout = await store.load();
-      if (!mounted || layout == null) return;
-      if (layout.primary.isEmpty && layout.additional.isEmpty) return;
-      _explicitInboxSignIn = true;
+      final preferred = await studioOrganizerDefault(
+        StudioProductivityService.mail,
+      );
+      if (!mounted) return;
+      if (preferred == null &&
+          (layout == null ||
+              (layout.primary.isEmpty && layout.additional.isEmpty)))
+        return;
       final rows = await directory.load();
       if (!mounted) return;
       final local = StudioMailAccountNavigationTarget.targetsFromRecords(rows);
       final targets = {for (final target in local) target.record.id: target};
+      if (preferred != null && !targets.containsKey(preferred)) {
+        final saved = await StudioMailAccountNavigationTarget.savedExchange(
+          _sharedStorage,
+          allowKeychainPrompt: false,
+        );
+        if (!mounted) return;
+        for (final target in saved) {
+          if (target.record.id == preferred) targets[preferred] = target;
+        }
+      }
+      final primary = layout?.primary ?? const <String>[];
+      final additional = layout?.additional ?? const <String>[];
+      final desired = targets[preferred];
+      if (desired == null && primary.isEmpty && additional.isEmpty) return;
+      _explicitInboxSignIn = true;
       final primaryProviders = <MailProviderKind>{};
       setState(() {
         _workspaceLocalAccounts = local;
-        for (final id in layout.primary) {
+        for (final id in primary) {
           final target = targets[id];
           if (target == null ||
               !_inboxProviders.contains(target.provider) ||
@@ -5514,7 +5534,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             );
           }
         }
-        for (final id in layout.additional) {
+        for (final id in [
+          ...additional,
+          if (desired != null &&
+              !primary.contains(preferred) &&
+              !additional.contains(preferred))
+            preferred!,
+        ]) {
           final target = targets[id];
           if (target != null && _inboxProviders.contains(target.provider)) {
             _extraInboxes.add(
@@ -5525,7 +5551,11 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         final restored = _openInboxes.where((inbox) => inbox.account != null);
         _activeInbox =
             restored
-                .where((inbox) => inbox.account!.value == layout.active)
+                .where(
+                  (inbox) =>
+                      inbox.account!.value ==
+                      (desired?.record.id ?? layout?.active),
+                )
                 .firstOrNull ??
             restored.firstOrNull ??
             _primaryInbox;
@@ -6590,7 +6620,30 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         id: 'mailbox',
         title: 'Mailbox',
         children: <Widget>[
-          if (widget.openConnections != null)
+          command(
+            icon: Icons.refresh,
+            tooltip: widget.strings.refresh,
+            onPressed: _client != null && !_busy && _mailbox != null
+                ? _refreshMailbox
+                : null,
+          ),
+          command(
+            key: const ValueKey('studio-mail-open-drafts'),
+            icon: Icons.drafts_outlined,
+            tooltip: widget.strings.mailDrafts,
+            onPressed: _client == null || _busy || _dialogOpen
+                ? null
+                : _openDrafts,
+          ),
+          command(
+            key: const ValueKey('studio-mail-open-outbox'),
+            icon: Icons.outbox_outlined,
+            tooltip: widget.strings.mailOutbox,
+            onPressed: _client == null || _busy || _dialogOpen
+                ? null
+                : _openOutbox,
+          ),
+          if (widget.openConnections != null && !widget.inboxPane)
             command(
               key: const ValueKey('studio-mail-connections'),
               icon: Icons.settings_outlined,
@@ -6599,7 +6652,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                   ? null
                   : widget.openConnections,
             ),
-          if (_localAccounts != null)
+          if (_localAccounts != null && !widget.inboxPane)
             command(
               key: const ValueKey('studio-mail-navigate-account'),
               icon: Icons.manage_accounts_outlined,
@@ -6667,32 +6720,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             command(
               key: const ValueKey('studio-mail-account-settings'),
               icon: Icons.manage_history_outlined,
-              tooltip: widget.strings.mailAccountSettings,
+              tooltip: widget.strings.productivity('Inbox polling'),
               onPressed: _dialogOpen ? null : _openMailAccountSettings,
             ),
-          command(
-            icon: Icons.refresh,
-            tooltip: widget.strings.refresh,
-            onPressed: _client != null && !_busy && _mailbox != null
-                ? _refreshMailbox
-                : null,
-          ),
-          command(
-            key: const ValueKey('studio-mail-open-drafts'),
-            icon: Icons.drafts_outlined,
-            tooltip: widget.strings.mailDrafts,
-            onPressed: _client == null || _busy || _dialogOpen
-                ? null
-                : _openDrafts,
-          ),
-          command(
-            key: const ValueKey('studio-mail-open-outbox'),
-            icon: Icons.outbox_outlined,
-            tooltip: widget.strings.mailOutbox,
-            onPressed: _client == null || _busy || _dialogOpen
-                ? null
-                : _openOutbox,
-          ),
           if (_draftStore is StudioMailArchiveSettingsStore &&
               _messageLoader is StudioMailMailboxRecords &&
               _membershipCapabilities.supports(MailCapability.move))
@@ -6718,7 +6748,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               tooltip: widget.strings.mailActivity,
               onPressed: _busy || _dialogOpen ? null : _openFlagHistory,
             ),
-          if (_accountCatalogStore != null)
+          if (_accountCatalogStore != null && !widget.inboxPane)
             command(
               key: const ValueKey('studio-mail-switch-account'),
               icon: Icons.switch_account_outlined,

@@ -50,6 +50,7 @@ import 'studio_mail_outbox_dialog.dart';
 import 'studio_mail_outbox_strings.dart';
 import 'studio_mail_draft_store.dart';
 import 'studio_mail_ews_credentials.dart';
+import 'studio_organizer_exchange.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_store.dart';
@@ -222,6 +223,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   bool _diagnostics = false;
   MailAccountSession? _session;
   _SessionCredentials? _credentials;
+  VoidCallback? _releaseOrganizerExchange;
   MailEwsConfiguration? _bodyPrefetchConfiguration;
   MailCapabilities _capabilities = const MailCapabilities.none();
   List<MailMailbox> _mailboxes = const [];
@@ -692,6 +694,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _session?.dispose();
     if (admitting) _retireAdmittingView();
     _credentials?.clear();
+    _releaseOrganizerExchange?.call();
+    _releaseOrganizerExchange = null;
     _closeCloud();
     _reader?.dispose();
     _reader = null;
@@ -1108,6 +1112,40 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       session,
       lease,
       identity.sender,
+      onConnected: () {
+        if (_connected && _current(provider, lease)) {
+          _releaseOrganizerExchange = registerStudioOrganizerExchange(
+            StudioOrganizerExchangeRoute(
+              identity,
+              configuration.username,
+              configuration.domain,
+              configuration.authentication,
+              () async {
+                if (!mounted ||
+                    !identical(session, _session) ||
+                    session.isDisposed ||
+                    sharedStorage?.revision != sharedRevision) {
+                  return null;
+                }
+                final result = await credentials.load(configuration.credential);
+                if (!mounted ||
+                    !identical(session, _session) ||
+                    session.isDisposed ||
+                    sharedStorage?.revision != sharedRevision) {
+                  return null;
+                }
+                return switch (result) {
+                  MailSuccess(:final value) =>
+                    value == null
+                        ? null
+                        : utf8.decode(value.opaqueData.copyBytes()),
+                  _ => null,
+                };
+              },
+            ),
+          );
+        }
+      },
       validateCredential: lookupSaved ? snapshot!.checkCurrent : null,
       saveCredential: remember
           ? (current) async {
@@ -1128,6 +1166,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     MailAccountSession session,
     MailOperationLease lease,
     String sender, {
+    VoidCallback? onConnected,
     Future<void> Function()? validateCredential,
     Future<bool> Function(bool Function())? saveCredential,
   }) async {
@@ -1190,6 +1229,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _restoreDraftStore(provider, session, lease);
       await _validateActiveAccount();
       if (!_current(provider, lease)) return;
+      onConnected?.call();
       final response = await provider.fetchHeaders(
         inbox.id,
         limit: _pageSize,
@@ -1409,6 +1449,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _session?.dispose();
     _retireAdmittingView();
     _credentials?.clear();
+    _releaseOrganizerExchange?.call();
+    _releaseOrganizerExchange = null;
     _closeCloud();
     _folderActivity.clear();
     final old = _reader;
@@ -4195,14 +4237,17 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     );
     final theme = Theme.of(context);
     final actions = <Widget>[
-      if (widget.openConnections != null)
+      if (widget.openConnections != null &&
+          widget.workspaceAccountHeader == null)
         IconButton(
           key: const ValueKey('studio-mail-provider-connections'),
           tooltip: widget.strings.productivity('Connections'),
           onPressed: _blocked ? null : widget.openConnections,
           icon: const Icon(Icons.settings_outlined),
         ),
-      if (widget.onAccountNavigation != null && _localAccounts != null)
+      if (widget.onAccountNavigation != null &&
+          _localAccounts != null &&
+          widget.workspaceAccountHeader == null)
         IconButton(
           key: const ValueKey('studio-mail-switch-account'),
           tooltip: widget.strings.mailAccountNavigationTitle,
@@ -4210,6 +4255,33 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           onPressed: _blocked ? null : _forCurrentConnection(_navigateAccount),
         ),
       if (_connected) ...[
+        IconButton(
+          tooltip: widget.strings.compose,
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: _blocked ? null : _forCurrentConnection(() => _compose()),
+        ),
+        IconButton(
+          key: const ValueKey('studio-mail-open-drafts'),
+          tooltip: widget.strings.mailDrafts,
+          icon: const Icon(Icons.drafts_outlined),
+          onPressed: _blocked ? null : _forCurrentConnection(_openDrafts),
+        ),
+        IconButton(
+          key: const ValueKey('studio-mail-open-outbox'),
+          tooltip: widget.strings.mailOutbox,
+          icon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [const Icon(Icons.outbox_outlined), _outboxActivity()],
+          ),
+          onPressed: _blocked || !_canSend
+              ? null
+              : _forCurrentConnection(_openOutbox),
+        ),
+        IconButton(
+          tooltip: widget.strings.refresh,
+          icon: const Icon(Icons.refresh),
+          onPressed: _blocked ? null : _loadCurrentHeadersAction(),
+        ),
         _liveButton(),
         IconButton(
           tooltip: studioProductivityExportLabel,
@@ -4243,28 +4315,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : _forCurrentConnection(_openSynchronization),
           ),
-        IconButton(
-          tooltip: widget.strings.compose,
-          icon: const Icon(Icons.edit_outlined),
-          onPressed: _blocked ? null : _forCurrentConnection(() => _compose()),
-        ),
-        IconButton(
-          key: const ValueKey('studio-mail-open-drafts'),
-          tooltip: widget.strings.mailDrafts,
-          icon: const Icon(Icons.drafts_outlined),
-          onPressed: _blocked ? null : _forCurrentConnection(_openDrafts),
-        ),
-        IconButton(
-          key: const ValueKey('studio-mail-open-outbox'),
-          tooltip: widget.strings.mailOutbox,
-          icon: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [const Icon(Icons.outbox_outlined), _outboxActivity()],
-          ),
-          onPressed: _blocked || !_canSend
-              ? null
-              : _forCurrentConnection(_openOutbox),
-        ),
         if (widget.cloudService != MailCloudService.gmail &&
             _draftStore is StudioMailArchiveSettingsStore &&
             _capabilities.supports(MailCapability.move))
@@ -4285,11 +4335,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : _forCurrentConnection(_openFlagHistory),
           ),
-        IconButton(
-          tooltip: widget.strings.refresh,
-          icon: const Icon(Icons.refresh),
-          onPressed: _blocked ? null : _loadCurrentHeadersAction(),
-        ),
         if (_draft != null)
           IconButton(
             tooltip: widget.strings.mailDiscardDraft,

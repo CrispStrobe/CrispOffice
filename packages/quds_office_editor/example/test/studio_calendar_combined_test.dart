@@ -14,6 +14,8 @@ import 'package:quds_office_studio/studio_calendar.dart';
 import 'package:quds_office_studio/studio_calendar_grid.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_productivity_accounts.dart';
+import 'package:quds_office_studio/studio_mail_draft_store.dart';
+import 'package:quds_office_studio/studio_organizer_exchange.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _collection = '/calendars/appointments/';
@@ -65,7 +67,7 @@ final class _ExchangeReader implements EwsCalendarReader {
     leases.add(lease);
     final secret = await credentials.load(configuration.credential);
     final record = (secret as MailSuccess<MailCredentialRecord?>).value;
-    expect(utf8.decode(record!.opaqueData.bytes), 'exchange-secret');
+    expectSync(utf8.decode(record!.opaqueData.bytes), 'exchange-secret');
     return TaskSuccess([
       EwsCalendar(
         id: TaskListId('main', account: account),
@@ -86,9 +88,9 @@ final class _ExchangeReader implements EwsCalendarReader {
     required MailOperationLease lease,
   }) async {
     leases.add(lease);
-    expect(lease.account, configuration.account);
-    expect(calendar.account, account);
-    expect(++activeReads, 1);
+    expectSync(lease.account, configuration.account);
+    expectSync(calendar.account, account);
+    expectSync(++activeReads, 1);
     reads++;
     await (pauseAgenda?.future ?? Future<void>.delayed(Duration.zero));
     activeReads--;
@@ -163,6 +165,70 @@ final class _ExchangeWriter extends _ExchangeReader
 }
 
 void main() {
+  testWidgets(
+    'a verified Mail Exchange session supplies Calendar without a Tasks record',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final vault = InMemorySecureStorage();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => vault,
+      );
+      addTearDown(storage.dispose);
+      final identity = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://exchange.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['WORK', 'user']),
+        sender: 'work@example.test',
+      );
+      final route = StudioOrganizerExchangeRoute(
+        identity,
+        'user',
+        'WORK',
+        MailEwsAuthentication.basic,
+        () async => 'exchange-secret',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioCalendarPage(
+            title: 'Calendar',
+            chromeBuilder: (_) => const SizedBox.shrink(),
+            openConnections: () {},
+            initialDate: DateTime(2026, 11, 25),
+            credentialStorage: storage,
+            openEwsReader: (account, configuration, credentials) {
+              expectSync(account, route.taskId);
+              expectSync(
+                configuration.authentication,
+                MailEwsAuthentication.basic,
+              );
+              expectSync(configuration.username, 'user');
+              return _ExchangeReader(account, configuration, credentials);
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Exchange appointment'), findsNothing);
+
+      final release = registerStudioOrganizerExchange(route);
+      addTearDown(release);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('Exchange appointment'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-calendar-account-menu')),
+        findsOneWidget,
+      );
+      expect(await vault.read(studioTasksAccountsKey), isNull);
+
+      release();
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('Exchange appointment'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'combines accounts with identical DAV paths and routes edits to the owning account',
     (tester) async {
@@ -275,8 +341,13 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('studio-calendar-picker')));
       await tester.pumpAndSettle();
-      expect(find.text('Personal account'), findsOneWidget);
-      expect(find.text('Work account'), findsOneWidget);
+      final picker = find.byType(AlertDialog);
+      for (final account in ['Personal account', 'Work account']) {
+        expect(
+          find.descendant(of: picker, matching: find.text(account)),
+          findsOneWidget,
+        );
+      }
       await tester.tap(find.text('Show all'));
       await tester.pumpAndSettle();
       expect(find.text('2 calendars'), findsOneWidget);

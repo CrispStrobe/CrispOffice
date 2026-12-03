@@ -4,12 +4,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store.dart';
+import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_calendar.dart';
 import 'package:quds_office_studio/studio_calendar_grid.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_mail_credentials.dart';
 import 'package:quds_office_studio/studio_productivity_accounts.dart';
+import 'package:quds_office_studio/studio_mail_draft_store.dart';
+import 'package:quds_office_studio/studio_mail_local_accounts.dart';
+import 'package:quds_office_studio/studio_mail_ews_credentials.dart';
+import 'package:quds_office_studio/studio_organizer_exchange.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _login = 'mailbox@example.test';
@@ -34,8 +41,84 @@ String _multi(String href, String props) =>
     '<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
     '</D:multistatus>';
 
+final class _ExchangeDirectory implements StudioMailLocalAccountStore {
+  _ExchangeDirectory(this.identity);
+  final StudioMailDraftAccount identity;
+
+  @override
+  Future<List<MailLocalAccountRecord>> load() async => [
+    MailLocalAccountRecord(
+      id: identity.account.value,
+      provider: MailProviderKind.ews,
+      endpoint: identity.endpoint,
+      login: identity.login,
+      sender: identity.sender,
+      lastConnectedAt: DateTime.utc(2026, 12, 3),
+    ),
+  ];
+
+  @override
+  Future<void> remember(StudioMailDraftAccount identity) async =>
+      throw UnsupportedError('read-only fixture');
+
+  @override
+  Future<void> forget(MailLocalAccountRecord record) async =>
+      throw UnsupportedError('read-only fixture');
+}
+
 void main() {
   _writeWorkflow();
+  test(
+    'Organizer reuses the saved Mail authentication and honors credential removal',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final vault = InMemorySecureStorage();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => vault,
+      );
+      addTearDown(storage.dispose);
+      final identity = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://exchange.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['WORK', 'user']),
+        sender: 'work@example.test',
+      );
+      final store = StudioMailEwsCredentials(storage);
+      final snapshot = await store.open(identity, MailEwsAuthentication.basic);
+      await snapshot.save('fixture-secret', isCurrent: () => true);
+      final catalog = await StudioTaskAccountCatalog.load(vault);
+      final directory = _ExchangeDirectory(identity);
+      final routes = await loadStudioOrganizerExchange(
+        storage,
+        catalog,
+        directory: directory,
+      );
+      final route = routes.values.single;
+      expect(route.authentication, MailEwsAuthentication.basic);
+      expect(await route.readPassword(), 'fixture-secret');
+      expect(route.taskRecord.containsKey('secret'), isFalse);
+      final id = studioOrganizerTaskPreference(route.taskId);
+      await setStudioOrganizerDefault(StudioProductivityService.tasks, id);
+      expect(await studioOrganizerDefault(StudioProductivityService.tasks), id);
+      expect(
+        await studioOrganizerDefault(StudioProductivityService.calendar),
+        isNull,
+      );
+
+      final latest = await store.open(identity, MailEwsAuthentication.basic);
+      await latest.forget(isCurrent: () => true);
+      expect(await route.readPassword(), isNull);
+      expect(
+        await loadStudioOrganizerExchange(
+          storage,
+          catalog,
+          directory: directory,
+        ),
+        isEmpty,
+      );
+    },
+  );
+
   test(
     'connections group matching Mail and DAV accounts without exposing secrets',
     () async {

@@ -13,6 +13,15 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   lists open and configured accounts, including accounts outside the restored
   layout. **Add account** opens provider setup. Each open account retains its
   own folder, query, reader, drafts and Outbox.
+- Native Studio groups Mail, Calendar and Tasks in one app-bar menu. Each
+  view keeps its own ribbon and account selector. Account Settings lists
+  configured routes and supports a startup default per service.
+- Calendar and Tasks can use a verified Mail Exchange session while it is
+  connected, or reopen a Mail Exchange route with its explicitly saved
+  sign-in. Calendar includes the first calendar for newly discovered
+  Mail Exchange accounts in its automatic view. The task catalog stores
+  neither a duplicate route nor a duplicate password. Verify combined
+  operation against a live Exchange mailbox next.
 - IMAP/SMTP has a remembered credential catalog. Exchange can save a
   Mail-entered password with explicit consent after a verified sign-in.
   Choose an Exchange account, select its authentication method and use
