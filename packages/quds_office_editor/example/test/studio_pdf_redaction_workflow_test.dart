@@ -33,7 +33,9 @@ Uint8List _sourcePdf() {
     '<<$page /Contents 5 0 R /Rotate 90>>',
     '<</Length ${content.length}>>\nstream\n${content}endstream',
     '<</Type/Font /Subtype/Type1 /BaseFont/Helvetica>>',
-    '<</Type/Annot /Subtype/Redact /Rect[26 270 120 292] /Contents(Private note) /F 2>>',
+    '<</Type/Annot /Subtype/Redact /Rect[26 270 120 292] '
+        '/QuadPoints[26 292 46 292 26 270 46 270 90 292 120 292 90 270 120 270] '
+        '/Contents(Private note) /F 2>>',
     '<</Title(Confidential source title) /Author(Private author) /Subject(Private subject)>>',
     '<</Type/Filespec /F(private.txt) /EF<</F 10 0 R>>>>',
     '<</Type/EmbeddedFile /Length ${filePayload.length}>>\nstream\n$filePayload\nendstream',
@@ -303,6 +305,18 @@ void main() {
       expect(review.initialMarks.map((mark) => mark.pageIndex), [0, 1]);
       expect(review.initialMarks.every((mark) => mark.rect.width > 40), isTrue);
       expect(review.existingMarks, hasLength(1));
+      final paintedMasks = find.descendant(
+        of: find.byKey(const ValueKey('pdf-redaction-preview')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).color == Colors.black,
+        ),
+      );
+      // The editable mask is the only overlay. A source rectangle would
+      // conceal the visible gap between its quads in the native preview.
+      expect(paintedMasks, findsOneWidget);
 
       final export = find.byKey(const ValueKey('pdf-redaction-export'));
       final confirm = find.byKey(const ValueKey('pdf-redaction-confirm'));

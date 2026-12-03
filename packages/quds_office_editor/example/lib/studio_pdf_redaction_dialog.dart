@@ -746,13 +746,16 @@ class _MarkablePageState extends State<_MarkablePage> {
                           ? RawImage(image: raster, fit: BoxFit.fill)
                           : PdfPageThumb(list: widget.list),
                     ),
-                    for (final rect in widget.existingMarks)
-                      if (_project(rect, scale, size) case final projected?)
-                        _overlay(
-                          projected,
-                          Colors.black,
-                          const Color(0xFF888888),
-                        ),
+                    // The native preview already burns imported regions.
+                    // An annotation's Rect can surround several smaller quads.
+                    if (raster == null)
+                      for (final rect in widget.existingMarks)
+                        if (_project(rect, scale, size) case final projected?)
+                          _overlay(
+                            projected,
+                            Colors.black,
+                            const Color(0xFF888888),
+                          ),
                     for (final rect in widget.marks)
                       if (_project(rect, scale, size) case final projected?)
                         _overlay(

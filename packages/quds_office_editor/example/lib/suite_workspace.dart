@@ -4432,13 +4432,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         : controller.selection?.redactionBoxes(lists) ?? const [];
     final initial = studioPdfRedactionMarks(pages, suggestions, padding: 1.5);
     if (searchMatches && initial.isEmpty) return;
+    final pending = studioPdfRedactionMarks(pages, [
+      for (final mark in file.redactions)
+        (page: mark.pageIndex, rect: _redactionRect(mark.rect)),
+    ]);
     final existing = studioPdfRedactionMarks(pages, [
       for (final (page, record) in file.pageRecs.indexed)
         for (final annotation in record.annots)
           if (annotation.subtype == 'Redact')
             (page: page, rect: _redactionRect(annotation.rect)),
-      for (final pending in file.redactions)
-        (page: pending.pageIndex, rect: _redactionRect(pending.rect)),
+      for (final mark in pending)
+        (page: mark.pageIndex, rect: _redactionRect(mark.rect)),
     ]);
 
     Future<Uint8List>? snapshot;
@@ -4459,6 +4463,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           source: await sourceBytes(),
           expectedPages: pages,
           pageIndex: index,
+          regions: pending,
         ),
         initialPage: searchMatches
             ? initial.first.pageIndex
@@ -4469,7 +4474,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         onExport: (marks, shouldContinue, onPage) => _saveRedactedPdf(
           sourceBytes: sourceBytes,
           pages: pages,
-          regions: [...file.redactions, ...marks],
+          regions: [...pending, ...marks],
           sourcePath: sourcePath,
           shouldContinue: () => isCurrent() && shouldContinue(),
           onPage: onPage,
