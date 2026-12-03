@@ -174,10 +174,17 @@ session.
   rows on partial failure. The reader opens saved bodies through the source
   account's cache. Opening the source account preserves its existing folder,
   reader and draft.
-- Extend the unified Inbox to retained history and cross-account conversations.
-  Add an explicit scope for saved mail from disconnected accounts, global paging,
-  scheduling while the aggregate is open, and source-scoped message commands.
-  Cross-account search and saved views share the same account attribution.
+- **Load saved Inbox messages** reads chronological local pages from the
+  connected accounts' Inbox folders. It combines saved browse windows and
+  durable sync memberships, skips duplicate rows, and uses the existing
+  account cache to open saved bodies. Each request reads up to two pages of
+  50 headers per account to step past overlap with the live page. The view
+  holds up to 1,000 saved headers per account. The coverage dialog reports
+  retained history loaded, exhausted or failed separately from server checks.
+- Continue with cross-account conversations, an explicit scope for saved mail
+  from disconnected accounts, globally coordinated paging, scheduling while
+  the aggregate is open, and source-scoped message commands. Cross-account
+  search and saved views share the same account attribution.
 - Follow with provider Drafts/Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.
   Preserve local conflict and uncertain-send recovery and qualify capabilities

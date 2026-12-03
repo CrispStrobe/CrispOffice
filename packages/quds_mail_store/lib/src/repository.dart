@@ -17,6 +17,7 @@ part 'mailbox_views.dart';
 part 'sync_mailboxes.dart';
 part 'offline_downloads.dart';
 part 'cached_header_search.dart';
+part 'saved_folder_headers.dart';
 part 'recent_correspondents.dart';
 part 'cached_attachment_search.dart';
 part 'cached_attachment_ocr.dart';

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
 import 'package:quds_office_studio/studio_mail_unified_inbox.dart';
@@ -20,6 +21,27 @@ class _Cache extends Fake implements StudioMailMailboxStore {
   }
 }
 
+class _HistoryCache extends _Cache implements StudioMailSavedFolderHeaderStore {
+  final requests = <MailMailboxId>[];
+  List<MailHeaderRecord> headers = const [];
+  bool unavailable = true;
+
+  @override
+  Future<MailSavedFolderHeaderPage> listSavedFolderHeaders(
+    MailMailboxId mailbox, {
+    MailSavedFolderHeaderCursor? cursor,
+    int limit = 50,
+  }) async {
+    requests.add(mailbox);
+    if (unavailable) {
+      throw const StudioMailMailboxStoreException(
+        MailProblemCode.storageFailure,
+      );
+    }
+    return MailSavedFolderHeaderPage(headers, null);
+  }
+}
+
 MailMailboxId _inbox(String name) => MailMailboxId(
   'INBOX',
   account: MailAccountId(
@@ -28,17 +50,89 @@ MailMailboxId _inbox(String name) => MailMailboxId(
   ),
 );
 
-MailHeaderRecord _header(MailMailboxId mailbox, String subject, int day) =>
-    MailHeaderRecord(
-      id: MailMessageId('provider-reuses-id'),
-      remote: MailImapIdentity(mailbox: mailbox, uidValidity: 2, uid: 3),
-      envelope: MailEnvelope(
-        subject: subject,
-        sentAt: DateTime.utc(2026, 12, day),
-      ),
-    );
+MailHeaderRecord _header(
+  MailMailboxId mailbox,
+  String subject,
+  int day, {
+  int uid = 3,
+}) => MailHeaderRecord(
+  id: MailMessageId('provider-reuses-id'),
+  remote: MailImapIdentity(mailbox: mailbox, uidValidity: 2, uid: uid),
+  envelope: MailEnvelope(subject: subject, sentAt: DateTime.utc(2026, 12, day)),
+);
 
 void main() {
+  testWidgets(
+    'loads saved history locally and retries without losing live rows',
+    (tester) async {
+      final inbox = _inbox('work');
+      final work = StudioMailUnifiedInboxSource();
+      addTearDown(work.dispose);
+      final cache = _HistoryCache();
+      var refreshes = 0;
+      work.attach(
+        inbox,
+        label: 'Work account',
+        refresh: () async {
+          refreshes++;
+        },
+        store: cache,
+      );
+      final recent = _header(inbox, 'Recent Inbox message', 3);
+      final earlier = studioMailCachedHeader(
+        _header(inbox, 'Saved Inbox message', 1, uid: 1),
+      );
+      work.update(inbox, [recent], hasOlder: false);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioMailUnifiedInbox(
+              strings: const StudioStrings(StudioLanguage.en),
+              active: true,
+              accounts: [(source: work, fallback: 'Work', openAccount: () {})],
+              accountMenu: const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      );
+      final history = find.byTooltip('Load saved Inbox messages');
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(find.text('Recent Inbox message'), findsOneWidget);
+      expect(cache.requests, [inbox]);
+      await tester.tap(find.byTooltip('Inbox coverage'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Saved history could not be loaded'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      cache.unavailable = false;
+      cache.headers = [studioMailCachedHeader(recent), earlier];
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      expect(find.text('Recent Inbox message'), findsOneWidget);
+      expect(find.text('Saved Inbox message'), findsOneWidget);
+      expect(cache.requests, [inbox, inbox]);
+      expect(refreshes, 0);
+      final historyButton = find.ancestor(
+        of: history,
+        matching: find.byType(IconButton),
+      );
+      expect(tester.widget<IconButton>(historyButton).onPressed, isNull);
+
+      await tester.tap(find.text('Saved Inbox message'));
+      await tester.pump();
+      expect(cache.reads.single.id, earlier.id);
+      expect(cache.reads.single.remote, earlier.remote);
+      cache.reply.complete(null);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('merges scoped Inbox rows and reads from their own caches', (
     tester,
   ) async {

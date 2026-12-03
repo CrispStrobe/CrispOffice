@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
 import 'studio_mail_mailbox_store.dart';
@@ -16,6 +17,33 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   StudioMailMailboxStore? _store;
   Object? _connection;
   List<MailHeaderRecord> _headers = const [];
+  final _savedHeaders = <MailRemoteIdentity, MailHeaderRecord>{};
+  MailSavedFolderHeaderCursor? _savedCursor;
+  bool _savedComplete = false;
+  bool _savedFailed = false;
+  static const _savedLimit = 1000;
+  static const _savedPageSize = 50;
+
+  bool get _canLoadSaved =>
+      _connection != null &&
+      _store is StudioMailSavedFolderHeaderStore &&
+      !_savedComplete &&
+      _savedHeaders.length < _savedLimit;
+
+  void _resetSaved() {
+    _savedHeaders.clear();
+    _savedCursor = null;
+    _savedComplete = _savedFailed = false;
+  }
+
+  Iterable<MailHeaderRecord> get _mergedHeaders sync* {
+    yield* _headers;
+    final live = _headers.map((header) => header.remote).toSet();
+    yield* _savedHeaders.values.where(
+      (header) => !live.contains(header.remote),
+    );
+  }
+
   DateTime? _checkedAt;
   bool _hasOlder = false;
   bool _failed = false;
@@ -33,6 +61,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _refresh = refresh;
     _store = store;
     _headers = const [];
+    _resetSaved();
     _checkedAt = null;
     _hasOlder = _failed = _deferred = false;
     notifyListeners();
@@ -46,6 +75,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _refresh = null;
     _store = null;
     _headers = const [];
+    _resetSaved();
     _checkedAt = null;
     _hasOlder = _failed = _deferred = false;
     notifyListeners();
@@ -99,6 +129,55 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     }
   }
 
+  Future<void> _loadSaved() async {
+    final connection = _connection;
+    final mailbox = _inbox;
+    final store = _store;
+    if (!_canLoadSaved ||
+        mailbox == null ||
+        store is! StudioMailSavedFolderHeaderStore) {
+      return;
+    }
+    final history = store as StudioMailSavedFolderHeaderStore;
+    final live = _headers.map((header) => header.remote).toSet();
+    try {
+      // The first saved page can consist entirely of the current live rows.
+      // Step past that overlap with at most two local reads per request.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final remaining = _savedLimit - _savedHeaders.length;
+        final page = await history.listSavedFolderHeaders(
+          mailbox,
+          cursor: _savedCursor,
+          limit: remaining < _savedPageSize ? remaining : _savedPageSize,
+        );
+        if (connection != _connection) return;
+        for (final header in page.headers) {
+          final remote = header.remote;
+          if (remote.account != mailbox.account ||
+              remote is MailImapIdentity && remote.mailbox != mailbox) {
+            throw const StudioMailMailboxStoreException(
+              MailProblemCode.conflict,
+            );
+          }
+        }
+        var added = false;
+        for (final header in page.headers) {
+          if (_savedHeaders.containsKey(header.remote)) continue;
+          _savedHeaders[header.remote] = header;
+          added |= !live.contains(header.remote);
+        }
+        _savedCursor = page.next;
+        _savedComplete = page.next == null;
+        _savedFailed = false;
+        if (added || !_canLoadSaved) break;
+      }
+    } on Object {
+      if (connection != _connection) return;
+      _savedFailed = true;
+    }
+    notifyListeners();
+  }
+
   Future<MailMessage?> _read(StudioMailUnifiedInboxRow row) async {
     if (_connection != row.connection) return null;
     final message = await _store?.loadMessage(row.header);
@@ -116,7 +195,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     final rows = <StudioMailUnifiedInboxRow>[
       for (final source in sources)
         if (source._connection case final connection?)
-          for (final header in source._headers)
+          for (final header in source._mergedHeaders)
             (
               source: source,
               connection: connection,
@@ -125,19 +204,23 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
             ),
     ];
     rows.sort((a, b) {
-      final date = (b.header.envelope.sentAt ?? _oldest).compareTo(
-        a.header.envelope.sentAt ?? _oldest,
-      );
+      final aDate = a.header.envelope.sentAt;
+      final bDate = b.header.envelope.sentAt;
+      final date = aDate == null
+          ? (bDate == null ? 0 : 1)
+          : (bDate == null ? -1 : bDate.compareTo(aDate));
       if (date != 0) return date;
       final account = a.account.compareTo(b.account);
-      return account == 0
+      if (account != 0) return account;
+      final source = a.header.remote.account.value.compareTo(
+        b.header.remote.account.value,
+      );
+      return source == 0
           ? a.header.id.value.compareTo(b.header.id.value)
-          : account;
+          : source;
     });
     return rows;
   }
-
-  static final _oldest = DateTime.fromMillisecondsSinceEpoch(-8640000000000000);
 }
 
 typedef StudioMailUnifiedInboxRow = ({
@@ -187,11 +270,13 @@ class StudioMailUnifiedInbox extends StatefulWidget {
 
 class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   List<StudioMailUnifiedInboxRow> _rows = const [];
+  Map<MailRemoteIdentity, int> _rowIndexes = const {};
   StudioMailUnifiedInboxRow? _selected;
   MailReaderController? _reader;
   bool _reading = false;
   bool _readFailed = false;
   bool _refreshing = false;
+  bool _loadingSaved = false;
   bool _rebuildQueued = false;
   int _readRevision = 0;
 
@@ -207,7 +292,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
     for (final source in _sources) {
       source.addListener(_scheduleUpdate);
     }
-    _rows = StudioMailUnifiedInboxSource.merge(_sources);
+    _updateRows();
   }
 
   @override
@@ -239,6 +324,10 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
 
   void _updateRows() {
     _rows = StudioMailUnifiedInboxSource.merge(_sources);
+    _rowIndexes = {
+      for (var index = 0; index < _rows.length; index++)
+        _rows[index].header.remote: index,
+    };
     if (_selected case final selected?) {
       if (!_sources.contains(selected.source) ||
           selected.source._connection != selected.connection) {
@@ -294,7 +383,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   }
 
   Future<void> _refresh() async {
-    if (_refreshing) return;
+    if (_refreshing || _loadingSaved) return;
     final sources = [
       for (final source in _sources)
         if (source._connection case final connection?) (source, connection),
@@ -309,6 +398,25 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
       }
     } finally {
       if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  Future<void> _loadSaved() async {
+    if (_loadingSaved || _refreshing) return;
+    final sources = [
+      for (final source in _sources)
+        if (source._canLoadSaved) (source, source._connection),
+    ];
+    setState(() => _loadingSaved = true);
+    try {
+      for (final (source, connection) in sources) {
+        if (!mounted || !widget.active) break;
+        if (_sources.contains(source) && source._connection == connection) {
+          await source._loadSaved();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _loadingSaved = false);
     }
   }
 
@@ -377,6 +485,31 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
     final count = source._headers.length;
     return [
       t('$count loaded', '$count geladen', 'تم تحميل $count'),
+      if (source._savedHeaders.isNotEmpty)
+        t(
+          '${source._savedHeaders.length} from cache',
+          '${source._savedHeaders.length} aus dem Cache',
+          '${source._savedHeaders.length} من ذاكرة التخزين المؤقت',
+        ),
+      if (source._savedFailed)
+        t(
+          'Saved history could not be loaded',
+          'Gespeicherter Verlauf konnte nicht geladen werden',
+          'تعذر تحميل السجل المحفوظ',
+        )
+      else if (source._savedComplete)
+        t(
+          'Saved history loaded',
+          'Gespeicherter Verlauf geladen',
+          'تم تحميل السجل المحفوظ',
+        )
+      else if (source._savedHeaders.length ==
+          StudioMailUnifiedInboxSource._savedLimit)
+        t(
+          'Saved history display limit reached',
+          'Anzeigegrenze für den gespeicherten Verlauf erreicht',
+          'تم بلوغ حد عرض السجل المحفوظ',
+        ),
       if (source._hasOlder)
         t(
           'Older messages available in account',
@@ -410,6 +543,9 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
         )
       : ListView.builder(
           itemCount: _rows.length,
+          findChildIndexCallback: (key) => key is ValueKey<MailRemoteIdentity>
+              ? _rowIndexes[key.value]
+              : null,
           itemBuilder: (context, index) {
             final row = _rows[index];
             final envelope = row.header.envelope;
@@ -502,7 +638,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
               child: SizedBox(width: 255, child: widget.accountMenu),
             ),
           ),
-          if (_refreshing)
+          if (_refreshing || _loadingSaved)
             const SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
@@ -515,10 +651,26 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
             ),
             onPressed:
                 _refreshing ||
+                    _loadingSaved ||
                     !_sources.any((source) => source._connection != null)
                 ? null
                 : () => unawaited(_refresh()),
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: t(
+              'Load saved Inbox messages',
+              'Gespeicherte Nachrichten laden',
+              'تحميل رسائل الوارد المحفوظة',
+            ),
+            onPressed:
+                _loadingSaved ||
+                    _refreshing ||
+                    _loadingSaved ||
+                    !_sources.any((source) => source._canLoadSaved)
+                ? null
+                : () => unawaited(_loadSaved()),
+            icon: const Icon(Icons.history),
           ),
           IconButton(
             tooltip: t(
@@ -528,7 +680,12 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
             ),
             onPressed: _showCoverage,
             icon: Icon(
-              _sources.any((source) => source._failed || source._deferred)
+              _sources.any(
+                    (source) =>
+                        source._failed ||
+                        source._deferred ||
+                        source._savedFailed,
+                  )
                   ? Icons.info
                   : Icons.info_outline,
             ),

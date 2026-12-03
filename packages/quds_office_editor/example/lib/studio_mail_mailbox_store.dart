@@ -300,6 +300,15 @@ abstract interface class StudioMailMailboxStore {
   Future<MailCacheCleanupReport> clearCache();
 }
 
+/// Chronological pages over the exact folder's retained browse and sync headers.
+abstract interface class StudioMailSavedFolderHeaderStore {
+  Future<MailSavedFolderHeaderPage> listSavedFolderHeaders(
+    MailMailboxId mailbox, {
+    MailSavedFolderHeaderCursor? cursor,
+    int limit = 50,
+  });
+}
+
 /// Indexed words over the account's locally saved folder memberships.
 abstract interface class StudioMailIndexedSearchStore
     implements StudioMailMailboxStore {
@@ -400,6 +409,7 @@ final class SqliteStudioMailMailboxStore
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
         StudioMailIndexedSearchStore,
+        StudioMailSavedFolderHeaderStore,
         StudioMailRecentRecipientsStore,
         StudioMailScopedHeaderSearchStore,
         StudioMailFolderScopedHeaderSearchStore,
@@ -516,6 +526,22 @@ final class SqliteStudioMailMailboxStore
       ),
     ),
   );
+
+  @override
+  Future<MailSavedFolderHeaderPage> listSavedFolderHeaders(
+    MailMailboxId mailbox, {
+    MailSavedFolderHeaderCursor? cursor,
+    int limit = 50,
+  }) => _serialize(() async {
+    _scope(mailbox.account);
+    return _value(
+      await _repository.listSavedFolderHeaders(
+        mailbox,
+        cursor: cursor,
+        limit: limit,
+      ),
+    );
+  });
 
   @override
   Future<MailCachedHeaderSearchPage> searchIndexedMail(
