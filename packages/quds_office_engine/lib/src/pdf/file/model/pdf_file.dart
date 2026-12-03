@@ -1310,15 +1310,21 @@ class PdfFile {
 
   /// Inputs for host verification of detached CMS signatures. A valid range
   /// omits exactly the signature dictionary's direct hexadecimal Contents.
-  List<PdfSignatureInput> signatureInputs() => [
-    for (final field
-        in form.fields
-            .where((field) => field.type == 'Sig')
-            .take(maxSignatureInputs))
-      _signatureInput(field),
-  ];
+  List<PdfSignatureInput> signatureInputs() {
+    final history = <int, ({PdfCosStore store, PdfAcroForm form})?>{};
+    return [
+      for (final field
+          in form.fields
+              .where((field) => field.type == 'Sig')
+              .take(maxSignatureInputs))
+        _signatureInput(field, history),
+    ];
+  }
 
-  PdfSignatureInput _signatureInput(PdfFormField field) {
+  PdfSignatureInput _signatureInput(
+    PdfFormField field,
+    Map<int, ({PdfCosStore store, PdfAcroForm form})?> history,
+  ) {
     PdfSignatureInput result(PdfSignatureInputStatus status) =>
         PdfSignatureInput(fieldName: field.name, status: status);
     final malformed = result(PdfSignatureInputStatus.malformed);
@@ -1387,18 +1393,96 @@ class PdfFile {
           ? PdfCms.unpad(contents.bytes)
           : null;
       if (cms == null) return unsupported;
-      if (signedEnd != originalBytes.length) {
-        return result(PdfSignatureInputStatus.earlierRevision);
+      final revisions = store.xref.revisions;
+      final historical = signedEnd != originalBytes.length;
+      final revision = revisions.indexWhere(
+        (section) => PdfXref.revisionEndsAt(originalBytes, section, signedEnd),
+      );
+      if (revisions.isEmpty ||
+          !PdfXref.revisionEndsAt(
+            originalBytes,
+            revisions.first,
+            originalBytes.length,
+          )) {
+        return historical
+            ? result(PdfSignatureInputStatus.earlierRevision)
+            : malformed;
+      }
+      var fieldName = field.name;
+      if (historical) {
+        if (revision < 1 ||
+            signedEnd > revisions[revision - 1].offset ||
+            entry.offset >= revisions[revision].offset) {
+          return result(PdfSignatureInputStatus.earlierRevision);
+        }
+        for (var index = 1; index <= revision; index++) {
+          if (revisions[index].sectionEnd <= revisions[index].offset ||
+              revisions[index].offset >= revisions[index - 1].offset) {
+            return result(PdfSignatureInputStatus.earlierRevision);
+          }
+        }
+        final snapshot = history.putIfAbsent(
+          signedEnd,
+          () => _signatureRevision(signedEnd, revisions[revision].offset),
+        );
+        if (snapshot == null)
+          return result(PdfSignatureInputStatus.earlierRevision);
+        final previousField = snapshot.store.xref.entries[fieldId];
+        final previousSignature = snapshot.store.xref.entries[reference.id];
+        final signedField = snapshot.form.fields
+            .where((item) => item.objectId == fieldId && item.type == 'Sig')
+            .firstOrNull;
+        if (signedField == null ||
+            previousField?.gen != fieldEntry.gen ||
+            previousField?.inUse != true ||
+            previousSignature?.offset != entry.offset ||
+            previousSignature?.gen != reference.gen ||
+            previousSignature?.inUse != true ||
+            snapshot.store.asDict(PdfCosRef(fieldId, fieldEntry.gen))?['V'] !=
+                reference) {
+          return result(PdfSignatureInputStatus.earlierRevision);
+        }
+        fieldName = signedField.name;
+      } else if (revision != 0 || entry.offset >= revisions.first.offset) {
+        return malformed;
       }
       return PdfSignatureInput(
-        fieldName: field.name,
+        fieldName: fieldName,
         status: PdfSignatureInputStatus.ready,
         cms: cms,
         gapStart: start,
         gapEnd: end,
+        signedEnd: signedEnd,
+        laterRevisions: revision,
       );
     } on PdfOpenException {
       return malformed;
+    }
+  }
+
+  ({PdfCosStore store, PdfAcroForm form})? _signatureRevision(
+    int end,
+    int xrefOffset,
+  ) {
+    try {
+      final bytes = Uint8List.sublistView(originalBytes, 0, end);
+      final reader = PdfCosReader(bytes, searchBudget: PdfSearchBudget(0));
+      final xref = PdfXref.parse(bytes, reader);
+      if (xref.revisions.firstOrNull?.offset != xrefOffset ||
+          xref.trailer['Encrypt'] != null) {
+        return null;
+      }
+      final store = PdfCosStore(bytes: bytes, xref: xref, reader: reader);
+      final catalog = store.asDict(xref.trailer['Root']);
+      if (catalog == null || pdfCosName(catalog['Type']) != 'Catalog') {
+        return null;
+      }
+      return (
+        store: store,
+        form: _readForm(store, catalog['AcroForm'], const []),
+      );
+    } on PdfOpenException {
+      return null;
     }
   }
 

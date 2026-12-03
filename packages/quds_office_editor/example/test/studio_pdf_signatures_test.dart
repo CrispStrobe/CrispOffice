@@ -7,11 +7,16 @@ import 'package:quds_office_engine/pdf_file.dart';
 import 'package:quds_office_studio/studio_pdf_properties.dart';
 
 void main() {
-  testWidgets(
-    'properties pass only covered bytes and distinguish certificate trust',
-    (tester) async {
+  for (final historical in [false, true]) {
+    final fixture = historical ? 'signed-incremental' : 'signed-current';
+    final status = historical
+        ? 'Earlier revision signature verified. Certificate trust could not be established.'
+        : 'Signature verified. Certificate trust could not be established.';
+    testWidgets('properties pass only covered bytes for $fixture', (
+      tester,
+    ) async {
       final bytes = File(
-        '../../quds_office_engine/test/fixtures/pdf_security/signed-current.pdf',
+        '../../quds_office_engine/test/fixtures/pdf_security/$fixture.pdf',
       ).readAsBytesSync();
       final file = PdfFile.open(bytes);
       final input = file.signatureInputs().single;
@@ -25,7 +30,7 @@ void main() {
         expect(args['cms'], input.cms);
         expect(args['signed'], [
           ...bytes.take(input.gapStart),
-          ...bytes.skip(input.gapEnd),
+          ...bytes.getRange(input.gapEnd, input.signedEnd),
         ]);
         return 'verifiedUntrusted';
       });
@@ -58,24 +63,24 @@ void main() {
         do {
           await Future<void>.delayed(const Duration(milliseconds: 12));
           await tester.pump(const Duration(milliseconds: 24));
-          if (find
-              .text(
-                'Signature verified. Certificate trust could not be established.',
-              )
-              .evaluate()
-              .isNotEmpty) {
+          if (find.text(status).evaluate().isNotEmpty) {
             return;
           }
         } while (DateTime.now().isBefore(end));
         fail('Signature status did not appear');
       });
       expect(calls, 1);
+      expect(
+        find.text(
+          'Earlier revision only. Later revisions are outside this signature check.',
+        ),
+        historical ? findsOneWidget : findsNothing,
+      );
       expect(find.text('Synthetic PDF signer'), findsOneWidget);
       expect(
         find.text('Signature verified. Certificate trusted on this Mac.'),
         findsNothing,
       );
-    },
-    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
-  );
+    }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
+  }
 }

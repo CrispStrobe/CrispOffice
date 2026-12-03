@@ -12,7 +12,7 @@ enum _Result {
   earlierRevision,
 }
 
-typedef _Inspection = ({String name, _Result result});
+typedef _Inspection = ({String name, _Result result, int laterRevisions});
 
 const _channel = MethodChannel('com.crispoffice/pdf_signatures');
 
@@ -32,11 +32,11 @@ Future<_Result> _verify(PdfSignatureInput entry, Uint8List bytes) async {
   if (!_canVerify) {
     return _Result.unavailable;
   }
-  final signed = Uint8List(entry.gapStart + bytes.length - entry.gapEnd)
+  final signed = Uint8List(entry.gapStart + entry.signedEnd - entry.gapEnd)
     ..setRange(0, entry.gapStart, bytes)
     ..setRange(
       entry.gapStart,
-      entry.gapStart + bytes.length - entry.gapEnd,
+      entry.gapStart + entry.signedEnd - entry.gapEnd,
       bytes,
       entry.gapEnd,
     );
@@ -91,6 +91,7 @@ class _StudioPdfSignaturesState extends State<StudioPdfSignatures> {
       entries.add((
         name: input.fieldName,
         result: await _verify(input, file.originalBytes),
+        laterRevisions: input.laterRevisions,
       ));
     }
     return entries;
@@ -156,7 +157,21 @@ class _StudioPdfSignaturesState extends State<StudioPdfSignatures> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: Text(_label(entry.result)),
+                subtitle: entry.laterRevisions == 0
+                    ? Text(_label(entry.result))
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_label(entry.result, earlier: true)),
+                          Text(
+                            t(
+                              'Earlier revision only. Later revisions are outside this signature check.',
+                              'Nur frühere Revision. Spätere Revisionen sind von dieser Signaturprüfung ausgenommen.',
+                              'يشمل الفحص مراجعة سابقة فقط. المراجعات اللاحقة خارج نطاق هذا التحقق من التوقيع.',
+                            ),
+                          ),
+                        ],
+                      ),
               ),
           ],
         );
@@ -164,9 +179,19 @@ class _StudioPdfSignaturesState extends State<StudioPdfSignatures> {
     );
   }
 
-  String _label(_Result result) {
+  String _label(_Result result, {bool earlier = false}) {
     final t = widget.t;
     return switch (result) {
+      _Result.verifiedTrusted when earlier => t(
+        'Earlier revision signature verified. Certificate trusted on this Mac.',
+        'Signatur der früheren Revision geprüft. Zertifikat auf diesem Mac vertrauenswürdig.',
+        'تم التحقق من توقيع المراجعة السابقة. الشهادة موثوقة على هذا الجهاز.',
+      ),
+      _Result.verifiedUntrusted when earlier => t(
+        'Earlier revision signature verified. Certificate trust could not be established.',
+        'Signatur der früheren Revision geprüft. Zertifikatsvertrauen konnte nicht bestätigt werden.',
+        'تم التحقق من توقيع المراجعة السابقة. تعذّر إثبات الثقة بالشهادة.',
+      ),
       _Result.verifiedTrusted => t(
         'Signature verified. Certificate trusted on this Mac.',
         'Signatur geprüft. Zertifikat auf diesem Mac vertrauenswürdig.',
@@ -188,9 +213,9 @@ class _StudioPdfSignaturesState extends State<StudioPdfSignatures> {
         'نطاق بايتات التوقيع غير صالح.',
       ),
       _Result.earlierRevision => t(
-        'Signature covers an earlier revision. Current file unverified.',
-        'Signatur umfasst eine frühere Revision. Aktuelle Datei ungeprüft.',
-        'يغطي التوقيع مراجعة سابقة. لم يُتحقق من الملف الحالي.',
+        'Could not identify the earlier signed revision.',
+        'Die frühere signierte Revision konnte nicht identifiziert werden.',
+        'تعذّر تحديد المراجعة السابقة الموقّعة.',
       ),
       _Result.unavailable => t(
         'Verification unavailable for this signature.',

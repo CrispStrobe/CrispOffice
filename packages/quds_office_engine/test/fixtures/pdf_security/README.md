@@ -26,3 +26,8 @@ All credentials are fixture values.
 RSA/SHA-256 detached CMS signature from OpenSSL. Its self-signed certificate is
 intentionally absent from the host trust store. The native test checks the
 signature and rejects changes to both the covered bytes and the signature.
+
+`signed-incremental.pdf` preserves those signed bytes verbatim. It appends
+two cross-reference-linked updates that change page paint and document
+metadata. The native regression checks the signed revision and rejects a
+payload extended with the later bytes.

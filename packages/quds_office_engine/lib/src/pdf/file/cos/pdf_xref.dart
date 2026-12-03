@@ -44,6 +44,7 @@ class PdfXrefTable {
     required this.entries,
     required this.trailer,
     required this.prev,
+    this.revisions = const [],
   });
 
   /// Newest definition wins (incremental updates).
@@ -54,12 +55,40 @@ class PdfXrefTable {
 
   /// Previous xref offset, if any.
   final int? prev;
+
+  /// Newest to oldest cross-reference sections in the parsed Prev chain.
+  /// A repaired table has no reliable revision boundaries.
+  final List<({int offset, int sectionEnd})> revisions;
 }
 
 /// Loads xref tables and streams, including incremental `/Prev` chains.
 abstract final class PdfXref {
   static const int _maxEntries = 1000000;
   static const int _maxRevisions = 128;
+  static final _revisionTrailer = RegExp(
+    r'^[\x00\t\n\f\r ]*startxref[\t\r\n ]+([0-9]{1,14})[\t\r\n ]+%%EOF[\x00\t\n\f\r ]*$',
+  );
+
+  /// Confirms that the section's own startxref/EOF tail ends at a signed
+  /// boundary. A matching marker elsewhere in the byte stream is insufficient.
+  static bool revisionEndsAt(
+    Uint8List bytes,
+    ({int offset, int sectionEnd}) revision,
+    int end,
+  ) {
+    final start = revision.sectionEnd;
+    if (start <= revision.offset ||
+        end <= start ||
+        end > bytes.length ||
+        end - start > 4096) {
+      return false;
+    }
+    final suffix = String.fromCharCodes(bytes, start, end);
+    final match = _revisionTrailer.firstMatch(suffix);
+    return match != null &&
+        match.end == suffix.length &&
+        int.tryParse(match.group(1)!) == revision.offset;
+  }
 
   /// parse API.
   static PdfXrefTable parse(Uint8List bytes, PdfCosReader reader) {
@@ -108,7 +137,7 @@ abstract final class PdfXref {
         bytes[reader.offset + 1] == 0x72 &&
         bytes[reader.offset + 2] == 0x65 &&
         bytes[reader.offset + 3] == 0x66) {
-      return _parseTable(bytes, reader, seen);
+      return _parseTable(bytes, reader, offset, seen);
     }
     return _parseXrefStream(bytes, reader, offset, seen);
   }
@@ -116,6 +145,7 @@ abstract final class PdfXref {
   static PdfXrefTable _parseTable(
     Uint8List bytes,
     PdfCosReader reader,
+    int offset,
     Set<int> seen,
   ) {
     reader.offset += 4; // xref
@@ -179,17 +209,15 @@ abstract final class PdfXref {
         'Trailer is not a dict',
       );
     }
-    final int? prev = pdfCosInt(trailerVal['Prev']);
-    if (prev != null) {
-      final PdfXrefTable older = _parseFrom(bytes, reader, prev, seen);
-      older.entries.addAll(entries);
-      return PdfXrefTable(
-        entries: older.entries,
-        trailer: trailerVal,
-        prev: prev,
-      );
-    }
-    return PdfXrefTable(entries: entries, trailer: trailerVal, prev: prev);
+    return _withPrevious(
+      bytes,
+      reader,
+      offset,
+      seen,
+      entries,
+      trailerVal,
+      sectionEnd: trailerVal['XRefStm'] == null ? null : -1,
+    );
   }
 
   static PdfXrefTable _parseXrefStream(
@@ -205,6 +233,7 @@ abstract final class PdfXref {
         'Expected xref stream',
       );
     }
+    final sectionEnd = reader.offset;
     final PdfCosDict dict = obj.dict;
     final budget = reader.searchBudget;
     final Uint8List? decoded = budget == null
@@ -284,13 +313,45 @@ abstract final class PdfXref {
         }
       }
     }
-    final int? prev = pdfCosInt(dict['Prev']);
-    if (prev != null) {
-      final PdfXrefTable older = _parseFrom(bytes, reader, prev, seen);
-      older.entries.addAll(entries);
-      return PdfXrefTable(entries: older.entries, trailer: dict, prev: prev);
-    }
-    return PdfXrefTable(entries: entries, trailer: dict, prev: prev);
+    final hasEndObj =
+        sectionEnd >= 6 &&
+        String.fromCharCodes(bytes, sectionEnd - 6, sectionEnd) == 'endobj';
+    reader.offset = sectionEnd;
+    return _withPrevious(
+      bytes,
+      reader,
+      offset,
+      seen,
+      entries,
+      dict,
+      sectionEnd: hasEndObj && pdfCosName(dict['Type']) == 'XRef'
+          ? sectionEnd
+          : -1,
+    );
+  }
+
+  static PdfXrefTable _withPrevious(
+    Uint8List bytes,
+    PdfCosReader reader,
+    int offset,
+    Set<int> seen,
+    Map<int, PdfXrefEntry> entries,
+    PdfCosDict trailer, {
+    int? sectionEnd,
+  }) {
+    final revision = (offset: offset, sectionEnd: sectionEnd ?? reader.offset);
+    final prev = pdfCosInt(trailer['Prev']);
+    final previous = prev == null
+        ? null
+        : _parseFrom(bytes, reader, prev, seen);
+    final combined = previous?.entries;
+    combined?.addAll(entries);
+    return PdfXrefTable(
+      entries: combined ?? entries,
+      trailer: trailer,
+      prev: prev,
+      revisions: List.unmodifiable([revision, ...?previous?.revisions]),
+    );
   }
 
   /// Rebuilds xref by scanning `id gen obj` markers.

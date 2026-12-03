@@ -877,18 +877,27 @@ such as whether tag order matches the intended reading order needs review.
 - AES-256 Revision 6 password opening qualified against qpdf fixtures.
 - Low-resolution printing for protected PDFs through a bounded raster spool. Qualify print color management and physical printer behavior on representative hardware.
 - Optional write encryption
-**Document properties → Signatures** on macOS verifies single-signer
-detached CMS signatures that cover the entire PDF as opened. It checks that
-the ByteRange gap matches the physical Contents token before Security.framework
-receives the signed bytes. It reports the public-key result separately from
-current certificate trust on the host. Certificate checks use the macOS
-trust store with network fetching disabled.
+**Document properties → Signatures** on macOS verifies eligible single-signer
+detached CMS signatures. It checks that the ByteRange gap matches the
+physical Contents token before Security.framework receives the signed bytes.
+The tab reports the cryptographic result and the current macOS certificate
+trust separately, with network fetching disabled.
 
-The tab handles earlier byte ranges, unsupported formats, and malformed
-ranges explicitly. Encrypted files, historical revision verification,
-trusted timestamps, online revocation, PAdES profiles, and signature creation
-remain open. The SDK's legacy `PdfFile.signatures` digest status stays
-available for existing callers. Use `signatureInputs()` for host verification.
+A signature in an incremental PDF can be verified against an earlier
+revision if its signed endpoint is linked by the file's cross-reference
+history and its field and signature dictionary resolve in that revision.
+The result names the field as it appeared in the signed revision and
+explicitly scopes verification to that revision. Later updates are outside
+the check. DocMDP and FieldMDP modification analysis remain open.
+
+Encrypted files, hybrid cross-reference histories, historical signatures
+removed from the open form, trusted timestamps, online revocation,
+PAdES profile validation, and signature creation remain open. The SDK's
+legacy `PdfFile.signatures` digest status stays available for existing
+callers. Use `signatureInputs()` and each input's signed endpoint for host
+verification.
+[PDF 2.0 signature and ByteRange corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html)
+
 [Apple CMS verification](https://developer.apple.com/documentation/security/cmsdecodercopysignerstatus%28_%3A_%3A_%3A_%3A_%3A_%3A_%3A%29)
 [RFC 5652 Cryptographic Message Syntax](https://www.rfc-editor.org/rfc/rfc5652.html)
 **File or Review → Redact PDF…** opens the redaction review for an

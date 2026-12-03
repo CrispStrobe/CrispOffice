@@ -17,9 +17,10 @@ struct TestPdfSignatures {
     }
     let start = Int(group(1))!
     let end = Int(group(2))!
-    precondition(end + Int(group(3))! == document.count)
+    let signedEnd = end + Int(group(3))!
+    precondition(signedEnd <= document.count)
     var signed = Data(document.prefix(start))
-    signed.append(document.suffix(from: end))
+    signed.append(document[end..<signedEnd])
     let hex = Array(group(4))
     let padded = stride(from: 0, to: hex.count, by: 2).map {
       UInt8(String(hex[$0...$0 + 1]), radix: 16)!
@@ -28,6 +29,11 @@ struct TestPdfSignatures {
     let length = 4 + Int(padded[2]) * 256 + Int(padded[3])
     let cms = Data(padded.prefix(length))
     precondition(PdfSignatureVerifier.verify(cms: cms, detached: signed) == .verifiedUntrusted)
+    if signedEnd < document.count {
+      var wrongRevision = signed
+      wrongRevision.append(document.suffix(from: signedEnd))
+      precondition(PdfSignatureVerifier.verify(cms: cms, detached: wrongRevision) == .invalid)
+    }
     signed[0] ^= 1
     precondition(PdfSignatureVerifier.verify(cms: cms, detached: signed) == .invalid)
     signed[0] ^= 1
