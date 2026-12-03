@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -61,7 +62,110 @@ MailHeaderRecord _header(
   envelope: MailEnvelope(subject: subject, sentAt: DateTime.utc(2026, 12, day)),
 );
 
+T _value<T>(MailResult<T> result) => (result as MailSuccess<T>).value;
+
 void main() {
+  testWidgets('reads older SQLite rows after a full overlapping Inbox page', (
+    tester,
+  ) async {
+    final inbox = _inbox('retained');
+    final source = StudioMailUnifiedInboxSource();
+    addTearDown(source.dispose);
+    final session = MailAccountSession(inbox.account);
+    addTearDown(session.dispose);
+    final headers = [
+      for (var index = 0; index < 52; index++)
+        studioMailCachedHeader(
+          _header(inbox, 'Inbox row $index', 3, uid: index + 1).copyWith(
+            envelope: MailEnvelope(
+              subject: 'Inbox row $index',
+              sentAt: DateTime.utc(
+                2026,
+                12,
+                3,
+              ).subtract(Duration(minutes: index)),
+            ),
+          ),
+        ),
+    ];
+    final store = await tester.runAsync(() async {
+      final repository = _value(
+        await SqliteMailRepository.open(
+          executor: NativeDatabase.memory(),
+          profile: inbox.account.profile,
+        ),
+      );
+      addTearDown(repository.close);
+      _value(
+        await repository.createAccount(
+          MailStoreAccount(
+            id: inbox.account,
+            provider: MailProviderKind.imap,
+            displayName: 'Retained test mail',
+          ),
+        ),
+      );
+      final store = SqliteStudioMailMailboxStore(
+        repository: repository,
+        account: inbox.account,
+        serialize: <T>(Future<T> Function() task) => task(),
+      );
+      await store.saveView(
+        MailMailbox(id: inbox, displayName: 'Inbox', isInbox: true),
+        headers,
+        hasMore: false,
+        lease: session.begin(),
+      );
+      return store;
+    });
+    source.attach(
+      inbox,
+      label: 'Retained test mail',
+      refresh: () async {
+        fail('A saved history click must not refresh mail');
+      },
+      store: store,
+    );
+    source.update(inbox, headers.take(50), hasOlder: false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudioMailUnifiedInbox(
+            strings: const StudioStrings(StudioLanguage.en),
+            active: true,
+            accounts: [
+              (
+                source: source,
+                fallback: 'Retained test mail',
+                openAccount: () {},
+              ),
+            ],
+            accountMenu: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Load saved Inbox messages'));
+    final wait = Stopwatch()..start();
+    while (StudioMailUnifiedInboxSource.merge([source]).length <
+            headers.length &&
+        wait.elapsed < const Duration(seconds: 30)) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    await tester.pumpAndSettle();
+    final rows = StudioMailUnifiedInboxSource.merge([source]);
+    expect(
+      rows.map((row) => row.header.remote),
+      headers.map((header) => header.remote),
+    );
+    await tester.scrollUntilVisible(find.text('Inbox row 51'), 500);
+    expect(find.text('Inbox row 51'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'loads saved history locally and retries without losing live rows',
     (tester) async {
