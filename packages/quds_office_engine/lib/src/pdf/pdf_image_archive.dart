@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'file/model/pdf_page_info.dart';
 import 'pdf_canvas.dart';
 import 'pdf_document.dart';
 import 'pdf_image.dart';
@@ -106,16 +107,22 @@ abstract final class PdfImageArchive {
     Iterable<PdfImageArchivePage> pages, {
     String title = 'Scan',
     List<PdfOutlineItem> outlines = const [],
+    PdfDocInfo? properties,
   }) {
-    final safeTitle = title.replaceAll(
-      RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]'),
-      '',
-    );
     final source = pages.map((p) => p._page).toList(growable: false);
     if (source.isEmpty) {
       throw const FormatException('Archive requires at least one image');
     }
-    final document = PdfDocument(title: safeTitle);
+    final sourceTitle = _archiveProperty(properties?.title);
+    final language = properties?.language.trim() ?? '';
+    final document = PdfDocument(
+      title: sourceTitle.trim().isEmpty ? _archiveProperty(title) : sourceTitle,
+      author: _archiveProperty(properties?.author),
+      subject: _archiveProperty(properties?.subject),
+      keywords: _archiveProperty(properties?.keywords),
+      creator: _archiveProperty(properties?.creator),
+      language: PdfDocInfo.isValidLanguage(language) ? language : '',
+    );
     for (final page in source) {
       document.addPage(
         page.links.isEmpty
@@ -135,6 +142,24 @@ abstract final class PdfImageArchive {
     }
     document.outlines.addAll(_archiveOutlines(outlines, source));
     return document.save(options: const PdfSaveOptions(pdfA: true));
+  }
+
+  static String _archiveProperty(String? value) {
+    if (value == null || value.isEmpty) return '';
+    final out = StringBuffer();
+    for (final rune
+        in value.replaceAll('\r\n', '\n').replaceAll('\r', '\n').runes) {
+      if (out.length + (rune > 0xffff ? 2 : 1) > PdfDocInfo.maxTextLength)
+        break;
+      if ((rune < 32 && rune != 9 && rune != 10) ||
+          (rune >= 0xd800 && rune <= 0xdfff) ||
+          rune == 0xfffe ||
+          rune == 0xffff) {
+        continue;
+      }
+      out.writeCharCode(rune);
+    }
+    return out.toString();
   }
 
   static List<PdfOutlineItem> _archiveOutlines(

@@ -135,6 +135,9 @@ class PdfDocInfo {
     this.keywords = '',
     this.creator = '',
     this.producer = '',
+    this.language = '',
+    this.creationDate = '',
+    this.modificationDate = '',
     this.xmp = '',
     this.pdfAPart,
     this.pdfAConformance,
@@ -158,6 +161,15 @@ class PdfDocInfo {
   /// producer API.
   final String producer;
 
+  /// Document language from the catalog, or an empty string when unset.
+  final String language;
+
+  /// Original PDF date syntax when supplied by the source file.
+  final String creationDate;
+
+  /// Original PDF date syntax when supplied by the source file.
+  final String modificationDate;
+
   /// Raw XMP packet when present.
   final String xmp;
 
@@ -166,6 +178,92 @@ class PdfDocInfo {
 
   /// pdfAConformance API.
   final String? pdfAConformance;
+
+  /// Maximum number of UTF-16 code units for a single edited text field.
+  static const int maxTextLength = 8191;
+
+  /// The synchronizable text must fit both a PDF string and XML 1.0.
+  static bool isValidText(String value) =>
+      value.length <= maxTextLength &&
+      value.runes.every(
+        (rune) =>
+            rune == 9 ||
+            rune == 10 ||
+            rune == 13 ||
+            (rune >= 0x20 && rune <= 0xd7ff) ||
+            (rune >= 0xe000 && rune <= 0xfffd) ||
+            rune >= 0x10000,
+      );
+
+  // RFC 5646 syntax, including the registered grandfathered forms that do
+  // not match a regular language tag. Checking registration needs a registry
+  // and is independent of writing PDF catalog language values.
+  static final _languageTag = RegExp(
+    r'^(?:(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4,8})'
+    r'(?:-[a-z]{4})?(?:-(?:[a-z]{2}|[0-9]{3}))?'
+    r'(?:-(?:[0-9][a-z0-9]{3}|[a-z0-9]{5,8}))*'
+    r'(?:-[0-9a-wy-z](?:-[a-z0-9]{2,8})+)*(?:-x(?:-[a-z0-9]{1,8})+)?'
+    r'|x(?:-[a-z0-9]{1,8})+)$',
+    caseSensitive: false,
+  );
+  static const _grandfatheredLanguages = {
+    'en-gb-oed',
+    'i-ami',
+    'i-bnn',
+    'i-default',
+    'i-enochian',
+    'i-hak',
+    'i-klingon',
+    'i-lux',
+    'i-mingo',
+    'i-navajo',
+    'i-pwn',
+    'i-tao',
+    'i-tay',
+    'i-tsu',
+    'sgn-be-fr',
+    'sgn-be-nl',
+    'sgn-ch-de',
+    'art-lojban',
+    'cel-gaulish',
+    'no-bok',
+    'no-nyn',
+    'zh-guoyu',
+    'zh-hakka',
+    'zh-min',
+    'zh-min-nan',
+    'zh-xiang',
+  };
+
+  /// Checks BCP 47 tag syntax. Empty unsets the document default language.
+  static bool isValidLanguage(String value) =>
+      value.isEmpty ||
+      (value.length <= 255 &&
+          (_languageTag.stringMatch(value) == value ||
+              _grandfatheredLanguages.contains(value.toLowerCase())));
+
+  /// Copies editable properties while retaining source metadata and markers.
+  PdfDocInfo copyWith({
+    String? title,
+    String? author,
+    String? subject,
+    String? keywords,
+    String? creator,
+    String? language,
+  }) => PdfDocInfo(
+    title: title ?? this.title,
+    author: author ?? this.author,
+    subject: subject ?? this.subject,
+    keywords: keywords ?? this.keywords,
+    creator: creator ?? this.creator,
+    producer: producer,
+    language: language ?? this.language,
+    creationDate: creationDate,
+    modificationDate: modificationDate,
+    xmp: xmp,
+    pdfAPart: pdfAPart,
+    pdfAConformance: pdfAConformance,
+  );
 }
 
 /// View of a page requested by an explicit PDF destination.

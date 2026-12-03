@@ -52,6 +52,7 @@ import 'studio_pdf_navigation_menu.dart';
 import 'studio_pdf_office.dart';
 import 'studio_pdf_ocr.dart';
 import 'studio_pdf_outline_presentation.dart';
+import 'studio_pdf_properties.dart';
 import 'studio_ocr_model.dart';
 import 'studio_pdf_tools.dart';
 import 'studio_pdf_surface.dart';
@@ -1181,6 +1182,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _pdfHistoryShortcut(forward: false): _pdf.goBack,
         _pdfHistoryShortcut(forward: true): _pdf.goForward,
         if (_canEditPdfNavigation) _pdfAddBookmarkShortcut: _editPdfBookmark,
+        _pdfPropertiesShortcut: _openPdfProperties,
       },
       if (_app == SuiteApp.word && _wordFullFormat)
         const SingleActivator(LogicalKeyboardKey.f3, shift: true):
@@ -1858,6 +1860,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           shortcut: _menuBinding('file.exportPdf'),
           onSelected: hasFile ? _exportPdf : null,
         ),
+        if (_app == SuiteApp.pdf)
+          StudioMenuAction(
+            id: 'pdf-properties',
+            label: _pdfPropertiesLabel,
+            icon: Icons.info_outline,
+            shortcut: _pdfPropertiesShortcut,
+            onSelected: hasFile && _pdf.file != null
+                ? _openPdfProperties
+                : null,
+          ),
         if (_app == SuiteApp.word)
           StudioMenuAction(
             id: 'export-odt',
@@ -3848,6 +3860,19 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     return <StudioRibbonGroup>[
       ..._fileGroups(_resetPdf, _newPdf),
       StudioRibbonGroup(
+        id: 'pdf-properties',
+        title: _t('Document', 'Dokument', 'المستند'),
+        children: [
+          _cmd(
+            Icons.info_outline,
+            _pdfPropertiesLabel,
+            _hasActiveFile && _fileActionsAvailable && _pdf.file != null
+                ? _openPdfProperties
+                : null,
+          ),
+        ],
+      ),
+      StudioRibbonGroup(
         id: 'sample-lab',
         title: _t(
           'Sample lab',
@@ -3983,13 +4008,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final source = controller.file;
     if (!_fileActionsAvailable || source == null || source.pageCount == 0) return;
     if (source.encrypted || source.permissions?.canPrint == false) {
-      _toast(_t(
-        'Choose an unencrypted PDF for archival export.',
-        'Wählen Sie für den Archivexport eine unverschlüsselte PDF-Datei.',
-        'اختر ملف PDF غير مشفّر لتصديره للأرشفة.',
-      ));
+      _toast(
+        _t(
+          'Choose an unencrypted PDF for archival export.',
+          'Wählen Sie für den Archivexport eine unverschlüsselte PDF-Datei.',
+          'اختر ملف PDF غير مشفّر لتصديره للأرشفة.',
+        ),
+      );
       return;
     }
+    final info = source.info;
     await showDialog<void>(
       context: _themedContext,
       barrierDismissible: false,
@@ -3998,8 +4026,66 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         pageCount: source.pageCount,
         readBytes: controller.saveBytesAsync,
         sourcePath: _pdfPath,
+        properties: PdfDocInfo(
+          title: info.title,
+          author: info.author,
+          subject: info.subject,
+          keywords: info.keywords,
+          creator: info.creator,
+          language: info.language,
+        ),
         t: _t,
       ),
+    );
+  }
+
+  String get _pdfPropertiesLabel =>
+      _t('Document properties…', 'Dokumenteigenschaften…', 'خصائص المستند…');
+
+  SingleActivator get _pdfPropertiesShortcut => SingleActivator(
+    LogicalKeyboardKey.keyI,
+    alt: true,
+    meta: StudioWindow.isMacOS,
+    control: !StudioWindow.isMacOS,
+  );
+
+  Future<void> _openPdfProperties() async {
+    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable)
+      return;
+    final controller = _pdf;
+    final file = controller.file;
+    if (file == null) return;
+    final canEdit = _canMutate && controller.canEditMetadata;
+    await showStudioPdfProperties(
+      _themedContext,
+      file: file,
+      fileName: _pdfName,
+      canEdit: canEdit,
+      t: _t,
+      onApply: canEdit
+          ? (edit) {
+              if (!mounted ||
+                  _app != SuiteApp.pdf ||
+                  !_canMutate ||
+                  _isSaving ||
+                  !identical(file, _pdfController?.file) ||
+                  !controller.canEditMetadata) {
+                throw StateError('PDF properties are no longer editable');
+              }
+              final applied = controller.replaceDocumentInfo(
+                file.info.copyWith(
+                  title: edit.title,
+                  author: edit.author,
+                  subject: edit.subject,
+                  keywords: edit.keywords,
+                  creator: edit.creator,
+                  language: edit.language,
+                ),
+              );
+              if (!applied)
+                throw StateError('PDF properties change was rejected');
+            }
+          : null,
     );
   }
 
@@ -12128,6 +12214,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 config: _config,
                 options: _pdfViewerOptions,
                 events: _pdfEvents,
+                onDocumentProperties: _openPdfProperties,
                 onFollowLink: (PdfLinkAction action) {
                   final String target =
                       action.uri ??

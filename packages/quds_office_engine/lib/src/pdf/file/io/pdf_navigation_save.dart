@@ -9,6 +9,7 @@ abstract final class PdfNavigationSave {
   static void write(
     PdfFile file, {
     required List<PdfCosRef> pages,
+    required PdfCosDict catalog,
     required PdfCosRef Function() allocate,
     required void Function(PdfCosRef, PdfCosDict) writeObject,
   }) {
@@ -16,10 +17,6 @@ abstract final class PdfNavigationSave {
     if (!file.canEditNavigation) {
       throw StateError('PDF navigation metadata cannot be edited');
     }
-    final root = file.store.xref.trailer['Root'] as PdfCosRef;
-    final original = file.store.asDict(root)!;
-    final catalog = PdfCosDict(Map.of(original.values));
-
     if (file.outlineDirty) {
       final outline = file.outline;
       catalog.values.remove('Outlines');
@@ -65,8 +62,6 @@ abstract final class PdfNavigationSave {
         catalog['PageLabels'] = id;
       }
     }
-
-    writeObject(root, catalog);
   }
 
   static PdfCosDict _pageLabel(PdfPageLabelRange rule) {

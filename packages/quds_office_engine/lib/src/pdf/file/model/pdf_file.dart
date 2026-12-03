@@ -2,8 +2,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../../fonts/sfnt_parser.dart';
-import '../../../xml/xml_node.dart';
-import '../../../xml/xml_reader.dart' show XmlParseException;
 import '../cos/pdf_cos.dart';
 import '../cos/pdf_cos_reader.dart';
 import '../cos/pdf_open_error.dart';
@@ -19,6 +17,7 @@ import '../tools/pdf_page_graft.dart';
 import 'pdf_annot.dart';
 import 'pdf_extra.dart';
 import 'pdf_form.dart';
+import 'pdf_metadata_xmp.dart';
 import 'pdf_page_info.dart';
 
 /// Opened PDF file (ISO 32000). Parallel to OOXML models — not the writer.
@@ -30,6 +29,7 @@ class PdfFile {
     required this.store,
     required this._namedDestinations,
     required this.info,
+    required this._sourceXmp,
     required this._pages,
     required this.outline,
     required List<PdfPageLabelRange> pageLabelRanges,
@@ -44,6 +44,7 @@ class PdfFile {
     this.structTree,
     this.viewerPrefs = const PdfViewerPrefs(),
   }) : _sourceOutline = outline,
+       _sourceInfo = info,
        _sourcePageLabelRanges = pageLabelRanges,
        _pageLabelRanges = pageLabelRanges;
 
@@ -58,6 +59,8 @@ class PdfFile {
 
   /// info API.
   PdfDocInfo info;
+  PdfDocInfo _sourceInfo;
+  PdfMetadataXmp? _sourceXmp;
 
   /// outline API.
   PdfOutlineNode? outline;
@@ -166,7 +169,7 @@ class PdfFile {
     final pageLabelRanges = _readPageLabelRanges(store, catalog, pages.length);
     _applyPageLabels(pages, pageLabelRanges);
     final namedDestinations = _NamedPdfDestinations(store, catalog);
-    final PdfDocInfo info = _readInfo(store, xref.trailer);
+    final metadata = _readInfo(store, xref.trailer, catalog);
     final PdfOutlineNode? outline = _readOutline(
       store,
       namedDestinations,
@@ -182,7 +185,8 @@ class PdfFile {
       version: version,
       store: store,
       namedDestinations: namedDestinations,
-      info: info,
+      info: metadata.info,
+      sourceXmp: metadata.xmp,
       pages: pages,
       outline: outline,
       pageLabelRanges: pageLabelRanges,
@@ -287,16 +291,47 @@ class PdfFile {
 
   /// Whether this PDF can accept navigation metadata changes.
   bool get canEditNavigation {
+    if (_pages.isEmpty) return false;
+    return _canEditCatalog;
+  }
+
+  bool get _canEditCatalog {
     final root = store.xref.trailer['Root'];
     if (encrypted ||
         permissions?.canModify == false ||
         root is! PdfCosRef ||
-        root.id != catalogObjectId ||
-        _pages.isEmpty) {
+        root.id != catalogObjectId) {
       return false;
     }
     final catalog = store.asDict(root);
     return catalog != null && store.asDict(catalog['Perms'])?['DocMDP'] == null;
+  }
+
+  /// Whether document properties can be safely synchronized and saved.
+  bool get canEditMetadata =>
+      _canEditCatalog &&
+      (_sourceXmp != null ||
+          store.asDict(store.xref.trailer['Root'])?['Metadata'] == null);
+
+  /// Pending changes to standard Info fields. Empty values remove a key.
+  Map<String, String> get documentInfoChanges => {
+    for (final field in _changedMetadataFields)
+      field.infoKey: field.valueIn(info),
+  };
+
+  Iterable<PdfMetadataField> get _changedMetadataFields => PdfMetadataField
+      .values
+      .where((field) => field.valueIn(info) != field.valueIn(_sourceInfo));
+
+  /// Whether the catalog default language differs from the saved source.
+  bool get documentLanguageChanged => info.language != _sourceInfo.language;
+
+  /// The current XMP packet, including changes awaiting incremental save.
+  String get documentXmp {
+    final changed = _changedMetadataFields;
+    return changed.isEmpty
+        ? _sourceInfo.xmp
+        : PdfMetadataXmp.update(_sourceXmp, info, changed);
   }
 
   /// Whether a replacement bookmark tree needs writing.
@@ -795,20 +830,58 @@ class PdfFile {
     rec.dirty = true;
   }
 
-  /// setInfo API.
-  void setInfo({String? title, String? author, String? subject}) {
-    info = PdfDocInfo(
-      title: title ?? info.title,
-      author: author ?? info.author,
-      subject: subject ?? info.subject,
-      keywords: info.keywords,
-      creator: info.creator,
-      producer: info.producer,
-      xmp: info.xmp,
-      pdfAPart: info.pdfAPart,
-      pdfAConformance: info.pdfAConformance,
+  /// Updates the supplied editable properties. An empty value clears its field.
+  bool setInfo({
+    String? title,
+    String? author,
+    String? subject,
+    String? keywords,
+    String? creator,
+    String? language,
+  }) => replaceDocumentInfo(
+    info.copyWith(
+      title: title,
+      author: author,
+      subject: subject,
+      keywords: keywords,
+      creator: creator,
+      language: language,
+    ),
+  );
+
+  /// Replaces editable document properties, preserving the original producer,
+  /// dates and other source metadata. Returns false when no change can apply.
+  bool replaceDocumentInfo(PdfDocInfo next) {
+    if (!canEditMetadata) return false;
+    var changed = false;
+    for (final field in PdfMetadataField.values) {
+      final value = field.valueIn(next);
+      if (value == field.valueIn(info)) continue;
+      if (value != field.valueIn(_sourceInfo) &&
+          !PdfDocInfo.isValidText(value)) {
+        return false;
+      }
+      changed = true;
+    }
+    if (next.language != info.language) {
+      if (next.language != _sourceInfo.language &&
+          !PdfDocInfo.isValidLanguage(next.language)) {
+        return false;
+      }
+      changed = true;
+    }
+    if (!changed) return false;
+    info = _sourceInfo.copyWith(
+      title: next.title,
+      author: next.author,
+      subject: next.subject,
+      keywords: next.keywords,
+      creator: next.creator,
+      language: next.language,
     );
-    infoDirty = true;
+    infoDirty = _changedMetadataFields.isNotEmpty || documentLanguageChanged;
+    if (!infoDirty) info = _sourceInfo;
+    return true;
   }
 
   /// appendPages API. Grafts both files so fonts and images survive.
@@ -817,6 +890,7 @@ class PdfFile {
       return;
     }
     final oldCount = pageCount;
+    final sourceInfo = info;
     final left = outline;
     final right = other.outline;
     final keepNavigation = !encrypted && !other.encrypted;
@@ -833,6 +907,26 @@ class PdfFile {
       for (int i = 0; i < other.pageCount; i++) PdfGraftSlot.page(other, i),
     ]);
     _adopt(PdfFile.open(bytes));
+    // A graft is a new document. Carry draft properties from its first input
+    // without inheriting that input's conformance or historical metadata.
+    setInfo(
+      title: PdfDocInfo.isValidText(sourceInfo.title) ? sourceInfo.title : null,
+      author: PdfDocInfo.isValidText(sourceInfo.author)
+          ? sourceInfo.author
+          : null,
+      subject: PdfDocInfo.isValidText(sourceInfo.subject)
+          ? sourceInfo.subject
+          : null,
+      keywords: PdfDocInfo.isValidText(sourceInfo.keywords)
+          ? sourceInfo.keywords
+          : null,
+      creator: PdfDocInfo.isValidText(sourceInfo.creator)
+          ? sourceInfo.creator
+          : null,
+      language: PdfDocInfo.isValidLanguage(sourceInfo.language)
+          ? sourceInfo.language
+          : null,
+    );
     if (keepNavigation) {
       _setPageLabelsAfterPageEdit(labels);
       final children = [
@@ -861,6 +955,8 @@ class PdfFile {
     store = src.store;
     _namedDestinations = src._namedDestinations;
     info = src.info;
+    _sourceInfo = src._sourceInfo;
+    _sourceXmp = src._sourceXmp;
     outline = src.outline;
     _sourceOutline = src._sourceOutline;
     _sourcePageLabelRanges = src._sourcePageLabelRanges;
@@ -1272,66 +1368,76 @@ class PdfFile {
     return style == PdfPageLabelStyle.prefixOnly ? '' : '$number';
   }
 
-  static PdfDocInfo _readInfo(PdfCosStore store, PdfCosDict trailer) {
-    final PdfCosDict? info = store.asDict(trailer['Info']);
-    final PdfCosDict? catalog = store.asDict(trailer['Root']);
-    final Uint8List? meta = catalog == null
+  static ({PdfDocInfo info, PdfMetadataXmp? xmp}) _readInfo(
+    PdfCosStore store,
+    PdfCosDict trailer,
+    PdfCosDict catalog,
+  ) {
+    final dictionary = store.asDict(trailer['Info']);
+    final ref = catalog['Metadata'];
+    final metadata = ref == null
         ? null
-        : store.streamBytes(catalog['Metadata']);
-    final xmp = meta == null ? '' : utf8.decode(meta, allowMalformed: true);
-    final (part, conformance) = _pdfADeclaration(xmp);
-    return PdfDocInfo(
-      title: pdfCosText(info?['Title']) ?? '',
-      author: pdfCosText(info?['Author']) ?? '',
-      subject: pdfCosText(info?['Subject']) ?? '',
-      keywords: pdfCosText(info?['Keywords']) ?? '',
-      creator: pdfCosText(info?['Creator']) ?? '',
-      producer: pdfCosText(info?['Producer']) ?? '',
+        : store
+              .streamResult(ref, maxOutputBytes: PdfMetadataXmp.maxPacketLength)
+              .bytes;
+    var packet = '';
+    PdfMetadataXmp? xmp;
+    if (metadata != null && metadata.length <= PdfMetadataXmp.maxPacketLength) {
+      try {
+        packet = _decodeXmp(metadata);
+        xmp = PdfMetadataXmp.parse(packet);
+      } on FormatException {
+        packet = utf8.decode(metadata, allowMalformed: true);
+      }
+    }
+    final (part, conformance) = xmp?.pdfAIdentification ?? (null, null);
+    String? read(String key) => pdfCosText(store.deref(dictionary?[key]));
+    String value(PdfMetadataField field) =>
+        (part == '4' ? null : read(field.infoKey)) ?? xmp?.read(field) ?? '';
+    return (
+      info: PdfDocInfo(
+        title: value(PdfMetadataField.title),
+        author: value(PdfMetadataField.author),
+        subject: value(PdfMetadataField.subject),
+        keywords: value(PdfMetadataField.keywords),
+        creator: value(PdfMetadataField.creator),
+        producer: read('Producer') ?? xmp?.producer ?? '',
+        language: pdfCosText(store.deref(catalog['Lang'])) ?? '',
+        creationDate: read('CreationDate') ?? xmp?.creationDate ?? '',
+        modificationDate: read('ModDate') ?? xmp?.modificationDate ?? '',
+        xmp: packet,
+        pdfAPart: part,
+        pdfAConformance: conformance,
+      ),
       xmp: xmp,
-      pdfAPart: part,
-      pdfAConformance: conformance,
     );
   }
 
-  static (String?, String?) _pdfADeclaration(String xmp) {
-    const pdfa = 'http://www.aiim.org/pdfa/ns/id/';
-    const rdf = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-    if (!xmp.contains(pdfa)) return (null, null);
-    try {
-      final root = XmlDocument.parse(xmp).root;
-      final graph = root?.localName == 'RDF' && root?.namespaceUri == rdf
-          ? root
-          : root?.firstChild('RDF', namespaceUri: rdf);
-      if (graph == null) return (null, null);
-      Set<String> values(Iterable<XmlElement> descriptions, String name) => {
-        for (final node in descriptions) ...[
-          if (node.getAttribute(name, namespaceUri: pdfa) case final value?)
-            value.trim(),
-          for (final child in node.childrenNamed(name, namespaceUri: pdfa))
-            if (child.childElements.isEmpty) child.text.trim(),
-        ],
-      };
-      final descriptions = graph
-          .childrenNamed('Description', namespaceUri: rdf)
-          .where(
-            (node) =>
-                (node.getAttribute('about', namespaceUri: rdf) ?? '').isEmpty,
-          );
-      final parts = values(descriptions, 'part');
-      final levels = values(descriptions, 'conformance');
-      if (parts.length != 1 ||
-          !RegExp(r'^[1-9][0-9]*$').hasMatch(parts.single) ||
-          levels.length > 1) {
-        return (null, null);
+  static String _decodeXmp(Uint8List bytes) {
+    if (bytes.length >= 2 &&
+        ((bytes[0] == 0xfe && bytes[1] == 0xff) ||
+            (bytes[0] == 0xff && bytes[1] == 0xfe))) {
+      if (bytes.length.isOdd) {
+        throw const FormatException('Odd XMP UTF-16 length');
       }
-      final level = levels.singleOrNull;
-      return (
-        parts.single,
-        level != null && RegExp(r'^[A-Z]$').hasMatch(level) ? level : null,
-      );
-    } on XmlParseException {
-      return (null, null);
+      final little = bytes[0] == 0xff;
+      final data = ByteData.sublistView(bytes, 2);
+      final units = <int>[];
+      var needsLowSurrogate = false;
+      for (var index = 0; index < data.lengthInBytes; index += 2) {
+        final unit = data.getUint16(index, little ? Endian.little : Endian.big);
+        if (needsLowSurrogate != (unit >= 0xdc00 && unit <= 0xdfff)) {
+          throw const FormatException('Unpaired XMP UTF-16 surrogate');
+        }
+        needsLowSurrogate = unit >= 0xd800 && unit <= 0xdbff;
+        units.add(unit);
+      }
+      if (needsLowSurrogate) {
+        throw const FormatException('Unpaired XMP UTF-16 surrogate');
+      }
+      return String.fromCharCodes(units);
     }
+    return utf8.decode(bytes);
   }
 
   static PdfOutlineNode? _readOutline(

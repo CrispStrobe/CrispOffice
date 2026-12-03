@@ -101,13 +101,32 @@ class PdfAcroField {
 /// Native PDF 1.7 compiler.
 class PdfDocument {
   /// PdfDocument API.
-  PdfDocument({this.title = 'CrispOffice', this.author = ''});
+  PdfDocument({
+    this.title = 'CrispOffice',
+    this.author = '',
+    this.subject = '',
+    this.keywords = '',
+    this.creator = '',
+    this.language = '',
+  });
 
   /// title API.
   final String title;
 
   /// author API.
   final String author;
+
+  /// Description stored as Info /Subject and XMP dc:description.
+  final String subject;
+
+  /// Keyword text stored as Info /Keywords and XMP pdf:Keywords.
+  final String keywords;
+
+  /// Application that created the original document.
+  final String creator;
+
+  /// Default document language tag.
+  final String language;
 
   /// pages API.
   final List<PdfPage> pages = <PdfPage>[];
@@ -265,6 +284,9 @@ class PdfDocument {
       _PdfObj(
         infoId,
         '<</Title ${_pdfString(title)}/Author ${_pdfString(author)}'
+        '${subject.isEmpty ? '' : '/Subject ${_pdfString(subject)}'}'
+        '${keywords.isEmpty ? '' : '/Keywords ${_pdfString(keywords)}'}'
+        '${creator.isEmpty ? '' : '/Creator ${_pdfString(creator)}'}'
         '/Producer ${_pdfString('CrispOffice Engine')}>>',
       ),
     );
@@ -510,7 +532,7 @@ class PdfDocument {
       objects.add(
         _PdfObj.stream(
           metadataId,
-          utf8.encode(_pdfaXmp(title: title, author: author)),
+          utf8.encode(_pdfaXmp()),
           extra: '/Type /Metadata/Subtype /XML',
           filter: false,
         ),
@@ -535,6 +557,7 @@ class PdfDocument {
     final StringBuffer catalog = StringBuffer(
       '<</Type /Catalog/Pages $pagesId 0 R',
     );
+    if (language.isNotEmpty) catalog.write('/Lang ${_pdfString(language)}');
     final pageLabels = _pageLabelTree();
     if (pageLabels != null) {
       final pageLabelsId = alloc();
@@ -595,7 +618,7 @@ class PdfDocument {
     return body.takeBytes();
   }
 
-  static String _pdfaXmp({required String title, required String author}) {
+  String _pdfaXmp() {
     final String safeTitle = _xmlEscape(title);
     final String safeAuthor = _xmlEscape(author);
     return '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
@@ -604,11 +627,16 @@ class PdfDocument {
         '<rdf:Description rdf:about="" '
         'xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:pdf="http://ns.adobe.com/pdf/1.3/" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
         'xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">'
         '<pdf:Producer>CrispOffice Engine</pdf:Producer>'
         '<dc:title><rdf:Alt><rdf:li xml:lang="x-default">$safeTitle'
         '</rdf:li></rdf:Alt></dc:title>'
         '<dc:creator><rdf:Seq><rdf:li>$safeAuthor</rdf:li></rdf:Seq></dc:creator>'
+        '${subject.isEmpty ? '' : '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">${_xmlEscape(subject)}</rdf:li></rdf:Alt></dc:description>'}'
+        '${keywords.isEmpty ? '' : '<pdf:Keywords>${_xmlEscape(keywords)}</pdf:Keywords>'}'
+        '${creator.isEmpty ? '' : '<xmp:CreatorTool>${_xmlEscape(creator)}</xmp:CreatorTool>'}'
+        '${language.isEmpty ? '' : '<dc:language><rdf:Bag><rdf:li>${_xmlEscape(language)}</rdf:li></rdf:Bag></dc:language>'}'
         '<pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>'
         '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>';
   }

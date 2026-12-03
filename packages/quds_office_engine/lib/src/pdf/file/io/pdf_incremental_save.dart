@@ -8,6 +8,7 @@ import '../model/pdf_file.dart';
 import '../model/pdf_form.dart';
 import '../model/pdf_page_info.dart';
 import 'pdf_appearance.dart';
+import 'pdf_metadata_save.dart';
 import 'pdf_navigation_save.dart';
 
 /// Appends annotation, form, page-tree and navigation updates.
@@ -204,36 +205,37 @@ abstract final class PdfIncrementalSave {
       );
     }
 
-    var infoId = file.infoObjectId;
-    if (file.infoDirty) {
-      infoId ??= next++;
-      writeObj(
-        infoId,
-        PdfCosWrite.encodeDict(
-          PdfCosDict(<String, PdfCos>{
-            if (file.info.title.isNotEmpty)
-              'Title': PdfCosString(
-                Uint8List.fromList(utf8.encode(file.info.title)),
-              ),
-            if (file.info.author.isNotEmpty)
-              'Author': PdfCosString(
-                Uint8List.fromList(utf8.encode(file.info.author)),
-              ),
-            if (file.info.subject.isNotEmpty)
-              'Subject': PdfCosString(
-                Uint8List.fromList(utf8.encode(file.info.subject)),
-              ),
-          }),
-        ),
-      );
-    }
+    final originalInfo = file.store.xref.trailer['Info'];
+    var infoRef = originalInfo is PdfCosRef ? originalInfo : null;
+    if (file.infoDirty || file.outlineDirty || file.pageLabelsDirty) {
+      final root = file.store.xref.trailer['Root'];
+      final original = file.store.asDict(root);
+      if (root is! PdfCosRef || original == null) {
+        throw StateError('PDF catalog is unavailable');
+      }
+      final catalog = PdfCosDict(Map.of(original.values));
+      PdfCosRef allocate() => PdfCosRef(next++);
+      void writeObject(PdfCosRef ref, PdfCos value) =>
+          writeRef(ref, PdfCosWrite.encode(value));
 
-    PdfNavigationSave.write(
-      file,
-      pages: kids,
-      allocate: () => PdfCosRef(next++),
-      writeObject: (ref, dict) => writeRef(ref, PdfCosWrite.encode(dict)),
-    );
+      if (file.infoDirty) {
+        infoRef = PdfMetadataSave.write(
+          file,
+          originalInfo: infoRef,
+          catalog: catalog,
+          allocate: allocate,
+          writeObject: writeObject,
+        );
+      }
+      PdfNavigationSave.write(
+        file,
+        pages: kids,
+        catalog: catalog,
+        allocate: allocate,
+        writeObject: writeObject,
+      );
+      writeObject(root, catalog);
+    }
     if (newObjs.isEmpty) return originalBytes;
 
     final int prev = _lastStartXref(originalBytes);
@@ -264,7 +266,7 @@ abstract final class PdfIncrementalSave {
       'Size': PdfCosInt(size),
       'Root': ref(file.catalogObjectId),
       'Prev': PdfCosInt(prev),
-      if (infoId != null) 'Info': ref(infoId),
+      'Info': ?infoRef,
       if (file.store.xref.trailer['ID'] case final PdfCos originalId)
         'ID': originalId,
     });

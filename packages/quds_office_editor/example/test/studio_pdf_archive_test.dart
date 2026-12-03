@@ -381,6 +381,16 @@ void main() {
         readBytes: () async => snapshot,
         pageCount: 2,
         title: 'Snapshot',
+        properties: const PdfDocInfo(
+          title: 'Archive & 東京',
+          author: 'Müller',
+          subject: 'Line one\r\nLine two',
+          keywords: 'PDF; アーカイブ',
+          creator: 'Sample generator',
+          language: 'ja-JP',
+          producer: 'Source producer',
+          xmp: '<foreign-private-property/>',
+        ),
         shouldContinue: () => true,
         onPage: progress.add,
       ),
@@ -391,6 +401,15 @@ void main() {
     expect(File(stagedPath!).parent.existsSync(), isFalse);
     final archive = PdfFile.open(bytes!);
     expect(archive.pdfAProfile, 'PDF/A-2B');
+    expect(archive.info.title, 'Archive & 東京');
+    expect(archive.info.author, 'Müller');
+    expect(archive.info.subject, 'Line one\nLine two');
+    expect(archive.info.keywords, 'PDF; アーカイブ');
+    expect(archive.info.creator, 'Sample generator');
+    expect(archive.info.language, 'ja-JP');
+    expect(archive.info.producer, 'CrispOffice Engine');
+    expect(archive.info.xmp, contains('Archive &amp; 東京'));
+    expect(archive.info.xmp, isNot(contains('foreign-private-property')));
     expect(archive.pageCount, 2);
     expect(
       (archive.pageAt(0).width, archive.pageAt(0).height),
@@ -552,5 +571,68 @@ void main() {
     expect(find.text('Could not export this PDF as PDF/A.'), findsOneWidget);
     expect(picker.proposedName, 'Source-PDF-A.pdf');
     expect(source.readAsBytesSync(), snapshot);
+  });
+
+  testWidgets('PDF archive dialog can omit source document properties', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'pdf-archive-privacy-',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final destination = File('${directory.path}/archive.pdf');
+    final previous = FilePicker.platform;
+    FilePicker.platform = _ArchivePicker(null, destination.path);
+    addTearDown(() => FilePicker.platform = previous);
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readOutline') return const <Object?>[];
+      return {'png': png, 'width': 300.0, 'height': 400.0, 'pageCount': 1};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => StudioPdfArchiveDialog(
+                  name: 'Public.pdf',
+                  pageCount: 1,
+                  readBytes: () async => snapshot,
+                  properties: const PdfDocInfo(
+                    title: 'Private title',
+                    author: 'Private author',
+                    language: 'ja-JP',
+                  ),
+                  t: (en, de, ar) => en,
+                ),
+              ),
+              child: const Text('Open export'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open export'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep document properties'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Export'));
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (find.byType(StudioPdfArchiveDialog).evaluate().isNotEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+    });
+    expect(find.byType(StudioPdfArchiveDialog), findsNothing);
+    expect(destination.existsSync(), isTrue);
+    final pdf = PdfFile.open(destination.readAsBytesSync());
+    expect(pdf.info.title, 'Public');
+    expect(pdf.info.author, isEmpty);
+    expect(pdf.info.language, isEmpty);
+    expect(pdf.info.xmp, isNot(contains('Private')));
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:quds_office_editor/quds_office_editor.dart' show PdfDocInfo;
 
 import 'studio_files.dart';
 import 'studio_pdf_archive.dart';
@@ -13,6 +14,7 @@ class StudioPdfArchiveDialog extends StatefulWidget {
     required this.readBytes,
     required this.t,
     this.sourcePath,
+    this.properties,
   });
 
   final String name;
@@ -20,6 +22,7 @@ class StudioPdfArchiveDialog extends StatefulWidget {
   final Future<Uint8List> Function() readBytes;
   final String Function(String en, String de, String ar) t;
   final String? sourcePath;
+  final PdfDocInfo? properties;
 
   @override
   State<StudioPdfArchiveDialog> createState() => _StudioPdfArchiveDialogState();
@@ -31,6 +34,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
   var _saving = false;
   var _keepText = true;
   var _keepLinks = true;
+  var _keepProperties = true;
   var _completed = 0;
   String? _message;
 
@@ -53,6 +57,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
         title: stem,
         keepText: _keepText,
         keepLinks: _keepLinks,
+        properties: _keepProperties ? widget.properties : null,
         shouldContinue: () => mounted && !_stopping,
         onPage: (completed) => setState(() => _completed = completed),
       );
@@ -101,6 +106,7 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
     return PopScope(
       canPop: !_running,
       child: AlertDialog(
+        scrollable: true,
         title: Text(t('PDF to PDF/A', 'PDF als PDF/A', 'تحويل PDF إلى PDF/A')),
         content: SizedBox(
           width: 440,
@@ -147,6 +153,24 @@ class _StudioPdfArchiveDialogState extends State<StudioPdfArchiveDialog> {
                   ),
                 ),
               ),
+              if (widget.properties != null)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _keepProperties,
+                  onChanged: _running
+                      ? null
+                      : (value) =>
+                            setState(() => _keepProperties = value ?? true),
+                  title: Text(
+                    t(
+                      'Keep document properties',
+                      'Dokumenteigenschaften beibehalten',
+                      'الاحتفاظ بخصائص المستند',
+                    ),
+                  ),
+                ),
               if (_running) ...[
                 const SizedBox(height: 16),
                 LinearProgressIndicator(

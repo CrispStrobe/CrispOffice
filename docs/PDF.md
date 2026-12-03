@@ -439,6 +439,21 @@ Resolve, do not execute unsafe actions:
 | `/Named` | Resolve | Jump |
 | `/Launch`, `/ImportData`, `/JavaScript`, `/SubmitForm` | Typed ignore / host | Never auto |
 
+#### Document properties
+
+Open **File → Document properties…** or choose **Properties** from the PDF
+canvas menu. On macOS press Option+Command+I. On Windows and Linux press
+Ctrl+Alt+I. The dialog shows the PDF format, permissions, and current XMP.
+In editing mode, change the title, author, subject, keywords, creator
+application, or default document language. Apply makes a single undoable
+change. Save appends a PDF revision and keeps unrelated metadata and the
+original page streams.
+
+The engine updates the PDF information dictionary and corresponding document
+XMP properties. It writes the default language to the catalog. Encryption,
+certification, and unreadable metadata may make the dialog read-only.
+[PDF 32000-1 document metadata](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/PDF32000_2008.pdf#page=557)
+
 ### 6.6 Print
 
 - `OfficePrint` for PDF: page range, copies
@@ -636,6 +651,11 @@ prefixes, and explicitly blank labels. CrispOffice shows custom labels beside
 physical page numbers in previews and the status bar.
 [PDFKit page labels](https://developer.apple.com/documentation/pdfkit/pdfpage/label)
 
+**Keep document properties** carries the current title, author, subject,
+keywords, creator application, and language into a newly generated PDF/A
+metadata packet. Clear the option to use the source filename stem as its
+title and omit those source fields.
+
 From the repository root, run the test with two image-only PDFs after resolving
 the workspace's Dart dependencies. Use an archival scan that matches the
 selected profile and a regular PDF as the ordinary input. Use a PDF/A-3 source
@@ -755,8 +775,8 @@ values persist.
 - Insert/delete/rotate/extract/merge pages
 - OCG layers, stamp, embedded files, XFDF
 - LZW, more shadings; JBIG2/JPX placeholders become decoders or stay typed
-- Bookmark editing and page numbering are available in Studio. Info/XMP
-  authoring remains in this phase.
+- Bookmark editing, page numbering, and Info/XMP document properties are
+  available in Studio.
 
 **Exit:** merge two files; toggle a layer; export XFDF.
 

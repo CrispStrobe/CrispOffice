@@ -28,6 +28,7 @@ class QudsPdfViewer extends StatefulWidget {
     this.onFollowLink,
     this.onLinkHandle,
     this.onDraw,
+    this.onDocumentProperties,
   });
 
   /// controller API.
@@ -73,6 +74,9 @@ class QudsPdfViewer extends StatefulWidget {
 
   /// Optional host overlay after a page is painted.
   final PdfDrawCallback? onDraw;
+
+  /// Opens the host's document properties from the PDF canvas context menu.
+  final VoidCallback? onDocumentProperties;
 
   @override
   State<QudsPdfViewer> createState() => _QudsPdfViewerState();
@@ -183,7 +187,11 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
     _contextMenu = OfficeContextMenu.show(
       context: context,
       globalPosition: hit.globalPosition,
-      actions: OfficeContextMenu.pdf(controller: widget.controller, hit: hit),
+      actions: OfficeContextMenu.pdf(
+        controller: widget.controller,
+        hit: hit,
+        showDocumentProperties: widget.onDocumentProperties != null,
+      ),
       onSelect: (String id) {
         _contextMenu = null;
         _runContext(id, hit);
@@ -227,6 +235,8 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
         c.goBack();
       case 'nextPdfView':
         c.goForward();
+      case 'documentProperties':
+        widget.onDocumentProperties?.call();
       case 'highlight':
       case 'strikethrough':
       case 'underline':
@@ -422,6 +432,7 @@ class QudsPdfEditor extends StatelessWidget {
     this.onFollowLink,
     this.onLinkHandle,
     this.onDraw,
+    this.onDocumentProperties,
   });
 
   /// controller API.
@@ -468,6 +479,9 @@ class QudsPdfEditor extends StatelessWidget {
   /// Optional host overlay after a page is painted.
   final PdfDrawCallback? onDraw;
 
+  /// Opens the host's document properties from the PDF canvas context menu.
+  final VoidCallback? onDocumentProperties;
+
   @override
   Widget build(BuildContext context) {
     return QudsPdfViewer(
@@ -491,6 +505,7 @@ class QudsPdfEditor extends StatelessWidget {
       onFollowLink: onFollowLink,
       onLinkHandle: onLinkHandle,
       onDraw: onDraw,
+      onDocumentProperties: onDocumentProperties,
     );
   }
 }

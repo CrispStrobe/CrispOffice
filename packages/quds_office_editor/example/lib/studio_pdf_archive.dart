@@ -22,6 +22,7 @@ Future<Uint8List?> studioBuildPdfArchive({
   required void Function(int completed) onPage,
   bool keepText = true,
   bool keepLinks = true,
+  PdfDocInfo? properties,
 }) async {
   if (pageCount <= 0) throw const FormatException('Archive requires pages');
   if (!shouldContinue()) return null;
@@ -75,13 +76,15 @@ Future<Uint8List?> studioBuildPdfArchive({
           )
         : const <PdfOutlineItem>[];
     if (!shouldContinue()) return null;
+    final input = (
+      pages: pages,
+      title: title,
+      outlines: outlines,
+      properties: properties,
+    );
     final Uint8List archive;
     if (text.isEmpty) {
-      archive = await compute(_writeArchive, (
-        pages: pages,
-        title: title,
-        outlines: outlines,
-      ));
+      archive = await compute(_writeArchive, input);
     } else {
       await StudioFiles.installBundledAssets();
       if (!shouldContinue()) return null;
@@ -89,9 +92,7 @@ Future<Uint8List?> studioBuildPdfArchive({
       if (font == null)
         throw StateError('The archive text font is unavailable');
       archive = await compute(_writeSearchableArchive, (
-        pages: pages,
-        title: title,
-        outlines: outlines,
+        input: input,
         text: text,
         font: font,
       ));
@@ -237,6 +238,7 @@ Future<bool> studioExportImageArchive({
     pages: pages,
     title: title,
     outlines: const <PdfOutlineItem>[],
+    properties: null,
   ));
   if (!isActive()) return false;
   return StudioFiles.save(
@@ -431,34 +433,25 @@ PdfImageArchivePage _encodeArchivePage(
   links: image.links,
 );
 
-Uint8List _writeArchive(
-  ({
-    List<PdfImageArchivePage> pages,
-    String title,
-    List<PdfOutlineItem> outlines,
-  })
-  archive,
-) => PdfImageArchive.writePages(
+typedef _ArchiveInput = ({
+  List<PdfImageArchivePage> pages,
+  String title,
+  List<PdfOutlineItem> outlines,
+  PdfDocInfo? properties,
+});
+
+Uint8List _writeArchive(_ArchiveInput archive) => PdfImageArchive.writePages(
   archive.pages,
   title: archive.title,
   outlines: archive.outlines,
+  properties: archive.properties,
 );
 
 Uint8List _writeSearchableArchive(
-  ({
-    List<PdfImageArchivePage> pages,
-    String title,
-    List<PdfOutlineItem> outlines,
-    Map<int, List<PdfOcrLine>> text,
-    SfntFont font,
-  })
+  ({_ArchiveInput input, Map<int, List<PdfOcrLine>> text, SfntFont font})
   archive,
 ) => PdfOcrTextLayer.write(
-  _writeArchive((
-    pages: archive.pages,
-    title: archive.title,
-    outlines: archive.outlines,
-  )),
+  _writeArchive(archive.input),
   archive.text,
   font: archive.font,
 );

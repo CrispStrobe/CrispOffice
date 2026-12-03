@@ -502,6 +502,7 @@ abstract final class OfficeContextMenu {
   static List<OfficeContextAction> pdf({
     required PdfViewerController controller,
     required PdfContextHit hit,
+    bool showDocumentProperties = false,
   }) {
     final OfficeStrings strings = controller.config.strings;
     final bool mutate =
@@ -600,6 +601,13 @@ abstract final class OfficeContextMenu {
         icon: Icons.keyboard_arrow_down,
         enabled: page + 1 < controller.pageCount,
       ),
+      if (showDocumentProperties && controller.file != null)
+        OfficeContextAction(
+          id: 'documentProperties',
+          label: strings.properties,
+          icon: Icons.info_outline,
+          separatorBefore: true,
+        ),
     ];
     if (!mutate) {
       return items;

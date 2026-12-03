@@ -847,7 +847,7 @@ class PdfViewerController extends ChangeNotifier {
 /// A structural edit of an existing bookmark relative to its siblings.
 enum PdfBookmarkMove { up, down, indent, outdent }
 
-/// Editing controller: annotations, forms, navigation and incremental save.
+/// Editing controller for annotations, forms, navigation and document metadata.
 class PdfEditorController extends PdfViewerController {
   /// PdfEditorController API.
   PdfEditorController({
@@ -928,7 +928,7 @@ class PdfEditorController extends PdfViewerController {
       commands.canRedo && _canRunHistoryCommand(commands.nextRedoCommand);
 
   bool _canRunHistoryCommand(OfficeCommand? command) => switch (command) {
-    _PdfNavigationCommand() => canEditNavigation,
+    _PdfFileEditCommand(:final canRun) => canRun(),
     CompositeCommand(:final commands) => commands.every(_canRunHistoryCommand),
     _ => true,
   };
@@ -936,6 +936,23 @@ class PdfEditorController extends PdfViewerController {
   /// Whether this controller can change bookmarks and numbering in this PDF.
   bool get canEditNavigation =>
       config.allowsMutation && (_file?.canEditNavigation ?? false);
+
+  /// Whether this controller can change the PDF's document properties.
+  bool get canEditMetadata =>
+      config.allowsMutation && (_file?.canEditMetadata ?? false);
+
+  /// Apply the editable document properties as one undoable change.
+  bool replaceDocumentInfo(PdfDocInfo value) {
+    final file = _file;
+    if (file == null || !canEditMetadata) return false;
+    final before = file.info;
+    return _commitFileEdit(
+      file,
+      permitted: () => canEditMetadata,
+      apply: () => file.replaceDocumentInfo(value),
+      revert: () => file.replaceDocumentInfo(before),
+    );
+  }
 
   /// Append a bookmark to the document outline or to [parent]'s children.
   /// A null [targetPage] creates a heading with no destination. With
@@ -1135,7 +1152,9 @@ class PdfEditorController extends PdfViewerController {
   bool _commitOutline(PdfFile file, PdfOutlineNode root) {
     final before = file.outline;
     final after = root.children.isEmpty ? null : root;
-    return _commitNavigation(
+    return _commitFileEdit(
+      file,
+      permitted: () => canEditNavigation,
       apply: () => file.replaceOutline(after),
       revert: () => file.replaceOutline(before),
     );
@@ -1163,13 +1182,17 @@ class PdfEditorController extends PdfViewerController {
       return true;
     }
 
-    return _commitNavigation(
+    return _commitFileEdit(
+      file,
+      permitted: () => canEditNavigation,
       apply: () => apply(after),
       revert: () => apply(before),
     );
   }
 
-  bool _commitNavigation({
+  bool _commitFileEdit(
+    PdfFile file, {
+    required bool Function() permitted,
     required bool Function() apply,
     required VoidCallback revert,
   }) {
@@ -1178,7 +1201,13 @@ class PdfEditorController extends PdfViewerController {
     } on ArgumentError {
       return false;
     }
-    commands.commit(_PdfNavigationCommand(apply: apply, revert: revert));
+    commands.commit(
+      _PdfFileEditCommand(
+        canRun: () => identical(_file, file) && permitted(),
+        apply: apply,
+        revert: revert,
+      ),
+    );
     return true;
   }
 
@@ -1526,7 +1555,6 @@ class PdfEditorController extends PdfViewerController {
   void undo() {
     if (canUndo) {
       commands.undo();
-      notifyListeners();
     }
   }
 
@@ -1534,20 +1562,20 @@ class PdfEditorController extends PdfViewerController {
   void redo() {
     if (canRedo) {
       commands.redo();
-      notifyListeners();
     }
   }
 }
 
-/// Navigation changes validate with the file before entering command history.
-/// The first execute acknowledges the successful initial application.
-class _PdfNavigationCommand implements OfficeCommand {
-  _PdfNavigationCommand({
+/// A file edit that has already passed initial validation and application.
+class _PdfFileEditCommand implements OfficeCommand {
+  _PdfFileEditCommand({
+    required this.canRun,
     required this.apply,
     required this.revert,
     bool applied = true,
   }) : _alreadyApplied = applied;
 
+  final bool Function() canRun;
   final VoidCallback apply;
   final VoidCallback revert;
   bool _alreadyApplied;
@@ -1565,8 +1593,12 @@ class _PdfNavigationCommand implements OfficeCommand {
   void undo() => revert();
 
   @override
-  OfficeCommand invert() =>
-      _PdfNavigationCommand(apply: revert, revert: apply, applied: false);
+  OfficeCommand invert() => _PdfFileEditCommand(
+    canRun: canRun,
+    apply: revert,
+    revert: apply,
+    applied: false,
+  );
 }
 
 // The incremental writer keeps its PDF object allocations local. Saving
