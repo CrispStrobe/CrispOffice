@@ -1524,14 +1524,14 @@ class _MailMessageListState extends State<MailMessageList> {
   Widget _fetchFooter(BuildContext context, MailMessageFetchStatus? fetch) {
     final strings = widget.strings;
     if (fetch == null) {
-      if (!widget.hasMore || widget.onLoadMore == null) {
+      if (!widget.hasMore) {
         return const SizedBox.shrink();
       }
       return Center(
         child: TextButton.icon(
           key: widget.loadMoreKey ?? const ValueKey('mail-list-load-more'),
           style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-          onPressed: widget.busy
+          onPressed: widget.busy || widget.onLoadMore == null
               ? null
               : () {
                   _autoLoadSent = true;

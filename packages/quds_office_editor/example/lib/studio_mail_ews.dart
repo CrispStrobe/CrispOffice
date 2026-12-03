@@ -2363,6 +2363,16 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     return true;
   }
 
+  bool get _pollButtonInRibbon =>
+      widget.onClose != null || MediaQuery.sizeOf(context).width >= 1000;
+
+  Widget _pollSettingsButton() => IconButton(
+    key: const ValueKey('studio-mail-account-settings'),
+    tooltip: widget.strings.productivity('Inbox polling'),
+    icon: const Icon(Icons.manage_history_outlined),
+    onPressed: _blocked ? null : _openInboxPolling,
+  );
+
   Future<void> _openInboxPolling() async {
     final provider = _provider;
     final session = _session;
@@ -4561,13 +4571,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : _forCurrentConnection(_openFlagHistory),
           ),
-        if (_pollInboxMailbox != null)
-          IconButton(
-            key: const ValueKey('studio-mail-account-settings'),
-            tooltip: widget.strings.productivity('Inbox polling'),
-            icon: const Icon(Icons.manage_history_outlined),
-            onPressed: _blocked ? null : _openInboxPolling,
-          ),
+        if (_pollInboxMailbox != null && _pollButtonInRibbon)
+          _pollSettingsButton(),
         if (_draft != null)
           IconButton(
             tooltip: widget.strings.mailDiscardDraft,
@@ -5307,6 +5312,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                   ),
                 ),
                 _folderArchiveButton(),
+                if (_pollInboxMailbox != null && !_pollButtonInRibbon)
+                  _pollSettingsButton(),
               ],
             ),
           ),
