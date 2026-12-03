@@ -278,6 +278,11 @@ extension StudioMailFeedback on StudioStrings {
     'Das Postfach konnte nicht geladen werden. Zum erneuten Versuch aktualisieren.',
     'تعذر تحميل صندوق البريد. حدّث الصفحة للمحاولة مجددًا.',
   );
+  String get mailMailboxRefreshFailed => _mailText(
+    'Could not refresh this folder. Showing the last loaded messages.',
+    'Der Ordner konnte nicht aktualisiert werden. Die zuletzt geladenen E-Mails werden angezeigt.',
+    'تعذر تحديث هذا المجلد. تُعرض آخر الرسائل التي تم تحميلها.',
+  );
   String get mailMessageFailed => _mailText(
     'Could not open the complete message safely. Refresh the mailbox and try again.',
     'Die vollständige Nachricht konnte nicht sicher geöffnet werden. Das Postfach aktualisieren und erneut versuchen.',

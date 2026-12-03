@@ -264,7 +264,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (box.id != _mailbox?.id) return box.totalCount;
     final observed = box.totalCount;
     if (observed != null && observed >= _headers.length) return observed;
-    return !_busy && _next == null ? _headers.length : null;
+    return !_refreshingHeaders && _next == null ? _headers.length : null;
   }
 
   Widget _folderDetails(MailMailbox box) {
@@ -2079,7 +2079,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
-  Future<void> _loadHeaders(MailMailbox mailbox, {bool more = false}) async {
+  Future<void> _loadHeaders(
+    MailMailbox mailbox, {
+    bool more = false,
+    bool keepOutbox = false,
+  }) async {
     final provider = _provider;
     final session = _session;
     if (provider == null ||
@@ -2091,25 +2095,32 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 _headers.length >= _maxHeaders)) {
       return;
     }
+    final refreshing =
+        !more &&
+        mailbox.id == _mailbox?.id &&
+        (_outboxFolder == null || keepOutbox);
+    final replacing = !more && !refreshing;
     final lease = session.begin();
-    final old = more ? null : _reader;
+    final old = replacing ? _reader : null;
     final cursor = more ? _next : null;
     setState(() {
-      _outboxFolder = null;
+      if (!keepOutbox) _outboxFolder = null;
       _busy = true;
     });
-    try {
-      await _stopCachedView();
-    } on _AccountOwnerReleaseFailure {
-      if (_current(provider, lease)) setState(() => _busy = false);
-      return;
+    if (!refreshing) {
+      try {
+        await _stopCachedView();
+      } on _AccountOwnerReleaseFailure {
+        if (_current(provider, lease)) setState(() => _busy = false);
+        return;
+      }
     }
     if (!_current(provider, lease)) return;
     setState(() {
       _busy = true;
       _error = null;
       _notice = null;
-      if (!more) {
+      if (replacing) {
         _mailboxGeneration++;
         _bulkReport = null;
         _bulkSubjects = const {};
@@ -2132,6 +2143,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       final response = await _fetchActivity.run(
         more
             ? MailMessageFetchStage.olderHeaders
+            : refreshing
+            ? MailMessageFetchStage.checkingInbox
             : MailMessageFetchStage.openingFolder,
         () => provider.fetchHeaders(
           mailbox.id,
@@ -2144,28 +2157,60 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       );
       if (!_current(provider, lease)) return;
       final page = _value(response);
-      _validateHeaderPage(page, mailbox.id, cursor: cursor, limit: limit);
+      _validateHeaderPage(
+        page,
+        mailbox.id,
+        cursor: cursor,
+        limit: limit,
+        continuing: !refreshing,
+      );
       final byId = <MailRemoteIdentity, MailHeaderRecord>{
         if (more)
           for (final header in _headers) header.remote: header,
         for (final header in page.messages) header.remote: header,
       };
+      if (refreshing && page.next != null) {
+        // An overlapping first page establishes where already-loaded older
+        // rows can follow it. An exhausted page is authoritative by itself.
+        final lastMatch = _headers.lastIndexWhere(
+          (header) => byId.containsKey(header.remote),
+        );
+        if (lastMatch >= 0) {
+          for (final header in _headers.skip(lastMatch + 1)) {
+            if (byId.length == _maxHeaders) break;
+            byId.putIfAbsent(header.remote, () => header);
+          }
+        }
+      }
       if (byId.values.map((header) => header.id).toSet().length !=
           byId.length) {
         throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));
       }
       setState(() {
         if (cursor != null) _usedHeaderCursors.add(cursor.value);
-        for (final header in page.messages) {
-          // A later observed snapshot supersedes a confirmed local command.
-          // An omitted snapshot has observed neither flag and cannot do so.
-          if (header.flags != null) {
-            _confirmedRead.remove(header.remote);
-            _confirmedFlagged.remove(header.remote);
+        if (refreshing) {
+          _mailboxGeneration++;
+          _usedHeaderCursors.clear();
+          _bulkReport = null;
+          _bulkSubjects = const {};
+          final refreshed = page.messages
+              .map((header) => header.remote)
+              .toSet();
+          bool superseded(MailRemoteIdentity id, bool _) =>
+              refreshed.contains(id) || !byId.containsKey(id);
+          _confirmedRead.removeWhere(superseded);
+          _confirmedFlagged.removeWhere(superseded);
+        } else {
+          for (final header in page.messages) {
+            // An appended page supersedes local flags only where observed.
+            if (header.flags != null) {
+              _confirmedRead.remove(header.remote);
+              _confirmedFlagged.remove(header.remote);
+            }
           }
         }
         _headers = byId.values.toList();
-        if (more && _selected != null) _selected = byId[_selected!.remote];
+        if (_selected case final selected?) _selected = byId[selected.remote];
         _next = page.next;
         if (!more) _needsRefresh = false;
         if (_headers.length >= _maxHeaders && _next != null) {
@@ -2189,9 +2234,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           _needsRefresh = true;
           _error = widget.strings.mailWorkspaceRefreshRequired;
         } else {
-          _error = error is _EwsUiFailure
-              ? _problem(error.problem, widget.strings.mailMailboxFailed)
+          final fallback = refreshing
+              ? widget.strings.mailMailboxRefreshFailed
               : widget.strings.mailMailboxFailed;
+          _error = error is _EwsUiFailure
+              ? _problem(error.problem, fallback)
+              : fallback;
         }
       });
     }
@@ -4159,7 +4207,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final mailbox = _mailbox;
     if (mailbox == null) return null;
     return _forCurrentConnection(
-      () => unawaited(_loadHeaders(mailbox, more: more)),
+      () => unawaited(_loadHeaders(mailbox, more: more, keepOutbox: !more)),
     );
   }
 
@@ -5427,13 +5475,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   Widget _messageReader({required bool compact}) {
     final selected = _selected;
+    final message = _reader?.result.message;
     return StudioArchiveMessageButton(
       strings: widget.strings,
-      message: _blocked ? null : _reader?.result.message,
+      message: _blocked ? null : message,
       origin: MailArchiveOrigin(
         source: '${widget.cloudService?.name ?? 'Exchange'} · $_sender',
         folder: _mailbox?.displayName ?? '/',
-        sourceMessageId: switch (selected?.remote) {
+        sourceMessageId: switch (selected?.remote ?? message?.remoteIdentity) {
           final MailOpaqueIdentity remote => studioArchiveSourceMessageId(
             remote.value,
           ),
