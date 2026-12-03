@@ -2586,6 +2586,20 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             _ => null,
           },
           isComposeToolsCurrent: currentDraft,
+          loadRecentRecipients: studioMailRecentRecipientLoader(
+            mailbox,
+            isCurrent: currentDraft,
+            sentPath: studioMailSentMailbox(_mailboxes)?.path,
+            inboxPath: _mailboxes
+                .where((folder) => folder.isInbox)
+                .firstOrNull
+                ?.path,
+            excludedPaths: [
+              for (final folder in _mailboxes)
+                if (folder.isDrafts || folder.isTrash || folder.isJunk)
+                  folder.path,
+            ],
+          ),
           onClearMailCache: mailbox == null
               ? null
               : () async {

@@ -14,6 +14,8 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_mail_attachment_loader.dart';
 import 'studio_mail_cached_strings.dart';
+import 'studio_mail_recipient_field.dart';
+import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_compose_tools.dart';
 import 'studio_mail_compose_tools_dialog.dart';
 import 'studio_mail_compose_tools_strings.dart';
@@ -72,6 +74,7 @@ class StudioMailComposeDialog extends StatefulWidget {
     this.onClearMailCache,
     this.canSend = true,
     this.allowSenderAliases = false,
+    this.loadRecentRecipients,
     this.composeToolsStore,
     this.isComposeToolsCurrent,
     this.maxAttachmentBytes = StudioMailAttachments.defaultMaxTotalBytes,
@@ -94,6 +97,8 @@ class StudioMailComposeDialog extends StatefulWidget {
   /// Qualified native SMTP hosts may submit user-selected From addresses.
   /// Other adapters retain the authored sender but require the account address.
   final bool allowSenderAliases;
+
+  final StudioMailRecentRecipientLoader? loadRecentRecipients;
 
   /// Account-owned writing tools, independent of the draft's immutable text.
   final StudioMailComposeToolsStore? composeToolsStore;
@@ -124,6 +129,17 @@ class StudioMailComposeDialog extends StatefulWidget {
 }
 
 class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
+  Future<List<MailAddress>>? _recentRecipients;
+
+  Future<List<MailAddress>> _loadRecentRecipients() =>
+      _recentRecipients ??= _readRecentRecipients();
+
+  Future<List<MailAddress>> _readRecentRecipients() async =>
+      studioComposeRecentAddresses(
+        await widget.loadRecentRecipients!(),
+        widget.from,
+      );
+
   late final TextEditingController _to;
   late final TextEditingController _cc;
   late final TextEditingController _bcc;
@@ -1836,28 +1852,32 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       TextEditingController controller, {
       TextInputType? keyboardType,
       Widget? suffix,
-    }) => row(
-      label,
-      TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: const TextStyle(color: Colors.transparent),
-          floatingLabelBehavior: FloatingLabelBehavior.never,
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 8,
-            vertical: 8,
-          ),
-          suffixIcon: suffix,
-          suffixIconConstraints: const BoxConstraints(
-            minHeight: 30,
-            minWidth: 42,
-          ),
-        ),
-      ),
-    );
+    }) {
+      final decoration = InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: Colors.transparent),
+        floatingLabelBehavior: FloatingLabelBehavior.never,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        suffixIcon: suffix,
+        suffixIconConstraints: const BoxConstraints(minHeight: 30, minWidth: 42),
+      );
+      return row(
+        label,
+        keyboardType == TextInputType.emailAddress &&
+                widget.loadRecentRecipients != null
+            ? StudioMailRecipientField(
+                controller: controller,
+                decoration: decoration,
+                loadRecent: _loadRecentRecipients,
+              )
+            : TextField(
+                controller: controller,
+                keyboardType: keyboardType,
+                decoration: decoration,
+              ),
+      );
+    }
     final info = '${strings.mailRecipientListHint}\n\n${strings.mailRichHelp}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

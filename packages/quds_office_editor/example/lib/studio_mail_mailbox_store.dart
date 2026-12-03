@@ -58,6 +58,106 @@ abstract interface class StudioMailCachedHeaderSearchStore {
   });
 }
 
+abstract interface class StudioMailRecentRecipientsStore {
+  Future<List<MailRecentCorrespondent>> recentCorrespondents({
+    required List<MailMailboxId> sentMailboxes,
+    required List<MailMailboxId> excludedMailboxes,
+    required List<MailMailboxId> prioritizedMailboxes,
+  });
+}
+
+typedef StudioMailRecentRecipientLoader =
+    Future<List<MailRecentCorrespondent>> Function();
+
+bool studioMailExcludedRecentRecipientFolder(String name) => const {
+  'drafts',
+  'entwürfe',
+  'مسودات',
+  'المسودات',
+  'junk',
+  'junk email',
+  'spam',
+  'unerwünscht',
+  'junk-e-mail',
+  'البريد العشوائي',
+  'trash',
+  'deleted items',
+  'gelöschte elemente',
+  'papierkorb',
+  'العناصر المحذوفة',
+}.contains(name.trim().toLowerCase());
+
+/// Binds the lazy compose lookup to the draft owner's current account.
+StudioMailRecentRecipientLoader? studioMailRecentRecipientLoader(
+  StudioMailMailboxStore? store, {
+  required bool Function() isCurrent,
+  String? sentPath,
+  String? inboxPath,
+  List<String> excludedPaths = const [],
+}) {
+  if (store is! StudioMailRecentRecipientsStore) return null;
+  final mailbox = store!;
+  final source = store as StudioMailRecentRecipientsStore;
+  final account = mailbox.account;
+  final sent = <MailMailboxId>[
+    if (sentPath != null) MailMailboxId(sentPath, account: account),
+  ];
+  final excluded = <MailMailboxId>[
+    for (final path in excludedPaths.take(32))
+      MailMailboxId(path, account: account),
+  ];
+  return () async {
+    if (!isCurrent()) return const [];
+    final localSent = [...sent];
+    final localExcluded = [...excluded];
+    if (mailbox is StudioMailFolderScopedHeaderSearchStore &&
+        (sent.isEmpty || excluded.isEmpty)) {
+      final folders = await (mailbox as StudioMailFolderScopedHeaderSearchStore)
+          .listSearchFolders();
+      if (!isCurrent()) return const [];
+      if (sent.isEmpty) {
+        localSent.addAll(
+          folders
+              .where(
+                (folder) => const {
+                  'sent',
+                  'sent items',
+                  'sent mail',
+                  '[gmail]/sent mail',
+                  'sent messages',
+                  'gesendet',
+                  'gesendete elemente',
+                  'المرسلة',
+                  'العناصر المرسلة',
+                }.contains(folder.displayName.trim().toLowerCase()),
+              )
+              .map((folder) => folder.id)
+              .take(8),
+        );
+      }
+      if (excluded.isEmpty) {
+        localExcluded.addAll(
+          folders
+              .where(
+                (folder) =>
+                    studioMailExcludedRecentRecipientFolder(folder.displayName),
+              )
+              .map((folder) => folder.id)
+              .take(32),
+        );
+      }
+    }
+    final matches = await source.recentCorrespondents(
+      sentMailboxes: localSent,
+      excludedMailboxes: localExcluded,
+      prioritizedMailboxes: [
+        if (inboxPath != null) MailMailboxId(inboxPath, account: account),
+      ],
+    );
+    return isCurrent() ? matches : const [];
+  };
+}
+
 /// Optional local tag/category assignment for retained messages. This is local
 /// metadata only; it never writes provider keywords or changes membership.
 abstract interface class StudioMailTagStore {
@@ -217,6 +317,7 @@ final class SqliteStudioMailMailboxStore
         StudioMailAttachmentOcrStore,
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
+        StudioMailRecentRecipientsStore,
         StudioMailScopedHeaderSearchStore,
         StudioMailFolderScopedHeaderSearchStore,
         StudioMailTagStore,
@@ -316,6 +417,22 @@ final class SqliteStudioMailMailboxStore
       await _repository.setMessageTagsBatch(account, updates, lease: lease),
     );
   });
+
+  @override
+  Future<List<MailRecentCorrespondent>> recentCorrespondents({
+    required List<MailMailboxId> sentMailboxes,
+    required List<MailMailboxId> excludedMailboxes,
+    required List<MailMailboxId> prioritizedMailboxes,
+  }) => _serialize(
+    () async => _value(
+      await _repository.recentCorrespondents(
+        account,
+        sentMailboxes: sentMailboxes,
+        excludedMailboxes: excludedMailboxes,
+        prioritizedMailboxes: prioritizedMailboxes,
+      ),
+    ),
+  );
 
   @override
   Future<List<MailMailbox>> listSearchFolders() => _serialize(

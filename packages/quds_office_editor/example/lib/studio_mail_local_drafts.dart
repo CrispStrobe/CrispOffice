@@ -200,6 +200,9 @@ class _StudioMailLocalDraftsDialogState
               _ => null,
             },
             isComposeToolsCurrent: currentDraft,
+            loadRecentRecipients: studioMailRecentRecipientLoader(
+              mailbox, isCurrent: currentDraft,
+            ),
             onClearMailCache: mailbox == null
                 ? null
                 : () async {

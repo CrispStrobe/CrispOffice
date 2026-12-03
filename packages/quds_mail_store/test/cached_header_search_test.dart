@@ -1,6 +1,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:typed_data';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -177,6 +179,134 @@ void main() {
     await store.close();
     database.close();
   });
+
+  test(
+    'recent contacts use retained senders, sent headers and accepted Outbox metadata',
+    () async {
+      final sent = MailMailboxId('sent', account: _account);
+      final drafts = MailMailboxId('drafts', account: _account);
+      final other = MailAccountId('alt-account', profile: _profile);
+      await account(other, MailProviderKind.imap);
+      await saveView([
+        _header(1, sentAt: _now),
+        _header(2, flags: const MailMessageFlags(isDeleted: true)),
+      ]);
+      await saveView([_header(3, mailbox: sent, sentAt: _now)], mailbox: sent);
+      await saveView([
+        _header(4, mailbox: drafts, sentAt: _now),
+      ], mailbox: drafts);
+      final otherBox = MailMailboxId('other-inbox', account: other);
+      await saveView([
+        MailHeaderRecord(
+          id: MailMessageId('different-account'),
+          remote: MailImapIdentity(mailbox: otherBox, uidValidity: 7, uid: 13),
+          envelope: MailEnvelope(
+            from: const [MailAddress('other@example.test')],
+          ),
+        ),
+      ], mailbox: otherBox);
+
+      final queued = MailOutboxEntry.queued(
+        id: 'recent-send',
+        prepared: MailPreparedMessage(
+          account: _account,
+          draftId: 'draft',
+          draftRevision: 1,
+          wire: MailBytes(Uint8List.fromList([65])),
+          envelope: MailTransportEnvelope(
+            sender: 'owner@example.test',
+            recipients: ['accepted@example.test', 'unknown@example.test'],
+          ),
+        ),
+        now: _now,
+      );
+      _value(
+        await store.saveOutbox(
+          queued,
+          expectedState: null,
+          expectedAttemptId: null,
+        ),
+      );
+      final sending = queued.beginAttempt(attemptId: 'try-1', now: _now);
+      _value(
+        await store.saveOutbox(
+          sending,
+          expectedState: MailOutboxState.queued,
+          expectedAttemptId: null,
+        ),
+      );
+      final finished = sending.complete(
+        MailSubmissionResult(
+          attemptId: 'try-1',
+          outcome: MailSubmissionOutcome.accepted,
+          recipients: const [
+            MailRecipientResponse(
+              recipient: 'accepted@example.test',
+              acceptance: MailRecipientAcceptance.accepted,
+            ),
+            MailRecipientResponse(
+              recipient: 'unknown@example.test',
+              acceptance: MailRecipientAcceptance.unknown,
+            ),
+          ],
+        ),
+        now: _now.add(const Duration(seconds: 1)),
+      );
+      _value(
+        await store.saveOutbox(
+          finished,
+          expectedState: MailOutboxState.submitting,
+          expectedAttemptId: 'try-1',
+        ),
+      );
+      probe.reset();
+      final contacts = _value(
+        await store.recentCorrespondents(
+          _account,
+          sentMailboxes: [sent],
+          excludedMailboxes: [drafts],
+        ),
+      );
+      final addresses = contacts
+          .map((contact) => contact.mailbox.address)
+          .toList();
+      expect(addresses.first, 'accepted@example.test');
+      expect(
+        addresses,
+        unorderedEquals([
+          'accepted@example.test',
+          'alice@example.test',
+          'team@example.test',
+          'manager@example.test',
+          'private@example.test',
+        ]),
+      );
+      expect(probe.attachmentBlobReads, 0);
+      database.execute(
+        'UPDATE messages SET envelope=? WHERE account=? AND id=?',
+        ['{broken', _account.value, _header(1).id.value],
+      );
+      final surviving = _value(
+        await store.recentCorrespondents(
+          _account,
+          sentMailboxes: [sent],
+          excludedMailboxes: [drafts],
+        ),
+      );
+      expect(
+        surviving.map((entry) => entry.mailbox.address),
+        isNot(contains('alice@example.test')),
+      );
+      expect(
+        surviving.map((entry) => entry.mailbox.address),
+        contains('accepted@example.test'),
+      );
+      _problem(
+        await store.recentCorrespondents(_account, sentMailboxes: [otherBox]),
+        MailProblemCode.permissionDenied,
+      );
+    },
+  );
 
   test(
     'cache policies persist per account and reject excess writes atomically',
