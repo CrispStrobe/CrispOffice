@@ -6109,7 +6109,6 @@ abstract final class OfficePdfExport {
                   final clippedCalibriCell =
                       !splitLabel &&
                       native15PointCalibriGrid &&
-                      vertical == SmlVAlign.top &&
                       runX + paintedWidth > inkRight;
                   final clippedCalibriBand =
                       (oversizedNativeBand || anchor < firstCol) &&

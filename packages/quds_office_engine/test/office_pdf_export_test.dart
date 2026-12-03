@@ -8220,55 +8220,54 @@ void main() {
     );
   });
 
-  for (final (wrap, oversized) in [
-    (false, false),
-    (true, true),
-    (false, true),
+  for (final (wrap, oversized, topAligned) in [
+    (false, false, true),
+    (false, false, false),
+    (true, true, false),
+    (false, true, false),
   ]) {
-    test(
-      'Calibri print retains subpoint clipping (wrap=$wrap, oversized=$oversized)',
-      () {
-        final styles = SmlStyleSheet.parse('''
+    test('Calibri print retains subpoint clipping '
+        '(wrap=$wrap, oversized=$oversized, topAligned=$topAligned)', () {
+      final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment wrapText="${wrap ? 1 : 0}" ${oversized ? '' : 'vertical="top"'}/></xf></cellXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"><alignment wrapText="${wrap ? 1 : 0}" ${topAligned ? 'vertical="top"' : ''}/></xf></cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-        final sheet = SmlWorksheet(name: 'Wide', sheetId: 1)
-          ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: .7)
-          ..printArea = SmlRange.parse('A1')
-          ..setColumnWidth(0, oversized ? 1000 : 160)
-          ..cellA1('A1').value = 'A' * 105;
-        final face = SfntFont.parse(
-          File(
-            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-          ).readAsBytesSync(),
-        );
-        final pdf = PdfFile.open(
-          OfficePrint.workbook(
-            SmlWorkbook(sheets: [sheet], styles: styles),
-            fonts: OfficeFontSet(
-              primary: face,
-              faces: [OfficeFontFace(font: face, family: 'Calibri')],
-            ),
+      final sheet = SmlWorksheet(name: 'Wide', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: .7)
+        ..printArea = SmlRange.parse('A1')
+        ..setColumnWidth(0, oversized ? 1000 : 160)
+        ..cellA1('A1').value = 'A' * 105;
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          fonts: OfficeFontSet(
+            primary: face,
+            faces: [OfficeFontFace(font: face, family: 'Calibri')],
           ),
-        );
-        final glyphs = pdf
-            .displayList(0)
-            .ops
-            .whereType<PdfDrawText>()
-            .where((mark) => mark.text == 'A');
-        final first = glyphs.first;
-        final eleventh = glyphs.elementAt(10);
-        final advance = FontMetrics(
-          font: face,
-          fontSizePoints: 11,
-        ).characterWidth(0x41).round();
-        final expected = wrap ? advance * 10 - .011 : 70.004;
-        expect(eleventh.x - first.x, closeTo(expected, .001));
-      },
-    );
+        ),
+      );
+      final glyphs = pdf
+          .displayList(0)
+          .ops
+          .whereType<PdfDrawText>()
+          .where((mark) => mark.text == 'A');
+      final first = glyphs.first;
+      final eleventh = glyphs.elementAt(10);
+      final advance = FontMetrics(
+        font: face,
+        fontSizePoints: 11,
+      ).characterWidth(0x41).round();
+      final expected = wrap ? advance * 10 - .011 : 70.004;
+      expect(eleventh.x - first.x, closeTo(expected, .001));
+    });
   }
 
   test('styled blank Aptos grid rows keep the normal print height', () {
