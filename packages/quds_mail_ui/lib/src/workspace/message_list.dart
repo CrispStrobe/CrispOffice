@@ -1539,13 +1539,17 @@ class _MailMessageListState extends State<MailMessageList> {
         Offstage(
           key: const ValueKey('mail-list-idle-footer'),
           offstage: fetch != null,
-          child: Row(
-            children: [
-              Expanded(
-                child: TickerMode(enabled: fetch == null, child: idle),
-              ),
-              if (widget.hasMore) Flexible(child: _fetchFooter(context, null)),
-            ],
+          child: ExcludeFocus(
+            excluding: fetch != null,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TickerMode(enabled: fetch == null, child: idle),
+                ),
+                if (widget.hasMore)
+                  Flexible(child: _fetchFooter(context, null)),
+              ],
+            ),
           ),
         ),
       ],

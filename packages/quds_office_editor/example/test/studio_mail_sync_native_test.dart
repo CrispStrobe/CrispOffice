@@ -334,6 +334,59 @@ void main() {
   );
 
   test(
+    'a server retry delay prevents an immediate explicit download retry',
+    () async {
+      var requests = 0;
+      final native = loader(
+        (mailbox, _, _) async => MailSuccess(_page(mailbox)),
+        fetch: (_, _, _) async {
+          requests++;
+          return const MailFailure(
+            MailProblem(
+              MailProblemCode.unavailable,
+              retryAfter: Duration(minutes: 2),
+            ),
+          );
+        },
+      );
+      expect((await run(native)).status, MailSyncRunStatus.completed);
+      final mailbox = MailMailboxId('INBOX', account: identity.account);
+      final headers =
+          (await store.loadSyncMailbox(mailbox)
+                  as MailSuccess<MailMailboxSyncSnapshot?>)
+              .value!
+              .headers;
+      final cache =
+          (owner as StudioMailMailboxStoreOwner).mailboxStore
+              as StudioMailOfflineDownloadStore;
+      final queue = StudioMailOfflineDownloads();
+      addTearDown(queue.dispose);
+      final ready = Completer<void>();
+      final waiting = Completer<void>();
+      queue.addListener(() {
+        if (queue.canEnqueue && !ready.isCompleted) ready.complete();
+        if (queue.retryAt != null && !waiting.isCompleted) waiting.complete();
+      });
+      queue.attach(
+        cache,
+        openProvider: native.openOfflineProvider,
+        closeProvider: (_) {},
+        isCurrent: () => true,
+      );
+      await ready.future.timeout(const Duration(seconds: 5));
+      await queue.enqueue(mailbox, headers);
+      await waiting.future.timeout(const Duration(seconds: 5));
+      expect(queue.hasPendingRequest, isTrue);
+      expect(queue.canResume, isFalse);
+      await queue.resume();
+      expect(requests, 1);
+      await queue.stop();
+      expect(queue.retryAt, isNull);
+      expect(await cache.readOfflineDownload(), isNull);
+    },
+  );
+
+  test(
     'configured folders rotate and honor mailbox and server backoff',
     () async {
       MailMailbox folder(String name) => MailMailbox(
