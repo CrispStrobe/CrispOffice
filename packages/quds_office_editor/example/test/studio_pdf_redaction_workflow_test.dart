@@ -110,8 +110,7 @@ Future<Map<String, Object?>> _renderFallback(Map<Object?, Object?> args) async {
       .cast<Map<Object?, Object?>>();
   final scale = (args['dpi'] as num) / 72;
   final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder)
-    ..drawColor(const Color(0xFFCCE6FF), BlendMode.src);
+  Canvas(recorder).drawColor(const Color(0xFFCCE6FF), BlendMode.src);
   final picture = recorder.endRecording();
   final image = await picture.toImage(
     (width * scale).round(),
