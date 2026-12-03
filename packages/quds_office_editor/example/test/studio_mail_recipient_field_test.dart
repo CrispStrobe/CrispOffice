@@ -21,6 +21,17 @@ void main() {
     expect(contacts.first.displayName, 'Bea');
   });
 
+  test('recipient matching continues through a partial DNS domain', () {
+    final token = StudioMailRecipientToken.fromValue(
+      const TextEditingValue(
+        text: 'bea@site',
+        selection: TextSelection.collapsed(offset: 8),
+      ),
+    );
+    expect(token?.matches(const MailAddress('bea@site.test')), isTrue);
+    expect(token?.matches(const MailAddress('bea@site')), isFalse);
+  });
+
   testWidgets('recent addresses follow the caret and preserve separators', (
     tester,
   ) async {

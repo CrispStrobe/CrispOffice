@@ -91,9 +91,6 @@ final class StudioMailRecipientToken {
         ? ''
         : text.substring(first, offset).trim().toLowerCase();
     if (query.isEmpty || query.length > 254) return null;
-    if (offset >= last && StudioMailRecipients.isSupportedAddress(query)) {
-      return null;
-    }
     return StudioMailRecipientToken._(first, last, query, {
       for (final token in tokens.map((token) => token.trim()))
         if (StudioMailRecipients.isSupportedAddress(token))
@@ -101,10 +98,13 @@ final class StudioMailRecipientToken {
     });
   }
 
-  bool matches(MailAddress mailbox) =>
-      !used.contains(StudioMailRecipients.identityKey(mailbox.address)) &&
-      (mailbox.address.toLowerCase().contains(query) ||
-          (mailbox.displayName?.toLowerCase().contains(query) ?? false));
+  bool matches(MailAddress mailbox) {
+    final address = mailbox.address.toLowerCase();
+    return address != query &&
+        !used.contains(StudioMailRecipients.identityKey(mailbox.address)) &&
+        (address.contains(query) ||
+            (mailbox.displayName?.toLowerCase().contains(query) ?? false));
+  }
 
   TextEditingValue replace(TextEditingValue value, String mailbox) =>
       TextEditingValue(
