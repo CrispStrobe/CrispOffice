@@ -6668,9 +6668,8 @@ abstract final class OfficePdfExport {
                       stored.fontBold &&
                       spanW < 5 * size &&
                       styles?.bordersAt(stored.styleIndex)?.right != null;
-                  // Compact slash-delimited values need a trailing inset
-                  // when wrapping. Comma-delimited lists use one point,
-                  // while other slash-delimited values use three.
+                  // Compact slash-delimited values reserve one trailing
+                  // point when fitting text to the native print grid.
                   final unbrokenCalibriWrap =
                       native15PointCalibriGrid &&
                       scale == 1 &&
@@ -6684,8 +6683,6 @@ abstract final class OfficePdfExport {
                       shown.text.contains('/') &&
                       !shown.text.contains(' ') &&
                       !shown.text.contains('\n');
-                  final wrapFitInset =
-                      unbrokenCalibriWrap && !shown.text.contains(',') ? 3 : 1;
                   // A capped rich paragraph can wrap beyond its printed
                   // height. Keep the top inset while its final lines clip.
                   final leadingBlankOrigin =
@@ -6745,10 +6742,7 @@ abstract final class OfficePdfExport {
                             unbrokenCalibriWrap
                         ? math.max(
                             1.0,
-                            textSpan -
-                                leftInset -
-                                rightInset -
-                                wrapFitInset * scale,
+                            textSpan - leftInset - rightInset - scale,
                           )
                         : null,
                     wrappedCenterTopBaseline:

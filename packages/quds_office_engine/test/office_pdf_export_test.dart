@@ -8662,29 +8662,34 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    final label = '1/2,${'1' * 60}';
     final metrics = FontMetrics(font: face, fontSizePoints: 11);
-    final labelWidth = label.runes.fold<int>(
-      0,
-      (width, cp) => width + metrics.characterWidth(cp).round(),
-    );
-    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
-      ..pageSetup = SmlPageSetup(paperSize: 9)
-      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
-      ..setColumnWidth(0, (labelWidth + 4) * 4 / 3)
-      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(45));
-    sheet.cellA1('A1')
-      ..value = label
-      ..wrapText = true;
-    final pdf = PdfFile.open(
-      OfficePrint.workbook(
-        SmlWorkbook(sheets: [sheet], styles: styles),
-        fonts: OfficeFontSet(
-          faces: [OfficeFontFace(family: 'Calibri', font: face)],
+    for (final (separator, padding, lines) in [(',', 4, 2), (':', 5, 1)]) {
+      final label = '1/2$separator${'1' * 60}';
+      final labelWidth = label.runes.fold<int>(
+        0,
+        (width, cp) => width + metrics.characterWidth(cp).round(),
+      );
+      final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..setColumnWidth(0, (labelWidth + padding) * 4 / 3)
+        ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(45));
+      sheet.cellA1('A1')
+        ..value = label
+        ..wrapText = true;
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          fonts: OfficeFontSet(
+            faces: [OfficeFontFace(family: 'Calibri', font: face)],
+          ),
         ),
-      ),
-    );
-    expect(pdf.displayList(0).runs.map((run) => run.y).toSet(), hasLength(2));
+      );
+      expect(
+        pdf.displayList(0).runs.map((run) => run.y).toSet(),
+        hasLength(lines),
+      );
+    }
   });
 
   test('Carlito print grid uses a five-point inset for a final Arial line', () {
