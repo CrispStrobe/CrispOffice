@@ -102,6 +102,43 @@ void main() {
     },
   );
 
+  test('bounded sync leaves ordinary header enumeration unchanged', () async {
+    final message = _message();
+    final fixture = ImapFixture(
+      uidNext: 15001,
+      messages: {for (var uid = 12001; uid <= 15000; uid++) uid: message},
+    );
+    final provider = fixture.provider(
+      limits: const MailTransportLimits(boundedSyncDiscovery: true),
+    );
+    final sync = _page(await _pull(fixture, provider: provider));
+    expect(sync.upserts, isEmpty);
+    expect(sync.imapRange!.lastUid, 2048);
+    final headers = await provider.fetchHeaders(
+      fixture.mailbox,
+      limit: 2,
+      lease: _lease(fixture),
+    );
+    final page = (headers as MailSuccess<MailHeaderPage>).value;
+    expect(
+      page.messages.map((record) => (record.remote as MailImapIdentity).uid),
+      [12001, 12002],
+    );
+  });
+
+  test('bounded sync can cross large gaps in a small mail folder', () async {
+    final fixture = ImapFixture(
+      uidNext: 0xffffffff,
+      messages: {1: _message(), 0xfffffffe: _message()},
+    );
+    final provider = fixture.provider(
+      limits: const MailTransportLimits(boundedSyncDiscovery: true),
+    );
+    final page = _page(await _pull(fixture, provider: provider));
+    expect(_uids(page), [1, 0xfffffffe]);
+    expect(page.hasMore, isFalse);
+  });
+
   test(
     'sparse unordered discovery pages near the 32-bit UID ceiling',
     () async {
