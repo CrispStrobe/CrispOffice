@@ -136,6 +136,8 @@ final class _Provider extends Fake
         throw StateError('History request exceeded its fixture scope.');
       }
       cursors.add(cursor);
+      syncLease = lease;
+      if (syncGate case final gate?) return gate.future;
       return MailSuccess(switch (cursor?.value) {
         null => page('page-1', number: 2, more: true),
         'page-1' => page('page-2', number: 3),
