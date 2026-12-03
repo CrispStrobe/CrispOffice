@@ -2532,13 +2532,17 @@ abstract final class OfficePdfExport {
           stored <= 17.25 &&
           cells.values.every(
             (cell) =>
+                (!cell.hasContent &&
+                    stored == 15.75 &&
+                    hasThickBorder &&
+                    setup.importedWithoutPageSetup) ||
                 cell.fontSize <= 11 &&
-                (!cell.hasContent ||
-                    (!wraps(cell, cell.asString) &&
-                        (cell.richString?.runs.every(
-                              (run) => (run.size ?? cell.fontSize) <= 11,
-                            ) ??
-                            true))),
+                    (!cell.hasContent ||
+                        (!wraps(cell, cell.asString) &&
+                            (cell.richString?.runs.every(
+                                  (run) => (run.size ?? cell.fontSize) <= 11,
+                                ) ??
+                                true))),
           ) &&
           (hasThickBorder ||
               cells.values.any(
@@ -3562,6 +3566,36 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (nativeCalibriPrintRows &&
+          automaticHeight &&
+          (points - 15.6).abs() < 1e-8 &&
+          sheet.rows[row]?.nativeBaselineDescentPx != null &&
+          sheet.rows[row]!.cells.values.every((cell) {
+            if (!cell.hasContent) return cell.fontSize <= 12;
+            final col = cell.ref.col;
+            final shown = _sheetDisplay(book, sheet, cell);
+            return col >= minCol &&
+                col <= maxCol &&
+                cell.fontSize == 12 &&
+                book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                    'calibri' &&
+                book.styles?.verticalAlignAt(cell.styleIndex) ==
+                    SmlVAlign.center &&
+                cell.richString == null &&
+                !shown.text.contains('\n') &&
+                worksheetRunWidth(
+                      plainLabelRun(
+                        cell,
+                        shown.text,
+                        cell.fontSize,
+                        shown.color,
+                      ),
+                      1,
+                    ) <=
+                    colPts[col - minCol] - 4;
+          })) {
+        return 15;
+      }
       if (cachedCalibriPortraitFitRows &&
           automaticHeight &&
           sheet.rows[row]?.nativeBaselineDescentPx != null) {
@@ -5185,10 +5219,21 @@ abstract final class OfficePdfExport {
             // Excel reserves a bottom inset for the tallest font in the row.
             // Formatting on empty cells and cells on other page bands counts.
             final double rowFontSize = authoredRows
-                ? sheet.rows[r]?.cells.values.fold<double>(
-                        0,
-                        (largest, cell) => math.max(largest, cell.fontSize),
-                      ) ??
+                ? sheet.rows[r]?.cells.values.fold<double>(0, (largest, cell) {
+                        // An oversized empty style can coexist with a
+                        // shorter inferred native grid. Its font does
+                        // not lift the baseline of visible cell text.
+                        if (native15PointCalibriGrid &&
+                            setup.importedWithoutPageSetup &&
+                            cell.fontSize * scale > h) {
+                          final merge = sheet.mergeAtRef(cell.ref);
+                          if (!cell.hasContent ||
+                              (merge != null && merge.r1 > merge.r0)) {
+                            return largest;
+                          }
+                        }
+                        return math.max(largest, cell.fontSize);
+                      }) ??
                       0
                 : 0;
             final double rowBottomInset =
@@ -5326,6 +5371,46 @@ abstract final class OfficePdfExport {
                   ? scaledSize
                   : math.max(4.0, scaledSize);
               final cellWrap = wraps(stored, shown.text);
+              final rotation = book.styles?.textRotationAt(stored.styleIndex);
+              if (rotation != null &&
+                  rotation != 0 &&
+                  !cellWrap &&
+                  stored.horizontalAlign == SmlHAlign.center &&
+                  book.styles?.verticalAlignAt(stored.styleIndex) ==
+                      SmlVAlign.center &&
+                  stored.richString == null) {
+                final run = plainLabelRun(
+                  stored,
+                  shown.text,
+                  size,
+                  conditional.fontRgb ?? shown.color,
+                );
+                final width = worksheetRunWidth(run, scale);
+                final centerX = x + spanW / 2;
+                final centerY = y + spanH / 2;
+                sink.canvas.save();
+                clipToBand();
+                sink.canvas.clipRect(x, clipTop, spanW, clipBottom - clipTop);
+                sink.canvas.rotateAround(
+                  centerX,
+                  centerY,
+                  -rotation.toDouble(),
+                );
+                sink.drawText(
+                  run.text,
+                  centerX - width / 2,
+                  centerY + size * .325,
+                  run.size,
+                  run.color,
+                  family: run.family,
+                  bold: run.bold,
+                  italic: run.italic,
+                  wrapText: false,
+                  nativeScale: authoredRows ? scale : null,
+                );
+                sink.canvas.restore();
+                continue;
+              }
               // A leading accounting fill keeps the amount in one line and
               // pushes it to the trailing edge of a left-aligned cell.
               final leadingNumberFill =
@@ -6556,6 +6641,20 @@ abstract final class OfficePdfExport {
                       stored.fontBold &&
                       spanW < 5 * size &&
                       styles?.bordersAt(stored.styleIndex)?.right != null;
+                  final unbrokenCalibriWrap =
+                      native15PointCalibriGrid &&
+                      scale == 1 &&
+                      native &&
+                      wrap &&
+                      !setup.importedWithoutPageSetup &&
+                      textVertical == SmlVAlign.bottom &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      spanW > 30 * size &&
+                      rich.isEmpty &&
+                      shown.text.contains('/') &&
+                      !shown.text.contains(' ') &&
+                      !shown.text.contains('\n');
                   // A capped rich paragraph can wrap beyond its printed
                   // height. Keep the top inset while its final lines clip.
                   final leadingBlankOrigin =
@@ -6611,10 +6710,14 @@ abstract final class OfficePdfExport {
                         inheritedArialCenter ||
                             borderedArialWrap ||
                             narrowArialHeading ||
-                            compactCalibriCaption
+                            compactCalibriCaption ||
+                            unbrokenCalibriWrap
                         ? math.max(
                             1.0,
-                            textSpan - leftInset - rightInset - scale,
+                            textSpan -
+                                leftInset -
+                                rightInset -
+                                (unbrokenCalibriWrap ? 3 : 1) * scale,
                           )
                         : null,
                     wrappedCenterTopBaseline:

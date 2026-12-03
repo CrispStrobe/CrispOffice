@@ -74,6 +74,7 @@ class SmlStyleSheet {
   final List<SmlCellBorders> _borders = [];
   final List<int> _cellXfsBorderIds = [];
   final List<String?> _verticalAlignments = [];
+  final List<int> _textRotations = [];
   final List<bool> _horizontalJustification = [];
   final List<int> _indentations = [];
 
@@ -459,6 +460,15 @@ class SmlStyleSheet {
         appliedAlignment != null &&
             _attribute(appliedAlignment, 'horizontal') == 'justify',
       );
+      final rotation = appliedAlignment == null
+          ? 0
+          : int.tryParse(_attribute(appliedAlignment, 'textRotation') ?? '') ??
+                0;
+      sheet._textRotations.add(switch (rotation) {
+        >= 0 && <= 90 => rotation,
+        > 90 && <= 180 => 90 - rotation,
+        _ => 0,
+      });
       sheet._verticalAlignments.add(
         usesDirect
             ? vertical(alignment)
@@ -724,6 +734,17 @@ class SmlStyleSheet {
       index = base;
     }
     return index < 0 ? null : _verticalAlignments[index];
+  }
+
+  /// The signed angle of the worksheet label, positive counterclockwise.
+  int textRotationAt(int styleIndex) {
+    var index = styleIndex;
+    while (index >= _textRotations.length) {
+      final base = _xfBases[index];
+      if (base == null) return 0;
+      index = base;
+    }
+    return index < 0 ? 0 : _textRotations[index];
   }
 
   /// Authored cell indent in three-space levels.

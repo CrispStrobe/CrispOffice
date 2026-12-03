@@ -4825,6 +4825,42 @@ void main() {
     expect(marks.last.y - marks.first.y, closeTo(15 * scale, .001));
   });
 
+  test('worksheet PDF rotates a centered merged label', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <cellStyleXfs count="1"><xf><alignment textRotation="90"/></xf></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" textRotation="90"/>
+    </xf>
+    <xf xfId="0" applyAlignment="0"><alignment textRotation="180"/></xf>
+  </cellXfs>
+</styleSheet>''');
+    expect(styles.textRotationAt(0), 90);
+    expect(styles.textRotationAt(1), 90);
+    final sheet = SmlWorksheet(name: 'Rotated', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 100)
+      ..setRowHeight(0, 45)
+      ..setRowHeight(1, 45);
+    sheet.merges.add(SmlMerge.parse('A1:A2'));
+    sheet.cellA1('A1')
+      ..value = 'Up'
+      ..horizontalAlign = SmlHAlign.center;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    expect(marks.map((mark) => mark.text).join(), 'Up');
+    expect(
+      marks.map((mark) => mark.angle),
+      everyElement(closeTo(-1.5708, .01)),
+    );
+  });
+
   test('wide landscape fit uses the inherited Arial row pitch', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
