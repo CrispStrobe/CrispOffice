@@ -13,6 +13,7 @@ abstract final class PaintPdfDisplayList {
     Canvas canvas,
     PdfDisplayList list, {
     ui.Image? Function(Uint8List bytes, bool jpeg)? decodeImage,
+    ui.Image? Function(PdfDrawImage image)? resolveImage,
   }) {
     for (final PdfPaintOp op in list.ops) {
       switch (op) {
@@ -152,6 +153,7 @@ abstract final class PaintPdfDisplayList {
                       );
             painter.paint(canvas, Offset(x, baselineY));
           }
+          painter.dispose();
         case PdfDrawImage(
           :final double x,
           :final double y,
@@ -165,7 +167,7 @@ abstract final class PaintPdfDisplayList {
           final Rect rect = Rect.fromLTWH(x, y, width, height);
           final ui.Image? image = placeholder
               ? null
-              : decodeImage?.call(bytes, jpeg);
+              : resolveImage?.call(op) ?? decodeImage?.call(bytes, jpeg);
           if (image != null) {
             canvas.drawImageRect(
               image,

@@ -9,6 +9,18 @@ import '../cos/pdf_open_error.dart';
 import 'pdf_password_prep.dart';
 import 'pdf_rc4.dart';
 
+/// Printing allowed by the opened PDF's standard security permissions.
+enum PdfPrintQuality {
+  /// The document forbids printing.
+  denied,
+
+  /// Printing may reproduce only a low-resolution page image.
+  lowResolution,
+
+  /// Printing may preserve the original page content at full fidelity.
+  full,
+}
+
 /// ISO 32000-1 §7.6 Standard security handler (Rev 2–4, plus Rev 5/6 AES-256).
 class PdfSecurity {
   /// PdfSecurity API.
@@ -48,6 +60,14 @@ class PdfSecurity {
   /// Whether printing at full fidelity is permitted.
   bool get canPrintHighQuality =>
       canPrint && (revision < 3 || permissions & (1 << 11) != 0);
+
+  /// The print permission as a single mutually exclusive value.
+  PdfPrintQuality get printQuality {
+    if (!canPrint) return PdfPrintQuality.denied;
+    return canPrintHighQuality
+        ? PdfPrintQuality.full
+        : PdfPrintQuality.lowResolution;
+  }
 
   /// canModify API.
   bool get canModify => permissions & 8 != 0;

@@ -100,7 +100,7 @@ crash. The page still paints everything else.
 | Standard security handler, Rev 2–4 (RC4 / AES-128) | P6.1 | Password open in Studio and the engine |
 | AES-256 (Rev 5/6, Acrobat X+ / PDF 2.0) | P6.3 / P6.6 | Password open, Unicode preparation, Revision 6 permission validation, and cleartext metadata |
 | Empty user password / owner-only | P6.1 | Studio opens automatically when the empty user password is accepted |
-| Permissions flags (print, copy, modify, annotate) | P6.1 | Studio checks copying and full-quality printing. Encrypted documents are read-only until encrypted writing is supported |
+| Permissions flags (print, copy, modify, annotate) | P6.1 | Studio checks copying and distinguishes no printing, low-resolution printing, and full-quality printing. Encrypted documents are read-only until encrypted writing is supported |
 | Public-key (PKCS#7) encryption | Later | Typed unsupported |
 | Write encryption of a new or incremental file | P6.6 | Optional; not required for annotation save if the source was unencrypted |
 | Certificate / custom handlers | Out | |
@@ -111,10 +111,16 @@ Open an encrypted PDF normally. A password prompt stays open after an
 incorrect attempt and can be canceled to return to the previous work.
 **Save As** preserves the encrypted bytes. **Document properties → Details**
 shows the security revision and the document's declared restrictions.
-The print path creates an in-memory vector spool only when full-quality
-printing is allowed. Low-resolution-only printing remains open.
-The engine's Revision 6 fixtures include independently generated qpdf
-user, owner, empty, Unicode, and wrong-password cases.
+**File → Print…** respects the PDF's printing permission. With low-resolution
+permission, choose the pages in preview and send an image-only job at up to
+150 DPI. The raster uses the page's rotated crop and physical dimensions,
+including /UserUnit. Print-layer usage and printable annotation appearances
+are applied to the preview and job. Preparation can be stopped between pages.
+The spool contains page images and generic job metadata. **Save As** keeps
+the original encryption. The vector spool requires full-quality permission.
+Independently generated qpdf fixtures cover all three print permissions,
+including a rotated, cropped, two-page low-resolution PDF.
+[Adobe Acrobat printing permissions](https://helpx.adobe.com/acrobat/desktop/protect-documents/protect-with-passwords/restrict-printing-editing-and-copying-pdfs.html)
 [ISO 32000-2 encryption corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause07.html)
 
 ### 3.4 Graphics and text (ISO 32000-1 §8–9)
@@ -469,8 +475,11 @@ certification, and unreadable metadata may make the dialog read-only.
 - `OfficePrint` for PDF: page range, copies
 - Default: replay display lists through the **existing writer** (new
   `OfficePdfExport.pdfFile`) so print looks like the viewer
-- Optional pass-through of original bytes when the range is the full
-  document and no annotation overlay is pending (P6.3+)
+- Pass through unencrypted PDF bytes for full-document output at original
+  settings.
+- Prepare restricted jobs as opaque images up to 150 DPI. Keep interpretation
+  and compression in one desktop worker and rasterize one page at a time.
+  Send the completed spool to the system print panel.
 
 ### 6.7 Save
 
@@ -866,7 +875,7 @@ such as whether tag order matches the intended reading order needs review.
 - Validate reading order on more real-world and primarily image PDFs.
 - Author and repair PDF tags, including accessible alternatives and roles.
 - AES-256 Revision 6 password opening qualified against qpdf fixtures.
-- Add low-resolution printing for encrypted PDFs that permit only that mode.
+- Low-resolution printing for protected PDFs through a bounded raster spool. Qualify print color management and physical printer behavior on representative hardware.
 - Optional write encryption
 - Signature **verify**; visual Sig field
 **File or Review → Redact PDF…** opens the redaction review for an

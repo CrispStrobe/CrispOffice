@@ -61,6 +61,7 @@ import 'studio_pdf_reading_pane.dart';
 import 'studio_pdf_redacted_copy.dart';
 import 'studio_pdf_redaction_dialog.dart';
 import 'studio_pdf_redaction_marks.dart';
+import 'studio_pdf_restricted_print.dart';
 import 'studio_ocr_model.dart';
 import 'studio_pdf_tools.dart';
 import 'studio_pdf_surface.dart';
@@ -1863,7 +1864,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           label: _t('Print…', 'Drucken…', 'طباعة…'),
           icon: Icons.print_outlined,
           shortcut: _menuBinding('file.print'),
-          onSelected: hasFile ? _printFile : null,
+          onSelected: hasFile && _canPrintActive ? _printFile : null,
         ),
         StudioMenuAction(
           id: 'export-pdf',
@@ -5436,7 +5437,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.print_outlined,
             _t('Print…', 'Drucken…', 'طباعة…'),
-            _fileActionsAvailable ? _printFile : null,
+            _fileActionsAvailable && _canPrintActive ? _printFile : null,
           ),
           _cmd(
             Icons.picture_as_pdf_outlined,
@@ -9837,6 +9838,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Future<void> _printFile() => _showPrintOutput(printing: true);
 
+  bool get _canPrintActive =>
+      _app != SuiteApp.pdf || _pdf.file?.printQuality != PdfPrintQuality.denied;
+
   bool _printOutputOpen = false;
 
   Future<void> _showPrintOutput({required bool printing}) async {
@@ -9856,12 +9860,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         );
         return;
       }
-      if (printing && pdf?.permissions?.canPrintHighQuality == false) {
+      if (printing && pdf?.printQuality == PdfPrintQuality.denied) {
         _toast(
           _t(
-            'This PDF restricts full-quality printing.',
-            'Diese PDF-Datei schränkt den Druck in voller Qualität ein.',
-            'ملف PDF هذا يقيّد الطباعة بالجودة الكاملة.',
+            'This PDF does not allow printing.',
+            'Diese PDF-Datei erlaubt keinen Druck.',
+            'لا يسمح ملف PDF هذا بالطباعة.',
           ),
         );
         return;
@@ -9871,7 +9875,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         SuiteApp.word => _word.document,
         SuiteApp.excel => _sheet.workbook,
         SuiteApp.powerpoint => _slides.presentation,
-        SuiteApp.pdf => await _pdf.saveBytesAsync(),
+        SuiteApp.pdf =>
+          pdf?.encrypted == true
+              ? pdf!.originalBytes
+              : await _pdf.saveBytesAsync(),
       };
       if (!mounted) return;
       final source = StudioPrintSource(
@@ -9883,8 +9890,15 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       );
       final output = await showDialog<StudioPrintResult>(
         context: context,
-        builder: (context) =>
-            StudioPrintDialog(source: source, printing: printing, t: _t),
+        builder: (context) => StudioPrintDialog(
+          source: source,
+          printing: printing,
+          prepareRestrictedPrint:
+              printing && pdf?.printQuality == PdfPrintQuality.lowResolution
+              ? studioPrepareRestrictedPdfPrint
+              : null,
+          t: _t,
+        ),
       );
       if (output == null || !mounted) return;
       if (printing) {

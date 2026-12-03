@@ -28,8 +28,14 @@ class PdfInterpreter {
   static const int maxImagePixels = 32 * 1024 * 1024;
 
   /// PdfInterpreter API.
-  PdfInterpreter(this.store, {this.maxFormDepth = 32, List<PdfLayer>? layers})
-    : layers = layers ?? const <PdfLayer>[];
+  PdfInterpreter(
+    this.store, {
+    this.maxFormDepth = 32,
+    List<PdfLayer>? layers,
+    this.printing = false,
+    Map<int, bool>? layerStates,
+  }) : _layerStatesOverride = layerStates,
+       layers = layers ?? const <PdfLayer>[];
 
   /// store API.
   final PdfCosStore store;
@@ -68,9 +74,14 @@ class PdfInterpreter {
   /// Optional content groups from the catalog (visibility at interpret time).
   final List<PdfLayer> layers;
 
-  late final _layerStates = {
-    for (final layer in layers) ?layer.objectId: layer.visible,
-  };
+  /// Whether annotation appearances follow their print flags.
+  final bool printing;
+
+  final Map<int, bool>? _layerStatesOverride;
+
+  late final _layerStates =
+      _layerStatesOverride ??
+      {for (final layer in layers) ?layer.objectId: layer.visible};
 
   bool _visible(PdfCos? optionalContent) =>
       optionalContent == null ||
@@ -113,6 +124,12 @@ class PdfInterpreter {
       final PdfCosDict? dict = store.asDict(item);
       if (dict == null || !_visible(dict['OC'])) {
         continue;
+      }
+      if (printing) {
+        final flags = pdfCosInt(store.deref(dict['F'])) ?? 0;
+        // Hidden suppresses both viewing and printing. NoView applies to the
+        // viewer only, so a printable NoView annotation still has a plate.
+        if ((flags & 4) == 0 || (flags & 2) != 0) continue;
       }
       final PdfCosStream? form = _annotAppearance(dict);
       if (form == null) {

@@ -1,6 +1,7 @@
-These are synthetic one-page copies of `source.pdf`, generated locally with
-qpdf 12.3.2 and verified by `qpdf --check` with their test passwords. For
-example, use this command to reproduce the passwordless Revision 6 fixture.
+These synthetic fixtures were generated locally with qpdf 12.3.2 and verified
+by `qpdf --check` with their test passwords. The security fixtures use
+`source.pdf` except for the two-page printing geometry case. To reproduce the
+passwordless Revision 6 fixture from `source.pdf`, run
 
 ```sh
 qpdf --encrypt '' 'owner password' 256 --print=low --modify=none \
@@ -16,6 +17,7 @@ All credentials are fixture values.
 | r4.pdf | legacy | legacy owner | 128-bit AES, low-resolution printing |
 | r5.pdf | user password | legacy owner | 256-bit, force R5 |
 | r6-empty.pdf | empty | owner password | low-resolution printing, no edits or copying, clear XMP |
+| r6-low-geometry.pdf | empty | owner password | two synthetic pages with offset crops, rotation and `/UserUnit`; low-resolution printing, no edits or copying |
 | r6-unicode.pdf | Rätsel-北 | ägare-京都 | printing and editing disabled |
 | r6-normalized.pdf | pass café IX | second owner | full-resolution printing |
 | r6-literal.pdf | e + U+0301 followed by 124 lowercase x characters | literal owner | used to verify literal UTF‑8 and the 127-byte boundary |

@@ -22,6 +22,7 @@ export 'src/embed/pdf_controller.dart';
 export 'src/embed/pdf_editors.dart';
 export 'src/embed/pdf_viewer_options.dart';
 export 'src/editor_pdf/pdf_find.dart';
+export 'src/editor_pdf/pdf_low_resolution_print_raster.dart';
 export 'src/editor_pdf/pdf_page_layout.dart';
 export 'src/editor_pdf/pdf_page_thumb.dart';
 export 'src/editor_pdf/pdf_text_selection.dart';

@@ -615,11 +615,25 @@ class PdfFile {
   }
 
   /// displayList API.
-  PdfDisplayList displayList(int pageIndex) {
+  PdfDisplayList displayList(int pageIndex) =>
+      _displayList(pageIndex, printing: false);
+
+  /// Paint operations for a permitted print job. Applies printable
+  /// annotation flags and the default configuration's print usage rules.
+  PdfDisplayList printDisplayList(int pageIndex) {
+    if (printQuality == PdfPrintQuality.denied || redactions.isNotEmpty) {
+      throw UnsupportedError('This PDF does not permit printing');
+    }
+    RangeError.checkValidIndex(pageIndex, _pages, 'pageIndex');
+    return _displayList(pageIndex, printing: true);
+  }
+
+  PdfDisplayList _displayList(int pageIndex, {required bool printing}) {
     final index = pageIndex.clamp(0, _pages.length - 1);
     final PdfPageRec rec = _pages[index];
     final List<PdfHotspot> spots = <PdfHotspot>[
-      for (final PdfAnnot annot in annotsOn(index))
+      for (final PdfAnnot annot
+          in printing ? const <PdfAnnot>[] : annotsOn(index))
         if (annot.uri != null ||
             annot.goToPage != null ||
             annot.layerAction != null)
@@ -653,6 +667,8 @@ class PdfFile {
       return PdfInterpreter(
         preview,
         layers: layers,
+        printing: printing,
+        layerStates: printing ? _printLayerStates() : null,
       ).interpret(page: rec.info, pageDict: rec.dict, hotspots: spots);
     } on Exception catch (error) {
       return PdfDisplayList(
@@ -666,6 +682,41 @@ class PdfFile {
             : const {PdfPageRenderIssue.interpreterFailure},
       );
     }
+  }
+
+  Map<int, bool> _printLayerStates() {
+    final states = {for (final layer in layers) ?layer.objectId: layer.visible};
+    if (states.isEmpty) return states;
+    final catalog = store.asDict(store.xref.trailer['Root']);
+    final properties = store.asDict(catalog?['OCProperties']);
+    final config = store.asDict(properties?['D']);
+    final applications = store.asArray(config?['AS'])?.items ?? const [];
+    for (final item in applications) {
+      final application = store.asDict(item);
+      if (pdfCosName(store.deref(application?['Event'])) != 'Print' ||
+          !(store
+                  .asArray(application?['Category'])
+                  ?.items
+                  .any((value) => pdfCosName(store.deref(value)) == 'Print') ??
+              false)) {
+        continue;
+      }
+      final configured = application?['OCGs'];
+      final groups =
+          store.asArray(configured)?.items ??
+          (configured == null
+              ? store.asArray(properties?['OCGs'])?.items ?? const <PdfCos>[]
+              : const <PdfCos>[]);
+      for (final group in groups) {
+        if (group is! PdfCosRef || !states.containsKey(group.id)) continue;
+        final dictionary = store.asDict(group);
+        final usage = store.asDict(dictionary?['Usage']);
+        final print = store.asDict(usage?['Print']);
+        final state = pdfCosName(store.deref(print?['PrintState']));
+        if (state == 'ON' || state == 'OFF') states[group.id] = state == 'ON';
+      }
+    }
+    return states;
   }
 
   /// displayLists API.
@@ -1083,9 +1134,14 @@ class PdfFile {
     return PdfPageGraft.write(_pageSlots(indices));
   }
 
+  /// Printing allowed by the document's security handler.
+  PdfPrintQuality get printQuality =>
+      permissions?.printQuality ??
+      (encrypted ? PdfPrintQuality.denied : PdfPrintQuality.full);
+
   /// Prepares an in-memory PDF for a full-quality print job.
   Uint8List printPages(List<int> indices) {
-    if (permissions?.canPrintHighQuality == false) {
+    if (printQuality != PdfPrintQuality.full) {
       throw UnsupportedError('PDF permissions forbid full-quality printing');
     }
     if (encrypted) {
