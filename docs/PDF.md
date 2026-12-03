@@ -640,9 +640,10 @@ boxes and visible PDFKit appearances over white, and writes an image-page
 PDF/A-2b at up to 150 dpi. Each output page keeps its physical crop dimensions.
 **Keep selectable text** is on by default. It adds an invisible Unicode layer
 using PDFKit's visible crop selections and their estimated word positions.
-Text intersecting a redaction annotation is omitted from this layer. Apply
-redactions in the source before exporting a visual copy. **Keep links and
-bookmarks** is also on by default. It preserves visible HTTP and HTTPS links,
+Text intersecting a redaction annotation is omitted from this layer. To
+archive a redacted document, first use **Redact PDF…** and open the resulting
+copy as the input for PDF/A export. **Keep links and bookmarks** is also on
+by default. It preserves visible HTTP and HTTPS links,
 resolvable links to pages in the same file, and the bookmark hierarchy with
 its internal destinations. Link areas and bookmark positions follow the
 rotated crop boxes. Links intersecting redaction annotations are omitted.
