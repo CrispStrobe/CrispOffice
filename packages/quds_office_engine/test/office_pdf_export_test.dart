@@ -7804,6 +7804,73 @@ void main() {
     expect(underlay!.start, lessThan(clip!.start));
   });
 
+  test('centered native print measures a Western label with an LRM', () {
+    const family = 'Arial';
+    const plain = 'P555-555-555';
+    const marked = 'P555-\u200E555-555';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Bold.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><b/><sz val="10"/><name val="$family"/></font></fonts>
+  <cellXfs count="1">
+    <xf fontId="0" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+  </cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:A2')
+      ..setColumnWidth(0, 180);
+    for (final (row, label) in [plain, marked].indexed) {
+      sheet.setRowHeight(row, 30);
+      sheet.cell(SmlCellRef(0, row))
+        ..value = label
+        ..fontSize = 10
+        ..fontBold = true
+        ..horizontalAlign = SmlHAlign.center;
+    }
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = OfficePrint.workbook(
+      book,
+      fonts: OfficeFontSet(
+        faces: [OfficeFontFace(font: face, family: family, weight: 700)],
+      ),
+    );
+    final rows = <double, List<double>>{};
+    final matrices = RegExp(r'1 0 0 -1 ([\d.]+) ([\d.]+) Tm');
+    for (final match in matrices.allMatches(_inflated(pdf).join())) {
+      final x = double.parse(match[1]!);
+      final y = double.parse(match[2]!);
+      (rows[y] ??= []).add(x);
+    }
+    final [unmarked, directionMarked] = rows.values.toList();
+    expect(
+      (unmarked.length, directionMarked.length),
+      (plain.length, plain.length),
+    );
+
+    final metrics = FontMetrics(font: face, fontSizePoints: 10);
+    final gridWidth = plain.runes.fold(
+      0,
+      (width, cp) => width + metrics.characterWidth(cp).round(),
+    );
+    final offset = (gridWidth - metrics.measureText(plain)) / 2;
+    expect(directionMarked.first - unmarked.first, closeTo(offset, 0.001));
+    for (var i = 1; i < plain.length; i++) {
+      expect(directionMarked[i] - unmarked[i], closeTo(offset, 0.001));
+    }
+    expect(book.firstSheet.cellA1('A2').value, marked);
+  });
+
   test('centered Aptos uses whole-point print advances', () {
     final face = SfntFont.parse(
       File(

@@ -2067,20 +2067,41 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.landscapeOverride == null;
-    double centeredLineFeedInset(
+    double centeredPrintWidth(
       SmlCell cell,
       _SheetLabelRun run,
       double scale,
+      double gridWidth,
     ) {
-      if (!nativeCustomArialGrid ||
-          run.family?.toLowerCase() != 'arial' ||
-          cell.value is! String) {
-        return 0;
+      if (cell.value is! String) return gridWidth;
+      final source = cell.asString;
+      // Excel measures a centered Western label containing a left-to-right
+      // mark with the face's fractional advances, then paints it on the
+      // whole-point grid. The invisible mark does not contribute any width.
+      final hasLeftToRightMark =
+          source.contains('\u200E') && !run.text.contains('\u200E');
+      final alignmentWidth = hasLeftToRightMark
+          ? run.text.runes.fold<double>(
+              0,
+              (width, cp) =>
+                  width +
+                  pack.widthOf(
+                    cp,
+                    run.size,
+                    family: run.family,
+                    weight: run.bold ? 700 : 400,
+                    italic: run.italic,
+                  ),
+            )
+          : gridWidth;
+      if (!nativeCustomArialGrid || run.family?.toLowerCase() != 'arial') {
+        return alignmentWidth;
       }
       // The unwrapped label paints without its line breaks. Excel counts
       // their space advances when locating the center of the original text.
-      final breaks = '\n'.allMatches(cell.asString).length;
-      return breaks == 0 ? 0 : breaks * worksheetGlyphAdvance(run, 0x20, scale);
+      final breaks = '\n'.allMatches(source).length;
+      return alignmentWidth +
+          (breaks == 0 ? 0 : breaks * worksheetGlyphAdvance(run, 0x20, scale));
     }
 
     final scaledArial10Grid =
@@ -4001,7 +4022,7 @@ abstract final class OfficePdfExport {
         final size = cell.fontSize * scale;
         final run = plainLabelRun(cell, shown.text, size, shown.color);
         final width = worksheetRunWidth(run, scale);
-        final alignmentWidth = width + centeredLineFeedInset(cell, run, scale);
+        final alignmentWidth = centeredPrintWidth(cell, run, scale, width);
         final local = ref.col - minCol;
         final insets = textFormatInsets(cell, size, scale);
         final leftEdge =
@@ -5117,8 +5138,12 @@ abstract final class OfficePdfExport {
                   shown.color,
                 );
                 final labelWidth = worksheetRunWidth(run, scale);
-                final alignmentWidth =
-                    labelWidth + centeredLineFeedInset(stored, run, scale);
+                final alignmentWidth = centeredPrintWidth(
+                  stored,
+                  run,
+                  scale,
+                  labelWidth,
+                );
                 final leftEdge =
                     x +
                     (spanW - alignmentWidth + leadingIndent - trailingIndent) /
@@ -5368,13 +5393,13 @@ abstract final class OfficePdfExport {
                       }
                     }
                   }
-                  final alignmentInset =
+                  final alignmentWidth =
                       nativePlain &&
                           shown.number == null &&
                           align == _TextAlign.center
-                      ? centeredLineFeedInset(stored, runs.single, scale)
-                      : 0.0;
-                  final slack = available - width - alignmentInset;
+                      ? centeredPrintWidth(stored, runs.single, scale, width)
+                      : width;
+                  final slack = available - alignmentWidth;
                   var runX =
                       x +
                       padding +
