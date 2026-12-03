@@ -2256,6 +2256,17 @@ abstract final class OfficePdfExport {
         : options.fitOverride == true
         ? 1
         : setup?.fitToHeight ?? 1;
+    final widthFittedArialGrid =
+        nativeFittedArialRows &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        gridDefault == 13 &&
+        fitWidth == 1 &&
+        setup.fitToHeight == 0 &&
+        !rtl &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        options.landscapeOverride == null &&
+        options.scalePercentOverride == null &&
+        sheet.rows.values.any((row) => row.nativeBaselineDescentPx != null);
     final fittedCalibriLandscape =
         native15PointCalibriGrid &&
         authoredFit &&
@@ -3498,6 +3509,11 @@ abstract final class OfficePdfExport {
       final points = projectCachedHeight
           ? ((pixels + 1e-9).floor() * 0.7 - 0.5 - 1e-9).ceilToDouble()
           : _sheetPxToPt(pixels);
+      if (widthFittedArialGrid && explicitHeight && pixels > 0) {
+        // This print grid keeps the saved line wrapping in explicit row
+        // heights. Truncate each screen row before applying the page scale.
+        return (points + 1e-9).floorToDouble();
+      }
       if (nativeCustomArialGrid && pixels > 0) {
         // This fixed row grid has a 15-point print pitch. Its imported
         // automatic heights already include the native wrapped row layout.
@@ -3831,9 +3847,13 @@ abstract final class OfficePdfExport {
         colPts.where((width) => width > usableW).take(2).length == 2;
     // This fitted grid uses the same whole-point width for scale, page
     // packing and clipping. The paper itself retains its physical size.
-    final double fittedPageWidth = singlePageArialLandscapeFit
-        ? pageW.roundToDouble() - left.floor() - right.floor() - gutter
-        : usableW;
+    final double fittedPageWidth = switch (true) {
+      _ when singlePageArialLandscapeFit =>
+        pageW.roundToDouble() - left.floor() - right.floor() - gutter,
+      _ when widthFittedArialGrid =>
+        pageW.floorToDouble() - left.floor() - right.floor() - gutter,
+      _ => usableW,
+    };
     final double usableH =
         pageH - top - bottom - band - (setup == null ? 16 : 0);
     var scale = fixedPrintPercent.clamp(10, 400) / 100;
@@ -3873,7 +3893,8 @@ abstract final class OfficePdfExport {
             : usableW;
         final width = switch (options.fitOverride) {
           true => usableW - 0.01,
-          null when singlePageArialLandscapeFit => fittedPageWidth,
+          null when singlePageArialLandscapeFit || widthFittedArialGrid =>
+            fittedPageWidth,
           null when fittedArialPortraitGrid => usableW,
           null when authoredFit && fitHeight > 0 => math.max(
             0.0,
@@ -3893,6 +3914,7 @@ abstract final class OfficePdfExport {
       if (authoredFit &&
           (fitHeight > 0 ||
               arial12Grid ||
+              widthFittedArialGrid ||
               snapWidthFitOrigin ||
               fitInferredOversizedColumns)) {
         // Excel rounds down authored fits constrained on both axes, and
@@ -4761,6 +4783,8 @@ abstract final class OfficePdfExport {
           } else if (fittedHelveticaGrid) {
             // Snap the fitted origin inside the margin in unscaled points.
             printLeft = ((left / scale + 1e-9).floor() + 1) * scale;
+          } else if (widthFittedArialGrid) {
+            printLeft = (left.floor() / scale + 1e-9).floor() * scale;
           } else if (snapScaledArialOrigin || singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (scaledCompactCalibriRows ||
@@ -4801,7 +4825,10 @@ abstract final class OfficePdfExport {
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
-          null when scaledLegacyArialRows || scaledCompactCalibriRows =>
+          null
+              when (widthFittedArialGrid && !setup.centerVertically) ||
+                  scaledLegacyArialRows ||
+                  scaledCompactCalibriRows =>
             (top.floor() / scale - 1e-9).ceil() * scale,
           null when useGridOrigin && arial12Grid =>
             (top / scale + 1e-9).floor() * scale,
@@ -6102,11 +6129,21 @@ abstract final class OfficePdfExport {
                             cp < 32 ||
                             cp >= 0x370 && cp <= 0x3ff,
                       );
+                  final onWidthFittedArialGrid =
+                      widthFittedArialGrid && wrap && family == 'arial';
+                  final nativeUnicodeHyphenLabel =
+                      onWidthFittedArialGrid &&
+                      shown.text.contains('\u2010') &&
+                      _PageSink._winAnsiOnly(
+                        shown.text.replaceAll('\u2010', '-'),
+                        allowTabs: true,
+                      );
                   // Explicit vertical centering still uses Aptos's
                   // native horizontal inset and glyph advances.
                   final native =
                       fittedTopLabel ||
                       fittedGreekLabel ||
+                      nativeUnicodeHyphenLabel ||
                       (wrap
                           ? nativeWrappedLabel(stored, shown.text, family)
                           : vertical == SmlVAlign.center &&
@@ -6164,9 +6201,19 @@ abstract final class OfficePdfExport {
                               stored.fontSize == 11 &&
                               merge.r0 == merge.r1) ||
                           (nativeArialColumnGrid && stored.fontSize == 10));
+                  // The 10-point Arial text on this grid starts one
+                  // point farther inside the cell. So does native text
+                  // with nonbreaking print hyphens.
+                  final widthFittedArialWrap =
+                      onWidthFittedArialGrid &&
+                      native &&
+                      (stored.fontSize == 10 || nativeUnicodeHyphenLabel);
                   final leftInset =
                       (native
-                          ? (centeredMixedArial ? 3 : 2) * scale
+                          ? (centeredMixedArial || widthFittedArialWrap
+                                    ? 3
+                                    : 2) *
+                                scale
                           : 3 * cellInset) +
                       leadingIndent;
                   final fitTrailingSpaces =
@@ -6362,6 +6409,7 @@ abstract final class OfficePdfExport {
                         ? printedLeft + printedWidth
                         : null,
                     wrapText: !authoredRows || wrap,
+                    keepUnicodeHyphens: nativeUnicodeHyphenLabel,
                     fitTrailingSpaces:
                         fitTrailingSpaces ||
                         fitCalibriBreakSpace ||
@@ -9367,6 +9415,7 @@ class _PageSink {
     List<_SheetLabelRun> richRuns = const [],
     bool wrapText = true,
     bool fitTrailingSpaces = false,
+    bool keepUnicodeHyphens = false,
     double hardHyphenOverhang = 0,
     bool fitWithFractionalAdvances = false,
     ({double left, double right})? sheetClip,
@@ -9415,6 +9464,7 @@ class _PageSink {
         nativeScale: nativeScale,
         preserveFinalEmptyLine: cellBox?.wrap == true && !centerOnPrintedLines,
         fitTrailingSpaces: fitTrailingSpaces,
+        keepUnicodeHyphens: keepUnicodeHyphens,
         hardHyphenOverhang: hardHyphenOverhang,
         fitWithFractionalAdvances: fitWithFractionalAdvances,
       );
@@ -9993,6 +10043,7 @@ class _PageSink {
     double? nativeScale,
     bool preserveFinalEmptyLine = false,
     bool fitTrailingSpaces = false,
+    bool keepUnicodeHyphens = false,
     double hardHyphenOverhang = 0,
     bool fitWithFractionalAdvances = false,
     Map<int, _FlagGlyph?>? flags,
@@ -10107,6 +10158,7 @@ class _PageSink {
       breakLongWords: anchor || nativeScale != null,
       preserveFinalEmptyLine: preserveFinalEmptyLine,
       fitTrailingSpaces: fitTrailingSpaces,
+      keepUnicodeHyphens: keepUnicodeHyphens,
       hardHyphenOverhang: hardHyphenOverhang,
       markAttachOf: layoutFont == null
           ? null

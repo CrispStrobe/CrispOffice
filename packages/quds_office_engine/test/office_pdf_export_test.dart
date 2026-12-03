@@ -1120,6 +1120,53 @@ void main() {
     expect(third.y - second.y, closeTo(13 * .84, .01));
   });
 
+  test('width-fitted Arial rows retain their native print pitch', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Fit to width', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        fitToPage: true,
+        fitToHeight: 0,
+        marginLeftIn: .7,
+        marginRightIn: .7,
+        marginTopIn: .7874,
+        marginBottomIn: .7874,
+      )
+      ..printArea = SmlRange.parse('A1:C53')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13);
+    for (final (column, width) in [274.0, 375.0, 427.0].indexed) {
+      sheet.setColumnWidth(column, width * 4 / 3);
+    }
+    for (var row = 0; row < 53; row++) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = 'X'
+        ..fontSize = 10;
+      sheet.rows[row]!.nativeBaselineDescentPx = .2;
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(29.75),
+        automatic: true,
+      );
+    }
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(pdf.pageCount, 1);
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    expect(marks, hasLength(53));
+    expect(marks.first.size, closeTo(4.6, .001));
+    expect(marks[1].y - marks.first.y, closeTo(29 * .46, .001));
+  });
+
   test('imported worksheet fits text and cells at the same small scale', () {
     final sheet = SmlWorksheet(
       name: 'Wide',

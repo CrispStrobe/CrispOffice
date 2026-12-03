@@ -204,6 +204,9 @@ abstract final class LineBreaker {
 
     /// Keep the empty line introduced by a final hard break.
     bool preserveFinalEmptyLine = false,
+
+    /// Some imported layout formats keep a visible U+2010 within its word.
+    bool keepUnicodeHyphens = false,
   }) {
     if (text.isEmpty) {
       return <BrokenLine>[
@@ -237,7 +240,11 @@ abstract final class LineBreaker {
       widthAt ?? (cp, _) => widthOf(cp),
       glyphIdAt ?? (cp, _) => glyphIdOf(cp),
     );
-    final controls = _BreakControls.fromText(text, logical);
+    final controls = _BreakControls.fromText(
+      text,
+      logical,
+      keepUnicodeHyphens: keepUnicodeHyphens,
+    );
 
     // Hard breaks on LF/CR (Flutter / package:pdf Text parity).
     final List<BrokenLine> lines = <BrokenLine>[];
@@ -1202,8 +1209,13 @@ class _BreakControls {
   bool prohibits(int offset) =>
       _prohibited.contains(offset) && !opportunities.contains(offset);
 
-  static _BreakControls fromText(String text, List<ShapedGlyph> logical) {
-    if (!text.contains('\u200b') &&
+  static _BreakControls fromText(
+    String text,
+    List<ShapedGlyph> logical, {
+    bool keepUnicodeHyphens = false,
+  }) {
+    if ((!keepUnicodeHyphens || !text.contains('\u2010')) &&
+        !text.contains('\u200b') &&
         !text.contains('\u2060') &&
         !text.contains('\ufeff')) {
       return empty;
@@ -1216,6 +1228,9 @@ class _BreakControls {
     for (var at = text.length - 1; at >= 0; at--) {
       final unit = text.codeUnitAt(at);
       if (sources.contains(at)) {
+        if (unit == 0x2010 && keepUnicodeHyphens && nextGlyph != null) {
+          prohibited.add(nextGlyph);
+        }
         nextGlyph = at;
         if (unit != 0x20) afterSpaces = at;
       } else if (unit == 0x200b) {
