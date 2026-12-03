@@ -10338,7 +10338,11 @@ class _PageSink {
   }) {
     // Controls and lam-alef's zero-width shaping placeholder are not missing
     // printable characters.
-    if (codePoint < 32 || _isWorksheetPresentationSelector(codePoint)) return;
+    if (codePoint < 0x20 ||
+        (codePoint >= 0x7f && codePoint <= 0x9f) ||
+        _isWorksheetPresentationSelector(codePoint)) {
+      return;
+    }
     final glyph = _scalarColorGlyph(
       codePoint,
       presentation,

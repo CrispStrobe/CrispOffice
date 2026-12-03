@@ -2746,6 +2746,22 @@ void main() {
     expect(marks.singleWhere((mark) => mark.text == 'T').color, 0xFF222222);
   });
 
+  test('worksheet print leaves control characters unpainted', () {
+    const label = 'A\u0082B';
+    final sheet = SmlWorksheet(name: 'Controls', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 100);
+    sheet.cellA1('A1').value = label;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    expect(book.sheets.single.cellA1('A1').value, label);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final display = pdf.displayList(0);
+    expect(display.plainText, label);
+    expect(display.ops.whereType<PdfStrokePath>(), isEmpty);
+  });
+
   test('native print centers typed errors in General alignment', () {
     final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
