@@ -19,12 +19,15 @@ mail.MimeMessage buildStudioMailMessage(StudioMailDraft draft, String sender) {
   }
   final recipients = draft.recipients;
   final authored = draft.sender;
+  // enough_mail inserts a CR into a rune list for each bare newline.
+  // Canonicalize first so newline-heavy text is encoded in linear time.
+  final wirePlain = draft.body.replaceAll(_wireLineBreak, '\r\n');
   final plainOnly = draft.format == MailComposeFormat.plain;
   final builder = draft.attachments.isNotEmpty
       ? mail.MessageBuilder.prepareMultipartMixedMessage()
       : plainOnly
       ? mail.MessageBuilder(
-          text: draft.body,
+          text: wirePlain,
           transferEncoding: mail.TransferEncoding.quotedPrintable,
           characterSet: mail.CharacterSet.utf8,
           contentType: mail.ContentTypeHeader.from(
@@ -36,7 +39,7 @@ mail.MimeMessage buildStudioMailMessage(StudioMailDraft draft, String sender) {
   if (plainOnly) {
     if (draft.attachments.isNotEmpty) {
       builder.addTextPlain(
-        draft.body,
+        wirePlain,
         transferEncoding: mail.TransferEncoding.quotedPrintable,
       );
     }
@@ -46,7 +49,7 @@ mail.MimeMessage buildStudioMailMessage(StudioMailDraft draft, String sender) {
         : builder.addPart(mediaSubtype: mail.MediaSubtype.multipartAlternative);
     // Each child's encoding must be set explicitly.
     body.addTextPlain(
-      draft.body,
+      wirePlain,
       transferEncoding: mail.TransferEncoding.quotedPrintable,
     );
     if (draft.format == MailComposeFormat.rtf) {
@@ -105,6 +108,8 @@ mail.MimeMessage buildStudioMailMessage(StudioMailDraft draft, String sender) {
   }
   return message;
 }
+
+final _wireLineBreak = RegExp(r'\r?\n');
 
 String _plainHtml(String text) =>
     '<p>${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll('\r\n', '\n').replaceAll('\r', '\n').replaceAll('\n', '<br>')}</p>';
