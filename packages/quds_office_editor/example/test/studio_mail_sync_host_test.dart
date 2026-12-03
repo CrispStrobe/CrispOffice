@@ -137,7 +137,13 @@ final class _Provider extends Fake
           envelope: source.envelope,
           localId: source.id,
           remoteIdentity: source.remote,
-          body: MailBody(plainText: 'Downloaded offline body $number'),
+          body: MailBody(
+            plainText: 'Downloaded offline body $number',
+            html: '<p>Downloaded HTML $number</p>',
+            htmlPartPath: '2',
+            rtfHtml: '<p>Downloaded RTF $number</p>',
+            rtfPartPath: '3',
+          ),
           attachments: [
             MailAttachment(
               partPath: '2',
@@ -268,10 +274,12 @@ Finder _key(String name) => find.byKey(ValueKey(name));
 
 Future<void> _until(WidgetTester tester, bool Function() ready) async {
   final elapsed = Stopwatch()..start();
-  while (!ready() && elapsed.elapsed < const Duration(seconds: 15)) {
-    await tester.pump(const Duration(milliseconds: 5));
+  // The host opens real SQLite owners in separate isolates. Give those
+  // workers time to run on development machines busy with a native build.
+  while (!ready() && elapsed.elapsed < const Duration(seconds: 45)) {
+    await tester.pump(const Duration(milliseconds: 10));
     await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
   }
   expect(ready(), isTrue, reason: 'The real sync host operation must settle.');
@@ -432,6 +440,13 @@ void main() {
         expect(provider.bodyReads, 2);
         expect(find.text(_strings.mailDownloadFinished), findsOneWidget);
         expect(find.byType(MailMessageView), findsOneWidget);
+        await _until(
+          tester,
+          () => find
+              .text(_strings.mailSyncOfflineCoverage(2, 2))
+              .evaluate()
+              .isNotEmpty,
+        );
         final after = (await _readSync(tester, harness))!;
         expect(after.revision, before.revision);
         expect(after.headerCount, before.headerCount);
@@ -502,6 +517,14 @@ void main() {
         expect(
           reader.result.message!.body.plainText,
           startsWith('Downloaded offline body'),
+        );
+        expect(
+          reader.result.message!.body.rtfHtml,
+          startsWith('<p>Downloaded RTF'),
+        );
+        expect(
+          reader.availableContentModes,
+          contains(MailReaderContentMode.rtf),
         );
         expect(
           reader.result.message!.attachments.single.content.copyBytes().take(3),
