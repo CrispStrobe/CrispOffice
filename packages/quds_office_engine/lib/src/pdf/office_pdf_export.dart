@@ -3036,6 +3036,7 @@ abstract final class OfficePdfExport {
       if (stored != 16 &&
           stored != 17 &&
           stored != 19 &&
+          stored != 19.5 &&
           stored != 20 &&
           stored != 21 &&
           !(quarterPointCalibriCache &&
@@ -3056,7 +3057,7 @@ abstract final class OfficePdfExport {
       // border. Project its printed height before packing page bands.
       final height = switch ((largest, stored, thickBottom)) {
         (14, 19, false) => 17.0,
-        (14, 20, true) => 18.0,
+        (14, 19.5, true) || (14, 20, true) => 18.0,
         (16, 21, false) => 19.0,
         (12, 16, false) || (12, 17, true) || (11, 16, true) => 15.0,
         (14, 18.75, false) => 17.0,

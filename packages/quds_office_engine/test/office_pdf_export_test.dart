@@ -4813,19 +4813,32 @@ void main() {
         ).readAsBytesSync(),
       );
       final book = SmlWorkbook(sheets: [sheet], styles: styles);
-      final output = PdfFile.open(
-        OfficePrint.workbook(
-          book,
-          fonts: OfficeFontSet(
-            faces: [OfficeFontFace(font: font, family: 'Calibri')],
+      Iterable<PdfDrawText> printMarks(double headingHeight) {
+        sheet.importRowHeight(
+          1,
+          SmlWorksheet.rowHeightFromExcel(headingHeight),
+          automatic: true,
+        );
+        final output = PdfFile.open(
+          OfficePrint.workbook(
+            book,
+            fonts: OfficeFontSet(
+              faces: [OfficeFontFace(font: font, family: 'Calibri')],
+            ),
           ),
-        ),
-      );
-      final marks = output.displayList(0).ops.whereType<PdfDrawText>();
+        );
+        return output.displayList(0).ops.whereType<PdfDrawText>();
+      }
+
+      final marks = printMarks(20);
       PdfDrawText mark(String text) =>
           marks.singleWhere((op) => op.text == text);
       double baseline(String text) => mark(text).y + mark(text).size;
       expect([baseline('X'), baseline('Y'), baseline('Z')], [71, 88, 163]);
+      expect(
+        printMarks(19.5).map((op) => (op.text, op.x, op.y)),
+        orderedEquals(marks.map((op) => (op.text, op.x, op.y))),
+      );
       final metrics = FontMetrics(font: font, fontSizePoints: 11);
       expect(
         mark('=').x - mark('1').x,
