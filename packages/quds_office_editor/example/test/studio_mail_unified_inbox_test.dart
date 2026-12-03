@@ -237,6 +237,100 @@ void main() {
     },
   );
 
+  testWidgets(
+    'pages the next 50 saved rows globally and waits for a failed cache',
+    (tester) async {
+      final workBox = _inbox('work');
+      final homeBox = _inbox('home');
+      final work = StudioMailUnifiedInboxSource();
+      final home = StudioMailUnifiedInboxSource();
+      addTearDown(work.dispose);
+      addTearDown(home.dispose);
+
+      MailHeaderRecord at(MailMailboxId box, int order) =>
+          studioMailCachedHeader(
+            _header(box, 'History $order', 3, uid: order + 1).copyWith(
+              envelope: MailEnvelope(
+                subject: 'History $order',
+                sentAt: DateTime.utc(
+                  2026,
+                  12,
+                  3,
+                ).subtract(Duration(minutes: order)),
+              ),
+            ),
+          );
+      final history = [
+        for (var index = 0; index < 80; index++)
+          at(index.isEven ? workBox : homeBox, index),
+      ];
+      final workCache = _HistoryCache()
+        ..headers = history
+            .where((row) => row.remote.account == workBox.account)
+            .toList()
+        ..unavailable = false;
+      final homeCache = _HistoryCache()
+        ..headers = history
+            .where((row) => row.remote.account == homeBox.account)
+            .toList();
+      work.attach(
+        workBox,
+        label: 'Work account',
+        refresh: () async {},
+        store: workCache,
+      );
+      home.attach(
+        homeBox,
+        label: 'Home account',
+        refresh: () async {},
+        store: homeCache,
+      );
+      work.update(workBox, [], hasOlder: false);
+      home.update(homeBox, [], hasOlder: false);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioMailUnifiedInbox(
+              strings: const StudioStrings(StudioLanguage.en),
+              active: true,
+              accounts: [
+                (source: work, fallback: 'Work', openAccount: () {}),
+                (source: home, fallback: 'Home', openAccount: () {}),
+              ],
+              accountMenu: const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      );
+      final load = find.byTooltip('Load saved Inbox messages');
+      Iterable<MailRemoteIdentity> shown() =>
+          StudioMailUnifiedInboxSource.merge([
+            work,
+            home,
+          ]).map((row) => row.header.remote);
+
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      expect(shown(), isEmpty);
+      expect(workCache.requests, [workBox]);
+      expect(homeCache.requests, [homeBox]);
+
+      homeCache.unavailable = false;
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      expect(shown(), history.take(50).map((header) => header.remote));
+      expect(workCache.requests, [workBox]);
+      expect(homeCache.requests, [homeBox, homeBox]);
+
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      expect(shown(), history.map((header) => header.remote));
+      expect(workCache.requests, [workBox]);
+      expect(homeCache.requests, [homeBox, homeBox]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('merges scoped Inbox rows and reads from their own caches', (
     tester,
   ) async {

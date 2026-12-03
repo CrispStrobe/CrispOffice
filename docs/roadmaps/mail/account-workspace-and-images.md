@@ -177,13 +177,16 @@ session.
 - **Load saved Inbox messages** reads chronological local pages from the
   connected accounts' Inbox folders. It combines saved browse windows and
   durable sync memberships, skips duplicate rows, and uses the existing
-  account cache to open saved bodies. Each request reads up to two pages of
-  50 headers per account to step past overlap with the live page. The view
-  holds up to 1,000 saved headers per account. The coverage dialog reports
-  retained history loaded, exhausted or failed separately from server checks.
+  account cache to open saved bodies. Each request releases up to 50 saved
+  rows in date order across all connected accounts. A bounded lookahead per
+  account keeps slower or failed reads from pushing older rows ahead of newer
+  ones. If a local read fails, previously released rows stay visible and the
+  next click retries the failed read. The view holds up to 1,000 saved headers
+  per account. The coverage dialog reports saved-history progress separately
+  from server checks.
 - Continue with cross-account conversations, an explicit scope for saved mail
-  from disconnected accounts, globally coordinated paging, scheduling while
-  the aggregate is open, and source-scoped message commands. Cross-account
+  from disconnected accounts, scheduling while the aggregate is open, and
+  source-scoped message commands. Cross-account
   search and saved views share the same account attribution.
 - Follow with provider Drafts/Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.

@@ -154,8 +154,8 @@ items:
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
 2. Extend the [Unified Inbox](account-workspace-and-images.md#4-unified-inbox-and-everyday-parity)
-   from connected recent pages and locally retained Inbox history to
-   cross-account conversations and globally coordinated paging. Extend
+   from connected recent pages and globally paged saved Inbox history to
+   disconnected-account history and cross-account conversations. Extend
    indexed words to attachment text and multi-account search.
 3. Extend the existing command journal to move/archive/delete with
    provider-specific destinations and uncertain-outcome recovery.
