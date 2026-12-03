@@ -979,7 +979,6 @@ medians compared with `f6d944823` was:
 The main gain is first-frame responsiveness during scan loading. Completing and
 presenting a new decoded page raster still takes around 190 ms in this workload.
 These are debug Flutter engine measurements with simulated frame intervals.
-Native macOS screen presentation and GPU frame pacing remain open.
 
 The same harness emits `PDF_SCROLL_BURST_BENCHMARK` for eighteen consecutive
 page jumps. It discards the first trial and records six trials per run. In two
@@ -988,6 +987,42 @@ final cached scan was 432–495 ms on `5d1195934` and 158–199 ms with stale wo
 skipped. A later visit still decodes the original full-resolution pixels. The
 other workload also reports standalone image decoding to distinguish that work
 from viewport painting and raster installation.
+
+#### Native macOS profile timing
+
+Run in a separate checkout with enough room for the 760 × 540 logical-point
+benchmark surface. The runner opens a synthetic PDF canvas in a native window.
+
+```bash
+cd packages/quds_office_editor/example
+flutter drive -d macos --profile --no-pub \
+  --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false \
+  --driver=test_driver/pdf_scroll_profile_driver.dart \
+  --target=integration_test/pdf_scroll_profile_test.dart
+```
+
+The report at `build/pdf_scroll_profile.json` contains build, raster, and total
+frame times plus counts above the reported display budget. It covers first
+visits to scanned pages, small movements on a cached page, and fast scrolling
+through pages with 1,600 vector fills each. It verifies the final viewport
+offset for every sequence. Flutter records these timings in the native
+embedder. Physical trackpad delivery and display scanout are outside this test.
+
+A 60 Hz native profile comparison measured the 95th percentile of frames
+associated with injected scroll input. Times below are in milliseconds.
+
+| Workload | Build, before → after | Raster, before → after | Total, before → after |
+| --- | ---: | ---: | ---: |
+| First visits to scans | 0.41 → 0.51 | 1.97 → 1.12 | 4.08 → 2.52 |
+| Cached scans | 0.43 → 0.24 | 1.29 → 0.64 | 2.34 → 1.03 |
+| Dense vectors | 4.19 → 1.96 | 0.96 → 1.74 | 5.26 → 3.07 |
+
+The change paints simple axis-aligned PDF paths directly as rectangles. In a
+paired recording microbenchmark with 1,600 fills, median recording time fell
+from 3.49 ms to 1.28 ms. Native first-visit and dense-vector runs still had
+occasional frames over 16.67 ms. Reusing entire recorded pages and suppressing
+painting of dense pages just outside the viewport were also tried. Neither
+improved the native result consistently enough to ship.
 
 ---
 
