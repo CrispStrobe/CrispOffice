@@ -55,6 +55,7 @@ import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_offline_history.dart';
+import 'studio_mail_offline_status.dart';
 import 'studio_mail_offline_downloads.dart';
 import 'studio_mail_mailbox_session.dart';
 import 'studio_mail_draft_store_native.dart';
@@ -751,6 +752,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   @override
   void dispose() {
     _offlineDownloads.dispose();
+    _offlineHistory.dispose();
     _cancelMailPolling();
     _pollLog.dispose();
     _inboxChecks.dispose();
@@ -1308,6 +1310,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _clientSecret.clear();
         _rememberEwsPassword = false;
       });
+      unawaited(_inboxChecks.attach(provider.account.value));
       await _restoreDraftStore(provider, session, lease);
       await _validateActiveAccount();
       if (!_current(provider, lease)) return;
@@ -1322,6 +1325,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _validateActiveAccount();
       await validateCredential?.call();
       if (!_current(provider, lease)) return;
+      unawaited(_inboxChecks.succeeded());
       setState(() {
         _headers = page.messages;
         _next = page.next;
@@ -1555,11 +1559,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   void _disconnect({bool forNavigation = false, bool deferLocalClose = false}) {
     _offlineDownloads.detach();
+    _offlineHistory.reset();
     if (!forNavigation &&
         (_navigating || _routeRetired || _retiredDraftStore != null)) {
       return;
     }
     _cancelMailPolling();
+    _inboxChecks.detach();
     _fetchActivity.clear();
     _usingSharedAccount = null;
     _sharedVaultRevision = null;
@@ -2189,11 +2195,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       return connection;
     }
 
-    Future<void> prefetch() => capture.prefetchBodies(
-      headers,
-      (identity, budget, bodyLease) =>
-          open().fetchMessage(identity, budget: budget, lease: bodyLease),
-      mailbox: scope,
+    Future<void> prefetch() => _offlineHistory.prefetchRecent(
+      scope.id,
+      (onProgress) => capture.prefetchBodies(
+        headers,
+        (identity, budget, bodyLease) =>
+            open().fetchMessage(identity, budget: budget, lease: bodyLease),
+        mailbox: scope,
+        onProgress: onProgress,
+      ),
     );
 
     late final Future<void> pass;
@@ -2361,6 +2371,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         !more &&
         mailbox.id == _mailbox?.id &&
         (_outboxFolder == null || keepOutbox);
+    final checkingInbox = refreshing && mailbox.id == _pollInboxMailbox?.id;
     final replacing = !more && !refreshing;
     final lease = session.begin();
     final old = replacing ? _reader : null;
@@ -2448,6 +2459,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           byId.length) {
         throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));
       }
+      if (checkingInbox) unawaited(_inboxChecks.succeeded());
       setState(() {
         if (cursor != null) _usedHeaderCursors.add(cursor.value);
         if (refreshing) {
@@ -2488,6 +2500,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
     } on Object catch (error) {
       if (!_current(provider, lease)) return;
+      if (checkingInbox) {
+        final delay = error is _EwsUiFailure ? error.problem.retryAfter : null;
+        _inboxChecks.failed(
+          retryAt: delay == null ? null : DateTime.now().add(delay),
+        );
+      }
       setState(() {
         _busy = false;
         _refreshingHeaders = false;
@@ -2529,7 +2547,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (!_current(provider, lease)) return;
     setState(() {
       _pollInboxMailbox = inbox;
-      _inboxChecks.succeeded();
       _pollLog.value = const [];
       _scheduleMailPolling(interval);
     });
@@ -2584,7 +2601,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       final page = _value(result);
       _validateHeaderPage(page, inbox.id, limit: _pageSize, continuing: false);
       _pollRetryAfter = null;
-      _inboxChecks.succeeded();
+      unawaited(_inboxChecks.succeeded());
       _recordMailPoll('Inbox check complete, headers=${page.messages.length}');
       final mailbox = _mailbox;
       if (!widget.inboxActive ||
@@ -2784,6 +2801,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       if (cached == null && capture != null) {
         try {
           await capture.cacheMessage(header, message);
+          _offlineHistory.cacheChanged();
           if (_current(provider, lease)) {
             setState(() => _cacheBodyWarning = null);
           }
@@ -3789,7 +3807,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 }
                 _offlineHistory.cancel();
                 _mailboxCapture?.cancelBodyPrefetch();
-                return mailbox.clearCache();
+                final result = await mailbox.clearCache();
+                _offlineHistory.cacheChanged();
+                return result;
               },
         onQueueDraft: outbox != null && _canSend
             ? (snapshot) async {
@@ -4147,7 +4167,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         ),
       );
     } finally {
-      if (current()) setState(() => _dialogOpen = false);
+      if (current()) {
+        _offlineHistory.cacheChanged();
+        setState(() => _dialogOpen = false);
+      }
     }
   }
 
@@ -5382,6 +5405,19 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     );
   }
 
+  Widget? _offlineStatus() {
+    final store = _mailboxCapture?.store;
+    final mailbox = _mailbox?.id;
+    if (store is! StudioMailFolderOfflineStore || mailbox == null) return null;
+    return StudioMailOfflineStatus(
+      store: store as StudioMailFolderOfflineStore,
+      mailbox: mailbox,
+      history: _offlineHistory,
+      downloads: _offlineDownloads,
+      strings: widget.strings,
+    );
+  }
+
   Widget _cachedDuringRefresh(Widget child) {
     final store = _mailboxCapture?.store;
     final id = _mailbox?.id.value;
@@ -5661,6 +5697,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           child: MailMessageList(
             key: _messageListKey,
             fetchStatus: _fetchActivity,
+            idleFooter: _offlineStatus(),
             scopeId: '${identityHashCode(_provider)}:${_mailbox?.id.value}',
             folderTotal: _mailbox == null ? null : _folderTotal(_mailbox!),
             selectionScopeId: '$mailboxGeneration',

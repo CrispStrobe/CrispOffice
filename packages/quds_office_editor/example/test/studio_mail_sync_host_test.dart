@@ -790,10 +790,37 @@ void main() {
     ))!;
     expect(queued.messages, isNotEmpty);
     await _closeSync(tester);
+    final liveStatus = _key('studio-mail-live-offline-status');
+    expect(liveStatus, findsOneWidget);
+    expect(
+      find.descendant(
+        of: liveStatus,
+        matching: find.text(
+          _strings.mailOfflineProgress('0', '${queued.messages.length}'),
+        ),
+      ),
+      findsOneWidget,
+    );
     expect(background.bodyLease?.isCurrent, isTrue);
     expect(harness.providers.single.bodyReads, 0);
     background.bodyGate!.complete();
     await _until(tester, () => background.disposals == 1);
+    final snapshot = (await _readSync(tester, harness))!;
+    await _until(
+      tester,
+      () => find
+          .descendant(
+            of: liveStatus,
+            matching: find.text(
+              _strings.mailOfflineProgress(
+                '${queued.messages.length}',
+                '${snapshot.headerCount}',
+              ),
+            ),
+          )
+          .evaluate()
+          .isNotEmpty,
+    );
     await _openSync(tester);
     expect(find.text(_strings.mailDownloadFinished), findsOneWidget);
     expect(background.bodyReads, queued.messages.length);
@@ -802,7 +829,6 @@ void main() {
       store.readOfflineDownload(),
     );
     expect(pending, isNull);
-    final snapshot = (await _readSync(tester, harness))!;
     for (final id in queued.messages) {
       final header = snapshot.headers.singleWhere((value) => value.id == id);
       final retained = await awaitOutboxOperation(

@@ -1199,12 +1199,13 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                                         ),
                                       ),
                                       if (widget.downloadQueue case final queue?
-                                          when queue.canResume) ...[
+                                          when queue.hasPendingRequest) ...[
                                         OutlinedButton.icon(
                                           key: const ValueKey(
                                             'studio-mail-download-resume',
                                           ),
-                                          onPressed: !_current
+                                          onPressed:
+                                              !_current || !queue.canResume
                                               ? null
                                               : () => unawaited(queue.resume()),
                                           icon: const Icon(Icons.play_arrow),

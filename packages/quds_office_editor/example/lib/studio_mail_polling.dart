@@ -33,6 +33,26 @@ abstract final class StudioMailPollPreferences {
     }
   }
 
+  static String _lastCheckKey(String account) =>
+      'crispoffice.mail.lastInboxCheck.$account';
+
+  static Future<DateTime?> loadLastInboxCheck(String account) async {
+    final millis = (await SharedPreferences.getInstance()).getInt(
+      _lastCheckKey(account),
+    );
+    return millis == null || millis < 0 || millis > 8640000000000000
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+  }
+
+  static Future<void> saveLastInboxCheck(String account, DateTime time) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setInt(
+      _lastCheckKey(account),
+      time.millisecondsSinceEpoch,
+    );
+  }
+
   static Future<int> load(String account) async {
     final value = (await SharedPreferences.getInstance()).getInt(_key(account));
     return minutes.contains(value) ? value! : defaultMinutes;
@@ -58,11 +78,62 @@ typedef StudioMailInboxCheckStatus = ({
 class StudioMailInboxChecks extends ValueNotifier<StudioMailInboxCheckStatus?> {
   StudioMailInboxChecks() : super(null);
 
-  void succeeded() =>
-      value = (lastSuccess: DateTime.now(), failed: false, retryAt: null);
+  String? _account;
+  int _revision = 0;
+  Future<void> _pendingSave = Future<void>.value();
+
+  Future<void> attach(String account) async {
+    _account = account;
+    final revision = ++_revision;
+    value = null;
+    // A reconnect in the same workspace may follow a check whose preference
+    // write has not completed yet.
+    await _pendingSave;
+    if (revision != _revision) return;
+    try {
+      final last = await StudioMailPollPreferences.loadLastInboxCheck(account);
+      if (revision != _revision || last == null || value?.lastSuccess != null) {
+        return;
+      }
+      value = (
+        lastSuccess: last,
+        failed: value?.failed ?? false,
+        retryAt: value?.retryAt,
+      );
+    } on Object {
+      // A preference failure must not hold up an account connection.
+    }
+  }
+
+  Future<void> succeeded({DateTime? checkedAt}) {
+    final last = checkedAt ?? DateTime.now();
+    value = (lastSuccess: last, failed: false, retryAt: null);
+    final account = _account;
+    if (account == null) return Future<void>.value();
+    _pendingSave = _pendingSave.then((_) async {
+      try {
+        await StudioMailPollPreferences.saveLastInboxCheck(account, last);
+      } on Object {
+        // Keep the verified check in memory if storage is unavailable.
+      }
+    });
+    return _pendingSave;
+  }
 
   void failed({DateTime? retryAt}) =>
       value = (lastSuccess: value?.lastSuccess, failed: true, retryAt: retryAt);
+
+  void detach() {
+    _account = null;
+    _revision++;
+    value = null;
+  }
+
+  @override
+  void dispose() {
+    _revision++;
+    super.dispose();
+  }
 }
 
 String studioMailInboxCheckLabel(

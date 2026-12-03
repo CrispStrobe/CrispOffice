@@ -19,7 +19,7 @@ void main() {
     (tester) async {
       final status = StudioMailInboxChecks();
       addTearDown(status.dispose);
-      status.succeeded();
+      await status.succeeded();
       final last = status.value!.lastSuccess;
       final retry = DateTime.now().add(const Duration(minutes: 5));
       status.failed(retryAt: retry);
@@ -43,9 +43,45 @@ void main() {
       expect(label, contains('Zuletzt geprüft'));
       expect(label, contains('Erneuter Versuch ab'));
 
-      status.succeeded();
+      await status.succeeded();
       expect(status.value!.failed, isFalse);
       expect(status.value!.retryAt, isNull);
+    },
+  );
+
+  test(
+    'a reconnect restores only that account’s last verified Inbox check',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final first = StudioMailInboxChecks();
+      final reconnect = StudioMailInboxChecks();
+      addTearDown(first.dispose);
+      addTearDown(reconnect.dispose);
+      final checked = DateTime.utc(2026, 12, 3, 10, 15);
+      final other = DateTime.utc(2026, 12, 2, 17, 30);
+
+      await first.attach('account-a');
+      await first.succeeded(checkedAt: checked);
+      first.failed();
+      first.detach();
+      await first.attach('account-b');
+      await first.succeeded(checkedAt: other);
+
+      final stale = reconnect.attach('account-b');
+      final active = reconnect.attach('account-a');
+      reconnect.failed();
+      await stale;
+      await active;
+      expect(reconnect.value?.lastSuccess, checked);
+      expect(reconnect.value?.failed, isTrue);
+      expect(
+        await StudioMailPollPreferences.loadLastInboxCheck('account-b'),
+        other,
+      );
+
+      reconnect.detach();
+      await reconnect.attach('never-checked');
+      expect(reconnect.value, isNull);
     },
   );
 

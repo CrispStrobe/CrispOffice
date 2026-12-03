@@ -74,6 +74,7 @@ import 'studio_mail_message_loader.dart';
 import 'studio_mail_mutation_strings.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_offline_history.dart';
+import 'studio_mail_offline_status.dart';
 import 'studio_mail_offline_downloads.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_session.dart';
@@ -984,6 +985,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   @override
   void dispose() {
     _offlineDownloads.dispose();
+    _offlineHistory.dispose();
     _folderActivity.dispose();
     final exchange = _embeddedExchangeResult;
     if (exchange != null && !exchange.isCompleted) exchange.complete();
@@ -1553,10 +1555,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     pass =
         () async {
           if (headers != null) {
-            await capture.prefetchBodies(
-              headers,
-              loader.fetchForBodyCache,
-              mailbox: mailbox,
+            await _offlineHistory.prefetchRecent(
+              mailbox.id,
+              (onProgress) => capture.prefetchBodies(
+                headers,
+                loader.fetchForBodyCache,
+                mailbox: mailbox,
+                onProgress: onProgress,
+              ),
             );
           }
           if (!discoverHistory || !current()) return;
@@ -1896,6 +1902,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       });
       adopted = true;
       _retireReader(previous);
+      unawaited(_inboxChecks.attach(identity.account.value));
       final restored = await _restoreDraftStore(
         client,
         account,
@@ -1950,6 +1957,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (!_currentAttempt(generation)) return;
       if (!restored) await validateNavigation();
       if (!_currentAttempt(generation)) return;
+      if (inbox.isInbox) unawaited(_inboxChecks.succeeded());
       setState(() {
         _membershipCapabilities = membershipCapabilities;
         _messageMailbox = observedMailbox;
@@ -2126,6 +2134,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final generation = _sessionGeneration;
     final previousMailbox = _messageMailbox;
     final refreshing = refresh && previousMailbox?.path == mailbox.path;
+    final checkingInbox = refreshing && mailbox.path == _pollInboxMailbox?.path;
     final replacing = !more && !refreshing;
     final previous = replacing ? _reader : null;
     final cursor = more ? _nextHeaders : null;
@@ -2214,6 +2223,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       final (mailbox: observedMailbox, :page) = result;
       if (!_currentSession(client, generation)) return;
       _validateHeaderPage(page, observedMailbox, cursor: cursor, limit: limit);
+      if (checkingInbox) unawaited(_inboxChecks.succeeded());
       final membershipCapabilities = more
           ? _membershipCapabilities
           : await _readMembershipCapabilities(loader);
@@ -2236,6 +2246,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       }
     } on Object catch (error) {
       if (_currentSession(client, generation)) {
+        if (checkingInbox) _inboxChecks.failed();
         setState(() {
           _busy = false;
           _refreshingHeaders = false;
@@ -2386,6 +2397,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           observed != null) {
         try {
           await capture.cacheMessage(header, observed);
+          _offlineHistory.cacheChanged();
           if (_currentSession(client, generation)) {
             setState(() => _cacheBodyWarning = null);
           }
@@ -2815,7 +2827,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                   }
                   _offlineHistory.cancel();
                   _mailboxCapture?.cancelBodyPrefetch();
-                  return mailbox.clearCache();
+                  final result = await mailbox.clearCache();
+                  _offlineHistory.cacheChanged();
+                  return result;
                 },
           onQueueDraft: outbox != null
               ? (snapshot) async {
@@ -4516,7 +4530,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         ),
       );
     } finally {
-      if (current()) setState(() => _dialogOpen = false);
+      if (current()) {
+        _offlineHistory.cacheChanged();
+        setState(() => _dialogOpen = false);
+      }
     }
   }
 
@@ -5031,7 +5048,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     if (!_currentSession(client, generation)) return;
     setState(() {
       _pollInboxMailbox = inbox;
-      _inboxChecks.succeeded();
       _snapshotRetention = retention;
     });
     _scheduleMailPolling(key, interval);
@@ -5182,7 +5198,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         }
       }
       if (!_currentSession(client, generation)) return;
-      _inboxChecks.succeeded();
+      unawaited(_inboxChecks.succeeded());
       final selected = _messageMailbox;
       final capture = _mailboxCapture;
       if (!refreshedView &&
@@ -5458,11 +5474,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   void _disconnect() {
     _offlineDownloads.detach();
+    _offlineHistory.reset();
     _folderActivity.clear();
     _mailboxGeneration++;
     _bulkCancellation?.cancel(MailCancellationReason.accountChanged);
     _bulkCancellation = null;
     _cancelMailPolling();
+    _inboxChecks.detach();
     _fetchActivity.clear();
     _sessionGeneration++;
     final admissionPending = _draftRestoreInFlight != null;
@@ -8347,6 +8365,23 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     );
   }
 
+  Widget? _offlineStatus() {
+    final store = _mailboxCapture?.store;
+    final path = _mailbox?.path;
+    if (store == null ||
+        store is! StudioMailFolderOfflineStore ||
+        path == null) {
+      return null;
+    }
+    return StudioMailOfflineStatus(
+      store: store as StudioMailFolderOfflineStore,
+      mailbox: MailMailboxId(path, account: store.account),
+      history: _offlineHistory,
+      downloads: _offlineDownloads,
+      strings: widget.strings,
+    );
+  }
+
   Widget _messageList() {
     final mailboxGeneration = _mailboxGeneration;
     final cancellation = _bulkCancellation;
@@ -8356,6 +8391,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       key: _messageListKey,
       scopeId: '$_sessionGeneration:${_mailbox?.path}',
       fetchStatus: _fetchActivity,
+      idleFooter: _offlineStatus(),
       folderTotal: total != null && total >= _messages.length ? total : null,
       selectionScopeId: '$mailboxGeneration',
       bulkStatus: _bulkStatus(),

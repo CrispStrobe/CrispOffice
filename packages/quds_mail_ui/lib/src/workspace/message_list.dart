@@ -295,6 +295,7 @@ class MailMessageList extends StatefulWidget {
     this.onLoadMore,
     this.autoLoadMore = false,
     this.fetchStatus,
+    this.idleFooter,
     this.limitNotice,
     this.loadMoreKey,
     this.onBulkAction,
@@ -352,6 +353,10 @@ class MailMessageList extends StatefulWidget {
   /// Active header work only. A continuation cursor or a generic [busy] state
   /// does not imply a fetch. Updates repaint the footer independently.
   final ValueListenable<MailMessageFetchStatus?>? fetchStatus;
+
+  /// Optional host status sharing the load-more row. Active header fetches
+  /// temporarily take priority while the idle status remains mounted.
+  final Widget? idleFooter;
   final String? limitNotice;
   final Key? loadMoreKey;
 
@@ -1513,10 +1518,36 @@ class _MailMessageListState extends State<MailMessageList> {
         if (widget.fetchStatus case final activity?)
           ValueListenableBuilder<MailMessageFetchStatus?>(
             valueListenable: activity,
-            builder: (context, fetch, _) => _fetchFooter(context, fetch),
+            child: widget.idleFooter,
+            builder: (context, fetch, child) => _footer(context, fetch, child),
           )
         else
-          _fetchFooter(context, null),
+          _footer(context, null, widget.idleFooter),
+      ],
+    );
+  }
+
+  Widget _footer(
+    BuildContext context,
+    MailMessageFetchStatus? fetch,
+    Widget? idle,
+  ) {
+    if (idle == null) return _fetchFooter(context, fetch);
+    return Column(
+      children: [
+        if (fetch != null) _fetchFooter(context, fetch),
+        Offstage(
+          key: const ValueKey('mail-list-idle-footer'),
+          offstage: fetch != null,
+          child: Row(
+            children: [
+              Expanded(
+                child: TickerMode(enabled: fetch == null, child: idle),
+              ),
+              if (widget.hasMore) Flexible(child: _fetchFooter(context, null)),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -1538,7 +1569,11 @@ class _MailMessageListState extends State<MailMessageList> {
                   widget.onLoadMore!.call();
                 },
           icon: const Icon(Icons.expand_more, size: 15),
-          label: Text(strings.loadMore),
+          label: Text(
+            strings.loadMore,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
       );
     }

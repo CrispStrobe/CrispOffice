@@ -1366,12 +1366,20 @@ void main() {
           onOpen: (_) {},
           hasMore: true,
           fetchStatus: activity,
+          idleFooter: const Text('Offline 4/50'),
           onLoadMore: () {},
         ),
         width: width,
       );
       await tester.pumpWidget(surface(500));
       expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Offline 4/50'), findsOneWidget);
+      final loadMore = find.byKey(const ValueKey('mail-list-load-more'));
+      expect(loadMore, findsOneWidget);
+      expect(
+        tester.getCenter(loadMore).dy,
+        closeTo(tester.getCenter(find.text('Offline 4/50')).dy, 1),
+      );
       activity.value = (
         stage: MailMessageFetchStage.olderHeaders,
         loaded: 6123,
@@ -1379,6 +1387,7 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Fetching older mail: 6123/12800'), findsOneWidget);
+      expect(find.text('Offline 4/50'), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       await tester.pumpWidget(surface(150));
       expect(find.text('6.1k/12.8k'), findsOneWidget);
@@ -1401,6 +1410,7 @@ void main() {
       activity.value = null;
       await tester.pumpAndSettle();
       expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Offline 4/50'), findsOneWidget);
     },
   );
 

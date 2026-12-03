@@ -1387,6 +1387,7 @@ final class StudioMailMailboxCapture {
     fetch, {
     MailMailbox? mailbox,
     DateTime? now,
+    void Function(int saved, DateTime? retryAt)? onProgress,
   }) async {
     if (!_isCurrent() || _session.isDisposed) return;
     final startedAt = now ?? DateTime.now();
@@ -1449,6 +1450,7 @@ final class StudioMailMailboxCapture {
         ];
       }
       var requests = 0;
+      var saved = 0;
       for (final header in candidates) {
         final sent = header.envelope.sentAt;
         if (cutoff != null && (sent == null || sent.isBefore(cutoff))) continue;
@@ -1467,6 +1469,7 @@ final class StudioMailMailboxCapture {
         if (retained) continue;
         lease.checkCurrent();
         requests++;
+        onProgress?.call(saved, null);
         final result = await fetch(header.remote, budget, lease);
         lease.checkCurrent();
         switch (result) {
@@ -1476,10 +1479,12 @@ final class StudioMailMailboxCapture {
               continue;
             }
             await cacheMessage(header, value, cancellation: cancellation.token);
+            onProgress?.call(++saved, null);
           case MailFailure(:final problem):
             final delay = problem.retryAfter;
             if (delay != null && delay > Duration.zero) {
               _prefetchRetryAfter = (now ?? DateTime.now()).add(delay);
+              onProgress?.call(saved, _prefetchRetryAfter);
               return;
             }
             if (problem.code == MailProblemCode.unavailable ||
@@ -1487,6 +1492,7 @@ final class StudioMailMailboxCapture {
               _prefetchRetryAfter = (now ?? DateTime.now()).add(
                 const Duration(minutes: 1),
               );
+              onProgress?.call(saved, _prefetchRetryAfter);
               return;
             }
             if (problem.code != MailProblemCode.quotaExceeded) return;

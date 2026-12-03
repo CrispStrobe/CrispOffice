@@ -1,13 +1,19 @@
+import 'package:flutter/foundation.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 
 import 'studio_mail_body_download.dart';
 import 'studio_mail_mailbox_store.dart';
 
+typedef StudioMailAutomaticDownloadStatus = ({
+  MailMailboxId mailbox,
+  int? downloaded,
+});
+
 /// One account-owned pass over an explicitly configured folder. The existing
 /// sync cursor and complete cached bodies survive process restarts. The local
 /// scan position is a durable hint, since folder membership can move underneath it.
-final class StudioMailOfflineHistory {
+final class StudioMailOfflineHistory extends ChangeNotifier {
   static const _pageSize = 24;
   static const _bodyLimit = 4;
   MailCancellationSource? _active;
@@ -17,9 +23,91 @@ final class StudioMailOfflineHistory {
   DateTime? _accountRetry;
   int _cancellationRevision = 0;
 
+  bool _disposed = false;
+  Object? _statusOwner;
+  StudioMailAutomaticDownloadStatus? _status;
+  ({MailMailboxId mailbox, DateTime at})? _recentRetry;
+  int _coverageRevision = 0;
+
+  StudioMailAutomaticDownloadStatus? get status => _status;
+  int get coverageRevision => _coverageRevision;
+
+  DateTime? retryAtFor(MailMailboxId mailbox) {
+    final recent = _recentRetry;
+    final dates = [
+      ?_accountRetry,
+      ?_folderRetry[mailbox],
+      if (recent != null && recent.mailbox == mailbox) recent.at,
+    ];
+    return dates.fold<DateTime?>(
+      null,
+      (last, date) => last == null || date.isAfter(last) ? date : last,
+    );
+  }
+
+  void cacheChanged() {
+    if (_disposed) return;
+    _coverageRevision++;
+    notifyListeners();
+  }
+
+  void _show(Object owner, MailMailboxId mailbox, int? downloaded) {
+    if (_disposed) return;
+    final next = (mailbox: mailbox, downloaded: downloaded);
+    if (_status == next && identical(_statusOwner, owner)) return;
+    _statusOwner = owner;
+    _status = next;
+    notifyListeners();
+  }
+
+  void _finish(Object? owner) {
+    if (_status == null || !identical(_statusOwner, owner)) return;
+    _statusOwner = null;
+    _status = null;
+    cacheChanged();
+  }
+
   void cancel() {
     _cancellationRevision++;
     _active?.cancel(MailCancellationReason.accountChanged);
+    _finish(_statusOwner);
+  }
+
+  void reset() {
+    cancel();
+    _account = null;
+    _lastOtherFolder = null;
+    _folderRetry.clear();
+    _accountRetry = null;
+    _recentRetry = null;
+    cacheChanged();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    cancel();
+    super.dispose();
+  }
+
+  Future<void> prefetchRecent(
+    MailMailboxId mailbox,
+    Future<void> Function(void Function(int saved, DateTime? retryAt)) run,
+  ) async {
+    final owner = Object();
+    final revision = _cancellationRevision;
+    try {
+      await run((saved, retryAt) {
+        if (_disposed || revision != _cancellationRevision) return;
+        if (retryAt != null) {
+          _recentRetry = (mailbox: mailbox, at: retryAt);
+        } else {
+          _show(owner, mailbox, saved);
+        }
+      });
+    } finally {
+      _finish(owner);
+    }
   }
 
   /// Keep the current folder's normal prefetch and advance at most one other
@@ -106,7 +194,7 @@ final class StudioMailOfflineHistory {
         store is! StudioMailOfflineScanStore) {
       return false;
     }
-    if (_active != null || !isCurrent()) return true;
+    if (_disposed || _active != null || !isCurrent()) return true;
     final folders = store as StudioMailFolderOfflineStore;
     final manager = store as StudioMailCacheManagerStore;
     final sync = store as StudioMailSyncStore;
@@ -155,6 +243,7 @@ final class StudioMailOfflineHistory {
       final registration = await sync.saveSyncMailbox(mailbox);
       check();
       if (registration is MailFailure<MailUnit>) return true;
+      _show(cancellation, mailbox.id, null);
       final report = await const MailSyncRunner().run(
         provider: provider,
         repository: sync,
@@ -199,6 +288,7 @@ final class StudioMailOfflineHistory {
         );
         var examined = 0;
         var requests = 0;
+        var downloaded = 0;
         final presence = store is StudioMailCachedBodyPresence
             ? store as StudioMailCachedBodyPresence
             : null;
@@ -217,6 +307,7 @@ final class StudioMailOfflineHistory {
           check();
           if (cached) continue;
           requests++;
+          _show(cancellation, mailbox.id, downloaded);
           final download = await downloads.run(
             mailbox: mailbox.id,
             headers: [header],
@@ -224,6 +315,8 @@ final class StudioMailOfflineHistory {
             isCurrent: isCurrent,
           );
           check();
+          downloaded += download.downloaded;
+          _show(cancellation, mailbox.id, downloaded);
           if (download.problem case final problem?
               when problem.code != MailProblemCode.quotaExceeded ||
                   problem.retryAfter != null) {
@@ -254,6 +347,7 @@ final class StudioMailOfflineHistory {
     } finally {
       cancellation.cancel(MailCancellationReason.disposed);
       _active = null;
+      _finish(cancellation);
     }
   }
 

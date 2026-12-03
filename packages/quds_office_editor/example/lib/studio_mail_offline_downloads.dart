@@ -18,12 +18,19 @@ final class StudioMailOfflineDownloads extends ChangeNotifier {
   MailBodyDownloadProgress? _progress;
   MailBodyDownloadReport? _report;
   MailProblemCode? _problem;
+  DateTime? _retryAt;
+  Timer? _retryTimer;
 
   bool get available => _connection != null;
   bool get busy => _updating || running;
   bool get running => _active != null;
   bool get canEnqueue => _ready && !busy && _request == null;
-  bool get canResume => !busy && _request != null;
+  bool get hasPendingRequest => _request != null;
+  bool get canResume =>
+      !busy &&
+      hasPendingRequest &&
+      (_retryAt == null || !DateTime.now().isBefore(_retryAt!));
+  DateTime? get retryAt => _retryAt;
   MailBodyDownloadProgress? get progress => _progress;
   MailBodyDownloadReport? get report => _report;
   MailProblemCode? get problem => _problem;
@@ -111,6 +118,7 @@ final class StudioMailOfflineDownloads extends ChangeNotifier {
         !_current(connection)) {
       return;
     }
+    _clearRetry();
     final active = MailCancellationSource();
     _active = active;
     _problem = null;
@@ -160,6 +168,14 @@ final class StudioMailOfflineDownloads extends ChangeNotifier {
       }
       _report = report;
       _progress = report.progress;
+      if (report.problem?.retryAfter case final delay?
+          when delay > Duration.zero) {
+        _retryAt = DateTime.now().add(delay);
+        _retryTimer = Timer(delay, () {
+          _clearRetry();
+          if (_current(connection)) notifyListeners();
+        });
+      }
     } catch (error) {
       if (current()) _problem = _code(error);
     } finally {
@@ -187,6 +203,7 @@ final class StudioMailOfflineDownloads extends ChangeNotifier {
       return;
     }
     _updating = true;
+    _clearRetry();
     _active?.cancel();
     _active = null;
     _problem = null;
@@ -212,12 +229,19 @@ final class StudioMailOfflineDownloads extends ChangeNotifier {
     }
   }
 
+  void _clearRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryAt = null;
+  }
+
   void detach() => _detach();
 
   void _detach({bool notify = true}) {
     final connection = _connection;
     if (connection == null) return;
     _connection = null;
+    _clearRetry();
     _active?.cancel(MailCancellationReason.accountChanged);
     connection.session.dispose();
     _active = null;

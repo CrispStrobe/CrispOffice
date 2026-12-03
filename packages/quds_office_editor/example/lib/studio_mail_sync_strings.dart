@@ -70,6 +70,36 @@ extension StudioMailSyncStrings on StudioStrings {
     'Ein Download umfasst diese Seite samt ausgefilterten Einträgen, bis zu 100 E-Mails und 64 MiB pro Durchlauf. Vorhandene Kopien und der Lesestatus bleiben erhalten.',
     'يشمل التنزيل هذه الصفحة بما فيها الرسائل المخفية بالفلاتر، حتى 100 رسالة و64 ميبيبايت في كل مرة. تُتخطى النسخ المحفوظة وتبقى حالة القراءة كما هي.',
   );
+  String mailOfflineProgress(String done, String total) => _text(
+    'Offline $done/$total',
+    'Offline $done/$total',
+    'دون اتصال $done/$total',
+  );
+  String get mailOfflineFindingOlder => _text(
+    'Finding older mail',
+    'Ältere E-Mails suchen',
+    'البحث عن البريد الأقدم',
+  );
+  String get mailOfflineCaching => _text(
+    'Saving mail offline',
+    'E-Mails offline speichern',
+    'حفظ البريد دون اتصال',
+  );
+  String mailOfflineSaved(int count) => _text(
+    'Saved offline: $count',
+    'Offline gespeichert: $count',
+    'حُفظ دون اتصال: $count',
+  );
+  String mailOfflineRetry(String time) => _text(
+    'Offline retry at $time',
+    'Offline erneut um $time',
+    'إعادة التنزيل في $time',
+  );
+  String get mailOfflinePaused => _text(
+    'Offline download paused',
+    'Offline-Download pausiert',
+    'تنزيل البريد متوقف مؤقتًا',
+  );
   String get mailDownloadBackground => _text(
     'You can close this dialog while messages download. An interrupted download resumes the next time this account connects.',
     'Sie können diesen Dialog während des Downloads schließen. Nach einer Unterbrechung wird der Download bei der nächsten Verbindung mit diesem Konto fortgesetzt.',

@@ -50,7 +50,14 @@ The connected Exchange and cloud workspace can continue the next batch from
 its current captured window after a successful Inbox check, even when the
 Inbox has no new headers. Gmail and Microsoft 365 use a separate read
 connection under the connected account's OAuth session. Account settings
-show the last successful Inbox check and indicate a failed check.
+show the last verified Inbox check per account, including after reconnect,
+and indicate a failed check without losing that timestamp.
+
+The live message-list footer shares space with the load-more control. It
+shows explicit download progress, automatic caching, or a retry deadline.
+When idle it shows readable bodies over headers in the synchronized folder,
+with exact counts in the tooltip. Live header fetches take priority in the
+same footer.
 
 For an explicit date range or All dates, IMAP, Exchange EWS, Gmail and
 Microsoft 365 discover older messages after a successful Inbox check or
@@ -142,13 +149,11 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Show offline download coverage, progress and retry delays in the live mail
-   workspace, and keep the last successful Inbox check across reconnects.
-3. Add account/folder-wide indexed queries with coverage and deduplication,
+2. Add account/folder-wide indexed queries with coverage and deduplication,
    then a unified inbox and conversations.
-4. Extend the existing command journal to move/archive/delete with
+3. Extend the existing command journal to move/archive/delete with
    provider-specific destinations and uncertain-outcome recovery.
-5. Continue server Drafts conflicts, signatures/templates, rich composition,
+4. Continue server Drafts conflicts, signatures/templates, rich composition,
    undo/delayed sending, rules/categories and Office attachment workflows.
 
 Offline retained content is a deliberate prerequisite: Thunderbird distinguishes
