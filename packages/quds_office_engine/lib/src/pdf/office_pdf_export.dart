@@ -2241,6 +2241,14 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
+    final scaledArialColumnBands =
+        scaledArial10Grid &&
+        fixedPrintPercent == 75 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        gridDefault == 13 &&
+        colPts.length > 1 &&
+        colPts.fold<double>(0, (total, width) => total + width) * .75 >
+            pageW - left - right - gutter;
     final scaledArialProseGrid =
         nativeScaledArialRows &&
         setup.orientation == SmlPageOrientation.portrait &&
@@ -3534,6 +3542,13 @@ abstract final class OfficePdfExport {
         // heights. Truncate each screen row before applying the page scale.
         return (points + 1e-9).floorToDouble();
       }
+      if (scaledArialColumnBands &&
+          automaticHeight &&
+          sheet.rows[row]?.nativeBaselineDescentPx != null) {
+        // A saved automatic row must have the same height on every
+        // horizontal page, independently of the visible wrapped labels.
+        return (points + 1e-9).floorToDouble();
+      }
       if (nativeCustomArialGrid && pixels > 0) {
         // This fixed row grid has a 15-point print pitch. Its imported
         // automatic heights already include the native wrapped row layout.
@@ -4805,7 +4820,9 @@ abstract final class OfficePdfExport {
             printLeft = ((left / scale + 1e-9).floor() + 1) * scale;
           } else if (widthFittedArialGrid) {
             printLeft = (left.floor() / scale + 1e-9).floor() * scale;
-          } else if (snapScaledArialOrigin || singlePageArialLandscapeFit) {
+          } else if (snapScaledArialOrigin ||
+              scaledArialColumnBands ||
+              singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (scaledCompactCalibriRows ||
               fittedCalibriLandscape ||
@@ -4843,7 +4860,8 @@ abstract final class OfficePdfExport {
             top.floorToDouble(),
           null when nativeStyledArialRows => top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
-          null when nativeScaledArialRows => scaledRowTop * scale,
+          null when nativeScaledArialRows || scaledArialColumnBands =>
+            scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
           null
               when (widthFittedArialGrid && !setup.centerVertically) ||
@@ -6103,6 +6121,15 @@ abstract final class OfficePdfExport {
                       !sheet.hasImportedAutomaticRowHeight(r) &&
                       spanH < 2 * (nativeLineAdvance(10) + 1) * scale &&
                       shown.text.contains('\n');
+                  final bandWrappedArial =
+                      scaledArialColumnBands &&
+                      wrap &&
+                      textVertical == SmlVAlign.bottom &&
+                      family == 'arial' &&
+                      stored.fontSize == 11 &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      nativeWrappedLabel(stored, shown.text, family);
                   final refittedCalibriBottom =
                       wrap &&
                       family == 'calibri' &&
@@ -6123,6 +6150,8 @@ abstract final class OfficePdfExport {
                                 scale
                       : thickArialBottom
                       ? y + spanH - 6 * scale
+                      : bandWrappedArial
+                      ? y + spanH - 2 * scale
                       : usesNativeBottom &&
                             sheet.hasImportedAutomaticRowHeight(r) &&
                             (merge == null || merge.r0 == merge.r1)
@@ -6320,8 +6349,19 @@ abstract final class OfficePdfExport {
                       scaledArialBottom &&
                       rich.isNotEmpty &&
                       (align == _TextAlign.auto || align == _TextAlign.left);
+                  // Wrapped accounting amounts on these print bands reserve
+                  // one more point at the trailing edge before scaling.
                   final nativeRightInset = switch (align) {
                     _ when scaledArialProse => 3,
+                    _TextAlign.right
+                        when bandWrappedArial &&
+                            shown.number != null &&
+                            styles?.hasLeadingNumberSpaceFill(
+                                  shown.number!,
+                                  stored.styleIndex,
+                                ) ==
+                                true =>
+                      4,
                     _TextAlign.right => 3,
                     _TextAlign.center
                         when scaledLegacyArialRows &&
@@ -6397,6 +6437,13 @@ abstract final class OfficePdfExport {
                       family == 'arial' &&
                       stored.fontSize == 14 &&
                       stored.fontBold;
+                  // The leading spacer in an accounting text section
+                  // belongs to the opening line, not to continuation lines.
+                  final wrappedFormatInset =
+                      bandWrappedArial &&
+                          (align == _TextAlign.auto || align == _TextAlign.left)
+                      ? textFormatInsets(stored, size, scale).leading
+                      : 0.0;
                   sink.drawText(
                     shown.text,
                     x +
@@ -6417,6 +6464,7 @@ abstract final class OfficePdfExport {
                     size,
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
+                    firstLineInset: wrappedFormatInset,
                     lineBreakWidth:
                         inheritedArialCenter ||
                             borderedArialWrap ||
@@ -6462,7 +6510,9 @@ abstract final class OfficePdfExport {
                         : null,
                     authoredLineBottom: authoredLineBottom,
                     anchorWrappedBottom:
-                        refittedCalibriBottom || scaledArialBottom,
+                        refittedCalibriBottom ||
+                        scaledArialBottom ||
+                        bandWrappedArial,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
                     snapBitmapX: fittedTopLabel,
                     richRuns: plainUnderline
@@ -9482,6 +9532,7 @@ class _PageSink {
     double? firstLineBaseline,
     double? proseScriptAscent,
     double? lineBreakWidth,
+    double firstLineInset = 0,
     double? wrappedCenterTopBaseline,
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
@@ -9531,6 +9582,12 @@ class _PageSink {
         maxWidth: !wrapText || cellBox?.wrap == false
             ? 1e9
             : lineBreakWidth ?? maxWidth ?? 1e9,
+        firstLineWidth: firstLineInset > 0
+            ? math.max(
+                1.0,
+                (lineBreakWidth ?? maxWidth ?? 1e9) - firstLineInset,
+              )
+            : null,
         bold: bold,
         italic: italic,
         family: family,
@@ -9693,7 +9750,8 @@ class _PageSink {
         }
         final rtl =
             worksheetRtl ?? line.glyphs.any((ShapedGlyph g) => g.level.isOdd);
-        var cx = x;
+        final openingInset = i == 0 ? firstLineInset : 0.0;
+        var cx = x + openingInset;
         if (maxWidth != null) {
           var lineWidth = line.width;
           if (centerOnPrintedLines && nativeScale != null) {
@@ -9719,7 +9777,7 @@ class _PageSink {
               lineWidth += spacing;
             }
           }
-          final slack = maxWidth - lineWidth;
+          final slack = maxWidth - lineWidth - openingInset;
           cx += switch (align) {
             _TextAlign.auto => rtl ? slack : 0,
             _TextAlign.left => 0,
@@ -10145,6 +10203,7 @@ class _PageSink {
     String text,
     double size, {
     required double maxWidth,
+    double? firstLineWidth,
     bool bold = false,
     bool italic = false,
     String? family,
@@ -10223,6 +10282,7 @@ class _PageSink {
       text: anchor ? '\u202d$text' : text,
       baseLevel: baseLevel,
       maxWidth: maxWidth,
+      firstLineWidth: firstLineWidth,
       widthOf: (cp) => advance(cp, size, family, bold, italic),
       glyphIdOf: glyphId,
       glyphIdAt: flagRuns.isEmpty

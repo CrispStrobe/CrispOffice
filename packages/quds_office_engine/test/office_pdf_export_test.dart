@@ -1120,6 +1120,77 @@ void main() {
     expect(third.y - second.y, closeTo(13 * .84, .01));
   });
 
+  test(
+    'scaled Arial column bands retain row heights and the opening spacer',
+    () {
+      final font = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="1"><numFmt numFmtId="165" formatCode="0;0;0;_-@_-"/></numFmts>
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="11"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf fontId="1" xfId="0" numFmtId="165" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, scale: 75, marginTopIn: .75)
+        ..printArea = SmlRange.parse('A1:B2')
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
+        ..importRowHeight(
+          0,
+          SmlWorksheet.rowHeightFromExcel(70),
+          automatic: true,
+        )
+        ..setRowHeight(1, SmlWorksheet.rowHeightFromExcel(30.5));
+      for (var column = 0; column < 2; column++) {
+        sheet.setColumnWidth(column, 420 * 4 / 3);
+        sheet.cell(SmlCellRef(column, 0))
+          ..value = 'H'
+          ..fontSize = 10
+          ..wrapText = true;
+        sheet.cell(SmlCellRef(column, 1))
+          ..styleIndex = 1
+          ..value = 'A\nB'
+          ..fontSize = 11
+          ..wrapText = true;
+      }
+      sheet.rows[0]!.nativeBaselineDescentPx = .2;
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          fonts: OfficeFontSet(
+            faces: [OfficeFontFace(font: font, family: 'Arial')],
+          ),
+        ),
+      );
+      expect(pdf.pageCount, 2);
+      for (var page = 0; page < pdf.pageCount; page++) {
+        final marks = {
+          for (final mark in pdf.displayList(page).ops.whereType<PdfDrawText>())
+            mark.text: mark,
+        };
+        final a = marks['A']!;
+        final b = marks['B']!;
+        expect(a.x - b.x, closeTo(4 * .75, .001));
+        expect(b.y + b.size, closeTo(54 + (70 + 30 - 2) * .75, .001));
+      }
+    },
+  );
+
   test('authored worksheet justification stretches wrapped lines only', () {
     List<PdfDrawText> printMarks(String alignment) {
       final styles = SmlStyleSheet.parse('''
