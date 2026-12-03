@@ -2181,7 +2181,7 @@ void main() {
     }
   });
 
-  test('oversized centered Calibri prints its continuation', () {
+  test('centered Calibri prints horizontal continuations', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
@@ -2206,6 +2206,24 @@ void main() {
     );
     expect(pdf.pageCount, 2);
     expect(pdf.displayList(1).plainText, contains('END'));
+
+    sheet
+      ..setColumnWidth(1, 200)
+      ..cellA1('A1').value = 'First column';
+    sheet.cellA1('B1')
+      ..horizontalAlign = SmlHAlign.center
+      ..value = '${'W' * 110}END';
+    final ordinary = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(ordinary.pageCount, greaterThan(2));
+    expect(
+      ordinary.displayList(ordinary.pageCount - 1).plainText,
+      contains('END'),
+    );
   });
 
   test('cached centered Calibri rows refit soft wraps for print', () {

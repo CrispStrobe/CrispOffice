@@ -1744,7 +1744,7 @@ abstract final class OfficePdfExport {
           italic: italic,
         );
 
-    bool usesOversizedCenteredCalibriPrint(SmlCell cell, String? family) =>
+    bool usesNativeCenteredCalibriPrint(SmlCell cell, String? family) =>
         native15PointCalibriGrid &&
         !fit &&
         fixedPrintPercent == 100 &&
@@ -1756,7 +1756,8 @@ abstract final class OfficePdfExport {
         cell.horizontalAlign == SmlHAlign.center &&
         cell.fontSize == 11 &&
         family == 'calibri' &&
-        printColumnWidth(cell.ref.col) > pageW - left - right;
+        ((!cell.fontBold && sheet.mergeAtRef(cell.ref) == null) ||
+            printColumnWidth(cell.ref.col) > pageW - left - right);
 
     bool nativeInlineLabel(SmlCell cell, String text) {
       if (!authoredRows || !simpleInlineLabel(cell, text)) return false;
@@ -1784,7 +1785,7 @@ abstract final class OfficePdfExport {
                       cell.fontSize == 11 &&
                       (cell.horizontalAlign == SmlHAlign.general ||
                           cell.horizontalAlign == SmlHAlign.left)) ||
-                  usesOversizedCenteredCalibriPrint(cell, family) ||
+                  usesNativeCenteredCalibriPrint(cell, family) ||
                   (cell.horizontalAlign == SmlHAlign.center &&
                       (isFranklinGothicBook(family) ||
                           usesFractionalPrintFace(
@@ -4381,6 +4382,13 @@ abstract final class OfficePdfExport {
                     insets.trailing) /
                 2;
         final rightEdge = leftEdge + width;
+        final trailingEdgeAllowance =
+            usesNativeCenteredCalibriPrint(
+              cell,
+              run.family?.trim().toLowerCase(),
+            )
+            ? 0
+            : cellInset;
         final fill = cellFill(ref.col, ref.row, cell);
         var first = ref.col;
         var last = ref.col;
@@ -4390,7 +4398,8 @@ abstract final class OfficePdfExport {
           first--;
         }
         while (last < SmlWorksheet.excelColumnCount - 1 &&
-            rightEdge > columnOffsets[last - minCol + 1] - cellInset &&
+            rightEdge >
+                columnOffsets[last - minCol + 1] - trailingEdgeAllowance &&
             !blocksOverflow(last + 1, ref.row, fill)) {
           last++;
           if (last > maxCol) {
@@ -5762,6 +5771,11 @@ abstract final class OfficePdfExport {
                             simpleInlineLabel(stored, shown.text)) ||
                         (reserveTrailingAdvance &&
                             simpleInlineLabel(stored, shown.text)));
+                final nativeCenteredCalibriCell =
+                    nativePlain &&
+                    usesNativeCenteredCalibriPrint(stored, family) &&
+                    !oversizedNativeBand &&
+                    merge == null;
                 final nativeNumeric =
                     nativePlain &&
                     shown.number != null &&
@@ -5923,7 +5937,8 @@ abstract final class OfficePdfExport {
                   if (overflowHashes) {
                     runX =
                         x + ((textSpan - width) / (2 * scale)).floor() * scale;
-                  } else if (clippedCenteredArialLabel) {
+                  } else if (clippedCenteredArialLabel ||
+                      nativeCenteredCalibriCell) {
                     // The native printer truncates the signed text origin.
                     // A long label can start to the left of the sheet page.
                     final unscaled = runX / scale;
@@ -5932,10 +5947,7 @@ abstract final class OfficePdfExport {
                       align == _TextAlign.center &&
                           nativePlain &&
                           (usesFractionalAdvances(runs.single) ||
-                              usesOversizedCenteredCalibriPrint(
-                                stored,
-                                family,
-                              ))) {
+                              usesNativeCenteredCalibriPrint(stored, family))) {
                     runX = (runX / scale + 1e-9).floor() * scale;
                   }
                   final textWithLineFeeds =
@@ -6039,7 +6051,10 @@ abstract final class OfficePdfExport {
                       runX + paintedWidth > inkRight;
                   // A clipped centered label paints to the cell's leading
                   // boundary, which cannot extend beyond the print band.
-                  final inkLeft = clippedCenteredArialLabel && runX < cellLeft
+                  final inkLeft =
+                      (clippedCenteredArialLabel ||
+                              nativeCenteredCalibriCell) &&
+                          runX < cellLeft
                       ? math.min(
                           cellLeft,
                           math.max(printedLeft, cellLeft - cellInset),
@@ -6135,6 +6150,13 @@ abstract final class OfficePdfExport {
                                   usesArialTopOnCalibriGrid(stored, family)
                               ? 11 * scale
                               : largest,
+                        SmlVAlign.center
+                            when nativeCenteredCalibriCell && spanH == 15 =>
+                          y.roundToDouble() + 10 - y,
+                        SmlVAlign.center
+                            when nativeCenteredCalibriCell && spanH == 14 =>
+                          (y + (spanH + largest * 0.65) / 2).roundToDouble() -
+                              y,
                         SmlVAlign.center => (spanH + largest * 0.65) / 2,
                         _ =>
                           spanH -
@@ -6170,7 +6192,9 @@ abstract final class OfficePdfExport {
                       native15PointCalibriGrid &&
                       runX + paintedWidth > inkRight;
                   final clippedCalibriBand =
-                      (oversizedNativeBand || anchor < firstCol) &&
+                      (oversizedNativeBand ||
+                          anchor < firstCol ||
+                          nativeCenteredCalibriCell && splitLabel) &&
                       runX + paintedWidth > printedLeft + printedWidth;
                   final quantizeClippedCalibriAdvances =
                       nativePlain &&
@@ -6181,10 +6205,12 @@ abstract final class OfficePdfExport {
                       shown.number == null &&
                       (align == _TextAlign.auto ||
                           align == _TextAlign.left ||
-                          oversizedNativeBand &&
-                              anchor >= firstCol &&
-                              align == _TextAlign.center) &&
-                      (clippedCalibriCell || clippedCalibriBand);
+                          align == _TextAlign.center &&
+                              (nativeCenteredCalibriCell ||
+                                  oversizedNativeBand && anchor >= firstCol)) &&
+                      (clippedCalibriCell ||
+                          clippedCalibriBand ||
+                          nativeCenteredCalibriCell && runX < inkLeft);
                   final alignAccountingMinus =
                       nativeNumeric &&
                       !overflowHashes &&
