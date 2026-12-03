@@ -18,6 +18,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   configured routes and supports a startup default per service.
 - Calendar defaults to Month and restores the last range chosen from the
   ribbon. Opening an individual day from the month grid keeps the saved range.
+- Calendar event details show the source, categories, schedule, recurrence
+  and available participant details. Standalone appointments support category
+  edits through CalDAV and Exchange. Passive Calendar credential reads leave
+  any required Keychain interaction for explicit account actions.
 - Calendar and Tasks can use a verified Mail Exchange session while it is
   connected, or reopen a Mail Exchange route with its explicitly saved
   sign-in. Calendar includes the first calendar for newly discovered
@@ -41,6 +45,21 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   drive mouse and keyboard events and verify that the copied selection
   includes newly revealed text. Formatted messages use their visible
   selection for Command-C and Command-A.
+
+- The composer keeps supported pasted colors, font sizes and links. Drafts
+  retain the selected Unicode plain text, HTML, or RTF format. RTF messages
+  carry plain-text and HTML alternatives for clients that prefer them.
+  To, Cc and Bcc suggest recent correspondents from account-scoped cached
+  headers and accepted Outbox metadata.
+- The reader shows attachments once in a compact strip with file-level
+  actions and Save All. Headers open selectable addresses and clipboard
+  actions. Its format chooser offers a bounded, inert RTF projection when
+  supplied by the message. Mailbox polling and older-mail loads report
+  their active work and any known totals. An idle continuation keeps an
+  explicit Load More action.
+- Passive mail and account settings reads request no keychain UI and defer
+  legacy catalog migration. An explicit unlock can use Touch ID for an
+  enrolled encrypted credential vault on an entitled macOS build.
 
 Saved mailbox routes are available in the account selector while the
 credential store is opening, locked, or temporarily unavailable. The chooser

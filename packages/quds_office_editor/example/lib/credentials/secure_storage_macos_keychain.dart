@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -7,11 +5,9 @@ import 'secure_storage_service.dart';
 import 'credential_storage_diagnostics.dart';
 import 'macos_keychain_lock_settings.dart';
 
-final _keychainPromptSuppressed = Object();
+import 'keychain_interaction.dart';
 
-/// Passive work may use an unlocked keychain without opening an OS dialog.
-Future<T> withoutStudioKeychainPrompt<T>(Future<T> Function() action) =>
-    runZoned(action, zoneValues: {_keychainPromptSuppressed: true});
+export 'keychain_interaction.dart';
 
 /// An explicitly selected macOS file-based keychain. Every native operation is
 /// scoped to [path]; failure never retries in the user's default keychain.
@@ -75,7 +71,7 @@ class MacOsCustomKeychainStorage extends SecureStorage
       // This native error is raised before the operation touches any item.
       // Other errors, including permission failures, never trigger a retry.
       if (error.code != 'custom_keychain_locked' ||
-          Zone.current[_keychainPromptSuppressed] == true) {
+          !studioKeychainPromptsAllowed) {
         rethrow;
       }
       await _unlockSelectedKeychain();
@@ -101,7 +97,10 @@ class MacOsCustomKeychainStorage extends SecureStorage
     }
     allowUnlockRetry();
     await _withUnlock(
-      () => _channel.invokeMethod<void>('initialize', {'path': path}),
+      () => _channel.invokeMethod<void>('initialize', {
+        'path': path,
+        if (!studioKeychainPromptsAllowed) 'allowPrompt': false,
+      }),
     );
     _initialized = true;
   }
@@ -114,7 +113,11 @@ class MacOsCustomKeychainStorage extends SecureStorage
     if (key != null && key.isEmpty) {
       throw ArgumentError.value(key, 'key', 'A credential key is required.');
     }
-    return {'path': path, 'key': ?key};
+    return {
+      'path': path,
+      'key': ?key,
+      if (!studioKeychainPromptsAllowed) 'allowPrompt': false,
+    };
   }
 
   /// Merely viewing settings does not request an unlock. An explicit retry may.

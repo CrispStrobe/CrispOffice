@@ -19,6 +19,57 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('simultaneous passive callers open one selected backend', () async {
+    final pending = Completer<SecureStorage>();
+    var opens = 0;
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () {
+        opens++;
+        return pending.future;
+      },
+    );
+    addTearDown(storage.dispose);
+    await storage.loadSelection();
+    final requests = [
+      withoutStudioKeychainPrompt(() => storage.storage),
+      withoutStudioKeychainPrompt(() => storage.storage),
+    ];
+    expect(opens, 1);
+    final store = _PersistentMemoryStorage();
+    pending.complete(store);
+    expect(await Future.wait(requests), [same(store), same(store)]);
+    expect(await storage.storage, same(store));
+  });
+
+  test(
+    'passive macOS system probes and reads use the silent native route',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel(
+        MacOsCustomKeychainStorage.methodChannelName,
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        expect(call.arguments['dataProtection'], isTrue);
+        if (call.method == 'readSystemQuietly') {
+          expect(call.arguments['key'], 'account');
+          return 'fixture';
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await withoutStudioKeychainPrompt(() async {
+        final store = await PlatformSecureStorage.openMacKeychain();
+        expect(await store.read('account'), 'fixture');
+      });
+      expect(calls, ['verifySystemQuietly', 'readSystemQuietly']);
+    },
+  );
+
   test(
     'slow system initialization cannot become the session backend',
     () async {
@@ -194,6 +245,9 @@ void main() {
     final calls = <String>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
+      if (calls.length == 1 || call.method == 'read') {
+        expect(call.arguments['allowPrompt'], isFalse);
+      }
       if (call.method == 'unlock') {
         locked = false;
         return null;

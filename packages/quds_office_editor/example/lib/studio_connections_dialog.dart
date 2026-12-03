@@ -6,6 +6,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'credentials/secure_storage_macos_keychain.dart';
 
 import 'studio_credential_storage.dart';
+import 'studio_credential_vault_unlock.dart';
 import 'studio_mail_account_navigation.dart';
 import 'studio_mail_local_accounts.dart';
 import 'studio_organizer_exchange.dart';
@@ -218,6 +219,25 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
     }
   }
 
+  Future<void> _unlockSavedAccounts() async {
+    if (_saving || _storage.mode != StudioCredentialMode.encryptedVault) return;
+    final strings = StudioStrings(widget.language);
+    setState(() => _saving = true);
+    try {
+      final unlocked = await unlockStudioCredentialVault(
+        context,
+        manager: _storage,
+        strings: strings,
+      );
+      if (!mounted || unlocked == StudioVaultUnlockOutcome.cancelled) return;
+      final accounts = _load();
+      setState(() => _accounts = accounts);
+      studioProductivityAccountChanges.value++;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(
@@ -239,9 +259,23 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
             children: [
               if (_error case final error?) Text(error),
               if (_savedAccountsUnavailable)
-                const ListTile(
+                ListTile(
                   dense: true,
-                  title: Text('Saved sign-ins are locked or unavailable.'),
+                  title: const Text(
+                    'Saved sign-ins are locked or unavailable.',
+                  ),
+                  trailing:
+                      _storage.mode == StudioCredentialMode.encryptedVault &&
+                          !_storage.vaultUnlocked
+                      ? IconButton(
+                          key: const ValueKey('studio-account-settings-unlock'),
+                          tooltip: StudioStrings(
+                            widget.language,
+                          ).productivity('Unlock saved accounts'),
+                          onPressed: _saving ? null : _unlockSavedAccounts,
+                          icon: const Icon(Icons.lock_open_outlined),
+                        )
+                      : null,
                 ),
               if (rows.isEmpty && !_savedAccountsUnavailable)
                 const ListTile(

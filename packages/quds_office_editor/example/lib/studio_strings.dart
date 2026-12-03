@@ -22,6 +22,11 @@ final class StudioStrings {
     'Connections' => _t(text, 'Verbindungen', 'الاتصالات'),
     'Account settings' => _t(text, 'Kontoeinstellungen', 'إعدادات الحساب'),
     'Default account' => _t(text, 'Standardkonto', 'الحساب الافتراضي'),
+    'Unlock saved accounts' => _t(
+      text,
+      'Gespeicherte Konten entsperren',
+      'فتح الحسابات المحفوظة',
+    ),
     'Inbox polling' => _t(text, 'Posteingangsabfrage', 'التحقق من الوارد'),
     'Calendar accounts' => _t(text, 'Kalenderkonten', 'حسابات التقويم'),
     'All accounts' => _t(text, 'Alle Konten', 'كل الحسابات'),

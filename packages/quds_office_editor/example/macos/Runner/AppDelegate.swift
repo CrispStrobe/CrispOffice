@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import LocalAuthentication
 import Security
 
 @main
@@ -188,12 +189,15 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   private static func loadMailCacheKey(profile: String, create: Bool) -> Any? {
+    let context = LAContext()
+    context.interactionNotAllowed = true
     let attributes: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: "com.crispstrobe.crispoffice.mail-cache-key.v1",
       kSecAttrAccount as String: profile,
       kSecUseDataProtectionKeychain as String: true,
       kSecAttrSynchronizable as String: false,
+      kSecUseAuthenticationContext as String: context,
     ]
     var read = attributes
     read[kSecReturnData as String] = true
@@ -406,61 +410,82 @@ class AppDelegate: FlutterAppDelegate {
         }
         return
       }
+      if call.method == "readSystemQuietly" || call.method == "verifySystemQuietly" {
+        guard let key = arguments["key"] as? String, !key.isEmpty,
+              let dataProtection = arguments["dataProtection"] as? Bool else {
+          result(FlutterError(code: "system_keychain_invalid_query",
+                              message: "Invalid system keychain query.", details: nil))
+          return
+        }
+        do {
+          result(try readSystemKeychainQuietly(
+            key: key, dataProtection: dataProtection, probe: call.method == "verifySystemQuietly"))
+        } catch let failure as CustomKeychainStoreError {
+          result(FlutterError(code: failure.code, message: failure.message,
+                              details: failure.status.map { Int($0) }))
+        } catch {
+          result(self.customKeychainFailure(error))
+        }
+        return
+      }
       guard let path = arguments["path"] as? String else {
         result(FlutterError(code: "custom_keychain_invalid_path",
                             message: "A keychain path is required.", details: nil))
         return
       }
+      let allowPrompt = arguments["allowPrompt"] as? Bool ?? true
       do {
-        switch call.method {
-        case "initialize":
-          try self.customKeychainStore.initialize(path: path)
-          result(nil)
-        case "unlock":
-          try self.customKeychainStore.unlock(path: path)
-          result(nil)
-        case "readLockSettings":
-          result(try self.customKeychainStore.readLockSettings(path: path))
-        case "writeLockSettings":
-          guard let sleep = arguments["lockOnSleep"] as? Bool,
-                let inactivity = arguments["lockAfterInactivity"] as? Bool,
-                let seconds = arguments["idleSeconds"] as? Int else {
-            throw CustomKeychainStoreError(
-              code: "custom_keychain_invalid_settings",
-              message: "Keychain lock settings are required.", status: nil)
-          }
-          result(try self.customKeychainStore.writeLockSettings(
-            path: path, lockOnSleep: sleep, lockAfterInactivity: inactivity, idleSeconds: seconds))
-        case "read", "write", "delete", "containsKey":
-          guard let key = arguments["key"] as? String else {
-            throw CustomKeychainStoreError(
-              code: "custom_keychain_invalid_key", message: "A credential key is required.",
-              status: nil)
-          }
+        try withLegacyKeychainInteraction(allowed: allowPrompt) {
           switch call.method {
-          case "read":
-            result(try self.customKeychainStore.read(path: path, key: key))
-          case "write":
-            guard let value = arguments["value"] as? String else {
+          case "initialize":
+            try self.customKeychainStore.initialize(path: path, probeWrites: allowPrompt)
+            result(nil)
+          case "unlock":
+            try self.customKeychainStore.unlock(path: path)
+            result(nil)
+          case "readLockSettings":
+            result(try self.customKeychainStore.readLockSettings(path: path))
+          case "writeLockSettings":
+            guard let sleep = arguments["lockOnSleep"] as? Bool,
+                  let inactivity = arguments["lockAfterInactivity"] as? Bool,
+                  let seconds = arguments["idleSeconds"] as? Int else {
               throw CustomKeychainStoreError(
-                code: "custom_keychain_invalid_value", message: "A credential value is required.",
+                code: "custom_keychain_invalid_settings",
+                message: "Keychain lock settings are required.", status: nil)
+            }
+            result(try self.customKeychainStore.writeLockSettings(
+              path: path, lockOnSleep: sleep, lockAfterInactivity: inactivity, idleSeconds: seconds))
+          case "read", "write", "delete", "containsKey":
+            guard let key = arguments["key"] as? String else {
+              throw CustomKeychainStoreError(
+                code: "custom_keychain_invalid_key", message: "A credential key is required.",
                 status: nil)
             }
-            try self.customKeychainStore.write(path: path, key: key, value: value)
-            result(nil)
-          case "delete":
-            try self.customKeychainStore.delete(path: path, key: key)
+            switch call.method {
+            case "read":
+              result(try self.customKeychainStore.read(path: path, key: key))
+            case "write":
+              guard let value = arguments["value"] as? String else {
+                throw CustomKeychainStoreError(
+                  code: "custom_keychain_invalid_value", message: "A credential value is required.",
+                  status: nil)
+              }
+              try self.customKeychainStore.write(path: path, key: key, value: value)
+              result(nil)
+            case "delete":
+              try self.customKeychainStore.delete(path: path, key: key)
+              result(nil)
+            default:
+              result(try self.customKeychainStore.containsKey(path: path, key: key))
+            }
+          case "readAll":
+            result(try self.customKeychainStore.readAll(path: path))
+          case "deleteAll":
+            try self.customKeychainStore.deleteAll(path: path)
             result(nil)
           default:
-            result(try self.customKeychainStore.containsKey(path: path, key: key))
+            result(FlutterMethodNotImplemented)
           }
-        case "readAll":
-          result(try self.customKeychainStore.readAll(path: path))
-        case "deleteAll":
-          try self.customKeychainStore.deleteAll(path: path)
-          result(nil)
-        default:
-          result(FlutterMethodNotImplemented)
         }
       } catch {
         result(self.customKeychainFailure(error))
@@ -1027,8 +1052,10 @@ final class CustomKeychainStore {
     }
   }
 
-  func initialize(path: String) throws {
-    try withKeychain(path: path) { try probe($0) }
+  func initialize(path: String, probeWrites: Bool = true) throws {
+    try withKeychain(path: path) { keychain in
+      if probeWrites { try probe(keychain) }
+    }
   }
 
   /// macOS persists these settings on the selected keychain, for every app
@@ -1204,5 +1231,66 @@ final class CustomKeychainStore {
       }
       return values
     }
+  }
+}
+
+
+// Only legacy file keychains need the process's interaction flag. Restore it
+// before returning to AppKit. Data Protection queries use their own LAContext.
+private func withLegacyKeychainInteraction<T>(
+  allowed: Bool, operation: () throws -> T
+) throws -> T {
+  if allowed { return try operation() }
+  var previous: DarwinBoolean = false
+  let read = SecKeychainGetUserInteractionAllowed(&previous)
+  guard read == errSecSuccess else { throw quietKeychainError(read) }
+  let changed = SecKeychainSetUserInteractionAllowed(false)
+  guard changed == errSecSuccess else { throw quietKeychainError(changed) }
+  defer { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+  return try operation()
+}
+
+private func quietKeychainError(_ status: OSStatus) -> CustomKeychainStoreError {
+  CustomKeychainStoreError(
+    code: "quiet_keychain_unavailable",
+    message: "The saved credential is unavailable without an explicit unlock.",
+    status: status)
+}
+
+private func readSystemKeychainQuietly(
+  key: String, dataProtection: Bool, probe: Bool
+) throws -> String? {
+  let context = LAContext()
+  context.interactionNotAllowed = true
+  // Match flutter_secure_storage's existing macOS item namespace.
+  let query: [CFString: Any] = [
+    kSecClass: kSecClassGenericPassword,
+    kSecAttrAccount: key,
+    kSecAttrService: "flutter_secure_storage_service",
+    kSecAttrAccessible: kSecAttrAccessibleWhenUnlocked,
+    kSecAttrSynchronizable: false,
+    kSecUseDataProtectionKeychain: dataProtection,
+  ]
+  return try withLegacyKeychainInteraction(allowed: dataProtection) {
+    var attributes = query
+    if dataProtection { attributes[kSecUseAuthenticationContext] = context }
+    if probe {
+      var newItem = attributes
+      newItem[kSecValueData] = Data("ok".utf8)
+      let added = SecItemAdd(newItem as CFDictionary, nil)
+      guard added == errSecSuccess else { throw quietKeychainError(added) }
+      let removed = SecItemDelete(attributes as CFDictionary)
+      guard removed == errSecSuccess else { throw quietKeychainError(removed) }
+      return nil
+    }
+    attributes[kSecReturnData] = true
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(attributes as CFDictionary, &item)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess else { throw quietKeychainError(status) }
+    guard let bytes = item as? Data, let value = String(data: bytes, encoding: .utf8) else {
+      throw quietKeychainError(errSecDecode)
+    }
+    return value
   }
 }

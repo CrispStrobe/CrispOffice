@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_studio/studio_mail_credentials.dart';
+import 'package:quds_office_studio/credentials/keychain_interaction.dart';
 import 'package:quds_office_studio/studio_mail_presets.dart';
 
 const _legacyKey = 'crispoffice.mail.account.v1';
@@ -144,6 +145,27 @@ Map<String, Object?> _encoded(
 };
 
 void main() {
+  test(
+    'passive account reads avoid keychain migration and cleanup writes',
+    () async {
+      final storage = _Storage()
+        ..records[_legacyKey] = jsonEncode(_credentials().toJson());
+      final store = _store(storage);
+      final passive = _success(
+        await withoutStudioKeychainPrompt(store.loadAccounts),
+      );
+      expect(passive.accounts.single.credentials.email, 'reader@example.test');
+      expect(storage.calls, ['read:$_catalogKey', 'read:$_legacyKey']);
+      expect(storage.records.keys, [_legacyKey]);
+
+      _success(await store.loadAccounts());
+      storage.calls.clear();
+      _success(await withoutStudioKeychainPrompt(store.loadAccounts));
+      expect(storage.calls, ['read:$_catalogKey']);
+      expect(storage.records.keys, [_catalogKey]);
+    },
+  );
+
   group('remembered account identity', () {
     // Frozen pre-refactor SHA-256 values of the exact v2 canonical identity
     // encoding. Loading these literal IDs also guards existing keychain data.

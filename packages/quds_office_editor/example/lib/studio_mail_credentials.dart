@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'credentials/secure_storage_service.dart';
+import 'credentials/keychain_interaction.dart';
 import 'credentials/utils/async_lock.dart';
 import 'studio_credential_storage.dart';
 import 'studio_mail_presets.dart';
@@ -433,6 +434,7 @@ final class _PlatformStudioMailCredentialStore
     final raw = await storage.read(_catalogKey);
     if (raw != null) {
       final catalog = _decodeCatalog(raw);
+      if (!studioKeychainPromptsAllowed) return catalog;
       if (_decodeObject(raw, _maxCatalogCodeUnits)['accounts']
           is Map<String, Object?>) {
         // The parallel selectable-store branch used a v2 map representation.
@@ -460,8 +462,10 @@ final class _PlatformStudioMailCredentialStore
     // Do not delete v1 until its complete replacement is durably acknowledged.
     // If either write or cleanup fails, the next operation re-reads actual
     // keychain state; it never trusts a partially updated in-memory catalog.
-    await _writeCatalog(storage, migrated);
-    await storage.delete(_legacyKey);
+    if (studioKeychainPromptsAllowed) {
+      await _writeCatalog(storage, migrated);
+      await storage.delete(_legacyKey);
+    }
     return migrated;
   }
 

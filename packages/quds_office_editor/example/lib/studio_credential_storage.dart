@@ -59,6 +59,7 @@ class StudioCredentialStorage extends ChangeNotifier {
   StudioCredentialMode mode = StudioCredentialMode.system;
   String? customPath;
   final _stores = <String, SecureStorage>{};
+  final _storeOpenings = <(String, int, bool), Future<SecureStorage>>{};
   final _selectionOperations = AsyncLock();
   bool _loaded = false;
   int _selectionGeneration = 0;
@@ -384,32 +385,49 @@ class StudioCredentialStorage extends ChangeNotifier {
     final generation = _selectionGeneration;
     final cached = _stores[selectedIdentity];
     if (cached != null) return cached;
-    final SecureStorage result;
+    final openingKey = (
+      selectedIdentity,
+      generation,
+      selectedMode != StudioCredentialMode.session &&
+          studioKeychainPromptsAllowed,
+    );
+    final existing = _storeOpenings[openingKey];
+    if (existing != null) return existing;
+    final opening = _openStore(selectedMode, selectedPath).then((result) {
+      // Switching away and back must never publish an older selection.
+      if (generation == _selectionGeneration &&
+          mode == selectedMode &&
+          customPath == selectedPath) {
+        return _stores.putIfAbsent(selectedIdentity, () => result);
+      }
+      return result;
+    });
+    _storeOpenings[openingKey] = opening;
+    try {
+      return await opening;
+    } finally {
+      _storeOpenings.remove(openingKey);
+    }
+  }
+
+  Future<SecureStorage> _openStore(
+    StudioCredentialMode selectedMode,
+    String? selectedPath,
+  ) async {
     switch (selectedMode) {
       case StudioCredentialMode.system:
-        result = await _systemStorageFactory();
+        return _systemStorageFactory();
       case StudioCredentialMode.session:
-        result = InMemorySecureStorage();
+        return InMemorySecureStorage();
       case StudioCredentialMode.customKeychain:
         final selected = MacOsCustomKeychainStorage(path: selectedPath!);
         await selected.initialize();
-        result = selected;
+        return selected;
       case StudioCredentialMode.encryptedVault:
         throw StateError(
           'Unlock the encrypted credential vault in Credential storage.',
         );
     }
-    // This instance belongs to the selection captured above, including its
-    // persistence policy. Never cache it under a later selection or replace a
-    // newer instance after switching away and back to the same store.
-    if (generation == _selectionGeneration &&
-        mode == selectedMode &&
-        customPath == selectedPath) {
-      return _stores.putIfAbsent(selectedIdentity, () => result);
-    }
-    // An operation already opening the old backend stays with that backend;
-    // changing selection cannot redirect an in-flight credential transaction.
-    return result;
   }
 
   /// Commits a credential operation without a backend change between its

@@ -14,6 +14,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'log_service.dart';
 import 'credential_storage_diagnostics.dart';
+import 'keychain_interaction.dart';
 
 const _secureLog = Log('SecureStorage');
 
@@ -117,6 +118,13 @@ class PlatformSecureStorage extends SecureStorage
     ).join();
     final key =
         '__crispcloud_keychain_probe_${DateTime.now().microsecondsSinceEpoch}_$nonce';
+    if (_useQuietMacKeychain) {
+      await _quietMacKeychain.invokeMethod<void>(
+        'verifySystemQuietly',
+        _quietMacArguments(key),
+      );
+      return;
+    }
     Object? failure;
     StackTrace? failureStack;
     try {
@@ -139,6 +147,19 @@ class PlatformSecureStorage extends SecureStorage
     if (failure != null) Error.throwWithStackTrace(failure, failureStack!);
   }
 
+  static const _quietMacKeychain = MethodChannel(
+    'com.crispoffice/custom_keychain',
+  );
+
+  bool get _useQuietMacKeychain =>
+      defaultTargetPlatform == TargetPlatform.macOS &&
+      !studioKeychainPromptsAllowed;
+
+  Map<String, Object> _quietMacArguments(String key) => {
+    'key': key,
+    'dataProtection': _dataProtectionKeychain,
+  };
+
   /// Probe the OS keychain without exposing a secret. A locked or unavailable
   /// keychain throws/returns false instead of making every later read fail.
   Future<bool> isAvailable() async {
@@ -151,7 +172,12 @@ class PlatformSecureStorage extends SecureStorage
   }
 
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) => _useQuietMacKeychain
+      ? _quietMacKeychain.invokeMethod<String>(
+          'readSystemQuietly',
+          _quietMacArguments(key),
+        )
+      : _storage.read(key: key);
 
   @override
   Future<void> write(String key, String value) =>
