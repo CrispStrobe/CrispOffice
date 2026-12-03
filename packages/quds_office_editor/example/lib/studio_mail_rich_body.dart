@@ -9,7 +9,10 @@ import 'package:quds_office_engine/quds_office_engine.dart';
 /// Import physical mail lines as separate editable paragraphs so a long quote
 /// does not make each keystroke reshape the entire quoted message.
 WmlDocument studioMailPlainDocument(String text) {
-  final lines = text.split('\n');
+  final lines = text
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .split('\n');
   final document = WmlDocument.empty(text: lines.first);
   final blocks = document.sections.single.blocks;
   for (final line in lines.skip(1)) {

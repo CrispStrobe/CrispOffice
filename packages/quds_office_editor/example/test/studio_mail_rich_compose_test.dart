@@ -459,8 +459,8 @@ void main() {
       body.selectAll();
       await _tap(tester, _key('bold'));
       body.documentCaret
-        ..paragraphIndex = 0
-        ..logicalIndex = body.document.paragraphs.single.text.length
+        ..paragraphIndex = body.document.paragraphs.length - 1
+        ..logicalIndex = body.document.paragraphs.last.text.length
         ..collapseSelection();
       body.notifyListeners();
       await _tap(tester, _key('insert-signature'));
