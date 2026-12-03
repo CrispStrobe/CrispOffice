@@ -2306,6 +2306,21 @@ abstract final class OfficePdfExport {
         options.paperOverride == null;
     final snapWidthFitOrigin =
         fit && authoredFit && calibri1495Grid && fitWidth > 0 && fitHeight == 0;
+    final inheritedArialLandscapeGrid =
+        authoredFit &&
+        calibri11Grid &&
+        gridDefault == 16.5 &&
+        setup?.paperSize == 9 &&
+        setup?.orientation == SmlPageOrientation.landscape &&
+        fitWidth == 1 &&
+        fitHeight == 0 &&
+        !rtl &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        firstColumnStyle != null &&
+        book.styles?.familyAt(firstColumnStyle)?.toLowerCase() == 'arial' &&
+        book.styles?.sizeAt(firstColumnStyle) == 13;
     final cachedCalibriPortraitFitRows =
         authoredFit &&
         calibri11Grid &&
@@ -3552,6 +3567,29 @@ abstract final class OfficePdfExport {
           sheet.rows[row]?.nativeBaselineDescentPx != null) {
         return (points + 1e-9).floorToDouble();
       }
+      if (inheritedArialLandscapeGrid) {
+        if (explicitHeight && !automaticHeight) {
+          // Manual screen heights are projected to whole printer points.
+          return (points * .925).roundToDouble();
+        }
+        final lines = (points / gridDefault).round();
+        if (automaticHeight && (points - lines * gridDefault).abs() < 1e-8) {
+          // The screen cache uses one pitch for each line. Printed Arial
+          // reserves an extra point between lines of the wrapped block.
+          return (17 * lines - 1).toDouble();
+        }
+        if (!explicitHeight && (points - gridDefault).abs() < 1e-8) {
+          final wrappedLabel = sheet.rows[row]?.cells.values.any(
+            (cell) =>
+                cell.ref.col >= minCol &&
+                cell.ref.col <= maxCol &&
+                !sheet.isColumnHidden(cell.ref.col) &&
+                cell.hasContent &&
+                wraps(cell, cell.asString),
+          );
+          return wrappedLabel == true ? 16 : 15;
+        }
+      }
       if ((widthFittedArialGrid || scaledArialProseGrid) &&
           explicitHeight &&
           pixels > 0) {
@@ -3968,6 +4006,7 @@ abstract final class OfficePdfExport {
               arial12Grid ||
               widthFittedArialGrid ||
               snapWidthFitOrigin ||
+              inheritedArialLandscapeGrid ||
               fitInferredOversizedColumns)) {
         // Excel rounds down authored fits constrained on both axes, and
         // width-only fits on these imported Arial and Calibri grids.
@@ -4575,7 +4614,7 @@ abstract final class OfficePdfExport {
             final useScaledBand =
                 usesArialPageGrid && (footer ? slot == 2 : slot == 0);
             final fittedLeftHeader =
-                cachedCalibriPortraitFitRows &&
+                (cachedCalibriPortraitFitRows || inheritedArialLandscapeGrid) &&
                 hf?.scaleWithDocument == true &&
                 !footer &&
                 slot == 0;
@@ -4763,7 +4802,10 @@ abstract final class OfficePdfExport {
                             (textScale == 1 ? 1 : 0)) *
                         textScale
                   : fittedArialHeader
-                  ? (headerLeft.floor() / textScale).ceil() * textScale
+                  ? (inheritedArialLandscapeGrid
+                            ? (headerLeft / textScale).floor()
+                            : (headerLeft.floor() / textScale).ceil()) *
+                        textScale
                   : nativeArialPageBands
                   ? textScale *
                         switch (slot) {
@@ -4875,6 +4917,7 @@ abstract final class OfficePdfExport {
             printLeft = (left.floor() / scale + 1e-9).floor() * scale;
           } else if (snapScaledArialOrigin ||
               scaledArialColumnBands ||
+              inheritedArialLandscapeGrid ||
               singlePageArialLandscapeFit) {
             printLeft = (left / scale + 1e-9).floor() * scale;
           } else if (scaledCompactCalibriRows ||
@@ -4913,6 +4956,8 @@ abstract final class OfficePdfExport {
             top.floorToDouble(),
           null when nativeStyledArialRows => top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
+          null when inheritedArialLandscapeGrid =>
+            (top.floor() / scale).floor() * scale,
           null when nativeScaledArialRows || scaledArialColumnBands =>
             scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
@@ -6303,6 +6348,15 @@ abstract final class OfficePdfExport {
                           : vertical == SmlVAlign.center &&
                                 family == 'aptos' &&
                                 nativeWesternLabel(shown.text));
+                  final inheritedLargeArialWrap =
+                      inheritedArialLandscapeGrid &&
+                      native &&
+                      wrap &&
+                      family == 'arial' &&
+                      stored.fontSize == 13 &&
+                      textVertical == SmlVAlign.top &&
+                      rich.isEmpty &&
+                      shown.number == null;
                   final inheritedArialTop =
                       nativeArialColumnGrid &&
                       native &&
@@ -6372,7 +6426,9 @@ abstract final class OfficePdfExport {
                       (native
                           ? (scaledArialProse
                                     ? proseInset
-                                    : centeredMixedArial || widthFittedArialWrap
+                                    : centeredMixedArial ||
+                                          widthFittedArialWrap ||
+                                          inheritedLargeArialWrap
                                     ? 3
                                     : 2) *
                                 scale
@@ -6581,11 +6637,17 @@ abstract final class OfficePdfExport {
                         stored.fontSize == 10,
                     align: align,
                     splitMergeLabel: splitMerge,
-                    lineAdvance: wrap ? lineAdvance : null,
+                    lineAdvance: inheritedLargeArialWrap
+                        ? 16 * scale
+                        : wrap
+                        ? lineAdvance
+                        : null,
                     firstLineBaseline: proseAscent != null && native
                         ? y + proseAscent * scale
                         : inheritedArialTop
                         ? y + 11 * scale
+                        : inheritedLargeArialWrap
+                        ? y + 13 * scale
                         : fittedWrappedBaseline
                         ? y + size
                         : null,

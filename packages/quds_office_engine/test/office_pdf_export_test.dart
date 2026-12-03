@@ -4825,6 +4825,77 @@ void main() {
     expect(marks.last.y - marks.first.y, closeTo(15 * scale, .001));
   });
 
+  test('wide landscape fit uses the inherited Arial row pitch', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="13"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Landscape', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        orientation: SmlPageOrientation.landscape,
+        fitToPage: true,
+        fitToHeight: 0,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(16.5)
+      ..printArea = SmlRange.parse('A1:C5');
+    for (var col = 0; col < 3; col++) {
+      sheet.setColumnWidth(col, 400);
+    }
+    (sheet.columnProperties[0] ??= {})['style'] = '1';
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(33),
+      automatic: true,
+    );
+    sheet.setRowHeight(2, SmlWorksheet.rowHeightFromExcel(40));
+    for (final (row, value) in ['A', 'B', 'C', 'D', 'E'].indexed) {
+      sheet.cell(SmlCellRef(0, row))
+        ..value = value
+        ..fontSize = 13
+        ..styleIndex = row == 1 ? 2 : 1
+        ..wrapText = row == 1;
+    }
+    sheet.cellA1('B1')
+      ..value = 'X\nY'
+      ..fontSize = 13
+      ..styleIndex = 2
+      ..wrapText = true;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final marks = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark,
+    };
+    expect(marks.keys, unorderedEquals(['A', 'B', 'C', 'D', 'E', 'X', 'Y']));
+    final scale = marks['A']!.size / 13;
+    expect(scale, lessThan(1));
+    expect(scale * 100, closeTo((scale * 100).round(), .01));
+    // Wrapped and unwrapped labels are vertically measured differently.
+    expect(marks['C']!.y - marks['A']!.y, closeTo((33 + 16) * scale, .001));
+    expect(marks['D']!.y - marks['C']!.y, closeTo(37 * scale, .001));
+    expect(marks['E']!.y - marks['D']!.y, closeTo(15 * scale, .001));
+    expect(marks['Y']!.y - marks['X']!.y, closeTo(16 * scale, .001));
+  });
+
   test('fitted Calibri landscape projects rows, borders, and footer', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

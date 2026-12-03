@@ -53,6 +53,24 @@ void main() {
     expect(styles.format(45000.0625, 0, locale: 'de_DE'), '45000,06');
   });
 
+  test('built-in clock formats display time while preserving text cells', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <cellXfs count="4">
+    <xf numFmtId="18" applyNumberFormat="1"/>
+    <xf numFmtId="19" applyNumberFormat="1"/>
+    <xf numFmtId="20" applyNumberFormat="1"/>
+    <xf numFmtId="21" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>''');
+    final time = (16 * 3600 + 10 * 60 + 12) / 86400;
+    expect(styles.format(time, 0), '4:10 PM');
+    expect(styles.format(time, 1), '4:10:12 PM');
+    expect(styles.format(time, 2, locale: 'de_DE'), '16:10');
+    expect(styles.format(time, 3, locale: 'de_DE'), '16:10:12');
+    expect(styles.format('16:10', 2, locale: 'de_DE'), '16:10');
+  });
+
   test('cell formats use the workbook date system and Excel early dates', () {
     final styles = SmlStyleSheet(cellXfsNumFmt: [14, 164]);
     styles.numFmts[164] = 'yyyy-mm-dd hh:mm';
