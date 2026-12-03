@@ -532,6 +532,8 @@ builders — same pattern as `QudsWordEditor`.
   incremental when possible
 - Merge: append pages from another `PdfFile` (P6.5)
 - Extract pages to a new `PdfFile` (P6.5)
+- Studio page organizer for composing and extracting a separate PDF from
+  selected pages across files
 - Undo / redo of editor mutations (command pipeline, like Word)
 - Clipboard: copy text; paste text into FreeText / text fields only
 - `saveBytes()` incremental by default
@@ -778,12 +780,43 @@ values persist.
 - Bookmark editing, page numbering, and Info/XMP document properties are
   available in Studio.
 
+**File → Organize pages…**, the PDF View ribbon, and the page preview context
+menu open the visual organizer. Select a page or range, drag or move the
+selection with the toolbar, rotate or duplicate pages, remove pages, insert
+A4 blanks, and add PDFs. The organizer has its own undo and redo. Save the
+arrangement or extract the selected pages as a separate PDF while the active
+document keeps its edits, view, and history. Cancel or correct the destination
+and retry from the same arrangement. The export protects each source file from
+overwrite, including paths that refer to the same file.
+On desktop, imported PDFs are parsed in a preview worker that interprets
+visible pages on demand. The worker prioritizes recent requests and keeps
+up to 36 previews. The active PDF reuses the editor's page display lists.
+
+`PdfToolbox.organize` copies page content, fonts, images, boxes, and markup
+without rasterizing. Custom page labels follow their pages and ordinary
+numbering follows the new order. Local links and bookmark destinations are
+updated to the new page positions. Targets removed from the arrangement are
+dropped. Links to the same page follow each duplicate, and references from
+other pages use the first copy. The output carries standard document fields
+from the active PDF. PDFs with encryption, signatures, forms, or optional
+layers are excluded. The new catalog omits source document attachments,
+tagged structure, and PDF/A claims. Page removal is a layout operation.
+Sensitive content removal remains a dedicated redaction workflow.
+
+The separate **PDF tools** dialog supports range-driven jobs, including split,
+crop, numbering, and watermarking. Desktop input parsing and assembly run in
+worker isolates. Multi-file results can be saved together in a fresh folder,
+and opening a result asks before replacing an active document with unsaved edits.
+
 **Exit:** merge two files; toggle a layer; export XFDF.
 
 ### P6.6 — Conformance, redact, signatures
 
 - Tagged-tree read + reading order
 - PDF/A detection; incremental-save warnings
+- Qualify AES-256 Revision 6 password opening against qpdf fixtures.
+  The current reader rejects the generated Revision 6 fixture with an empty
+  user password that qpdf opens successfully.
 - Optional write encryption
 - Signature **verify**; visual Sig field
 - True redaction (content removal) behind an explicit API

@@ -10,6 +10,11 @@ import 'studio_pdf_faces.dart';
 
 enum StudioSaveStage { picking, writing }
 
+/// The selected export destination refers to one of the inputs.
+class StudioExportSourceCollision implements Exception {
+  const StudioExportSourceCollision();
+}
+
 class PickedOfficeFile {
   const PickedOfficeFile({
     required this.bytes,
@@ -669,6 +674,7 @@ abstract final class StudioFiles {
     required String fileName,
     bool ensureExtension = false,
     String? sourcePath,
+    Iterable<String> additionalSourcePaths = const [],
     void Function(StudioSaveStage stage)? onStage,
   }) async {
     final String ext = fileName.split('.').last;
@@ -688,11 +694,21 @@ abstract final class StudioFiles {
     onStage?.call(StudioSaveStage.writing);
     final destination = ensureExtension ? withExtension(path, fileName) : path;
     final target = File(destination);
-    if (sourcePath != null &&
-        await target.exists() &&
-        await File(sourcePath).exists() &&
-        await FileSystemEntity.identical(target.path, sourcePath)) {
-      throw StateError('Choose a different file for the exported copy');
+    final inputs = [?sourcePath, ...additionalSourcePaths];
+    if (inputs.isNotEmpty) {
+      final targetExists = await target.exists();
+      for (final input in inputs) {
+        final source = File(input);
+        if (target.absolute.uri.normalizePath() ==
+                source.absolute.uri.normalizePath() ||
+            (targetExists &&
+                await source.exists() &&
+                (await FileSystemEntity.identical(target.path, source.path) ||
+                    await target.resolveSymbolicLinks() ==
+                        await source.resolveSymbolicLinks()))) {
+          throw const StudioExportSourceCollision();
+        }
+      }
     }
     await target.writeAsBytes(bytes, flush: true);
     return true;

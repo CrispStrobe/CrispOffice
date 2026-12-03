@@ -286,8 +286,12 @@ class PdfFile {
   /// Resolves a named destination to a page and view in this document.
   PdfDestination? resolveNamedDestination(String name) {
     final value = _namedDestinations.lookup(name, preferTree: true);
-    return _dest(store, _namedDestinations, value, _pages).destination;
+    return resolveLocalDestination(value);
   }
+
+  /// Resolves an explicit or named COS destination within this document.
+  PdfDestination? resolveLocalDestination(PdfCos? value) =>
+      _dest(store, _namedDestinations, value, _pages).destination;
 
   /// Whether this PDF can accept navigation metadata changes.
   bool get canEditNavigation {
@@ -343,6 +347,12 @@ class PdfFile {
 
   /// Current immutable page label rules. An empty list means physical numbering.
   List<PdfPageLabelRange> get pageLabelRanges => _pageLabelRanges;
+
+  /// Returns the page-label rule anchored at the requested physical page.
+  PdfPageLabelRange pageLabelRuleAt(int index) {
+    RangeError.checkValidIndex(index, _pages);
+    return _pageLabelRuleAt(_pageLabelRanges, index);
+  }
 
   /// Replaces the document outline. [root] is a container for the top-level
   /// bookmarks. An empty or null root removes the outline from the catalog.
@@ -467,11 +477,19 @@ class PdfFile {
     List<PdfPageLabelRange> ranges,
     int index,
   ) {
-    var rule = const PdfPageLabelRange(pageIndex: 0);
-    for (final candidate in ranges) {
-      if (candidate.pageIndex > index) break;
-      rule = candidate;
+    var low = 0;
+    var high = ranges.length;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      if (ranges[mid].pageIndex <= index) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
     }
+    final rule = low == 0
+        ? const PdfPageLabelRange(pageIndex: 0)
+        : ranges[low - 1];
     return PdfPageLabelRange(
       pageIndex: index,
       style: rule.style,

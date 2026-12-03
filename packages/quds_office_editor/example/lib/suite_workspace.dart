@@ -51,6 +51,7 @@ import 'studio_pdf_navigation_edit.dart';
 import 'studio_pdf_navigation_menu.dart';
 import 'studio_pdf_office.dart';
 import 'studio_pdf_ocr.dart';
+import 'studio_pdf_organizer.dart';
 import 'studio_pdf_outline_presentation.dart';
 import 'studio_pdf_properties.dart';
 import 'studio_ocr_model.dart';
@@ -70,6 +71,8 @@ import 'studio_pdf_archive_dialog.dart';
 import 'studio_print_dialog.dart';
 
 part 'suite_workspace_settings.dart';
+
+Uint8List _buildOrganizedPdf(PdfPageOrganizerPlan plan) => plan.buildPdf();
 
 enum SuiteApp { word, excel, powerpoint, pdf }
 
@@ -1772,12 +1775,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       )[id]?.activator;
 
   bool get _fileActionsAvailable =>
-      !_opening &&
-      !_isSaving &&
-      !_mailOpen &&
-      !_tasksOpen &&
-      !_calendarOpen &&
-      (ModalRoute.isCurrentOf(context) ?? true);
+      _fileActionIdle && (ModalRoute.isCurrentOf(context) ?? true);
+
+  bool get _fileActionIdle =>
+      !_opening && !_isSaving && !_mailOpen && !_tasksOpen && !_calendarOpen;
 
   List<List<StudioMenuAction>> get _desktopViewGroups => _app == SuiteApp.pdf
       ? [_pdfNavigationActions(), _pdfNavigationEditActions()]
@@ -1870,6 +1871,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 ? _openPdfProperties
                 : null,
           ),
+        if (_app == SuiteApp.pdf) _pdfOrganizeAction(),
         if (_app == SuiteApp.word)
           StudioMenuAction(
             id: 'export-odt',
@@ -2155,7 +2157,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     setState(() {});
   }
 
-  Future<bool> _confirmSaveActiveFile() async {
+  Future<bool> _confirmSaveActiveFile({bool fromPdfTools = false}) async {
     if (!_hasActiveFile) return true;
     final requestedApp = _app;
     bool isDirty() =>
@@ -2192,7 +2194,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
     if (!mounted || _app != requestedApp || save == null) return false;
     if (!save) return true;
-    return await _saveFile() && mounted && _app == requestedApp && !isDirty();
+    return await _saveFile(fromPdfTools: fromPdfTools) &&
+        mounted &&
+        _app == requestedApp &&
+        !isDirty();
   }
 
   Future<bool> _confirmCloseWorkspace() async {
@@ -3870,6 +3875,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 ? _openPdfProperties
                 : null,
           ),
+          _cmd(
+            Icons.dashboard_customize_outlined,
+            _pdfOrganizeLabel,
+            _canOrganizePdf ? _openPdfOrganizer : null,
+          ),
         ],
       ),
       StudioRibbonGroup(
@@ -4241,31 +4251,176 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   Future<void> _openPdfTools() async {
-    final Uint8List current = _pdf.saveBytes();
+    if (_app != SuiteApp.pdf || !_fileActionsAvailable) return;
+    final file = _pdf.file;
+    final revision = _pdf.contentRevision;
+    final Uint8List? current;
+    try {
+      current = file == null ? null : await _pdfCopySnapshot(file);
+    } on Object {
+      if (mounted) _toast(_pdfCopyError);
+      return;
+    }
+    if (!mounted ||
+        _app != SuiteApp.pdf ||
+        !_fileActionsAvailable ||
+        !identical(file, _pdf.file) ||
+        revision != _pdf.contentRevision) {
+      return;
+    }
     final PdfToolOutput? output = await showDialog<PdfToolOutput>(
       context: _themedContext,
       builder: (BuildContext context) {
         return PdfToolsLabDialog(
           arabic: _arabic,
+          german: _language == StudioLanguage.de,
           accent: _accent,
-          currentBytes: current.isEmpty ? null : current,
+          currentBytes: _hasActiveFile ? current : null,
           currentName: _pdfName,
+          confirmOpen: () => _confirmSaveActiveFile(fromPdfTools: true),
         );
       },
     );
-    if (output == null || !mounted) {
-      return;
-    }
-    _switchApp(SuiteApp.pdf);
-    await _pdf.loadBytesAsync(output.bytes);
-    if (!mounted) {
+    if (output == null ||
+        !mounted ||
+        _app != SuiteApp.pdf ||
+        !identical(file, _pdf.file)) {
       return;
     }
     setState(() {
-      _pdfPath = null;
-      _pdfName = output.name;
-      _closedFiles.remove(SuiteApp.pdf);
+      _opening = true;
+      _openHeavy = false;
+      _openName = output.name;
     });
+    try {
+      await _pdf.loadBytesAsync(output.bytes);
+      if (!mounted) return;
+      _switchApp(SuiteApp.pdf);
+      setState(() {
+        _pdfPath = null;
+        _pdfName = output.name;
+        _closedFiles.remove(SuiteApp.pdf);
+      });
+    } on Object {
+      if (mounted) _toast(_pdfCopyError);
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  String get _pdfOrganizeLabel =>
+      _t('Organize pages…', 'Seiten organisieren…', 'تنظيم الصفحات…');
+
+  String get _pdfCopyError => _t(
+    'Could not create the PDF copy.',
+    'Die PDF-Kopie konnte nicht erstellt werden.',
+    'تعذّر إنشاء نسخة PDF.',
+  );
+
+  bool get _canOrganizePdf =>
+      _app == SuiteApp.pdf &&
+      _hasActiveFile &&
+      _fileActionsAvailable &&
+      _pdf.pageCount > 0;
+
+  StudioMenuAction _pdfOrganizeAction({int? page}) => StudioMenuAction(
+    id: 'pdf-organize-pages',
+    label: _pdfOrganizeLabel,
+    icon: Icons.dashboard_customize_outlined,
+    onSelected: _canOrganizePdf ? () => _openPdfOrganizer(page: page) : null,
+  );
+
+  Future<Uint8List> _pdfCopySnapshot(PdfFile file) async =>
+      file.isDirty ? _pdf.saveBytesAsync() : file.originalBytes;
+
+  Future<void> _openPdfOrganizer({int? page}) async {
+    if (!_canOrganizePdf) return;
+    final file = _pdf.file!;
+    final name = _pdfName;
+    final path = _pdfPath;
+    final revision = _pdf.contentRevision;
+    final Uint8List bytes;
+    try {
+      bytes = await _pdfCopySnapshot(file);
+    } on Object {
+      if (mounted) _toast(_pdfCopyError);
+      return;
+    }
+    if (!mounted ||
+        !_canOrganizePdf ||
+        !identical(file, _pdf.file) ||
+        revision != _pdf.contentRevision) {
+      return;
+    }
+    final saved = await showDialog<PdfPageOrganizerPlan>(
+      context: _themedContext,
+      barrierDismissible: false,
+      builder: (_) => PdfPageOrganizerDialog(
+        file: file,
+        bytes: bytes,
+        name: name,
+        locale: Locale(_t('en', 'de', 'ar')),
+        initialPage: page ?? _pdf.pageIndex,
+        previews: _pdf.lists,
+        onSave: (plan) => _saveOrganizedPdf(plan, name, path),
+      ),
+    );
+    if (saved != null && mounted) {
+      _toast(
+        _t('PDF copy saved.', 'PDF-Kopie gespeichert.', 'تم حفظ نسخة PDF.'),
+      );
+    }
+  }
+
+  Future<bool> _saveOrganizedPdf(
+    PdfPageOrganizerPlan plan,
+    String name,
+    String? sourcePath,
+  ) async {
+    if (!mounted || _isSaving) return false;
+    setState(() => _savePhase = _SavePhase.saving);
+    try {
+      final bytes = await compute(
+        _buildOrganizedPdf,
+        plan,
+        debugLabel: 'Organize PDF pages',
+      );
+      if (!mounted) return false;
+      final suffix = plan.extract
+          ? _t('extracted', 'extrahiert', 'مستخرجة')
+          : _t('organized', 'organisiert', 'منظمة');
+      final stem = name.replaceFirst(
+        RegExp(r'\.pdf$', caseSensitive: false),
+        '',
+      );
+      return await StudioFiles.save(
+        bytes: bytes,
+        fileName: '$stem-$suffix.pdf',
+        ensureExtension: true,
+        sourcePath: sourcePath,
+        additionalSourcePaths: plan.sourcePaths,
+      );
+    } on StudioExportSourceCollision {
+      throw FormatException(
+        _t(
+          'Choose a destination different from the source PDFs.',
+          'Wählen Sie ein anderes Ziel als die PDF-Quelldateien.',
+          'اختر وجهة مختلفة عن ملفات PDF المصدر.',
+        ),
+      );
+    } on UnsupportedError {
+      throw FormatException(
+        _t(
+          'This PDF contains protected or interactive content that cannot be copied by the organizer.',
+          'Diese PDF-Datei enthält geschützte oder interaktive Inhalte, die der Seitenorganisator nicht kopieren kann.',
+          'يحتوي ملف PDF على محتوى محمي أو تفاعلي يتعذّر نسخه في منظّم الصفحات.',
+        ),
+      );
+    } on Object {
+      throw FormatException(_pdfCopyError);
+    } finally {
+      if (mounted) setState(() => _savePhase = _SavePhase.idle);
+    }
   }
 
   Future<void> _loadPdfSample(StudioPdfSample sample) async {
@@ -4594,6 +4749,17 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         children: [
           for (final action in _pdfNavigationEditActions())
             _cmd(action.icon, action.label, action.onSelected),
+        ],
+      ),
+      StudioRibbonGroup(
+        id: 'pdf-organize',
+        title: _t('Pages', 'Seiten', 'الصفحات'),
+        children: [
+          _cmd(
+            Icons.dashboard_customize_outlined,
+            _pdfOrganizeLabel,
+            _canOrganizePdf ? _openPdfOrganizer : null,
+          ),
         ],
       ),
       StudioRibbonGroup(
@@ -9041,8 +9207,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
   }
 
-  Future<bool> _saveFile({bool saveAs = false}) async {
-    if (!_fileActionsAvailable || !_hasActiveFile) return false;
+  Future<bool> _saveFile({
+    bool saveAs = false,
+    bool fromPdfTools = false,
+  }) async {
+    final canSave = fromPdfTools
+        ? _app == SuiteApp.pdf && _fileActionIdle
+        : _fileActionsAvailable;
+    if (!canSave || !_hasActiveFile) return false;
     final SuiteApp savedApp = _app;
     final OfficeController? controller = savedApp == SuiteApp.pdf
         ? null
@@ -13946,20 +14118,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   List<StudioMenuAction> _pdfThumbnailEditActions(int index) {
-    if (!_canEditPdfNavigation) return const [];
     return [
-      StudioMenuAction(
-        id: 'pdf-add-bookmark',
-        label: _pdfAddBookmarkLabel,
-        icon: Icons.bookmark_add_outlined,
-        onSelected: () => _editPdfBookmark(page: index),
-      ),
-      StudioMenuAction(
-        id: 'pdf-page-numbering',
-        label: _pdfPageNumberingLabel,
-        icon: Icons.format_list_numbered,
-        onSelected: () => _editPdfPageLabels(page: index),
-      ),
+      _pdfOrganizeAction(page: index),
+      if (_canEditPdfNavigation)
+        StudioMenuAction(
+          id: 'pdf-add-bookmark',
+          label: _pdfAddBookmarkLabel,
+          icon: Icons.bookmark_add_outlined,
+          onSelected: () => _editPdfBookmark(page: index),
+        ),
+      if (_canEditPdfNavigation)
+        StudioMenuAction(
+          id: 'pdf-page-numbering',
+          label: _pdfPageNumberingLabel,
+          icon: Icons.format_list_numbered,
+          onSelected: () => _editPdfPageLabels(page: index),
+        ),
     ];
   }
 

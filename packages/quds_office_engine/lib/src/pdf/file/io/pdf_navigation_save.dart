@@ -151,7 +151,7 @@ abstract final class PdfNavigationSave {
                 ? PdfDestinationMode.fit
                 : PdfDestinationMode.xyz,
           );
-      dict['Dest'] = _explicitTarget(pages[index], target);
+      dict['Dest'] = explicitTarget(pages[index], target);
       return;
     }
 
@@ -173,7 +173,8 @@ abstract final class PdfNavigationSave {
     }
   }
 
-  static PdfCosArray _explicitTarget(PdfCosRef page, PdfDestination target) {
+  /// Encodes the requested view using the destination page in the output.
+  static PdfCosArray explicitTarget(PdfCosRef page, PdfDestination target) {
     PdfCos coordinate(double? value) =>
         value == null ? const PdfCosNull() : PdfCosReal(value);
     return PdfCosArray([
