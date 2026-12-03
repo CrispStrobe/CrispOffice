@@ -6085,6 +6085,14 @@ abstract final class OfficePdfExport {
                         ? y + size
                         : null,
                     nativeScale: native ? scale : null,
+                    fitWithFractionalAdvances:
+                        nativeCustomArialGrid &&
+                        wrap &&
+                        merge == null &&
+                        align == _TextAlign.center &&
+                        textVertical == SmlVAlign.center &&
+                        family == 'arial' &&
+                        stored.fontSize == 10,
                     align: align,
                     splitMergeLabel: splitMerge,
                     lineAdvance: wrap ? lineAdvance : null,
@@ -8777,6 +8785,7 @@ class _PageSink {
     bool wrapText = true,
     bool fitTrailingSpaces = false,
     double hardHyphenOverhang = 0,
+    bool fitWithFractionalAdvances = false,
     ({double left, double right})? sheetClip,
     double? oversizedCalibriClipRight,
     ({
@@ -8824,6 +8833,7 @@ class _PageSink {
         preserveFinalEmptyLine: cellBox?.wrap == true && !centerOnPrintedLines,
         fitTrailingSpaces: fitTrailingSpaces,
         hardHyphenOverhang: hardHyphenOverhang,
+        fitWithFractionalAdvances: fitWithFractionalAdvances,
       );
       var advance = lineAdvance ?? size * 1.25;
       var cy = y;
@@ -9397,6 +9407,7 @@ class _PageSink {
     bool preserveFinalEmptyLine = false,
     bool fitTrailingSpaces = false,
     double hardHyphenOverhang = 0,
+    bool fitWithFractionalAdvances = false,
     Map<int, _FlagGlyph?>? flags,
   }) {
     final bool anchor = runStyles.isEmpty && _needsAuthoredLtr(text, baseLevel);
@@ -9409,14 +9420,15 @@ class _PageSink {
         nativeScale == worksheetUnderlineGrid &&
         runStyles.isNotEmpty &&
         (flagRuns.isNotEmpty || _hasStyledBitmap(text, runStyles));
-    // Excel wraps plain Verdana using the font's fractional widths, then
-    // places glyphs at whole-point advances before applying print zoom.
+    // Fit these worksheet lines using the outline widths before placing
+    // glyphs at whole-point advances on the print grid.
     final fractionalWrap =
         nativeScale != null &&
         !anchor &&
         !justify &&
         runStyles.isEmpty &&
-        family?.trim().toLowerCase() == 'verdana';
+        (fitWithFractionalAdvances ||
+            family?.trim().toLowerCase() == 'verdana');
     double advance(
       int cp,
       double size,

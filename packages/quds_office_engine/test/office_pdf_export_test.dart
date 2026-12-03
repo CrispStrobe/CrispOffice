@@ -3785,6 +3785,65 @@ void main() {
     expect(bands.displayList(5).plainText, isEmpty);
   });
 
+  test('custom Arial print fits centered wraps before rounding advances', () {
+    final face =
+        _tryPath('/System/Library/Fonts/Supplemental/Arial.ttf') ?? font;
+    if (face == null) return;
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+    final metrics = FontMetrics(font: face, fontSizePoints: 10);
+    final letter = 'abcdefghijklmnoprstuvwxyz'.runes.firstWhere((cp) {
+      final width = metrics.characterWidth(cp);
+      return width.round() - width >= .2;
+    });
+    final head = '${String.fromCharCodes(List.filled(36, letter))}-';
+    const tail = 'continues here';
+    final roundedWidth = head.runes
+        .map((cp) => metrics.characterWidth(cp).round())
+        .reduce((a, b) => a + b);
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .75)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15.75)
+      ..importedDefaultRowHeightIsCustom = true
+      ..setColumnWidth(0, (roundedWidth + 1) * 4 / 3)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(42),
+        automatic: false,
+      );
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..horizontalAlign = SmlHAlign.center
+      ..wrapText = true
+      ..value = 'Heading\n$head$tail';
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final output = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+    final lines = <double, StringBuffer>{};
+    for (final mark in output.displayList(0).runs) {
+      lines.putIfAbsent(mark.y, StringBuffer.new).write(mark.text);
+    }
+    expect(lines.values.map((line) => line.toString()), [
+      'Heading',
+      head,
+      tail,
+    ]);
+  });
+
   test('Calibri screen row heights are projected to whole print points', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
