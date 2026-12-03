@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart'
     show OfficeContextAction, OfficeContextMenu;
 
+import 'studio_desktop_menu.dart';
+
 /// Opens the navigation menu for a page thumbnail or bookmark.
 ///
 /// The returned overlay can be dismissed when its document or pane closes.
@@ -18,6 +20,7 @@ OverlayEntry? showStudioPdfNavigationMenu({
   bool bookmark = false,
   bool branchExpanded = false,
   VoidCallback? onToggleBranch,
+  List<StudioMenuAction> editActions = const [],
   VoidCallback? onDismiss,
 }) {
   final pageNumber = pageIndex == null ? null : '${pageIndex + 1}';
@@ -77,6 +80,16 @@ OverlayEntry? showStudioPdfNavigationMenu({
           icon: Icons.link,
         ),
       ],
+      for (var index = 0; index < editActions.length; index++)
+        OfficeContextAction(
+          id: 'pdf-edit-${editActions[index].id}',
+          label: editActions[index].label,
+          icon: editActions[index].icon,
+          enabled: editActions[index].onSelected != null,
+          separatorBefore:
+              index == 0 &&
+              (pageNumber != null || onGoTo != null || onToggleBranch != null),
+        ),
     ],
     onSelect: (id) async {
       if (!context.mounted) return;
@@ -91,6 +104,13 @@ OverlayEntry? showStudioPdfNavigationMenu({
           await Clipboard.setData(ClipboardData(text: pageLabel));
         case 'copyLocation' when pageNumber != null:
           await Clipboard.setData(ClipboardData(text: '#page=$pageNumber'));
+        default:
+          for (final action in editActions) {
+            if (id == 'pdf-edit-${action.id}') {
+              action.onSelected?.call();
+              return;
+            }
+          }
       }
     },
   );

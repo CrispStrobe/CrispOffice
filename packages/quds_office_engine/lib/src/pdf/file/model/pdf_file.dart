@@ -32,6 +32,7 @@ class PdfFile {
     required this.info,
     required this._pages,
     required this.outline,
+    required List<PdfPageLabelRange> pageLabelRanges,
     required this.form,
     required this.permissions,
     required this.encrypted,
@@ -42,7 +43,9 @@ class PdfFile {
     required this.embeddedFiles,
     this.structTree,
     this.viewerPrefs = const PdfViewerPrefs(),
-  });
+  }) : _sourceOutline = outline,
+       _sourcePageLabelRanges = pageLabelRanges,
+       _pageLabelRanges = pageLabelRanges;
 
   /// Original file bytes (for incremental save).
   Uint8List originalBytes;
@@ -58,6 +61,9 @@ class PdfFile {
 
   /// outline API.
   PdfOutlineNode? outline;
+  PdfOutlineNode? _sourceOutline;
+  List<PdfPageLabelRange> _sourcePageLabelRanges;
+  List<PdfPageLabelRange> _pageLabelRanges;
 
   /// form API.
   PdfAcroForm form;
@@ -157,7 +163,8 @@ class PdfFile {
     if (pages.length > 10000) {
       throw const PdfOpenException(PdfOpenError.limit, 'Too many pages');
     }
-    _applyLabels(store, catalog, pages);
+    final pageLabelRanges = _readPageLabelRanges(store, catalog, pages.length);
+    _applyPageLabels(pages, pageLabelRanges);
     final namedDestinations = _NamedPdfDestinations(store, catalog);
     final PdfDocInfo info = _readInfo(store, xref.trailer);
     final PdfOutlineNode? outline = _readOutline(
@@ -178,6 +185,7 @@ class PdfFile {
       info: info,
       pages: pages,
       outline: outline,
+      pageLabelRanges: pageLabelRanges,
       form: form,
       permissions: security,
       encrypted: security != null,
@@ -277,6 +285,227 @@ class PdfFile {
     return _dest(store, _namedDestinations, value, _pages).destination;
   }
 
+  /// Whether this PDF can accept navigation metadata changes.
+  bool get canEditNavigation {
+    final root = store.xref.trailer['Root'];
+    if (encrypted ||
+        permissions?.canModify == false ||
+        root is! PdfCosRef ||
+        root.id != catalogObjectId ||
+        _pages.isEmpty) {
+      return false;
+    }
+    final catalog = store.asDict(root);
+    return catalog != null && store.asDict(catalog['Perms'])?['DocMDP'] == null;
+  }
+
+  /// Whether a replacement bookmark tree needs writing.
+  bool get outlineDirty => !identical(outline, _sourceOutline);
+
+  /// Whether replacement page-label rules need writing.
+  bool get pageLabelsDirty =>
+      !identical(_pageLabelRanges, _sourcePageLabelRanges);
+
+  /// Current immutable page label rules. An empty list means physical numbering.
+  List<PdfPageLabelRange> get pageLabelRanges => _pageLabelRanges;
+
+  /// Replaces the document outline. [root] is a container for the top-level
+  /// bookmarks. An empty or null root removes the outline from the catalog.
+  bool replaceOutline(PdfOutlineNode? root) {
+    if (!canEditNavigation || identical(root, outline)) return false;
+    final path = Set<PdfOutlineNode>.identity();
+    var count = -1; // The root container is not a visible bookmark.
+    void validate(PdfOutlineNode node, int depth) {
+      if (depth > 64 || ++count > 4096 || !path.add(node)) {
+        throw ArgumentError('Invalid or oversized PDF bookmark tree');
+      }
+      final destination = node.destination;
+      final page = node.pageIndex;
+      if (node.title.length > PdfOutlineNode.maxTitleLength ||
+          (page != null && (page < 0 || page >= pageCount)) ||
+          [
+            destination?.left,
+            node.destY,
+            destination?.right,
+            destination?.bottom,
+            destination?.zoom,
+          ].whereType<double>().any(
+            (value) => !value.isFinite || value.abs() > 1e15,
+          )) {
+        throw ArgumentError('Invalid PDF bookmark title or destination');
+      }
+      for (final child in node.children) {
+        validate(child, depth + 1);
+      }
+      path.remove(node);
+    }
+
+    final replacement = root == null || root.children.isEmpty ? null : root;
+    if (replacement != null) validate(replacement, 0);
+    if (_sameOutline(outline, replacement)) return false;
+    outline = _sameOutline(_sourceOutline, replacement)
+        ? _sourceOutline
+        : replacement;
+    return true;
+  }
+
+  static bool _sameOutline(PdfOutlineNode? first, PdfOutlineNode? second) {
+    if (identical(first, second)) return true;
+    if (first == null ||
+        second == null ||
+        first.title != second.title ||
+        first.pageIndex != second.pageIndex ||
+        first.destY != second.destY ||
+        first.destination != second.destination ||
+        first.uri != second.uri ||
+        first.isOpen != second.isOpen ||
+        first.children.length != second.children.length ||
+        !identical(first.sourceDictionary, second.sourceDictionary)) {
+      return false;
+    }
+    for (var index = 0; index < first.children.length; index++) {
+      if (!_sameOutline(first.children[index], second.children[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Sets the whole document's page-label rules. An empty list resets numbering.
+  bool replacePageLabelRanges(List<PdfPageLabelRange> ranges) {
+    if (!canEditNavigation) return false;
+    final replacement = _canonicalPageLabels(ranges, pageCount);
+    if (_samePageLabels(
+      replacement,
+      _canonicalPageLabels(_pageLabelRanges, pageCount),
+    )) {
+      return false;
+    }
+    _pageLabelRanges =
+        _samePageLabels(
+          replacement,
+          _canonicalPageLabels(
+            _sourcePageLabelRanges,
+            pageCount,
+            validate: false,
+          ),
+        )
+        ? _sourcePageLabelRanges
+        : replacement;
+    _applyPageLabels(_pages, _pageLabelRanges);
+    return true;
+  }
+
+  /// Returns the rules for changing the zero-based inclusive [first] to [last]
+  /// range. The labels of pages outside the selected range are retained.
+  List<PdfPageLabelRange> pageLabelRangesFor(
+    int first,
+    int last, {
+    required PdfPageLabelStyle style,
+    String prefix = '',
+    int start = 1,
+  }) {
+    RangeError.checkValidRange(first, last + 1, pageCount);
+    if (first > last) throw ArgumentError('Page label range is empty');
+    if (style != PdfPageLabelStyle.prefixOnly &&
+        (start < 1 ||
+            start > style.maximumOrdinal ||
+            last - first > style.maximumOrdinal - start)) {
+      throw ArgumentError('Page label range exceeds its numbering style');
+    }
+    final next = last + 1;
+    final following = _pageLabelRuleAt(_pageLabelRanges, next);
+    return _canonicalPageLabels([
+      for (final rule in _pageLabelRanges)
+        if (rule.pageIndex < first || rule.pageIndex > next) rule,
+      PdfPageLabelRange(
+        pageIndex: first,
+        style: style,
+        prefix: prefix,
+        start: start,
+      ),
+      if (next < pageCount) following,
+    ], pageCount);
+  }
+
+  static PdfPageLabelRange _pageLabelRuleAt(
+    List<PdfPageLabelRange> ranges,
+    int index,
+  ) {
+    var rule = const PdfPageLabelRange(pageIndex: 0);
+    for (final candidate in ranges) {
+      if (candidate.pageIndex > index) break;
+      rule = candidate;
+    }
+    return PdfPageLabelRange(
+      pageIndex: index,
+      style: rule.style,
+      prefix: rule.prefix,
+      start: rule.style == PdfPageLabelStyle.prefixOnly
+          ? 1
+          : rule.start + index - rule.pageIndex,
+    );
+  }
+
+  static bool _samePageLabels(
+    List<PdfPageLabelRange> first,
+    List<PdfPageLabelRange> second,
+  ) {
+    if (first.length != second.length) return false;
+    for (var index = 0; index < first.length; index++) {
+      if (first[index] != second[index]) return false;
+    }
+    return true;
+  }
+
+  static List<PdfPageLabelRange> _canonicalPageLabels(
+    List<PdfPageLabelRange> source,
+    int pageCount, {
+    bool validate = true,
+  }) {
+    if (source.isEmpty) return const [];
+    final ordered = source.toList()
+      ..sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+    final result = <PdfPageLabelRange>[
+      if (ordered.first.pageIndex > 0) const PdfPageLabelRange(pageIndex: 0),
+    ];
+    var previousIndex = -1;
+    for (var index = 0; index < ordered.length; index++) {
+      final rule = ordered[index];
+      if (validate &&
+          (rule.pageIndex <= previousIndex ||
+              rule.pageIndex >= pageCount ||
+              (rule.style != PdfPageLabelStyle.prefixOnly &&
+                  (rule.start < 1 || rule.start > 0x7fffffff)) ||
+              rule.prefix.length > PdfPageLabelRange.maxPrefixLength)) {
+        throw ArgumentError('Invalid PDF page label rule');
+      }
+      previousIndex = rule.pageIndex;
+      final previous = result.lastOrNull;
+      if (previous != null &&
+          previous.style == rule.style &&
+          previous.prefix == rule.prefix &&
+          (rule.style == PdfPageLabelStyle.prefixOnly ||
+              previous.start + rule.pageIndex - previous.pageIndex ==
+                  rule.start)) {
+        continue;
+      }
+      result.add(
+        rule.style == PdfPageLabelStyle.prefixOnly
+            ? PdfPageLabelRange(
+                pageIndex: rule.pageIndex,
+                style: rule.style,
+                prefix: rule.prefix,
+              )
+            : rule,
+      );
+    }
+    return result.length == 1 &&
+            result.single == const PdfPageLabelRange(pageIndex: 0)
+        ? const []
+        : List.unmodifiable(result);
+  }
+
   /// pageAt API.
   PdfPageInfo pageAt(int index) =>
       _pages[index.clamp(0, _pages.isEmpty ? 0 : _pages.length - 1)].info;
@@ -293,7 +522,11 @@ class PdfFile {
 
   /// isDirty API.
   bool get isDirty =>
-      treeDirty || infoDirty || _pages.any((PdfPageRec p) => p.dirty);
+      treeDirty ||
+      infoDirty ||
+      outlineDirty ||
+      pageLabelsDirty ||
+      _pages.any((PdfPageRec p) => p.dirty);
 
   /// annotsOn API.
   List<PdfAnnot> annotsOn(int index) => _pages[index].annots;
@@ -398,6 +631,7 @@ class PdfFile {
     double height = 841.89,
   }) {
     final int at = index.clamp(0, _pages.length);
+    final oldCount = pageCount;
     final PdfPageInfo info = PdfPageInfo(
       index: at,
       mediaBox: PdfBox(llx: 0, lly: 0, urx: width, ury: height),
@@ -415,6 +649,21 @@ class PdfFile {
     );
     treeDirty = true;
     _reindex();
+    if (canEditNavigation) {
+      final before = _pageLabelRanges;
+      if (before.isNotEmpty) {
+        _setPageLabelsAfterPageEdit([
+          for (final rule in before)
+            if (rule.pageIndex < at) rule,
+          PdfPageLabelRange(pageIndex: at, start: at + 1),
+          if (at < oldCount)
+            _rebasePageLabel(_pageLabelRuleAt(before, at), at + 1),
+          for (final rule in before)
+            if (rule.pageIndex > at) _rebasePageLabel(rule, rule.pageIndex + 1),
+        ]);
+      }
+      _setOutlineAfterPageEdit((page) => page < at ? page : page + 1);
+    }
   }
 
   /// deletePage API.
@@ -422,12 +671,112 @@ class PdfFile {
     if (_pages.length <= 1) {
       return;
     }
-    _pages.removeAt(index.clamp(0, _pages.length - 1));
+    final at = index.clamp(0, _pages.length - 1);
+    _pages.removeAt(at);
     treeDirty = true;
     _reindex();
+    if (canEditNavigation) {
+      final before = _pageLabelRanges;
+      if (before.isNotEmpty) {
+        _setPageLabelsAfterPageEdit([
+          for (final rule in before)
+            if (rule.pageIndex < at) rule,
+          if (at < pageCount)
+            _rebasePageLabel(_pageLabelRuleAt(before, at + 1), at),
+          for (final rule in before)
+            if (rule.pageIndex > at + 1)
+              _rebasePageLabel(rule, rule.pageIndex - 1),
+        ]);
+      }
+      _setOutlineAfterPageEdit(
+        (page) => page == at ? null : (page < at ? page : page - 1),
+      );
+    }
     if (_pages.isNotEmpty) {
       _pages.first.dirty = true;
     }
+  }
+
+  static PdfPageLabelRange _rebasePageLabel(
+    PdfPageLabelRange rule,
+    int newIndex,
+  ) {
+    final isPhysical =
+        rule.style == PdfPageLabelStyle.decimal &&
+        rule.prefix.isEmpty &&
+        rule.start == rule.pageIndex + 1;
+    return PdfPageLabelRange(
+      pageIndex: newIndex,
+      style: rule.style,
+      prefix: rule.prefix,
+      start: isPhysical ? newIndex + 1 : rule.start,
+    );
+  }
+
+  void _setPageLabelsAfterPageEdit(List<PdfPageLabelRange> rules) {
+    final replacement = _canonicalPageLabels(rules, pageCount, validate: false);
+    _pageLabelRanges = _samePageLabels(replacement, _sourcePageLabelRanges)
+        ? _sourcePageLabelRanges
+        : replacement;
+    _applyPageLabels(_pages, _pageLabelRanges);
+  }
+
+  void _setOutlineAfterPageEdit(int? Function(int) pageMap) {
+    final root = outline;
+    if (root == null) return;
+    final shifted = _remapOutline(root, pageMap);
+    if (!_sameOutline(root, shifted)) {
+      outline = _sameOutline(_sourceOutline, shifted)
+          ? _sourceOutline
+          : shifted;
+    }
+  }
+
+  static PdfOutlineNode _remapOutline(
+    PdfOutlineNode node,
+    int? Function(int) pageMap, {
+    bool keepSource = true,
+  }) {
+    final children = [
+      for (final child in node.children)
+        _remapOutline(child, pageMap, keepSource: keepSource),
+    ];
+    final page = node.pageIndex;
+    final targetPage = page == null ? null : pageMap(page);
+    if (keepSource && page == targetPage) {
+      for (var index = 0; index < children.length; index++) {
+        if (!identical(children[index], node.children[index])) {
+          return node.copyWith(children: children);
+        }
+      }
+      return node;
+    }
+
+    final target = node.destination;
+    return PdfOutlineNode(
+      title: node.title,
+      uri: node.uri,
+      destination: targetPage == null
+          ? null
+          : PdfDestination(
+              pageIndex: targetPage,
+              mode:
+                  target?.mode ??
+                  (node.destY == null
+                      ? PdfDestinationMode.fit
+                      : PdfDestinationMode.xyz),
+              left: target?.left,
+              top: node.destY,
+              right: target?.right,
+              bottom: target?.bottom,
+              zoom: target?.zoom,
+            ),
+      sourceDictionary: keepSource && targetPage != null
+          ? node.sourceDictionary
+          : null,
+      isOpen: node.isOpen,
+      children: children,
+    );
   }
 
   /// rotatePage API.
@@ -467,11 +816,39 @@ class PdfFile {
     if (other.pageCount == 0) {
       return;
     }
+    final oldCount = pageCount;
+    final left = outline;
+    final right = other.outline;
+    final keepNavigation = !encrypted && !other.encrypted;
+    final labels = [
+      ..._pageLabelRanges,
+      if (other._pageLabelRanges.isEmpty ||
+          other._pageLabelRanges.first.pageIndex > 0)
+        PdfPageLabelRange(pageIndex: oldCount, start: oldCount + 1),
+      for (final rule in other._pageLabelRanges)
+        _rebasePageLabel(rule, oldCount + rule.pageIndex),
+    ];
     final Uint8List bytes = PdfPageGraft.write(<PdfGraftSlot>[
       for (int i = 0; i < pageCount; i++) PdfGraftSlot.page(this, i),
       for (int i = 0; i < other.pageCount; i++) PdfGraftSlot.page(other, i),
     ]);
     _adopt(PdfFile.open(bytes));
+    if (keepNavigation) {
+      _setPageLabelsAfterPageEdit(labels);
+      final children = [
+        if (left != null)
+          ..._remapOutline(left, (page) => page, keepSource: false).children,
+        if (right != null)
+          ..._remapOutline(
+            right,
+            (page) => oldCount + page,
+            keepSource: false,
+          ).children,
+      ];
+      if (children.isNotEmpty) {
+        outline = PdfOutlineNode(title: '', children: children);
+      }
+    }
   }
 
   /// mergeFrom API. Same graft as [appendPages].
@@ -485,6 +862,9 @@ class PdfFile {
     _namedDestinations = src._namedDestinations;
     info = src.info;
     outline = src.outline;
+    _sourceOutline = src._sourceOutline;
+    _sourcePageLabelRanges = src._sourcePageLabelRanges;
+    _pageLabelRanges = src._pageLabelRanges;
     form = src.form;
     permissions = src.permissions;
     encrypted = src.encrypted;
@@ -752,13 +1132,13 @@ class PdfFile {
     }
   }
 
-  static void _applyLabels(
+  static List<PdfPageLabelRange> _readPageLabelRanges(
     PdfCosStore store,
     PdfCosDict catalog,
-    List<PdfPageRec> pages,
+    int pageCount,
   ) {
     final root = catalog['PageLabels'];
-    if (root == null || pages.isEmpty) return;
+    if (root == null || pageCount == 0) return const [];
     final ranges = <int, PdfCosDict>{};
     final visited = <PdfCosRef>{};
     var remainingNodes = 32768;
@@ -774,7 +1154,7 @@ class PdfFile {
         if (remainingEntries == 0) break;
         remainingEntries--;
         final key = store.deref(entries[index]);
-        if (key is! PdfCosInt || key.value < 0 || key.value >= pages.length) {
+        if (key is! PdfCosInt || key.value < 0 || key.value >= pageCount) {
           continue;
         }
         final spec = store.asDict(entries[index + 1]);
@@ -790,12 +1170,17 @@ class PdfFile {
 
     collect(root, 0);
     final starts = ranges.keys.toList()..sort();
-    for (var range = 0; range < starts.length; range++) {
-      final from = starts[range];
-      final to = range + 1 < starts.length ? starts[range + 1] : pages.length;
+    final parsed = <PdfPageLabelRange>[];
+    for (final from in starts) {
       final spec = ranges[from]!;
-      final style = pdfCosName(store.deref(spec['S']));
-      final prefix = pdfCosText(store.deref(spec['P'])) ?? '';
+      final style = switch (pdfCosName(store.deref(spec['S']))) {
+        null => PdfPageLabelStyle.prefixOnly,
+        'R' => PdfPageLabelStyle.upperRoman,
+        'r' => PdfPageLabelStyle.lowerRoman,
+        'A' => PdfPageLabelStyle.upperLetters,
+        'a' => PdfPageLabelStyle.lowerLetters,
+        _ => PdfPageLabelStyle.decimal,
+      };
       final explicitStart = store.deref(spec['St']);
       // PDF integer values within the signed 32-bit range are portable.
       final start =
@@ -804,34 +1189,60 @@ class PdfFile {
               explicitStart.value <= 0x7fffffff
           ? explicitStart.value
           : 1;
-      for (var pageIndex = from; pageIndex < to; pageIndex++) {
-        final page = pages[pageIndex];
-        final info = page.info;
-        final suffix = _pageLabelSuffix(style, start + pageIndex - from);
-        page.info = PdfPageInfo(
-          index: info.index,
-          mediaBox: info.mediaBox,
-          cropBox: info.cropBox,
-          bleedBox: info.bleedBox,
-          trimBox: info.trimBox,
-          artBox: info.artBox,
-          rotate: info.rotate,
-          label: suffix.isEmpty ? prefix : '$prefix$suffix',
-        );
+      parsed.add(
+        PdfPageLabelRange(
+          pageIndex: from,
+          style: style,
+          prefix: pdfCosText(store.deref(spec['P'])) ?? '',
+          start: start,
+        ),
+      );
+    }
+    return List.unmodifiable(parsed);
+  }
+
+  static void _applyPageLabels(
+    List<PdfPageRec> pages,
+    List<PdfPageLabelRange> ranges,
+  ) {
+    var range = -1;
+    for (var index = 0; index < pages.length; index++) {
+      if (range + 1 < ranges.length && ranges[range + 1].pageIndex == index) {
+        range++;
       }
+      final rule = range < 0 ? null : ranges[range];
+      final label = rule == null
+          ? ''
+          : '${rule.prefix}'
+                '${_pageLabelSuffix(rule.style, rule.start + index - rule.pageIndex)}';
+      final page = pages[index];
+      final info = page.info;
+      if (info.label == label) continue;
+      page.info = PdfPageInfo(
+        index: info.index,
+        mediaBox: info.mediaBox,
+        cropBox: info.cropBox,
+        bleedBox: info.bleedBox,
+        trimBox: info.trimBox,
+        artBox: info.artBox,
+        rotate: info.rotate,
+        label: label,
+      );
     }
   }
 
-  static String _pageLabelSuffix(String? style, int number) {
+  static String _pageLabelSuffix(PdfPageLabelStyle style, int number) {
     // Unusually large ordinals can otherwise expand to millions of letters.
-    if (style == 'A' || style == 'a') {
+    if (style == PdfPageLabelStyle.upperLetters ||
+        style == PdfPageLabelStyle.lowerLetters) {
       final index = number - 1;
       final copies = index ~/ 26 + 1;
       if (copies > 256) return '$number';
-      final first = style == 'A' ? 65 : 97;
+      final first = style == PdfPageLabelStyle.upperLetters ? 65 : 97;
       return String.fromCharCode(first + index % 26) * copies;
     }
-    if (style == 'R' || style == 'r') {
+    if (style == PdfPageLabelStyle.upperRoman ||
+        style == PdfPageLabelStyle.lowerRoman) {
       if (number >= 250000) return '$number';
       var remaining = number;
       final roman = StringBuffer();
@@ -854,9 +1265,11 @@ class PdfFile {
         remaining %= value;
       }
       final result = roman.toString();
-      return style == 'r' ? result.toLowerCase() : result;
+      return style == PdfPageLabelStyle.lowerRoman
+          ? result.toLowerCase()
+          : result;
     }
-    return style == null ? '' : '$number';
+    return style == PdfPageLabelStyle.prefixOnly ? '' : '$number';
   }
 
   static PdfDocInfo _readInfo(PdfCosStore store, PdfCosDict trailer) {
@@ -929,12 +1342,12 @@ class PdfFile {
   ) {
     final dict = store.asDict(outlines);
     if (dict == null) return null;
-    final root = PdfOutlineNode(title: '');
     final seen = Set<PdfCosDict>.identity()..add(dict);
     var remaining = 4096;
 
-    void walk(PdfCos? first, PdfOutlineNode parent, int depth) {
-      if (depth > 64) return;
+    List<PdfOutlineNode> readLevel(PdfCos? first, int depth) {
+      if (depth > 64) return const [];
+      final nodes = <PdfOutlineNode>[];
       var current = first;
       while (current != null && remaining > 0) {
         remaining--;
@@ -946,20 +1359,25 @@ class PdfFile {
           entry['Dest'] ?? entry['A'],
           pages,
         );
-        final item = PdfOutlineNode(
-          title: pdfCosText(store.deref(entry['Title'])) ?? '',
-          destination: action.destination,
-          isOpen: (pdfCosInt(store.deref(entry['Count'])) ?? 0) >= 0,
-          uri: action.uri,
+        nodes.add(
+          PdfOutlineNode(
+            title: pdfCosText(store.deref(entry['Title'])) ?? '',
+            destination: action.destination,
+            isOpen: (pdfCosInt(store.deref(entry['Count'])) ?? 0) >= 0,
+            uri: action.uri,
+            sourceDictionary: entry,
+            children: readLevel(entry['First'], depth + 1),
+          ),
         );
-        parent.children.add(item);
-        walk(entry['First'], item, depth + 1);
         current = entry['Next'];
       }
+      return List.unmodifiable(nodes);
     }
 
-    walk(dict['First'], root, 0);
-    return root.children.isEmpty ? null : root;
+    final children = readLevel(dict['First'], 0);
+    return children.isEmpty
+        ? null
+        : PdfOutlineNode(title: '', children: children, sourceDictionary: dict);
   }
 
   static PdfLinkAction _dest(

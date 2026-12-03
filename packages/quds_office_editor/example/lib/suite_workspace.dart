@@ -47,9 +47,11 @@ import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
 import 'studio_pdf_gallery_dialog.dart';
 import 'studio_pdf_go_to.dart';
+import 'studio_pdf_navigation_edit.dart';
 import 'studio_pdf_navigation_menu.dart';
 import 'studio_pdf_office.dart';
 import 'studio_pdf_ocr.dart';
+import 'studio_pdf_outline_presentation.dart';
 import 'studio_ocr_model.dart';
 import 'studio_pdf_tools.dart';
 import 'studio_pdf_surface.dart';
@@ -267,10 +269,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   var _findOpen = false;
   var _pdfSideTab = 0; // 0 thumbs, 1 outline
   final ValueNotifier<int> _navigationRevision = ValueNotifier<int>(0);
-  PdfOutlineNode? _pdfOutlineRoot;
-  bool? _pdfOutlineAllOpen;
-  final _pdfOutlineToggled = Set<PdfOutlineNode>.identity();
-  List<({PdfOutlineNode node, int depth})>? _pdfVisibleOutline;
+  final _pdfOutline = StudioPdfOutlinePresentation();
   OverlayEntry? _pdfNavigationMenu;
   PdfFile? _pdfNavigationMenuFile;
   var _findReplace = false;
@@ -1181,6 +1180,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (_app == SuiteApp.pdf) ...{
         _pdfHistoryShortcut(forward: false): _pdf.goBack,
         _pdfHistoryShortcut(forward: true): _pdf.goForward,
+        if (_canEditPdfNavigation) _pdfAddBookmarkShortcut: _editPdfBookmark,
       },
       if (_app == SuiteApp.word && _wordFullFormat)
         const SingleActivator(LogicalKeyboardKey.f3, shift: true):
@@ -1778,7 +1778,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       (ModalRoute.isCurrentOf(context) ?? true);
 
   List<List<StudioMenuAction>> get _desktopViewGroups => _app == SuiteApp.pdf
-      ? [_pdfNavigationActions()]
+      ? [_pdfNavigationActions(), _pdfNavigationEditActions()]
       : <List<StudioMenuAction>>[
           <StudioMenuAction>[
             StudioMenuAction(
@@ -4297,6 +4297,142 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           alt: true,
         );
 
+  SingleActivator get _pdfAddBookmarkShortcut =>
+      _fileShortcut(LogicalKeyboardKey.keyD);
+
+  bool get _canEditPdfNavigation =>
+      _app == SuiteApp.pdf &&
+      _hasActiveFile &&
+      !_opening &&
+      !_isSaving &&
+      !_productivityActive &&
+      _canMutate &&
+      (_pdf.file?.canEditNavigation ?? false);
+
+  String get _pdfAddBookmarkLabel =>
+      _t('Add bookmark…', 'Lesezeichen hinzufügen…', 'إضافة إشارة مرجعية…');
+
+  String get _pdfPageNumberingLabel =>
+      _t('Page numbering…', 'Seitennummerierung…', 'ترقيم الصفحات…');
+
+  List<StudioMenuAction> _pdfNavigationEditActions() {
+    final enabled = _fileActionsAvailable && _canEditPdfNavigation;
+    return [
+      StudioMenuAction(
+        id: 'pdf-add-bookmark',
+        label: _pdfAddBookmarkLabel,
+        icon: Icons.bookmark_add_outlined,
+        shortcut: _pdfAddBookmarkShortcut,
+        onSelected: enabled ? _editPdfBookmark : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-page-numbering',
+        label: _pdfPageNumberingLabel,
+        icon: Icons.format_list_numbered,
+        onSelected: enabled ? _editPdfPageLabels : null,
+      ),
+    ];
+  }
+
+  Future<void> _editPdfBookmark({
+    PdfOutlineNode? node,
+    PdfOutlineNode? parent,
+    int? page,
+  }) async {
+    if (!_canEditPdfNavigation) return;
+    final editor = _pdf;
+    final file = editor.file;
+    final result = await showStudioPdfBookmarkEditor(
+      _themedContext,
+      pageCount: editor.pageCount,
+      currentPage: page ?? editor.pageIndex,
+      t: _t,
+      initialTitle: node?.title,
+      initialPage: node?.pageIndex,
+      initialOpen: node?.isOpen ?? true,
+      hasChildren: node?.children.isNotEmpty ?? false,
+      canCaptureCurrentView: page == null || page == editor.pageIndex,
+    );
+    if (!mounted ||
+        result == null ||
+        !_canEditPdfNavigation ||
+        !identical(file, _pdf.file))
+      return;
+    final capture =
+        result.captureCurrentView && (page == null || page == editor.pageIndex);
+    final saved = node == null
+        ? editor.addBookmark(
+            title: result.title,
+            targetPage: result.pageIndex,
+            captureCurrentView: capture,
+            isOpen: result.isOpen,
+            parent: parent,
+          )
+        : editor.editBookmark(
+            node,
+            title: result.title,
+            targetPage: result.pageIndex,
+            captureCurrentView: capture,
+            replaceTarget: !result.keepDestination,
+            isOpen: result.isOpen,
+          );
+    if (saved != null) _revealPdfBookmark(saved);
+  }
+
+  void _revealPdfBookmark(PdfOutlineNode node) => _updateNavigationState(() {
+    final file = _pdf.file;
+    _pdfOutline.attach(file, file?.outline);
+    _pdfOutline.reveal(node);
+    _pdfSideTab = 1;
+  });
+
+  Future<void> _editPdfPageLabels({int? page}) async {
+    if (!_canEditPdfNavigation) return;
+    final file = _pdf.file;
+    if (file == null) return;
+    final index = page ?? _pdf.pageIndex;
+    final activeRange = file.pageLabelRanges
+        .where((range) => range.pageIndex <= index)
+        .lastOrNull;
+    final result = await showStudioPdfPageLabelsEditor(
+      _themedContext,
+      pageCount: file.pageCount,
+      currentPage: index,
+      t: _t,
+      initialRange: activeRange == null
+          ? null
+          : StudioPdfPageLabelsEdit(
+              firstPage: index,
+              lastPage: index,
+              style: StudioPdfPageLabelStyle.values.firstWhere(
+                (style) => style.engineStyle == activeRange.style,
+              ),
+              prefix: activeRange.prefix,
+              startNumber: activeRange.start + index - activeRange.pageIndex,
+            ),
+    );
+    if (!mounted ||
+        result == null ||
+        !_canEditPdfNavigation ||
+        !identical(file, _pdf.file))
+      return;
+    final style = result.style.engineStyle;
+    if (style == null) {
+      _pdf.resetPageLabels(
+        firstPage: result.firstPage,
+        lastPage: result.lastPage,
+      );
+    } else {
+      _pdf.setPageLabelRange(
+        firstPage: result.firstPage,
+        lastPage: result.lastPage,
+        style: style,
+        prefix: result.prefix,
+        start: result.startNumber,
+      );
+    }
+  }
+
   List<StudioMenuAction> _pdfNavigationActions() {
     final enabled =
         _fileActionsAvailable && _hasActiveFile && _pdf.pageCount > 0;
@@ -4359,6 +4495,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         title: _t('Navigation', 'Navigation', 'التنقل'),
         children: [
           for (final action in _pdfNavigationActions())
+            _cmd(action.icon, action.label, action.onSelected),
+        ],
+      ),
+      StudioRibbonGroup(
+        id: 'pdf-navigation-edit',
+        title: _t(
+          'Bookmarks and numbering',
+          'Lesezeichen und Nummerierung',
+          'الإشارات المرجعية والترقيم',
+        ),
+        children: [
+          for (final action in _pdfNavigationEditActions())
             _cmd(action.icon, action.label, action.onSelected),
         ],
       ),
@@ -13545,10 +13693,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   Widget _pdfNav() {
-    final PdfOutlineNode? outline = _pdf.file?.outline;
+    final file = _pdf.file;
+    final PdfOutlineNode? outline = file?.outline;
+    _pdfOutline.attach(file, outline);
     final bool hasOutline = outline != null && outline.children.isNotEmpty;
-    final int tab = hasOutline ? _pdfSideTab.clamp(0, 1) : 0;
-    if (!hasOutline && _pdfSideTab != 0) {
+    final bool showOutlineTab = hasOutline || _canEditPdfNavigation;
+    final int tab = showOutlineTab ? _pdfSideTab.clamp(0, 1) : 0;
+    if (!showOutlineTab && _pdfSideTab != 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _updateNavigationState(() => _pdfSideTab = 0);
@@ -13558,10 +13709,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Expanded(
-          child: tab == 0 ? _pdfThumbsPane() : _pdfOutlinePane(outline!),
-        ),
-        if (hasOutline) _pdfSideTabBar(tab),
+        Expanded(child: tab == 0 ? _pdfThumbsPane() : _pdfOutlinePane(outline)),
+        if (showOutlineTab) _pdfSideTabBar(tab),
       ],
     );
   }
@@ -13649,6 +13798,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     bool bookmark = false,
     bool branchExpanded = false,
     VoidCallback? onToggleBranch,
+    List<StudioMenuAction> editActions = const [],
   }) {
     _dismissPdfNavigationMenu();
     final file = _pdf.file;
@@ -13662,6 +13812,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       bookmark: bookmark,
       branchExpanded: branchExpanded,
       onToggleBranch: onToggleBranch,
+      editActions: editActions,
       onDismiss: () {
         _pdfNavigationMenu = null;
         _pdfNavigationMenuFile = null;
@@ -13699,6 +13850,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               position,
               page: index,
               onGoTo: () => _pdf.goToPage(index),
+              editActions: _pdfThumbnailEditActions(index),
             ),
           ),
         ),
@@ -13706,41 +13858,146 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     );
   }
 
-  bool _isPdfOutlineOpen(PdfOutlineNode node) =>
-      (_pdfOutlineAllOpen ?? node.isOpen) != _pdfOutlineToggled.contains(node);
-
-  List<({PdfOutlineNode node, int depth})> _visiblePdfOutline(
-    PdfOutlineNode root,
-  ) {
-    if (!identical(root, _pdfOutlineRoot)) {
-      _pdfOutlineRoot = root;
-      _pdfOutlineAllOpen = null;
-      _pdfOutlineToggled.clear();
-      _pdfVisibleOutline = null;
-    }
-    final cached = _pdfVisibleOutline;
-    if (cached != null) return cached;
-    final rows = <({PdfOutlineNode node, int depth})>[];
-    void collect(PdfOutlineNode parent, int depth) {
-      for (final node in parent.children) {
-        rows.add((node: node, depth: depth));
-        if (_isPdfOutlineOpen(node)) collect(node, depth + 1);
-      }
-    }
-
-    collect(root, 0);
-    return _pdfVisibleOutline = rows;
+  List<StudioMenuAction> _pdfThumbnailEditActions(int index) {
+    if (!_canEditPdfNavigation) return const [];
+    return [
+      StudioMenuAction(
+        id: 'pdf-add-bookmark',
+        label: _pdfAddBookmarkLabel,
+        icon: Icons.bookmark_add_outlined,
+        onSelected: () => _editPdfBookmark(page: index),
+      ),
+      StudioMenuAction(
+        id: 'pdf-page-numbering',
+        label: _pdfPageNumberingLabel,
+        icon: Icons.format_list_numbered,
+        onSelected: () => _editPdfPageLabels(page: index),
+      ),
+    ];
   }
 
-  void _setPdfOutlineExpansion(bool open) => _updateNavigationState(() {
-    _pdfOutlineAllOpen = open;
-    _pdfOutlineToggled.clear();
-    _pdfVisibleOutline = null;
-  });
+  List<StudioMenuAction> _pdfBookmarkEditActions(PdfOutlineNode node) {
+    if (!_canEditPdfNavigation) return const [];
+    final controller = _pdf;
+    final file = controller.file;
+    final moves = [
+      (
+        move: PdfBookmarkMove.up,
+        label: _t(
+          'Move bookmark up',
+          'Lesezeichen nach oben',
+          'نقل الإشارة لأعلى',
+        ),
+        icon: Icons.arrow_upward,
+      ),
+      (
+        move: PdfBookmarkMove.down,
+        label: _t(
+          'Move bookmark down',
+          'Lesezeichen nach unten',
+          'نقل الإشارة لأسفل',
+        ),
+        icon: Icons.arrow_downward,
+      ),
+      (
+        move: PdfBookmarkMove.indent,
+        label: _t(
+          'Nest under previous bookmark',
+          'Unter vorheriges Lesezeichen einordnen',
+          'وضع تحت الإشارة السابقة',
+        ),
+        icon: Icons.format_indent_increase,
+      ),
+      (
+        move: PdfBookmarkMove.outdent,
+        label: _t(
+          'Move bookmark out one level',
+          'Lesezeichen eine Ebene höher',
+          'رفع الإشارة مستوى واحدًا',
+        ),
+        icon: Icons.format_indent_decrease,
+      ),
+    ];
+    bool current() => _canEditPdfNavigation && identical(file, _pdf.file);
+    return [
+      StudioMenuAction(
+        id: 'edit-bookmark',
+        label: _t(
+          'Edit bookmark…',
+          'Lesezeichen bearbeiten…',
+          'تحرير الإشارة المرجعية…',
+        ),
+        icon: Icons.edit_outlined,
+        onSelected: () {
+          if (current()) unawaited(_editPdfBookmark(node: node));
+        },
+      ),
+      StudioMenuAction(
+        id: 'add-child',
+        label: _t(
+          'Add child bookmark…',
+          'Untergeordnetes Lesezeichen hinzufügen…',
+          'إضافة إشارة فرعية…',
+        ),
+        icon: Icons.playlist_add,
+        onSelected: () {
+          if (current()) unawaited(_editPdfBookmark(parent: node));
+        },
+      ),
+      StudioMenuAction(
+        id: 'retarget-bookmark',
+        label: _t(
+          'Set to current view',
+          'Auf aktuelle Ansicht setzen',
+          'تعيين إلى العرض الحالي',
+        ),
+        icon: Icons.center_focus_strong,
+        onSelected: () {
+          if (!current()) return;
+          final saved = controller.setBookmarkToCurrentView(node);
+          if (saved != null) _revealPdfBookmark(saved);
+        },
+      ),
+      for (final item in moves)
+        if (controller.canMoveBookmark(node, item.move))
+          StudioMenuAction(
+            id: 'move-bookmark-${item.move.name}',
+            label: item.label,
+            icon: item.icon,
+            onSelected: () {
+              if (!current()) return;
+              final moved = controller.moveBookmark(node, item.move);
+              if (moved != null) _revealPdfBookmark(moved);
+            },
+          ),
+      StudioMenuAction(
+        id: 'delete-bookmark',
+        label: node.children.isEmpty
+            ? _t(
+                'Delete bookmark',
+                'Lesezeichen löschen',
+                'حذف الإشارة المرجعية',
+              )
+            : _t(
+                'Delete bookmark and children',
+                'Lesezeichen mit Untereinträgen löschen',
+                'حذف الإشارة وفروعها',
+              ),
+        icon: Icons.delete_outline,
+        onSelected: () {
+          if (current() && controller.deleteBookmark(node)) {
+            _updateNavigationState(() {});
+          }
+        },
+      ),
+    ];
+  }
 
-  Widget _pdfOutlinePane(PdfOutlineNode root) {
-    final rows = _visiblePdfOutline(root);
-    final hasBranches = root.children.any((node) => node.children.isNotEmpty);
+  Widget _pdfOutlinePane(PdfOutlineNode? root) {
+    final rows = _pdfOutline.rows;
+    final hasBranches =
+        root?.children.any((node) => node.children.isNotEmpty) ?? false;
+    final hasBookmarks = root?.children.isNotEmpty ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -13752,7 +14009,32 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 accent: _accent,
               ),
             ),
-            if (hasBranches) ...[
+            if (_canEditPdfNavigation)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: _pdfAddBookmarkLabel,
+                icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                onPressed: _editPdfBookmark,
+              ),
+            if (hasBookmarks)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: _t(
+                  'Find bookmarks',
+                  'Lesezeichen suchen',
+                  'بحث في الإشارات المرجعية',
+                ),
+                icon: Icon(
+                  _pdfOutline.searchOpen ? Icons.search_off : Icons.search,
+                  size: 18,
+                ),
+                selectedIcon: const Icon(Icons.search_off, size: 18),
+                isSelected: _pdfOutline.searchOpen,
+                onPressed: () => _updateNavigationState(
+                  () => _pdfOutline.setSearchOpen(!_pdfOutline.searchOpen),
+                ),
+              ),
+            if (hasBranches && !_pdfOutline.filtering) ...[
               IconButton(
                 visualDensity: VisualDensity.compact,
                 tooltip: _t(
@@ -13761,7 +14043,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   'توسيع كل الإشارات المرجعية',
                 ),
                 icon: const Icon(Icons.unfold_more, size: 18),
-                onPressed: () => _setPdfOutlineExpansion(true),
+                onPressed: () =>
+                    _updateNavigationState(() => _pdfOutline.setAllOpen(true)),
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
@@ -13771,58 +14054,98 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   'طي كل الإشارات المرجعية',
                 ),
                 icon: const Icon(Icons.unfold_less, size: 18),
-                onPressed: () => _setPdfOutlineExpansion(false),
+                onPressed: () =>
+                    _updateNavigationState(() => _pdfOutline.setAllOpen(false)),
               ),
             ],
           ],
         ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(4, 4, 8, 16),
-            itemCount: rows.length,
-            itemBuilder: (context, index) {
-              final row = rows[index];
-              return _pdfOutlineTile(context, row.node, row.depth);
-            },
+        if (_pdfOutline.searchOpen && hasBookmarks)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+            child: TextFormField(
+              key: ObjectKey(_pdf.file),
+              autofocus: true,
+              initialValue: _pdfOutline.query,
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: _t(
+                  'Search bookmarks',
+                  'Lesezeichen durchsuchen',
+                  'البحث في الإشارات المرجعية',
+                ),
+              ),
+              onChanged: (value) =>
+                  _updateNavigationState(() => _pdfOutline.setQuery(value)),
+            ),
           ),
-        ),
+        if (rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              _pdfOutline.filtering
+                  ? _t(
+                      'No matching bookmarks',
+                      'Keine passenden Lesezeichen',
+                      'لا توجد إشارات مرجعية مطابقة',
+                    )
+                  : _t(
+                      'No bookmarks',
+                      'Keine Lesezeichen',
+                      'لا توجد إشارات مرجعية',
+                    ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(4, 4, 8, 16),
+              itemCount: rows.length,
+              itemBuilder: (context, index) {
+                final row = rows[index];
+                return _pdfOutlineTile(context, row.node, row.depth);
+              },
+            ),
+          ),
       ],
     );
   }
 
   Widget _pdfOutlineTile(BuildContext context, PdfOutlineNode node, int depth) {
     final hasChildren = node.children.isNotEmpty;
-    final open = _isPdfOutlineOpen(node);
+    final filtering = _pdfOutline.filtering;
+    final open = filtering || _pdfOutline.isOpen(node);
     final page = node.destination?.pageIndex ?? node.pageIndex;
     final selected = page != null && page == _pdf.pageIndex;
     final title = node.title.trim().isEmpty
         ? _t('(Untitled)', StudioStrings.de('(Untitled)'), '(بدون عنوان)')
         : node.title.trim();
 
-    void toggle() => _updateNavigationState(() {
-      if (!_pdfOutlineToggled.remove(node)) _pdfOutlineToggled.add(node);
-      _pdfVisibleOutline = null;
-    });
+    void toggle() => _updateNavigationState(() => _pdfOutline.toggle(node));
 
     final VoidCallback? goTo = page != null || node.uri != null
         ? () => _pdf.goToOutline(node)
         : null;
+    void menu(Offset position) => _showPdfNavigationMenu(
+      context,
+      position,
+      page: page,
+      onGoTo: page == null ? null : goTo,
+      bookmark: true,
+      branchExpanded: open,
+      onToggleBranch: hasChildren && !filtering ? toggle : null,
+      editActions: _pdfBookmarkEditActions(node),
+    );
+
     return Material(
       key: ObjectKey(node),
       color: selected ? _accent.withValues(alpha: 0.12) : Colors.transparent,
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        onTap: goTo ?? (hasChildren ? toggle : null),
-        onSecondaryTapDown: (details) => _showPdfNavigationMenu(
-          context,
-          details.globalPosition,
-          page: page,
-          onGoTo: page == null ? null : goTo,
-          bookmark: true,
-          branchExpanded: open,
-          onToggleBranch: hasChildren ? toggle : null,
-        ),
+        onTap: goTo ?? (hasChildren && !filtering ? toggle : null),
+        onSecondaryTapDown: (details) => menu(details.globalPosition),
         child: Padding(
           padding: EdgeInsetsDirectional.only(
             start: 4.0 + math.min(depth, 10) * 12.0,
@@ -13835,7 +14158,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               SizedBox(
                 width: 28,
                 height: 28,
-                child: hasChildren
+                child: hasChildren && !filtering
                     ? IconButton(
                         padding: EdgeInsets.zero,
                         iconSize: 18,
@@ -13891,6 +14214,31 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                         fontSize: 11,
                         color: _officeTheme.chromeText.withValues(alpha: 0.55),
                       ),
+                    ),
+                  ),
+                ),
+              if (_canEditPdfNavigation)
+                SizedBox(
+                  width: 30,
+                  height: 28,
+                  child: Builder(
+                    builder: (buttonContext) => IconButton(
+                      padding: EdgeInsets.zero,
+                      iconSize: 17,
+                      tooltip: _t(
+                        'Bookmark actions',
+                        'Lesezeichenaktionen',
+                        'إجراءات الإشارة المرجعية',
+                      ),
+                      icon: const Icon(Icons.more_horiz),
+                      onPressed: () {
+                        final box = buttonContext.findRenderObject();
+                        if (box is RenderBox && box.hasSize) {
+                          menu(
+                            box.localToGlobal(box.size.bottomLeft(Offset.zero)),
+                          );
+                        }
+                      },
                     ),
                   ),
                 ),

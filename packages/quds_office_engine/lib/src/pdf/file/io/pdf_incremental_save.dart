@@ -8,8 +8,9 @@ import '../model/pdf_file.dart';
 import '../model/pdf_form.dart';
 import '../model/pdf_page_info.dart';
 import 'pdf_appearance.dart';
+import 'pdf_navigation_save.dart';
 
-/// Appends annotation / form / page-tree updates (ISO 32000-1 §7.5.6).
+/// Appends annotation, form, page-tree and navigation updates.
 abstract final class PdfIncrementalSave {
   /// write API.
   static Uint8List write({
@@ -23,28 +24,34 @@ abstract final class PdfIncrementalSave {
     }
     int next = file.nextObjectId;
     final BytesBuilder body = BytesBuilder();
-    final List<(int, int)> newObjs = <(int, int)>[];
+    final newObjs = <({PdfCosRef ref, int offset})>[];
+    if (originalBytes.isNotEmpty &&
+        originalBytes.last != 10 &&
+        originalBytes.last != 13) {
+      body.addByte(10);
+    }
 
-    void writeBytes(int id, List<int> dictOrStream) {
+    PdfCosRef ref(int id) =>
+        PdfCosRef(id, file.store.xref.entries[id]?.gen ?? 0);
+
+    void writeRef(PdfCosRef object, List<int> dictOrStream) {
       final int offset = originalBytes.length + body.length;
-      newObjs.add((id, offset));
-      body.add(utf8.encode('$id 0 obj\n'));
+      newObjs.add((ref: object, offset: offset));
+      body.add(utf8.encode('${object.id} ${object.gen} obj\n'));
       body.add(dictOrStream);
       body.add(utf8.encode('\nendobj\n'));
     }
 
+    void writeBytes(int id, List<int> dictOrStream) =>
+        writeRef(ref(id), dictOrStream);
     void writeObj(int id, String dict) => writeBytes(id, utf8.encode(dict));
 
-    final List<int> kidIds = <int>[];
+    final kids = <PdfCosRef>[];
     for (final PdfPageRec rec in file.pageRecs) {
-      final List<int> annotIds = <int>[];
+      final annots = <PdfCosRef>[];
       for (final PdfAnnot annot in rec.annots) {
-        if (annot.objectId != null && !rec.dirty) {
-          annotIds.add(annot.objectId!);
-          continue;
-        }
         if (annot.objectId != null) {
-          annotIds.add(annot.objectId!);
+          annots.add(ref(annot.objectId!));
           continue;
         }
         final int apStart = next;
@@ -70,12 +77,17 @@ abstract final class PdfIncrementalSave {
           writeBytes(obj.id, obj.body);
         }
         final int id = next++;
-        annot.objectId = id;
-        annotIds.add(id);
+        annots.add(PdfCosRef(id));
         writeObj(id, _annotDict(annot, ap.formId, rec.info.cropBox));
       }
 
-      final bool newPage = rec.objectId == null;
+      var id = rec.objectId;
+      final newPage = id == null;
+      if (!rec.dirty && !file.treeDirty && !newPage) {
+        kids.add(ref(id));
+        continue;
+      }
+      final dict = PdfCosDict(Map.of(rec.dict.values));
       if (newPage) {
         final int contentId = next++;
         final Uint8List content = rec.pendingContent ?? Uint8List(0);
@@ -88,47 +100,46 @@ abstract final class PdfIncrementalSave {
             ),
           ),
         );
-        final int pageId = next++;
-        rec.objectId = pageId;
-        rec.dict['Type'] = const PdfCosName('Page');
-        rec.dict['Parent'] = PdfCosRef(file.pagesObjectId);
-        rec.dict['MediaBox'] = PdfCosArray(<PdfCos>[
+        id = next++;
+        dict['Type'] = const PdfCosName('Page');
+        dict['MediaBox'] = PdfCosArray(<PdfCos>[
           const PdfCosReal(0),
           const PdfCosReal(0),
           PdfCosReal(rec.info.mediaBox.width),
           PdfCosReal(rec.info.mediaBox.height),
         ]);
-        rec.dict['Rotate'] = PdfCosInt(rec.info.rotate);
-        rec.dict['Resources'] = rec.dict['Resources'] ?? PdfCosDict();
-        rec.dict['Contents'] = PdfCosRef(contentId);
+        dict['Resources'] = dict['Resources'] ?? PdfCosDict();
+        dict['Contents'] = PdfCosRef(contentId);
       }
 
-      if (rec.dirty || file.treeDirty || newPage) {
-        rec.dict['Rotate'] = PdfCosInt(rec.info.rotate);
-        if (annotIds.isNotEmpty) {
-          rec.dict['Annots'] = PdfCosArray(<PdfCos>[
-            for (final int id in annotIds) PdfCosRef(id),
-          ]);
-        }
-        if (file.pagesObjectId > 0) {
-          rec.dict['Parent'] = PdfCosRef(file.pagesObjectId);
-        }
-        if (rec.objectId != null) {
-          writeObj(rec.objectId!, PdfCosWrite.encodeDict(rec.dict));
-        }
+      dict['Rotate'] = PdfCosInt(rec.info.rotate);
+      if (annots.isNotEmpty) {
+        dict['Annots'] = PdfCosArray(annots);
+      } else if (rec.dirty) {
+        dict.values.remove('Annots');
       }
-      if (rec.objectId != null) {
-        kidIds.add(rec.objectId!);
+      if ((file.treeDirty || newPage) && file.pagesObjectId > 0) {
+        if (!newPage) {
+          final resources = _inheritedResources(file, rec.dict);
+          if (resources != null) dict['Resources'] = resources;
+          dict['MediaBox'] = _box(rec.info.mediaBox);
+          dict['CropBox'] = _box(rec.info.cropBox);
+        }
+        dict['Parent'] = ref(file.pagesObjectId);
       }
+      final page = ref(id);
+      writeRef(page, PdfCosWrite.encode(dict));
+      kids.add(page);
     }
 
     for (final PdfFormField field in file.form.fields) {
       if (field.objectId == null || field.readOnly) {
         continue;
       }
-      final PdfCosDict? existing = file.store.asDict(
-        PdfCosRef(field.objectId!),
-      );
+      final PdfCosDict? existing = file.store.asDict(ref(field.objectId!));
+      final originalValue =
+          pdfCosText(existing?['V']) ?? pdfCosName(existing?['V']) ?? '';
+      if (field.value == originalValue) continue;
       int? apId;
       if (field.type == 'Tx' &&
           file.appearanceFont != null &&
@@ -179,64 +190,86 @@ abstract final class PdfIncrementalSave {
     }
 
     if (file.treeDirty && file.pagesObjectId > 0) {
+      final source = file.store.asDict(ref(file.pagesObjectId));
       writeObj(
         file.pagesObjectId,
         PdfCosWrite.encodeDict(
           PdfCosDict(<String, PdfCos>{
+            if (source != null) ...source.values,
             'Type': const PdfCosName('Pages'),
-            'Kids': PdfCosArray(<PdfCos>[
-              for (final int id in kidIds) PdfCosRef(id),
-            ]),
-            'Count': PdfCosInt(kidIds.length),
+            'Kids': PdfCosArray(kids),
+            'Count': PdfCosInt(kids.length),
           }),
         ),
       );
     }
 
+    var infoId = file.infoObjectId;
     if (file.infoDirty) {
-      final int infoId = file.infoObjectId ?? next++;
-      file.infoObjectId = infoId;
+      infoId ??= next++;
       writeObj(
         infoId,
         PdfCosWrite.encodeDict(
           PdfCosDict(<String, PdfCos>{
             if (file.info.title.isNotEmpty)
-              'Title': PdfCosString(Uint8List.fromList(utf8.encode(file.info.title))),
+              'Title': PdfCosString(
+                Uint8List.fromList(utf8.encode(file.info.title)),
+              ),
             if (file.info.author.isNotEmpty)
-              'Author': PdfCosString(Uint8List.fromList(utf8.encode(file.info.author))),
+              'Author': PdfCosString(
+                Uint8List.fromList(utf8.encode(file.info.author)),
+              ),
             if (file.info.subject.isNotEmpty)
-              'Subject': PdfCosString(Uint8List.fromList(utf8.encode(file.info.subject))),
+              'Subject': PdfCosString(
+                Uint8List.fromList(utf8.encode(file.info.subject)),
+              ),
           }),
         ),
       );
     }
 
-    final int rootId = file.catalogObjectId;
+    PdfNavigationSave.write(
+      file,
+      pages: kids,
+      allocate: () => PdfCosRef(next++),
+      writeObject: (ref, dict) => writeRef(ref, PdfCosWrite.encode(dict)),
+    );
+    if (newObjs.isEmpty) return originalBytes;
+
     final int prev = _lastStartXref(originalBytes);
     final int size = next;
     final int xrefAt = originalBytes.length + body.length;
     final StringBuffer xref = StringBuffer('xref\n0 1\n0000000000 65535 f \n');
-    if (newObjs.isNotEmpty) {
-      newObjs.sort((a, b) => a.$1 - b.$1);
+    {
+      newObjs.sort((a, b) => a.ref.id - b.ref.id);
       var runStart = 0;
       while (runStart < newObjs.length) {
         var runEnd = runStart;
         while (runEnd + 1 < newObjs.length &&
-            newObjs[runEnd + 1].$1 == newObjs[runEnd].$1 + 1) {
+            newObjs[runEnd + 1].ref.id == newObjs[runEnd].ref.id + 1) {
           runEnd++;
         }
-        xref.write('${newObjs[runStart].$1} ${runEnd - runStart + 1}\n');
+        xref.write('${newObjs[runStart].ref.id} ${runEnd - runStart + 1}\n');
         for (int i = runStart; i <= runEnd; i++) {
-          xref.write('${newObjs[i].$2.toString().padLeft(10, '0')} 00000 n \n');
+          final row = newObjs[i];
+          xref.write(
+            '${row.offset.toString().padLeft(10, '0')} '
+            '${row.ref.gen.toString().padLeft(5, '0')} n \n',
+          );
         }
         runStart = runEnd + 1;
       }
     }
-    final String infoRef = file.infoObjectId == null
-        ? ''
-        : '/Info ${file.infoObjectId} 0 R';
+    final trailer = PdfCosDict({
+      'Size': PdfCosInt(size),
+      'Root': ref(file.catalogObjectId),
+      'Prev': PdfCosInt(prev),
+      if (infoId != null) 'Info': ref(infoId),
+      if (file.store.xref.trailer['ID'] case final PdfCos originalId)
+        'ID': originalId,
+    });
     xref.write(
-      'trailer\n<</Size $size/Root $rootId 0 R/Prev $prev$infoRef>>\n'
+      'trailer\n${PdfCosWrite.encodeDict(trailer)}\n'
       'startxref\n$xrefAt\n%%EOF\n',
     );
     body.add(utf8.encode(xref.toString()));
@@ -247,6 +280,22 @@ abstract final class PdfIncrementalSave {
     out.setAll(originalBytes.length, extra);
     return out;
   }
+
+  static PdfCos? _inheritedResources(PdfFile file, PdfCosDict page) {
+    PdfCosDict? current = page;
+    for (var depth = 0; current != null && depth <= 64; depth++) {
+      if (current['Resources'] case final PdfCos resources) return resources;
+      current = file.store.asDict(current['Parent']);
+    }
+    return null;
+  }
+
+  static PdfCosArray _box(PdfBox box) => PdfCosArray([
+    PdfCosReal(box.llx),
+    PdfCosReal(box.lly),
+    PdfCosReal(box.urx),
+    PdfCosReal(box.ury),
+  ]);
 
   static String _annotDict(PdfAnnot annot, int apId, PdfBox crop) {
     final double llx = annot.rect.x + crop.llx;

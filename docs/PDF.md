@@ -411,6 +411,24 @@ zoom and rectangle fit. Content-fit destinations use the crop box when
 content bounds are unavailable.
 [ISO 32000-1 destination modes](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=374)
 
+In PDF editing mode, **View → Bookmarks and numbering** adds a bookmark or
+opens page numbering. Command+D on macOS and Ctrl+D on Windows and Linux open
+the bookmark editor. A bookmark can capture the current view, jump to a
+physical page, or serve as a heading. Existing bookmarks keep their target
+when you rename them. From a bookmark's menu you can edit its target, add a
+child, change its order or nesting, or delete its branch. **Find bookmarks**
+shows matching titles and their ancestors without changing expansion settings.
+
+**Page numbering** changes the displayed labels for an inclusive page range.
+Choose decimal, Roman, alphabetic, or fixed labels, with an optional prefix and
+starting number. The same dialog can restore physical numbering for a range.
+The labels feed **Go To**, the page previews, and the status bar.
+
+Undo and Redo cover bookmark and label changes. Save appends a PDF revision
+containing the edited navigation metadata, leaving the original page streams
+intact. Editing these fields requires an unencrypted PDF with modification
+permission and without a certification signature that protects the catalog.
+
 Resolve, do not execute unsafe actions:
 
 | Action | Engine | Viewer |
@@ -737,7 +755,8 @@ values persist.
 - Insert/delete/rotate/extract/merge pages
 - OCG layers, stamp, embedded files, XFDF
 - LZW, more shadings; JBIG2/JPX placeholders become decoders or stay typed
-- Outline edit, Info/XMP write
+- Bookmark editing and page numbering are available in Studio. Info/XMP
+  authoring remains in this phase.
 
 **Exit:** merge two files; toggle a layer; export XFDF.
 

@@ -1,3 +1,54 @@
+import '../cos/pdf_cos.dart';
+
+/// Numbering styles available in a PDF page-label dictionary.
+enum PdfPageLabelStyle {
+  decimal,
+  upperRoman,
+  lowerRoman,
+  upperLetters,
+  lowerLetters,
+  prefixOnly;
+
+  /// Largest ordinal the editor permits for a newly authored range.
+  int get maximumOrdinal => switch (this) {
+    upperRoman || lowerRoman => 249999,
+    upperLetters || lowerLetters => 6656,
+    decimal || prefixOnly => 0x7fffffff,
+  };
+}
+
+const _maxNavigationTextLength = 16382;
+
+/// A label rule in effect from [pageIndex] until the next rule.
+class PdfPageLabelRange {
+  /// UTF-16 code-unit limit for a new page-label prefix.
+  static const maxPrefixLength = _maxNavigationTextLength;
+
+  const PdfPageLabelRange({
+    required this.pageIndex,
+    this.style = PdfPageLabelStyle.decimal,
+    this.prefix = '',
+    this.start = 1,
+  });
+
+  /// Zero-based index of the first page in the range.
+  final int pageIndex;
+  final PdfPageLabelStyle style;
+  final String prefix;
+  final int start;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PdfPageLabelRange &&
+      pageIndex == other.pageIndex &&
+      style == other.style &&
+      prefix == other.prefix &&
+      start == other.start;
+
+  @override
+  int get hashCode => Object.hash(pageIndex, style, prefix, start);
+}
+
 /// Page boxes and rotation after inheritance (ISO 32000-1 §7.7.3 / §14.11.2).
 class PdfPageInfo {
   /// PdfPageInfo API.
@@ -155,10 +206,28 @@ final class PdfDestination {
 
   /// Positive XYZ magnification factor.
   final double? zoom;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PdfDestination &&
+      pageIndex == other.pageIndex &&
+      mode == other.mode &&
+      left == other.left &&
+      top == other.top &&
+      right == other.right &&
+      bottom == other.bottom &&
+      zoom == other.zoom;
+
+  @override
+  int get hashCode =>
+      Object.hash(pageIndex, mode, left, top, right, bottom, zoom);
 }
 
 /// Outline node (ISO 32000-1 §12.3.3).
 class PdfOutlineNode {
+  /// UTF-16 code-unit limit for a new bookmark title.
+  static const maxTitleLength = _maxNavigationTextLength;
+
   /// PdfOutlineNode API.
   PdfOutlineNode({
     required this.title,
@@ -167,8 +236,9 @@ class PdfOutlineNode {
     this.destination,
     this.isOpen = true,
     this.uri,
+    this.sourceDictionary,
     List<PdfOutlineNode>? children,
-  }) : children = children ?? <PdfOutlineNode>[];
+  }) : children = List.unmodifiable(children ?? const <PdfOutlineNode>[]);
 
   /// title API.
   final String title;
@@ -192,6 +262,45 @@ class PdfOutlineNode {
 
   /// children API.
   final List<PdfOutlineNode> children;
+
+  /// Original outline dictionary, for carrying presentation and destination metadata through edits.
+  final PdfCosDict? sourceDictionary;
+
+  /// Copies the bookmark with optional changes to its title, branch, or order.
+  PdfOutlineNode copyWith({
+    String? title,
+    List<PdfOutlineNode>? children,
+    bool? isOpen,
+  }) => PdfOutlineNode(
+    title: title ?? this.title,
+    pageIndex: _pageIndex,
+    destY: _destY,
+    destination: destination,
+    isOpen: isOpen ?? this.isOpen,
+    uri: uri,
+    sourceDictionary: sourceDictionary,
+    children: children ?? this.children,
+  );
+
+  /// Replaces the original action with [destination]. Null creates a group.
+  PdfOutlineNode withDestination(PdfDestination? destination) {
+    if (destination == this.destination &&
+        (destination != null || (uri == null && pageIndex == null))) {
+      return this;
+    }
+    return PdfOutlineNode(
+      title: title,
+      destination: destination,
+      isOpen: isOpen,
+      sourceDictionary: sourceDictionary == null
+          ? null
+          : PdfCosDict({
+              for (final key in ['C', 'F'])
+                if (sourceDictionary![key] case final PdfCos value) key: value,
+            }),
+      children: children,
+    );
+  }
 }
 
 /// Resolved navigation action the host may follow.
