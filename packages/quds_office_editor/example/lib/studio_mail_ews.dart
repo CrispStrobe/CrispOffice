@@ -54,6 +54,7 @@ import 'studio_organizer_exchange.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_store.dart';
+import 'studio_mail_offline_history.dart';
 import 'studio_mail_mailbox_session.dart';
 import 'studio_mail_draft_store_native.dart';
 import 'studio_mail_drafts_dialog.dart';
@@ -346,6 +347,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   StudioMailDraftStore? _draftStore;
   StudioMailOutboxDialog? _outboxFolder;
   StudioMailMailboxCapture? _mailboxCapture;
+  final _offlineHistory = StudioMailOfflineHistory();
+  Future<void>? _offlinePass;
+  bool _queuedOfflineHistory = false;
   StudioMailMailboxSession? _mailboxViewSession;
   StreamSubscription<StudioMailMailboxSnapshot>? _mailboxViewSubscription;
   Future<void> _mailboxViewClosing = Future<void>.value();
@@ -525,7 +529,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.inboxActive != widget.inboxActive) {
       _inboxActivation++;
-      if (!widget.inboxActive) _mailboxCapture?.cancelBodyPrefetch();
+      if (!widget.inboxActive) {
+        _mailboxCapture?.cancelBodyPrefetch();
+        _offlineHistory.cancel();
+      }
     }
     if (!identical(oldWidget.initialAccount, widget.initialAccount) ||
         !identical(oldWidget.localAccountStore, widget.localAccountStore) ||
@@ -759,6 +766,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         }),
       );
     }
+    _offlineHistory.cancel();
     _mailboxCapture?.dispose();
     _session?.dispose();
     if (admitting) _retireAdmittingView();
@@ -1547,6 +1555,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _mailboxGeneration++;
     _bulkCancellation?.cancel(MailCancellationReason.accountChanged);
     _bulkCancellation = null;
+    _offlineHistory.cancel();
     _mailboxCapture?.dispose();
     _mailboxCapture = null;
     final draftStore = _draftStore;
@@ -1966,8 +1975,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   Future<void> _saveCachedView(
     MailProvider provider,
-    MailOperationLease lease,
-  ) async {
+    MailOperationLease lease, {
+    bool discoverHistory = false,
+  }) async {
     final capture = _mailboxCapture;
     final mailbox = _mailbox;
     if (capture == null || mailbox == null || !_current(provider, lease)) {
@@ -2045,7 +2055,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
       _mailboxViewSubscription = session.changes.listen(accept);
       await session.select(saved.mailbox.id);
-      if (current()) _scheduleOfflineBodies(capture, mailbox, headers);
+      if (current()) {
+        _scheduleOfflineBodies(
+          capture,
+          mailbox,
+          headers,
+          discoverHistory: discoverHistory,
+        );
+      }
     } on Object {
       if (current()) {
         setState(() => _cacheViewWarning = widget.strings.mailCacheSaveFailed);
@@ -2056,60 +2073,117 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   void _scheduleOfflineBodies(
     StudioMailMailboxCapture capture,
     MailMailbox mailbox,
-    List<MailHeaderRecord> headers,
-  ) {
-    if (!widget.inboxActive || capture.isPrefetchingBodies) return;
-    // Legacy hosts can provide the Inbox without its explicit role.
-    final scope = !mailbox.isInbox && _knownInbox(_mailboxes)?.id == mailbox.id
-        ? _withInboxRole(mailbox)
-        : mailbox;
-    if (_openCloudOfflineProvider != null) {
-      unawaited(
-        capture.prefetchBodies(headers, _fetchOfflineCloudBody, mailbox: scope),
-      );
+    List<MailHeaderRecord> headers, {
+    bool discoverHistory = false,
+  }) {
+    final session = _session;
+    final provider = _provider;
+    if (session == null ||
+        provider == null ||
+        !widget.inboxActive ||
+        _dialogOpen) {
       return;
     }
     final configuration = _bodyPrefetchConfiguration;
     final credentials = _credentials;
-    if (configuration == null || credentials == null) return;
-    final background = createMailEwsProvider(
-      configuration: configuration,
-      credentialStore: credentials,
-      limits: const MailEwsLimits(maxResponseBytes: 2 * 1024 * 1024),
-    );
-    unawaited(
-      capture.prefetchBodies(
-        headers,
-        (identity, budget, lease) =>
-            background.fetchMessage(identity, budget: budget, lease: lease),
-        mailbox: scope,
-      ),
-    );
+    if (_openCloudOfflineProvider == null &&
+        (configuration == null || credentials == null)) {
+      return;
+    }
+    final lease = session.begin();
+    final generation = _mailboxGeneration;
+    bool current() =>
+        _current(provider, lease) &&
+        widget.inboxActive &&
+        !_dialogOpen &&
+        _mailboxGeneration == generation &&
+        _mailbox?.id == mailbox.id &&
+        identical(_mailboxCapture, capture);
+    if (_offlinePass case final pending?) {
+      if (discoverHistory && !_queuedOfflineHistory) {
+        _queuedOfflineHistory = true;
+        unawaited(
+          pending.whenComplete(() {
+            _queuedOfflineHistory = false;
+            if (current()) {
+              _scheduleOfflineBodies(
+                capture,
+                mailbox,
+                headers,
+                discoverHistory: true,
+              );
+            }
+          }),
+        );
+      }
+      return;
+    }
+    final scope = !mailbox.isInbox && _knownInbox(_mailboxes)?.id == mailbox.id
+        ? _withInboxRole(mailbox)
+        : mailbox;
+    MailProvider? background;
+    MailProvider open() {
+      if (background case final connection?) return connection;
+      final MailProvider connection =
+          configuration != null && credentials != null
+          ? createMailEwsProvider(
+              configuration: configuration,
+              credentialStore: credentials,
+              limits: const MailEwsLimits(maxResponseBytes: 2 * 1024 * 1024),
+            )
+          : _offlineCloudConnection(lease);
+      background = connection;
+      return connection;
+    }
+
+    late final Future<void> pass;
+    pass =
+        () async {
+          if (discoverHistory &&
+              await _offlineHistory.advance(
+                mailbox: scope,
+                session: session,
+                store: capture.store,
+                openProvider: open,
+                isCurrent: current,
+              )) {
+            return;
+          }
+          if (!current()) return;
+          await capture.prefetchBodies(
+            headers,
+            (identity, budget, bodyLease) =>
+                open().fetchMessage(identity, budget: budget, lease: bodyLease),
+            mailbox: scope,
+          );
+        }().whenComplete(() {
+          if (identical(_offlinePass, pass)) _offlinePass = null;
+        });
+    _offlinePass = pass;
+    unawaited(pass);
   }
 
-  Future<MailResult<MailMessage>> _fetchOfflineCloudBody(
-    MailRemoteIdentity identity,
-    MailReadBudget budget,
-    MailOperationLease lease,
-  ) async {
+  MailCloudProvider _offlineCloudConnection(MailOperationLease lease) {
     final open = _openCloudOfflineProvider;
     if (open == null || lease.account != _cloudProvider?.account) {
-      return const MailFailure(MailProblem(MailProblemCode.staleOperation));
+      throw const StudioMailMailboxStoreException(
+        MailProblemCode.staleOperation,
+      );
     }
     lease.checkCurrent();
     var connection = _cloudOfflineProvider;
     if (connection == null) {
       connection = open();
       if (identical(connection, _cloudProvider)) {
-        return const MailFailure(MailProblem(MailProblemCode.conflict));
+        throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
       }
       if (connection.account != lease.account) {
         connection.dispose();
-        return const MailFailure(MailProblem(MailProblemCode.conflict));
+        throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
       }
       _cloudOfflineProvider = connection;
     }
-    return connection.fetchMessage(identity, budget: budget, lease: lease);
+    return connection;
   }
 
   MailHeaderRecord _capturedHeader(MailHeaderRecord observed) {
@@ -2137,6 +2211,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     Future<void>? admissionClosing,
   }) {
     _mailboxViewGeneration++;
+    _offlineHistory.cancel();
     _mailboxCapture?.invalidateView();
     final previous = _mailboxViewClosing;
     final stopping = () async {
@@ -2351,7 +2426,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           _notice = widget.strings.mailWorkspaceLimit;
         }
       });
-      await _saveCachedView(provider, lease);
+      await _saveCachedView(provider, lease, discoverHistory: refreshing);
       if (_current(provider, lease)) {
         setState(() {
           _busy = false;
@@ -2469,7 +2544,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
       if (!originatedInInbox || _sameInboxHead(priorHeaders, page, _next)) {
         if (_mailboxCapture case final capture?) {
-          _scheduleOfflineBodies(capture, mailbox, priorHeaders);
+          _scheduleOfflineBodies(
+            capture,
+            mailbox,
+            priorHeaders,
+            discoverHistory: true,
+          );
         }
         return;
       }
@@ -2509,7 +2589,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         }
       });
       try {
-        await _saveCachedView(provider, lease);
+        await _saveCachedView(provider, lease, discoverHistory: true);
       } finally {
         if (current()) setState(() => _busy = false);
       }
@@ -3956,6 +4036,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         mailboxGeneration == _mailboxGeneration &&
         identical(owner, _draftStore) &&
         _mailbox?.id == mailbox.id;
+    _offlineHistory.cancel();
+    _mailboxCapture?.cancelBodyPrefetch();
     setState(() => _dialogOpen = true);
     try {
       await showDialog<void>(

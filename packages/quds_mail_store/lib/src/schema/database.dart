@@ -245,6 +245,15 @@ final class MailStoreDatabase extends GeneratedDatabase {
           PRIMARY KEY(account,mailbox)
         )
       """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS folder_offline_scan (
+          account TEXT NOT NULL, mailbox TEXT NOT NULL,
+          scan_offset INTEGER NOT NULL CHECK(scan_offset >= 0),
+          PRIMARY KEY(account,mailbox),
+          FOREIGN KEY(account,mailbox) REFERENCES folder_offline_policy(account,mailbox)
+            ON DELETE CASCADE
+        )
+      """);
     },
   );
 

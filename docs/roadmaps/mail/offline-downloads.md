@@ -51,6 +51,17 @@ Inbox has no new headers. Gmail and Microsoft 365 use a separate read
 connection under the connected account's OAuth session. Account settings
 show the last successful Inbox check and indicate a failed check.
 
+For an explicit date range or All dates, Exchange EWS, Gmail and Microsoft 365
+can also discover older messages in the currently open folder. Each successful
+Inbox check or same-folder refresh can commit one page of up to 24 headers and
+try up to four missing bodies. Discovery can save older headers in the local
+folder list. The chosen date range decides which bodies are downloaded.
+The sync checkpoint and body scan position resume after reconnect or restart.
+Completed bodies are skipped, and changing the folder's age rule resets the
+body scan position.
+Switching folder or opening the explicit Offline Mail workflow retires the
+current history pass. The browse window and open reader keep their own state.
+
 ## Bounded and recoverable behavior
 
 `MailBodyDownloadRunner` is a reusable pure-Dart core API. Its immutable input
@@ -116,10 +127,11 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Let bounded downloads continue after the dialog closes and resume across
-   restart. Use saved folder choices for background discovery beyond the
-   current browse window. Surface body-download coverage and backoff in the
-   workspace, and keep the last successful Inbox check across reconnects.
+2. Extend history discovery to IMAP and configured folders the user has not
+   opened in the current connection. Continue explicit page downloads after
+   the dialog closes and persist their queue across restart. Surface automatic
+   body-download coverage and backoff in the workspace, and keep the last
+   successful Inbox check across reconnects.
 3. Add account/folder-wide indexed queries with coverage and deduplication,
    then a unified inbox and conversations.
 4. Extend the existing command journal to move/archive/delete with

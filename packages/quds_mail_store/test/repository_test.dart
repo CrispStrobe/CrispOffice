@@ -130,6 +130,54 @@ void main() {
   });
   tearDown(() async => store.close());
 
+  test('offline history scan position resets only on a changed rule', () async {
+    const policy = MailCachePolicy(maxMessages: 300, maxBytes: 1024 * 1024);
+    Future<void> setRule(MailFolderOfflinePolicy rule) async {
+      value(
+        await store.saveCachePolicy(
+          account,
+          policy,
+          folder: (mailbox: mailbox, policy: rule),
+        ),
+      );
+    }
+
+    await setRule(MailFolderOfflinePolicy.days90);
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+    value(
+      await store.saveOfflineScanOffset(
+        mailbox,
+        7,
+        expectedRule: MailFolderOfflinePolicy.days90,
+        lease: session.begin(),
+      ),
+    );
+    await setRule(MailFolderOfflinePolicy.days90);
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 7);
+    await setRule(MailFolderOfflinePolicy.allDates);
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+    value(
+      await store.saveOfflineScanOffset(
+        mailbox,
+        8,
+        expectedRule: MailFolderOfflinePolicy.days90,
+        lease: session.begin(),
+      ),
+    );
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+    final cancellation = MailCancellationSource();
+    final stale = session.begin(cancellation: cancellation.token);
+    cancellation.cancel(MailCancellationReason.accountChanged);
+    final result = await store.saveOfflineScanOffset(
+      mailbox,
+      8,
+      expectedRule: MailFolderOfflinePolicy.allDates,
+      lease: stale,
+    );
+    expect(result, isA<MailFailure<MailUnit>>());
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+  });
+
   test(
     'folder offline rules save atomically and coverage counts cached bodies',
     () async {

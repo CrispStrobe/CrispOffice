@@ -860,6 +860,7 @@ final class SqliteMailRepository
         ['message', 'raw_hash', 'projection', 'part_path'],
       ),
       ('folder_offline_policy', ['mailbox', 'mode']),
+      ('folder_offline_scan', ['mailbox', 'scan_offset']),
       ('cached_attachment_search', ['message', 'raw_hash', 'names', 'content']),
       ('account_attachment_ocr', []),
       (

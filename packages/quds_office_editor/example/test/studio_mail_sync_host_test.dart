@@ -43,6 +43,7 @@ final class _Provider extends Fake
   int headerReads = 0;
   int bodyReads = 0;
   int browseCount = 0;
+  bool historyOnly = false;
   String inboxLabel = 'Inbox';
   int inboxResolutions = 0;
   MailProblem? headerProblem;
@@ -65,7 +66,12 @@ final class _Provider extends Fake
       provider: kind,
       value: 'remote-message-$number',
     ),
-    envelope: MailEnvelope(subject: 'Synchronized message $number'),
+    envelope: MailEnvelope(
+      subject: 'Synchronized message $number',
+      sentAt: historyOnly
+          ? DateTime.now().subtract(Duration(days: number == 2 ? 60 : 1))
+          : null,
+    ),
     flags: const MailMessageFlags(isRead: true),
   );
 
@@ -125,6 +131,17 @@ final class _Provider extends Fake
     required int limit,
     required MailOperationLease lease,
   }) async {
+    if (historyOnly) {
+      if (mailbox != inbox || lease.account != originalAccount || limit > 24) {
+        throw StateError('History request exceeded its fixture scope.');
+      }
+      cursors.add(cursor);
+      return MailSuccess(switch (cursor?.value) {
+        null => page('page-1', number: 2, more: true),
+        'page-1' => page('page-2', number: 3),
+        _ => throw StateError('Unexpected fixture history cursor.'),
+      });
+    }
     expect(mailbox, inbox);
     expect(lease.account, originalAccount);
     expect(limit, inInclusiveRange(1, 1000));
@@ -242,6 +259,7 @@ final class _Harness {
   _Provider? offlineProvider;
   MailCloudTokenSource? offlineTokens;
   bool automaticBodies = false;
+  bool history = false;
   final owners = <_Owner>[];
   final identities = <StudioMailDraftAccount>[];
   final localAccounts = MemoryMailLocalAccounts();
@@ -254,6 +272,14 @@ final class _Harness {
       appDirectory: directory,
     );
     final owner = _Owner(store as SqliteStudioMailDraftStore);
+    if (history && owners.isEmpty) {
+      final folders = owner.mailboxStore as StudioMailFolderOfflineStore;
+      await folders.saveFolderOfflineSettings(
+        const MailCachePolicy(maxMessages: 50, maxBytes: 16 * 1024 * 1024),
+        MailMailboxId('inbox', account: identity.account),
+        MailFolderOfflinePolicy.days30,
+      );
+    }
     owners.add(owner);
     return owner;
   }
@@ -262,7 +288,8 @@ final class _Harness {
     final provider = _Provider(account, kind);
     if (automaticBodies) {
       provider
-        ..browseCount = 15
+        ..browseCount = history ? 1 : 15
+        ..historyOnly = history
         ..serveBodies = true;
       if (kind == MailProviderKind.graph)
         provider.inboxLabel = 'Boîte de réception';
@@ -293,7 +320,8 @@ final class _Harness {
                   offlineTokens = tokenSource;
                   return offlineProvider =
                       _Provider(configuration.account, kind)
-                        ..bodyGate = Completer<void>()
+                        ..bodyGate = history ? null : Completer<void>()
+                        ..historyOnly = history
                         ..serveBodies = true;
                 }
               : null,
@@ -356,7 +384,7 @@ Future<_Harness> _fixture(WidgetTester tester, MailProviderKind kind) async {
   addTearDown(() async {
     final bodyGate = harness.offlineProvider?.bodyGate;
     if (bodyGate != null && !bodyGate.isCompleted) bodyGate.complete();
-    for (final provider in harness.providers) {
+    for (final provider in [...harness.providers, ?harness.offlineProvider]) {
       final gate = provider.syncGate;
       if (gate != null && !gate.isCompleted) {
         gate.complete(
@@ -458,6 +486,111 @@ MailMessageList _syncList(WidgetTester tester) =>
     );
 
 void main() {
+  testWidgets(
+    'offline history resumes its saved cursor after reconnect and applies the age rule',
+    (tester) async {
+      final harness = await _fixture(tester, MailProviderKind.gmail);
+      harness
+        ..automaticBodies = true
+        ..history = true;
+
+      Future<void> checkNow() async {
+        await _until(
+          tester,
+          () => _buttonReady(tester, 'studio-mail-account-settings'),
+        );
+        await tester.tap(_key('studio-mail-account-settings'));
+        await _until(
+          tester,
+          () => find.text('Check now').evaluate().isNotEmpty,
+        );
+        await tester.tap(find.text('Check now'));
+      }
+
+      Future<MailMailboxSyncSnapshot> saved(int expected) async {
+        final elapsed = Stopwatch()..start();
+        MailMailboxSyncSnapshot? snapshot;
+        while (elapsed.elapsed < const Duration(seconds: 45)) {
+          snapshot = await _readSync(tester, harness);
+          if (snapshot?.headerCount == expected) return snapshot!;
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        throw StateError('The fixture did not save its history page.');
+      }
+
+      await _showHost(tester, harness);
+      await _until(
+        tester,
+        () => harness.offlineProvider?.bodyLease?.isCurrent == false,
+      );
+      final first = harness.offlineProvider!;
+      await checkNow();
+      final initial = await saved(1);
+      expect(initial.headers.single.envelope.subject, 'Synchronized message 2');
+      expect(first.cursors.single, isNull);
+      expect(
+        first.bodyReads,
+        1,
+        reason: 'Only the initially visible recent message was downloaded.',
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await awaitOutboxOperation(tester, harness.owners.single.whenClosed);
+      expect(first.disposals, 1);
+
+      await _showHost(tester, harness);
+      await checkNow();
+      final complete = await saved(2);
+      final next = harness.offlineProvider!;
+      await _until(
+        tester,
+        () => next.bodyReads == 1 && next.bodyLease?.isCurrent == false,
+      );
+      expect(next.cursors.single?.value, 'page-1');
+      expect(harness.providers.last.cursors, isEmpty);
+      final recent = complete.headers.singleWhere(
+        (header) => header.envelope.subject == 'Synchronized message 3',
+      );
+      final expired = complete.headers.singleWhere(
+        (header) => header.envelope.subject == 'Synchronized message 2',
+      );
+      final cache = harness.owners.last.mailboxStore;
+      final retained = await awaitOutboxOperation(
+        tester,
+        cache.loadMessage(recent),
+      );
+      expect(retained?.body.plainText, 'Downloaded offline body 3');
+      expect(
+        await awaitOutboxOperation(tester, cache.loadMessage(expired)),
+        isNull,
+      );
+      expect(
+        tester.widget<MailMessageList>(find.byType(MailMessageList)).items,
+        hasLength(1),
+      );
+
+      final gate = Completer<MailResult<MailSyncPage>>();
+      next.syncGate = gate;
+      await checkNow();
+      await _until(tester, () => next.cursors.length == 2);
+      final lateLease = next.syncLease!;
+      expect(lateLease.isCurrent, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(lateLease.isCurrent, isFalse);
+      gate.complete(MailSuccess(next.page('page-3', number: 4)));
+      await awaitOutboxOperation(tester, harness.owners.last.whenClosed);
+      final reopened = await awaitOutboxOperation(
+        tester,
+        harness.open(harness.identities.last),
+      );
+      final afterCancellation = await _readSync(tester, harness);
+      expect(afterCancellation?.headerCount, 2);
+      await awaitOutboxOperation(tester, reopened.close());
+    },
+  );
+
   for (final kind in [MailProviderKind.gmail, MailProviderKind.graph]) {
     testWidgets(
       '${kind.name} automatic retention uses a separate connection and continues after an unchanged poll',

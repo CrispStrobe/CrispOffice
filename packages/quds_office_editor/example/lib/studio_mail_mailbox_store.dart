@@ -8,6 +8,13 @@ import 'package:quds_mail_store/quds_mail_store.dart';
 
 import 'studio_ocr_model.dart';
 
+const studioMailBackgroundBodyBudget = MailReadBudget(
+  maxRawBytes: 512 * 1024,
+  maxDecodedBytes: 512 * 1024,
+  maxBodyBytes: 512 * 1024,
+  maxAttachmentBytes: 512 * 1024,
+);
+
 abstract interface class StudioMailAttachmentOcrStore {
   Future<bool> loadAttachmentOcrEnabled();
   Future<void> saveCachePolicyWithOcr(MailCachePolicy policy, bool enabled);
@@ -46,6 +53,16 @@ abstract interface class StudioMailFolderOfflineStore {
     MailMailboxId mailbox,
     MailFolderOfflinePolicy folderPolicy, {
     bool? attachmentOcr,
+  });
+}
+
+abstract interface class StudioMailOfflineScanStore {
+  Future<int> loadOfflineScanOffset(MailMailboxId mailbox);
+  Future<void> saveOfflineScanOffset(
+    MailMailboxId mailbox,
+    int offset, {
+    required MailFolderOfflinePolicy expectedRule,
+    required MailOperationLease lease,
   });
 }
 
@@ -339,6 +356,7 @@ final class SqliteStudioMailMailboxStore
         StudioMailCachedBodyWindow,
         StudioMailCacheManagerStore,
         StudioMailFolderOfflineStore,
+        StudioMailOfflineScanStore,
         StudioMailAttachmentOcrStore,
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
@@ -861,6 +879,31 @@ final class SqliteStudioMailMailboxStore
   });
 
   @override
+  Future<int> loadOfflineScanOffset(MailMailboxId mailbox) =>
+      _serialize(() async {
+        _checkOfflineFolder(mailbox);
+        return _value(await _repository.loadOfflineScanOffset(mailbox));
+      });
+
+  @override
+  Future<void> saveOfflineScanOffset(
+    MailMailboxId mailbox,
+    int offset, {
+    required MailFolderOfflinePolicy expectedRule,
+    required MailOperationLease lease,
+  }) => _serialize(() async {
+    _checkOfflineFolder(mailbox);
+    _value(
+      await _repository.saveOfflineScanOffset(
+        mailbox,
+        offset,
+        expectedRule: expectedRule,
+        lease: lease,
+      ),
+    );
+  });
+
+  @override
   Future<void> saveFolderOfflineSettings(
     MailCachePolicy accountPolicy,
     MailMailboxId mailbox,
@@ -1248,8 +1291,6 @@ final class StudioMailMailboxCapture {
     );
   }
 
-  bool get isPrefetchingBodies => _prefetch != null;
-
   void cancelBodyPrefetch() {
     _prefetch?.cancel(MailCancellationReason.accountChanged);
     _prefetch = null;
@@ -1279,12 +1320,7 @@ final class StudioMailMailboxCapture {
     _prefetch = cancellation;
     final session = MailAccountSession(sourceAccount);
     final lease = session.begin(cancellation: cancellation.token);
-    const budget = MailReadBudget(
-      maxRawBytes: 512 * 1024,
-      maxDecodedBytes: 512 * 1024,
-      maxBodyBytes: 512 * 1024,
-      maxAttachmentBytes: 512 * 1024,
-    );
+    const budget = studioMailBackgroundBodyBudget;
     try {
       if (store case final StudioMailCacheManagerStore manager) {
         final policy = await manager.loadCachePolicy();

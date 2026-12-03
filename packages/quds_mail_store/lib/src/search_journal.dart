@@ -247,6 +247,51 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     );
   });
 
+  Future<MailResult<int>> loadOfflineScanOffset(
+    MailMailboxId mailbox,
+  ) => _run(() async {
+    await _account(mailbox.account);
+    _id(mailbox.value);
+    final row = (await _rows(
+      'SELECT scan_offset FROM folder_offline_scan WHERE account=? AND mailbox=?',
+      [mailbox.account.value, mailbox.value],
+    )).singleOrNull;
+    final offset = row?.read<int>('scan_offset') ?? 0;
+    return offset <= limits.maxMessagesPerAccount ? offset : 0;
+  });
+
+  Future<MailResult<MailUnit>> saveOfflineScanOffset(
+    MailMailboxId mailbox,
+    int offset, {
+    required MailFolderOfflinePolicy expectedRule,
+    required MailOperationLease lease,
+  }) => _run(
+    () => _db.transaction(() async {
+      final account = mailbox.account;
+      await _account(account);
+      _id(mailbox.value);
+      if (lease.account != account ||
+          offset < 0 ||
+          offset > limits.maxMessagesPerAccount ||
+          expectedRule == MailFolderOfflinePolicy.accountDefault ||
+          expectedRule == MailFolderOfflinePolicy.manual) {
+        SqliteMailRepository._fail(MailProblemCode.invalidInput);
+      }
+      lease.checkCurrent();
+      // A changed rule makes a late scan position irrelevant. The saved position
+      // is a private hint and does not invalidate observers of the saved list.
+      await _db.customStatement(
+        'INSERT INTO folder_offline_scan(account,mailbox,scan_offset) '
+        'SELECT account,mailbox,? FROM folder_offline_policy '
+        'WHERE account=? AND mailbox=? AND mode=? '
+        'ON CONFLICT(account,mailbox) DO UPDATE SET scan_offset=excluded.scan_offset',
+        [offset, account.value, mailbox.value, expectedRule.name],
+      );
+      lease.checkCurrent();
+      return MailUnit.value;
+    }),
+  );
+
   Future<MailResult<MailUnit>> saveCachePolicy(
     MailAccountId account,
     MailCachePolicy policy, {
@@ -302,6 +347,17 @@ extension MailStoreLocalOperations on SqliteMailRepository {
             )).isEmpty) {
           SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
         }
+        await _db.customStatement(
+          'DELETE FROM folder_offline_scan WHERE account=? AND mailbox=? AND '
+          'EXISTS (SELECT 1 FROM folder_offline_policy WHERE account=? AND mailbox=? AND mode<>?)',
+          [
+            account.value,
+            mailbox.value,
+            account.value,
+            mailbox.value,
+            folder.policy.name,
+          ],
+        );
         await _db.customStatement(
           'INSERT INTO folder_offline_policy(account,mailbox,mode) VALUES(?,?,?) '
           'ON CONFLICT(account,mailbox) DO UPDATE SET mode=excluded.mode',
