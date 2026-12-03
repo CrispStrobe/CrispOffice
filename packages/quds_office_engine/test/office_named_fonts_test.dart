@@ -184,6 +184,8 @@ void main() {
     final pdf = PdfFile.open(OfficePrint.workbook(imported, fonts: fonts));
     final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
     expect(glyphs.map((op) => op.text), ['W', 'W', 'W', 'W']);
+    expect(glyphs[0].x % 1, 0);
+    expect(glyphs[2].x % 1, 0);
     final metrics = FontMetrics(font: serif, fontSizePoints: 10);
     final space = metrics.characterWidth(0x20);
     expect(glyphs[1].x - glyphs[0].x, closeTo(metrics.characterWidth(w), .001));

@@ -1721,8 +1721,8 @@ abstract final class OfficePdfExport {
           ?.trim()
           .toLowerCase();
       // Arial and Arial Unicode MS use grid advances for centered labels.
-      // Horizontally centered Franklin labels and pasted captions with a
-      // hidden line feed also use separate alignment and paint advances.
+      // Horizontally centered Franklin labels and pasted captions also
+      // use separate alignment and paint advances.
       return vertical == null ||
           (native15PointCalibriGrid &&
               vertical == SmlVAlign.top &&
@@ -1736,12 +1736,11 @@ abstract final class OfficePdfExport {
                   family == 'arial unicode ms' ||
                   (cell.horizontalAlign == SmlHAlign.center &&
                       (isFranklinGothicBook(family) ||
-                          cell.asString.contains('\n') &&
-                              usesFractionalPrintFace(
-                                family,
-                                cell.fontBold,
-                                book.styles?.italicAt(cell.styleIndex) ?? false,
-                              )))));
+                          usesFractionalPrintFace(
+                            family,
+                            cell.fontBold,
+                            book.styles?.italicAt(cell.styleIndex) ?? false,
+                          )))));
     }
 
     _SheetLabelRun plainLabelRun(
