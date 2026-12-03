@@ -1975,10 +1975,14 @@ abstract final class OfficePdfExport {
       final fill = authoredRows && neighbor == null
           ? conditionalFormats.resolve(SmlCellRef(col, row)).fillRgb ?? ''
           : cellFill(col, row, neighbor);
+      // The white page and an explicitly white neighboring cell share
+      // the same background in an authored worksheet printout.
+      final sameBackground =
+          fill == sourceFill || (fill == 'FFFFFF' && sourceFill.isEmpty);
       return neighbor?.formula != null ||
           (neighbor?.asString.isNotEmpty ?? false) ||
           sheet.mergeAt(col, row) != null ||
-          (fill.isNotEmpty && (!authoredRows || fill != sourceFill));
+          (fill.isNotEmpty && (!authoredRows || !sameBackground));
     }
 
     final List<double> colPts = <double>[

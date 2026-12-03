@@ -2230,7 +2230,9 @@ void main() {
       ..setColumnWidth(0, 100 * 4 / 3)
       ..setColumnWidth(1, 40 * 4 / 3)
       ..setColumnWidth(2, 100 * 4 / 3)
+      ..cellA1('A1').fillRgb = 'FFFFFF'
       ..cellA1('A2').value = 'Left band'
+      ..cellA1('C1').fillRgb = 'FFFFFF'
       ..cellA1('C2').value = 'Right band';
     const label = 'LEFT MMMM MID MMMM RIGHT';
     sheet.cellA1('B1')
@@ -2311,6 +2313,15 @@ void main() {
     final withContinuation = render();
     expect(withContinuation.pageCount, 3);
     expect(withContinuation.displayList(2).plainText, contains('RIGHT'));
+
+    book.firstSheet.cellA1('C2').value = 'Right band';
+    book.firstSheet.cellA1('A1').fillRgb = 'FFFF00';
+    book.firstSheet.cellA1('C1').value = 'Occupied';
+    final obstructed = render();
+    expect(obstructed.pageCount, 3);
+    expect(obstructed.displayList(0).plainText, isNot(contains('LEFT')));
+    expect(obstructed.displayList(2).plainText, contains('Occupied'));
+    expect(obstructed.displayList(2).plainText, isNot(contains('RIGHT')));
   });
 
   test('centered split merges use font-space advances when painting', () {
