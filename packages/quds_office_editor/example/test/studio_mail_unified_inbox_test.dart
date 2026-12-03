@@ -65,106 +65,133 @@ MailHeaderRecord _header(
 T _value<T>(MailResult<T> result) => (result as MailSuccess<T>).value;
 
 void main() {
-  testWidgets('reads older SQLite rows after a full overlapping Inbox page', (
-    tester,
-  ) async {
-    final inbox = _inbox('retained');
-    final source = StudioMailUnifiedInboxSource();
-    addTearDown(source.dispose);
-    final session = MailAccountSession(inbox.account);
-    addTearDown(session.dispose);
-    final headers = [
-      for (var index = 0; index < 52; index++)
-        studioMailCachedHeader(
-          _header(inbox, 'Inbox row $index', 3, uid: index + 1).copyWith(
-            envelope: MailEnvelope(
-              subject: 'Inbox row $index',
-              sentAt: DateTime.utc(
-                2026,
-                12,
-                3,
-              ).subtract(Duration(minutes: index)),
+  testWidgets(
+    'uses SQLite continuations before releasing another account’s older rows',
+    (tester) async {
+      final workBox = _inbox('retained-work');
+      final homeBox = _inbox('retained-home');
+      final work = StudioMailUnifiedInboxSource();
+      final home = StudioMailUnifiedInboxSource();
+      addTearDown(work.dispose);
+      addTearDown(home.dispose);
+      MailHeaderRecord at(MailMailboxId box, int index) =>
+          studioMailCachedHeader(
+            _header(box, 'Inbox row $index', 3, uid: index + 1).copyWith(
+              envelope: MailEnvelope(
+                subject: 'Inbox row $index',
+                sentAt: DateTime.utc(
+                  2026,
+                  12,
+                  3,
+                ).subtract(Duration(minutes: index)),
+              ),
+            ),
+          );
+      final recent = [
+        for (var index = 0; index < 102; index++) at(workBox, index),
+      ];
+      final older = [at(homeBox, 102), at(homeBox, 103)];
+      await tester.runAsync(() async {
+        final repository = _value(
+          await SqliteMailRepository.open(
+            executor: NativeDatabase.memory(),
+            profile: workBox.account.profile,
+          ),
+        );
+        addTearDown(repository.close);
+        Future<SqliteStudioMailMailboxStore> save(
+          MailMailboxId inbox,
+          List<MailHeaderRecord> headers,
+        ) async {
+          final session = MailAccountSession(inbox.account);
+          addTearDown(session.dispose);
+          _value(
+            await repository.createAccount(
+              MailStoreAccount(
+                id: inbox.account,
+                provider: MailProviderKind.imap,
+                displayName: inbox.account.value,
+              ),
+            ),
+          );
+          final store = SqliteStudioMailMailboxStore(
+            repository: repository,
+            account: inbox.account,
+            serialize: <T>(Future<T> Function() task) => task(),
+          );
+          await store.saveView(
+            MailMailbox(id: inbox, displayName: 'Inbox', isInbox: true),
+            headers,
+            hasMore: false,
+            lease: session.begin(),
+          );
+          return store;
+        }
+
+        Future<void> unexpectedRefresh() async {
+          fail('A saved history click must read the local cache');
+        }
+
+        work.attach(
+          workBox,
+          label: 'Work account',
+          refresh: unexpectedRefresh,
+          store: await save(workBox, recent),
+        );
+        home.attach(
+          homeBox,
+          label: 'Home account',
+          refresh: unexpectedRefresh,
+          store: await save(homeBox, older),
+        );
+      });
+      work.update(workBox, recent.take(50), hasOlder: false);
+      home.update(homeBox, [], hasOlder: false);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioMailUnifiedInbox(
+              strings: const StudioStrings(StudioLanguage.en),
+              active: true,
+              accounts: [
+                (source: work, fallback: 'Work', openAccount: () {}),
+                (source: home, fallback: 'Home', openAccount: () {}),
+              ],
+              accountMenu: const SizedBox.shrink(),
             ),
           ),
         ),
-    ];
-    final store = await tester.runAsync(() async {
-      final repository = _value(
-        await SqliteMailRepository.open(
-          executor: NativeDatabase.memory(),
-          profile: inbox.account.profile,
-        ),
       );
-      addTearDown(repository.close);
-      _value(
-        await repository.createAccount(
-          MailStoreAccount(
-            id: inbox.account,
-            provider: MailProviderKind.imap,
-            displayName: 'Retained test mail',
-          ),
-        ),
+      List<StudioMailUnifiedInboxRow> rows() =>
+          StudioMailUnifiedInboxSource.merge([work, home]);
+      Future<void> loadTo(int count) async {
+        await tester.tap(find.byTooltip('Load saved Inbox messages'));
+        final wait = Stopwatch()..start();
+        while (rows().length < count &&
+            wait.elapsed < const Duration(seconds: 30)) {
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await loadTo(100);
+      expect(
+        rows().map((row) => row.header.remote),
+        recent.take(100).map((header) => header.remote),
       );
-      final store = SqliteStudioMailMailboxStore(
-        repository: repository,
-        account: inbox.account,
-        serialize: <T>(Future<T> Function() task) => task(),
+      await loadTo(104);
+      expect(
+        rows().map((row) => row.header.remote),
+        [...recent, ...older].map((header) => header.remote),
       );
-      await store.saveView(
-        MailMailbox(id: inbox, displayName: 'Inbox', isInbox: true),
-        headers,
-        hasMore: false,
-        lease: session.begin(),
-      );
-      return store;
-    });
-    source.attach(
-      inbox,
-      label: 'Retained test mail',
-      refresh: () async {
-        fail('A saved history click must not refresh mail');
-      },
-      store: store,
-    );
-    source.update(inbox, headers.take(50), hasOlder: false);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: StudioMailUnifiedInbox(
-            strings: const StudioStrings(StudioLanguage.en),
-            active: true,
-            accounts: [
-              (
-                source: source,
-                fallback: 'Retained test mail',
-                openAccount: () {},
-              ),
-            ],
-            accountMenu: const SizedBox.shrink(),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.byTooltip('Load saved Inbox messages'));
-    final wait = Stopwatch()..start();
-    while (StudioMailUnifiedInboxSource.merge([source]).length <
-            headers.length &&
-        wait.elapsed < const Duration(seconds: 30)) {
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
-    await tester.pumpAndSettle();
-    final rows = StudioMailUnifiedInboxSource.merge([source]);
-    expect(
-      rows.map((row) => row.header.remote),
-      headers.map((header) => header.remote),
-    );
-    await tester.scrollUntilVisible(find.text('Inbox row 51'), 500);
-    expect(find.text('Inbox row 51'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.scrollUntilVisible(find.text('Inbox row 103'), 500);
+      expect(find.text('Inbox row 103'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'loads saved history locally and retries without losing live rows',
