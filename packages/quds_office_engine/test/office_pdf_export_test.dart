@@ -4896,6 +4896,74 @@ void main() {
     expect(marks.map((mark) => mark.y + mark.size), [68, 82, 97]);
   });
 
+  test('imported Arial-styled rows project manual heights during print', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="14"/><name val="Arial"/></font>
+    <font><sz val="12"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="2" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Manual rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .787401575)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(28.5);
+    sheet.row(0).nativeLayout = (
+      styleIndex: 1,
+      customFormat: true,
+      thickTop: false,
+      thickBottom: false,
+    );
+    for (final (row, label, height) in [
+      (0, 'X', 51.0),
+      (1, 'Y', 33.0),
+      (2, 'Z', 33.0),
+    ]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: false,
+      );
+      sheet.cellA1('A${row + 1}')
+        ..value = label
+        ..styleIndex = 2
+        ..fontSize = 12;
+    }
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final output = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: font, family: 'Arial')],
+        ),
+      ),
+    );
+    final baselines = output
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .map((mark) => mark.y + mark.size)
+        .toList();
+    expect(baselines, hasLength(3));
+    expect(baselines[0], closeTo(100, .5));
+    expect(baselines[1] - baselines[0], closeTo(30, .01));
+    expect(baselines[2] - baselines[1], closeTo(30, .01));
+    expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(51));
+    expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(33));
+  });
+
   test('bordered centered Calibri rows refit their cached height', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

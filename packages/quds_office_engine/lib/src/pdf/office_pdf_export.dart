@@ -2106,6 +2106,24 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.landscapeOverride == null;
+    final firstRowLayout = sheet.rows[0]?.nativeLayout;
+    final firstRowStyle = firstRowLayout?.styleIndex;
+    final nativeStyledArialRows =
+        useGridOrigin &&
+        calibri11Grid &&
+        gridDefault == 28.5 &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.landscapeOverride == null &&
+        firstRowLayout?.customFormat == true &&
+        firstRowStyle != null &&
+        book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
+        book.styles?.sizeAt(firstRowStyle) == 14;
+
     double centeredPrintWidth(
       SmlCell cell,
       _SheetLabelRun run,
@@ -3689,6 +3707,11 @@ abstract final class OfficePdfExport {
         // Convert the fixed worksheet height to whole print points.
         return (points * 0.92).roundToDouble();
       }
+      if (nativeStyledArialRows && explicitHeight && !automaticHeight) {
+        // Project the tall imported worksheet's manual screen heights onto
+        // the Arial printer grid, independently of the workbook's Normal font.
+        return (points * 0.92).roundToDouble();
+      }
       if (explicitHeight &&
           aptosNarrow12Grid &&
           !fit &&
@@ -4732,6 +4755,7 @@ abstract final class OfficePdfExport {
               when projectsCompactCalibriRows &&
                   setup?.centerVertically == false =>
             top.floorToDouble(),
+          null when nativeStyledArialRows => top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,
