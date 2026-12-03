@@ -1,8 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
-import 'package:quds_office_engine/quds_office_engine.dart';
-
-import '../lib/studio_files.dart';
+import 'package:quds_office_studio/studio_files.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

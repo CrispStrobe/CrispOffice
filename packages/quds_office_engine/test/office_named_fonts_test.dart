@@ -100,6 +100,28 @@ void main() {
     expect(printer.faceFor(w, family: pasted), same(serif));
     expect(printer.faceFor(w, family: pasted, weight: 700), same(bold));
     expect(printer.faceFor(w, family: 'Helvetica Neue'), same(italic));
+
+    final workbook = SmlWorkbook();
+    workbook.firstSheet.pageSetup = SmlPageSetup();
+    workbook.firstSheet.cellA1('A1')
+      ..fontFamily = pasted
+      ..fontSize = 10
+      ..horizontalAlign = SmlHAlign.center
+      ..value = 'WW';
+    final imported = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(workbook),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(imported, fonts: fonts));
+    final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    expect(glyphs.map((op) => op.text), ['W', 'W']);
+    expect(
+      glyphs[1].x - glyphs[0].x,
+      closeTo(
+        FontMetrics(font: serif, fontSizePoints: 10).characterWidth(w),
+        .001,
+      ),
+    );
+    expect(glyphs[0].x % 1, 0);
   });
   test('Hebrew and Arabic use covering faces; absent Unicode is explicit', () {
     final fonts = set();
