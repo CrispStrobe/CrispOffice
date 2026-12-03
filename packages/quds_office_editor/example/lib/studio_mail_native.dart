@@ -6643,7 +6643,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                 ? null
                 : _openOutbox,
           ),
-          if (widget.openConnections != null && !widget.inboxPane)
+          if (widget.openConnections != null &&
+              !_inboxTabs &&
+              !widget.inboxPane)
             command(
               key: const ValueKey('studio-mail-connections'),
               icon: Icons.settings_outlined,
@@ -6652,7 +6654,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                   ? null
                   : widget.openConnections,
             ),
-          if (_localAccounts != null && !widget.inboxPane)
+          if (_localAccounts != null && !_inboxTabs && !widget.inboxPane)
             command(
               key: const ValueKey('studio-mail-navigate-account'),
               icon: Icons.manage_accounts_outlined,
@@ -6748,7 +6750,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               tooltip: widget.strings.mailActivity,
               onPressed: _busy || _dialogOpen ? null : _openFlagHistory,
             ),
-          if (_accountCatalogStore != null && !widget.inboxPane)
+          if (_accountCatalogStore != null && !_inboxTabs && !widget.inboxPane)
             command(
               key: const ValueKey('studio-mail-switch-account'),
               icon: Icons.switch_account_outlined,

@@ -629,6 +629,15 @@ void main() {
       expect(signInAttempts, 0);
       await close();
 
+      await setStudioOrganizerDefault(
+        StudioProductivityService.mail,
+        exchange.account.value,
+      );
+      await open();
+      expect(field('ews-mailbox'), exchange.sender);
+      await close();
+      await setStudioOrganizerDefault(StudioProductivityService.mail, null);
+
       fixture.directory.records.clear();
       await open();
       await _openInboxMenu(tester);
@@ -818,14 +827,9 @@ void main() {
       final native = fixture.nativeClients.single;
       expect(imapReader.decodedText, contains('Body for the IMAP tab.'));
 
-      await _press(tester, _key('studio-mail-navigate-account'));
-      await _press(
-        tester,
-        _key(
-          'studio-mail-navigation-account-${_identity('ews').account.value}',
-        ),
-      );
-      await _press(tester, _key('studio-mail-account-navigation-continue'));
+      expect(_key('studio-mail-navigate-account'), findsNothing);
+      expect(_key('studio-mail-switch-account'), findsNothing);
+      await _switchInbox(tester, _identity('ews'));
       expect(native.disconnections, 0);
       expect(owners, {_identity('imap').account});
       expect(fixture.ewsProviders, isEmpty);
@@ -881,16 +885,7 @@ void main() {
         sender: 'other@example.test',
       );
       fixture.directory.seed(second);
-      Future<void> selectFromImap(StudioMailDraftAccount account) async {
-        await _press(tester, _key('studio-mail-navigate-account'));
-        await _press(
-          tester,
-          _key('studio-mail-navigation-account-${account.account.value}'),
-        );
-        await _press(tester, _key('studio-mail-account-navigation-continue'));
-      }
-
-      await selectFromImap(second);
+      await _switchInbox(tester, second);
       expect(
         tester.widget<TextField>(_key('ews-mailbox')).controller!.text,
         'other@example.test',
@@ -911,7 +906,7 @@ void main() {
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(imapReader),
       );
-      await selectFromImap(_identity('ews'));
+      await _switchInbox(tester, _identity('ews'));
       expect(
         tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
         same(ewsReader),
@@ -954,7 +949,7 @@ void main() {
       await (fixture.credentials as StudioMailAccountCatalogStore).saveAccount(
         secondCredentials,
       );
-      await selectFromImap(secondImap);
+      await _switchInbox(tester, secondImap);
       await _press(tester, find.widgetWithText(FilledButton, _strings.connect));
       expect(fixture.nativeClients, hasLength(2));
       expect(fixture.nativeClients.last.account.email, secondCredentials.email);
