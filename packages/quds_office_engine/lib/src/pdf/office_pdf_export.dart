@@ -6193,8 +6193,13 @@ abstract final class OfficePdfExport {
                         fitTrailingSpaces ||
                         fitCalibriBreakSpace ||
                         calibriLeadingBreak,
-                    // A break after an authored hyphen can use the inset point.
-                    hardHyphenOverhang: scaledRichWrap ? scale : 0,
+                    // A line ending at an authored hyphen can use the
+                    // trailing inset before forcing an earlier break.
+                    hardHyphenOverhang: clippedFixedArialLink
+                        ? trailingNativeInset * scale
+                        : scaledRichWrap
+                        ? scale
+                        : 0,
                     bold: stored.fontBold,
                     family: book.styles?.familyAt(stored.styleIndex),
                     italic: book.styles?.italicAt(stored.styleIndex) ?? false,
@@ -9055,6 +9060,10 @@ class _PageSink {
           cx += switch (align) {
             _TextAlign.auto => rtl ? slack : 0,
             _TextAlign.left => 0,
+            _TextAlign.center
+                when hardHyphenOverhang > 0 &&
+                    line.glyphs.last.codePoint == 0x2d =>
+              math.max(0, slack) / 2,
             _TextAlign.center => slack / 2,
             _TextAlign.right => slack,
           };
