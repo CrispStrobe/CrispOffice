@@ -27,6 +27,7 @@ class SfntFont {
     required this.glyphOffsets,
     required this.cmap,
     this.familyName = '',
+    this.legacyFamilyName = '',
   });
 
   /// bytes API.
@@ -91,6 +92,9 @@ class SfntFont {
 
   /// familyName API.
   final String familyName;
+
+  /// Family name used by older applications to address individual styles.
+  final String legacyFamilyName;
 
   /// parse API.
   factory SfntFont.parse(Uint8List bytes) {
@@ -227,10 +231,9 @@ class SfntFont {
       }
     }
 
-    String family = '';
-    if (tables.containsKey('name')) {
-      family = _readFamilyName(table('name'));
-    }
+    final names = tables.containsKey('name')
+        ? _readFamilyNames(table('name'))
+        : (family: '', legacy: '');
 
     return SfntFont(
       bytes: bytes,
@@ -253,7 +256,8 @@ class SfntFont {
       leftSideBearings: lsbs,
       glyphOffsets: loca,
       cmap: CmapTable.parse(table('cmap'), numGlyphs: numGlyphs),
-      familyName: family,
+      familyName: names.family,
+      legacyFamilyName: names.legacy,
     );
   }
 
@@ -333,12 +337,14 @@ class SfntFont {
     return units * fontSizePoints / unitsPerEm;
   }
 
-  static String _readFamilyName(ByteCursor name) {
+  static ({String family, String legacy}) _readFamilyNames(ByteCursor name) {
     name.u16be(); // format
     final int count = name.u16be();
     final int stringOffset = name.u16be();
     String? unicode;
     String? mac;
+    String? legacyUnicode;
+    String? legacyMac;
     for (int i = 0; i < count; i++) {
       final int platform = name.u16be();
       final int encoding = name.u16be();
@@ -355,11 +361,16 @@ class SfntFont {
       name.seek(abs);
       if (platform == 3 && (encoding == 1 || encoding == 10)) {
         unicode = _utf16be(raw);
+        if (nameId == 1) legacyUnicode = unicode;
       } else if (platform == 1) {
         mac = String.fromCharCodes(raw);
+        if (nameId == 1) legacyMac = mac;
       }
     }
-    return unicode ?? mac ?? '';
+    return (
+      family: unicode ?? mac ?? '',
+      legacy: legacyUnicode ?? legacyMac ?? '',
+    );
   }
 
   static String _utf16be(Uint8List raw) {
