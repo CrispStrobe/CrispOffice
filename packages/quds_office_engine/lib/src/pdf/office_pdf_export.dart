@@ -3074,12 +3074,16 @@ abstract final class OfficePdfExport {
     double? refitShortCalibriCache(int row, double stored) {
       final source = sheet.rows[row];
       final native = source?.nativeLayout;
+      final inferredPrintCache =
+          setup?.importedWithoutPageSetup == true &&
+          source?.nativeBaselineDescentPx == null;
       if (!nativeCalibriPrintRows ||
           setup.paperSize != 9 ||
           setup.orientation != SmlPageOrientation.portrait ||
           options.marginOverride != null ||
           options.paperOverride != null ||
-          source?.nativeBaselineDescentPx == null ||
+          source == null ||
+          (!inferredPrintCache && source.nativeBaselineDescentPx == null) ||
           native?.thickTop == true) {
         return null;
       }
@@ -3095,7 +3099,7 @@ abstract final class OfficePdfExport {
         return null;
       }
       var largest = 0.0;
-      for (final cell in source!.cells.values) {
+      for (final cell in source.cells.values) {
         if (book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() !=
                 'calibri' ||
             cell.richString != null ||
@@ -3103,6 +3107,26 @@ abstract final class OfficePdfExport {
           return null;
         }
         largest = math.max(largest, cell.fontSize);
+      }
+      if (inferredPrintCache) {
+        // Without printer row hints, blank spacers use the Normal pitch
+        // and a heading's authored border determines its print allowance.
+        return switch ((largest, stored)) {
+          (0, 16) => 14.0,
+          (16, 21) => 19.0,
+          (14, 20)
+              when source.cells.values.any(
+                (cell) =>
+                    (book.styles
+                            ?.bordersAt(cell.styleIndex)
+                            ?.bottom
+                            ?.widthPoints ??
+                        0) >=
+                    1.5,
+              ) =>
+            17.0,
+          _ => null,
+        };
       }
       // A one-line cache includes a screen allowance for the font and
       // border. Project its printed height before packing page bands.

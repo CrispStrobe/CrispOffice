@@ -4851,6 +4851,56 @@ void main() {
     },
   );
 
+  test('Calibri projects enlarged rows without native printer hints', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="14"/><name val="Calibri"/></font>
+    <font><sz val="16"/><name val="Calibri"/></font>
+  </fonts>
+  <borders count="2">
+    <border/>
+    <border><bottom style="medium"><color rgb="FF000000"/></bottom></border>
+  </borders>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" borderId="1" applyFont="1" applyBorder="1"/>
+    <xf xfId="0" fontId="2" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Checklist', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(paperSize: 9, marginTopIn: .75)
+        ..importedWithoutPageSetup = true)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 130);
+    for (final (row, height) in [(0, 21.0), (1, 16.0), (2, 20.0)]) {
+      sheet.row(row);
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: true,
+      );
+    }
+    sheet.cellA1('A1')
+      ..value = 'X'
+      ..styleIndex = 2
+      ..fontSize = 16;
+    sheet.cellA1('A3')
+      ..value = 'Y'
+      ..styleIndex = 1
+      ..fontSize = 14;
+    sheet.cellA1('A4').value = 'Z';
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    expect(marks.map((mark) => mark.text), ['X', 'Y', 'Z']);
+    expect(marks.map((mark) => mark.y + mark.size), [69, 100, 115]);
+    expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(16));
+  });
+
   test('compact Calibri list caches project their whole-point print rows', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
