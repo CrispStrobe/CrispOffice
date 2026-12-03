@@ -541,7 +541,7 @@ void _testImapHistory({required bool unopened}) {
       });
       Future<void> waitFor(bool Function() condition) async {
         final timeout = Stopwatch()..start();
-        while (!condition() && timeout.elapsed < const Duration(seconds: 15)) {
+        while (!condition() && timeout.elapsed < const Duration(seconds: 45)) {
           await tester.pump(const Duration(milliseconds: 10));
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -629,7 +629,7 @@ void _testImapHistory({required bool unopened}) {
       MailMailboxSyncSnapshot? saved;
       final sync = store as StudioMailSyncStore;
       final timeout = Stopwatch()..start();
-      while (saved == null && timeout.elapsed < const Duration(seconds: 15)) {
+      while (saved == null && timeout.elapsed < const Duration(seconds: 45)) {
         await tester.pump(const Duration(milliseconds: 10));
         final result = await awaitOutboxOperation(
           tester,

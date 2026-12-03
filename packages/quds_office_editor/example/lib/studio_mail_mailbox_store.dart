@@ -300,6 +300,17 @@ abstract interface class StudioMailMailboxStore {
   Future<MailCacheCleanupReport> clearCache();
 }
 
+/// Indexed words over the account's locally saved folder memberships.
+abstract interface class StudioMailIndexedSearchStore
+    implements StudioMailMailboxStore {
+  Future<MailCachedHeaderSearchPage> searchIndexedMail(
+    String query, {
+    MailMailboxId? mailbox,
+    MailCachedHeaderSearchCursor? cursor,
+    int limit = 50,
+  });
+}
+
 /// Lightweight cache presence for background prefetch checks.
 abstract interface class StudioMailCachedBodyPresence {
   Future<bool> hasCachedBody(MailHeaderRecord header);
@@ -388,6 +399,7 @@ final class SqliteStudioMailMailboxStore
         StudioMailAttachmentOcrStore,
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
+        StudioMailIndexedSearchStore,
         StudioMailRecentRecipientsStore,
         StudioMailScopedHeaderSearchStore,
         StudioMailFolderScopedHeaderSearchStore,
@@ -504,6 +516,29 @@ final class SqliteStudioMailMailboxStore
       ),
     ),
   );
+
+  @override
+  Future<MailCachedHeaderSearchPage> searchIndexedMail(
+    String query, {
+    MailMailboxId? mailbox,
+    MailCachedHeaderSearchCursor? cursor,
+    int limit = 50,
+  }) {
+    if (mailbox != null) _scope(mailbox.account);
+    return _serialize(
+      () async => _value(
+        await _repository.searchCachedHeaders(
+          account,
+          query,
+          mailboxIds: mailbox == null ? null : [mailbox],
+          indexedWords: true,
+          cursor: cursor,
+          limit: limit,
+          scanLimit: limit,
+        ),
+      ),
+    );
+  }
 
   @override
   Future<List<MailMailbox>> listSearchFolders() => _serialize(

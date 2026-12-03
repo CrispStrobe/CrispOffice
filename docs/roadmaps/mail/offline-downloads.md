@@ -142,6 +142,10 @@ records the exact source checkpoints, captured branch intake and executed
 tests. Live-provider credentials and installed-device acceptance remain separate
 qualification work; deterministic provider seams do not establish them.
 
+Connected Mail offers [indexed search across saved folders](indexed-search.md).
+It reports index coverage separately from matches and links each result to its
+observed folders and retained content.
+
 The implemented paths cover local browsing, explicit offline downloads and
 bounded Inbox downloads while using the app. Continue with these acceptance
 items:
@@ -149,8 +153,8 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Add account/folder-wide indexed queries with coverage and deduplication,
-   then a unified inbox and conversations.
+2. Build the unified inbox and conversations on the saved folder query boundary.
+   Extend indexed words to attachment text and multi-account search.
 3. Extend the existing command journal to move/archive/delete with
    provider-specific destinations and uncertain-outcome recovery.
 4. Continue server Drafts conflicts, signatures/templates, rich composition,

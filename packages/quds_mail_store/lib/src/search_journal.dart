@@ -122,17 +122,8 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     );
   }
 
-  Future<MailResult<List<MailSearchHit>>> search(
-    MailAccountId account,
-    String query, {
-    int limit = 50,
-    MailMailboxId? mailbox,
-  }) => _run(() async {
-    await _account(account);
-    if (query.length > limits.maxQueryCodeUnits ||
-        limit < 1 ||
-        limit > limits.maxSearchResults ||
-        (mailbox != null && mailbox.account != account)) {
+  String? _mailFtsLiteralMatch(String query) {
+    if (query.length > limits.maxQueryCodeUnits) {
       SqliteMailRepository._fail(MailProblemCode.invalidInput);
     }
     final terms = RegExp(
@@ -142,9 +133,25 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     if (terms.length > limits.maxQueryTerms) {
       SqliteMailRepository._fail(MailProblemCode.invalidInput);
     }
-    if (terms.isEmpty) return const <MailSearchHit>[];
-    // Every token is a quoted literal joined with AND; no raw FTS grammar.
-    final match = terms.map((term) => '"$term"').join(' AND ');
+    if (terms.isEmpty) return null;
+    // Every token is a quoted literal joined with AND.
+    return terms.map((term) => '"$term"').join(' AND ');
+  }
+
+  Future<MailResult<List<MailSearchHit>>> search(
+    MailAccountId account,
+    String query, {
+    int limit = 50,
+    MailMailboxId? mailbox,
+  }) => _run(() async {
+    await _account(account);
+    if (limit < 1 ||
+        limit > limits.maxSearchResults ||
+        (mailbox != null && mailbox.account != account)) {
+      SqliteMailRepository._fail(MailProblemCode.invalidInput);
+    }
+    final match = _mailFtsLiteralMatch(query);
+    if (match == null) return const <MailSearchHit>[];
     final rows = await _rows(
       'SELECT m.*,snippet(mail_fts,2,\'\',\'\',\'…\',16) AS preview,bm25(mail_fts) AS rank '
       'FROM mail_fts JOIN messages m ON m.account=mail_fts.account AND m.id=mail_fts.message '

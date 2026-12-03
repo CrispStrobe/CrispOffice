@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -11,6 +12,7 @@ import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_studio/studio_mail_cached_mail.dart';
+import 'package:quds_office_studio/studio_mail_cached_search_strings.dart';
 import 'package:quds_office_studio/studio_mail_cloud.dart';
 import 'package:quds_office_studio/studio_mail_draft.dart';
 import 'package:quds_office_studio/studio_mail_draft_store.dart';
@@ -766,6 +768,74 @@ void main() {
       },
     );
   }
+
+  testWidgets('connected Mail opens a cached body through indexed search', (
+    tester,
+  ) async {
+    final harness = await _fixture(tester, MailProviderKind.gmail);
+    await _showHost(tester, harness);
+    await _openSync(tester);
+    await _startSync(tester);
+    final snapshot = (await _readSync(tester, harness))!;
+    final header = snapshot.headers.first;
+    final owner = harness.owners.single;
+    final lifetime = MailAccountSession(owner.mailboxStore.account);
+    addTearDown(lifetime.dispose);
+    await awaitOutboxOperation(
+      tester,
+      owner.mailboxStore.cacheMessage(
+        header,
+        MailMessage(
+          raw: MailBytes(Uint8List.fromList([0, 1, 2])),
+          envelope: header.envelope,
+          localId: header.id,
+          remoteIdentity: header.remote,
+          body: MailBody(plainText: 'Rare indexed atlas'),
+        ),
+        lease: lifetime.begin(),
+      ),
+    );
+    await _closeSync(tester);
+
+    final provider = harness.providers.single;
+    final headerReads = provider.headerReads;
+    await tester.tap(_key('studio-mail-open-indexed-search'));
+    await _until(
+      tester,
+      () => _key('studio-mail-indexed-query').evaluate().isNotEmpty,
+    );
+    await tester.enterText(_key('studio-mail-indexed-query'), 'indexed atlas');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    final result = find.byKey(
+      ValueKey(('studio-mail-indexed-hit', header.id.value)),
+    );
+    await _until(tester, () => result.evaluate().isNotEmpty);
+    expect(
+      find.text(
+        _strings.mailIndexedCoverage(
+          1,
+          snapshot.headerCount,
+          snapshot.headerCount,
+          1,
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(result);
+    await _until(
+      tester,
+      () => find.byType(MailMessageView).evaluate().isNotEmpty,
+    );
+    final reader = tester.widget<MailMessageView>(find.byType(MailMessageView));
+    expect(reader.controller.presentation.text, 'Rare indexed atlas');
+    expect(provider.headerReads, headerReads);
+    expect(provider.bodyReads, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _until(
+      tester,
+      () => _key('studio-mail-indexed-query').evaluate().isEmpty,
+    );
+  });
 
   testWidgets('a queued cloud download continues after closing Offline Mail', (
     tester,

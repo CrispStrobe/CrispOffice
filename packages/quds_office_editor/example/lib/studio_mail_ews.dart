@@ -54,6 +54,8 @@ import 'studio_organizer_exchange.dart';
 import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_store.dart';
+import 'studio_mail_indexed_search_dialog.dart';
+import 'studio_mail_cached_search_strings.dart';
 import 'studio_mail_offline_history.dart';
 import 'studio_mail_offline_status.dart';
 import 'studio_mail_offline_downloads.dart';
@@ -4030,6 +4032,37 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
+  Future<void> _openIndexedSearch() async {
+    final provider = _provider;
+    final session = _session;
+    final store = _mailboxCapture?.store;
+    final mailbox = _mailbox;
+    if (_blocked ||
+        provider == null ||
+        session == null ||
+        store is! StudioMailIndexedSearchStore ||
+        mailbox == null) {
+      return;
+    }
+    final lease = session.begin();
+    bool current() =>
+        _current(provider, lease) && identical(store, _mailboxCapture?.store);
+    setState(() => _dialogOpen = true);
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => StudioMailIndexedSearchDialog(
+          strings: widget.strings,
+          store: store as StudioMailIndexedSearchStore,
+          currentMailbox: mailbox.id,
+          isCurrent: current,
+        ),
+      );
+    } finally {
+      if (current()) setState(() => _dialogOpen = false);
+    }
+  }
+
   Future<void> _openServerSearch() async {
     final provider = _provider;
     final session = _session;
@@ -4889,6 +4922,15 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               ? null
               : _forCurrentConnection(_exportLoadedMail),
         ),
+        if (_mailboxCapture?.store is StudioMailIndexedSearchStore)
+          IconButton(
+            key: const ValueKey('studio-mail-open-indexed-search'),
+            tooltip: widget.strings.mailIndexedSearch,
+            icon: const Icon(Icons.find_in_page_outlined),
+            onPressed: _blocked || _mailbox == null
+                ? null
+                : _forCurrentConnection(_openIndexedSearch),
+          ),
         if (_provider case final MailProviderSearch searchProvider
             when searchProvider.searchFields.isNotEmpty)
           IconButton(

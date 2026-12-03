@@ -12,6 +12,44 @@ extension StudioMailCachedSearchStrings on StudioStrings {
     'Gespeicherte E-Mails suchen',
     'البحث في البريد المحفوظ',
   );
+  String get mailIndexedSearch => _text(
+    'Search indexed mail',
+    'Indizierte E-Mails suchen',
+    'البحث في البريد المفهرس',
+  );
+  String get mailIndexedAllFolders => _text(
+    'All saved folders',
+    'Alle gespeicherten Ordner',
+    'كل المجلدات المحفوظة',
+  );
+  String get mailIndexedCurrentFolder =>
+      _text('Current folder', 'Aktueller Ordner', 'المجلد الحالي');
+  String get mailIndexedChooseResult => _text(
+    'Select a result to read it.',
+    'Wählen Sie einen Treffer zum Lesen aus.',
+    'اختر نتيجة لقراءتها.',
+  );
+  String get mailIndexedSearchChanged => _text(
+    'Saved mail changed. Search again to refresh the results.',
+    'Gespeicherte E-Mails wurden geändert. Suchen Sie erneut, um die Treffer zu aktualisieren.',
+    'تغيّر البريد المحفوظ. ابحث مجددًا لتحديث النتائج.',
+  );
+  String get mailIndexedSearchHelp => _text(
+    'Matches all entered words in indexed headers and saved plain-text message bodies.',
+    'Sucht alle eingegebenen Wörter in indizierten Kopfzeilen und gespeicherten Klartext-Nachrichten.',
+    'يطابق كل الكلمات المدخلة في رؤوس الرسائل المفهرسة ومتون الرسائل النصية المحفوظة.',
+  );
+  String mailIndexedCoverage(
+    int matches,
+    int indexed,
+    int saved,
+    int bodies,
+  ) => _text(
+    '$matches matches · $indexed/$saved saved messages indexed · $bodies saved bodies',
+    '$matches Treffer · $indexed/$saved gespeicherte E-Mails indiziert · $bodies gespeicherte Nachrichtentexte',
+    '$matches نتيجة · $indexed/$saved رسالة محفوظة مفهرسة · $bodies متن رسالة محفوظ',
+  );
+
   String get mailCachedSearchScope => _text(
     'Accounts to search',
     'Zu durchsuchende Konten',

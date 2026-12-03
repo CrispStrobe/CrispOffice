@@ -628,6 +628,166 @@ void main() {
   });
 
   test(
+    'indexed body search reads matching headers without decoding the saved corpus',
+    () async {
+      final target = _header(601, subject: 'Latest delivery');
+      await saveView([
+        for (var uid = 1; uid <= 600; uid++) _header(uid),
+        target,
+      ]);
+      _value(
+        await store.cacheMessage(
+          _account,
+          target.id,
+          MailMessage(
+            raw: MailBytes(Uint8List.fromList([1, 2, 3])),
+            envelope: target.envelope,
+            remoteIdentity: target.remote,
+            body: MailBody(plainText: 'Rare nebula coordinates'),
+          ),
+        ),
+      );
+      probe.reset();
+      final page = _value(
+        await store.searchCachedHeaders(
+          _account,
+          'nebula coordinates',
+          indexedWords: true,
+          scanLimit: 10,
+        ),
+      );
+      expect(page.hits.single.header.id, target.id);
+      expect(page.hits.single.hasCachedBody, isTrue);
+      expect(page.scannedCount, 1);
+      expect(page.totalCount, 1);
+      expect(page.nextCursor, isNull);
+      expect(page.indexedCoverage, (
+        savedHeaders: 601,
+        indexedHeaders: 601,
+        cachedBodies: 1,
+      ));
+      expect(probe.bodyRead, isFalse);
+      final verifiedScan = _value(
+        await store.searchCachedHeaders(
+          _account,
+          'body:nebula',
+          scanLimit: 500,
+        ),
+      );
+      expect(verifiedScan.scannedCount, 500);
+      expect(verifiedScan.hits, isEmpty);
+      expect(verifiedScan.nextCursor, isNotNull);
+      final partialWord = _value(
+        await store.searchCachedHeaders(_account, 'neb', indexedWords: true),
+      );
+      expect(partialWord.hits, isEmpty);
+    },
+  );
+
+  test(
+    'indexed search deduplicates memberships and binds continuations to the folder scope',
+    () async {
+      final gmail = MailAccountId('indexed-gmail', profile: _profile);
+      await account(gmail, MailProviderKind.gmail);
+      final inbox = MailMailboxId('INBOX', account: gmail);
+      final work = MailMailboxId('Work', account: gmail);
+      final archive = MailMailboxId('Archive', account: gmail);
+      final missing = MailMailboxId('Unavailable', account: gmail);
+      MailHeaderRecord record(String id, String subject) => MailHeaderRecord(
+        id: MailMessageId(id),
+        remote: MailOpaqueIdentity(
+          account: gmail,
+          provider: MailProviderKind.gmail,
+          value: id,
+        ),
+        envelope: MailEnvelope(subject: subject),
+      );
+      final shared = record('shared', 'Café approved');
+      final workOnly = record('work', 'Cafe');
+      final archived = record('archive', 'Cafe');
+      final legacy = record('legacy', 'Cafe imported');
+      await sync(inbox, [shared]);
+      await saveView([shared, workOnly, legacy], mailbox: work);
+      await saveView([archived], mailbox: archive);
+      await saveView([_header(42, subject: 'Cafe approved')]);
+      database.execute('DELETE FROM mail_fts WHERE account=? AND message=?', [
+        gmail.value,
+        legacy.id.value,
+      ]);
+      database.execute(
+        'DELETE FROM index_state WHERE account=? AND message=?',
+        [gmail.value, legacy.id.value],
+      );
+      final first = _value(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          indexedWords: true,
+          mailboxIds: [inbox, work, missing],
+          limit: 1,
+        ),
+      );
+      expect(first.indexedCoverage, (
+        savedHeaders: 3,
+        indexedHeaders: 2,
+        cachedBodies: 0,
+      ));
+      expect(first.missingMailboxIds, [missing]);
+      expect(first.totalCount, 2);
+      expect(first.hits.single.header.id, shared.id);
+      expect(first.hits.single.folders.map((folder) => folder.id), [
+        inbox,
+        work,
+      ]);
+
+      final next = _value(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          indexedWords: true,
+          mailboxIds: [missing, work, inbox],
+          cursor: first.nextCursor,
+          limit: 1,
+        ),
+      );
+      expect(next.hits.single.header.id, workOnly.id);
+      expect(next.nextCursor, isNull);
+      _problem(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          indexedWords: true,
+          mailboxIds: [archive],
+          cursor: first.nextCursor,
+        ),
+        MailProblemCode.conflict,
+      );
+      _problem(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          mailboxIds: [inbox, work, missing],
+          cursor: first.nextCursor,
+        ),
+        MailProblemCode.conflict,
+      );
+      final all = _value(
+        await store.searchCachedHeaders(gmail, 'cafe', indexedWords: true),
+      );
+      expect(all.hits.map((hit) => hit.header.id), [
+        archived.id,
+        shared.id,
+        workOnly.id,
+      ]);
+      expect(all.indexedCoverage, (
+        savedHeaders: 4,
+        indexedHeaders: 3,
+        cachedBodies: 0,
+      ));
+    },
+  );
+
+  test(
     'deduplicates sync and browse labels with complete provenance',
     () async {
       final gmail = MailAccountId('gmail', profile: _profile);
