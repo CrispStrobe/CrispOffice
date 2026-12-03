@@ -287,6 +287,53 @@ void main() {
   );
 
   test(
+    'stopping a queued page removes its request before a late body reply',
+    () async {
+      final entered = Completer<MailRemoteIdentity>();
+      final reply = Completer<MailResult<MailMessage>>();
+      final released = Completer<void>();
+      final native = loader(
+        (mailbox, _, _) async => MailSuccess(_page(mailbox)),
+        fetch: (remote, _, _) {
+          entered.complete(remote);
+          return reply.future;
+        },
+      );
+      expect((await run(native)).status, MailSyncRunStatus.completed);
+      final mailbox = MailMailboxId('INBOX', account: identity.account);
+      final headers =
+          (await store.loadSyncMailbox(mailbox)
+                  as MailSuccess<MailMailboxSyncSnapshot?>)
+              .value!
+              .headers;
+      final cache =
+          (owner as StudioMailMailboxStoreOwner).mailboxStore
+              as StudioMailOfflineDownloadStore;
+      final queue = StudioMailOfflineDownloads();
+      addTearDown(queue.dispose);
+      final ready = Completer<void>();
+      queue.addListener(() {
+        if (queue.canEnqueue && !ready.isCompleted) ready.complete();
+      });
+      queue.attach(
+        cache,
+        openProvider: native.openOfflineProvider,
+        closeProvider: (_) => released.complete(),
+        isCurrent: () => true,
+      );
+      await ready.future.timeout(const Duration(seconds: 5));
+      await queue.enqueue(mailbox, headers);
+      final remote = await entered.future.timeout(const Duration(seconds: 5));
+      await queue.stop();
+      expect(await cache.readOfflineDownload(), isNull);
+      expect(queue.report?.status, MailBodyDownloadStatus.cancelled);
+      reply.complete(MailSuccess(_message(remote)));
+      await released.future.timeout(const Duration(seconds: 5));
+      expect(await cache.loadMessage(headers.single), isNull);
+    },
+  );
+
+  test(
     'configured folders rotate and honor mailbox and server backoff',
     () async {
       MailMailbox folder(String name) => MailMailbox(

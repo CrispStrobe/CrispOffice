@@ -1530,7 +1530,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     bool current() =>
         mounted &&
         _imapPaneActive &&
-        !_offlineDownloads.busy &&
+        !_offlineDownloads.running &&
         !_dialogOpen &&
         !_accountNavigationPending &&
         !_navigationReleaseRequired &&

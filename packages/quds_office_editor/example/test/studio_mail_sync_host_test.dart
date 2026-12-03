@@ -782,6 +782,13 @@ void main() {
     await tester.tap(_key('studio-mail-download-page'));
     await _until(tester, () => harness.offlineProvider?.bodyReads == 1);
     final background = harness.offlineProvider!;
+    final store =
+        harness.owners.single.mailboxStore as StudioMailOfflineDownloadStore;
+    final queued = (await awaitOutboxOperation(
+      tester,
+      store.readOfflineDownload(),
+    ))!;
+    expect(queued.messages, isNotEmpty);
     await _closeSync(tester);
     expect(background.bodyLease?.isCurrent, isTrue);
     expect(harness.providers.single.bodyReads, 0);
@@ -789,20 +796,21 @@ void main() {
     await _until(tester, () => background.disposals == 1);
     await _openSync(tester);
     expect(find.text(_strings.mailDownloadFinished), findsOneWidget);
-    expect(background.bodyReads, 2);
-    final store =
-        harness.owners.single.mailboxStore as StudioMailOfflineDownloadStore;
+    expect(background.bodyReads, queued.messages.length);
     final pending = await awaitOutboxOperation(
       tester,
       store.readOfflineDownload(),
     );
     expect(pending, isNull);
     final snapshot = (await _readSync(tester, harness))!;
-    final retained = await awaitOutboxOperation(
-      tester,
-      store.loadMessage(snapshot.headers.first),
-    );
-    expect(retained?.body.plainText, isNotEmpty);
+    for (final id in queued.messages) {
+      final header = snapshot.headers.singleWhere((value) => value.id == id);
+      final retained = await awaitOutboxOperation(
+        tester,
+        store.loadMessage(header),
+      );
+      expect(retained?.body.plainText, isNotEmpty);
+    }
   });
 
   for (final kind in [

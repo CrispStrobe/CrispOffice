@@ -2145,7 +2145,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     bool current() =>
         _current(provider, lease) &&
         widget.inboxActive &&
-        !_offlineDownloads.busy &&
+        !_offlineDownloads.running &&
         !_dialogOpen &&
         _mailboxGeneration == generation &&
         _mailboxViewGeneration == viewGeneration &&

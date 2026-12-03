@@ -134,9 +134,9 @@ extension StudioMailSyncStrings on StudioStrings {
   );
 
   String get mailSyncForeground => _text(
-    'Keep this window open while it saves. Stopping or closing keeps completed work. You can continue later.',
-    'Lassen Sie dieses Fenster beim Speichern geöffnet. Abgeschlossene Schritte bleiben beim Anhalten oder Schließen erhalten. Sie können später fortfahren.',
-    'أبقِ هذه النافذة مفتوحة أثناء الحفظ. يبقى ما اكتمل عند الإيقاف أو الإغلاق. يمكنك المتابعة لاحقاً.',
+    'Keep this window open while saving the message list. You can continue from the last saved step.',
+    'Lassen Sie dieses Fenster beim Speichern der Nachrichtenliste geöffnet. Sie können beim letzten gespeicherten Schritt fortfahren.',
+    'أبقِ هذه النافذة مفتوحة أثناء حفظ قائمة الرسائل. يمكنك المتابعة من آخر خطوة محفوظة.',
   );
 
   String get mailSyncOffline => _text(
