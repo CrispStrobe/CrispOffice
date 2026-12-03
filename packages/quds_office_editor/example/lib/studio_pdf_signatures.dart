@@ -133,9 +133,9 @@ class _StudioPdfSignaturesState extends State<StudioPdfSignatures> {
           children: [
             Text(
               t(
-                'Checks the saved file. On macOS, certificate trust uses the current trust store and cached information.',
-                'Geprüft wird die gespeicherte Datei. Unter macOS nutzt die Zertifikatsprüfung den aktuellen Vertrauensspeicher und zwischengespeicherte Informationen.',
-                'يُفحص الملف المحفوظ. يستخدم التحقق على macOS مخزن الثقة الحالي والمعلومات المخزّنة مؤقتًا.',
+                'Checks the PDF as opened. On macOS, certificate trust uses the current trust store and cached information.',
+                'Geprüft wird die PDF-Datei in der geöffneten Fassung. Unter macOS nutzt die Zertifikatsprüfung den aktuellen Vertrauensspeicher und zwischengespeicherte Informationen.',
+                'يُفحص ملف PDF كما كان عند فتحه. يستخدم التحقق على macOS مخزن الثقة الحالي والمعلومات المخزّنة مؤقتًا.',
               ),
             ),
             if (widget.file.form.fields

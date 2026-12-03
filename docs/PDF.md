@@ -878,7 +878,7 @@ such as whether tag order matches the intended reading order needs review.
 - Low-resolution printing for protected PDFs through a bounded raster spool. Qualify print color management and physical printer behavior on representative hardware.
 - Optional write encryption
 **Document properties → Signatures** on macOS verifies single-signer
-detached CMS signatures that cover the current saved file. It checks that
+detached CMS signatures that cover the entire PDF as opened. It checks that
 the ByteRange gap matches the physical Contents token before Security.framework
 receives the signed bytes. It reports the public-key result separately from
 current certificate trust on the host. Certificate checks use the macOS
