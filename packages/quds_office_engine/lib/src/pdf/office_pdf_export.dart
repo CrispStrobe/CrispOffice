@@ -8494,8 +8494,15 @@ class _FontPack {
     String? family,
     int weight = 400,
     bool italic = false,
+  }) => _resolveFace(cp, family: family, weight: weight, italic: italic)?.font;
+
+  OfficeFontFace? _resolveFace(
+    int cp, {
+    String? family,
+    required int weight,
+    required bool italic,
   }) {
-    final face = set.faceFor(
+    final face = set.resolve(
       cp,
       family: family,
       weight: weight,
@@ -8505,7 +8512,7 @@ class _FontPack {
     final nominal = ArabicShaper.nominalOf(cp);
     return nominal == null
         ? null
-        : set.faceFor(nominal, family: family, weight: weight, italic: italic);
+        : set.resolve(nominal, family: family, weight: weight, italic: italic);
   }
 
   int glyphIdOf(
@@ -8514,10 +8521,19 @@ class _FontPack {
     int weight = 400,
     bool italic = false,
   }) {
-    final face = fontFor(cp, family: family, weight: weight, italic: italic);
+    final face = _resolveFace(
+      cp,
+      family: family,
+      weight: weight,
+      italic: italic,
+    );
     if (face == null) return 0;
-    final gid = face.glyphIdFor(cp);
-    return gid != 0 ? gid : face.glyphIdFor(ArabicShaper.nominalOf(cp) ?? cp);
+    final font = face.font;
+    final gid = font.glyphIdFor(
+      cp,
+      allowSymbolByte: set.usesWorksheetSymbolBytes(family, face),
+    );
+    return gid != 0 ? gid : font.glyphIdFor(ArabicShaper.nominalOf(cp) ?? cp);
   }
 
   double widthOf(
@@ -8566,6 +8582,7 @@ class _FontPack {
       italic: italic,
     );
     if (choice == null) return null;
+    final allowSymbolByte = set.usesWorksheetSymbolBytes(family, choice);
     for (final embedded in faces) {
       if (identical(embedded.source, choice.font) &&
           embedded.subset.unicodeToNewGlyph.containsKey(cp)) {
@@ -8581,7 +8598,8 @@ class _FontPack {
     for (final point in codePoints) {
       if (used.length == PdfCidEncoding.maxCharacters) break;
       if (!alreadyEncoded.contains(point) &&
-          choice.font.glyphIdFor(point) != 0) {
+          choice.font.glyphIdFor(point, allowSymbolByte: allowSymbolByte) !=
+              0) {
         used.add(point);
       }
     }
@@ -8589,7 +8607,9 @@ class _FontPack {
     // not collected initially. A resource also contains at most 65535 Unicode
     // mappings; larger repertoires use another resource with distinct CIDs.
     // Never renumber character codes already emitted to PDF.
-    final subset = FontSubsetter(choice.font).subset(used);
+    final subset = FontSubsetter(
+      choice.font,
+    ).subset(used, allowSymbolByte: allowSymbolByte);
     final embedded = PdfEmbeddedFace(
       subset: subset,
       source: choice.font,
@@ -8774,7 +8794,10 @@ class _PageSink {
     );
     if (face != null) {
       final font = face.font;
-      final glyph = font.glyphIdFor(codePoint);
+      final glyph = font.glyphIdFor(
+        codePoint,
+        allowSymbolByte: pack.set.usesWorksheetSymbolBytes(family, face),
+      );
       final glyf = font.tables['glyf'];
       final offsets = font.glyphOffsets;
       if (glyf != null && glyph + 1 < offsets.length && font.unitsPerEm > 0) {

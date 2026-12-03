@@ -124,6 +124,10 @@ class OfficeFontSet {
   /// Use spreadsheet print substitutions without changing the saved font names.
   OfficeFontSet forWorksheetPrint() => OfficeFontSet._worksheet(this);
 
+  /// Only interpret legacy symbol bytes in an explicitly requested print face.
+  bool usesWorksheetSymbolBytes(String? family, OfficeFontFace face) =>
+      _worksheetPrint && family != null && face.matches(family);
+
   /// Optional faces the host should supply for native worksheet printing.
   static List<String> worksheetPrintFallbackFamilies(String family) =>
       switch (family.trim().toLowerCase()) {
@@ -184,12 +188,19 @@ class OfficeFontSet {
     bool hasMetrics(SfntFont font) =>
         font.hasTable('glyf') ||
         (allowPostScriptOutlines && font.hasTable('CFF '));
-    OfficeFontFace? choose(Iterable<OfficeFontFace> candidates) {
+    OfficeFontFace? choose(
+      Iterable<OfficeFontFace> candidates, {
+      bool allowSymbolByte = false,
+    }) {
       OfficeFontFace? best;
       var bestScore = 1 << 30;
       for (final candidate in candidates) {
         if (!hasMetrics(candidate.font) ||
-            candidate.font.glyphIdFor(codePoint) == 0) {
+            candidate.font.glyphIdFor(
+                  codePoint,
+                  allowSymbolByte: allowSymbolByte,
+                ) ==
+                0) {
           continue;
         }
         final score =
@@ -203,21 +214,28 @@ class OfficeFontSet {
       return best;
     }
 
-    OfficeFontFace? chooseFamily(String normalized) {
+    OfficeFontFace? chooseFamily(
+      String normalized, {
+      bool allowSymbolByte = false,
+    }) {
       // Exact installed families outrank compatibility aliases. This keeps a
       // local Calibri/Arial/Times face authoritative over Carlito/Liberation.
       return choose(
             faces.where(
               (face) => face.family.trim().toLowerCase() == normalized,
             ),
+            allowSymbolByte: allowSymbolByte,
           ) ??
-          choose(faces.where((face) => face.matches(normalized)));
+          choose(
+            faces.where((face) => face.matches(normalized)),
+            allowSymbolByte: allowSymbolByte,
+          );
     }
 
     OfficeFontFace? selected;
     if (family != null && family.length <= 256) {
       final requested = family.trim().toLowerCase();
-      selected = chooseFamily(requested);
+      selected = chooseFamily(requested, allowSymbolByte: _worksheetPrint);
       if (selected == null) {
         final replacement = switch (requested) {
           '-webkit-standard' => 'times new roman',

@@ -314,7 +314,8 @@ class SfntFont {
   bool hasTable(String tag) => tables.containsKey(tag);
 
   /// glyphIdFor API.
-  int glyphIdFor(int codePoint) => cmap.glyphId(codePoint);
+  int glyphIdFor(int codePoint, {bool allowSymbolByte = false}) =>
+      cmap.glyphId(codePoint, allowSymbolByte: allowSymbolByte);
 
   /// advanceWidth API.
   int advanceWidth(int glyphId) {
@@ -398,12 +399,21 @@ typedef _CmapGroup = ({int start, int end, int glyph});
 /// Character-to-glyph map supporting cmap formats 0, 4 and 12.
 class CmapTable {
   /// CmapTable API.
-  CmapTable(this._map) : _groups = const <_CmapGroup>[];
+  CmapTable(this._map)
+    : _groups = const <_CmapGroup>[],
+      _isWindowsSymbol = false;
 
-  CmapTable._format12(this._groups) : _map = const <int, int>{};
+  CmapTable._symbol(this._map)
+    : _groups = const <_CmapGroup>[],
+      _isWindowsSymbol = true;
+
+  CmapTable._format12(this._groups)
+    : _map = const <int, int>{},
+      _isWindowsSymbol = false;
 
   final Map<int, int> _map;
   final List<_CmapGroup> _groups;
+  final bool _isWindowsSymbol;
 
   /// Selects one supported encoding and validates every mapping it contains.
   ///
@@ -428,7 +438,8 @@ class CmapTable {
     if (directoryEnd > data.lengthInBytes) {
       throw const SfntException('cmap encoding directory is truncated');
     }
-    final tables = <({int score, int offset, int format, bool unicode})>[];
+    final tables =
+        <({int score, int offset, int format, bool unicode, bool symbol})>[];
     for (int i = 0; i < numTables; i++) {
       final record = 4 + i * 8;
       final platform = data.getUint16(record);
@@ -451,6 +462,7 @@ class CmapTable {
         offset: offset,
         format: format,
         unicode: _isUnicode(platform, encoding),
+        symbol: platform == 3 && encoding == 0,
       ));
     }
     tables.sort(
@@ -481,7 +493,12 @@ class CmapTable {
       return _parseFormat12(subtable, numGlyphs);
     }
     if (format == 4) {
-      return _parseFormat4(subtable, numGlyphs, unicode: selected.unicode);
+      return _parseFormat4(
+        subtable,
+        numGlyphs,
+        unicode: selected.unicode,
+        symbol: selected.symbol,
+      );
     }
     final map = <int, int>{};
     if (format == 0) {
@@ -497,10 +514,21 @@ class CmapTable {
     return CmapTable(map);
   }
 
-  /// glyphId API.
-  int glyphId(int codePoint) {
+  /// Looks up a code point in the selected mapping. [allowSymbolByte] enables
+  /// legacy byte lookup only when the font selected a Windows Symbol cmap.
+  int glyphId(int codePoint, {bool allowSymbolByte = false}) {
     if (_groups.isEmpty) {
-      return _map[codePoint] ?? 0;
+      final glyph = _map[codePoint] ?? 0;
+      // Office can store a byte in an explicitly selected symbol face. The
+      // Microsoft Symbol cmap may put that outline in U+F000 through U+F0FF.
+      if (glyph == 0 &&
+          allowSymbolByte &&
+          _isWindowsSymbol &&
+          codePoint >= 0x20 &&
+          codePoint <= 0xff) {
+        return _map[0xf000 + codePoint] ?? 0;
+      }
+      return glyph;
     }
     var lo = 0;
     var hi = _groups.length - 1;
@@ -555,6 +583,7 @@ class CmapTable {
     ByteData data,
     int numGlyphs, {
     required bool unicode,
+    required bool symbol,
   }) {
     final length = data.lengthInBytes;
     if (length < 24 || length.isOdd) {
@@ -620,7 +649,7 @@ class CmapTable {
         }
       }
     }
-    return CmapTable(map);
+    return symbol ? CmapTable._symbol(map) : CmapTable(map);
   }
 
   static CmapTable _parseFormat12(ByteData data, int numGlyphs) {
