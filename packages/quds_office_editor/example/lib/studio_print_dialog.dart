@@ -136,13 +136,17 @@ _Rendered _renderLayout(({StudioPrintSource source, _Layout layout}) request) =>
 PdfDisplayList _previewPage(({PdfFile file, int index}) request) =>
     request.file.displayList(request.index);
 
-Uint8List _extractRange(({PdfFile file, int from, int to}) request) =>
-    request.file.extractPages(
-      List<int>.generate(
-        request.to - request.from + 1,
-        (i) => request.from + i,
-      ),
-    );
+Uint8List _extractRange(
+  ({PdfFile file, int from, int to, bool printing}) request,
+) {
+  final indices = List<int>.generate(
+    request.to - request.from + 1,
+    (i) => request.from + i,
+  );
+  return request.printing
+      ? request.file.printPages(indices)
+      : request.file.extractPages(indices);
+}
 
 class StudioPrintResult {
   const StudioPrintResult(this.bytes, this.width, this.height);
@@ -343,12 +347,16 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
     if (!_ready || rendered == null || range == null) return;
     setState(() => _submitting = true);
     try {
-      final bytes = range.first == 0 && range.last == _count - 1
+      final bytes =
+          !rendered.file.encrypted &&
+              range.first == 0 &&
+              range.last == _count - 1
           ? rendered.bytes
           : await compute(_extractRange, (
               file: rendered.file,
               from: range.first,
               to: range.last,
+              printing: widget.printing,
             ), debugLabel: 'Select output pages');
       if (!mounted) return;
       final page = rendered.file.pageAt(range.first);

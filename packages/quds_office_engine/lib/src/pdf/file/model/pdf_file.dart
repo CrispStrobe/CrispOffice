@@ -12,12 +12,14 @@ import '../crypto/pdf_security.dart';
 import '../decode/pdf_cms.dart';
 import '../interp/pdf_display_list.dart';
 import '../interp/pdf_interpreter.dart';
+import '../io/pdf_form_preview.dart';
 import '../text/pdf_stream_redact.dart';
 import '../tools/pdf_page_graft.dart';
 import 'pdf_annot.dart';
 import 'pdf_extra.dart';
 import 'pdf_form.dart';
 import 'pdf_metadata_xmp.dart';
+import 'pdf_optional_content.dart';
 import 'pdf_page_info.dart';
 
 /// Opened PDF file (ISO 32000). Parallel to OOXML models — not the writer.
@@ -124,20 +126,24 @@ class PdfFile {
     final PdfXrefTable xref = PdfXref.parse(bytes, reader);
     PdfSecurity? security;
     final PdfCos? encryptRef = xref.trailer['Encrypt'];
-    if (encryptRef != null) {
+    if (encryptRef != null && encryptRef is! PdfCosNull) {
       final PdfCosStore probe = PdfCosStore(
         bytes: bytes,
         xref: xref,
         reader: reader,
       );
       final PdfCosDict? enc = probe.asDict(encryptRef);
-      if (enc != null) {
-        final PdfCos? idArr = xref.trailer['ID'];
-        final PdfCos? id0 = idArr is PdfCosArray && idArr.items.isNotEmpty
-            ? idArr.items.first
-            : null;
-        security = PdfSecurity.open(enc, id0, password: password);
+      if (enc == null) {
+        throw const PdfOpenException(
+          PdfOpenError.unsupportedHandler,
+          'Invalid encryption dictionary',
+        );
       }
+      final PdfCos? idArr = xref.trailer['ID'];
+      final PdfCos? id0 = idArr is PdfCosArray && idArr.items.isNotEmpty
+          ? idArr.items.first
+          : null;
+      security = PdfSecurity.open(enc, id0, password: password);
     }
     final PdfCosStore store = PdfCosStore(
       bytes: bytes,
@@ -579,17 +585,33 @@ class PdfFile {
       infoDirty ||
       outlineDirty ||
       pageLabelsDirty ||
+      form.fields.any((field) => field.isDirty) ||
       _pages.any((PdfPageRec p) => p.dirty);
 
   /// annotsOn API.
-  List<PdfAnnot> annotsOn(int index) => _pages[index].annots;
+  List<PdfAnnot> annotsOn(int index) {
+    final annots = _pages[index].annots;
+    if (layers.isEmpty ||
+        !annots.any((annot) => annot.optionalContent != null)) {
+      return annots;
+    }
+    final states = {for (final layer in layers) ?layer.objectId: layer.visible};
+    return [
+      for (final annot in annots)
+        if (pdfOptionalContentVisible(store, annot.optionalContent, states))
+          annot,
+    ];
+  }
 
   /// displayList API.
   PdfDisplayList displayList(int pageIndex) {
-    final PdfPageRec rec = _pages[pageIndex.clamp(0, _pages.length - 1)];
+    final index = pageIndex.clamp(0, _pages.length - 1);
+    final PdfPageRec rec = _pages[index];
     final List<PdfHotspot> spots = <PdfHotspot>[
-      for (final PdfAnnot annot in rec.annots)
-        if (annot.uri != null || annot.goToPage != null)
+      for (final PdfAnnot annot in annotsOn(index))
+        if (annot.uri != null ||
+            annot.goToPage != null ||
+            annot.layerAction != null)
           PdfHotspot(
             rect: annot.rect,
             action: PdfLinkAction(
@@ -597,14 +619,28 @@ class PdfFile {
               pageIndex: annot.goToPage,
               destY: annot.goToY,
               destination: annot.destination,
-              kind: annot.uri != null ? PdfLinkKind.uri : PdfLinkKind.goTo,
+              layerAction: annot.layerAction,
+              kind: annot.layerAction != null
+                  ? PdfLinkKind.layer
+                  : annot.uri != null
+                  ? PdfLinkKind.uri
+                  : PdfLinkKind.goTo,
             ),
             annotId: annot.id,
           ),
     ];
     try {
+      final preview = form.fields.any((field) => field.isDirty)
+          ? PdfFormPreview.forPage(
+              store,
+              form,
+              index,
+              nextObjectId,
+              appearanceFont,
+            )
+          : store;
       return PdfInterpreter(
-        store,
+        preview,
         layers: layers,
       ).interpret(page: rec.info, pageDict: rec.dict, hotspots: spots);
     } on Exception catch (error) {
@@ -1003,36 +1039,120 @@ class PdfFile {
 
   /// extractPages API. Copies page resources; indices may repeat a page.
   Uint8List extractPages(List<int> indices) {
-    final List<PdfGraftSlot> slots = <PdfGraftSlot>[
-      for (final int i in indices)
-        if (i >= 0 && i < _pages.length) PdfGraftSlot.page(this, i),
-    ];
-    return PdfPageGraft.write(slots);
+    if (encrypted) {
+      throw UnsupportedError('Extraction from encrypted PDFs is unsupported');
+    }
+    return PdfPageGraft.write(_pageSlots(indices));
   }
+
+  /// Prepares an in-memory PDF for a full-quality print job.
+  Uint8List printPages(List<int> indices) {
+    if (permissions?.canPrintHighQuality == false) {
+      throw UnsupportedError('PDF permissions forbid full-quality printing');
+    }
+    if (encrypted) {
+      PdfPageGraft.checkFormSource(this);
+      PdfPageGraft.checkOptionalContent(this);
+    }
+    return PdfPageGraft.write(
+      _pageSlots(indices),
+      organize: encrypted,
+      forPrinting: true,
+    );
+  }
+
+  List<PdfGraftSlot> _pageSlots(List<int> indices) => <PdfGraftSlot>[
+    for (final int i in indices)
+      if (i >= 0 && i < _pages.length) PdfGraftSlot.page(this, i),
+  ];
 
   /// Writes selected vector pages onto paper for printing or PDF export.
   Uint8List placePagesOnPaper(List<int> indices, PdfPaperPlacement placement) {
+    if (encrypted) {
+      throw UnsupportedError(
+        'Page placement from encrypted PDFs is unsupported',
+      );
+    }
     return PdfPageGraft.write([
       for (final index in indices)
         PdfGraftSlot.page(this, index, placement: placement),
     ]);
   }
 
-  /// setLayerVisible API.
-  void setLayerVisible(int objectId, bool visible) {
-    for (final PdfLayer layer in layers) {
-      if (layer.objectId == objectId) {
-        layer.visible = visible;
-      }
-    }
+  /// Updates a manually selectable layer and its radio peers.
+  bool setLayerVisible(int objectId, bool visible) {
+    final layer = layers
+        .where((layer) => layer.objectId == objectId)
+        .firstOrNull;
+    return layer != null && _changeLayer(layer, visible, manual: true);
   }
 
   /// Toggle a layer by list index. Re-interpret via [displayList].
-  void setLayerVisibleAt(int index, bool visible) {
-    if (index < 0 || index >= layers.length) {
-      return;
+  bool setLayerVisibleAt(int index, bool visible) =>
+      index >= 0 &&
+      index < layers.length &&
+      _changeLayer(layers[index], visible, manual: true);
+
+  /// Restore the default visibility of all optional content groups.
+  bool resetLayers() {
+    var changed = false;
+    for (final layer in layers) {
+      if (layer.visible != layer.visibleByDefault) {
+        layer.visible = layer.visibleByDefault;
+        changed = true;
+      }
     }
-    layers[index].visible = visible;
+    return changed;
+  }
+
+  /// Applies a local SetOCGState link without interpreting action chains.
+  bool applyLayerAction(PdfLayerAction action) {
+    final byId = {for (final layer in layers) ?layer.objectId: layer};
+    if (action.changes.any((change) => !byId.containsKey(change.objectId))) {
+      return false;
+    }
+    var changed = false;
+    for (final step in action.changes) {
+      final layer = byId[step.objectId]!;
+      final visible = switch (step.change) {
+        PdfLayerChange.on => true,
+        PdfLayerChange.off => false,
+        PdfLayerChange.toggle => !layer.visible,
+      };
+      final updated = _changeLayer(
+        layer,
+        visible,
+        manual: false,
+        preserveRadio: action.preserveRadioGroups,
+      );
+      changed = updated || changed;
+    }
+    return changed;
+  }
+
+  bool _changeLayer(
+    PdfLayer layer,
+    bool visible, {
+    required bool manual,
+    bool preserveRadio = true,
+  }) {
+    if (manual && layer.locked) return false;
+    final peers = visible && preserveRadio && layer.radioGroups.isNotEmpty
+        ? [
+            for (final peer in layers)
+              if (!identical(peer, layer) &&
+                  peer.visible &&
+                  peer.radioGroups.any(layer.radioGroups.contains))
+                peer,
+          ]
+        : const <PdfLayer>[];
+    if (manual && peers.any((peer) => peer.locked)) return false;
+    final changed = layer.visible != visible || peers.isNotEmpty;
+    for (final peer in peers) {
+      peer.visible = false;
+    }
+    layer.visible = visible;
+    return changed;
   }
 
   /// redactRect API.
@@ -1679,11 +1799,51 @@ class PdfFile {
           color: _annotRgb(store, dict) ?? 0xFFFFE066,
           uri: action.uri,
           destination: action.destination,
+          layerAction: subtype == 'Link'
+              ? _readLayerAction(store, dict['A'])
+              : null,
+          optionalContent: dict['OC'],
           objectId: item is PdfCosRef ? item.id : null,
         ),
       );
     }
     return out;
+  }
+
+  static PdfLayerAction? _readLayerAction(PdfCosStore store, PdfCos? value) {
+    final action = store.asDict(value);
+    if (action == null ||
+        pdfCosName(store.deref(action['S'])) != 'SetOCGState') {
+      return null;
+    }
+    final items = store.asArray(action['State'])?.items;
+    if (items == null || items.isEmpty || items.length > 4096) return null;
+    PdfLayerChange? operation;
+    var hasTarget = false;
+    final changes = <({int objectId, PdfLayerChange change})>[];
+    for (final item in items) {
+      if (item is PdfCosRef) {
+        if (operation == null) return null;
+        changes.add((objectId: item.id, change: operation));
+        hasTarget = true;
+      } else {
+        if (operation != null && !hasTarget) return null;
+        operation = switch (pdfCosName(item)) {
+          'ON' => PdfLayerChange.on,
+          'OFF' => PdfLayerChange.off,
+          'Toggle' => PdfLayerChange.toggle,
+          _ => null,
+        };
+        if (operation == null) return null;
+        hasTarget = false;
+      }
+    }
+    if (!hasTarget) return null;
+    final preserveRadio = store.deref(action['PreserveRB']);
+    return PdfLayerAction(
+      changes,
+      preserveRadioGroups: preserveRadio is! PdfCosBool || preserveRadio.value,
+    );
   }
 
   /// `/C` RGB annotation color (ISO 32000-1 §12.5.3), else null.
@@ -1706,67 +1866,160 @@ class PdfFile {
     PdfCos? acro,
     List<PdfPageRec> pages,
   ) {
-    final PdfCosDict? dict = store.asDict(acro);
-    if (dict == null) {
-      return PdfAcroForm();
-    }
-    final PdfAcroForm form = PdfAcroForm(
-      needAppearances: dict['NeedAppearances'] is PdfCosBool
-          ? (dict['NeedAppearances'] as PdfCosBool).value
-          : false,
-      hasXfa: dict['XFA'] != null,
+    final dictionary = store.asDict(acro);
+    if (dictionary == null) return PdfAcroForm();
+    final form = PdfAcroForm(
+      needAppearances: _flag(store.deref(dictionary['NeedAppearances'])),
+      hasXfa: _formEntryPresent(store, dictionary['XFA']),
     );
-    _walkFields(store, store.asArray(dict['Fields']), form, '', pages);
+    final fields = store.asArray(dictionary['Fields']);
+    if (fields == null || fields.items.isEmpty) return form;
+    final pageByWidget = <PdfCos, int>{};
+    final pageById = <int, int>{};
+    for (final (index, page) in pages.indexed) {
+      if (page.objectId case final id?) pageById[id] = index;
+      for (final item
+          in store.asArray(page.dict['Annots'])?.items ?? const <PdfCos>[]) {
+        pageByWidget.putIfAbsent(item, () => index);
+      }
+    }
+
+    final seen = <PdfCosDict>{};
+    void walk(
+      List<PdfCos> nodes,
+      String prefix,
+      Map<String, PdfCos> inherited,
+      bool inheritedActions,
+      int depth,
+    ) {
+      if (depth > 64 || seen.length >= 20000) return;
+      for (final node in nodes) {
+        if (seen.length >= 20000) return;
+        final field = store.asDict(node);
+        if (field == null || !seen.add(field)) continue;
+        final partial = pdfCosText(store.deref(field['T']));
+        final name = [
+          if (prefix.isNotEmpty) prefix,
+          if (partial != null && partial.isNotEmpty) partial,
+        ].join('.');
+        final properties = <String, PdfCos>{
+          ...inherited,
+          for (final key in ['FT', 'Ff', 'V', 'Opt', 'MaxLen'])
+            if (store.deref(field[key]) case final PdfCos value
+                when value is! PdfCosNull)
+              key: value,
+        };
+        final children = <PdfCos>[];
+        final widgetNodes = <(PdfCos, PdfCosDict)>[
+          if (pdfCosName(store.deref(field['Subtype'])) == 'Widget')
+            (node, field),
+        ];
+        for (final child
+            in store.asArray(field['Kids'])?.items ?? const <PdfCos>[]) {
+          final widget = store.asDict(child);
+          if (widget != null &&
+              pdfCosName(store.deref(widget['Subtype'])) == 'Widget' &&
+              !_formEntryPresent(store, widget['T'])) {
+            widgetNodes.add((child, widget));
+          } else {
+            children.add(child);
+          }
+        }
+        final hasActions = inheritedActions || _fieldHasActions(store, field);
+        if (children.isNotEmpty) {
+          walk(children, name, properties, hasActions, depth + 1);
+          continue;
+        }
+        final type = pdfCosName(properties['FT']) ?? 'Tx';
+        final flags = pdfCosInt(properties['Ff']) ?? 0;
+        final widgets = <PdfFormWidget>[];
+        var hasWidgetActions = false;
+        for (final (object, widget) in widgetNodes) {
+          hasWidgetActions =
+              hasWidgetActions || _fieldHasActions(store, widget);
+          final pageRef = widget['P'];
+          final page =
+              pageByWidget[object] ??
+              (pageRef is PdfCosRef ? pageById[pageRef.id] : null);
+          if (page == null) continue;
+          final appearances = store.asDict(widget['AP']);
+          final normal = store.asDict(appearances?['N']);
+          widgets.add(
+            PdfFormWidget(
+              pageIndex: page,
+              objectId: object is PdfCosRef ? object.id : null,
+              onStates: [
+                for (final state in normal?.values.keys ?? const <String>[])
+                  if (state != 'Off') state,
+              ],
+            ),
+          );
+        }
+        final options = _formOptions(store, properties['Opt']);
+        final value = properties['V'];
+        final text =
+            pdfCosText(value) ??
+            pdfCosName(value) ??
+            (value is PdfCosArray
+                ? value.items
+                      .map((item) => pdfCosText(store.deref(item)))
+                      .nonNulls
+                      .join(', ')
+                : '');
+        form.fields.add(
+          PdfFormField(
+            name: name,
+            type: type,
+            value: text,
+            exportValue:
+                widgets.expand((widget) => widget.onStates).firstOrNull ?? '',
+            options: options
+                .map((option) => option.label)
+                .toList(growable: false),
+            optionValues: options
+                .map((option) => option.value)
+                .toList(growable: false),
+            fieldFlags: flags,
+            multiline: flags & 4096 != 0,
+            readOnly: flags & 1 != 0,
+            hasActions: hasActions || hasWidgetActions || form.hasXfa,
+            maxLength: pdfCosInt(properties['MaxLen']),
+            widgets: List.unmodifiable(widgets),
+            pageIndex: widgets.firstOrNull?.pageIndex ?? 0,
+            objectId: node is PdfCosRef ? node.id : null,
+          ),
+        );
+      }
+    }
+
+    walk(fields.items, '', const {}, false, 0);
     return form;
   }
 
-  static void _walkFields(
-    PdfCosStore store,
-    PdfCosArray? fields,
-    PdfAcroForm form,
-    String prefix,
-    List<PdfPageRec> pages,
-  ) {
-    if (fields == null) {
-      return;
-    }
-    for (final PdfCos item in fields.items) {
-      final PdfCosDict? dict = store.asDict(item);
-      if (dict == null) {
-        continue;
-      }
-      final String name = <String>[
-        if (prefix.isNotEmpty) prefix,
-        if (pdfCosText(dict['T']) != null) pdfCosText(dict['T'])!,
-      ].join('.');
-      final PdfCosArray? kids = store.asArray(dict['Kids']);
-      if (kids != null && dict['FT'] == null) {
-        _walkFields(store, kids, form, name, pages);
-        continue;
-      }
-      form.fields.add(
-        PdfFormField(
-          name: name,
-          type: pdfCosName(dict['FT']) ?? 'Tx',
-          value: pdfCosText(dict['V']) ?? pdfCosName(dict['V']) ?? '',
-          options: _opts(store.asArray(dict['Opt'])),
-          multiline: (pdfCosInt(dict['Ff']) ?? 0) & 4096 != 0,
-          readOnly: (pdfCosInt(dict['Ff']) ?? 0) & 1 != 0,
-          objectId: item is PdfCosRef ? item.id : null,
-        ),
-      );
-    }
+  static bool _formEntryPresent(PdfCosStore store, PdfCos? object) {
+    final value = store.deref(object);
+    return value != null && value is! PdfCosNull;
   }
 
-  static List<String> _opts(PdfCosArray? arr) {
-    if (arr == null) {
-      return const <String>[];
-    }
-    return <String>[
-      for (final PdfCos item in arr.items)
-        if (item is PdfCosString) item.asText,
-    ];
-  }
+  static bool _fieldHasActions(PdfCosStore store, PdfCosDict field) =>
+      ['A', 'AA', 'RV'].any((key) => _formEntryPresent(store, field[key]));
+
+  static List<({String value, String label})> _formOptions(
+    PdfCosStore store,
+    PdfCos? options,
+  ) => [
+    for (final raw in store.asArray(options)?.items ?? const <PdfCos>[])
+      if (pdfCosText(store.deref(raw)) case final String text)
+        (value: text, label: text)
+      else if (store.asArray(raw) case final PdfCosArray pair
+          when pair.items.length >= 2)
+        if ((
+              pdfCosText(store.deref(pair.items[0])),
+              pdfCosText(store.deref(pair.items[1])),
+            )
+            case (final String value, final String label))
+          (value: value, label: label),
+  ];
 
   static bool _flag(PdfCos? value) => value is PdfCosBool && value.value;
 
@@ -1796,15 +2049,19 @@ class PdfFile {
     }
     final PdfCosArray? occds = store.asArray(oc['OCGs']);
     final PdfCosDict? config = store.asDict(oc['D']);
-    final Set<int> off = <int>{};
-    final PdfCosArray? offArr = config == null
-        ? null
-        : store.asArray(config['OFF']);
-    if (offArr != null) {
-      for (final PdfCos item in offArr.items) {
-        if (item is PdfCosRef) {
-          off.add(item.id);
-        }
+    Set<int> ids(PdfCos? value) => {
+      for (final item in store.asArray(value)?.items ?? const [])
+        if (item is PdfCosRef) item.id,
+    };
+    final baseOn = pdfCosName(store.deref(config?['BaseState'])) != 'OFF';
+    final on = ids(config?['ON']);
+    final off = ids(config?['OFF']);
+    final locked = ids(config?['Locked']);
+    final radio = <int, Set<int>>{};
+    final groups = store.asArray(config?['RBGroups'])?.items ?? const [];
+    for (final (index, group) in groups.indexed) {
+      for (final id in ids(group)) {
+        (radio[id] ??= {}).add(index);
       }
     }
     final List<PdfLayer> out = <PdfLayer>[];
@@ -1819,9 +2076,11 @@ class PdfFile {
       final int? id = item is PdfCosRef ? item.id : null;
       out.add(
         PdfLayer(
-          name: pdfCosText(dict['Name']) ?? 'Layer',
-          visible: id == null || !off.contains(id),
+          name: pdfCosText(store.deref(dict['Name'])) ?? 'Layer',
+          visible: (baseOn || on.contains(id)) && !off.contains(id),
           objectId: id,
+          locked: locked.contains(id),
+          radioGroups: Set.unmodifiable(radio[id] ?? const <int>{}),
         ),
       );
     }

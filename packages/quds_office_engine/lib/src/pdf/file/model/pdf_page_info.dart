@@ -410,6 +410,7 @@ class PdfLinkAction {
     this._destY,
     this.destination,
     this.remoteFile,
+    this.layerAction,
     this.kind = PdfLinkKind.uri,
   });
 
@@ -430,9 +431,26 @@ class PdfLinkAction {
   /// remoteFile API.
   final String? remoteFile;
 
+  /// Optional-content state changes for a local layer link.
+  final PdfLayerAction? layerAction;
+
   /// kind API.
   final PdfLinkKind kind;
 }
 
 /// Class PdfLinkKind.
-enum PdfLinkKind { uri, goTo, goToR, named, ignored }
+enum PdfLinkKind { uri, goTo, goToR, named, ignored, layer }
+
+/// One operation in a local SetOCGState navigation action.
+enum PdfLayerChange { on, off, toggle }
+
+/// State changes performed in source order without running PDF scripts.
+class PdfLayerAction {
+  PdfLayerAction(
+    Iterable<({int objectId, PdfLayerChange change})> changes, {
+    this.preserveRadioGroups = true,
+  }) : changes = List.unmodifiable(changes);
+
+  final List<({int objectId, PdfLayerChange change})> changes;
+  final bool preserveRadioGroups;
+}

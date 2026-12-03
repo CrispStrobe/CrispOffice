@@ -13,7 +13,7 @@ and detailed acceptance notes are preserved in
 | **Office fidelity** | Close documented ODF and legacy gaps; preserve unknown structures only where the model supports them; keep vendor comparisons reproducible |
 | **Documents Editor** | Follow the [Writer workflow parity roadmap](roadmaps/writer-parity.md), starting with table editing and DOCX/ODT interchange |
 | **Office workspace** | [Multiple documents and windows](roadmaps/office-document-workspace.md). Extract per-file sessions, then ship tabs and qualify native macOS windows. |
-| **PDF** | [Document surgery and conformance](PDF.md). Studio supports visual page assembly, extraction, and background batch tools. Continue with form and layer preservation in page assembly, then conformance and tagged reading order. |
+| **PDF** | [Document surgery and conformance](PDF.md). Studio supports visual page assembly with passive forms and layers, form filling, layer visibility, and protected PDF opening through AES-256 Revision 6. Continue with conformance, tagged reading order, and restricted-resolution printing. |
 | **Typing performance** | Keep layout, selection, proofing and paint work bounded during active typing; validate release/AOT builds on real documents |
 | **Zotero** | Installed Zotero/Word interop, ODT edge cases and bibliography layout regressions |
 | **Security** | Close the parser, decompression, PDF and signature gaps in the [security register](security-gaps-2026-11.md); keep fuzz reproducers as regressions |

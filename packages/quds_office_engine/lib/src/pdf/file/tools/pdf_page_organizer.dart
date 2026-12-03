@@ -66,19 +66,8 @@ abstract final class PdfPageOrganizer {
         source.form.fields.any((field) => field.type == 'Sig')) {
       throw UnsupportedError('Signed and certified PDFs cannot be organized');
     }
-    final form = source.store.asDict(catalog['AcroForm']);
-    final fields = source.store.asArray(form?['Fields']);
-    if (source.form.fields.isNotEmpty ||
-        form?['XFA'] != null ||
-        (form?['Fields'] != null &&
-            (fields == null || fields.items.isNotEmpty))) {
-      throw UnsupportedError('PDFs with interactive forms cannot be organized');
-    }
-    final optionalContent = source.store.deref(catalog['OCProperties']);
-    if ((optionalContent != null && optionalContent is! PdfCosNull) ||
-        source.layers.isNotEmpty) {
-      throw UnsupportedError('PDFs with optional layers cannot be organized');
-    }
+    PdfPageGraft.checkFormSource(source);
+    PdfPageGraft.checkOptionalContent(source);
   }
 
   static Uint8List write(

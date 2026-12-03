@@ -12,6 +12,7 @@ import '../decode/pdf_dct.dart';
 import '../decode/pdf_filters.dart';
 import '../decode/pdf_large_rgb.dart';
 import '../model/pdf_extra.dart';
+import '../model/pdf_optional_content.dart';
 import '../model/pdf_page_info.dart';
 import '../text/pdf_cff_host.dart';
 import '../text/pdf_std14.dart';
@@ -65,6 +66,14 @@ class PdfInterpreter {
   /// Optional content groups from the catalog (visibility at interpret time).
   final List<PdfLayer> layers;
 
+  late final _layerStates = {
+    for (final layer in layers) ?layer.objectId: layer.visible,
+  };
+
+  bool _visible(PdfCos? optionalContent) =>
+      optionalContent == null ||
+      pdfOptionalContentVisible(store, optionalContent, _layerStates);
+
   /// interpret API.
   PdfDisplayList interpret({
     required PdfPageInfo page,
@@ -100,7 +109,7 @@ class PdfInterpreter {
     }
     for (final PdfCos item in arr.items) {
       final PdfCosDict? dict = store.asDict(item);
-      if (dict == null) {
+      if (dict == null || !_visible(dict['OC'])) {
         continue;
       }
       final PdfCosStream? form = _annotAppearance(dict);
@@ -632,7 +641,7 @@ class PdfInterpreter {
     if (raw is! PdfCosStream) {
       return;
     }
-    if (frame.hidden) {
+    if (frame.hidden || !_visible(raw.dict['OC'])) {
       return;
     }
     final String subtype = pdfCosName(raw.dict['Subtype']) ?? '';
@@ -1970,14 +1979,8 @@ class _Frame {
       final String last = (stack.last as _Name).value;
       final PdfCosDict? props = interp.store.asDict(resources['Properties']);
       final PdfCos? raw = props?[last];
-      final int? id = raw is PdfCosRef ? raw.id : null;
-      if (id != null) {
-        for (final PdfLayer layer in interp.layers) {
-          if (layer.objectId == id && !layer.visible) {
-            hide = true;
-          }
-        }
-      }
+      final tag = stack[stack.length - 2];
+      hide = tag is _Name && tag.value == 'OC' && !interp._visible(raw);
       final properties = interp.store.asDict(raw);
       if (properties != null) {
         marked = pdfCosText(properties['ActualText']);

@@ -506,14 +506,15 @@ abstract final class OfficeContextMenu {
   }) {
     final OfficeStrings strings = controller.config.strings;
     final bool mutate =
-        controller.config.allowsMutation && controller is PdfEditorController;
+        controller is PdfEditorController && controller.canEditPdfDocument;
     final int page = hit.pageIndex;
     final bool hasText =
         page >= 0 &&
         page < controller.lists.length &&
         controller.lists[page].runs.isNotEmpty;
     final PdfTextSelection? selection = controller.selection;
-    final bool canCopy = selection != null && !selection.isCollapsed;
+    final bool canCopy =
+        controller.canCopyText && selection != null && !selection.isCollapsed;
     final PdfLinkAction? link = hit.link;
     final bool external = link?.uri != null && link!.uri!.isNotEmpty;
     final List<OfficeContextAction> items = <OfficeContextAction>[

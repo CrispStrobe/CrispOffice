@@ -11,6 +11,9 @@ import '../model/pdf_file.dart';
 import '../model/pdf_page_info.dart';
 import 'pdf_page_view.dart';
 
+part 'pdf_page_graft_forms.dart';
+part 'pdf_page_graft_layers.dart';
+
 /// Places an existing page on paper without reflowing its content.
 class PdfPaperPlacement {
   const PdfPaperPlacement({
@@ -113,10 +116,30 @@ class PdfGraftSlot {
 abstract final class PdfPageGraft {
   static const int maxOrganizedOutputBytes = 256 * 1024 * 1024;
 
+  static void checkFormSource(PdfFile source) => _SourceForm.read(source);
+
+  static void checkOptionalContent(PdfFile source) =>
+      _OrganizedLayers.checkSource(source);
+
   /// Assembles [slots] into a standalone PDF.
-  static Uint8List write(List<PdfGraftSlot> slots, {bool organize = false}) {
+  static Uint8List write(
+    List<PdfGraftSlot> slots, {
+    bool organize = false,
+    bool forPrinting = false,
+  }) {
     if (slots.isEmpty) {
       throw ArgumentError('at least one page is required');
+    }
+    if (slots.any(
+      (slot) =>
+          slot.file?.encrypted == true &&
+          (!forPrinting ||
+              !organize ||
+              slot.file?.permissions?.canPrintHighQuality != true),
+    )) {
+      throw UnsupportedError(
+        'Copying encrypted PDF page content is unsupported',
+      );
     }
     final _Assembler asm = _Assembler(organize: organize);
     final reserved = organize ? asm.reservePages(slots) : null;
@@ -129,11 +152,12 @@ abstract final class PdfPageGraft {
             : asm.page(slot, reserved?[index]),
       );
     }
-    final version =
-        organize && {for (final slot in slots) ?slot.file}.any(_requiresPdf2)
-        ? '2.0'
-        : '1.7';
-    return asm.finish(kids, version);
+    final sources = {
+      if (organize)
+        for (final slot in slots) ?slot.file,
+    };
+    final version = sources.any(_requiresPdf2) ? '2.0' : '1.7';
+    return asm.finish(kids, version, sources);
   }
 
   static bool _requiresPdf2(PdfFile source) {
@@ -156,6 +180,7 @@ class _Assembler {
   final Map<int, PdfCos> _bodies = <int, PdfCos>{};
   final _firstPages = <(PdfFile, int), int>{};
   final _sourcePageRefs = <(PdfCosStore, int), int>{};
+  late final _GraftForms _forms = _GraftForms(this);
 
   List<int> reservePages(List<PdfGraftSlot> slots) {
     return [for (final slot in slots) _reservePage(slot)];
@@ -211,6 +236,8 @@ class _Assembler {
       final PdfCos? inherited = _inheritedResources(file.store, rec.dict);
       if (inherited != null) {
         cloned['Resources'] = _rewrite(file.store, inherited);
+      } else if (organize) {
+        cloned['Resources'] = PdfCosDict();
       }
     }
     if (reserved != null) {
@@ -258,9 +285,8 @@ class _Assembler {
     for (final row in annots) {
       final source = row.annot;
       if (pdfCosName(store.deref(source['Subtype'])) == 'Widget') {
-        throw UnsupportedError(
-          'PDFs with interactive forms cannot be organized',
-        );
+        _forms.widget(file, row.source, source, row.target, pageId);
+        continue;
       }
       final copy = _rewriteDict(
         store,
@@ -294,6 +320,9 @@ class _Assembler {
               'IsMap': isMap,
           });
         }
+      } else if (action != null &&
+          pdfCosName(store.deref(action['S'])) == 'SetOCGState') {
+        copy['A'] = _OrganizedLayers.copyAction(this, file, action);
       } else {
         final destination = file.resolveLocalDestination(
           source['A'] ?? source['Dest'],
@@ -495,7 +524,9 @@ class _Assembler {
     return id;
   }
 
-  Uint8List finish(List<int> kids, String version) {
+  Uint8List finish(List<int> kids, String version, Set<PdfFile> sources) {
+    final form = organize ? _forms.finish() : null;
+    final layers = organize ? _OrganizedLayers.build(this, sources) : null;
     final BytesBuilder out = BytesBuilder(copy: false);
     out.add(utf8.encode('%PDF-$version\n%\xE2\xE3\xCF\xD3\n'));
     final Map<int, int> xref = <int, int>{};
@@ -520,6 +551,8 @@ class _Assembler {
       PdfCosDict(<String, PdfCos>{
         'Type': const PdfCosName('Catalog'),
         'Pages': const PdfCosRef(_pagesId),
+        if (form != null) 'AcroForm': form,
+        if (layers != null) 'OCProperties': layers,
       }),
     );
     final List<int> ids = _bodies.keys.toList()..sort();
@@ -573,7 +606,10 @@ class _Assembler {
   }) {
     final PdfCosDict out = PdfCosDict();
     dict.values.forEach((String key, PdfCos item) {
-      if (skip.contains(key)) {
+      if (skip.contains(key) &&
+          !(organize &&
+              key == 'P' &&
+              _OrganizedLayers.isMembershipDictionary(store, dict))) {
         return;
       }
       out[key] = _rewrite(store, item);

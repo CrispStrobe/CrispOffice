@@ -192,17 +192,17 @@ void main() {
     );
   });
 
-  test('refuses certification, forms and optional content', () {
+  test('refuses certification and unsupported form and layer dictionaries', () {
     for (final (catalog, extra) in [
       ('/Perms <</DocMDP 17 0 R>>', '<</Type/Sig>>'),
       (
         '/AcroForm <</Fields [17 0 R]>>',
-        '<</FT/Tx/T (Field)/V (Do not lose)>>',
+        '<</FT/Unknown/T (Field)/V (Do not lose)>>',
       ),
       ('/AcroForm <</Fields []/XFA (data)>>', 'null'),
       (
         '/OCProperties <</OCGs [17 0 R]/D <</Order [17 0 R]>>>>',
-        '<</Type/OCG/Name (Hidden layer)>>',
+        '<</Type/OCG>>',
       ),
     ]) {
       final source = PdfFile.open(_fixture(catalog: catalog, extra: extra));

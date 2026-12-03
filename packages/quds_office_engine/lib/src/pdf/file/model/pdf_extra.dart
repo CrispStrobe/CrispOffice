@@ -40,13 +40,28 @@ class PdfViewerPrefs {
 /// Optional content group (ISO 32000-1 §8.11).
 class PdfLayer {
   /// PdfLayer API.
-  PdfLayer({required this.name, required this.visible, this.objectId});
+  PdfLayer({
+    required this.name,
+    required this.visible,
+    this.objectId,
+    this.locked = false,
+    this.radioGroups = const {},
+  }) : visibleByDefault = visible;
 
   /// name API.
   final String name;
 
   /// visible API.
   bool visible;
+
+  /// Initial visibility from the document's default configuration.
+  final bool visibleByDefault;
+
+  /// Whether this layer is fixed for manual viewer toggles.
+  final bool locked;
+
+  /// Radio groups to which this layer belongs in the default configuration.
+  final Set<int> radioGroups;
 
   /// objectId API.
   final int? objectId;

@@ -33,6 +33,7 @@ class PdfCosStore {
   final Map<PdfCosRef, PdfCos> _cache = <PdfCosRef, PdfCos>{};
   final Map<int, List<PdfCos>> _objStm = <int, List<PdfCos>>{};
   final Set<int> _openingObjectStreams = <int>{};
+  final Set<PdfCosRef> _unlocking = <PdfCosRef>{};
 
   /// deref API.
   PdfCos? deref(PdfCos? value) {
@@ -69,10 +70,24 @@ class PdfCosStore {
     if (entry.offset <= 0 || entry.offset >= bytes.length) {
       return null;
     }
-    final PdfCos raw = reader.parseObjectAt(entry.offset);
-    final PdfCos unlocked = _unlock(raw, ref);
-    _cache[ref] = unlocked;
-    return unlocked;
+    final raw = reader.parseObjectAt(entry.offset);
+    if (security == null || ref == xref.trailer['Encrypt']) {
+      _cache[ref] = raw;
+      return raw;
+    }
+    if (!_unlocking.add(ref)) {
+      throw const PdfOpenException(
+        PdfOpenError.badXref,
+        'Cyclic encrypted object',
+      );
+    }
+    try {
+      final unlocked = _unlock(raw, ref);
+      _cache[ref] = unlocked;
+      return unlocked;
+    } finally {
+      _unlocking.remove(ref);
+    }
   }
 
   PdfCos _unlock(PdfCos raw, PdfCosRef ref) {
@@ -81,8 +96,10 @@ class PdfCosStore {
       return raw;
     }
     if (raw is PdfCosStream) {
-      final Uint8List clear = sec.decrypt(raw.raw, ref.id, ref.gen);
-      return PdfCosStream(raw.dict, clear);
+      if (pdfCosName(deref(raw.dict['Type'])) == 'XRef') return raw;
+      final clear = sec.decryptStream(raw, ref.id, ref.gen, resolve: deref);
+      final dict = sec.revision == 6 ? _unlockDict(raw.dict, ref) : raw.dict;
+      return PdfCosStream(dict, clear);
     }
     if (raw is PdfCosString) {
       return PdfCosString(
@@ -103,10 +120,20 @@ class PdfCosStore {
 
   PdfCosDict _unlockDict(PdfCosDict dict, PdfCosRef ref) {
     final PdfCosDict out = PdfCosDict();
+    final modern = security?.revision == 6;
+    final signature = modern && dict['ByteRange'] != null;
     dict.values.forEach((String key, PdfCos value) {
-      out[key] = value is PdfCosString || value is PdfCosArray
-          ? _unlock(value, ref)
-          : value;
+      if (signature && key == 'Contents') {
+        // Signature bytes belong to the signed revision as stored.
+        out[key] = value;
+      } else {
+        out[key] =
+            value is PdfCosString ||
+                value is PdfCosArray ||
+                (modern && value is PdfCosDict)
+            ? _unlock(value, ref)
+            : value;
+      }
     });
     return out;
   }

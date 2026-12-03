@@ -585,7 +585,11 @@ class PdfViewerController extends ChangeNotifier {
   }
 
   /// copySelection API.
-  String copySelection() => selection?.plainText(_lists) ?? '';
+  String copySelection() =>
+      canCopyText ? selection?.plainText(_lists) ?? '' : '';
+
+  /// Whether this document permits copying selected text.
+  bool get canCopyText => _file?.permissions?.canCopy ?? true;
 
   /// copyToClipboard API.
   Future<void> copyToClipboard() async {
@@ -749,6 +753,15 @@ class PdfViewerController extends ChangeNotifier {
 
   /// followLink API.
   void followLink(PdfLinkAction action) {
+    final layerAction = action.layerAction;
+    if (layerAction != null) {
+      final file = _file;
+      if (file != null && file.applyLayerAction(layerAction)) {
+        _lists = file.displayLists();
+        notifyListeners();
+      }
+      return;
+    }
     final PdfDestination? destination = action.destination;
     final int? page = action.pageIndex;
     if (action.kind != PdfLinkKind.goToR) {
@@ -936,6 +949,10 @@ class PdfEditorController extends PdfViewerController {
   /// Whether this controller can change bookmarks and numbering in this PDF.
   bool get canEditNavigation =>
       config.allowsMutation && (_file?.canEditNavigation ?? false);
+
+  /// Whether changes can be serialized in this workspace.
+  bool get canEditPdfDocument =>
+      config.allowsMutation && _file != null && !_file!.encrypted;
 
   /// Whether this controller can change the PDF's document properties.
   bool get canEditMetadata =>
@@ -1303,7 +1320,7 @@ class PdfEditorController extends PdfViewerController {
     if (file == null ||
         range == null ||
         range.isCollapsed ||
-        !config.allowsMutation) {
+        !canEditPdfDocument) {
       return;
     }
     if (file.permissions != null && !file.permissions!.canAnnotate) {
@@ -1351,7 +1368,7 @@ class PdfEditorController extends PdfViewerController {
   /// addNote API.
   void addNote(PdfRect rect, String text) {
     final PdfFile? file = _file;
-    if (file == null || !config.allowsMutation) {
+    if (file == null || !canEditPdfDocument) {
       return;
     }
     commands.commit(
@@ -1367,7 +1384,7 @@ class PdfEditorController extends PdfViewerController {
   /// addInk API.
   void addInk(List<PdfPoint> points) {
     final PdfFile? file = _file;
-    if (file == null || points.length < 2 || !config.allowsMutation) {
+    if (file == null || points.length < 2 || !canEditPdfDocument) {
       return;
     }
     var minX = points.first.x, minY = points.first.y, maxX = minX, maxY = minY;
@@ -1399,26 +1416,71 @@ class PdfEditorController extends PdfViewerController {
 
   /// Toggle an optional-content group and rebuild display lists.
   void setLayerVisible(int objectId, bool visible) {
-    _file?.setLayerVisible(objectId, visible);
-    _lists = _file?.displayLists() ?? _lists;
+    final file = _file;
+    if (file == null || !file.setLayerVisible(objectId, visible)) return;
+    _lists = file.displayLists();
+    notifyListeners();
+  }
+
+  /// Restore the file's default layer visibility without editing it.
+  void resetLayers() {
+    final file = _file;
+    if (file == null || !file.resetLayers()) return;
+    _lists = file.displayLists();
     notifyListeners();
   }
 
   /// setFieldValue API.
-  void setFieldValue(String name, String value) {
-    final PdfFormField? field = _file?.form.field(name);
-    if (field == null || field.readOnly || !config.allowsMutation) {
-      return;
+  void setFieldValue(String name, String value) =>
+      setFieldValues({name: value});
+
+  /// Apply a group of form edits through one undo command.
+  bool setFieldValues(Map<String, String> values) {
+    final file = _file;
+    if (file == null || !canEditPdfDocument || values.isEmpty) return false;
+    final changes = <PdfFormField, (String, String)>{};
+    for (final entry in values.entries) {
+      final field = file.form.field(entry.key);
+      if (field == null || !field.canEdit || !field.acceptsValue(entry.value)) {
+        return false;
+      }
+      if (field.value != entry.value) {
+        changes[field] = (field.value, entry.value);
+      }
     }
-    if (field.value == value) return;
-    field.value = value;
-    _file?.form.needAppearances = true;
-    _file?.markDirty(field.pageIndex);
-    _recordContentChange();
+    if (changes.isEmpty) return false;
+    final pages = {
+      for (final field in changes.keys) ...[
+        field.pageIndex,
+        ...field.widgets.map((widget) => widget.pageIndex),
+      ],
+    };
+    void update(bool edited) {
+      for (final entry in changes.entries) {
+        entry.key.value = edited ? entry.value.$2 : entry.value.$1;
+      }
+      final lists = _lists.toList();
+      for (final page in pages) {
+        if (page < 0 || page >= lists.length) continue;
+        lists[page] = file.displayList(page);
+      }
+      _lists = lists;
+    }
+
+    commands.commit(
+      _PdfFileEditCommand(
+        canRun: () => canEditPdfDocument && identical(_file, file),
+        apply: () => update(true),
+        revert: () => update(false),
+        applied: false,
+      ),
+    );
+    return true;
   }
 
   /// deletePage API.
   void deletePageAt(int index) {
+    if (!canEditPdfDocument) return;
     final int before = pageCount;
     _file?.deletePage(index);
     _lists = _file?.displayLists() ?? _lists;
@@ -1430,7 +1492,7 @@ class PdfEditorController extends PdfViewerController {
 
   /// insertBlankPage API.
   void insertBlankPage(int index) {
-    if (_file == null) return;
+    if (!canEditPdfDocument) return;
     _file?.insertBlankPage(index);
     _lists = _file?.displayLists() ?? _lists;
     _clearNavigationHistory();
@@ -1445,7 +1507,7 @@ class PdfEditorController extends PdfViewerController {
     final file = _file;
     if (file == null ||
         pageCount == 0 ||
-        !config.allowsMutation ||
+        !canEditPdfDocument ||
         file.permissions?.canModify == false) {
       return;
     }
@@ -1466,7 +1528,7 @@ class PdfEditorController extends PdfViewerController {
   /// Remove a markup annotation, undoable.
   void deleteAnnot(int page, PdfAnnot annot) {
     final PdfFile? file = _file;
-    if (file == null || !config.allowsMutation) {
+    if (file == null || !canEditPdfDocument) {
       return;
     }
     if (file.permissions != null && !file.permissions!.canAnnotate) {
@@ -1478,7 +1540,7 @@ class PdfEditorController extends PdfViewerController {
 
   /// mergeFrom API.
   void mergeFrom(PdfFile other) {
-    if (_file == null || other.pageCount == 0) return;
+    if (!canEditPdfDocument || other.encrypted || other.pageCount == 0) return;
     _file?.appendPages(other);
     _lists = _file?.displayLists() ?? _lists;
     _clearNavigationHistory();
@@ -1486,12 +1548,13 @@ class PdfEditorController extends PdfViewerController {
   }
 
   /// extractPages API.
-  Uint8List? extractPages(List<int> indices) => _file?.extractPages(indices);
+  Uint8List? extractPages(List<int> indices) =>
+      _file?.encrypted == true ? null : _file?.extractPages(indices);
 
   /// exportXfdf API.
   String exportXfdf() {
     final PdfFile? file = _file;
-    if (file == null) {
+    if (file == null || file.encrypted) {
       return '';
     }
     return PdfXfdf.exportXml(file);
@@ -1500,7 +1563,7 @@ class PdfEditorController extends PdfViewerController {
   /// importXfdf API.
   void importXfdf(String xml) {
     final PdfFile? file = _file;
-    if (file == null || !config.allowsMutation) {
+    if (file == null || !canEditPdfDocument) {
       return;
     }
     PdfXfdf.importXml(file, xml);
@@ -1515,7 +1578,7 @@ class PdfEditorController extends PdfViewerController {
     if (file == null ||
         range == null ||
         range.isCollapsed ||
-        !config.allowsMutation) {
+        !canEditPdfDocument) {
       return;
     }
     final List<({int page, Rect rect})> boxes = range.boxes(_lists);

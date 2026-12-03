@@ -47,11 +47,14 @@ import 'studio_tasks_unavailable.dart' if (dart.library.io) 'studio_tasks.dart';
 import 'studio_pdf_gallery.dart';
 import 'studio_pdf_gallery_dialog.dart';
 import 'studio_pdf_go_to.dart';
+import 'studio_pdf_forms.dart';
+import 'studio_pdf_layers.dart';
 import 'studio_pdf_navigation_edit.dart';
 import 'studio_pdf_navigation_menu.dart';
 import 'studio_pdf_office.dart';
 import 'studio_pdf_ocr.dart';
 import 'studio_pdf_organizer.dart';
+import 'studio_pdf_password.dart';
 import 'studio_pdf_outline_presentation.dart';
 import 'studio_pdf_properties.dart';
 import 'studio_ocr_model.dart';
@@ -1781,7 +1784,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       !_opening && !_isSaving && !_mailOpen && !_tasksOpen && !_calendarOpen;
 
   List<List<StudioMenuAction>> get _desktopViewGroups => _app == SuiteApp.pdf
-      ? [_pdfNavigationActions(), _pdfNavigationEditActions()]
+      ? [
+          _pdfNavigationActions(),
+          _pdfNavigationEditActions(),
+          _pdfInteractiveActions(),
+        ]
       : <List<StudioMenuAction>>[
           <StudioMenuAction>[
             StudioMenuAction(
@@ -3951,7 +3958,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _cmd(
         Icons.document_scanner_outlined,
         _t('Recognize text', 'Text erkennen', 'التعرّف على النص'),
-        _opening || _isSaving || _pdf.pageCount == 0 ? null : _openPdfOcr,
+        _opening ||
+                _isSaving ||
+                _pdf.pageCount == 0 ||
+                _pdf.file?.encrypted == true
+            ? null
+            : _openPdfOcr,
       ),
     ],
   );
@@ -4016,7 +4028,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   Future<void> _exportPdfArchive() async {
     final controller = _pdf;
     final source = controller.file;
-    if (!_fileActionsAvailable || source == null || source.pageCount == 0) return;
+    if (!_fileActionsAvailable || source == null || source.pageCount == 0)
+      return;
     if (source.encrypted || source.permissions?.canPrint == false) {
       _toast(
         _t(
@@ -4101,6 +4114,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   Future<void> _convertOpenPdf(String extension) async {
     if (_pdf.file == null || _opening || _isSaving) {
+      return;
+    }
+    if (_pdf.file!.encrypted) {
+      _toast(
+        _t(
+          'Conversion requires an unencrypted PDF.',
+          'Die Konvertierung erfordert eine unverschlüsselte PDF-Datei.',
+          'يتطلب التحويل ملف PDF غير مشفّر.',
+        ),
+      );
       return;
     }
     final PdfOfficeExportResult? result = await studioPdfOfficeDialog(
@@ -4321,7 +4344,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _app == SuiteApp.pdf &&
       _hasActiveFile &&
       _fileActionsAvailable &&
-      _pdf.pageCount > 0;
+      _pdf.pageCount > 0 &&
+      _pdf.file?.encrypted != true;
 
   StudioMenuAction _pdfOrganizeAction({int? page}) => StudioMenuAction(
     id: 'pdf-organize-pages',
@@ -4329,6 +4353,57 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     icon: Icons.dashboard_customize_outlined,
     onSelected: _canOrganizePdf ? () => _openPdfOrganizer(page: page) : null,
   );
+
+  List<StudioMenuAction> _pdfInteractiveActions() {
+    final available =
+        _app == SuiteApp.pdf && _hasActiveFile && _fileActionsAvailable;
+    final file = _pdf.file;
+    return [
+      StudioMenuAction(
+        id: 'pdf-layers',
+        label: _t('Layers…', 'Ebenen…', 'الطبقات…'),
+        icon: Icons.layers_outlined,
+        onSelected: available && (file?.layers.isNotEmpty ?? false)
+            ? _openPdfLayers
+            : null,
+      ),
+      StudioMenuAction(
+        id: 'pdf-form-fields',
+        label: _t('Form fields…', 'Formularfelder…', 'حقول النموذج…'),
+        icon: Icons.fact_check_outlined,
+        onSelected: available && (file?.form.fields.isNotEmpty ?? false)
+            ? _openPdfForms
+            : null,
+      ),
+    ];
+  }
+
+  Future<void> _openPdfLayers() async {
+    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable)
+      return;
+    await showStudioPdfLayers(_themedContext, controller: _pdf, t: _t);
+  }
+
+  Future<void> _openPdfForms() async {
+    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable)
+      return;
+    final file = _pdf.file;
+    if (file == null || file.form.fields.isEmpty) return;
+    final revision = _pdf.contentRevision;
+    final values = await showStudioPdfForms(
+      _themedContext,
+      fields: List.unmodifiable(file.form.fields),
+      canEdit: _pdf.canEditPdfDocument,
+      t: _t,
+    );
+    if (!mounted ||
+        values == null ||
+        _app != SuiteApp.pdf ||
+        !identical(file, _pdf.file) ||
+        _pdf.contentRevision != revision)
+      return;
+    _pdf.setFieldValues(values);
+  }
 
   Future<Uint8List> _pdfCopySnapshot(PdfFile file) async =>
       file.isDirty ? _pdf.saveBytesAsync() : file.originalBytes;
@@ -4763,6 +4838,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ],
       ),
       StudioRibbonGroup(
+        id: 'pdf-interactive',
+        title: _t(
+          'Interactive content',
+          'Interaktive Inhalte',
+          'المحتوى التفاعلي',
+        ),
+        children: [
+          for (final action in _pdfInteractiveActions())
+            _cmd(action.icon, action.label, action.onSelected),
+        ],
+      ),
+      StudioRibbonGroup(
         id: 'view',
         title: _t('View', StudioStrings.de('View'), 'عرض'),
         children: <Widget>[
@@ -5010,19 +5097,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.highlight_outlined,
             _t('Highlight', StudioStrings.de('Highlight'), 'تمييز'),
-            () {
-              _pdf.highlightSelection();
-            },
+            !_pdf.canEditPdfDocument
+                ? null
+                : () {
+                    _pdf.highlightSelection();
+                  },
           ),
           _cmd(
             Icons.sticky_note_2_outlined,
             _t('Note', StudioStrings.de('Note'), 'ملاحظة'),
-            () {
-              _pdf.addNote(
-                const PdfRect(x: 72, y: 72, width: 24, height: 24),
-                _t('Note', StudioStrings.de('Note'), 'ملاحظة'),
-              );
-            },
+            !_pdf.canEditPdfDocument
+                ? null
+                : () {
+                    _pdf.addNote(
+                      const PdfRect(x: 72, y: 72, width: 24, height: 24),
+                      _t('Note', StudioStrings.de('Note'), 'ملاحظة'),
+                    );
+                  },
           ),
         ],
       ),
@@ -5031,7 +5122,13 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   List<StudioRibbonGroup> _pdfForm() {
+    final form = _pdfInteractiveActions().last;
     return <StudioRibbonGroup>[
+      StudioRibbonGroup(
+        id: 'pdf-form-fields',
+        title: _t('Forms', 'Formulare', 'النماذج'),
+        children: [_cmd(form.icon, form.label, form.onSelected)],
+      ),
       StudioRibbonGroup(
         id: 'pages',
         title: _t('Pages', StudioStrings.de('Pages'), 'صفحات'),
@@ -5039,16 +5136,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.note_add_outlined,
             _t('Blank page', StudioStrings.de('Blank page'), 'صفحة'),
-            () {
-              _pdf.insertBlankPage(_pdf.pageIndex + 1);
-            },
+            !_pdf.canEditPdfDocument
+                ? null
+                : () {
+                    _pdf.insertBlankPage(_pdf.pageIndex + 1);
+                  },
           ),
           _cmd(
             Icons.rotate_right,
             _t('Rotate', StudioStrings.de('Rotate'), 'تدوير'),
-            () {
-              _pdf.rotateCurrentPage(90);
-            },
+            !_pdf.canEditPdfDocument
+                ? null
+                : () {
+                    _pdf.rotateCurrentPage(90);
+                  },
           ),
         ],
       ),
@@ -8829,14 +8930,15 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         );
         return true;
       }
-      final SuiteApp? target = picked.name.toLowerCase().endsWith('.pdf')
-          ? SuiteApp.pdf
-          : switch (picked.kind) {
-              OpcPackageKind.word => SuiteApp.word,
-              OpcPackageKind.sheet => SuiteApp.excel,
-              OpcPackageKind.slide => SuiteApp.powerpoint,
-              _ => null,
-            };
+      if (lowerName.endsWith('.pdf')) {
+        return await _openStudioPdf(picked, recentAccess);
+      }
+      final SuiteApp? target = switch (picked.kind) {
+        OpcPackageKind.word => SuiteApp.word,
+        OpcPackageKind.sheet => SuiteApp.excel,
+        OpcPackageKind.slide => SuiteApp.powerpoint,
+        _ => null,
+      };
       if (target != null) {
         final SuiteApp previous = _app;
         _switchApp(target);
@@ -8844,19 +8946,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           if (mounted) _switchApp(previous);
           return true;
         }
-      }
-      if (lowerName.endsWith('.pdf')) {
-        _switchApp(SuiteApp.pdf);
-        final pdfBytes = await StudioFiles.ensureBytes(picked);
-        if (!mounted) return false;
-        await _pdf.loadBytesAsync(pdfBytes);
-        if (!mounted) return false;
-        setState(() {
-          _pdfPath = picked.path;
-          _pdfName = _nameFromPicked(picked);
-        });
-        _didOpenFile(picked, SuiteApp.pdf, recentAccess);
-        return true;
       }
       if (picked.kind == OpcPackageKind.unknown) {
         _toast(
@@ -8998,6 +9087,74 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       }
     }
   }
+
+  Future<bool> _openStudioPdf(
+    PickedOfficeFile picked,
+    StudioRecentAccess? recentAccess,
+  ) async {
+    final previous = _app;
+    final confirm = !_closedFiles.contains(SuiteApp.pdf) && _pdf.isDirty;
+    if (confirm && previous != SuiteApp.pdf) _switchApp(SuiteApp.pdf);
+    var started = false;
+    var opened = false;
+    try {
+      if (confirm && !await _confirmSaveActiveFile()) return true;
+      if (!mounted) return false;
+      final name = _nameFromPicked(picked);
+      started = true;
+      setState(() {
+        _opening = true;
+        _openHeavy = false;
+        _openName = name;
+        _openStage = 'archive';
+      });
+      final bytes = await StudioFiles.ensureBytes(picked);
+      if (!mounted) return false;
+      try {
+        await _pdf.loadBytesAsync(bytes);
+      } on PdfOpenException catch (error) {
+        if (!_isPdfPasswordError(error) || !mounted) rethrow;
+        final unlocked = await showStudioPdfPassword(
+          _themedContext,
+          name: name,
+          t: _t,
+          unlock: (password) async {
+            try {
+              await _pdf.loadBytesAsync(bytes, password: password);
+              return true;
+            } on PdfOpenException catch (error) {
+              if (_isPdfPasswordError(error)) return false;
+              throw FormatException(_openFailureMessage(error));
+            } on Object catch (error) {
+              throw FormatException(_openFailureMessage(error));
+            }
+          },
+        );
+        if (!unlocked) return true;
+      }
+      if (!mounted) return false;
+      if (_app != SuiteApp.pdf) _switchApp(SuiteApp.pdf);
+      setState(() {
+        _pdfPath = picked.path;
+        _pdfName = name;
+      });
+      _didOpenFile(picked, SuiteApp.pdf, recentAccess);
+      opened = true;
+      return true;
+    } finally {
+      if (mounted &&
+          !opened &&
+          previous != SuiteApp.pdf &&
+          _app == SuiteApp.pdf) {
+        _switchApp(previous);
+      }
+      if (started && mounted) setState(() => _opening = false);
+    }
+  }
+
+  bool _isPdfPasswordError(PdfOpenException error) =>
+      error.error == PdfOpenError.wrongPassword ||
+      error.error == PdfOpenError.encrypted;
 
   String _openFailureMessage(Object error) {
     final Object root = error is StateError ? error.message : error;
@@ -9412,12 +9569,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       final app = _app;
       final title = _activeName;
       final pdf = app == SuiteApp.pdf ? _pdf.file : null;
-      if (printing && pdf?.permissions?.canPrint == false) {
+      if (!printing && pdf?.encrypted == true) {
         _toast(
           _t(
-            'This PDF does not allow printing.',
-            'Diese PDF-Datei erlaubt keinen Druck.',
-            'ملف PDF هذا لا يسمح بالطباعة.',
+            'Use Save As to keep the PDF encrypted.',
+            'Verwenden Sie „Speichern unter“, um die PDF-Verschlüsselung zu behalten.',
+            'استخدم «حفظ باسم» للاحتفاظ بتشفير ملف PDF.',
+          ),
+        );
+        return;
+      }
+      if (printing && pdf?.permissions?.canPrintHighQuality == false) {
+        _toast(
+          _t(
+            'This PDF restricts full-quality printing.',
+            'Diese PDF-Datei schränkt den Druck in voller Qualität ein.',
+            'ملف PDF هذا يقيّد الطباعة بالجودة الكاملة.',
           ),
         );
         return;

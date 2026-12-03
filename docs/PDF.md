@@ -97,15 +97,25 @@ crash. The page still paints everything else.
 
 | Item | Wave | Notes |
 | --- | --- | --- |
-| Standard security handler, Rev 2–4 (RC4 / AES-128) | P6.1 | Password open, same host pattern as OOXML |
-| AES-256 (Rev 5/6, Acrobat X+ / PDF 2.0) | P6.3 | |
-| Empty user password / owner-only | P6.1 | |
-| Permissions flags (print, copy, modify, annotate) | P6.1 | Viewer/editor **honor** them; host may offer an override flag for owned files |
+| Standard security handler, Rev 2–4 (RC4 / AES-128) | P6.1 | Password open in Studio and the engine |
+| AES-256 (Rev 5/6, Acrobat X+ / PDF 2.0) | P6.3 / P6.6 | Password open, Unicode preparation, Revision 6 permission validation, and cleartext metadata |
+| Empty user password / owner-only | P6.1 | Studio opens automatically when the empty user password is accepted |
+| Permissions flags (print, copy, modify, annotate) | P6.1 | Studio checks copying and full-quality printing. Encrypted documents are read-only until encrypted writing is supported |
 | Public-key (PKCS#7) encryption | Later | Typed unsupported |
 | Write encryption of a new or incremental file | P6.6 | Optional; not required for annotation save if the source was unencrypted |
 | Certificate / custom handlers | Out | |
 
 Never execute PDF JavaScript. Never follow `/Launch` automatically.
+
+Open an encrypted PDF normally. A password prompt stays open after an
+incorrect attempt and can be canceled to return to the previous work.
+**Save As** preserves the encrypted bytes. **Document properties → Details**
+shows the security revision and the document's declared restrictions.
+The print path creates an in-memory vector spool only when full-quality
+printing is allowed. Low-resolution-only printing remains open.
+The engine's Revision 6 fixtures include independently generated qpdf
+user, owner, empty, Unicode, and wrong-password cases.
+[ISO 32000-2 encryption corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause07.html)
 
 ### 3.4 Graphics and text (ISO 32000-1 §8–9)
 
@@ -798,10 +808,26 @@ numbering follows the new order. Local links and bookmark destinations are
 updated to the new page positions. Targets removed from the arrangement are
 dropped. Links to the same page follow each duplicate, and references from
 other pages use the first copy. The output carries standard document fields
-from the active PDF. PDFs with encryption, signatures, forms, or optional
-layers are excluded. The new catalog omits source document attachments,
+from the active PDF. The new catalog omits source document attachments,
 tagged structure, and PDF/A claims. Page removal is a layout operation.
 Sensitive content removal remains a dedicated redaction workflow.
+
+Assembled copies preserve supported AcroForm fields and their widget
+appearances, including field values and inherited field properties. Removing
+a page prunes its widgets. Duplicate widgets share the same field value;
+matching field names from different PDFs remain independent. **Form fields…**
+in View or Insert edits text, checkboxes, radio buttons, and single choices.
+Edits preview in the document and apply as one undoable operation. Multiple
+choice values are carried through the organizer. XFA, signatures, scripted
+or calculated fields, and rich-text fields remain outside the organizer's
+supported scope. The organizer requires unencrypted input.
+
+Layered copies retain optional-content groups, membership, configurations,
+visibility defaults, and local layer-toggle links. **Layers…** in View changes
+visibility for the current view and restores the document defaults. Locked
+groups and radio groups follow the loaded document's rules. Choosing alternate
+configurations in Studio and evaluating usage application rules remain open.
+[PDF 1.7 optional content and interactive forms](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)
 
 The separate **PDF tools** dialog supports range-driven jobs, including split,
 crop, numbering, and watermarking. Desktop input parsing and assembly run in
@@ -814,9 +840,8 @@ and opening a result asks before replacing an active document with unsaved edits
 
 - Tagged-tree read + reading order
 - PDF/A detection; incremental-save warnings
-- Qualify AES-256 Revision 6 password opening against qpdf fixtures.
-  The current reader rejects the generated Revision 6 fixture with an empty
-  user password that qpdf opens successfully.
+- AES-256 Revision 6 password opening qualified against qpdf fixtures.
+- Add low-resolution printing for encrypted PDFs that permit only that mode.
 - Optional write encryption
 - Signature **verify**; visual Sig field
 - True redaction (content removal) behind an explicit API

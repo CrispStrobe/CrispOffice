@@ -2,14 +2,18 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart'
+    show CheckboxListTile, TextField, TextFormField;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/main.dart';
 import 'package:quds_office_studio/studio_files.dart';
 import 'package:quds_office_studio/studio_pdf_organizer.dart';
 import 'package:quds_office_studio/studio_pdf_surface.dart';
+
+import 'support/pdf_interactive_fixture.dart';
 
 class _Picker extends FilePicker {
   _Picker({this.input});
@@ -317,4 +321,258 @@ void main() {
       TargetPlatform.linux,
     }),
   );
+
+  testWidgets('unlock, retry, and save a protected PDF byte for byte', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('studio-unlock-pdf-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final picker = _Picker(
+      input: File(
+        '../../quds_office_engine/test/fixtures/pdf_security/r6-unicode.pdf',
+      ),
+    );
+    final bytes = picker.input!.readAsBytesSync();
+    _withPicker(tester, picker);
+    await tester.pumpWidget(const QudsOfficeStudioApp());
+    await _pump(tester);
+
+    final oldPdfSurface = find.byType(StudioPdfSurface).evaluate().firstOrNull;
+    final oldPdf =
+        (oldPdfSurface?.widget as StudioPdfSurface?)?.controller.file;
+    final input = find.byKey(const ValueKey('pdf-open-password'));
+    await _withFileShortcut(
+      tester,
+      LogicalKeyboardKey.keyO,
+      () => input.evaluate().isNotEmpty,
+    );
+    await _pump(tester);
+    await tester.tap(find.text('Cancel'));
+    await _pump(tester);
+    expect(input, findsNothing);
+    final restored = find.byType(StudioPdfSurface).evaluate().firstOrNull;
+    expect(restored != null, oldPdfSurface != null);
+    expect(
+      (restored?.widget as StudioPdfSurface?)?.controller.file,
+      same(oldPdf),
+    );
+
+    await _withFileShortcut(
+      tester,
+      LogicalKeyboardKey.keyO,
+      () => input.evaluate().isNotEmpty,
+    );
+    await _pump(tester);
+    await tester.enterText(input, 'incorrect attempt');
+    await tester.runAsync(() async {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _waitFor(
+        tester,
+        () => find.text('Incorrect password.').evaluate().isNotEmpty,
+      );
+    });
+    final field = tester.widget<TextField>(input);
+    expect(field.controller!.text, isEmpty);
+    expect(field.obscureText, isTrue);
+    await tester.enterText(input, 'Rätsel-北');
+    await tester.runAsync(() async {
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _waitFor(tester, () => input.evaluate().isEmpty);
+    });
+    await _pump(tester);
+    final controller = tester
+        .widget<StudioPdfSurface>(find.byType(StudioPdfSurface))
+        .controller;
+    expect(controller.file!.permissions!.revision, 6);
+    expect(controller.canCopyText, isTrue);
+    controller.selectAll();
+    expect(controller.copySelection(), isNotEmpty);
+    expect(controller.canEditPdfDocument, isFalse);
+    expect(controller.extractPages([0]), isNull);
+    controller.addNote(
+      const PdfRect(x: 12, y: 12, width: 20, height: 20),
+      'blocked',
+    );
+    controller.insertBlankPage(1);
+    expect(controller.pageCount, 1);
+    expect(controller.file!.annotsOn(0), isEmpty);
+    expect(controller.isDirty, isFalse);
+
+    expect(await tester.runAsync(controller.saveBytesAsync), bytes);
+    final passwordProtected = controller.file;
+    picker.input = File(
+      '../../quds_office_engine/test/fixtures/pdf_security/r6-empty.pdf',
+    );
+    await _withFileShortcut(
+      tester,
+      LogicalKeyboardKey.keyO,
+      () => !identical(controller.file, passwordProtected),
+    );
+    expect(input, findsNothing);
+    expect(controller.file!.permissions!.canPrint, isTrue);
+    expect(controller.file!.permissions!.canPrintHighQuality, isFalse);
+    expect(controller.canCopyText, isFalse);
+    controller.selectAll();
+    expect(controller.copySelection(), isEmpty);
+
+    final copy = File('${directory.path}/copy.pdf');
+    final original = picker.input!.readAsBytesSync();
+    picker.destination = copy.path;
+    await _withFileShortcut(
+      tester,
+      LogicalKeyboardKey.keyS,
+      () => copy.existsSync() && copy.lengthSync() == original.length,
+      shift: true,
+    );
+    expect(copy.readAsBytesSync(), original);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('edit shared form fields and preview layers before organizing', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'studio-interactive-pdf-',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final source = File('${directory.path}/interactive.pdf')
+      ..writeAsBytesSync(interactivePdfFixture());
+    final picker = _Picker(input: source);
+    _withPicker(tester, picker);
+    await tester.pumpWidget(const QudsOfficeStudioApp());
+    await _pump(tester);
+    final surface = find.byType(StudioPdfSurface);
+    await _withFileShortcut(tester, LogicalKeyboardKey.keyO, () {
+      final widget =
+          surface.evaluate().firstOrNull?.widget as StudioPdfSurface?;
+      return widget?.controller.pageCount == 2;
+    });
+    await _pump(tester);
+    final controller = tester.widget<StudioPdfSurface>(surface).controller;
+    expect(controller.lists.first.plainText, contains('FIXED MARK'));
+    expect(controller.lists.first.plainText, isNot(contains('DETAIL MARK')));
+    final oldRevision = controller.contentRevision;
+    await tester.tap(find.byTooltip('Layers…').hitTestable().first);
+    await _pump(tester);
+    final details = find.widgetWithText(CheckboxListTile, 'Details');
+    final locked = find.widgetWithText(CheckboxListTile, 'Fixed layer');
+    expect(tester.widget<CheckboxListTile>(locked).onChanged, isNull);
+    await tester.tap(details);
+    await _pump(tester);
+    expect(controller.lists.first.plainText, contains('DETAIL MARK'));
+    expect(controller.contentRevision, oldRevision);
+    await tester.tap(find.text('Reset visibility'));
+    await _pump(tester);
+    expect(controller.lists.first.plainText, isNot(contains('DETAIL MARK')));
+    await tester.tap(find.text('Done'));
+    await _pump(tester);
+
+    final link = controller.lists.first.hotspots
+        .firstWhere((spot) => spot.action.layerAction != null)
+        .action;
+    controller.followLink(link);
+    expect(controller.lists.first.plainText, contains('DETAIL MARK'));
+    controller.resetLayers();
+
+    await tester.tap(find.byTooltip('Form fields…').hitTestable().first);
+    await _pump(tester);
+    await tester.enterText(find.byType(TextFormField), 'Updated recipient');
+    await _pump(tester);
+    await tester.tap(find.text('Apply'));
+    await _pump(tester);
+    final form = controller.file!.form.fields.single;
+    expect(form.value, 'Updated recipient');
+    expect(
+      controller.lists.every(
+        (page) => page.plainText.contains('Updated recipient'),
+      ),
+      isTrue,
+    );
+    expect(form.widgets.map((widget) => widget.pageIndex), [0, 1]);
+    expect(controller.canUndo, isTrue);
+    controller.undo();
+    expect(form.value, 'Initial');
+    controller.redo();
+    expect(form.value, 'Updated recipient');
+    expect(controller.isDirty, isTrue);
+
+    final dialog = find.byType(PdfPageOrganizerDialog);
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Organize pages…').hitTestable().first);
+      await _waitFor(tester, () => dialog.evaluate().isNotEmpty);
+    });
+    await _pump(tester);
+    await tester.tap(find.byTooltip('Duplicate pages'));
+    await _pump(tester);
+    final target = File('${directory.path}/organized.pdf');
+    picker.destination = target.path;
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('pdf-organizer-save')));
+      await _waitFor(
+        tester,
+        () => target.existsSync() && dialog.evaluate().isEmpty,
+      );
+    });
+    await _pump(tester);
+    final organized = PdfFile.open(target.readAsBytesSync());
+    expect(organized.pageCount, 3);
+    expect(organized.form.fields.single.value, 'Updated recipient');
+    expect(
+      organized.form.fields.single.widgets.map((widget) => widget.pageIndex),
+      [0, 1, 2],
+    );
+    expect(organized.layers.map((layer) => layer.visible), [false, true]);
+    expect(organized.layers.last.locked, isTrue);
+    expect(
+      PdfFile.open(source.readAsBytesSync()).form.fields.single.value,
+      'Initial',
+    );
+    expect(controller.isDirty, isTrue);
+
+    final output = Platform.environment['CRISP_PDF_INTERACTIVE_OUTPUT'];
+    if (output != null) {
+      source.copySync('$output/source.pdf');
+      target.copySync('$output/organized.pdf');
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+}
+
+void _withPicker(WidgetTester tester, _Picker picker) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.menu, (_) async => null);
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.menu, null),
+  );
+  final previous = FilePicker.platform;
+  FilePicker.platform = picker;
+  addTearDown(() => FilePicker.platform = previous);
+  tester.view.physicalSize = const Size(1440, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _withFileShortcut(
+  WidgetTester tester,
+  LogicalKeyboardKey key,
+  bool Function() finished, {
+  bool shift = false,
+}) async {
+  await tester.runAsync(() async {
+    final modifier = defaultTargetPlatform == TargetPlatform.macOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    await tester.sendKeyDownEvent(modifier);
+    if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(key);
+    if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(modifier);
+    await _waitFor(tester, finished);
+  });
+  await _pump(tester);
 }

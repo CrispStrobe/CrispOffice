@@ -18,6 +18,14 @@ abstract final class PdfIncrementalSave {
     required Uint8List originalBytes,
     required PdfFile file,
   }) {
+    if (file.encrypted) {
+      if (file.isDirty) {
+        throw UnsupportedError(
+          'Saving changes to encrypted PDFs is unsupported',
+        );
+      }
+      return originalBytes;
+    }
     if (file.permissions != null &&
         !file.permissions!.canAnnotate &&
         !file.permissions!.canModify) {
@@ -133,61 +141,68 @@ abstract final class PdfIncrementalSave {
       kids.add(page);
     }
 
+    var needFormAppearances = false;
     for (final PdfFormField field in file.form.fields) {
-      if (field.objectId == null || field.readOnly) {
+      final id = field.objectId;
+      if (id == null || !field.isDirty || !field.acceptsValue(field.value)) {
         continue;
       }
-      final PdfCosDict? existing = file.store.asDict(ref(field.objectId!));
-      final originalValue =
-          pdfCosText(existing?['V']) ?? pdfCosName(existing?['V']) ?? '';
-      if (field.value == originalValue) continue;
-      int? apId;
-      if (field.type == 'Tx' &&
-          file.appearanceFont != null &&
-          existing != null) {
-        final ({double llx, double lly, double urx, double ury})? r =
-            pdfCosRect(existing['Rect']);
-        final double w = r == null ? 160 : (r.urx - r.llx).abs();
-        final double h = r == null ? 18 : (r.ury - r.lly).abs();
-        final PdfAppearanceBundle ap = PdfAppearance.text(
-          startId: next,
-          width: w,
-          height: h,
-          text: field.value,
-          colorArgb: 0xFFFFFFFF,
-          font: file.appearanceFont,
-          rtl: _looksRtl(field.value),
-        );
-        next = ap.nextId;
-        for (final PdfAppearanceObj obj in ap.objects) {
-          writeBytes(obj.id, obj.body);
+      final original = file.store.asDict(ref(id));
+      if (original == null) continue;
+      final updated = PdfCosDict(Map.of(original.values));
+      updated['V'] = field.type == 'Btn'
+          ? PdfCosName(field.value)
+          : PdfCosString(_unicodeBytes(field.value));
+      if (field.type == 'Ch') {
+        final index = field.optionValues.indexOf(field.value);
+        if (index >= 0 && (!field.isCombo || original['I'] != null)) {
+          updated['I'] = PdfCosArray([PdfCosInt(index)]);
+        } else {
+          updated.values.remove('I');
         }
-        apId = ap.formId;
       }
-      if (existing != null) {
-        final StringBuffer dict = StringBuffer('<<');
-        existing.values.forEach((String key, PdfCos value) {
-          if (key == 'T' || key == 'V' || key == 'FT' || key == 'AP') {
-            return;
+
+      final buttonStates = field.type == 'Btn'
+          ? field.buttonStates
+          : const <int, String>{};
+      for (final widget in field.widgets) {
+        final widgetId = widget.objectId;
+        if (widgetId == null) continue;
+        final widgetSource = widgetId == id
+            ? updated
+            : file.store.asDict(ref(widgetId));
+        if (widgetSource == null) continue;
+        final copy = widgetId == id
+            ? updated
+            : PdfCosDict(Map.of(widgetSource.values));
+        if (field.type == 'Btn') {
+          copy['AS'] = PdfCosName(buttonStates[widgetId] ?? 'Off');
+        } else {
+          final rect = pdfCosRect(file.store.asArray(copy['Rect']));
+          if (rect == null) continue;
+          final appearance = PdfAppearance.formWidget(
+            startId: next,
+            width: (rect.urx - rect.llx).abs(),
+            height: (rect.ury - rect.lly).abs(),
+            field: field,
+            topIndex: pdfCosInt(original['TI']) ?? 0,
+            font: file.appearanceFont,
+          );
+          next = appearance.nextId;
+          for (final object in appearance.objects) {
+            writeBytes(object.id, object.body);
           }
-          dict.write('/$key ${utf8.decode(PdfCosWrite.encode(value))}');
-        });
-        dict.write(
-          '/T ${_pdfText(field.name)}/V ${_pdfText(field.value)}'
-          '/FT /${field.type}',
-        );
-        if (apId != null) {
-          dict.write('/AP <</N $apId 0 R>>');
+          final old = file.store.asDict(copy['AP']);
+          copy['AP'] = PdfCosDict({
+            if (old != null) ...old.values,
+            'N': PdfCosRef(appearance.formId),
+          });
+          needFormAppearances =
+              needFormAppearances || appearance.needAppearances;
         }
-        dict.write('>>');
-        writeObj(field.objectId!, dict.toString());
-      } else {
-        writeObj(
-          field.objectId!,
-          '<</T ${_pdfText(field.name)}/V ${_pdfText(field.value)}'
-          '/FT /${field.type}>>',
-        );
+        if (widgetId != id) writeBytes(widgetId, PdfCosWrite.encode(copy));
       }
+      writeBytes(id, PdfCosWrite.encode(updated));
     }
 
     if (file.treeDirty && file.pagesObjectId > 0) {
@@ -207,7 +222,10 @@ abstract final class PdfIncrementalSave {
 
     final originalInfo = file.store.xref.trailer['Info'];
     var infoRef = originalInfo is PdfCosRef ? originalInfo : null;
-    if (file.infoDirty || file.outlineDirty || file.pageLabelsDirty) {
+    if (file.infoDirty ||
+        file.outlineDirty ||
+        file.pageLabelsDirty ||
+        needFormAppearances) {
       final root = file.store.xref.trailer['Root'];
       final original = file.store.asDict(root);
       if (root is! PdfCosRef || original == null) {
@@ -218,6 +236,21 @@ abstract final class PdfIncrementalSave {
       void writeObject(PdfCosRef ref, PdfCos value) =>
           writeRef(ref, PdfCosWrite.encode(value));
 
+      final form = needFormAppearances
+          ? file.store.asDict(original['AcroForm'])
+          : null;
+      if (form != null) {
+        final copy = PdfCosDict({
+          ...form.values,
+          'NeedAppearances': const PdfCosBool(true),
+        });
+        final formRef = original['AcroForm'];
+        if (formRef is PdfCosRef) {
+          writeObject(formRef, copy);
+        } else {
+          catalog['AcroForm'] = copy;
+        }
+      }
       if (file.infoDirty) {
         infoRef = PdfMetadataSave.write(
           file,

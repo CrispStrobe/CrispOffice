@@ -472,7 +472,28 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
       if (_info.modificationDate.isNotEmpty)
         (t('Modified', 'Geändert', 'تاريخ التعديل'), _info.modificationDate),
       if (permissions != null) ...[
-        (t('Printing', 'Drucken', 'الطباعة'), permission(permissions.canPrint)),
+        (
+          t('Security revision', 'Sicherheitsrevision', 'مراجعة الأمان'),
+          'R${permissions.revision}',
+        ),
+        (
+          t('Printing', 'Drucken', 'الطباعة'),
+          permissions.canPrint && !permissions.canPrintHighQuality
+              ? t(
+                  'Low resolution only',
+                  'Nur niedrige Auflösung',
+                  'دقة منخفضة فقط',
+                )
+              : permission(permissions.canPrint),
+        ),
+        (
+          t(
+            'Editing in CrispOffice',
+            'Bearbeiten in CrispOffice',
+            'التحرير في CrispOffice',
+          ),
+          t('Read only', 'Schreibgeschützt', 'للقراءة فقط'),
+        ),
         (
           t('Document changes', 'Dokumentänderungen', 'تعديل المستند'),
           permission(permissions.canModify),
