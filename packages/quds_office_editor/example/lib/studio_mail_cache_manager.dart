@@ -112,6 +112,10 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
     if (mounted && widget.isCurrent() && !_failed) Navigator.of(context).pop();
   }
 
+  void _close() {
+    if (!_busy) Navigator.of(context).pop();
+  }
+
   Future<void> _clear() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -274,7 +278,12 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+    child: _dialog(context),
+  );
+
+  Widget _dialog(BuildContext context) => PopScope(
     canPop: !_busy,
     child: AlertDialog(
       title: Text(studioMailCacheLabel(widget.strings.language)),
@@ -422,11 +431,13 @@ class _StudioMailCacheManagerState extends State<StudioMailCacheManager> {
             child: Text(_text('Clear cache…', 'Cache leeren…', 'مسح الذاكرة…')),
           ),
         TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
+          autofocus: !_loaded,
+          onPressed: _busy ? null : _close,
           child: Text(widget.strings.close),
         ),
         if (_loaded)
           FilledButton(
+            autofocus: true,
             onPressed: _busy ? null : _save,
             child: Text(widget.strings.save),
           ),

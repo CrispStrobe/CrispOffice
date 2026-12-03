@@ -531,6 +531,26 @@ void main() {
     },
   );
 
+  testWidgets('cache settings support Escape and default Save', (tester) async {
+    final store = _CacheStore()..save([_header(1)]);
+    await _show(tester, store);
+    final manager = find.byKey(const ValueKey('studio-mail-cache-manager'));
+    await tester.tap(manager);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailCacheManager), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailCacheManager), findsNothing);
+    expect(manager, findsOneWidget);
+
+    await tester.tap(manager);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailCacheManager), findsNothing);
+    expect(manager, findsOneWidget);
+  });
+
   MailBodyDownloadReport downloaded(
     int total, {
     int? saved,

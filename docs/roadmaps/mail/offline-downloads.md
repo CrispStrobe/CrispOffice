@@ -8,26 +8,32 @@ Microsoft 365 share the same download runner and owned local cache.
 
 ## User workflow
 
-1. Connect to an account, select a folder and open **Synchronized mail**.
-2. Start or continue header synchronization as needed. Opening the dialog and
-   selecting messages still read local state only.
-3. Choose **Download this page** to retain content for its current page of up
-   to 100 headers. This includes rows hidden by loaded-page filters; the scope
-   text states that explicitly. Alternatively, open a header without a saved
-   body and choose **Download for offline reading** for that message alone.
-4. Read the request's downloaded, already-saved and remaining counts. **Stop**
-   cancels cooperatively. Completed transactions remain saved. Close cancels and
-   drains active work before releasing the repository owner.
-5. Start the download again to continue. Exact identities already in the cache
-   are skipped, including after disconnect/restart. **Cached mail →
-   Synchronized mail** can then read the saved bodies and attachments without
-   credentials or a provider.
+1. Connect an account, select a folder and open **Offline mail**. Use **Save
+   message list** to keep subjects, senders and dates or **Update saved list**
+   to refresh them. Opening the dialog or selecting an existing copy reads
+   local state only.
+2. Choose **Download messages on this page** for bodies and attachments, or
+   **Download this message** when the selected message has no offline copy.
+   The **About offline mail** button explains the scope, limits and how to
+   continue.
+3. Read the downloaded, already saved and remaining counts. **Stop** pauses
+   safely. **Esc** does the same as Close and waits for active work to stop.
+   Completed transactions remain saved. Starting a download again skips
+   existing copies.
+4. Open **Offline settings and storage** for the selected account's copy
+   policy and storage caps. From **Cached mail**, existing downloaded bodies
+   and attachments remain accessible without credentials or a provider.
 
-The selected reader refreshes from the local cache after a download. Download
-controls are absent in the credential-free offline route. English, German and
-Arabic labels explain header-only messages, limits, progress and recovery.
-Neither reading cached mail nor downloading content marks messages as read,
-submits messages, replays journaled commands or advances a sync cursor.
+Ordinary inbox refresh belongs in the live workspace. While the provider checks
+for changes, keep the current folder tree, list, selection and already opened
+body on screen. Show refresh activity near the list and preserve the last valid
+view if a request fails. Neither reading an offline copy nor downloading one
+marks the message as read.
+
+Automatic Inbox downloads in IMAP and Exchange EWS reuse the account's
+retention limits. Each pass looks at up to 100 recent rows and makes at most 12
+small body requests. Already saved rows leave room to continue on later passes.
+Larger messages can be opened or explicitly downloaded.
 
 ## Bounded and recoverable behavior
 
@@ -87,14 +93,17 @@ records the exact source checkpoints, captured branch intake and executed
 tests. Live-provider credentials and installed-device acceptance remain separate
 qualification work; deterministic provider seams do not establish them.
 
-This delivers explicit foreground retention, not background synchronization or
-full Outlook/Thunderbird/eM Client parity. Continue in this order:
+The implemented paths cover local browsing, explicit offline downloads and
+bounded Inbox downloads while using the app. Continue with these acceptance
+items:
 
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Add durable retention policy and restart scheduling with rate limits/backoff,
-   per-folder coverage and explicit network/storage budgets.
+2. Extend the existing per-account count and storage limits to per-folder
+   offline choices with an age range or all mail. Let bounded downloads continue
+   after the dialog closes, persist progress across restart, and report coverage,
+   network failure, backoff and last successful refresh in the workspace.
 3. Add account/folder-wide indexed queries with coverage and deduplication,
    then a unified inbox and conversations.
 4. Extend the existing command journal to move/archive/delete with

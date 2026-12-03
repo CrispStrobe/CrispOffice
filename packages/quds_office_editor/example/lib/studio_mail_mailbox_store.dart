@@ -984,6 +984,7 @@ final class StudioMailMailboxCapture {
   final MailAccountSession _session;
   int _windowGeneration = 0;
   MailCancellationSource? _prefetch;
+  final _oversizedPrefetchBodies = <MailRemoteIdentity>{};
   MailCachedMailboxView? _savedWindow;
   Map<MailMessageId, MailHeaderRecord> _sources = const {};
   int _projectedRevision = 0;
@@ -1171,8 +1172,8 @@ final class StudioMailMailboxCapture {
     _prefetch = null;
   }
 
-  // Warm the most recent rows without blocking the foreground reader. The
-  // smaller per-message limit keeps large attachments out of automatic fetches.
+  // Warm recent rows without blocking the foreground reader. Already saved
+  // rows do not consume the network budget, so later refreshes can continue.
   Future<void> prefetchBodies(
     List<MailHeaderRecord> headers,
     Future<MailResult<MailMessage>> Function(
@@ -1204,9 +1205,16 @@ final class StudioMailMailboxCapture {
           return;
         }
       }
-      for (final header
-          in headers.where((entry) => entry.flags?.isDraft != true).take(12)) {
+      const maxRequests = 12;
+      const maxCandidates = 100;
+      var requests = 0;
+      for (final header in headers.take(maxCandidates)) {
+        if (requests == maxRequests) break;
         lease.checkCurrent();
+        if (header.flags?.isDraft == true ||
+            _oversizedPrefetchBodies.contains(header.remote)) {
+          continue;
+        }
         final retained = switch (store) {
           StudioMailCachedBodyPresence presence => await presence.hasCachedBody(
             _header(header),
@@ -1215,21 +1223,19 @@ final class StudioMailMailboxCapture {
         };
         if (retained) continue;
         lease.checkCurrent();
+        requests++;
         final result = await fetch(header.remote, budget, lease);
         lease.checkCurrent();
         switch (result) {
           case MailSuccess(:final value):
-            if (value.raw.length <= budget.maxRawBytes) {
-              await cacheMessage(
-                header,
-                value,
-                cancellation: cancellation.token,
-              );
+            if (value.raw.length > budget.maxRawBytes) {
+              _rememberOversizedPrefetchBody(header.remote);
+              continue;
             }
+            await cacheMessage(header, value, cancellation: cancellation.token);
           case MailFailure(:final problem):
-            if (problem.code != MailProblemCode.quotaExceeded) {
-              return;
-            }
+            if (problem.code != MailProblemCode.quotaExceeded) return;
+            _rememberOversizedPrefetchBody(header.remote);
         }
       }
     } on MailCancelled {
@@ -1240,6 +1246,14 @@ final class StudioMailMailboxCapture {
       session.dispose();
       if (identical(_prefetch, cancellation)) _prefetch = null;
     }
+  }
+
+  void _rememberOversizedPrefetchBody(MailRemoteIdentity identity) {
+    const maxRemembered = 100;
+    if (_oversizedPrefetchBodies.length == maxRemembered) {
+      _oversizedPrefetchBodies.remove(_oversizedPrefetchBodies.first);
+    }
+    _oversizedPrefetchBodies.add(identity);
   }
 
   Future<void> cacheMessage(

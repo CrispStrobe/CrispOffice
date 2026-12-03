@@ -178,6 +178,40 @@ void main() {
     },
   );
 
+  test('automatic copies continue past saved and oversized messages', () async {
+    final store = await open(MailProviderKind.ews);
+    final source = _session('continued-prefetch');
+    final live = capture(store, MailProviderKind.ews, source);
+    final headers = [
+      for (var index = 0; index < 17; index++)
+        _header(MailProviderKind.ews, source, value: 'msg-$index'),
+    ];
+    await save(live, headers);
+    final requests = <MailRemoteIdentity>[];
+    Future<MailResult<MailMessage>> fetch(
+      MailRemoteIdentity identity,
+      MailReadBudget budget,
+      MailOperationLease lease,
+    ) async {
+      requests.add(identity);
+      if (identity == headers.first.remote) {
+        return const MailFailure(MailProblem(MailProblemCode.quotaExceeded));
+      }
+      return MailSuccess(
+        _message(headers.firstWhere((header) => header.remote == identity)),
+      );
+    }
+
+    await live.prefetchBodies(headers, fetch);
+    expect(requests, headers.take(12).map((header) => header.remote));
+    expect(await live.loadMessage(headers.last), isNull);
+    await save(live, headers);
+    requests.clear();
+    await live.prefetchBodies(headers, fetch);
+    expect(requests, headers.skip(12).map((header) => header.remote));
+    expect(await live.loadMessage(headers.last), isNotNull);
+  });
+
   test('leaving a mailbox retires a pending body prefetch', () async {
     final store = await open(MailProviderKind.imap);
     final source = _session('cancel');
