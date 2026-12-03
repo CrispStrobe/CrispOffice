@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -14,6 +15,7 @@ import 'package:quds_office_studio/studio_calendar_grid.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_mail_credentials.dart';
 import 'package:quds_office_studio/studio_productivity_accounts.dart';
+import 'package:quds_office_studio/studio_strings.dart';
 import 'package:quds_office_studio/studio_mail_draft_store.dart';
 import 'package:quds_office_studio/studio_mail_local_accounts.dart';
 import 'package:quds_office_studio/studio_mail_ews_credentials.dart';
@@ -378,9 +380,17 @@ void main() {
 }
 
 void _writeWorkflow() {
-  testWidgets('Calendar creates, edits and confirms deletion of an appointment', (
-    tester,
-  ) async {
+  _testWriteWorkflow(StudioLanguage.en);
+  _testWriteWorkflow(StudioLanguage.de);
+}
+
+void _testWriteWorkflow(StudioLanguage language) {
+  final german = language == StudioLanguage.de;
+  String label(String english, String germanText) =>
+      german ? germanText : english;
+  final description =
+      'Calendar creates, edits and deletes an event in ${language.name}';
+  testWidgets(description, (tester) async {
     SharedPreferences.setMockInitialValues({});
     final vault = InMemorySecureStorage();
     await _seedDav(vault);
@@ -405,6 +415,7 @@ void _writeWorkflow() {
       MaterialApp(
         home: StudioCalendarPage(
           title: 'Calendar',
+          language: language,
           initialDate: DateTime(2026, 11, 25),
           chromeBuilder: (_) => const SizedBox.shrink(),
           openConnections: () {},
@@ -470,75 +481,152 @@ void _writeWorkflow() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('New event'));
+    await tester.tap(find.byTooltip(label('New event', 'Neuer Termin')));
     await tester.pumpAndSettle();
+    if (german) {
+      Future<void> checkPicker(Finder picker, Finder open) async {
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+        final pickerContext = tester.element(picker);
+        expect(Localizations.localeOf(pickerContext), const Locale('de'));
+        expect(
+          MaterialLocalizations.of(pickerContext).cancelButtonLabel,
+          'Abbrechen',
+        );
+        await tester.tap(
+          find.descendant(of: picker, matching: find.text('Abbrechen')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await checkPicker(
+        find.byType(DatePickerDialog),
+        find.byTooltip('Startdatum'),
+      );
+      await checkPicker(find.byType(TimePickerDialog), find.text('09:00'));
+    }
     await tester.enterText(
-      find.widgetWithText(TextField, 'Title'),
+      find.widgetWithText(TextField, label('Title', 'Titel')),
       'Dental check',
     );
-    await tester.tap(find.widgetWithText(SwitchListTile, 'All day'));
+    await tester.tap(
+      find.widgetWithText(SwitchListTile, label('All day', 'Ganztägig')),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save event'));
+    if (german) {
+      await tester.tap(find.widgetWithText(TextField, 'Titel'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    } else {
+      await tester.tap(find.text('Save event'));
+    }
     await tester.pumpAndSettle();
     expect(find.text('Dental check'), findsOneWidget);
-    expect(find.text('Event created.'), findsOneWidget);
+    expect(
+      find.text(label('Event created.', 'Termin erstellt.')),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.byTooltip('Edit event'));
+    await tester.tap(find.byTooltip(label('Edit event', 'Termin bearbeiten')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Checkup');
     await tester.enterText(
-      find.widgetWithText(TextField, 'Categories'),
+      find.widgetWithText(TextField, label('Title', 'Titel')),
+      'Checkup',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, label('Categories', 'Kategorien')),
       'Personal\nMedical',
     );
-    await tester.tap(find.text('Save event'));
+    await tester.tap(find.text(label('Save event', 'Termin speichern')));
     await tester.pumpAndSettle();
     expect(raw, contains('CATEGORIES:Personal,Medical'));
     expect(find.text('Checkup'), findsOneWidget);
-    expect(find.text('Event saved.'), findsOneWidget);
+    expect(
+      find.text(label('Event saved.', 'Termin gespeichert.')),
+      findsOneWidget,
+    );
 
     rejectUpdate = true;
     await tester.tap(find.text('Checkup'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Edit'));
+    final details = find.byType(AlertDialog);
+    for (final text in [
+      label('Starts', 'Beginn'),
+      label('Categories', 'Kategorien'),
+      label('Create follow-up task', 'Folgeaufgabe erstellen'),
+    ]) {
+      expect(
+        find.descendant(of: details, matching: find.text(text)),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('Personal, Medical'), findsOneWidget);
+    if (german) {
+      expect(find.text('Mi., 25. Nov. · Ganztägig'), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    } else {
+      await tester.tap(find.text('Edit'));
+    }
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Title'),
+      find.widgetWithText(TextField, label('Title', 'Titel')),
       'Unsaved draft',
     );
-    await tester.tap(find.text('Save event'));
+    await tester.tap(find.text(label('Save event', 'Termin speichern')));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
     expect(
-      find.text('The event changed on the server. Refresh the calendar.'),
+      find.text(
+        label(
+          'The event changed on the server. Refresh the calendar.',
+          'Der Termin wurde auf dem Server geändert. Aktualisieren Sie den Kalender.',
+        ),
+      ),
       findsOneWidget,
     );
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save event'))
+          .widget<FilledButton>(
+            find.widgetWithText(
+              FilledButton,
+              label('Save event', 'Termin speichern'),
+            ),
+          )
           .onPressed,
       isNull,
     );
-    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    if (german) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    } else {
+      await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    }
     await tester.pumpAndSettle();
     expect(find.text('Checkup'), findsOneWidget);
 
     Future<void> confirmDelete() async {
       await tester.tap(find.text('Checkup'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(
+        find.widgetWithText(TextButton, label('Delete', 'Löschen')),
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Delete event?'), findsOneWidget);
+      expect(
+        find.text(label('Delete event?', 'Termin löschen?')),
+        findsOneWidget,
+      );
     }
 
     await confirmDelete();
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.text(label('Cancel', 'Abbrechen')));
     await tester.pumpAndSettle();
     expect(deletions, 0);
     await confirmDelete();
-    await tester.tap(find.text('Delete event'));
+    await tester.tap(find.text(label('Delete event', 'Termin löschen')));
     await tester.pumpAndSettle();
     expect(deletions, 1);
     expect(find.text('Checkup'), findsNothing);
-    expect(find.text('Event deleted.'), findsOneWidget);
+    expect(
+      find.text(label('Event deleted.', 'Termin gelöscht.')),
+      findsOneWidget,
+    );
   });
 }

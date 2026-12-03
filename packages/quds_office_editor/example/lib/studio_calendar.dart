@@ -23,6 +23,7 @@ import 'studio_live_productivity.dart';
 import 'studio_productivity_export.dart';
 import 'studio_calendar_editor.dart';
 import 'studio_calendar_grid.dart';
+import 'studio_calendar_strings.dart';
 import 'studio_chrome.dart';
 import 'studio_credential_storage.dart';
 import 'studio_device_tasks.dart';
@@ -995,19 +996,25 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         : null;
   }
 
-  String _eventStatus(String value) => switch (value.toUpperCase()) {
-    'ACCEPTED' => 'Accepted',
-    'DECLINED' => 'Declined',
-    'TENTATIVE' => 'Tentative',
-    'CONFIRMED' => 'Confirmed',
-    'NEEDS-ACTION' => 'Awaiting response',
-    'DELEGATED' => 'Delegated',
-    _ => value,
-  };
+  StudioStrings get _strings => StudioStrings(widget.language);
+
+  Future<T?> _showCalendarDialog<T>({
+    required WidgetBuilder builder,
+    bool barrierDismissible = true,
+  }) => showDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    builder: (_) => Directionality(
+      textDirection: widget.language == StudioLanguage.ar
+          ? TextDirection.rtl
+          : TextDirection.ltr,
+      child: Builder(builder: builder),
+    ),
+  );
 
   Future<void> _showEvent(CalDavEvent event) async {
-    final locale = MaterialLocalizations.of(context);
-    final title = event.title.isEmpty ? 'Untitled event' : event.title;
+    final strings = _strings;
+    final title = event.title.isEmpty ? strings.calendarUntitled : event.title;
     final source = _eventSources[event];
     final target = _mutationTarget(event);
     final canEdit = target?.writes.canUpdate == true;
@@ -1015,12 +1022,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final attendeeLabels = [
       for (final attendee in event.attendees)
         if (attendee.participationStatus case final status?)
-          '${attendee.label} · ${_eventStatus(status)}'
+          '${attendee.label} · ${strings.calendarEventStatus(status)}'
         else
           attendee.label,
     ];
-    final action = await showDialog<_EventAction>(
-      context: context,
+    final action = await _showCalendarDialog<_EventAction>(
       builder: (context) {
         Widget detail(String label, String value) => Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -1039,14 +1045,18 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             child: SingleChildScrollView(
               child: ListBody(
                 children: [
-                  if (source != null) detail('Calendar', _sourceName(source)),
+                  if (source != null)
+                    detail(strings.calendarName, _sourceName(source)),
                   detail(
-                    'Starts',
-                    _format(event.start, locale, showLocalZone: true),
+                    strings.calendarStarts,
+                    _format(event.start, showLocalZone: true),
                   ),
                   if (event.end case final end?
                       when end.kind != CalDavDateKind.date)
-                    detail('Ends', _format(end, locale, showLocalZone: true)),
+                    detail(
+                      strings.calendarEnds,
+                      _format(end, showLocalZone: true),
+                    ),
                   if (event.end?.toTaskDate() case TaskDate(
                     :final year,
                     :final month,
@@ -1056,25 +1066,41 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                         when studioCalendarDisplayTime(
                           event.start,
                         ).isBefore(last))
-                      detail('Through', locale.formatMediumDate(last)),
+                      detail(
+                        strings.calendarThrough,
+                        strings.calendarDateLabel(last),
+                      ),
                   if (event.isRecurring || event.recurrenceId != null)
-                    detail('Recurrence', 'Occurrence of a recurring event'),
-                  if (event.isMeeting) detail('Event type', 'Meeting'),
+                    detail(
+                      strings.calendarRecurrence,
+                      strings.calendarOccurrence,
+                    ),
+                  if (event.isMeeting)
+                    detail(strings.calendarEventType, strings.calendarMeeting),
                   if (event.status case final status? when status.isNotEmpty)
-                    detail('Status', _eventStatus(status)),
+                    detail(
+                      strings.calendarStatus,
+                      strings.calendarEventStatus(status),
+                    ),
                   if (event.location case final location?
                       when location.isNotEmpty)
-                    detail('Location', location),
+                    detail(strings.calendarLocation, location),
                   if (event.categories.isNotEmpty)
-                    detail('Categories', event.categories.join(', ')),
+                    detail(
+                      strings.calendarCategories,
+                      event.categories.join(', '),
+                    ),
                   if (event.organizer case final organizer?)
-                    detail('Organizer', organizer.label),
+                    detail(strings.calendarOrganizer, organizer.label),
                   if (attendeeLabels.isNotEmpty)
-                    detail('Attendees', attendeeLabels.join('\n')),
+                    detail(
+                      strings.calendarAttendees,
+                      attendeeLabels.join('\n'),
+                    ),
                   if (event.description case final description?
                       when description.trim().isNotEmpty)
-                    detail('Description', description),
-                  if (!canEdit) const Text('Read-only'),
+                    detail(strings.calendarDescription, description),
+                  if (!canEdit) Text(strings.calendarReadOnly),
                 ],
               ),
             ),
@@ -1082,23 +1108,25 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
+              autofocus: !canEdit,
+              child: Text(strings.close),
             ),
             TextButton.icon(
               onPressed: () => Navigator.pop(context, _EventAction.followUp),
               icon: const Icon(Icons.add_task_outlined),
-              label: const Text('Create follow-up task'),
+              label: Text(strings.calendarFollowUp),
             ),
             if (canDelete)
               TextButton(
                 onPressed: () => Navigator.pop(context, _EventAction.delete),
-                child: const Text('Delete'),
+                child: Text(strings.calendarDelete),
               ),
             if (canEdit)
               FilledButton.icon(
+                autofocus: true,
                 onPressed: () => Navigator.pop(context, _EventAction.edit),
                 icon: const Icon(Icons.edit_outlined),
-                label: const Text('Edit'),
+                label: Text(strings.calendarEdit),
               ),
           ],
         );
@@ -1119,6 +1147,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     await createStudioFollowUpTask(
       context,
       title: title,
+      language: widget.language,
       due: TaskDate(day.year, day.month, day.day),
       notes: event.location,
     );
@@ -1172,8 +1201,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         (event != null && editable == null)) {
       return;
     }
-    await showDialog<void>(
-      context: context,
+    await _showCalendarDialog<void>(
       barrierDismissible: false,
       builder: (_) => StudioCalendarEditor(
         initial:
@@ -1182,14 +1210,12 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             ? _sourceName(target.source)
             : target.source.name,
         timedOnly: target.writes.timedOnly,
+        language: widget.language,
         canEditCategories: target.writes.canEditCategories,
         event: editable?.event ?? draft,
         save: (fields) async {
           if (canSave?.call() == false) {
-            return (
-              message: 'The live grant has expired or was revoked.',
-              retryable: false,
-            );
+            return (message: _strings.calendarGrantExpired, retryable: false);
           }
           return _submitEvent(target, editable, fields, current: canSave);
         },
@@ -1208,10 +1234,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     if (writable.isEmpty) return null;
     if (writable.length == 1) return _targetFor(writable.single);
     final generation = _generation;
-    final source = await showDialog<_CalendarSource>(
-      context: context,
+    final source = await _showCalendarDialog<_CalendarSource>(
       builder: (context) => SimpleDialog(
-        title: const Text('Create in calendar'),
+        title: Text(_strings.calendarChooseEventCalendar),
         children: [
           for (final calendar in writable)
             SimpleDialogOption(
@@ -1258,7 +1283,9 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     return _saveEvent(
       target,
       () => (editable?.update ?? target.writes.create)(fields, allowed),
-      success: editable == null ? 'Event created.' : 'Event saved.',
+      success: editable == null
+          ? _strings.calendarEventCreated
+          : _strings.calendarEventSaved,
       date: studioCalendarDisplayTime(fields.start),
     );
   }
@@ -1275,23 +1302,23 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     if (_busy || !target.writes.canDelete) return;
     final editable = await _openEditable(target, event);
     if (!mounted || !_currentTarget(target) || editable == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
+    final confirmed = await _showCalendarDialog<bool>(
       builder: (context) => AlertDialog(
-        title: const Text('Delete event?'),
+        title: Text(_strings.calendarConfirmDelete),
         content: Text(
           editable.event.title.isEmpty
-              ? 'Untitled event'
+              ? _strings.calendarUntitled
               : editable.event.title,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            autofocus: true,
+            child: Text(_strings.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete event'),
+            child: Text(_strings.calendarDeleteEvent),
           ),
         ],
       ),
@@ -1300,7 +1327,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final problem = await _saveEvent(
       target,
       () => editable.delete(() => _currentTarget(target)),
-      success: 'Event deleted.',
+      success: _strings.calendarEventDeleted,
     );
     if (_currentTarget(target) && problem != null) {
       setState(() => _notice = _writeProblem(problem));
@@ -1336,29 +1363,26 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
 
   String _writeProblem(TaskProblem problem) {
     if (problem.mutationMayHaveOccurred == true) {
-      return 'The server may have applied the change. Refresh the calendar and check before trying again.';
+      return _strings.calendarWriteUncertain;
     }
     return switch (problem.code) {
-      TaskProblemCode.conflict =>
-        'The event changed on the server. Refresh the calendar.',
-      TaskProblemCode.unsupported =>
-        'This event contains recurrence, invitations or date settings that require a different editor.',
+      TaskProblemCode.conflict => _strings.calendarWriteConflict,
+      TaskProblemCode.unsupported => _strings.calendarWriteUnsupported,
       TaskProblemCode.permissionDenied =>
-        'This calendar does not allow that change.',
-      TaskProblemCode.invalidInput => 'Check the event title and dates.',
-      TaskProblemCode.throttled => 'The calendar server asked to retry later.',
-      TaskProblemCode.staleOperation =>
-        'The calendar changed while you were editing. Refresh to continue.',
+        _strings.calendarWritePermissionDenied,
+      TaskProblemCode.invalidInput => _strings.calendarWriteInvalid,
+      TaskProblemCode.throttled => _strings.calendarRetryLater,
+      TaskProblemCode.staleOperation => _strings.calendarWriteStale,
       TaskProblemCode.authenticationRequired => _problem(problem.code),
-      _ => 'The calendar change could not be completed.',
+      _ => _strings.calendarWriteFailed,
     };
   }
 
   String _problem(TaskProblemCode code) => switch (code) {
-    TaskProblemCode.authenticationRequired => 'Reconnect the calendar account.',
+    TaskProblemCode.authenticationRequired => _strings.calendarReconnect,
     TaskProblemCode.permissionDenied =>
       'This account cannot read the calendar.',
-    TaskProblemCode.throttled => 'The calendar server asked to retry later.',
+    TaskProblemCode.throttled => _strings.calendarRetryLater,
     TaskProblemCode.quotaExceeded =>
       'Too many events. Try a shorter date range.',
     TaskProblemCode.unsupported =>
@@ -1725,7 +1749,6 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final date = MaterialLocalizations.of(context);
     final allEvents = _agenda?.events ?? const <CalDavEvent>[];
     final query = _search.text.trim().toLowerCase();
     final events = query.isEmpty
@@ -1790,11 +1813,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                 groups: [
                   StudioRibbonGroup(
                     id: 'calendar-events',
-                    title: 'Events',
+                    title: _strings.calendarEvents,
                     children: [
                       command(
                         Icons.add_circle_outline,
-                        'New event',
+                        _strings.calendarNewEvent,
                         canCreate ? _editEvent : null,
                       ),
                       command(
@@ -1879,8 +1902,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
               children: [
                 Text(
                   _period == StudioCalendarPeriod.day
-                      ? date.formatFullDate(_start)
-                      : '${date.formatMediumDate(_start)} – ${date.formatMediumDate(_day(_end, -1))}',
+                      ? _strings.calendarFullDate(_start)
+                      : '${_strings.calendarDateLabel(_start)} – ${_strings.calendarDateLabel(_day(_end, -1))}',
                 ),
                 if (_sources.isNotEmpty) ...[
                   _accountMenu(visible),
@@ -2039,7 +2062,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                     itemCount: events.length,
                     itemBuilder: (context, index) {
                       final event = events[index];
-                      final when = _format(event.start, date);
+                      final when = _format(event.start);
                       final source = _eventSources[event];
                       return ListTile(
                         onTap: () => _showEvent(event),
@@ -2051,12 +2074,14 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                               colors.onSurfaceVariant,
                         ),
                         title: Text(
-                          event.title.isEmpty ? 'Untitled event' : event.title,
+                          event.title.isEmpty
+                              ? _strings.calendarUntitled
+                              : event.title,
                         ),
                         trailing:
                             _mutationTarget(event)?.writes.canUpdate == true
                             ? IconButton(
-                                tooltip: 'Edit event',
+                                tooltip: _strings.calendarEditEvent,
                                 icon: const Icon(Icons.edit_outlined),
                                 onPressed: () => _editEvent(event: event),
                               )
@@ -2079,18 +2104,19 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     );
   }
 
-  String _format(
-    CalDavDateValue value,
-    MaterialLocalizations locale, {
-    bool showLocalZone = false,
-  }) {
+  String _format(CalDavDateValue value, {bool showLocalZone = false}) {
+    final strings = _strings;
     final wall = value.toTaskDate();
     if (wall case TaskDate(:final year, :final month, :final day)) {
-      return '${locale.formatMediumDate(DateTime(year, month, day))} · All day';
+      final date = strings.calendarDateLabel(DateTime(year, month, day));
+      return '$date · ${strings.calendarAllDay}';
     }
     final shown = studioCalendarDisplayTime(value);
-    final date = locale.formatMediumDate(shown);
-    final clock = locale.formatTimeOfDay(TimeOfDay.fromDateTime(shown));
+    final date = strings.calendarDateLabel(shown);
+    final clock = strings.calendarTimeLabel(
+      shown,
+      use24Hours: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
     final zone = switch (value.kind) {
       CalDavDateKind.zoned => value.timeZone,
       CalDavDateKind.utc when showLocalZone => shown.timeZoneName,
