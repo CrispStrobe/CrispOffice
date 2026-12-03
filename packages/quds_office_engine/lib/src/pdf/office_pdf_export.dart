@@ -260,7 +260,10 @@ abstract final class OfficePdfExport {
     int sheetFrom = 1,
     int? sheetTo,
   }) {
-    final OfficeFontSet set = fonts ?? OfficeFontSet.single(font);
+    final supplied = fonts ?? OfficeFontSet.single(font);
+    final set = options.useWorksheetPageSetup && book.package != null
+        ? supplied.forWorksheetPrint()
+        : supplied;
     final jobPrintTime = printTime ?? DateTime.now();
     final baseFileName = workbookFileName?.split(RegExp(r'[\\/]')).last ?? '';
     final sheetCount = math.max(1, book.sheets.length);
@@ -1870,6 +1873,9 @@ abstract final class OfficePdfExport {
     bool usesFranklinBoldSpacing(String? family, bool bold) =>
         authoredRows && bold && isFranklinGothicBook(family);
 
+    bool usesFractionalAdvances(_SheetLabelRun run) => pack.set
+        .usesFractionalWorksheetAdvances(run.family, italic: run.italic);
+
     double worksheetGlyphAdvance(
       _SheetLabelRun run,
       int codePoint,
@@ -1885,7 +1891,9 @@ abstract final class OfficePdfExport {
         italic: run.italic,
       );
       // Excel rounds the unscaled glyph advance before applying print zoom.
-      if (!authoredRows) return width;
+      if (!authoredRows || painting && usesFractionalAdvances(run)) {
+        return width * (authoredRows ? scale : 1);
+      }
       final face = painting && usesFranklinBoldSpacing(run.family, run.bold)
           ? pack.set.resolve(
               codePoint,
@@ -5375,12 +5383,17 @@ abstract final class OfficePdfExport {
                   if (overflowHashes) {
                     runX =
                         x + ((textSpan - width) / (2 * scale)).floor() * scale;
-                  } else if (fittedCenteredMerge) {
+                  } else if (fittedCenteredMerge ||
+                      align == _TextAlign.center &&
+                          nativePlain &&
+                          usesFractionalAdvances(runs.single)) {
                     runX = (runX / scale + 1e-9).floor() * scale;
                   }
                   final paintedWidth =
                       runs.any(
-                        (run) => usesFranklinBoldSpacing(run.family, run.bold),
+                        (run) =>
+                            usesFranklinBoldSpacing(run.family, run.bold) ||
+                            usesFractionalAdvances(run),
                       )
                       ? runs.fold<double>(
                           0,

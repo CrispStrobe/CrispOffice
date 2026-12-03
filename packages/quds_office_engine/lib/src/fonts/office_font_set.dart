@@ -96,19 +96,46 @@ class OfficeFontDiagnostics {
 /// [primary]/[fallbacks] callers retain their original coverage-only ordering.
 /// CFF faces are intentionally excluded by the current PDF embedder.
 class OfficeFontSet {
+  static const _quotedHelveticaNeue = '"helvetica neue"';
   const OfficeFontSet({
     this.primary,
     this.fallbacks = const <SfntFont>[],
     this.faces = const <OfficeFontFace>[],
     this.defaultFamily,
     this.diagnostics,
-  });
+  }) : _worksheetPrint = false;
+
+  OfficeFontSet._worksheet(OfficeFontSet source)
+    : primary = source.primary,
+      fallbacks = source.fallbacks,
+      faces = source.faces,
+      defaultFamily = source.defaultFamily,
+      diagnostics = source.diagnostics,
+      _worksheetPrint = true;
 
   final SfntFont? primary;
   final List<SfntFont> fallbacks;
   final List<OfficeFontFace> faces;
   final String? defaultFamily;
   final OfficeFontDiagnostics? diagnostics;
+  final bool _worksheetPrint;
+
+  /// Use spreadsheet print substitutions without changing the saved font names.
+  OfficeFontSet forWorksheetPrint() => OfficeFontSet._worksheet(this);
+
+  /// Optional faces the host should supply for native worksheet printing.
+  static List<String> worksheetPrintFallbackFamilies(String family) =>
+      switch (family.trim().toLowerCase()) {
+        '-webkit-standard' => const ['Times New Roman'],
+        _quotedHelveticaNeue => const ['Times New Roman', 'Helvetica'],
+        _ => const [],
+      };
+
+  /// These pasted fonts align against the grid but paint with face advances.
+  bool usesFractionalWorksheetAdvances(String? family, {bool italic = false}) =>
+      _worksheetPrint &&
+      !italic &&
+      family?.trim().toLowerCase() == _quotedHelveticaNeue;
 
   factory OfficeFontSet.single(SfntFont? font) => OfficeFontSet(primary: font);
   bool get isEmpty => primary == null && fallbacks.isEmpty && faces.isEmpty;
@@ -181,9 +208,16 @@ class OfficeFontSet {
     if (family != null && family.length <= 256) {
       final requested = family.trim().toLowerCase();
       selected = chooseFamily(requested);
-      if (selected == null && requested == '-webkit-standard') {
-        // Excel prints this browser placeholder in Times New Roman.
-        selected = chooseFamily('times new roman');
+      if (selected == null) {
+        final replacement = switch (requested) {
+          '-webkit-standard' => 'times new roman',
+          // Pasted browser styles can leave the quotes in the font name.
+          // The native worksheet printer substitutes different faces by weight.
+          _quotedHelveticaNeue when _worksheetPrint && !italic =>
+            weight >= 600 ? 'helvetica' : 'times new roman',
+          _ => null,
+        };
+        if (replacement != null) selected = chooseFamily(replacement);
       }
     }
     if (selected == null && defaultFamily != null) {

@@ -84,6 +84,23 @@ void main() {
       same(bold),
     );
   });
+  test('worksheet print handles literal quotes in pasted typeface names', () {
+    const pasted = '"Helvetica Neue"';
+    const w = 0x57;
+    final fonts = OfficeFontSet(
+      defaultFamily: 'Liberation Sans',
+      faces: [
+        ...set().faces,
+        OfficeFontFace(font: italic, family: 'Helvetica Neue'),
+        OfficeFontFace(font: bold, family: 'Helvetica', weight: 700),
+      ],
+    );
+    final printer = fonts.forWorksheetPrint();
+    expect(fonts.faceFor(w, family: pasted), same(sans));
+    expect(printer.faceFor(w, family: pasted), same(serif));
+    expect(printer.faceFor(w, family: pasted, weight: 700), same(bold));
+    expect(printer.faceFor(w, family: 'Helvetica Neue'), same(italic));
+  });
   test('Hebrew and Arabic use covering faces; absent Unicode is explicit', () {
     final fonts = set();
     expect(fonts.faceFor(0x05D0, family: 'Arial'), same(sans));
