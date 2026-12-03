@@ -3815,9 +3815,9 @@ void main() {
       ),
     );
     final commands = _inflated(OfficePrint.workbook(book)).join();
-    final clippedRuns = RegExp(r'(\d+) 55 \d+ 13 re\nW n\n([\s\S]*?)\nQ\n')
-        .allMatches(commands)
-        .toList();
+    final clippedRuns = RegExp(
+      r'(\d+) 55 \d+ 13 re\nW n\n([\s\S]*?)\nQ\n',
+    ).allMatches(commands).toList();
     expect(clippedRuns.map((match) => match[1]), ['51', '135']);
     final glyphStart = RegExp(r'1 0 0 -1 ([\d.]+) [\d.]+ Tm');
     // The full label origins are -4.5 and 79.5 before truncation.
