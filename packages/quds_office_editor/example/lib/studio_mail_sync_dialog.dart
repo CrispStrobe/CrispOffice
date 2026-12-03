@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
@@ -795,6 +796,46 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
     );
   }
 
+  void _showHelp() {
+    final strings = widget.strings;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(strings.mailSyncHelp),
+          scrollable: true,
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(strings.mailSyncScope),
+                const SizedBox(height: 12),
+                Text(
+                  _connected
+                      ? strings.mailSyncForeground
+                      : strings.mailSyncReconnect,
+                ),
+                if (widget.download != null) ...[
+                  const SizedBox(height: 12),
+                  Text(strings.mailDownloadScope),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context),
+              child: Text(strings.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _status() {
     final view = _view;
     final progress = _progress;
@@ -806,9 +847,12 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
         (_catalogFailed || _viewFailed
             ? widget.strings.mailSyncReadFailed
             : null);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (!_connected) Text(widget.strings.mailSyncOffline),
         if (view != null) ...[
           Text(widget.strings.mailSyncSaved(view.updatedAt, view.headerCount)),
           Text(
@@ -859,7 +903,17 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) unawaited(_close());
     },
-    child: Dialog(
+    child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            unawaited(_close()),
+      },
+      child: _dialog(context),
+    ),
+  );
+
+  Widget _dialog(BuildContext context) {
+    return Dialog(
       insetPadding: const EdgeInsets.all(16),
       child: SizedBox(
         width: 1120,
@@ -880,12 +934,18 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
+                    IconButton(
+                      key: const ValueKey('studio-mail-sync-help'),
+                      tooltip: widget.strings.mailSyncHelp,
+                      icon: const Icon(Icons.help_outline),
+                      onPressed: _current ? _showHelp : null,
+                    ),
                     if (widget.mailboxStore
                         case final StudioMailCacheManagerStore manager)
                       IconButton(
                         key: const ValueKey('studio-mail-cache-manager'),
-                        tooltip: studioMailCacheLabel(widget.strings.language),
-                        icon: const Icon(Icons.storage_outlined),
+                        tooltip: widget.strings.mailSyncSettings,
+                        icon: const Icon(Icons.settings_outlined),
                         onPressed: !_current || _working
                             ? null
                             : () => showDialog<void>(
@@ -900,6 +960,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                       ),
                     IconButton(
                       key: const ValueKey('studio-mail-sync-close'),
+                      autofocus: true,
                       tooltip: _closeInProgress
                           ? widget.strings.mailSyncClosing
                           : widget.strings.close,
@@ -973,83 +1034,78 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                         child: _status(),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Text(widget.strings.mailSyncScope),
-                      ),
-                      if (widget.download != null)
+                      if (_connected)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                          child: Text(widget.strings.mailDownloadScope),
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: _working
+                                ? OutlinedButton.icon(
+                                    key: const ValueKey(
+                                      'studio-mail-sync-stop',
+                                    ),
+                                    onPressed: !_current || _stopping
+                                        ? null
+                                        : _stop,
+                                    icon: const Icon(Icons.stop),
+                                    label: Text(
+                                      _stopping
+                                          ? widget.strings.mailSyncStopping
+                                          : widget.strings.mailSyncStop,
+                                    ),
+                                  )
+                                : Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      FilledButton.icon(
+                                        key: const ValueKey(
+                                          'studio-mail-sync-start',
+                                        ),
+                                        onPressed: !_current || _viewBusy
+                                            ? null
+                                            : () => unawaited(_work(_start)),
+                                        icon: const Icon(Icons.sync),
+                                        label: Text(
+                                          _view == null
+                                              ? widget.strings.mailSyncStart
+                                              : _view!.hasMore
+                                              ? widget.strings.mailSyncContinue
+                                              : widget
+                                                    .strings
+                                                    .mailSyncCheckChanges,
+                                        ),
+                                      ),
+                                      if (widget.download != null)
+                                        OutlinedButton.icon(
+                                          key: const ValueKey(
+                                            'studio-mail-download-page',
+                                          ),
+                                          onPressed:
+                                              !_current ||
+                                                  _viewBusy ||
+                                                  _bodyBusy ||
+                                                  _viewFailed ||
+                                                  (_view?.headers.isEmpty ??
+                                                      true)
+                                              ? null
+                                              : () =>
+                                                    unawaited(_work(_download)),
+                                          icon: const Icon(
+                                            Icons.download_for_offline_outlined,
+                                          ),
+                                          label: Text(
+                                            widget.strings.mailDownloadPage,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                          ),
                         ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                        child: Text(
-                          _connected
-                              ? widget.strings.mailSyncForeground
-                              : widget.strings.mailSyncOffline,
-                        ),
-                      ),
                     ],
                   ),
                 ),
               ),
-              if (_connected)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: _working
-                        ? OutlinedButton.icon(
-                            key: const ValueKey('studio-mail-sync-stop'),
-                            onPressed: !_current || _stopping ? null : _stop,
-                            icon: const Icon(Icons.stop),
-                            label: Text(
-                              _stopping
-                                  ? widget.strings.mailSyncStopping
-                                  : widget.strings.mailSyncStop,
-                            ),
-                          )
-                        : Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              FilledButton.icon(
-                                key: const ValueKey('studio-mail-sync-start'),
-                                onPressed: !_current || _viewBusy
-                                    ? null
-                                    : () => unawaited(_work(_start)),
-                                icon: const Icon(Icons.sync),
-                                label: Text(
-                                  _view == null
-                                      ? widget.strings.mailSyncStart
-                                      : _view!.hasMore
-                                      ? widget.strings.mailSyncContinue
-                                      : widget.strings.mailSyncCheckChanges,
-                                ),
-                              ),
-                              if (widget.download != null)
-                                OutlinedButton.icon(
-                                  key: const ValueKey(
-                                    'studio-mail-download-page',
-                                  ),
-                                  onPressed:
-                                      !_current ||
-                                          _viewBusy ||
-                                          _bodyBusy ||
-                                          _viewFailed ||
-                                          (_view?.headers.isEmpty ?? true)
-                                      ? null
-                                      : () => unawaited(_work(_download)),
-                                  icon: const Icon(
-                                    Icons.download_for_offline_outlined,
-                                  ),
-                                  label: Text(widget.strings.mailDownloadPage),
-                                ),
-                            ],
-                          ),
-                  ),
-                ),
               if (_catalogBusy || _viewBusy || _working || _closeInProgress)
                 const LinearProgressIndicator(minHeight: 2)
               else
@@ -1082,6 +1138,8 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                             view.offset + view.headers.length,
                             view.headerCount,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
                         ),
                       ),
@@ -1106,6 +1164,6 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

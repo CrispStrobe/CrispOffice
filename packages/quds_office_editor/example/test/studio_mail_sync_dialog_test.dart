@@ -797,15 +797,79 @@ void main() {
     );
   }
 
+  testWidgets('German offline actions explain their scope and Enter closes', (
+    tester,
+  ) async {
+    const strings = StudioStrings(StudioLanguage.de);
+    final store = _Store()..save([_header(1)], hasMore: false);
+    await _show(
+      tester,
+      store,
+      language: StudioLanguage.de,
+      size: const Size(390, 844),
+      scale: 1.3,
+      run: idleSync,
+      download:
+          ({
+            required headers,
+            required cancellation,
+            required onProgress,
+          }) async => downloaded(headers.length),
+    );
+    expect(find.text('Offline-E-Mails'), findsOneWidget);
+    expect(find.text('Gespeicherte Liste aktualisieren'), findsOneWidget);
+    expect(find.text('E-Mails dieser Seite laden'), findsOneWidget);
+    expect(find.text(strings.mailDownloadScope), findsNothing);
+    await tester.tap(_key('studio-mail-sync-help'));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.mailDownloadScope), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text(strings.mailDownloadScope), findsNothing);
+    expect(find.byType(StudioMailSyncDialog), findsOneWidget);
+    await tester.tap(_key('studio-mail-sync-close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailSyncDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unsaved German offline folder defaults to harmless Close', (
+    tester,
+  ) async {
+    var started = false;
+    await _show(
+      tester,
+      _Store(),
+      language: StudioLanguage.de,
+      run: ({required cancellation, required onProgress}) {
+        started = true;
+        return idleSync(cancellation: cancellation, onProgress: onProgress);
+      },
+    );
+    expect(find.text('Nachrichtenliste speichern'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailSyncDialog), findsNothing);
+    expect(started, isFalse);
+  });
+
   testWidgets('offline catalog reads only saved headers and reports scope', (
     tester,
   ) async {
     final store = _Store()..save([_header(1), _header(2)]);
     await _show(tester, store);
     expect(find.text(_strings.mailSyncOffline), findsOneWidget);
-    expect(find.text(_strings.mailSyncScope), findsOneWidget);
+    expect(find.text(_strings.mailSyncScope), findsNothing);
     expect(find.text(_strings.mailSyncSaved(_savedAt, 2)), findsOneWidget);
     expect(find.text(_strings.mailSyncPartial), findsOneWidget);
+    await tester.tap(_key('studio-mail-sync-help'));
+    await tester.pumpAndSettle();
+    expect(find.text(_strings.mailSyncScope), findsOneWidget);
+    expect(find.text(_strings.mailSyncReconnect), findsOneWidget);
+    expect(find.text(_strings.mailDownloadScope), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text(_strings.mailSyncScope), findsNothing);
     expect(_key('studio-mail-sync-start'), findsNothing);
     expect(_key('studio-mail-download-page'), findsNothing);
     expect(_key('studio-mail-download-message'), findsNothing);
@@ -985,36 +1049,43 @@ void main() {
     expect(find.text(_strings.mailSyncContinue), findsOneWidget);
   });
 
-  testWidgets('close cancels and drains run before releasing the caller', (
-    tester,
-  ) async {
-    final store = _Store()..save([_header(1)]);
-    final completion = Completer<MailSyncRunReport>();
-    MailCancellationToken? token;
-    var closed = false;
-    await _show(
-      tester,
-      store,
-      onClosed: () => closed = true,
-      run: ({required cancellation, required onProgress}) {
-        token = cancellation;
-        return completion.future;
+  for (final keyboard in [false, true]) {
+    testWidgets(
+      'close cancels and drains an active run (keyboard: $keyboard)',
+      (tester) async {
+        final store = _Store()..save([_header(1)]);
+        final completion = Completer<MailSyncRunReport>();
+        MailCancellationToken? token;
+        var closed = false;
+        await _show(
+          tester,
+          store,
+          onClosed: () => closed = true,
+          run: ({required cancellation, required onProgress}) {
+            token = cancellation;
+            return completion.future;
+          },
+        );
+        await tester.tap(_key('studio-mail-sync-start'));
+        await _pump(tester);
+        if (keyboard) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        } else {
+          await tester.tap(_key('studio-mail-sync-close'));
+        }
+        await _pump(tester);
+        expect(token!.isCancelled, isTrue);
+        expect(closed, isFalse);
+        expect(find.byType(StudioMailSyncDialog), findsOneWidget);
+        completion.complete(_report(MailSyncRunStatus.cancelled));
+        await _pump(tester);
+        expect(closed, isTrue);
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioMailSyncDialog), findsNothing);
+        expect(store.cancellations, 2);
       },
     );
-    await tester.tap(_key('studio-mail-sync-start'));
-    await _pump(tester);
-    await tester.tap(_key('studio-mail-sync-close'));
-    await _pump(tester);
-    expect(token!.isCancelled, isTrue);
-    expect(closed, isFalse);
-    expect(find.byType(StudioMailSyncDialog), findsOneWidget);
-    completion.complete(_report(MailSyncRunStatus.cancelled));
-    await _pump(tester);
-    expect(closed, isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byType(StudioMailSyncDialog), findsNothing);
-    expect(store.cancellations, 2);
-  });
+  }
 
   testWidgets('close drains initial read and repository stream cancellation', (
     tester,
