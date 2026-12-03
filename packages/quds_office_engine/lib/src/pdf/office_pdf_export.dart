@@ -1622,6 +1622,17 @@ abstract final class OfficePdfExport {
 
     final bool rtl = sheet.rightToLeft;
     final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
+    final compactCalibriListRows =
+        useGridOrigin &&
+        calibri11Grid &&
+        gridDefault == 18.75 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        !fit &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        (options.scalePercentOverride ?? setup.scale) == 100 &&
+        options.marginOverride == null &&
+        options.paperOverride == null;
     final fitWidth = options.fitOverride == true ? 1 : setup?.fitToWidth ?? 1;
     final authoredFit =
         authoredRows && setup?.fitToPage == true && options.fitOverride == null;
@@ -2344,6 +2355,7 @@ abstract final class OfficePdfExport {
         height > 4 * gridDefault &&
         height < 409.5;
 
+    var projectsCompactCalibriRows = false;
     double automaticRowHeight(int row, double stored) {
       final sourceRow = sheet.rows[row];
       final layout = sourceRow?.nativeLayout;
@@ -2378,6 +2390,27 @@ abstract final class OfficePdfExport {
           thickAllowance;
       final cells = sourceRow?.cells;
       if (cells == null) return needed;
+      if (compactCalibriListRows &&
+          sourceRow?.nativeBaselineDescentPx != null &&
+          !hasThickBorder &&
+          (stored == 15 || stored == 15.75) &&
+          cells.values.every((cell) {
+            if (!cell.hasContent) return true;
+            final family = book.styles
+                ?.familyAt(cell.styleIndex)
+                ?.trim()
+                .toLowerCase();
+            return (family == 'calibri' || family == 'wingdings') &&
+                cell.fontSize <= 12 &&
+                cell.richString == null &&
+                !wraps(cell, cell.asString) &&
+                !cell.asString.contains('\n');
+          })) {
+        // The small single-line caches include one extra screen point.
+        // Project their whole-point pitch before building the print bands.
+        projectsCompactCalibriRows = true;
+        return stored.ceilToDouble() - 1;
+      }
       final cachedLines = inferredPortraitFiraGrid
           ? (stored / gridDefault).round()
           : 0;
@@ -4695,6 +4728,10 @@ abstract final class OfficePdfExport {
                   setup?.centerVertically == false =>
             top.floorToDouble(),
           null when compactArialColumnRows => top.floorToDouble(),
+          null
+              when projectsCompactCalibriRows &&
+                  setup?.centerVertically == false =>
+            top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when nativeScaledArialRows => scaledRowTop * scale,
           null when fittedCalibriLandscape => (top / scale).ceil() * scale,

@@ -4851,6 +4851,51 @@ void main() {
     },
   );
 
+  test('compact Calibri list caches project their whole-point print rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'List', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .787401575)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(18.75)
+      ..setColumnWidth(0, 100);
+    for (final (row, label, height, automatic) in [
+      (0, 'X', 15.75, true),
+      (1, 'Y', 15.0, true),
+      (2, 'Z', 15.0, false),
+    ]) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: automatic,
+      );
+      sheet.row(row).nativeBaselineDescentPx = .25;
+      sheet.cellA1('A${row + 1}')
+        ..value = label
+        ..fontSize = 11;
+    }
+    final font = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final output = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: font, family: 'Calibri')],
+        ),
+      ),
+    );
+
+    final marks = output.displayList(0).ops.whereType<PdfDrawText>();
+    expect(marks.map((mark) => mark.y + mark.size), [68, 82, 97]);
+  });
+
   test('bordered centered Calibri rows refit their cached height', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
