@@ -1,4 +1,5 @@
 import '../model/bytes.dart';
+import '../model/compose_body.dart';
 import '../model/identity.dart';
 import '../model/message.dart';
 import '../model/result.dart';
@@ -48,12 +49,14 @@ final class MailDraftEditorState {
     this.bcc = '',
     this.submissionUncertain = false,
     this.isCleared = false,
+    this.format,
   }) {
     if (isCleared &&
         (to.isNotEmpty ||
             cc.isNotEmpty ||
             bcc.isNotEmpty ||
-            submissionUncertain)) {
+            submissionUncertain ||
+            format != null)) {
       throw ArgumentError('A cleared draft cannot contain editor input.');
     }
   }
@@ -63,6 +66,7 @@ final class MailDraftEditorState {
   final String bcc;
   final bool submissionUncertain;
   final bool isCleared;
+  final MailComposeFormat? format;
 }
 
 /// A local draft revision. All attachment payloads are already frozen snapshots.

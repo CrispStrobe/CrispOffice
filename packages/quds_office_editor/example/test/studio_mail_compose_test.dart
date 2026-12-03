@@ -62,6 +62,64 @@ Future<void> _open(
 }
 
 void main() {
+  testWidgets('pasted HTML keeps color and the selected format survives send', (
+    tester,
+  ) async {
+    StudioMailDraft? result;
+    await _open(
+      tester,
+      (draft) => result = draft,
+      initial: const StudioMailDraft(
+        to: 'reply@example.test',
+        subject: '',
+        body: '',
+      ),
+    );
+    const channel = MethodChannel('crispoffice/mail_pasteboard');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => const []);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final clipboard = OfficeClipboard.instance;
+    final previousSystem = clipboard.useSystem;
+    addTearDown(() {
+      clipboard.clear();
+      clipboard.useSystem = previousSystem;
+    });
+    clipboard.useSystem = false;
+    clipboard.writeLocal(
+      OfficeClipboardPayload.fromWordClipboard(
+        html:
+            '<p><span style="font-family:Georgia;color:rgb(162,37,35);font-size:14pt">Grüße</span> <a href="https://example.test" style="color:#287A83">link</a></p>',
+      ),
+    );
+    final word = tester.widget<QudsWordEditor>(find.byType(QudsWordEditor));
+    final paste = word.onPasteOverride!(keepTextOnly: false);
+    await _pump(tester);
+    await paste;
+    final runs = word.controller.document.paragraphs.single.inlines
+        .whereType<WmlRun>()
+        .toList();
+    expect(runs.first.properties.color, 'A22523');
+    expect(runs.first.properties.fontSizeHalfPoints, 28);
+    expect(runs.last.properties.color, '287A83');
+    expect(runs.last.hyperlink?.url, 'https://example.test');
+    await tester.tap(find.byKey(const ValueKey('studio-mail-body-format')));
+    await _pump(tester);
+    await tester.tap(
+      find.widgetWithText(
+        CheckedPopupMenuItem<MailComposeFormat>,
+        strings.mailFormatRtf,
+      ),
+    );
+    await _pump(tester);
+    await tester.tap(find.text(strings.send));
+    await _pump(tester);
+    expect(result?.format, MailComposeFormat.rtf);
+    expect(result?.richBody?.html, contains('color:#A22523;font-size:14pt'));
+    expect(result?.richBody?.html, contains('color:#287A83'));
+  });
+
   testWidgets('reports typing and scroll frame timings with a long quoted mail', (
     tester,
   ) async {

@@ -61,6 +61,7 @@ final class QudsMimeCodec implements MailCodec {
         final body = reader.withRtfFallback(
           reader.project(root, allowBody: true),
         );
+        reader.validateRetainedRtf();
         cancellation?.throwIfCancelled();
         final message = MailMessage(
           raw: raw,
@@ -70,6 +71,8 @@ final class QudsMimeCodec implements MailCodec {
             html: body.html,
             plainPartPath: body.plainPath,
             htmlPartPath: body.htmlPath,
+            rtfHtml: body.rtfHtml,
+            rtfPartPath: body.rtfPartPath,
           ),
           attachments: reader.attachments,
         );
@@ -152,11 +155,20 @@ final class _Part {
 }
 
 final class _Body {
-  const _Body({this.plain, this.html, this.plainPath, this.htmlPath});
+  const _Body({
+    this.plain,
+    this.html,
+    this.plainPath,
+    this.htmlPath,
+    this.rtfHtml,
+    this.rtfPartPath,
+  });
   final String? plain;
   final String? html;
   final String? plainPath;
   final String? htmlPath;
+  final String? rtfHtml;
+  final String? rtfPartPath;
   bool get isEmpty => plain == null && html == null;
 }
 
@@ -176,6 +188,7 @@ final class _Reader {
   final List<MailDiagnostic> diagnostics = [];
   final List<MailAttachment> attachments = [];
   MailAttachment? rtfBody;
+  bool rtfBodyIsAlternative = false;
   int partCount = 0;
   int headerBytes = 0;
   int decodedBytes = 0;
@@ -317,7 +330,11 @@ final class _Reader {
     );
   }
 
-  _Body project(_Part part, {required bool allowBody}) {
+  _Body project(
+    _Part part, {
+    required bool allowBody,
+    bool isAlternativePart = false,
+  }) {
     cancellation?.throwIfCancelled();
     currentPath = part.path;
     if (part.children.isNotEmpty && !part.isAttachment) {
@@ -343,7 +360,11 @@ final class _Reader {
             (isRelated
                 ? i == (relatedRoot < 0 ? 0 : relatedRoot)
                 : isAlternative || result.isEmpty);
-        final next = project(child, allowBody: useBody);
+        final next = project(
+          child,
+          allowBody: useBody,
+          isAlternativePart: isAlternative,
+        );
         if (isAlternative) {
           result = _Body(
             plain: next.plain ?? result.plain,
@@ -362,7 +383,14 @@ final class _Reader {
         allowBody &&
         !part.isAttachment &&
         (media == 'text/plain' || media == 'text/html');
-    if (!isBody && ++attachmentCount > budget.maxAttachments) {
+    final isRtfBody =
+        allowBody &&
+        !part.isAttachment &&
+        (media == 'text/rtf' || media == 'application/rtf');
+    final isRtfAlternative = isRtfBody && isAlternativePart && rtfBody == null;
+    if (!isBody &&
+        !isRtfAlternative &&
+        ++attachmentCount > budget.maxAttachments) {
       reject(
         MailDiagnosticCode.attachmentCountLimit,
         'The message exceeds the attachment count limit.',
@@ -412,12 +440,24 @@ final class _Reader {
           part.cid != null,
     );
     attachments.add(attachment);
-    if (allowBody &&
-        !part.isAttachment &&
-        (media == 'text/rtf' || media == 'application/rtf')) {
-      rtfBody ??= attachment;
+    if (isRtfBody && rtfBody == null) {
+      rtfBody = attachment;
+      rtfBodyIsAlternative = isRtfAlternative;
     }
     return const _Body();
+  }
+
+  void validateRetainedRtf() {
+    if (rtfBodyIsAlternative &&
+        attachments.contains(rtfBody) &&
+        ++attachmentCount > budget.maxAttachments) {
+      reject(
+        MailDiagnosticCode.attachmentCountLimit,
+        'The message exceeds the attachment count limit.',
+        attachmentCount,
+        budget.maxAttachments,
+      );
+    }
   }
 
   static String safeFileName(String? original, String partPath) {

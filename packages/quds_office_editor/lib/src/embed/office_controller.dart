@@ -4831,11 +4831,13 @@ class WordEditorController extends OfficeController {
   @override
   /// pasteFromClipboard API.
   /// [isCurrent] can bind a contextual action to its original edit target while
-  /// the system clipboard read is pending.
+  /// the system clipboard read is pending. Hosts with a narrower authoring
+  /// model can project [preparePayload] before inserting anything.
   Future<void> pasteFromClipboard({
     OfficePasteMode mode = OfficePasteMode.keepSource,
     bool Function()? isCurrent,
     bool offerFormatting = false,
+    OfficeClipboardPayload Function(OfficeClipboardPayload)? preparePayload,
   }) async {
     if (_readingWordClipboard || !canPaste || !(isCurrent?.call() ?? true)) {
       return;
@@ -4845,10 +4847,10 @@ class WordEditorController extends OfficeController {
     final destination = _activeParagraph;
     final selection = caret.normalizedRange;
     discardLastPasteFormatting();
-    final OfficeClipboardPayload payload;
+    final OfficeClipboardPayload captured;
     _readingWordClipboard = true;
     try {
-      payload = await OfficeClipboard.instance.read(
+      captured = await OfficeClipboard.instance.read(
         wordFormatting: true,
         preferPlain: mode != OfficePasteMode.keepSource,
         includeImages: mode == OfficePasteMode.keepSource && canImportPictures,
@@ -4857,13 +4859,15 @@ class WordEditorController extends OfficeController {
       _readingWordClipboard = false;
     }
     if (!(isCurrent?.call() ?? true) ||
-        payload.isEmpty ||
+        captured.isEmpty ||
         !identical(sourceDocument, document) ||
         contentRevision != revision ||
         !identical(destination, _activeParagraph) ||
         selection != caret.normalizedRange) {
       return;
     }
+    final payload = preparePayload?.call(captured) ?? captured;
+    if (payload.isEmpty) return;
     final picture = payload.visual;
     if (mode == OfficePasteMode.keepSource &&
         canImportPictures &&

@@ -32,6 +32,8 @@ void main() {
     expect(message.body.html, isNot(contains('hidden-')));
     expect(message.body.plainPartPath, '1');
     expect(message.body.htmlPartPath, '1');
+    expect(message.body.rtfPartPath, '1');
+    expect(message.body.rtfHtml, message.body.html);
   });
 
   test('only authored RTF colors are written into the formatted body', () {
@@ -293,20 +295,30 @@ void main() {
     expect(parsed.message!.attachments, isEmpty);
   });
 
-  test('declared HTML wins over an RTF alternative', () {
-    final parsed = _codec.parse(
-      eml(
-        mixed([
-          'Content-Type: text/html\r\n\r\n<p>Actual HTML</p>',
-          _rtf(r'{\rtf1\ansi Do not replace HTML}'),
-        ], type: 'alternative'),
-      ),
-    );
+  test(
+    'HTML remains the default and RTF is selectable as a separate projection',
+    () {
+      final parsed = _codec.parse(
+        eml(
+          mixed([
+            'Content-Type: text/html\r\n\r\n<p>Actual HTML</p>',
+            _rtf(
+              r'{\rtf1\ansi {\b Separate RTF} {\object hidden-OLE}{\pict hidden-image}}',
+            ),
+          ], type: 'alternative'),
+        ),
+      );
 
-    expect(parsed.status, MailParseStatus.complete);
-    expect(parsed.message!.body.html, '<p>Actual HTML</p>');
-    expect(parsed.message!.attachments.single.mediaType, 'text/rtf');
-  });
+      expect(parsed.status, MailParseStatus.complete);
+      final message = parsed.message!;
+      expect(message.body.html, '<p>Actual HTML</p>');
+      expect(message.body.htmlPartPath, '1.1');
+      expect(message.body.rtfPartPath, '1.2');
+      expect(message.body.rtfHtml, contains('<strong>Separate RTF</strong>'));
+      expect(message.body.rtfHtml, isNot(contains('hidden-')));
+      expect(message.attachments, isEmpty);
+    },
+  );
 
   test('named RTF remains a file even if there is no other body', () {
     final parsed = _codec.parse(

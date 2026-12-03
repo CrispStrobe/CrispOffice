@@ -4,6 +4,7 @@ import 'package:enough_mail/enough_mail.dart' as mail;
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import 'studio_mail_draft.dart';
+import 'studio_mail_rtf.dart';
 
 /// Leaves room for private Bcc headers and the providers' outer base64 request
 /// encoding beneath the default 32 MiB cloud request budget.
@@ -18,24 +19,49 @@ mail.MimeMessage buildStudioMailMessage(StudioMailDraft draft, String sender) {
   }
   final recipients = draft.recipients;
   final authored = draft.sender;
-  final html = draft.richBody?.html ?? _plainHtml(draft.body);
-  final builder = draft.attachments.isEmpty
-      ? mail.MessageBuilder.prepareMultipartAlternativeMessage()
-      : mail.MessageBuilder.prepareMultipartMixedMessage();
-  final body = draft.attachments.isEmpty
-      ? builder
-      : builder.addPart(mediaSubtype: mail.MediaSubtype.multipartAlternative);
-  // Set each child's encoding explicitly: the convenience constructor's
-  // transferEncoding does not propagate into addTextPlain/addTextHtml.
-  body
-    ..addTextPlain(
+  final plainOnly = draft.format == MailComposeFormat.plain;
+  final builder = draft.attachments.isNotEmpty
+      ? mail.MessageBuilder.prepareMultipartMixedMessage()
+      : plainOnly
+      ? mail.MessageBuilder(
+          text: draft.body,
+          transferEncoding: mail.TransferEncoding.quotedPrintable,
+          characterSet: mail.CharacterSet.utf8,
+          contentType: mail.ContentTypeHeader.from(
+            mail.MediaSubtype.textPlain.mediaType,
+            charset: 'utf-8',
+          ),
+        )
+      : mail.MessageBuilder.prepareMultipartAlternativeMessage();
+  if (plainOnly) {
+    if (draft.attachments.isNotEmpty) {
+      builder.addTextPlain(
+        draft.body,
+        transferEncoding: mail.TransferEncoding.quotedPrintable,
+      );
+    }
+  } else {
+    final body = draft.attachments.isEmpty
+        ? builder
+        : builder.addPart(mediaSubtype: mail.MediaSubtype.multipartAlternative);
+    // Each child's encoding must be set explicitly.
+    body.addTextPlain(
       draft.body,
       transferEncoding: mail.TransferEncoding.quotedPrintable,
-    )
-    ..addTextHtml(
-      html,
+    );
+    if (draft.format == MailComposeFormat.rtf) {
+      body.addText(
+        writeStudioMailRtf(draft.body, draft.richBody),
+        mediaType: mail.MediaType.fromText('text/rtf'),
+        characterSet: mail.CharacterSet.ascii,
+        transferEncoding: mail.TransferEncoding.quotedPrintable,
+      );
+    }
+    body.addTextHtml(
+      draft.richBody?.html ?? _plainHtml(draft.body),
       transferEncoding: mail.TransferEncoding.quotedPrintable,
     );
+  }
   builder
     ..from = <mail.MailAddress>[
       mail.MailAddress(

@@ -7,7 +7,12 @@ final _rtfCodePage = RegExp(
 extension _RtfFallback on _Reader {
   _Body withRtfFallback(_Body body) {
     final rtf = rtfBody;
-    if (rtf == null || body.html != null) return body;
+    if (rtf == null || (body.html != null && !rtfBodyIsAlternative))
+      return body;
+    final hasHtml = body.html != null;
+    // The chosen HTML body retains precedence. A genuine RTF alternative
+    // remains separately selectable, including when both parts are present.
+    if (hasHtml) attachments.remove(rtf);
     currentPath = rtf.partPath;
     try {
       if (rtf.observedSize > wordRtfInputLimit) {
@@ -17,10 +22,12 @@ extension _RtfFallback on _Reader {
       final firstGroup = source.indexOf('{', 1);
       final header = firstGroup < 0 ? source : source.substring(0, firstGroup);
       if (_rtfCodePage.allMatches(header).any((match) => match[1] != '1252')) {
-        note(
-          MailDiagnosticCode.unsupportedCharset,
-          'The RTF body uses an unsupported character set and remains an attachment.',
-        );
+        if (!hasHtml) {
+          note(
+            MailDiagnosticCode.unsupportedCharset,
+            'The RTF body uses an unsupported character set and remains an attachment.',
+          );
+        }
         return body;
       }
       final blocks = readWordRtf(source, preserveTables: true);
@@ -34,26 +41,33 @@ extension _RtfFallback on _Reader {
       final writer = _RtfBodyWriter(
         bytesRemaining: remaining,
         nodesRemaining: budget.maxHtmlNodes,
-        includePlain: body.plain == null,
+        includePlain: body.plain == null && !hasHtml,
       );
       writer.write(blocks, cancellation);
-      attachments.remove(rtf);
+      if (!hasHtml) attachments.remove(rtf);
+      final projected = writer.html.toString();
       return _Body(
-        plain: body.plain ?? writer.plain.toString(),
-        plainPath: body.plainPath ?? rtf.partPath,
-        html: writer.html.toString(),
-        htmlPath: rtf.partPath,
+        plain: body.plain ?? (hasHtml ? null : writer.plain.toString()),
+        plainPath: body.plainPath ?? (hasHtml ? null : rtf.partPath),
+        html: body.html ?? projected,
+        htmlPath: body.htmlPath ?? rtf.partPath,
+        rtfHtml: projected,
+        rtfPartPath: rtf.partPath,
       );
     } on _RtfProjectionLimit {
-      note(
-        MailDiagnosticCode.renderLimit,
-        'The RTF body exceeds the display limits and remains an attachment.',
-      );
+      if (!hasHtml) {
+        note(
+          MailDiagnosticCode.renderLimit,
+          'The RTF body exceeds the display limits and remains an attachment.',
+        );
+      }
     } on FormatException {
-      note(
-        MailDiagnosticCode.malformedMime,
-        'The RTF body could not be displayed and remains an attachment.',
-      );
+      if (!hasHtml) {
+        note(
+          MailDiagnosticCode.malformedMime,
+          'The RTF body could not be displayed and remains an attachment.',
+        );
+      }
     }
     return body;
   }
@@ -218,10 +232,13 @@ final class _RtfBodyWriter {
     ];
     final color = props.color;
     final highlight = props.highlight;
+    final size = props.fontSizeHalfPoints;
     final style = [
       if (props.explicitProperties.contains('color') &&
           _rgbPattern.hasMatch(color))
         'color:#$color',
+      if (size != 22 && size >= 16 && size <= 144)
+        'font-size:${size ~/ 2}${size.isOdd ? '.5' : ''}pt',
       if (highlight != null && _rgbPattern.hasMatch(highlight))
         'background-color:#$highlight',
     ];

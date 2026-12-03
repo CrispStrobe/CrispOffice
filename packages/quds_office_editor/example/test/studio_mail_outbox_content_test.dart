@@ -77,6 +77,65 @@ void _refused(MailOutboxEntry entry) => expect(
 );
 
 void main() {
+  test('selected plain, RTF, and HTML formats produce editable MIME', () {
+    const words = 'Grüße — مرحبا — 🧪';
+    final rich = MailComposeBody(
+      paragraphs: [
+        MailComposeParagraph(
+          runs: [
+            MailComposeRun(
+              text: words,
+              colorRgb: 0xa22523,
+              fontSizeHalfPoints: 28,
+            ),
+          ],
+        ),
+      ],
+    );
+    for (final attachments in [
+      const StudioMailAttachments.empty(),
+      StudioMailAttachments.from([
+        StudioMailAttachment(
+          name: 'data.bin',
+          bytes: Uint8List.fromList([0, 1, 200]),
+          mediaType: 'application/octet-stream',
+        ),
+      ]),
+    ]) {
+      for (final format in MailComposeFormat.values) {
+        final draft = StudioMailDraft(
+          to: _recipient,
+          subject: 'Format',
+          body: words,
+          richBody: format == MailComposeFormat.plain ? null : rich,
+          format: format,
+          attachments: attachments,
+        );
+        final entry = _entry(draft);
+        final wire = ascii.decode(entry.prepared.wire.bytes);
+        expect(wire.contains('text/html'), format != MailComposeFormat.plain);
+        expect(wire.contains('text/rtf'), format == MailComposeFormat.rtf);
+        final projection = StudioMailOutboxContent.fromEntry(entry);
+        expect(projection.draft.body, words);
+        expect(projection.draft.format, format);
+        expect(projection.draft.richBody, draft.richBody);
+        expect(
+          projection.draft.attachments.items.length,
+          attachments.items.length,
+        );
+        if (format == MailComposeFormat.rtf) {
+          expect(wire, contains(r'\u'));
+          _refused(
+            _entry(
+              draft,
+              mutate: (wire) => wire.replaceFirst(r'\red162', r'\red163'),
+            ),
+          );
+        }
+      }
+    }
+  });
+
   test(
     'generated Unicode message retains complete content, threading and hidden recipients',
     () {
@@ -326,23 +385,27 @@ void main() {
     },
   );
 
-  test('sender names are retained while mismatches and named recipients are refused', () {
-    _refused(_entry(_draft, sender: 'other@example.test'));
-    final named = StudioMailOutboxContent.fromEntry(
-      _entry(
-        _draft,
-        mutate: (wire) => wire.replaceFirst(_sender, 'Named Writer <$_sender>'),
-      ),
-    );
-    expect(named.draft.sender?.displayName, 'Named Writer');
-    _refused(
-      _entry(
-        _draft,
-        mutate: (wire) =>
-            wire.replaceFirst(_recipient, 'Named Reader <$_recipient>'),
-      ),
-    );
-  });
+  test(
+    'sender names are retained while mismatches and named recipients are refused',
+    () {
+      _refused(_entry(_draft, sender: 'other@example.test'));
+      final named = StudioMailOutboxContent.fromEntry(
+        _entry(
+          _draft,
+          mutate: (wire) =>
+              wire.replaceFirst(_sender, 'Named Writer <$_sender>'),
+        ),
+      );
+      expect(named.draft.sender?.displayName, 'Named Writer');
+      _refused(
+        _entry(
+          _draft,
+          mutate: (wire) =>
+              wire.replaceFirst(_recipient, 'Named Reader <$_recipient>'),
+        ),
+      );
+    },
+  );
 
   test(
     'visible recipients must exactly occupy the ordered envelope prefix',

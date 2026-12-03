@@ -449,6 +449,7 @@ final class SqliteStudioMailDraftStore
         cc: draft.cc,
         bcc: draft.bcc,
         submissionUncertain: uncertain,
+        format: draft.format,
       ),
     );
   }
@@ -942,6 +943,7 @@ final class SqliteStudioMailDraftStore
         subject: envelope.subject,
         body: stored.body.plainText ?? '',
         richBody: richBody,
+        format: editor.format,
         sender: sender,
         thread: thread,
         attachments: StudioMailAttachments.from([

@@ -198,7 +198,7 @@ void main() {
     );
   });
 
-  test('fixed inherited blue does not admit arbitrary CSS color values', () {
+  test('colors and sizes use bounded canonical CSS', () {
     final body = MailComposeBody(
       paragraphs: [
         MailComposeParagraph(
@@ -206,7 +206,19 @@ void main() {
         ),
       ],
     );
-    for (final color in ['#FF0000', 'red', 'rgb(5,99,193)', 'var(--private)']) {
+    final red = MailComposeBody.fromHtml(
+      body.html.replaceAll('#0563C1', '#A22523'),
+    );
+    expect(red.paragraphs.single.runs.single.colorRgb, 0xa22523);
+    final sized = MailComposeBody.fromHtml(
+      red.html.replaceAll('#A22523', '#A22523;font-size:14.5pt'),
+    );
+    expect(sized.paragraphs.single.runs.single.fontSizeHalfPoints, 29);
+    expect(
+      () => MailComposeBody.fromHtml(sized.html.replaceAll('14.5pt', '99pt')),
+      throwsFormatException,
+    );
+    for (final color in ['#a22523', 'red', 'rgb(5,99,193)', 'var(--private)']) {
       expect(
         () => MailComposeBody.fromHtml(body.html.replaceAll('#0563C1', color)),
         throwsFormatException,

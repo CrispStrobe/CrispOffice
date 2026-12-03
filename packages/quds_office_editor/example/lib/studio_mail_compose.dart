@@ -27,6 +27,7 @@ import 'studio_mail_outbox_strings.dart';
 import 'studio_mail_pasteboard.dart';
 import 'studio_mail_rich_body.dart';
 import 'studio_mail_rich_strings.dart';
+import 'studio_mail_rtf.dart';
 import 'studio_mail_reader_labels.dart';
 import 'studio_mail_strings.dart';
 import 'studio_mail_threading.dart';
@@ -41,6 +42,8 @@ typedef _MailToolbarState = ({
   bool italic,
   bool underline,
   bool strike,
+  String color,
+  int fontSize,
   WmlJustification alignment,
   bool? rightToLeft,
   bool canUndo,
@@ -49,6 +52,7 @@ typedef _MailToolbarState = ({
 
 typedef _MailEditState = ({
   int body,
+  MailComposeFormat? format,
   String to,
   String cc,
   String bcc,
@@ -186,6 +190,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   bool _bodyUnsupported = false;
   bool _initialBodyConflict = false;
   bool _editingLink = false;
+  bool _changingFormat = false;
+  MailComposeFormat? _format;
   String? _richFeedback;
   _MailToolbarState? _lastToolbarState;
   bool _toolbarRefreshPending = false;
@@ -202,10 +208,14 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     _sender = widget.initialDraft?.sender;
     _thread = widget.initialDraft?.thread ?? const StudioMailThread.empty();
     _subject = TextEditingController(text: widget.initialDraft?.subject ?? '');
+    _format = widget.initialDraft?.format;
     final richBody = widget.initialDraft?.richBody;
     _initialBodyConflict =
         richBody != null && richBody.plainText != widget.initialDraft!.body;
-    final document = richBody == null || _initialBodyConflict
+    final document =
+        richBody == null ||
+            _initialBodyConflict ||
+            _format == MailComposeFormat.plain
         ? studioMailPlainDocument(widget.initialDraft?.body ?? '')
         : studioMailDocumentFromRichBody(richBody);
     for (final section in document.sections) {
@@ -284,28 +294,33 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     if (_initialBodyConflict) throw const FormatException();
     // Validate the Word structure before taking its text. The optional
     // converter keeps legacy plain drafts outside rich-only HTML/run limits.
-    final body = studioMailOptionalRichBodyFromDocument(_body.document);
+    final body = _format == MailComposeFormat.plain
+        ? null
+        : studioMailOptionalRichBodyFromDocument(_body.document);
+    final plainText =
+        body?.plainText ??
+        _body.document.paragraphs.map((paragraph) => paragraph.text).join('\n');
     return StudioMailDraft(
       to: _to.text,
       cc: _cc.text,
       bcc: _bcc.text,
       subject: _subject.text,
-      body:
-          body?.plainText ??
-          _body.document.paragraphs
-              .map((paragraph) => paragraph.text)
-              .join('\n'),
+      body: plainText,
       richBody: body,
+      format: _format,
       sender: _sender,
       thread: _thread,
       attachments: _attachments,
     );
   }
 
-  StudioMailDraft? _snapshotOrReport() {
+  StudioMailDraft? _snapshotOrReport({bool validateTransport = false}) {
     try {
       final draft = _snapshot();
       if (!draft.hasConsistentBody) throw const FormatException();
+      if (validateTransport && draft.format == MailComposeFormat.rtf) {
+        writeStudioMailRtf(draft.body, draft.richBody);
+      }
       if (_bodyUnsupported) {
         setState(() {
           _bodyUnsupported = false;
@@ -327,6 +342,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
 
   _MailEditState get _editState => (
     body: _body.contentRevision,
+    format: _format,
     to: _to.text,
     cc: _cc.text,
     bcc: _bcc.text,
@@ -468,7 +484,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     _body.commitPendingEdits();
     _edited();
     FocusScope.of(context).unfocus();
-    final snapshot = _snapshotOrReport();
+    final snapshot = _snapshotOrReport(validateTransport: send);
     if (snapshot == null) return;
     if (send) {
       final problem = snapshot.problem;
@@ -500,7 +516,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       setState(() => _finishing = false);
       return;
     }
-    final finalSnapshot = _snapshotOrReport();
+    final finalSnapshot = _snapshotOrReport(validateTransport: send);
     if (finalSnapshot == null) {
       setState(() => _finishing = false);
       return;
@@ -1012,7 +1028,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       !_recoveringCache &&
       !_initialToolsPending &&
       !_editingTools &&
-      !_editingLink;
+      !_editingLink &&
+      !_changingFormat;
 
   _MailToolbarState get _toolbarState {
     final run = _body.activeRunProps;
@@ -1022,6 +1039,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       italic: run.italic,
       underline: run.underline != WmlUnderline.none,
       strike: run.strike,
+      color: run.color,
+      fontSize: run.fontSizeHalfPoints,
       alignment: paragraph.justification,
       rightToLeft: paragraph.rightToLeft,
       canUndo: _body.canUndo,
@@ -1138,10 +1157,11 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       if (!current()) return;
       if (items.isEmpty) {
         await _body.pasteFromClipboard(
-          mode: keepTextOnly
+          mode: keepTextOnly || _format == MailComposeFormat.plain
               ? OfficePasteMode.keepTextOnly
               : OfficePasteMode.keepSource,
           isCurrent: current,
+          preparePayload: studioMailClipboardPayload,
         );
         return;
       }
@@ -1158,6 +1178,81 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     } on Object {
       if (mounted && widget.from == owner) {
         setState(() => _richFeedback = widget.strings.mailRichUnsupported);
+      }
+    }
+  }
+
+  String _formatLabel(MailComposeFormat format) => switch (format) {
+    MailComposeFormat.plain => widget.strings.mailFormatPlain,
+    MailComposeFormat.rtf => widget.strings.mailFormatRtf,
+    MailComposeFormat.html => 'HTML',
+  };
+
+  Future<void> _selectFormat(MailComposeFormat format) async {
+    if (!_canFormatBody || _format == format) return;
+    if (format != MailComposeFormat.plain) {
+      setState(() => _format = format);
+      _edited();
+      _bodyFocus.requestFocus();
+      return;
+    }
+
+    _body.commitPendingEdits();
+    final WmlDocument document = _body.document;
+    try {
+      if (studioMailOptionalRichBodyFromDocument(document) == null) {
+        setState(() => _format = format);
+        _edited();
+        _bodyFocus.requestFocus();
+        return;
+      }
+    } on FormatException {
+      // Switching to a text-only body can also recover unsupported styling.
+    }
+    final strings = widget.strings;
+    setState(() => _changingFormat = true);
+    try {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(strings.mailFormatToPlain),
+          content: Text(strings.mailFormatToPlainDetails),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(strings.mailFormatPlain),
+            ),
+          ],
+        ),
+      );
+      if (!mounted ||
+          accepted != true ||
+          !identical(document, _body.document)) {
+        return;
+      }
+      final plain = document.paragraphs
+          .map((paragraph) => paragraph.text)
+          .join('\n');
+      final replacement = studioMailPlainDocument(plain);
+      replacement.sections.single.margins = document.sections.first.margins;
+      setState(() {
+        _format = format;
+        _bodyUnsupported = false;
+        if (_problem == StudioMailDraftProblem.body) _problem = null;
+      });
+      _body.document = replacement;
+      _body.commands.clear();
+      _body.relayout();
+      _focusBody();
+      _edited();
+    } finally {
+      if (mounted) {
+        setState(() => _changingFormat = false);
+        _bodyFocus.requestFocus();
       }
     }
   }
@@ -1188,90 +1283,188 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       WmlJustification.justify: strings.mailRichJustify,
     };
     return [
-      button(
-        'studio-mail-bold',
-        strings.mailRichBold,
-        Icons.format_bold,
-        () => _formatRun((props) => props.bold = !run.bold),
-        selected: run.bold,
-      ),
-      button(
-        'studio-mail-italic',
-        strings.mailRichItalic,
-        Icons.format_italic,
-        () => _formatRun((props) => props.italic = !run.italic),
-        selected: run.italic,
-      ),
-      button(
-        'studio-mail-underline',
-        strings.mailRichUnderline,
-        Icons.format_underline,
-        () => _formatRun(
-          (props) => props.underline = run.underline == WmlUnderline.none
-              ? WmlUnderline.single
-              : WmlUnderline.none,
-        ),
-        selected: run.underline != WmlUnderline.none,
-      ),
-      button(
-        'studio-mail-strike',
-        strings.mailRichStrike,
-        Icons.format_strikethrough,
-        () => _formatRun((props) => props.strike = !run.strike),
-        selected: run.strike,
-      ),
-      PopupMenuButton<WmlJustification>(
-        key: const ValueKey('studio-mail-alignment'),
+      PopupMenuButton<MailComposeFormat>(
+        key: const ValueKey('studio-mail-body-format'),
+        tooltip: strings.mailComposeFormat,
         style: _compactButtonStyle,
-        tooltip: strings.mailRichAlignment,
+        initialValue: _format ?? MailComposeFormat.html,
         enabled: _canFormatBody,
-        icon: Icon(switch (paragraph.justification) {
-          WmlJustification.center => Icons.format_align_center,
-          WmlJustification.right => Icons.format_align_right,
-          WmlJustification.justify => Icons.format_align_justify,
-          _ => Icons.format_align_left,
-        }),
-        onSelected: (alignment) => _formatBody(
-          () => _body.applyParagraphFormat((props) {
-            props.justification = alignment;
-            props.explicitJustification = true;
-          }),
-        ),
+        onSelected: _selectFormat,
         itemBuilder: (_) => [
-          for (final entry in alignments.entries)
+          for (final format in MailComposeFormat.values)
             CheckedPopupMenuItem(
-              value: entry.key,
-              checked: paragraph.justification == entry.key,
-              child: Text(entry.value),
+              value: format,
+              checked: format == (_format ?? MailComposeFormat.html),
+              child: Text(_formatLabel(format)),
             ),
         ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(switch (_format) {
+                MailComposeFormat.plain => strings.mailFormatPlain,
+                MailComposeFormat.rtf => 'RTF',
+                MailComposeFormat.html || null => 'HTML',
+              }),
+              const Icon(Icons.arrow_drop_down, size: 18),
+            ],
+          ),
+        ),
       ),
-      button(
-        'studio-mail-paragraph-direction',
-        paragraph.rightToLeft == true
-            ? strings.mailRichLtr
-            : strings.mailRichRtl,
-        paragraph.rightToLeft == true
-            ? Icons.format_textdirection_r_to_l
-            : Icons.format_textdirection_l_to_r,
-        () => _body.applyParagraphFormat((props) {
-          final rtl = paragraph.rightToLeft != true;
-          props.rightToLeft = rtl;
-          props.explicitJustification = true;
-          if (rtl && props.justification == WmlJustification.left) {
-            props.justification = WmlJustification.right;
-          } else if (!rtl && props.justification == WmlJustification.right) {
-            props.justification = WmlJustification.left;
-          }
-        }),
-        selected: paragraph.rightToLeft == true,
-      ),
-      IconButton(
-        key: const ValueKey('studio-mail-add-link'),
-        tooltip: strings.mailRichLink,
-        icon: const Icon(Icons.link),
-        onPressed: _canFormatBody ? _addLink : null,
-      ),
+      if (_format != MailComposeFormat.plain) ...[
+        button(
+          'studio-mail-bold',
+          strings.mailRichBold,
+          Icons.format_bold,
+          () => _formatRun((props) => props.bold = !run.bold),
+          selected: run.bold,
+        ),
+        button(
+          'studio-mail-italic',
+          strings.mailRichItalic,
+          Icons.format_italic,
+          () => _formatRun((props) => props.italic = !run.italic),
+          selected: run.italic,
+        ),
+        button(
+          'studio-mail-underline',
+          strings.mailRichUnderline,
+          Icons.format_underline,
+          () => _formatRun(
+            (props) => props.underline = run.underline == WmlUnderline.none
+                ? WmlUnderline.single
+                : WmlUnderline.none,
+          ),
+          selected: run.underline != WmlUnderline.none,
+        ),
+        button(
+          'studio-mail-strike',
+          strings.mailRichStrike,
+          Icons.format_strikethrough,
+          () => _formatRun((props) => props.strike = !run.strike),
+          selected: run.strike,
+        ),
+        PopupMenuButton<int>(
+          key: const ValueKey('studio-mail-font-color'),
+          tooltip: strings.mailRichColor,
+          style: _compactButtonStyle,
+          enabled: _canFormatBody,
+          icon: Icon(
+            Icons.format_color_text,
+            color: run.color == '000000'
+                ? null
+                : Color(0xff000000 | (int.tryParse(run.color, radix: 16) ?? 0)),
+          ),
+          onSelected: (color) => _formatBody(
+            () =>
+                _formatRun((props) => props.color = studioMailHexColor(color)),
+          ),
+          itemBuilder: (_) => [
+            for (final rgb in const [
+              0x000000,
+              0x0563c1,
+              0xa22523,
+              0x226433,
+              0x694098,
+              0xba5000,
+              0x287a83,
+              0x666666,
+            ])
+              CheckedPopupMenuItem(
+                value: rgb,
+                checked: run.color == studioMailHexColor(rgb),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.circle,
+                      size: 14,
+                      color: Color(0xff000000 | rgb),
+                    ),
+                    const SizedBox(width: 8),
+                    Text('#${studioMailHexColor(rgb)}'),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        PopupMenuButton<int>(
+          key: const ValueKey('studio-mail-font-size'),
+          tooltip: strings.mailRichFontSize,
+          style: _compactButtonStyle,
+          enabled: _canFormatBody,
+          onSelected: (size) => _formatBody(
+            () => _formatRun((props) => props.fontSizeHalfPoints = size),
+          ),
+          itemBuilder: (_) => [
+            for (final size in const [8, 9, 10, 11, 12, 14, 16, 18, 24, 36])
+              CheckedPopupMenuItem(
+                value: size * 2,
+                checked: run.fontSizeHalfPoints == size * 2,
+                child: Text('$size pt'),
+              ),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
+              '${run.fontSizeHalfPoints ~/ 2}${run.fontSizeHalfPoints.isOdd ? '.5' : ''} pt',
+            ),
+          ),
+        ),
+        PopupMenuButton<WmlJustification>(
+          key: const ValueKey('studio-mail-alignment'),
+          style: _compactButtonStyle,
+          tooltip: strings.mailRichAlignment,
+          enabled: _canFormatBody,
+          icon: Icon(switch (paragraph.justification) {
+            WmlJustification.center => Icons.format_align_center,
+            WmlJustification.right => Icons.format_align_right,
+            WmlJustification.justify => Icons.format_align_justify,
+            _ => Icons.format_align_left,
+          }),
+          onSelected: (alignment) => _formatBody(
+            () => _body.applyParagraphFormat((props) {
+              props.justification = alignment;
+              props.explicitJustification = true;
+            }),
+          ),
+          itemBuilder: (_) => [
+            for (final entry in alignments.entries)
+              CheckedPopupMenuItem(
+                value: entry.key,
+                checked: paragraph.justification == entry.key,
+                child: Text(entry.value),
+              ),
+          ],
+        ),
+        button(
+          'studio-mail-paragraph-direction',
+          paragraph.rightToLeft == true
+              ? strings.mailRichLtr
+              : strings.mailRichRtl,
+          paragraph.rightToLeft == true
+              ? Icons.format_textdirection_r_to_l
+              : Icons.format_textdirection_l_to_r,
+          () => _body.applyParagraphFormat((props) {
+            final rtl = paragraph.rightToLeft != true;
+            props.rightToLeft = rtl;
+            props.explicitJustification = true;
+            if (rtl && props.justification == WmlJustification.left) {
+              props.justification = WmlJustification.right;
+            } else if (!rtl && props.justification == WmlJustification.right) {
+              props.justification = WmlJustification.left;
+            }
+          }),
+          selected: paragraph.rightToLeft == true,
+        ),
+        IconButton(
+          key: const ValueKey('studio-mail-add-link'),
+          tooltip: strings.mailRichLink,
+          icon: const Icon(Icons.link),
+          onPressed: _canFormatBody ? _addLink : null,
+        ),
+      ],
       button(
         'studio-mail-undo',
         strings.mailRichUndo,
@@ -1455,7 +1648,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       try {
         // Replace the complete document so only the selected template's
         // supported formatting survives, without old links or undo history.
-        final document = prepared.richBody == null
+        final document =
+            prepared.richBody == null || _format == MailComposeFormat.plain
             ? studioMailPlainDocument(prepared.body)
             : studioMailDocumentFromRichBody(prepared.richBody!);
         for (final section in document.sections) {
@@ -1860,7 +2054,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         suffixIcon: suffix,
-        suffixIconConstraints: const BoxConstraints(minHeight: 30, minWidth: 42),
+        suffixIconConstraints: const BoxConstraints(
+          minHeight: 30,
+          minWidth: 42,
+        ),
       );
       return row(
         label,
@@ -1878,6 +2075,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
               ),
       );
     }
+
     final info = '${strings.mailRecipientListHint}\n\n${strings.mailRichHelp}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
