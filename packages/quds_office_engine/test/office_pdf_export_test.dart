@@ -4861,6 +4861,55 @@ void main() {
     );
   });
 
+  test('a rotated blank style preserves a cached Calibri print row', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="30"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" textRotation="90"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..importRowHeight(
+        1,
+        SmlWorksheet.rowHeightFromExcel(15.75),
+        automatic: true,
+      );
+    sheet.row(1).nativeLayout = (
+      styleIndex: null,
+      customFormat: false,
+      thickTop: false,
+      thickBottom: true,
+    );
+    sheet.cellA1('A1').value = 'X';
+    sheet.cellA1('A2').value = 'Y';
+    sheet.cellA1('A3').value = 'Z';
+    sheet.cellA1('B2')
+      ..styleIndex = 1
+      ..fontSize = 30;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final marks = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark,
+    };
+    expect(marks['Z']!.y - marks['Y']!.y, closeTo(15, .001));
+  });
+
   test('wide landscape fit uses the inherited Arial row pitch', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

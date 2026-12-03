@@ -2535,7 +2535,9 @@ abstract final class OfficePdfExport {
                 (!cell.hasContent &&
                     stored == 15.75 &&
                     hasThickBorder &&
-                    setup.importedWithoutPageSetup) ||
+                    (setup.importedWithoutPageSetup ||
+                        (book.styles?.textRotationAt(cell.styleIndex) ?? 0) !=
+                            0)) ||
                 cell.fontSize <= 11 &&
                     (!cell.hasContent ||
                         (!wraps(cell, cell.asString) &&
@@ -5220,11 +5222,13 @@ abstract final class OfficePdfExport {
             // Formatting on empty cells and cells on other page bands counts.
             final double rowFontSize = authoredRows
                 ? sheet.rows[r]?.cells.values.fold<double>(0, (largest, cell) {
-                        // An oversized empty style can coexist with a
-                        // shorter inferred native grid. Its font does
-                        // not lift the baseline of visible cell text.
+                        // Keep the text baseline on its compact print row
+                        // beneath an oversized blank style or vertical merge.
                         if (native15PointCalibriGrid &&
-                            setup.importedWithoutPageSetup &&
+                            (setup.importedWithoutPageSetup ||
+                                (book.styles?.textRotationAt(cell.styleIndex) ??
+                                        0) !=
+                                    0) &&
                             cell.fontSize * scale > h) {
                           final merge = sheet.mergeAtRef(cell.ref);
                           if (!cell.hasContent ||
@@ -6641,18 +6645,20 @@ abstract final class OfficePdfExport {
                       stored.fontBold &&
                       spanW < 5 * size &&
                       styles?.bordersAt(stored.styleIndex)?.right != null;
+                  // Reserve the trailing print inset for slash-delimited
+                  // values. Comma-delimited lists use the ordinary fit width.
                   final unbrokenCalibriWrap =
                       native15PointCalibriGrid &&
                       scale == 1 &&
                       native &&
                       wrap &&
-                      !setup.importedWithoutPageSetup &&
                       textVertical == SmlVAlign.bottom &&
                       family == 'calibri' &&
                       stored.fontSize == 11 &&
                       spanW > 30 * size &&
                       rich.isEmpty &&
                       shown.text.contains('/') &&
+                      !shown.text.contains(',') &&
                       !shown.text.contains(' ') &&
                       !shown.text.contains('\n');
                   // A capped rich paragraph can wrap beyond its printed
