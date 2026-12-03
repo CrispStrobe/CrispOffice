@@ -13,6 +13,7 @@ import 'studio_mail_sync_strings.dart';
 import 'studio_mail_workspace_strings.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
+import 'studio_mail_offline_downloads.dart';
 
 typedef StudioMailSyncRun =
     Future<MailSyncRunReport> Function({
@@ -29,7 +30,8 @@ typedef StudioMailBodyDownloadRun =
 
 /// An explicit foreground sync controller and repository-only offline reader.
 /// The caller keeps ownership of both stores until this route has closed.
-/// Normal close cancels and drains operations and subscriptions before popping.
+/// Normal close drains dialog-owned operations and subscriptions. An account's
+/// explicit offline queue can continue while the dialog is closed.
 class StudioMailSyncDialog extends StatefulWidget {
   const StudioMailSyncDialog({
     super.key,
@@ -40,9 +42,10 @@ class StudioMailSyncDialog extends StatefulWidget {
     this.mailbox,
     this.run,
     this.download,
+    this.downloadQueue,
     this.supportsFolderAutoDownload = true,
   }) : assert((mailbox == null) == (run == null)),
-       assert(download == null || run != null);
+       assert((download == null && downloadQueue == null) || run != null);
 
   final StudioStrings strings;
   final StudioMailMailboxStore mailboxStore;
@@ -51,6 +54,7 @@ class StudioMailSyncDialog extends StatefulWidget {
   final MailMailbox? mailbox;
   final StudioMailSyncRun? run;
   final StudioMailBodyDownloadRun? download;
+  final StudioMailOfflineDownloads? downloadQueue;
   final bool supportsFolderAutoDownload;
 
   @override
@@ -77,6 +81,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
   MailCancellationSource? _downloadCancellation;
   MailBodyDownloadProgress? _downloadProgress;
   MailBodyDownloadReport? _downloadReport;
+  MailBodyDownloadReport? _observedQueueReport;
   List<MailHeaderRecord> _downloadHeaders = const [];
   bool _catalogBusy = true;
   bool _viewBusy = false;
@@ -97,17 +102,52 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
   bool get _current => mounted && !_closing && widget.isCurrent();
   bool get _running => _cancellation != null;
   bool get _downloading => _downloadCancellation != null;
-  bool get _working => _running || _downloading;
+  bool get _working =>
+      _running || _downloading || (widget.downloadQueue?.busy ?? false);
+  bool get _canStop =>
+      _running || _downloading || (widget.downloadQueue?.running ?? false);
+  bool get _supportsDownload =>
+      widget.downloadQueue != null || widget.download != null;
+  bool get _canDownload =>
+      widget.downloadQueue?.canEnqueue ?? widget.download != null;
   bool get _connected => widget.run != null && widget.mailbox != null;
 
   @override
   void initState() {
     super.initState();
+    widget.downloadQueue?.addListener(_downloadQueueChanged);
     unawaited(_work(_open));
+  }
+
+  void _downloadQueueChanged() {
+    if (!_current) return;
+    final report = widget.downloadQueue?.report;
+    final mailbox = _mailbox?.id;
+    final generation = _viewGeneration;
+    final selected = _selected?.id.value;
+    final completed =
+        report != null &&
+        report.mailbox == mailbox &&
+        !identical(report, _observedQueueReport);
+    setState(() => _observedQueueReport = report);
+    if (completed && mailbox != null) {
+      unawaited(
+        _work(() async {
+          if (_missingBody &&
+              selected != null &&
+              _selected?.id.value == selected &&
+              _viewCurrent(mailbox, generation)) {
+            await _openMessage(selected);
+          }
+          await _loadCoverage(mailbox, generation);
+        }),
+      );
+    }
   }
 
   @override
   void dispose() {
+    widget.downloadQueue?.removeListener(_downloadQueueChanged);
     _closing = true;
     _viewGeneration++;
     _bodyGeneration++;
@@ -509,7 +549,11 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
   }
 
   void _stop() {
-    if (!_current || !_working) return;
+    if (!_current || !_canStop) return;
+    if (widget.downloadQueue case final queue? when queue.running) {
+      unawaited(queue.stop());
+      return;
+    }
     _cancellation?.cancel();
     _downloadCancellation?.cancel();
     setState(() => _stopping = true);
@@ -534,7 +578,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
     final view = _view;
     if (!_current ||
         !_connected ||
-        run == null ||
+        !_canDownload ||
         mailbox == null ||
         view == null ||
         _working ||
@@ -553,6 +597,18 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
           : view.headers,
     );
     if (headers.isEmpty || headers.length > _pageSize) return;
+    if (widget.downloadQueue case final queue?) {
+      try {
+        setState(() => _error = null);
+        await queue.enqueue(mailbox, headers);
+      } on Object {
+        if (_current) {
+          setState(() => _error = widget.strings.mailDownloadFailed);
+        }
+      }
+      return;
+    }
+
     final cancellation = MailCancellationSource();
     final generation = _viewGeneration;
     final selectedId = _selected?.id.value;
@@ -568,7 +624,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
       _error = null;
     });
     try {
-      final report = await run(
+      final report = await run!(
         headers: headers,
         cancellation: cancellation.token,
         onProgress: (progress) {
@@ -681,7 +737,7 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
   }
 
   String? get _downloadReportText {
-    final report = _downloadReport;
+    final report = widget.downloadQueue?.report ?? _downloadReport;
     if (report == null) return null;
     return switch (report.status) {
       MailBodyDownloadStatus.completed => widget.strings.mailDownloadFinished,
@@ -690,18 +746,22 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
         report.problem?.code == MailProblemCode.staleOperation
             ? widget.strings.mailDownloadConflict
             : widget.strings.mailDownloadCancelled,
-      MailBodyDownloadStatus.failed => switch (report.problem?.code) {
-        MailProblemCode.authenticationRequired ||
-        MailProblemCode.permissionDenied =>
-          widget.strings.mailDownloadAuthentication,
-        MailProblemCode.conflict ||
-        MailProblemCode.staleOperation => widget.strings.mailDownloadConflict,
-        MailProblemCode.quotaExceeded => widget.strings.mailDownloadQuota,
-        MailProblemCode.unsupported => widget.strings.mailDownloadUnsupported,
-        _ => widget.strings.mailDownloadFailed,
-      },
+      MailBodyDownloadStatus.failed => _downloadFailureText(
+        report.problem?.code,
+      ),
     };
   }
+
+  String _downloadFailureText(MailProblemCode? code) => switch (code) {
+    MailProblemCode.authenticationRequired ||
+    MailProblemCode.permissionDenied =>
+      widget.strings.mailDownloadAuthentication,
+    MailProblemCode.conflict ||
+    MailProblemCode.staleOperation => widget.strings.mailDownloadConflict,
+    MailProblemCode.quotaExceeded => widget.strings.mailDownloadQuota,
+    MailProblemCode.unsupported => widget.strings.mailDownloadUnsupported,
+    _ => widget.strings.mailDownloadFailed,
+  };
 
   // Keep visible names and mailbox addresses searchable in every header group.
   // Callers supply only From, To and Cc, never private envelope recipients.
@@ -772,11 +832,16 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                     : _error ?? widget.strings.mailSyncChooseMessage,
                 key: const ValueKey('studio-mail-sync-message-state'),
               ),
-              if (_missingBody && widget.download != null) ...[
+              if (_missingBody && _supportsDownload) ...[
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   key: const ValueKey('studio-mail-download-message'),
-                  onPressed: !_current || _working || _bodyBusy || _viewFailed
+                  onPressed:
+                      !_current ||
+                          !_canDownload ||
+                          _working ||
+                          _bodyBusy ||
+                          _viewFailed
                       ? null
                       : () => unawaited(
                           _work(() => _download(selectedOnly: true)),
@@ -850,9 +915,13 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                       ? strings.mailSyncForeground
                       : strings.mailSyncReconnect,
                 ),
-                if (widget.download != null) ...[
+                if (_supportsDownload) ...[
                   const SizedBox(height: 12),
                   Text(strings.mailDownloadScope),
+                  if (widget.downloadQueue != null) ...[
+                    const SizedBox(height: 12),
+                    Text(strings.mailDownloadBackground),
+                  ],
                 ],
               ],
             ),
@@ -873,10 +942,13 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
     final view = _view;
     final progress = _progress;
     final reportText = _reportText;
-    final downloadProgress = _downloadProgress;
+    final downloadProgress =
+        widget.downloadQueue?.progress ?? _downloadProgress;
     final downloadReportText = _downloadReportText;
+    final queueProblem = widget.downloadQueue?.problem;
     final error =
         _error ??
+        (queueProblem == null ? null : _downloadFailureText(queueProblem)) ??
         (_catalogFailed || _viewFailed
             ? widget.strings.mailSyncReadFailed
             : null);
@@ -915,6 +987,10 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
           ),
         if (reportText != null)
           Text(reportText, key: const ValueKey('studio-mail-sync-result')),
+        if (downloadProgress != null &&
+            widget.downloadQueue != null &&
+            downloadProgress.mailbox != _mailbox?.id)
+          Text(widget.strings.mailDownloadOtherFolder),
         if (downloadProgress != null)
           Text(
             widget.strings.mailDownloadProgress(
@@ -1089,7 +1165,8 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                                     key: const ValueKey(
                                       'studio-mail-sync-stop',
                                     ),
-                                    onPressed: !_current || _stopping
+                                    onPressed:
+                                        !_current || !_canStop || _stopping
                                         ? null
                                         : _stop,
                                     icon: const Icon(Icons.stop),
@@ -1121,13 +1198,38 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
                                                     .mailSyncCheckChanges,
                                         ),
                                       ),
-                                      if (widget.download != null)
+                                      if (widget.downloadQueue case final queue?
+                                          when queue.canResume) ...[
+                                        OutlinedButton.icon(
+                                          key: const ValueKey(
+                                            'studio-mail-download-resume',
+                                          ),
+                                          onPressed: !_current
+                                              ? null
+                                              : () => unawaited(queue.resume()),
+                                          icon: const Icon(Icons.play_arrow),
+                                          label: Text(
+                                            widget.strings.mailDownloadResume,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          key: const ValueKey(
+                                            'studio-mail-download-discard',
+                                          ),
+                                          onPressed: !_current
+                                              ? null
+                                              : () => unawaited(queue.stop()),
+                                          tooltip: widget.strings.mailSyncStop,
+                                          icon: const Icon(Icons.stop),
+                                        ),
+                                      ] else if (_supportsDownload)
                                         OutlinedButton.icon(
                                           key: const ValueKey(
                                             'studio-mail-download-page',
                                           ),
                                           onPressed:
                                               !_current ||
+                                                  !_canDownload ||
                                                   _viewBusy ||
                                                   _bodyBusy ||
                                                   _viewFailed ||

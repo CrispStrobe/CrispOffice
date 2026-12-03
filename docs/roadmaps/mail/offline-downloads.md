@@ -16,10 +16,11 @@ Microsoft 365 share the same download runner and owned local cache.
    **Download this message** when the selected message has no offline copy.
    The **About offline mail** button explains the scope, limits and how to
    continue.
-3. Read the downloaded, already saved and remaining counts. **Stop** pauses
-   safely. **Esc** does the same as Close and waits for active work to stop.
-   Completed transactions remain saved. Starting a download again skips
-   existing copies.
+3. Read the downloaded, already saved and remaining counts. Close the dialog
+   or press **Esc** to return to the mailbox while explicit downloads continue.
+   Each account keeps one pending page or message. **Stop** removes the pending
+   request and keeps saved messages. **Resume download** retries a paused
+   request. A reconnect or restart resumes saved requests after sign-in.
 4. Open **Offline settings and storage** for the selected account's copy
    policy and storage caps. From **Cached mail**, existing downloaded bodies
    and attachments remain accessible without credentials or a provider.
@@ -69,6 +70,12 @@ bounded UID ranges, including empty ranges in sparse folders. The transport
 checks UIDVALIDITY before reading bodies and reconciles a changed generation
 through the existing sync store. Recent IMAP messages still get the normal
 saved-window prefetch when opening or refreshing a folder.
+
+Explicit requests save only the account, synchronized folder and bounded
+list of local message IDs. On resume, the app resolves those IDs in the
+current synchronized membership and skips intact cached bodies. The
+connected account owns the read connection and the job. A stopped request
+cannot save a late response.
 
 ## Bounded and recoverable behavior
 
@@ -135,9 +142,8 @@ items:
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Continue explicit page downloads after the dialog closes and persist their queue across restart. Surface automatic
-   body-download coverage and backoff in the workspace, and keep the last
-   successful Inbox check across reconnects.
+2. Show offline download coverage, progress and retry delays in the live mail
+   workspace, and keep the last successful Inbox check across reconnects.
 3. Add account/folder-wide indexed queries with coverage and deduplication,
    then a unified inbox and conversations.
 4. Extend the existing command journal to move/archive/delete with

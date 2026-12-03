@@ -67,6 +67,32 @@ abstract interface class StudioMailOfflineScanStore {
   });
 }
 
+abstract interface class StudioMailOfflineDownloadStore
+    implements StudioMailMailboxStore {
+  Future<MailOfflineDownloadRequest?> readOfflineDownload();
+  Future<MailOfflineDownloadRequest> enqueueOfflineDownload(
+    MailMailboxId mailbox,
+    List<MailMessageId> messages, {
+    required MailOperationLease lease,
+  });
+  Future<List<MailHeaderRecord>> resolveOfflineDownload(
+    MailOfflineDownloadRequest request, {
+    required MailOperationLease lease,
+  });
+  Future<void> removeOfflineDownload(
+    MailOfflineDownloadRequest request, {
+    required MailOperationLease lease,
+  });
+
+  @override
+  Future<void> cacheMessage(
+    MailHeaderRecord header,
+    MailMessage message, {
+    required MailOperationLease lease,
+    MailOfflineDownloadRequest? offlineDownload,
+  });
+}
+
 /// Optional mailbox access through the already-owned local draft repository.
 /// The enclosing draft store retains sole responsibility for closing it.
 abstract interface class StudioMailMailboxStoreOwner {
@@ -358,6 +384,7 @@ final class SqliteStudioMailMailboxStore
         StudioMailCacheManagerStore,
         StudioMailFolderOfflineStore,
         StudioMailOfflineScanStore,
+        StudioMailOfflineDownloadStore,
         StudioMailAttachmentOcrStore,
         StudioMailMailboxWatchStore,
         StudioMailCachedHeaderSearchStore,
@@ -697,10 +724,55 @@ final class SqliteStudioMailMailboxStore
   }
 
   @override
+  Future<MailOfflineDownloadRequest?> readOfflineDownload() => _serialize(
+    () async => _value(await _repository.readOfflineDownload(account)),
+  );
+
+  @override
+  Future<MailOfflineDownloadRequest> enqueueOfflineDownload(
+    MailMailboxId mailbox,
+    List<MailMessageId> messages, {
+    required MailOperationLease lease,
+  }) {
+    _scope(mailbox.account);
+    final frozen = List<MailMessageId>.of(messages);
+    return _serialize(
+      () async => _value(
+        await _repository.enqueueOfflineDownload(mailbox, frozen, lease: lease),
+      ),
+    );
+  }
+
+  @override
+  Future<List<MailHeaderRecord>> resolveOfflineDownload(
+    MailOfflineDownloadRequest request, {
+    required MailOperationLease lease,
+  }) {
+    _scope(request.mailbox.account);
+    return _serialize(
+      () async => _value(
+        await _repository.resolveOfflineDownload(request, lease: lease),
+      ),
+    );
+  }
+
+  @override
+  Future<void> removeOfflineDownload(
+    MailOfflineDownloadRequest request, {
+    required MailOperationLease lease,
+  }) {
+    _scope(request.mailbox.account);
+    return _serialize(() async {
+      _value(await _repository.removeOfflineDownload(request, lease: lease));
+    });
+  }
+
+  @override
   Future<void> cacheMessage(
     MailHeaderRecord header,
     MailMessage message, {
     required MailOperationLease lease,
+    MailOfflineDownloadRequest? offlineDownload,
   }) async {
     await _serialize(() async {
       _scope(header.remote.account);
@@ -716,6 +788,7 @@ final class SqliteStudioMailMailboxStore
           header.id,
           message,
           lease: lease,
+          offlineDownload: offlineDownload,
         ),
       );
     });

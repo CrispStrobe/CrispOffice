@@ -279,6 +279,7 @@ final class _Harness {
   _Provider? offlineProvider;
   MailCloudTokenSource? offlineTokens;
   bool automaticBodies = false;
+  bool durableDownloads = false;
   bool history = false;
   String historyFolder = 'inbox';
   final owners = <_Owner>[];
@@ -337,7 +338,7 @@ final class _Harness {
           localAccountStore: localAccounts,
           initialClientId: 'sync-host-client',
           openBrowser: (_) async => true,
-          offlineProviderFactory: automaticBodies
+          offlineProviderFactory: automaticBodies || durableDownloads
               ? ({required configuration, required tokenSource, log}) {
                   offlineTokens = tokenSource;
                   return offlineProvider =
@@ -765,6 +766,44 @@ void main() {
       },
     );
   }
+
+  testWidgets('a queued cloud download continues after closing Offline Mail', (
+    tester,
+  ) async {
+    final harness = await _fixture(tester, MailProviderKind.gmail);
+    harness.durableDownloads = true;
+    await _showHost(tester, harness);
+    await _openSync(tester);
+    await _startSync(tester);
+    await _until(
+      tester,
+      () => _buttonReady(tester, 'studio-mail-download-page'),
+    );
+    await tester.tap(_key('studio-mail-download-page'));
+    await _until(tester, () => harness.offlineProvider?.bodyReads == 1);
+    final background = harness.offlineProvider!;
+    await _closeSync(tester);
+    expect(background.bodyLease?.isCurrent, isTrue);
+    expect(harness.providers.single.bodyReads, 0);
+    background.bodyGate!.complete();
+    await _until(tester, () => background.disposals == 1);
+    await _openSync(tester);
+    expect(find.text(_strings.mailDownloadFinished), findsOneWidget);
+    expect(background.bodyReads, 2);
+    final store =
+        harness.owners.single.mailboxStore as StudioMailOfflineDownloadStore;
+    final pending = await awaitOutboxOperation(
+      tester,
+      store.readOfflineDownload(),
+    );
+    expect(pending, isNull);
+    final snapshot = (await _readSync(tester, harness))!;
+    final retained = await awaitOutboxOperation(
+      tester,
+      store.loadMessage(snapshot.headers.first),
+    );
+    expect(retained?.body.plainText, isNotEmpty);
+  });
 
   for (final kind in [
     MailProviderKind.ews,

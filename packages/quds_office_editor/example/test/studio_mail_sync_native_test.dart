@@ -12,6 +12,7 @@ import 'package:quds_office_studio/studio_mail_draft_store_native.dart';
 import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
 import 'package:quds_office_studio/studio_mail_message_loader.dart';
 import 'package:quds_office_studio/studio_mail_offline_history.dart';
+import 'package:quds_office_studio/studio_mail_offline_downloads.dart';
 
 typedef _MessageFetch =
     Future<MailResult<MailMessage>> Function(
@@ -168,6 +169,121 @@ void main() {
     repository: store,
     cancellation: (cancel ?? MailCancellationSource()).token,
     onProgress: progress ?? (_) {},
+  );
+
+  test(
+    'a detached download resumes the saved page after reopening SQLite',
+    () async {
+      final mailbox = MailMailboxId('INBOX', account: identity.account);
+      final secondRemote = MailImapIdentity(
+        mailbox: mailbox,
+        uidValidity: 7,
+        uid: 2,
+      );
+      final late = Completer<MailResult<MailMessage>>();
+      final reached = Completer<void>();
+      final first = loader(
+        (mailbox, cursor, lease) async {
+          final page = _page(mailbox);
+          return MailSuccess(
+            MailSyncPage(
+              mailbox: mailbox,
+              upserts: [
+                ...page.upserts,
+                MailHeaderRecord(
+                  id: MailMessageId('provider-second'),
+                  remote: secondRemote,
+                  envelope: MailEnvelope(subject: 'Second queued message'),
+                ),
+              ],
+              tombstones: const [],
+              next: page.next,
+              hasMore: false,
+              imapRange: MailImapSyncRange(
+                mailbox: mailbox,
+                uidValidity: 7,
+                firstUid: 1,
+                lastUid: 2,
+              ),
+            ),
+          );
+        },
+        fetch: (remote, budget, lease) async {
+          if (remote != secondRemote) return MailSuccess(_message(remote));
+          reached.complete();
+          return late.future;
+        },
+      );
+      expect((await run(first)).status, MailSyncRunStatus.completed);
+      final saved =
+          (await store.loadSyncMailbox(mailbox)
+                  as MailSuccess<MailMailboxSyncSnapshot?>)
+              .value!;
+      final ordered = [...saved.headers]
+        ..sort(
+          (a, b) => (a.remote as MailImapIdentity).uid.compareTo(
+            (b.remote as MailImapIdentity).uid,
+          ),
+        );
+      final queue = StudioMailOfflineDownloads();
+      final restored = StudioMailOfflineDownloads();
+      addTearDown(queue.dispose);
+      addTearDown(restored.dispose);
+      Future<void> waitFor(bool Function() condition) async {
+        final time = Stopwatch()..start();
+        while (!condition() && time.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(condition(), isTrue);
+      }
+
+      void attach(
+        StudioMailOfflineDownloads worker,
+        NativeStudioMailMessageLoader native,
+      ) => worker.attach(
+        (owner as StudioMailMailboxStoreOwner).mailboxStore
+            as StudioMailOfflineDownloadStore,
+        openProvider: native.openOfflineProvider,
+        closeProvider: (_) {},
+        isCurrent: () => true,
+      );
+      attach(queue, first);
+      await waitFor(() => queue.canEnqueue);
+      await queue.enqueue(mailbox, ordered);
+      await reached.future.timeout(const Duration(seconds: 5));
+      expect(queue.progress?.downloaded, 1);
+      queue.detach();
+      await owner.close();
+
+      owner = await openStudioMailDraftStore(identity, appDirectory: directory);
+      final requests = <MailRemoteIdentity>[];
+      final next = loader(
+        (_, _, _) async =>
+            throw StateError('A body download must not sync headers'),
+        fetch: (remote, _, _) async {
+          requests.add(remote);
+          return MailSuccess(_message(remote, body: 'Resumed body'));
+        },
+      );
+      final reopened =
+          (owner as StudioMailMailboxStoreOwner).mailboxStore
+              as StudioMailOfflineDownloadStore;
+      expect(
+        (await reopened.readOfflineDownload())?.messages,
+        ordered.map((h) => h.id),
+      );
+      attach(restored, next);
+      await waitFor(
+        () => restored.report?.status == MailBodyDownloadStatus.completed,
+      );
+      expect(restored.report?.alreadyCached, 1);
+      expect(restored.report?.downloaded, 1);
+      expect(requests, [secondRemote]);
+      late.complete(MailSuccess(_message(secondRemote, body: 'Retired body')));
+      expect(await reopened.readOfflineDownload(), isNull);
+      final body = await reopened.loadMessage(ordered.last);
+      expect(body?.body.plainText, 'Resumed body');
+    },
   );
 
   test(

@@ -55,6 +55,7 @@ import 'studio_mail_cached_strings.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_offline_history.dart';
+import 'studio_mail_offline_downloads.dart';
 import 'studio_mail_mailbox_session.dart';
 import 'studio_mail_draft_store_native.dart';
 import 'studio_mail_drafts_dialog.dart';
@@ -265,6 +266,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   MailCloudProvider? _cloudProvider;
   MailCloudProvider? _cloudOfflineProvider;
   MailCloudProvider Function()? _openCloudOfflineProvider;
+  MailCloudProvider Function()? _openCloudDownloadProvider;
   MailCloudTokenSource? _tokens;
   final _clientId = TextEditingController();
   final _tenant = TextEditingController(text: 'common');
@@ -348,6 +350,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   StudioMailOutboxDialog? _outboxFolder;
   StudioMailMailboxCapture? _mailboxCapture;
   final _offlineHistory = StudioMailOfflineHistory();
+  final _offlineDownloads = StudioMailOfflineDownloads();
   Future<void>? _offlinePass;
   bool _queuedOfflineHistory = false;
   StudioMailMailboxSession? _mailboxViewSession;
@@ -571,6 +574,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _cloudProvider = null;
     _cloudOfflineProvider = null;
     _openCloudOfflineProvider = null;
+    _openCloudDownloadProvider = null;
     _tokens = null;
     for (final connection in [offline, provider]) {
       try {
@@ -746,6 +750,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   @override
   void dispose() {
+    _offlineDownloads.dispose();
     _cancelMailPolling();
     _pollLog.dispose();
     _inboxChecks.dispose();
@@ -1335,6 +1340,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           _refreshingHeaders = false;
           if (saved == false) _notice = widget.strings.mailKeychainSaveFailed;
         });
+        _attachOfflineDownloads(provider, lease);
         unawaited(_startMailPolling(provider, lease, inbox));
       }
     } on Object catch (error) {
@@ -1473,11 +1479,17 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           tokenSource: accountTokens,
           log: log,
         );
+        _openCloudDownloadProvider = _openCloudOfflineProvider;
       } else if (foregroundFactory == null) {
         _openCloudOfflineProvider = () => createMailCloudProvider(
           configuration: configuration,
           tokenSource: accountTokens,
           limits: const MailCloudLimits(maxResponseBytes: 2 * 1024 * 1024),
+          log: log,
+        );
+        _openCloudDownloadProvider = () => createMailCloudProvider(
+          configuration: configuration,
+          tokenSource: accountTokens,
           log: log,
         );
       }
@@ -1542,6 +1554,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   }
 
   void _disconnect({bool forNavigation = false, bool deferLocalClose = false}) {
+    _offlineDownloads.detach();
     if (!forNavigation &&
         (_navigating || _routeRetired || _retiredDraftStore != null)) {
       return;
@@ -2070,6 +2083,42 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
+  void _attachOfflineDownloads(
+    MailProvider provider,
+    MailOperationLease lease,
+  ) {
+    final owner = _draftStore;
+    final store = _mailboxCapture?.store;
+    final openCloud = _openCloudDownloadProvider;
+    final configuration = _bodyPrefetchConfiguration;
+    final credentials = _credentials;
+    if (store is! StudioMailOfflineDownloadStore ||
+        (openCloud == null && (configuration == null || credentials == null))) {
+      return;
+    }
+    _offlineDownloads.attach(
+      store,
+      openProvider: () {
+        final MailProvider background = openCloud != null
+            ? openCloud()
+            : createMailEwsProvider(
+                configuration: configuration!,
+                credentialStore: credentials!,
+              );
+        if (identical(background, provider) ||
+            identical(background, _cloudOfflineProvider)) {
+          throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
+        }
+        return background;
+      },
+      closeProvider: (background) {
+        if (background is MailCloudProvider) background.dispose();
+      },
+      isCurrent: () =>
+          _current(provider, lease) && identical(owner, _draftStore),
+    );
+  }
+
   void _scheduleOfflineBodies(
     StudioMailMailboxCapture capture,
     MailMailbox mailbox,
@@ -2096,6 +2145,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     bool current() =>
         _current(provider, lease) &&
         widget.inboxActive &&
+        !_offlineDownloads.busy &&
         !_dialogOpen &&
         _mailboxGeneration == generation &&
         _mailboxViewGeneration == viewGeneration &&
@@ -4055,6 +4105,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           syncStore: syncStore,
           mailbox: mailbox,
           isCurrent: current,
+          downloadQueue: _offlineDownloads.available ? _offlineDownloads : null,
           download:
               ({
                 required headers,

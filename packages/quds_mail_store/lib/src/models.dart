@@ -265,6 +265,19 @@ final class MailMailboxSyncSnapshot {
   int get headerCount => summary.headerCount;
 }
 
+/// A persisted explicit download request in a synchronized folder.
+final class MailOfflineDownloadRequest {
+  MailOfflineDownloadRequest({
+    required this.id,
+    required this.mailbox,
+    required List<MailMessageId> messages,
+  }) : messages = List.unmodifiable(messages);
+
+  final int id;
+  final MailMailboxId mailbox;
+  final List<MailMessageId> messages;
+}
+
 /// The result of one bounded local mailbox-cache cleanup transaction.
 /// [hasMore] reports more eligible work; editor-pinned bodies are reported by
 /// [retainedBodies] instead, so repeating cleanup never loops on protected data.

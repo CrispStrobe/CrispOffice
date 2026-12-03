@@ -444,6 +444,7 @@ extension MailStoreLocalOperations on SqliteMailRepository {
     MailMessageId id,
     MailMessage message, {
     MailOperationLease? lease,
+    MailOfflineDownloadRequest? offlineDownload,
   }) => _run(
     () => _commit(() async {
       await _account(account);
@@ -457,6 +458,19 @@ extension MailStoreLocalOperations on SqliteMailRepository {
       );
       if (rows.isEmpty) {
         SqliteMailRepository._fail(MailProblemCode.invalidInput);
+      }
+      if (offlineDownload != null) {
+        final mailbox = offlineDownload.mailbox;
+        if (mailbox.account != account ||
+            !offlineDownload.messages.contains(id) ||
+            (await _rows(
+              'SELECT 1 FROM offline_download_request r JOIN memberships s '
+              'ON s.account=r.account AND s.mailbox=r.mailbox '
+              'WHERE r.account=? AND r.mailbox=? AND r.id=? AND s.message=?',
+              [account.value, mailbox.value, offlineDownload.id, id.value],
+            )).isEmpty) {
+          SqliteMailRepository._fail(MailProblemCode.conflict);
+        }
       }
       final header = _header(rows.single, account);
       if ((message.localId != null && message.localId != id) ||

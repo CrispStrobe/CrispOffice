@@ -254,6 +254,18 @@ final class MailStoreDatabase extends GeneratedDatabase {
             ON DELETE CASCADE
         )
       """);
+      // Older versions can still read this cache. The existing synchronized
+      // mailbox FK retires a request when those versions remove the account.
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS offline_download_request (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account TEXT NOT NULL UNIQUE,
+          mailbox TEXT NOT NULL,
+          messages TEXT NOT NULL CHECK(length(messages) <= 160000),
+          FOREIGN KEY(account,mailbox) REFERENCES mailbox_sync_state(account,mailbox)
+            ON DELETE CASCADE
+        )
+      """);
     },
   );
 

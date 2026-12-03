@@ -70,6 +70,18 @@ extension StudioMailSyncStrings on StudioStrings {
     'Ein Download umfasst diese Seite samt ausgefilterten Einträgen, bis zu 100 E-Mails und 64 MiB pro Durchlauf. Vorhandene Kopien und der Lesestatus bleiben erhalten.',
     'يشمل التنزيل هذه الصفحة بما فيها الرسائل المخفية بالفلاتر، حتى 100 رسالة و64 ميبيبايت في كل مرة. تُتخطى النسخ المحفوظة وتبقى حالة القراءة كما هي.',
   );
+  String get mailDownloadBackground => _text(
+    'You can close this dialog while messages download. An interrupted download resumes the next time this account connects.',
+    'Sie können diesen Dialog während des Downloads schließen. Nach einer Unterbrechung wird der Download bei der nächsten Verbindung mit diesem Konto fortgesetzt.',
+    'يمكنك إغلاق هذا الحوار أثناء تنزيل الرسائل. يُستأنف التنزيل المتوقف عند اتصال هذا الحساب مجددًا.',
+  );
+  String get mailDownloadOtherFolder => _text(
+    'Download in another folder',
+    'Download in einem anderen Ordner',
+    'تنزيل في مجلد آخر',
+  );
+  String get mailDownloadResume =>
+      _text('Resume download', 'Download fortsetzen', 'استئناف التنزيل');
   String get mailDownloadFinished => _text(
     'These messages are ready to read offline.',
     'Diese E-Mails sind offline lesbar.',

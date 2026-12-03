@@ -74,6 +74,7 @@ import 'studio_mail_message_loader.dart';
 import 'studio_mail_mutation_strings.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_offline_history.dart';
+import 'studio_mail_offline_downloads.dart';
 import 'studio_mail_cache_first.dart';
 import 'studio_mail_mailbox_session.dart';
 import 'studio_mail_operation.dart';
@@ -410,6 +411,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   StudioMailOutboxDialog? _outboxFolder;
   StudioMailMailboxCapture? _mailboxCapture;
   final _offlineHistory = StudioMailOfflineHistory();
+  final _offlineDownloads = StudioMailOfflineDownloads();
   Future<void>? _offlineBodiesPass;
   StudioMailMailboxSession? _mailboxViewSession;
   StreamSubscription<StudioMailMailboxSnapshot>? _mailboxViewSubscription;
@@ -981,6 +983,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   @override
   void dispose() {
+    _offlineDownloads.dispose();
     _folderActivity.dispose();
     final exchange = _embeddedExchangeResult;
     if (exchange != null && !exchange.isCompleted) exchange.complete();
@@ -1527,6 +1530,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     bool current() =>
         mounted &&
         _imapPaneActive &&
+        !_offlineDownloads.busy &&
         !_dialogOpen &&
         !_accountNavigationPending &&
         !_navigationReleaseRequired &&
@@ -1952,6 +1956,20 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _messages = page.messages;
         _nextHeaders = page.next;
       });
+      final mailboxStore = _mailboxCapture?.store;
+      final owner = _draftStore;
+      if (loader is NativeStudioMailMessageLoader &&
+          mailboxStore is StudioMailOfflineDownloadStore) {
+        _offlineDownloads.attach(
+          mailboxStore,
+          openProvider: loader.openOfflineProvider,
+          closeProvider: (_) {},
+          isCurrent: () =>
+              _currentSession(client, generation) &&
+              identical(owner, _draftStore) &&
+              identical(loader, _messageLoader),
+        );
+      }
       if (loader is NativeStudioMailMessageLoader && inbox.isInbox) {
         unawaited(
           _startMailPolling(client, account, observedMailbox, generation),
@@ -4432,6 +4450,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           syncStore: syncStore,
           mailbox: mailbox,
           isCurrent: current,
+          downloadQueue: _offlineDownloads.available ? _offlineDownloads : null,
           download: loader is StudioMailBodyDownloader
               ? ({
                   required headers,
@@ -5438,6 +5457,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   }
 
   void _disconnect() {
+    _offlineDownloads.detach();
     _folderActivity.clear();
     _mailboxGeneration++;
     _bulkCancellation?.cancel(MailCancellationReason.accountChanged);
