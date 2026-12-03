@@ -389,10 +389,7 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
               selection: c.selection,
               findMarks: c.findMarks,
               findIndex: c.findIndex,
-              annots: <List<PdfAnnot>>[
-                if (c.file != null)
-                  for (int i = 0; i < c.pageCount; i++) c.file!.annotsOn(i),
-              ],
+              pageAnnotations: c.file?.annotsOn,
               editing: c is PdfEditorController,
               enableSwipe: opts.enableSwipe,
               swipeHorizontal: opts.swipeHorizontal,

@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:quds_office_engine/pdf_file.dart';
 
 import '../core/virtual_viewport.dart';
+import '../core/viewport_scroll_motion.dart';
 import '../embed/office_context_menu.dart';
 import '../embed/office_theme.dart';
 import 'paint_pdf_display_list.dart';
@@ -34,6 +35,7 @@ class PdfCanvasView extends LeafRenderObjectWidget {
     this.findMarks = const <PdfFindMark>[],
     this.findIndex = -1,
     this.annots = const <List<PdfAnnot>>[],
+    this.pageAnnotations,
     this.editing = false,
     this.enableSwipe = true,
     this.swipeHorizontal = false,
@@ -77,6 +79,9 @@ class PdfCanvasView extends LeafRenderObjectWidget {
 
   /// annots API.
   final List<List<PdfAnnot>> annots;
+
+  /// Supplies annotations for the individual page being painted or hit tested.
+  final List<PdfAnnot> Function(int page)? pageAnnotations;
 
   /// editing API.
   final bool editing;
@@ -144,6 +149,7 @@ class PdfCanvasView extends LeafRenderObjectWidget {
       findMarks: findMarks,
       findIndex: findIndex,
       annots: annots,
+      pageAnnotations: pageAnnotations,
       editing: editing,
       enableSwipe: enableSwipe,
       swipeHorizontal: swipeHorizontal,
@@ -174,8 +180,10 @@ class PdfCanvasView extends LeafRenderObjectWidget {
       ..config = config
       ..selection = selection
       ..findMarks = findMarks
+      .._indexedFindMarks = null
       ..findIndex = findIndex
       ..annots = annots
+      ..pageAnnotations = pageAnnotations
       ..editing = editing
       ..enableSwipe = enableSwipe
       ..swipeHorizontal = swipeHorizontal
@@ -210,9 +218,10 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     this.findMarks = const <PdfFindMark>[],
     this.findIndex = -1,
     this.annots = const <List<PdfAnnot>>[],
+    this.pageAnnotations,
     this.editing = false,
     this.enableSwipe = true,
-    this.swipeHorizontal = false,
+    bool swipeHorizontal = false,
     this.pageFling = true,
     this.pageSnap = false,
     this.showScrollIndicators = true,
@@ -228,16 +237,50 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     this.onPageError,
     this.onDraw,
     this.onGestureSettled,
-  });
+  }) : _swipeHorizontal = swipeHorizontal;
 
   List<PdfDisplayList> _lists;
   VirtualViewport _viewport;
   double _scale;
   OfficeSurfaceConfig _config;
   bool _disposed = false;
+  late final _scrollMotion = ViewportScrollMotion(
+    _panViewport,
+    () => _viewport.origin,
+  );
+  bool _scrollCallbackPending = false;
   late final VoidCallback _fontReadyListener = _onFontReady;
 
   PdfTextSelection? _selection;
+  PdfTextSelection? _cachedSelection;
+  Map<int, List<Rect>>? _selectionBoxes;
+  List<PdfFindMark>? _indexedFindMarks;
+  Map<int, List<int>> _findIndices = const {};
+
+  Map<int, List<Rect>>? _selectionBoxesFor(PdfTextSelection? selection) {
+    if (selection == null || selection.isCollapsed) return null;
+    if (!identical(selection, _cachedSelection) || _selectionBoxes == null) {
+      _cachedSelection = selection;
+      final boxes = <int, List<Rect>>{};
+      for (final box in selection.boxes(_lists)) {
+        (boxes[box.page] ??= []).add(box.rect);
+      }
+      _selectionBoxes = boxes;
+    }
+    return _selectionBoxes;
+  }
+
+  List<int> _findMarksFor(int page) {
+    if (!identical(_indexedFindMarks, findMarks)) {
+      _indexedFindMarks = findMarks;
+      final hits = <int, List<int>>{};
+      for (var index = 0; index < findMarks.length; index++) {
+        (hits[findMarks[index].page] ??= []).add(index);
+      }
+      _findIndices = hits;
+    }
+    return _findIndices[page] ?? const [];
+  }
 
   /// selection API.
   PdfTextSelection? get selection => _selection;
@@ -259,6 +302,11 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   /// annots API.
   List<List<PdfAnnot>> annots;
+  List<PdfAnnot> Function(int page)? pageAnnotations;
+
+  List<PdfAnnot> _annotationsAt(int page) =>
+      pageAnnotations?.call(page) ??
+      (page < annots.length ? annots[page] : const <PdfAnnot>[]);
 
   /// editing API.
   bool editing;
@@ -267,7 +315,15 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   bool enableSwipe;
 
   /// Stack pages left-to-right.
-  bool swipeHorizontal;
+  bool _swipeHorizontal;
+  bool get swipeHorizontal => _swipeHorizontal;
+  set swipeHorizontal(bool value) {
+    if (_swipeHorizontal == value) return;
+    _swipeHorizontal = value;
+    _scrollMotion.stop();
+    _stopFling();
+    markNeedsLayout();
+  }
 
   /// Keep scroll momentum after pointer-up.
   bool pageFling;
@@ -315,11 +371,43 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   /// Fired after pan/fling settles (for page snap).
   VoidCallback? onGestureSettled;
 
-  final Map<int, ui.Image> _images = <int, ui.Image>{};
-  final Set<int> _decoding = <int>{};
+  final _images = Map<Uint8List, ui.Image>.identity();
+  final _decoding = Set<Uint8List>.identity();
+  final _failedImages = Set<Uint8List>.identity();
+  final _visibleImages = Set<Uint8List>.identity();
+  final _pageImages = <int, List<PdfDrawImage>>{};
+  int _decodedPixels = 0;
   var _imageEpoch = 0;
-  final Map<int, _PageTile> _tiles = <int, _PageTile>{};
-  final Set<int> _rasterizing = <int>{};
+  final _tiles = <int, _PageTile>{};
+  final _failedRasters = <int, double>{};
+  Set<int> _rasterWanted = const {};
+  int _rasterPixels = 0;
+  bool _rasterInFlight = false;
+  static const _maxRasterPixels = 18 * 1024 * 1024;
+  static const _maxDecodedPixels = 16 * 1024 * 1024;
+  static const _maxRetainedPages = 8;
+  static const _nightFilter = ColorFilter.matrix(<double>[
+    -1,
+    0,
+    0,
+    0,
+    255,
+    0,
+    -1,
+    0,
+    0,
+    255,
+    0,
+    0,
+    -1,
+    0,
+    255,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ]);
   Timer? _zoomSettle;
   var _previewZoom = false;
   var _tileEpoch = 0;
@@ -327,6 +415,8 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   var _panningSelection = false;
   var _scrollDrag = false;
   int? _scrollPageTip;
+  String? _scrollTipText;
+  TextPainter? _scrollTipPainter;
   Offset? _hoverLocal;
   var _selecting = false;
   PdfTextSelection? _live;
@@ -345,6 +435,10 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   Offset _flingOrigin = Offset.zero;
   double _flingScale = 1;
   var _flinging = false;
+  Duration? _lastFlingFrame;
+
+  @override
+  bool get isRepaintBoundary => true;
 
   double get _viewScale => PdfPageLayout.viewScale(_viewport.scale);
 
@@ -385,7 +479,9 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       return;
     }
     _stopFling();
+    _scrollMotion.stop();
     _lists = value;
+    _selectionBoxes = null;
     _clearImages();
     _clearTiles();
     _live = null;
@@ -404,6 +500,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     _viewport = value;
     _scale = value.scale;
     if (scaleChanged) {
+      _scrollMotion.stop();
       _noteZoomInteraction();
       markNeedsLayout();
     }
@@ -500,6 +597,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     _zoomSettle?.cancel();
     _zoomSettle = null;
     _flinging = false;
+    _scrollMotion.stop();
     _pan?.dispose();
     _pan = null;
     super.detach();
@@ -624,6 +722,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       return;
     }
     _flinging = true;
+    _lastFlingFrame = null;
     SchedulerBinding.instance.scheduleFrameCallback(_onFlingFrame);
     SchedulerBinding.instance.ensureVisualUpdate();
   }
@@ -633,7 +732,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     _flingVelocity = Offset.zero;
   }
 
-  void _onFlingFrame(Duration _) {
+  void _onFlingFrame(Duration timestamp) {
     if (!_flinging || !attached) {
       return;
     }
@@ -643,9 +742,13 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       _stopFling();
       return;
     }
-    final Offset step = _flingVelocity * (1 / 60);
-    _viewport.pan(step);
-    _flingVelocity *= 0.92;
+    final previous = _lastFlingFrame;
+    _lastFlingFrame = timestamp;
+    final seconds = previous == null
+        ? 1 / 60
+        : (timestamp - previous).inMicroseconds.clamp(1, 48000) / 1000000;
+    _viewport.pan(_flingVelocity * seconds);
+    _flingVelocity *= math.pow(0.92, seconds * 60).toDouble();
     _finishScroll(settle: false);
     _flingOrigin = _viewport.origin;
     if (_flingVelocity.distance < 24) {
@@ -704,70 +807,94 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     _zoomSettle = null;
     _previewZoom = false;
     _tileEpoch++;
-    for (final _PageTile tile in _tiles.values) {
-      tile.image?.dispose();
+    for (final tile in _tiles.values) {
+      tile.image.dispose();
     }
     _tiles.clear();
-    _rasterizing.clear();
+    _rasterWanted = const {};
+    _rasterPixels = 0;
+    _failedRasters.clear();
   }
 
-  bool _tileMatchesScale(_PageTile tile, double scale) {
-    if (tile.image == null || tile.scale <= 0 || scale <= 0) {
-      return false;
-    }
-    return (tile.scale - scale).abs() / scale < 0.03;
+  bool _tileMatchesScale(_PageTile tile, double scale) =>
+      (tile.scale - scale).abs() / scale < 0.03;
+
+  void _removeTile(int index) {
+    final old = _tiles.remove(index);
+    if (old == null) return;
+    _rasterPixels -= old.pixels;
+    old.image.dispose();
   }
 
-  void _scheduleRaster(int pageIndex, double targetScale) {
-    if (_previewZoom || pageIndex < 0 || pageIndex >= _lists.length) {
+  void _storeTile(int index, _PageTile tile) {
+    _removeTile(index);
+    _tiles[index] = tile;
+    _rasterPixels += tile.pixels;
+    while (_tiles.length > 1 &&
+        (_tiles.length > _maxRetainedPages ||
+            _rasterPixels > _maxRasterPixels)) {
+      final oldestOutsideViewport = _tiles.keys
+          .where((page) => !_rasterWanted.contains(page))
+          .firstOrNull;
+      _removeTile(oldestOutsideViewport ?? _tiles.keys.first);
+    }
+  }
+
+  void _scheduleRaster(
+    int pageIndex,
+    double targetScale,
+    List<PdfDrawImage> images,
+  ) {
+    if (_rasterInFlight ||
+        _previewZoom ||
+        _failedRasters[pageIndex] == targetScale ||
+        images.any(
+          (op) =>
+              !_images.containsKey(op.bytes) &&
+              !_failedImages.contains(op.bytes),
+        )) {
       return;
     }
-    final _PageTile tile = _tiles.putIfAbsent(pageIndex, _PageTile.new);
-    if (_tileMatchesScale(tile, targetScale) ||
-        _rasterizing.contains(pageIndex)) {
-      return;
-    }
-    _rasterizing.add(pageIndex);
-    final int epoch = _tileEpoch;
-    final PdfDisplayList list = _lists[pageIndex];
-    _warmImages(list);
-    _warmFonts(list);
+    final list = _lists[pageIndex];
     if (!PdfFontFaces.readyFor(
       list.ops,
       (Object op) => op is PdfDrawText ? op.fontBytes : null,
     )) {
-      _rasterizing.remove(pageIndex);
       return;
     }
-    final double dpr = _devicePixelRatio;
-    () async {
+
+    _rasterInFlight = true;
+    final epoch = _tileEpoch;
+    // Recording a page is CPU work. Let the visible frame finish first and
+    // keep at most one full-page image pending on the raster thread.
+    SchedulerBinding.instance.addPostFrameCallback((_) async {
       try {
-        final ui.Image? image = await _rasterPage(list, targetScale, dpr);
-        if (!attached || epoch != _tileEpoch || _previewZoom) {
+        if (!attached || epoch != _tileEpoch || _previewZoom) return;
+        final image = await _rasterPage(list, targetScale, _devicePixelRatio);
+        if (!attached ||
+            epoch != _tileEpoch ||
+            _previewZoom ||
+            !_rasterWanted.contains(pageIndex) ||
+            (_viewScale - targetScale).abs() / targetScale > 0.05) {
           image?.dispose();
-          _rasterizing.remove(pageIndex);
           return;
         }
-        if ((_viewScale - targetScale).abs() / math.max(targetScale, 1e-6) >
-            0.05) {
-          image?.dispose();
-          _rasterizing.remove(pageIndex);
-          return;
-        }
-        final _PageTile next = _tiles.putIfAbsent(pageIndex, _PageTile.new);
-        next.image?.dispose();
-        next.image = image;
-        next.scale = targetScale;
-        _rasterizing.remove(pageIndex);
-        markNeedsPaint();
         if (image != null) {
+          _storeTile(pageIndex, _PageTile(image, targetScale));
           onRender?.call(pageIndex);
+        } else {
+          _failedRasters[pageIndex] = targetScale;
         }
       } catch (error) {
-        _rasterizing.remove(pageIndex);
-        onPageError?.call(pageIndex, error);
+        if (attached && epoch == _tileEpoch) {
+          _failedRasters[pageIndex] = targetScale;
+          onPageError?.call(pageIndex, error);
+        }
+      } finally {
+        _rasterInFlight = false;
+        if (attached) markNeedsPaint();
       }
-    }();
+    });
   }
 
   double get _devicePixelRatio {
@@ -778,14 +905,11 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     return 1.0;
   }
 
-  Future<ui.Image?> _rasterPage(
+  (int, int, double) _rasterGeometry(
     PdfDisplayList list,
     double viewScale,
     double dpr,
-  ) async {
-    if (viewScale <= 0 || list.page.width <= 0 || list.page.height <= 0) {
-      return null;
-    }
+  ) {
     var pixelScale = viewScale * dpr;
     var w = (list.page.width * pixelScale).ceil();
     var h = (list.page.height * pixelScale).ceil();
@@ -798,6 +922,48 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     }
     w = w.clamp(1, maxEdge);
     h = h.clamp(1, maxEdge);
+    return (w, h, pixelScale);
+  }
+
+  Set<int> _rasterCandidates(int first, int last, int focus, double scale) {
+    final result = <int>{};
+    final dpr = _devicePixelRatio;
+    var allocated = 0;
+    for (var distance = 0; distance < _maxRetainedPages; distance++) {
+      for (final index in [
+        focus - distance,
+        if (distance != 0) focus + distance,
+      ]) {
+        if (index < first || index > last || result.length == _maxRetainedPages)
+          continue;
+        final list = _lists[index];
+        final page = list.page;
+        if (page.width <= 0 ||
+            !page.width.isFinite ||
+            page.height <= 0 ||
+            !page.height.isFinite) {
+          continue;
+        }
+        final (width, height, _) = _rasterGeometry(list, scale, dpr);
+        final pixels = width * height;
+        if (allocated + pixels <= _maxRasterPixels) {
+          allocated += pixels;
+          result.add(index);
+        }
+      }
+    }
+    return result;
+  }
+
+  Future<ui.Image?> _rasterPage(
+    PdfDisplayList list,
+    double viewScale,
+    double dpr,
+  ) async {
+    if (viewScale <= 0 || list.page.width <= 0 || list.page.height <= 0) {
+      return null;
+    }
+    final (w, h, pixelScale) = _rasterGeometry(list, viewScale, dpr);
     final ui.PictureRecorder recorder = ui.PictureRecorder();
     final Canvas canvas = Canvas(recorder);
     canvas.scale(pixelScale);
@@ -811,8 +977,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     PaintPdfDisplayList.paint(
       canvas,
       list,
-      decodeImage: (Uint8List bytes, bool _) =>
-          _images[identityHashCode(bytes)],
+      decodeImage: (Uint8List bytes, bool _) => _images[bytes],
     );
     canvas.restore();
     final ui.Picture picture = recorder.endRecording();
@@ -825,23 +990,44 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   void _finishScroll({bool settle = true}) {
     _viewport.clampTo(content: _contentSize, view: size);
-    if (swipeHorizontal) {
-      _scrollPageTip = PdfPageLayout.pageAtX(
-        _lists,
-        _viewport.origin.dx + size.width * 0.35,
-        _viewport.scale,
-      );
-    } else {
-      _scrollPageTip = PdfPageLayout.pageAtY(
-        _lists,
-        _viewport.origin.dy + size.height * 0.35,
-        _viewport.scale,
+    if (_scrollDrag) {
+      _scrollPageTip = _pageAtOffset(
+        swipeHorizontal
+            ? _viewport.origin.dx + size.width * 0.35
+            : _viewport.origin.dy + size.height * 0.35,
       );
     }
     markNeedsPaint();
-    if (settle) {
-      onChanged?.call();
+    if (settle) _publishScroll();
+  }
+
+  double _pageStart(int index) => swipeHorizontal
+      ? PdfPageLayout.stackStart(_lists, index, _viewport.scale)
+      : PdfPageLayout.stackTop(_lists, index, _viewport.scale);
+
+  int _pageAtOffset(double offset) => swipeHorizontal
+      ? PdfPageLayout.pageAtX(_lists, offset, _viewport.scale)
+      : PdfPageLayout.pageAtY(_lists, offset, _viewport.scale);
+
+  void _publishScroll() {
+    if (_scrollCallbackPending || onChanged == null) return;
+    _scrollCallbackPending = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _scrollCallbackPending = false;
+      if (attached) onChanged?.call();
+    });
+  }
+
+  Offset _panViewport(Offset delta) {
+    final old = _viewport.origin;
+    _viewport.pan(delta);
+    _viewport.clampTo(content: _contentSize, view: size);
+    final moved = _viewport.origin - old;
+    if (moved != Offset.zero) {
+      markNeedsPaint();
+      _publishScroll();
     }
+    return moved;
   }
 
   void _dragScroll(Offset delta) {
@@ -907,17 +1093,22 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       return;
     }
     final String label = '${tip + 1} / ${_lists.length}';
-    final TextPainter painter = TextPainter(
-      text: TextSpan(
-        text: label,
-        style: const TextStyle(
-          color: Color(0xFFFFFFFF),
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
+    if (_scrollTipText != label) {
+      _scrollTipText = label;
+      _scrollTipPainter?.dispose();
+      _scrollTipPainter = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: const TextStyle(
+            color: Color(0xFFFFFFFF),
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
         ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
+        textDirection: TextDirection.ltr,
+      )..layout();
+    }
+    final painter = _scrollTipPainter!;
     final double tipW = painter.width + 16;
     final double tipH = painter.height + 10;
     final double tipX;
@@ -925,14 +1116,20 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     if (swipeHorizontal) {
       tipX = (_vThumb.shift(offset).center.dx - tipW / 2).clamp(
         8,
-        size.width - tipW - 8,
+        math.max(8, size.width - tipW - 8),
       );
-      tipY = (track.top - tipH - 8).clamp(8, size.height - tipH - 8);
+      tipY = (track.top - tipH - 8).clamp(
+        8,
+        math.max(8, size.height - tipH - 8),
+      );
     } else {
-      tipX = (track.left - tipW - 8).clamp(8, size.width - tipW - 8);
+      tipX = (track.left - tipW - 8).clamp(
+        8,
+        math.max(8, size.width - tipW - 8),
+      );
       tipY = (_vThumb.shift(offset).center.dy - tipH / 2).clamp(
         8,
-        size.height - tipH - 8,
+        math.max(8, size.height - tipH - 8),
       );
     }
     canvas.drawRRect(
@@ -948,6 +1145,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   @override
   void paint(PaintingContext context, Offset offset) {
     final Canvas canvas = context.canvas;
+    _visibleImages.clear();
     final Color chrome =
         backgroundColor ??
         (nightMode ? const Color(0xFF121212) : _config.theme.canvasBackground);
@@ -965,20 +1163,36 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       size.height,
     ).inflate(96);
     final double scale = _viewScale;
-    var cursor = swipeHorizontal ? PdfPageLayout.gutter : PdfPageLayout.gap;
-    for (int i = 0; i < _lists.length; i++) {
+    final first = _pageAtOffset(swipeHorizontal ? view.left : view.top);
+    final limit = swipeHorizontal ? view.right : view.bottom;
+    final focus = _pageAtOffset(
+      swipeHorizontal ? view.center.dx : view.center.dy,
+    );
+    final candidates = _rasterWanted = _lists.isEmpty || _previewZoom
+        ? const <int>{}
+        : _rasterCandidates(first, _pageAtOffset(limit), focus, scale);
+    final sel = _selecting ? _live : selection;
+    final selectionBoxes = _selectionBoxesFor(sel);
+    final rasterRequests = <int, List<PdfDrawImage>>{};
+    for (int i = first; i < _lists.length; i++) {
+      final start = _pageStart(i);
+      if (start >= limit) break;
       final PdfDisplayList list = _lists[i];
       final double w = list.page.width * scale;
       final double h = list.page.height * scale;
-      final double left = swipeHorizontal ? cursor : _pageLeft(list);
-      final double top = swipeHorizontal ? _pageTop(list) : cursor;
+      final double left = swipeHorizontal ? start : _pageLeft(list);
+      final double top = swipeHorizontal ? _pageTop(list) : start;
       final Rect paper = Rect.fromLTWH(left, top, w, h);
-      if (!view.overlaps(paper)) {
-        cursor += (swipeHorizontal ? w : h) + PdfPageLayout.gap;
-        continue;
+      if (!view.overlaps(paper)) continue;
+      final tile = _tiles.remove(i);
+      if (tile != null) _tiles[i] = tile;
+      final scaleMatch = tile != null && _tileMatchesScale(tile, scale);
+      final rasterCandidate = !scaleMatch && candidates.contains(i);
+      List<PdfDrawImage>? images;
+      if (tile == null || rasterCandidate) {
+        images = _warmImages(i, list);
+        _warmFonts(list);
       }
-      _warmImages(list);
-      _warmFonts(list);
       canvas.drawShadow(
         Path()..addRect(paper.inflate(1)),
         const Color(0x44000000),
@@ -1002,45 +1216,23 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       canvas.translate(left, top);
       canvas.scale(scale);
       canvas.clipRect(Rect.fromLTWH(0, 0, list.page.width, list.page.height));
-      final _PageTile? tile = _tiles[i];
       final ui.Image? cached = tile?.image;
-      final bool scaleMatch = tile != null && _tileMatchesScale(tile, scale);
       if (cached != null) {
-        if (nightMode && !editing) {
-          canvas.saveLayer(
-            Rect.fromLTWH(0, 0, list.page.width, list.page.height),
-            Paint()
-              ..colorFilter = const ColorFilter.matrix(<double>[
-                -1, 0, 0, 0, 255, //
-                0, -1, 0, 0, 255, //
-                0, 0, -1, 0, 255, //
-                0, 0, 0, 1, 0,
-              ]),
-          );
-        }
         paintImage(
           canvas: canvas,
           rect: Rect.fromLTWH(0, 0, list.page.width, list.page.height),
           image: cached,
           fit: BoxFit.fill,
+          colorFilter: nightMode && !editing ? _nightFilter : null,
           filterQuality: _previewZoom
               ? FilterQuality.medium
-              : FilterQuality.high,
+              : FilterQuality.low,
         );
-        if (nightMode && !editing) {
-          canvas.restore();
-        }
       } else {
         if (nightMode && !editing) {
           canvas.saveLayer(
             Rect.fromLTWH(0, 0, list.page.width, list.page.height),
-            Paint()
-              ..colorFilter = const ColorFilter.matrix(<double>[
-                -1, 0, 0, 0, 255, //
-                0, -1, 0, 0, 255, //
-                0, 0, -1, 0, 255, //
-                0, 0, 0, 1, 0,
-              ]),
+            Paint()..colorFilter = _nightFilter,
           );
         }
         canvas.save();
@@ -1048,33 +1240,27 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         PaintPdfDisplayList.paint(
           canvas,
           list,
-          decodeImage: (Uint8List bytes, bool _) =>
-              _images[identityHashCode(bytes)],
+          decodeImage: (Uint8List bytes, bool _) => _images[bytes],
         );
         canvas.restore();
         if (nightMode && !editing) {
           canvas.restore();
         }
       }
-      if (!_previewZoom && !scaleMatch) {
-        _scheduleRaster(i, scale);
+      if (rasterCandidate && !_rasterInFlight) {
+        rasterRequests[i] = images!;
       }
       canvas.save();
       applyPdfPageRotation(canvas, list.page);
-      final PdfTextSelection? sel = _selecting ? _live : selection;
-      if (sel != null && !sel.isCollapsed && _selectionOwns(sel, i)) {
-        final Paint fill = Paint()..color = _config.theme.selectionFill;
-        for (final ({int page, Rect rect}) box in sel.boxes(_lists)) {
-          if (box.page == i) {
-            canvas.drawRect(box.rect, fill);
-          }
+      final boxes = selectionBoxes?[i];
+      if (boxes != null) {
+        final fill = Paint()..color = _config.theme.selectionFill;
+        for (final box in boxes) {
+          canvas.drawRect(box, fill);
         }
       }
-      for (int h = 0; h < findMarks.length; h++) {
-        final PdfFindMark mark = findMarks[h];
-        if (mark.page != i) {
-          continue;
-        }
+      for (final h in _findMarksFor(i)) {
+        final mark = findMarks[h];
         final bool current = h == findIndex;
         final Paint fill = Paint()
           ..color = current ? const Color(0x99F59E0B) : const Color(0x55C9A227);
@@ -1082,33 +1268,40 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
           canvas.drawRect(rect, fill);
         }
       }
-      if (i < annots.length) {
-        for (final PdfAnnot annot in annots[i]) {
-          // Link annots carry a default yellow `/C` in many PDFs; Evince and
-          // Acrobat do not fill them permanently — only markup types do.
-          if (!_paintAnnotFill(annot.subtype)) {
-            continue;
-          }
-          final double ah = annot.rect.height;
-          final double at = ah < 0 ? annot.rect.y + ah : annot.rect.y;
-          canvas.drawRect(
-            Rect.fromLTWH(annot.rect.x, at, annot.rect.width.abs(), ah.abs()),
-            Paint()..color = Color(annot.color).withValues(alpha: 0.28),
-          );
+      for (final PdfAnnot annot in _annotationsAt(i)) {
+        // Link annots carry a default yellow `/C` in many PDFs; Evince and
+        // Acrobat do not fill them permanently — only markup types do.
+        if (!_paintAnnotFill(annot.subtype)) {
+          continue;
         }
+        final double ah = annot.rect.height;
+        final double at = ah < 0 ? annot.rect.y + ah : annot.rect.y;
+        canvas.drawRect(
+          Rect.fromLTWH(annot.rect.x, at, annot.rect.width.abs(), ah.abs()),
+          Paint()..color = Color(annot.color).withValues(alpha: 0.28),
+        );
       }
       canvas.restore();
       onDraw?.call(canvas, Size(list.page.width, list.page.height), i);
       canvas.restore();
-      cursor += (swipeHorizontal ? w : h) + PdfPageLayout.gap;
     }
     canvas.restore();
     _paintScrollBar(canvas, offset);
     _paintLinkPreview(canvas, offset);
+    for (final page in candidates) {
+      final images = rasterRequests[page];
+      if (images != null) _scheduleRaster(page, scale, images);
+      if (_rasterInFlight) break;
+    }
+    _trimImages();
   }
 
   @override
   void handleEvent(PointerEvent event, covariant BoxHitTestEntry entry) {
+    if (event is PointerScrollInertiaCancelEvent) {
+      _scrollMotion.stop();
+      _stopFling();
+    }
     if (event is PointerScrollEvent) {
       GestureBinding.instance.pointerSignalResolver.register(event, (
         PointerSignalEvent signal,
@@ -1116,6 +1309,8 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         if (signal is PointerScrollEvent) {
           if (HardwareKeyboard.instance.isControlPressed ||
               HardwareKeyboard.instance.isMetaPressed) {
+            _scrollMotion.stop();
+            _stopFling();
             final double factor = signal.scrollDelta.dy > 0 ? 0.9 : 1.1;
             final Offset focal = _viewport.origin + signal.localPosition;
             if (onZoomBy != null) {
@@ -1123,7 +1318,9 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
             } else {
               _zoomBy(factor, signal.localPosition);
             }
+            _finishScroll();
           } else if (enableSwipe) {
+            _stopFling();
             Offset delta = signal.scrollDelta;
             if (HardwareKeyboard.instance.isShiftPressed &&
                 delta.dx.abs() < delta.dy.abs()) {
@@ -1133,9 +1330,11 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
                 !HardwareKeyboard.instance.isShiftPressed) {
               delta = Offset(delta.dy, 0);
             }
-            _viewport.pan(delta);
+            _scrollMotion.scroll(
+              delta,
+              precise: signal.kind == ui.PointerDeviceKind.trackpad,
+            );
           }
-          _finishScroll();
         }
       });
       return;
@@ -1143,6 +1342,11 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     if (event is PointerPanZoomStartEvent) {
       _panZoomScale = 1;
       _stopFling();
+      if (enableSwipe && pageFling) {
+        _scrollMotion.beginTrackpad(event.timeStamp);
+      } else {
+        _scrollMotion.stop();
+      }
       return;
     }
     if (event is PointerPanZoomUpdateEvent) {
@@ -1151,6 +1355,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
           HardwareKeyboard.instance.isMetaPressed ||
           (event.scale - _panZoomScale).abs() > 0.02;
       if (zooming && _panZoomScale != 0) {
+        _scrollMotion.stop();
         final double factor = event.scale / _panZoomScale;
         final Offset focal = _viewport.origin + event.localPosition;
         if (onZoomBy != null) {
@@ -1159,10 +1364,15 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
           _zoomBy(factor, event.localPosition);
         }
         _panZoomScale = event.scale == 0 ? _panZoomScale : event.scale;
+        _finishScroll();
       } else if (enableSwipe) {
-        _viewport.pan(-event.localPanDelta);
+        _scrollMotion.panTrackpad(-event.localPanDelta, event.timeStamp);
       }
-      _finishScroll();
+      return;
+    }
+    if (event is PointerPanZoomEndEvent) {
+      _scrollMotion.endTrackpad(event.timeStamp);
+      _panZoomScale = 1;
       return;
     }
     if (event is PointerHoverEvent || event is PointerMoveEvent) {
@@ -1181,6 +1391,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       return;
     }
     if (event is PointerDownEvent) {
+      _scrollMotion.stop();
       _stopFling();
       _panningSelection = false;
       _activatedLink = false;
@@ -1200,10 +1411,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       }
       final _PageHit? page = _pageHit(event.localPosition);
       if (page != null) {
-        for (final PdfAnnot annot
-            in page.index < annots.length
-                ? annots[page.index]
-                : const <PdfAnnot>[]) {
+        for (final PdfAnnot annot in _annotationsAt(page.index)) {
           if (!annot.rect.contains(page.x, page.y)) {
             continue;
           }
@@ -1292,11 +1500,6 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     onSelectText?.call(_live);
   }
 
-  bool _selectionOwns(PdfTextSelection sel, int page) {
-    final PdfTextSelection n = sel.normalized;
-    return page >= n.anchor.page && page <= n.extent.page;
-  }
-
   void _clearLive() {
     _selecting = false;
     _live = null;
@@ -1317,14 +1520,12 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       return;
     }
     PdfAnnot? markup;
-    if (page.index < annots.length) {
-      for (final PdfAnnot annot in annots[page.index]) {
-        if (!annot.rect.contains(page.x, page.y) || _isLinkAnnot(annot)) {
-          continue;
-        }
-        markup = annot;
-        break;
+    for (final PdfAnnot annot in _annotationsAt(page.index)) {
+      if (!annot.rect.contains(page.x, page.y) || _isLinkAnnot(annot)) {
+        continue;
       }
+      markup = annot;
+      break;
     }
     callback(
       PdfContextHit(
@@ -1344,89 +1545,41 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   /// Page under [window] even when the pointer is in the side gutter.
   _PageHit? _pageBand(Offset window) {
-    final double scale = _viewScale;
-    if (swipeHorizontal) {
-      var left = PdfPageLayout.gutter;
-      final double contentX = window.dx + _viewport.origin.dx;
-      for (int i = 0; i < _lists.length; i++) {
-        final PdfDisplayList list = _lists[i];
-        final double w = list.page.width * scale;
-        if (contentX <= left + w || i == _lists.length - 1) {
-          final double top = _pageTop(list);
-          final ({double x, double y}) content = PdfPageView.fromView(
-            list.page,
-            ((contentX - left) / scale).clamp(0, list.page.width),
-            ((window.dy + _viewport.origin.dy - top) / scale).clamp(
-              0,
-              list.page.height,
-            ),
-          );
-          return _PageHit(i, content.x, content.y);
-        }
-        left += w + PdfPageLayout.gap;
-      }
-      return null;
-    }
-    var top = PdfPageLayout.gap;
-    final double contentY = window.dy + _viewport.origin.dy;
-    for (int i = 0; i < _lists.length; i++) {
-      final PdfDisplayList list = _lists[i];
-      final double h = list.page.height * scale;
-      if (contentY <= top + h || i == _lists.length - 1) {
-        final ({double x, double y}) content = PdfPageView.fromView(
-          list.page,
-          0,
-          ((contentY - top) / scale).clamp(0, list.page.height),
-        );
-        return _PageHit(i, content.x, content.y);
-      }
-      top += h + PdfPageLayout.gap;
-    }
-    return null;
+    final hit = _nearestPage(window, beforeFirstAtStart: false);
+    if (hit == null) return null;
+    final page = _lists[hit.index].page;
+    final content = PdfPageView.fromView(
+      page,
+      swipeHorizontal ? hit.x.clamp(0, page.width) : 0,
+      hit.y.clamp(0, page.height),
+    );
+    return _PageHit(hit.index, content.x, content.y);
   }
 
   _PageHit? _pageHit(Offset window) {
-    final double scale = _viewScale;
-    if (swipeHorizontal) {
-      var left = PdfPageLayout.gutter;
-      for (int i = 0; i < _lists.length; i++) {
-        final PdfDisplayList list = _lists[i];
-        final double top = _pageTop(list);
-        final double x = (window.dx + _viewport.origin.dx - left) / scale;
-        final double y = (window.dy + _viewport.origin.dy - top) / scale;
-        if (x >= -8 &&
-            x <= list.page.width + 8 &&
-            y >= 0 &&
-            y <= list.page.height) {
-          final ({double x, double y}) content = PdfPageView.fromView(
-            list.page,
-            x,
-            y,
-          );
-          return _PageHit(i, content.x, content.y);
-        }
-        left += list.page.width * scale + PdfPageLayout.gap;
-      }
-      return null;
-    }
-    var top = PdfPageLayout.gap;
-    for (int i = 0; i < _lists.length; i++) {
-      final PdfDisplayList list = _lists[i];
-      final double left = _pageLeft(list);
-      final double x = (window.dx + _viewport.origin.dx - left) / scale;
-      final double y = (window.dy + _viewport.origin.dy - top) / scale;
+    final scale = _viewScale;
+    final content = _viewport.origin + window;
+    final padding = swipeHorizontal ? 8 * scale : 0;
+    final axis = swipeHorizontal ? content.dx : content.dy;
+    for (
+      var index = _pageAtOffset(axis - padding);
+      index < _lists.length;
+      index++
+    ) {
+      final start = _pageStart(index);
+      if (start > axis + padding) break;
+      final list = _lists[index];
+      final left = swipeHorizontal ? start : _pageLeft(list);
+      final top = swipeHorizontal ? _pageTop(list) : start;
+      final x = (content.dx - left) / scale;
+      final y = (content.dy - top) / scale;
       if (x >= -8 &&
           x <= list.page.width + 8 &&
           y >= 0 &&
           y <= list.page.height) {
-        final ({double x, double y}) content = PdfPageView.fromView(
-          list.page,
-          x,
-          y,
-        );
-        return _PageHit(i, content.x, content.y);
+        final hit = PdfPageView.fromView(list.page, x, y);
+        return _PageHit(index, hit.x, hit.y);
       }
-      top += list.page.height * scale + PdfPageLayout.gap;
     }
     return null;
   }
@@ -1547,51 +1700,28 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     );
   }
 
-  _PageHit? _nearestPage(Offset window) {
-    if (_lists.isEmpty) {
-      return null;
+  _PageHit? _nearestPage(Offset window, {bool beforeFirstAtStart = true}) {
+    if (_lists.isEmpty) return null;
+    final content = _viewport.origin + window;
+    final axis = swipeHorizontal ? content.dx : content.dy;
+    if (beforeFirstAtStart && axis < _pageStart(0)) return _PageHit(0, 0, 0);
+    final scale = _viewScale;
+    var index = _pageAtOffset(axis);
+    var list = _lists[index];
+    var start = _pageStart(index);
+    final length = swipeHorizontal ? list.page.width : list.page.height;
+    if (index + 1 < _lists.length && axis > start + length * scale) {
+      index++;
+      list = _lists[index];
+      start = _pageStart(index);
     }
-    final double scale = _viewScale;
-    if (swipeHorizontal) {
-      var left = PdfPageLayout.gutter;
-      final double contentX = window.dx + _viewport.origin.dx;
-      if (contentX < left) {
-        return _PageHit(0, 0, 0);
-      }
-      for (int i = 0; i < _lists.length; i++) {
-        final PdfDisplayList list = _lists[i];
-        final double top = _pageTop(list);
-        final double w = list.page.width * scale;
-        if (contentX <= left + w || i == _lists.length - 1) {
-          return _PageHit(
-            i,
-            (contentX - left) / scale,
-            (window.dy + _viewport.origin.dy - top) / scale,
-          );
-        }
-        left += w + PdfPageLayout.gap;
-      }
-      return _PageHit(_lists.length - 1, _lists.last.page.width, 0);
-    }
-    var top = PdfPageLayout.gap;
-    final double contentY = window.dy + _viewport.origin.dy;
-    if (contentY < top) {
-      return _PageHit(0, 0, 0);
-    }
-    for (int i = 0; i < _lists.length; i++) {
-      final PdfDisplayList list = _lists[i];
-      final double left = _pageLeft(list);
-      final double h = list.page.height * scale;
-      if (contentY <= top + h || i == _lists.length - 1) {
-        return _PageHit(
-          i,
-          (window.dx + _viewport.origin.dx - left) / scale,
-          (contentY - top) / scale,
-        );
-      }
-      top += h + PdfPageLayout.gap;
-    }
-    return _PageHit(_lists.length - 1, 0, _lists.last.page.height);
+    final left = swipeHorizontal ? start : _pageLeft(list);
+    final top = swipeHorizontal ? _pageTop(list) : start;
+    return _PageHit(
+      index,
+      (content.dx - left) / scale,
+      (content.dy - top) / scale,
+    );
   }
 
   PdfLinkAction? _hotspotAt(_PageHit page) {
@@ -1644,7 +1774,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       _previewPage = dest;
       if (dest != null) {
         _warmFonts(_lists[dest]);
-        _warmImages(_lists[dest]);
+        _warmImages(dest, _lists[dest]);
       }
       markNeedsPaint();
     } else if (dest != null) {
@@ -1704,6 +1834,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         ..style = PaintingStyle.stroke,
     );
     final PdfDisplayList list = _lists[dest];
+    _warmImages(dest, list);
     final double pageW = list.page.width <= 0 ? 1 : list.page.width;
     final double pageH = list.page.height;
     final double scale = innerW / pageW;
@@ -1739,8 +1870,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     PaintPdfDisplayList.paint(
       canvas,
       list,
-      decodeImage: (Uint8List bytes, bool _) =>
-          _images[identityHashCode(bytes)],
+      decodeImage: (Uint8List bytes, bool _) => _images[bytes],
     );
     canvas.restore();
     if (destRegion != null || destOffset != Offset.zero) {
@@ -1783,6 +1913,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       ellipsis: '…',
     )..layout(maxWidth: cardW - 16);
     label.paint(canvas, Offset(card.left + 10, card.top + 4));
+    label.dispose();
   }
 
   void _warmFonts(PdfDisplayList list) {
@@ -1797,30 +1928,58 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   }
 
   void _onFontReady() {
-    if (_disposed) return;
-    _clearTiles();
     if (attached) markNeedsPaint();
   }
 
-  void _warmImages(PdfDisplayList list) {
+  List<PdfDrawImage> _warmImages(int page, PdfDisplayList list) {
+    final images = _pageImages.putIfAbsent(
+      page,
+      () => [
+        for (final op in list.ops)
+          if (op is PdfDrawImage && !op.placeholder && op.bytes.isNotEmpty) op,
+      ],
+    );
     final epoch = _imageEpoch;
-    for (final PdfPaintOp op in list.ops) {
-      if (op is! PdfDrawImage || op.placeholder || op.bytes.isEmpty) {
-        continue;
+    for (final op in images) {
+      final key = op.bytes;
+      _visibleImages.add(key);
+      final cached = _images.remove(key);
+      if (cached != null) {
+        _images[key] = cached;
+      } else if (!_failedImages.contains(key) && _decoding.add(key)) {
+        unawaited(
+          PdfRaster.decodeAsync(op).then(
+            (image) {
+              if (_disposed || epoch != _imageEpoch) {
+                image.dispose();
+                return;
+              }
+              _images[key] = image;
+              _decodedPixels += image.width * image.height;
+              _decoding.remove(key);
+              if (attached) markNeedsPaint();
+            },
+            onError: (Object _) {
+              if (_disposed || epoch != _imageEpoch) return;
+              _failedImages.add(key);
+              _decoding.remove(key);
+              if (attached) markNeedsPaint();
+            },
+          ),
+        );
       }
-      final int key = identityHashCode(op.bytes);
-      if (_images.containsKey(key) || !_decoding.add(key)) {
-        continue;
-      }
-      PdfRaster.decode(op, (ui.Image image) {
-        if (_disposed || epoch != _imageEpoch) {
-          image.dispose();
-          return;
-        }
-        _images[key] = image;
-        _decoding.remove(key);
-        if (attached) markNeedsPaint();
-      });
+    }
+    return images;
+  }
+
+  void _trimImages() {
+    if (_decodedPixels <= _maxDecodedPixels) return;
+    for (final key in _images.keys.toList(growable: false)) {
+      if (_visibleImages.contains(key)) continue;
+      final image = _images.remove(key)!;
+      _decodedPixels -= image.width * image.height;
+      image.dispose();
+      if (_decodedPixels <= _maxDecodedPixels) break;
     }
   }
 
@@ -1830,28 +1989,37 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       image.dispose();
     }
     _images.clear();
+    _decodedPixels = 0;
     _decoding.clear();
+    _failedImages.clear();
+    _pageImages.clear();
+    _visibleImages.clear();
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _scrollMotion.dispose();
+    _scrollTipPainter?.dispose();
     PdfFontFaces.removeListener(_fontReadyListener);
     _zoomSettle?.cancel();
     _zoomSettle = null;
     for (final _PageTile tile in _tiles.values) {
-      tile.image?.dispose();
+      tile.image.dispose();
     }
     _tiles.clear();
-    _rasterizing.clear();
     _clearImages();
     super.dispose();
   }
 }
 
 class _PageTile {
-  ui.Image? image;
-  double scale = 0;
+  const _PageTile(this.image, this.scale);
+
+  final ui.Image image;
+  final double scale;
+
+  int get pixels => image.width * image.height;
 }
 
 /// Markup that Adobe/Evince paint as a tint; not navigation `/Link`.

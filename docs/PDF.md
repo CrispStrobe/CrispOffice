@@ -935,7 +935,14 @@ cross-platform renderer remain open.
 - Studio PDF workspace (File / View / Annotate / Form)
 - `OfficeStrings` entries (English + existing locale table)
 - Pana/doc comments, README sections for engine + editor
-- Performance: tile or list-cull offscreen pages; pool display-list ops
+- PDF scrolling shares the Documents scroll motion for coarse wheel input and
+  keeps precise input at its original resolution. Indexed page geometry limits
+  layout and painting to the visible range, and the canvas repaints independently
+  of Studio chrome. A bounded page raster cache waits for fonts and image
+  decoding before storing a page.
+- Scroll regression tests use a 4,096-page document in both stack directions.
+  The Studio demo test samples all three page 7 gradients in the main view and
+  thumbnail. Measure native frame times next with long and image-heavy PDFs.
 
 ---
 

@@ -437,8 +437,9 @@ class PdfViewerController extends ChangeNotifier {
 
   /// Canvas pan / wheel / pinch finished — keep chrome in sync.
   void viewportChanged() {
+    final previous = pageIndex;
     adoptVisiblePage();
-    notifyListeners();
+    if (pageIndex != previous) notifyListeners();
   }
 
   /// setScale API. Zooms about [focal] (content space) or the view center.
