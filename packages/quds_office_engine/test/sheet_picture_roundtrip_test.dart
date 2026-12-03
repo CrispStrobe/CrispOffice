@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 const _sheetUri = '/xl/worksheets/sheet1.xml';
 const _drawingUri = '/xl/drawings/drawing1.xml';
 const _imageUri = '/xl/media/image1.png';
+const _groupImageUri = '/xl/media/sheet1_image1.png';
 
 String _anchor(int id) =>
     '''
@@ -46,10 +47,33 @@ const _opaqueAnchor = '''
   <xdr:clientData/>
 </xdr:twoCellAnchor>''';
 
+const _groupAnchor = '''
+<xdr:oneCellAnchor>
+  <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff>
+    <xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+  <xdr:ext cx="38100" cy="38100"/>
+  <xdr:grpSp>
+    <xdr:nvGrpSpPr><xdr:cNvPr id="2" name="Group"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>
+    <xdr:grpSpPr><a:xfrm>
+      <a:off x="0" y="0"/><a:ext cx="38100" cy="38100"/>
+      <a:chOff x="0" y="0"/><a:chExt cx="38100" cy="38100"/>
+    </a:xfrm></xdr:grpSpPr>
+    <xdr:pic>
+      <xdr:nvPicPr><xdr:cNvPr id="3" name="Grouped picture"/><xdr:cNvPicPr/></xdr:nvPicPr>
+      <xdr:blipFill><a:blip r:embed="rIdGroupImage"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
+      <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="19050" cy="19050"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+    </xdr:pic>
+  </xdr:grpSp>
+  <xdr:clientData/>
+</xdr:oneCellAnchor>''';
+
 OpcPackage _picturePackage({
   bool twoPictures = false,
   bool sharedDrawing = false,
   bool opaqueAnchor = false,
+  bool groupAnchor = false,
+  bool directPicture = true,
 }) {
   final package = sharedDrawing
       ? SheetSerializer().write(
@@ -95,7 +119,8 @@ OpcPackage _picturePackage({
 <xdr:wsDr xmlns:xdr="${OfficeNamespaces.xdr}" xmlns:a="${OfficeNamespaces.a}"
   xmlns:r="${OfficeNamespaces.r}">
   ${opaqueAnchor ? _opaqueAnchor : ''}
-  ${_anchor(3)}
+  ${groupAnchor ? _groupAnchor : ''}
+  ${directPicture ? _anchor(groupAnchor ? 4 : 3) : ''}
   ${twoPictures ? _anchor(4) : ''}
 </xdr:wsDr>'''),
   );
@@ -111,6 +136,20 @@ OpcPackage _picturePackage({
     'image/png',
     PngBytes.rgb(width: 2, height: 2, plot: (x, y, color) => color[0] = 128),
   );
+  if (groupAnchor) {
+    package
+        .relationshipsFor(_drawingUri)
+        .add(
+          type: RelationshipTypes.image,
+          target: '../media/sheet1_image1.png',
+          id: 'rIdGroupImage',
+        );
+    package.createPart(
+      _groupImageUri,
+      'image/png',
+      PngBytes.rgb(width: 2, height: 2, plot: (x, y, color) => color[2] = 128),
+    );
+  }
   return package;
 }
 
@@ -118,6 +157,79 @@ SmlWorkbook _saveAndRead(SmlWorkbook book) =>
     SheetDeserializer().readBytes(SheetSerializer().writeBytes(book));
 
 void main() {
+  test('a group alone stays opaque and survives workbook save', () async {
+    final package = _picturePackage(groupAnchor: true, directPicture: false);
+    final originalDrawing = package.getPart(_drawingUri)!.readBytes();
+    final originalImage = package.getPart(_groupImageUri)!.readBytes();
+    final book = await OfficeIsolateOpen.workbook(package.save());
+    expect(book.firstSheet.drawings, isEmpty);
+    book.firstSheet.cellA1('A1').value = 42;
+
+    final reopened = SheetDeserializer().readBytes(
+      await OfficeIsolateSave.workbook(book),
+    );
+    expect(reopened.firstSheet.drawings, isEmpty);
+    expect(
+      reopened.package!.getPart(_drawingUri)!.readBytes(),
+      originalDrawing,
+    );
+    expect(
+      reopened.package!.getPart(_groupImageUri)!.readBytes(),
+      originalImage,
+    );
+  });
+
+  test('editing and deleting a picture beside a group retain the group', () {
+    final package = _picturePackage(groupAnchor: true);
+    final originalDrawing = package.getPart(_drawingUri)!.readBytes();
+    final originalImage = package.getPart(_groupImageUri)!.readBytes();
+    final siblingImage = package.getPart(_imageUri)!.readBytes();
+    final book = SheetDeserializer().read(package);
+    expect(book.firstSheet.drawings.single.visual.title, 'Picture');
+    final unchanged = _saveAndRead(book);
+    expect(
+      unchanged.package!.getPart(_drawingUri)!.readBytes(),
+      originalDrawing,
+    );
+
+    unchanged.firstSheet.drawings.single.visual.width = 215;
+    final changed = _saveAndRead(unchanged);
+    expect(changed.firstSheet.drawings.single.visual.width, 215);
+    expect(changed.firstSheet.drawings.single.visual.imageBytes, siblingImage);
+    final changedMarkup = changed.package!.getPart(_drawingUri)!.readText();
+    expect(changedMarkup, contains(_groupAnchor));
+    expect(changedMarkup, contains('<xdr:cNvPr id="4" name="Picture"'));
+    expect(
+      changed.package!.getPart(_groupImageUri)!.readBytes(),
+      originalImage,
+    );
+    final rel = changed.package!
+        .relationshipsFor(_drawingUri)
+        .byId('rIdGroupImage')!;
+    expect(
+      changed.package!.relationshipsFor(_drawingUri).resolve(rel),
+      _groupImageUri,
+    );
+
+    changed.firstSheet.drawings.clear();
+    final deleted = _saveAndRead(changed);
+    expect(deleted.firstSheet.drawings, isEmpty);
+    expect(
+      deleted.package!.getPart(_drawingUri)!.readText(),
+      contains(_groupAnchor),
+    );
+    expect(
+      deleted.package!.getPart(_groupImageUri)!.readBytes(),
+      originalImage,
+    );
+    expect(
+      deleted.package!
+          .relationshipsFor(_sheetUri)
+          .byType(RelationshipTypes.drawing),
+      hasLength(1),
+    );
+  });
+
   test(
     'isolated cell edits retain picture transforms and their shared image',
     () async {

@@ -17,6 +17,74 @@ import '../../xml/xml_reader.dart';
 import '../../xml/xml_writer.dart';
 import '../model/sml_workbook.dart';
 
+/// Native group anchors occupy slots among the editable top-level anchors.
+/// Save their original fragments so unsupported drawing features survive edits
+/// to neighboring objects.
+class _GroupedDrawing {
+  _GroupedDrawing(this.prefix, this.rootAttributes, this.namespaces);
+
+  final String prefix;
+  final Map<String, String> rootAttributes;
+  final Map<String, String> namespaces;
+  final List<String?> anchorSlots = [];
+  final Set<int> drawingIds = {};
+  final Set<String> partUris = {};
+
+  static _GroupedDrawing? read(String xml, RelationshipCollection relations) {
+    if (!xml.contains('grpSp')) return null;
+    final reader = XmlPullReader(xml);
+    while (reader.next() && reader.eventType != XmlEventType.startElement) {}
+    if (reader.localName != 'wsDr' ||
+        reader.namespaceUri != OfficeNamespaces.xdr) {
+      return null;
+    }
+    final result = _GroupedDrawing(reader.prefix, {
+      for (var index = 0; index < reader.attributeCount; index++)
+        reader.attributeQualifiedName(index): reader.attributeValue(index),
+    }, reader.inScopeNamespaces);
+    var hasGroups = false;
+    while (reader.next()) {
+      if (reader.eventType != XmlEventType.startElement || reader.depth != 2) {
+        continue;
+      }
+      final anchor = reader.readRawElement();
+      final fragment = XmlPullReader(
+        anchor,
+        inheritedNamespaces: result.namespaces,
+      );
+      final ids = <int>{};
+      final relativeIds = <String>{};
+      var isGrouped = false;
+      while (fragment.next()) {
+        if (fragment.eventType != XmlEventType.startElement) continue;
+        if (fragment.namespaceUri == OfficeNamespaces.xdr) {
+          if (fragment.localName == 'grpSp') isGrouped = true;
+          if (fragment.localName == 'cNvPr') {
+            final id = int.tryParse(fragment.getAttribute('id') ?? '');
+            if (id != null) ids.add(id);
+          }
+        }
+        for (var index = 0; index < fragment.attributeCount; index++) {
+          if (fragment.attributeNamespace(index) == OfficeNamespaces.r) {
+            relativeIds.add(fragment.attributeValue(index));
+          }
+        }
+      }
+      result.anchorSlots.add(isGrouped ? anchor : null);
+      if (!isGrouped) continue;
+      hasGroups = true;
+      result.drawingIds.addAll(ids);
+      for (final id in relativeIds) {
+        final rel = relations.byId(id);
+        if (rel != null && rel.targetMode == RelationshipTargetMode.internal) {
+          result.partUris.add(relations.resolve(rel));
+        }
+      }
+    }
+    return hasGroups ? result : null;
+  }
+}
+
 /// SpreadsheetML drawings (`xdr:wsDr` / `xdr:oneCellAnchor`).
 abstract final class SheetDrawingIo {
   /// pictureUri API.
@@ -34,12 +102,22 @@ abstract final class SheetDrawingIo {
     final source = sheet.sourceDrawingAttachment;
     if (sheet.drawings.isEmpty && source?.editable != true) return;
     final sheetRels = package.relationshipsFor(sheetUri);
-    final imported = _attachedDrawing(sheet, package, sheetRels)?.relationship;
+    final attached = _attachedDrawing(sheet, package, sheetRels);
+    final imported = attached?.relationship;
+    _GroupedDrawing? groups;
     if (sheet.drawings.isEmpty) {
-      // The drawing part and its media can still belong to another worksheet.
-      if (imported != null) sheetRels.removeById(imported.id);
-      sheet.sourceDrawingAttachment = null;
-      return;
+      if (attached != null) {
+        groups = _GroupedDrawing.read(
+          attached.part.readText(),
+          package.relationshipsFor(attached.part.uri),
+        );
+      }
+      if (groups == null) {
+        // The drawing part and its media can still belong to another worksheet.
+        if (imported != null) sheetRels.removeById(imported.id);
+        sheet.sourceDrawingAttachment = null;
+        return;
+      }
     }
     final sheetOwner = sheetUri.split('/').last.replaceAll('.xml', '');
     var owner = sheetOwner;
@@ -82,9 +160,9 @@ abstract final class SheetDrawingIo {
     final RelationshipCollection drawingRels = package.relationshipsFor(
       drawingUri,
     );
-    if (imported != null &&
-        _retainsPictureDrawing(sheet, package, drawingRels)) {
-      return;
+    if (attached != null && sheet.drawings.isNotEmpty) {
+      if (_retainsPictureDrawing(sheet, package, drawingRels)) return;
+      groups = _GroupedDrawing.read(attached.part.readText(), drawingRels);
     }
     final List<String> embedIds = <String>[];
     var mediaIndex = 1;
@@ -96,10 +174,15 @@ abstract final class SheetDrawingIo {
             drawing.sourceChartPartUri != null &&
             package.getPart(drawing.sourceChartPartUri!) != null &&
             drawing.sourceChartState == chartState(drawing, sheet);
-        final String uri = preserve
-            ? drawing.sourceChartPartUri!
-            : '/xl/charts/${owner}_chart$chartIndex.xml';
-        chartIndex++;
+        String uri;
+        if (preserve) {
+          uri = drawing.sourceChartPartUri!;
+          chartIndex++;
+        } else {
+          do {
+            uri = '/xl/charts/${owner}_chart${chartIndex++}.xml';
+          } while (groups?.partUris.contains(uri) ?? false);
+        }
         if (!preserve) {
           _writePart(
             package,
@@ -199,9 +282,11 @@ abstract final class SheetDrawingIo {
       } else {
         final Uint8List bytes = PngBytes.fromVisual(visual);
         final String mime = WordLikeMedia.mimeOf(bytes);
-        final String uri =
-            '/xl/media/${owner}_image$mediaIndex${WordLikeMedia.extensionOf(mime)}';
-        mediaIndex++;
+        final extension = WordLikeMedia.extensionOf(mime);
+        String uri;
+        do {
+          uri = '/xl/media/${owner}_image${mediaIndex++}$extension';
+        } while (groups?.partUris.contains(uri) ?? false);
         _writePart(package, uri, mime, bytes);
         embedIds.add(
           _ensureRel(
@@ -216,12 +301,12 @@ abstract final class SheetDrawingIo {
       package,
       drawingUri,
       OfficeContentTypes.spreadsheetDrawing,
-      utf8.encode(_drawingXml(sheet, embedIds)),
+      utf8.encode(_drawingXml(sheet, embedIds, groups: groups)),
     );
     sheet.sourceDrawingAttachment = (
       relationship: found,
       part: package.getPart(drawingUri)!,
-      editable: true,
+      editable: sheet.drawings.isNotEmpty,
       pictureSource: null,
     );
   }
@@ -551,6 +636,13 @@ abstract final class SheetDrawingIo {
         continue;
       }
       if (reader.eventType != XmlEventType.startElement) {
+        continue;
+      }
+      if (reader.localName == 'grpSp' &&
+          reader.namespaceUri == OfficeNamespaces.xdr) {
+        // A group has its own child coordinate space and can contain several
+        // related pictures. Its children aren't standalone editable drawings.
+        if (!reader.isEmptyElement) reader.skip();
         continue;
       }
       switch (reader.localName) {
@@ -979,18 +1071,56 @@ abstract final class SheetDrawingIo {
     }
   }
 
-  static String _drawingXml(SmlWorksheet sheet, List<String> embedIds) {
+  static const _drawingNamespaces = {
+    'xdr': OfficeNamespaces.xdr,
+    'a': OfficeNamespaces.a,
+    'r': OfficeNamespaces.r,
+    'c': OfficeNamespaces.c,
+  };
+
+  static String _drawingXml(
+    SmlWorksheet sheet,
+    List<String> embedIds, {
+    _GroupedDrawing? groups,
+  }) {
     final XmlWriter w = XmlWriter();
     w.writeStartDocument();
-    w.writeStartElement('wsDr', prefix: 'xdr');
-    w.writeNamespace('xdr', OfficeNamespaces.xdr);
-    w.writeNamespace('a', OfficeNamespaces.a);
-    w.writeNamespace('r', OfficeNamespaces.r);
-    w.writeNamespace('c', OfficeNamespaces.c);
-    for (int i = 0; i < sheet.drawings.length; i++) {
+    final additionalNamespaces = <String, String>{};
+    if (groups == null) {
+      w.writeStartElement('wsDr', prefix: 'xdr');
+      _drawingNamespaces.forEach(w.writeNamespace);
+    } else {
+      w.writeStartElement('wsDr', prefix: groups.prefix);
+      groups.rootAttributes.forEach(w.writeAttribute);
+      for (final entry in _drawingNamespaces.entries) {
+        if (groups.namespaces[entry.key] != entry.value) {
+          additionalNamespaces[entry.key] = entry.value;
+        }
+      }
+    }
+
+    var i = 0;
+    var nextId = 2;
+    void writeNext() {
+      if (i >= sheet.drawings.length) return;
       final SmlDrawing drawing = sheet.drawings[i];
       final String rId = i < embedIds.length ? embedIds[i] : 'rId${i + 1}';
-      _writeAnchor(w, drawing, rId, i + 2);
+      while (groups?.drawingIds.contains(nextId) ?? false) {
+        nextId++;
+      }
+      _writeAnchor(w, drawing, rId, nextId++, additionalNamespaces);
+      i++;
+    }
+
+    for (final anchor in groups?.anchorSlots ?? const <String?>[]) {
+      if (anchor == null) {
+        writeNext();
+      } else {
+        w.writeRaw(anchor);
+      }
+    }
+    while (i < sheet.drawings.length) {
+      writeNext();
     }
     w.writeEndElement();
     return w.toXml();
@@ -1001,6 +1131,7 @@ abstract final class SheetDrawingIo {
     SmlDrawing drawing,
     String relationshipId,
     int nvId,
+    Map<String, String> namespaces,
   ) {
     final OfficeVisual visual = drawing.visual;
     final int cx = DrawingmlVisualIo.pointsToEmu(visual.width);
@@ -1010,6 +1141,7 @@ abstract final class SheetDrawingIo {
       end == null ? 'oneCellAnchor' : 'twoCellAnchor',
       prefix: 'xdr',
     );
+    namespaces.forEach(w.writeNamespace);
     if (end != null && drawing.twoCellEditAs != null) {
       w.writeAttribute('editAs', drawing.twoCellEditAs!);
     }
