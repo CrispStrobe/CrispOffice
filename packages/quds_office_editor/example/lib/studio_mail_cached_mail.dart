@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
@@ -949,7 +950,16 @@ class _StudioMailCachedMailDialogState
   );
 
   @override
-  Widget build(BuildContext context) => PopScope<void>(
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () {
+        if (!_confirmingCleanup && !_historyOpen) unawaited(_closeAndPop());
+      },
+    },
+    child: _dialog(context),
+  );
+
+  Widget _dialog(BuildContext context) => PopScope<void>(
     canPop: _allowPop,
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop && !_confirmingCleanup) unawaited(_closeAndPop());
@@ -1016,6 +1026,7 @@ class _StudioMailCachedMailDialogState
                       ),
                     IconButton(
                       key: const ValueKey('studio-mail-cache-close'),
+                      autofocus: true,
                       tooltip: widget.strings.close,
                       onPressed:
                           _closingNavigation ||
