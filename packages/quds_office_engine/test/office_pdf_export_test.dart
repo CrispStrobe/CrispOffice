@@ -4904,17 +4904,24 @@ void main() {
     <font><sz val="14"/><name val="Arial"/></font>
     <font><sz val="12"/><name val="Arial"/></font>
   </fonts>
+  <borders count="3">
+    <border/>
+    <border><bottom style="double"><color rgb="FFFF0000"/></bottom></border>
+    <border><right style="thin"><color rgb="FF0000FF"/></right></border>
+  </borders>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="4">
     <xf xfId="0" fontId="0"/>
-    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="1" borderId="1" applyFont="1" applyBorder="1"/>
     <xf xfId="0" fontId="2" applyFont="1"/>
+    <xf xfId="0" fontId="0" borderId="2" applyBorder="1"/>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
     final sheet = SmlWorksheet(name: 'Manual rows', sheetId: 1)
       ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .787401575)
       ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(28.5);
+    sheet.columnProperties[0] = {'style': '3'};
     sheet.row(0).nativeLayout = (
       styleIndex: 1,
       customFormat: true,
@@ -4936,6 +4943,7 @@ void main() {
         ..styleIndex = 2
         ..fontSize = 12;
     }
+    sheet.cellA1('B4');
     final book = SmlWorkbook(sheets: [sheet], styles: styles);
     final font = SfntFont.parse(
       File(
@@ -4960,6 +4968,11 @@ void main() {
     expect(baselines[0], closeTo(100, .5));
     expect(baselines[1] - baselines[0], closeTo(30, .01));
     expect(baselines[2] - baselines[1], closeTo(30, .01));
+    final strokes = output.displayList(0).ops.whereType<PdfStrokePath>();
+    final heading = strokes.singleWhere((stroke) => stroke.color == 0xFFFF0000);
+    expect(heading.points.map((point) => point.y), [102, 102, 104, 104]);
+    final column = strokes.singleWhere((stroke) => stroke.color == 0xFF0000FF);
+    expect(column.points.map((point) => point.y), [163, 191]);
     expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(51));
     expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(33));
   });

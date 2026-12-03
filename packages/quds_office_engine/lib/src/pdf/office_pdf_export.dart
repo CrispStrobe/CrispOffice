@@ -1432,6 +1432,31 @@ abstract final class OfficePdfExport {
     // An inferred native print range starts at A1, including empty leading
     // rows and columns. An explicit print area supplies its own origin.
     final useGridOrigin = authoredRows && setup != null;
+    final normalFont = book.styles?.normalFont;
+    final normalFontFamily = normalFont?.family.trim().toLowerCase();
+    final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
+    final calibri11Grid =
+        normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
+    final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
+    final fixedPrintPercent =
+        options.scalePercentOverride ?? setup?.scale ?? 100;
+    final firstRowLayout = sheet.rows[0]?.nativeLayout;
+    final firstRowStyle = firstRowLayout?.styleIndex;
+    final nativeStyledArialRows =
+        useGridOrigin &&
+        calibri11Grid &&
+        gridDefault == 28.5 &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.landscapeOverride == null &&
+        firstRowLayout?.customFormat == true &&
+        firstRowStyle != null &&
+        book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
+        book.styles?.sizeAt(firstRowStyle) == 14;
     final lightTables = _lightTablePrintRanges(
       book.package,
       sheet.sourcePartUri,
@@ -1491,7 +1516,8 @@ abstract final class OfficePdfExport {
         }
         if (cell.hasContent ||
             (options.useWorksheetPageSetup &&
-                (cell.fillRgb.isNotEmpty ||
+                (nativeStyledArialRows ||
+                    cell.fillRgb.isNotEmpty ||
                     cell.borderRgb.isNotEmpty ||
                     book.styles?.bordersAt(cell.styleIndex) != null))) {
           include(cell.ref.col, cell.ref.row, cell.ref.col, cell.ref.row);
@@ -1579,11 +1605,6 @@ abstract final class OfficePdfExport {
         area != null &&
         sheet.isColumnHidden(maxCol + 1);
 
-    final normalFont = book.styles?.normalFont;
-    final normalFontFamily = normalFont?.family.trim().toLowerCase();
-    final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
-    final calibri11Grid =
-        normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
     final aptosNarrow12Grid =
         normalFontFamily == 'aptos narrow' && normalFont?.sizePoints == 12;
     final native15PointCalibriGrid =
@@ -1621,7 +1642,6 @@ abstract final class OfficePdfExport {
     }
 
     final bool rtl = sheet.rightToLeft;
-    final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
     final compactCalibriListRows =
         useGridOrigin &&
         calibri11Grid &&
@@ -2091,8 +2111,6 @@ abstract final class OfficePdfExport {
         }
       }
     }
-    final fixedPrintPercent =
-        options.scalePercentOverride ?? setup?.scale ?? 100;
     final nativeCustomArialGrid =
         useGridOrigin &&
         setup.paperSize == 9 &&
@@ -2106,24 +2124,6 @@ abstract final class OfficePdfExport {
         options.marginOverride == null &&
         options.paperOverride == null &&
         options.landscapeOverride == null;
-    final firstRowLayout = sheet.rows[0]?.nativeLayout;
-    final firstRowStyle = firstRowLayout?.styleIndex;
-    final nativeStyledArialRows =
-        useGridOrigin &&
-        calibri11Grid &&
-        gridDefault == 28.5 &&
-        setup.paperSize == 9 &&
-        setup.orientation == SmlPageOrientation.portrait &&
-        !fit &&
-        fixedPrintPercent == 100 &&
-        options.marginOverride == null &&
-        options.paperOverride == null &&
-        options.landscapeOverride == null &&
-        firstRowLayout?.customFormat == true &&
-        firstRowStyle != null &&
-        book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
-        book.styles?.sizeAt(firstRowStyle) == 14;
-
     double centeredPrintWidth(
       SmlCell cell,
       _SheetLabelRun run,
@@ -3558,6 +3558,9 @@ abstract final class OfficePdfExport {
           (usesSheetDefault && sheet.importedDefaultRowHeightIsCustom)) {
         return points;
       }
+      if (nativeStyledArialRows && usesSheetDefault && !explicitHeight) {
+        return points.floorToDouble();
+      }
       if (nativeArialColumnGrid) {
         if (explicitHeight) {
           // Map manual heights from the worksheet cache to whole points
@@ -4929,7 +4932,12 @@ abstract final class OfficePdfExport {
             final row = sheet.rows[r];
             final inheritedStyle = inheritedRowStyle(row);
             for (int c = minCol + cb.start; c <= minCol + cb.end; c++) {
-              final style = row?.cells[c]?.styleIndex ?? inheritedStyle;
+              final style =
+                  row?.cells[c]?.styleIndex ??
+                  inheritedStyle ??
+                  (nativeStyledArialRows
+                      ? int.tryParse(sheet.columnProperties[c]?['style'] ?? '')
+                      : null);
               final edges = style == null ? null : styles.bordersAt(style);
               if (edges == null || colWAt(c) <= 0) continue;
               final x = colX(c);
