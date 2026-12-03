@@ -131,7 +131,7 @@ final class PdfMetadataXmp {
   }
 
   /// XMP fallback used by PDFs whose legacy Info keys are absent.
-  String? read(PdfMetadataField field) {
+  String? read(PdfMetadataField field, {bool allowPdfAlias = true}) {
     final subjects = _subjects(_graph(_root)!);
     for (final subject in subjects) {
       final property = subject.firstChild(
@@ -164,12 +164,42 @@ final class PdfMetadataXmp {
       if (value != null) return value;
     }
     final alias = field.legacyAlias;
-    if (alias == null) return null;
+    if (!allowPdfAlias || alias == null) return null;
     for (final subject in subjects) {
       final value = _simple(subject, alias, _pdf);
       if (value != null) return value;
     }
     return null;
+  }
+
+  /// Collect scalar claims from the XMP document subject. Preserve multiple
+  /// occurrences and represent a non-scalar property with a null entry so
+  /// inspection can distinguish ambiguity from missing metadata.
+  Map<String, Set<String?>> identificationValues(
+    String namespaceUri,
+    Set<String> keys,
+  ) {
+    final result = <String, Set<String?>>{};
+    void add(String key, String? value) =>
+        result.putIfAbsent(key, () => <String?>{}).add(value);
+    for (final subject in _subjects(_graph(_root)!)) {
+      for (final attribute in subject.attributes) {
+        if (attribute.namespaceUri == namespaceUri &&
+            keys.contains(attribute.localName)) {
+          add(attribute.localName, attribute.value.trim());
+        }
+      }
+      for (final child in subject.childElements) {
+        if (child.namespaceUri == namespaceUri &&
+            keys.contains(child.localName)) {
+          add(
+            child.localName,
+            child.childElements.isEmpty ? child.text.trim() : null,
+          );
+        }
+      }
+    }
+    return result;
   }
 
   String? get producer => _readSimple('Producer', _pdf);
@@ -337,7 +367,9 @@ final class PdfMetadataXmp {
   static List<XmlElement> _subjects(XmlElement graph) =>
       graph.childrenNamed('Description', namespaceUri: _rdf).where((element) {
         final about = element.getAttribute('about', namespaceUri: _rdf);
-        return about == null || about.isEmpty;
+        return (about == null || about.isEmpty) &&
+            element.getAttribute('ID', namespaceUri: _rdf) == null &&
+            element.getAttribute('nodeID', namespaceUri: _rdf) == null;
       }).toList();
 
   static String? _simple(XmlElement subject, String key, String ns) {

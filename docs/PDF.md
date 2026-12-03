@@ -174,7 +174,7 @@ during paint.
 | Named destinations | §12.3.2.3 | P6.2 | Resolve GoTo | Yes |
 | Viewer preferences | §12.2 | P6.3 | `PdfFile.viewerPrefs` (direction, fit, hide chrome) | Honor |
 | Document info + XMP | §14.3 | P6.1 | Read | Edit Info/XMP in P6.5 |
-| Tagged PDF / StructTreeRoot | §14.7, PDF/UA | P6.6 | Expose tree; paint uses it only for copy/read order | Do not strip on incremental save |
+| Tagged PDF / StructTreeRoot | §§14.7–14.9, PDF/UA | P6.6 | Bounded tag parser, reading-order pane, and explicit reading-order copy | Preserve the tag tree in incremental updates |
 | Article threads, collections | — | Out / later | | |
 
 ### 3.7 Annotations (ISO 32000-1 §12.5)
@@ -222,7 +222,7 @@ and, in `selecting` mode, copy field values — it does not commit new values.
 | --- | --- | --- |
 | **PDF/A-1b, A-2b, A-3b** | ISO 19005 | Writer already emits *oriented* extras. Reader: detect profile from XMP/OutputIntent; **do not claim certification**. Incremental save of a PDF/A file must not strip OutputIntent/XMP; adding annotations may make the file fail a validator — document that. |
 | **PDF/A-2u / A-3u** | Unicode mapped text | Follows ToUnicode work in P6.2 |
-| **PDF/UA-1** | ISO 14289 | P6.6: read structure, expose reading order; no full authoring suite |
+| **PDF/UA-1 and UA-2** | ISO 14289 | Inspect declared profiles and basic file-level requirements, expose tagged reading order. Authoring and conformance validation remain separate |
 | **PDF/X** | ISO 15930 | Out of core (print prepress). Boxes and OutputIntent remain readable |
 | **PDF/E, PDF/VT** | — | Out |
 | **PAdES / ISO 32000 signatures** | ETSI | P6.6 verify; create later |
@@ -838,8 +838,33 @@ and opening a result asks before replacing an active document with unsaved edits
 
 ### P6.6 — Conformance, redact, signatures
 
-- Tagged-tree read + reading order
-- PDF/A detection; incremental-save warnings
+**View → Reading order** opens a text pane beside the PDF. Follow the
+document's tags, switch to the current page or headings, search the reading
+text, and click a row to jump to its page position. The pane signals when
+it uses page-level fallback text. **Copy in reading order** in the PDF
+canvas menu follows the tags for the selected text. Ordinary Copy retains
+the canvas selection order. Copy commands respect the PDF's copy permission.
+
+The reader resolves scoped marked-content references, annotation links,
+role mappings, inherited language, alternate text, and ActualText. It
+skips artifacts in tagged reading order, falls back to remaining page text
+for incomplete coverage, and reports a truncated tag tree. An authored
+replacement is used in selection copy when the full mapped span is selected.
+Reading order follows existing page visibility and pending applied content
+removal. Visual annotations and a reading view leave source content intact.
+[PDF Association Tagged PDF guide](https://pdfa.org/resource/tagged-pdf-q-a/)
+
+**Document properties → Standards** reports PDF/A and PDF/UA declarations
+and limited file-level findings. It recognizes profile identification by
+its namespace and leaves prescribed-prefix, page-content, and human checks
+to external validation. After saving edits to a file with identification
+metadata, Studio prompts for revalidation in the status message. veraPDF
+can independently check machine-testable requirements. Semantic correctness
+such as whether tag order matches the intended reading order needs review.
+[veraPDF validation scope](https://docs.verapdf.org/validation/)
+
+- Validate reading order on more real-world and primarily image PDFs.
+- Author and repair PDF tags, including accessible alternatives and roles.
 - AES-256 Revision 6 password opening qualified against qpdf fixtures.
 - Add low-resolution printing for encrypted PDFs that permit only that mode.
 - Optional write encryption

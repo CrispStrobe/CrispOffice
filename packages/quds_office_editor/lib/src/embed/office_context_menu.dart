@@ -526,6 +526,13 @@ abstract final class OfficeContextMenu {
         shortcut: 'Ctrl+C',
         enabled: canCopy,
       ),
+      if (controller.file?.structTree != null)
+        OfficeContextAction(
+          id: 'copyReadingOrder',
+          label: strings.copyPdfReadingOrder,
+          icon: Icons.menu_book_outlined,
+          enabled: canCopy,
+        ),
       OfficeContextAction(
         id: 'selectAll',
         label: strings.selectAll,

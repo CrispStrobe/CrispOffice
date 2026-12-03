@@ -22,6 +22,8 @@ import 'pdf_metadata_xmp.dart';
 import 'pdf_optional_content.dart';
 import 'pdf_page_info.dart';
 
+part 'pdf_struct_tree.dart';
+
 /// Opened PDF file (ISO 32000). Parallel to OOXML models — not the writer.
 class PdfFile {
   /// PdfFile API.
@@ -204,7 +206,7 @@ class PdfFile {
       infoObjectId: infoRef is PdfCosRef ? infoRef.id : null,
       layers: _readLayers(store, catalog),
       embeddedFiles: _readEmbedded(store, catalog),
-      structTree: _readStruct(store, catalog, pages),
+      structTree: _PdfStructTreeReader.read(store, catalog, pages),
       viewerPrefs: _readViewerPrefs(store, catalog),
     );
     for (final PdfPageRec rec in pages) {
@@ -342,6 +344,16 @@ class PdfFile {
     return changed.isEmpty
         ? _sourceInfo.xmp
         : PdfMetadataXmp.update(_sourceXmp, info, changed);
+  }
+
+  /// Read-only access to the parsed XMP for file-level inspection.
+  ///
+  /// Ordinary opens reuse the packet parsed while loading document properties.
+  PdfMetadataXmp? get parsedDocumentXmp {
+    final changed = _changedMetadataFields;
+    return changed.isEmpty
+        ? _sourceXmp
+        : PdfMetadataXmp.parse(PdfMetadataXmp.update(_sourceXmp, info, changed));
   }
 
   /// Whether a replacement bookmark tree needs writing.
@@ -738,6 +750,7 @@ class PdfFile {
     );
     treeDirty = true;
     _reindex();
+    _refreshStructTree();
     if (canEditNavigation) {
       final before = _pageLabelRanges;
       if (before.isNotEmpty) {
@@ -764,6 +777,7 @@ class PdfFile {
     _pages.removeAt(at);
     treeDirty = true;
     _reindex();
+    _refreshStructTree();
     if (canEditNavigation) {
       final before = _pageLabelRanges;
       if (before.isNotEmpty) {
@@ -783,6 +797,19 @@ class PdfFile {
     }
     if (_pages.isNotEmpty) {
       _pages.first.dirty = true;
+    }
+  }
+
+  void _refreshStructTree() {
+    if (structTree == null) return;
+    final catalog = store.asDict(store.xref.trailer['Root']);
+    if (catalog != null) {
+      structTree = _PdfStructTreeReader.read(
+        store,
+        catalog,
+        _pages,
+        language: info.language,
+      );
     }
   }
 
@@ -925,6 +952,7 @@ class PdfFile {
       changed = true;
     }
     if (!changed) return false;
+    final languageChanged = next.language != info.language;
     info = _sourceInfo.copyWith(
       title: next.title,
       author: next.author,
@@ -934,6 +962,7 @@ class PdfFile {
       language: next.language,
     );
     infoDirty = _changedMetadataFields.isNotEmpty || documentLanguageChanged;
+    if (languageChanged) _refreshStructTree();
     if (!infoDirty) info = _sourceInfo;
     return true;
   }
@@ -2110,97 +2139,6 @@ class PdfFile {
       }
     }
     return out;
-  }
-
-  static PdfStructNode? _readStruct(
-    PdfCosStore store,
-    PdfCosDict catalog,
-    List<PdfPageRec> pages,
-  ) {
-    final PdfCosDict? root = store.asDict(catalog['StructTreeRoot']);
-    if (root == null) {
-      return null;
-    }
-    return _structNode(store, root, pages, 0);
-  }
-
-  static PdfStructNode _structNode(
-    PdfCosStore store,
-    PdfCosDict dict,
-    List<PdfPageRec> pages,
-    int depth,
-  ) {
-    final String role =
-        pdfCosName(dict['S']) ??
-        (pdfCosName(dict['Type']) == 'StructTreeRoot'
-            ? 'StructTreeRoot'
-            : 'NonStruct');
-    if (depth > 32) {
-      return PdfStructNode(role: role);
-    }
-    final List<PdfStructNode> kids = <PdfStructNode>[];
-    final PdfCos? raw = store.deref(dict['K']);
-    if (raw is PdfCosArray) {
-      for (final PdfCos item in raw.items) {
-        _addStructKid(store, item, kids, pages, depth);
-      }
-    } else if (raw != null) {
-      _addStructKid(store, raw, kids, pages, depth);
-    }
-    return PdfStructNode(
-      role: role,
-      alt: pdfCosText(dict['Alt']) ?? '',
-      actualText: pdfCosText(dict['ActualText']) ?? '',
-      kids: kids,
-      pageIndex: _structPage(store, dict['Pg'], pages),
-      mcid: pdfCosInt(dict['MCID']),
-    );
-  }
-
-  static void _addStructKid(
-    PdfCosStore store,
-    PdfCos item,
-    List<PdfStructNode> kids,
-    List<PdfPageRec> pages,
-    int depth,
-  ) {
-    if (item is PdfCosInt) {
-      kids.add(PdfStructNode(role: 'MCR', mcid: item.value));
-      return;
-    }
-    final PdfCosDict? dict = store.asDict(item);
-    if (dict == null) {
-      return;
-    }
-    if (pdfCosName(dict['Type']) == 'MCR') {
-      kids.add(
-        PdfStructNode(
-          role: 'MCR',
-          mcid: pdfCosInt(dict['MCID']),
-          pageIndex: _structPage(store, dict['Pg'], pages),
-        ),
-      );
-      return;
-    }
-    kids.add(_structNode(store, dict, pages, depth + 1));
-  }
-
-  static int? _structPage(
-    PdfCosStore store,
-    PdfCos? pg,
-    List<PdfPageRec> pages,
-  ) {
-    final PdfCos? ref = store.deref(pg);
-    if (ref == null) {
-      return null;
-    }
-    for (int i = 0; i < pages.length; i++) {
-      if (identical(pages[i].dict, ref) ||
-          (pg is PdfCosRef && pages[i].objectId == pg.id)) {
-        return i;
-      }
-    }
-    return null;
   }
 }
 

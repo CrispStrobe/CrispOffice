@@ -205,6 +205,8 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
     switch (id) {
       case 'copy':
         c.copyToClipboard();
+      case 'copyReadingOrder':
+        c.copySelectionInReadingOrder();
       case 'selectAll':
         c.selectAll();
       case 'selectPage':

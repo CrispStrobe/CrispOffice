@@ -105,35 +105,94 @@ enum PdfSignatureStatus {
   unsupported,
 }
 
-/// Tagged-PDF node from `/StructTreeRoot` (ISO 32000-1 §14.7). Read-only.
+/// Tagged-PDF node from `/StructTreeRoot` (ISO 32000 §14.7). Read-only.
 class PdfStructNode {
   /// PdfStructNode API.
   PdfStructNode({
     required this.role,
-    this.alt = '',
-    this.actualText = '',
+    String? sourceRole,
+    String? alt,
+    String? actualText,
     List<PdfStructNode>? kids,
     this.pageIndex,
     this.mcid,
-  }) : kids = kids ?? <PdfStructNode>[];
+    this.language = '',
+    this.title = '',
+    this.expansion = '',
+    this.namespaceUri = '',
+    this.streamObjectId,
+    this.streamGeneration,
+    this.objectId,
+    this.objectGeneration,
+    this.objectText = '',
+    this.hasUnresolvedPage = false,
+    this.truncated = false,
+  }) : sourceRole = sourceRole ?? role,
+       alt = alt ?? '',
+       hasAlt = alt != null,
+       actualText = actualText ?? '',
+       hasActualText = actualText != null,
+       kids = kids == null || kids.isEmpty ? const [] : List.unmodifiable(kids);
 
-  /// Structure type (`P`, `H1`, `Document`, `MCR`, …).
+  /// Structure type after applying the document's role mappings.
   final String role;
+
+  /// Structure type as written in the document.
+  final String sourceRole;
 
   /// `/Alt` when present.
   final String alt;
 
+  /// Whether `/Alt` is present, including an explicit empty value.
+  final bool hasAlt;
+
   /// `/ActualText` when present.
   final String actualText;
 
-  /// kids API.
+  /// Whether `/ActualText` is present, including an explicit empty value.
+  final bool hasActualText;
+
+  /// Children in logical reading order.
   final List<PdfStructNode> kids;
 
-  /// Page index for an MCR / kid with `/Pg`.
+  /// Effective zero-based page index, inherited from an enclosing element.
   final int? pageIndex;
 
   /// Marked-content identifier.
   final int? mcid;
+
+  /// Effective natural language after inheritance from the document or parent.
+  final String language;
+
+  /// Human-readable title stored in `/T`.
+  final String title;
+
+  /// Expansion of an abbreviation or acronym stored in `/E`.
+  final String expansion;
+
+  /// Explicit source namespace URI from the namespace dictionary's `/NS`.
+  final String namespaceUri;
+
+  /// MCR's optional `/Stm` object number.
+  final int? streamObjectId;
+
+  /// Generation of the MCR's optional `/Stm` object.
+  final int? streamGeneration;
+
+  /// OBJR's referenced `/Obj` object number.
+  final int? objectId;
+
+  /// Generation of the OBJR's referenced object.
+  final int? objectGeneration;
+
+  /// An annotation's description or a form widget's alternate field name.
+  final String objectText;
+
+  /// The authored or inherited page reference is not in the live page tree.
+  final bool hasUnresolvedPage;
+
+  /// The root's traversal encountered one of the reader's resource limits.
+  final bool truncated;
 }
 
 /// Signature field snapshot. Creation of new signatures is out of Phase 6.

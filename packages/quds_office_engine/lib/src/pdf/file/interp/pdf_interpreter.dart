@@ -20,6 +20,8 @@ import '../text/pdf_text_string.dart';
 import '../text/pdf_tounicode.dart';
 import 'pdf_display_list.dart';
 
+typedef _PageContentStream = ({int end, PdfCosRef? ref});
+
 /// Interprets a page content stream into a [PdfDisplayList].
 class PdfInterpreter {
   /// Maximum source pixels for one image XObject or inline image.
@@ -83,8 +85,8 @@ class PdfInterpreter {
     final _Frame frame = _Frame(page, this);
     final PdfCosDict resources =
         store.asDict(pageDict['Resources']) ?? PdfCosDict();
-    final Uint8List content = _pageContent(pageDict, frame.issues);
-    _run(content, resources, frame, 0);
+    final (content, streams) = _pageContent(pageDict, frame.issues);
+    _run(content, resources, frame, 0, pageStreams: streams);
     if (_searchBudget == null) {
       try {
         _paintAnnotAppearances(pageDict, frame, 0);
@@ -153,7 +155,13 @@ class PdfInterpreter {
           store.asDict(form.dict['Resources']) ?? PdfCosDict();
       final Uint8List? bytes = store.streamBytes(form);
       if (bytes != null) {
-        _run(bytes, inner, frame, depth + 1);
+        _run(
+          bytes,
+          inner,
+          frame,
+          depth + 1,
+          annotation: item is PdfCosRef ? item : null,
+        );
       }
       frame.ops.add(const PdfRestoreGState());
       frame.restore();
@@ -181,10 +189,13 @@ class PdfInterpreter {
     return null;
   }
 
-  Uint8List _pageContent(PdfCosDict pageDict, Set<PdfPageRenderIssue> issues) {
+  (Uint8List, List<_PageContentStream>) _pageContent(
+    PdfCosDict pageDict,
+    Set<PdfPageRenderIssue> issues,
+  ) {
     final PdfCos? value = pageDict['Contents'];
     if (value == null || value is PdfCosNull) {
-      return Uint8List(0);
+      return (Uint8List(0), const []);
     }
     final PdfCos? contents = store.deref(value);
 
@@ -192,7 +203,8 @@ class PdfInterpreter {
       final result = store.streamResult(stream, maxOutputBytes: maxBytes);
       if (result.limitExceeded) {
         issues.add(PdfPageRenderIssue.contentLimit);
-      } else if (result.bytes == null || result.jpegEncoded ||
+      } else if (result.bytes == null ||
+          result.jpegEncoded ||
           result.jpxImage != null) {
         issues.add(PdfPageRenderIssue.contentStream);
         return null;
@@ -202,9 +214,14 @@ class PdfInterpreter {
 
     const maxBytes = PdfFilters.maxDecodedBytes;
     if (contents is! PdfCosArray) {
-      return read(contents, maxBytes) ?? Uint8List(0);
+      final bytes = read(contents, maxBytes) ?? Uint8List(0);
+      return (
+        bytes,
+        [(end: bytes.length, ref: value is PdfCosRef ? value : null)],
+      );
     }
     final out = BytesBuilder(copy: false);
+    final streams = <_PageContentStream>[];
     for (final item in contents.items) {
       final separatorBytes = out.isEmpty ? 0 : 1;
       final remaining = maxBytes - out.length - separatorBytes;
@@ -215,15 +232,24 @@ class PdfInterpreter {
       final part = read(item, remaining);
       if (part != null && part.isNotEmpty) {
         if (out.isNotEmpty) {
-          out.addByte(0x20);
+          out.addByte(0x0A);
         }
         out.add(part);
+        streams.add((end: out.length, ref: item is PdfCosRef ? item : null));
       }
     }
-    return out.takeBytes();
+    return (out.takeBytes(), streams);
   }
 
-  void _run(Uint8List data, PdfCosDict resources, _Frame frame, int depth) {
+  void _run(
+    Uint8List data,
+    PdfCosDict resources,
+    _Frame frame,
+    int depth, {
+    List<_PageContentStream>? pageStreams,
+    PdfCosRef? stream,
+    PdfCosRef? annotation,
+  }) {
     final budget = _searchBudget;
     if (depth > maxFormDepth) {
       budget?.exceeded();
@@ -232,42 +258,70 @@ class PdfInterpreter {
     final List<Object> stack = <Object>[];
     final _Lexer lex = _Lexer(data, searchBudget: budget);
     final int initialGraphicsDepth = frame._stack.length;
-    while (true) {
-      final _Tok? tok = lex.next();
-      if (tok == null) {
-        break;
-      }
-      if (tok.op == 'BI') {
-        if (!_inlineImage(lex, resources, frame)) {
-          frame.issues.add(PdfPageRenderIssue.inlineImage);
-          while (frame._stack.length > initialGraphicsDepth) {
-            frame.restore();
-            frame.ops.add(const PdfRestoreGState());
-          }
+    final previous = (
+      frame._stream,
+      frame._inPageContent,
+      frame._annotation,
+      frame._markBase,
+    );
+    frame._stream = stream;
+    frame._inPageContent = pageStreams != null;
+    frame._annotation = annotation ?? frame._annotation;
+    frame._markBase = frame._marks.length;
+    var segment = 0;
+    try {
+      while (true) {
+        final _Tok? tok = lex.next();
+        if (tok == null) {
           break;
         }
-        stack.clear();
-        continue;
-      }
-      if (tok.op != null) {
-        if (budget != null) {
-          if (_textOperators.contains(tok.op)) {
-            _exec(tok.op!, stack, resources, frame, depth);
+        if (tok.op == 'BDC' && pageStreams != null && pageStreams.isNotEmpty) {
+          while (segment + 1 < pageStreams.length &&
+              lex._i > pageStreams[segment].end) {
+            segment++;
+          }
+          frame._stream = pageStreams[segment].ref;
+        }
+        if (tok.op == 'BI') {
+          if (!_inlineImage(lex, resources, frame)) {
+            frame.issues.add(PdfPageRenderIssue.inlineImage);
+            while (frame._stack.length > initialGraphicsDepth) {
+              frame.restore();
+              frame.ops.add(const PdfRestoreGState());
+            }
+            break;
           }
           stack.clear();
           continue;
         }
-        try {
-          _exec(tok.op!, stack, resources, frame, depth);
-        } on Exception catch (error) {
-          // Keep the operations already produced and report the failing
-          // operator. Programming errors still escape to fuzzing.
-          frame.recordFailure('${tok.op}: $error');
+        if (tok.op != null) {
+          if (budget != null) {
+            if (_textOperators.contains(tok.op)) {
+              _exec(tok.op!, stack, resources, frame, depth);
+            }
+            stack.clear();
+            continue;
+          }
+          try {
+            _exec(tok.op!, stack, resources, frame, depth);
+          } on Exception catch (error) {
+            // Keep the operations already produced and report the failing
+            // operator. Programming errors still escape to fuzzing.
+            frame.recordFailure('${tok.op}: $error');
+          }
+          stack.clear();
+        } else if (tok.value != null) {
+          stack.add(tok.value!);
         }
-        stack.clear();
-      } else if (tok.value != null) {
-        stack.add(tok.value!);
       }
+    } finally {
+      while (frame._marks.length > frame._markBase) {
+        frame.endMarked();
+      }
+      frame._stream = previous.$1;
+      frame._inPageContent = previous.$2;
+      frame._annotation = previous.$3;
+      frame._markBase = previous.$4;
     }
   }
 
@@ -623,7 +677,7 @@ class PdfInterpreter {
         }
       case 'BMC':
       case 'BDC':
-        frame.beginMarked(stack, resources);
+        frame.beginMarked(stack, resources, withProperties: op == 'BDC');
       case 'EMC':
         frame.endMarked();
       case 'sh':
@@ -637,7 +691,8 @@ class PdfInterpreter {
 
   void _doXObject(String name, PdfCosDict resources, _Frame frame, int depth) {
     final PdfCosDict? xos = store.asDict(resources['XObject']);
-    final PdfCos? raw = xos == null ? null : store.deref(xos[name]);
+    final source = xos?[name];
+    final PdfCos? raw = store.deref(source);
     if (raw is! PdfCosStream) {
       return;
     }
@@ -689,7 +744,13 @@ class PdfInterpreter {
           frame.emitClip();
           frame.path.clear();
         }
-        _run(bytes, inner, frame, depth + 1);
+        _run(
+          bytes,
+          inner,
+          frame,
+          depth + 1,
+          stream: source is PdfCosRef ? source : null,
+        );
         frame.ops.add(const PdfRestoreGState());
         frame.restore();
         if (isGroup && groupOpacity < 0.999) {
@@ -698,9 +759,11 @@ class PdfInterpreter {
       }
       return;
     }
-    if (subtype != 'Image' || _searchBudget != null) {
+    if (subtype != 'Image') {
       return;
     }
+    frame.recordImageActualText();
+    if (_searchBudget != null) return;
     _paintImage(raw, frame);
   }
 
@@ -1468,18 +1531,24 @@ class PdfInterpreter {
       flateBytes: flate?.consumed,
     );
     if (raw == null) return false;
-    if (frame.hidden || _searchBudget != null) return true;
+    if (frame.hidden) return true;
+    frame.recordImageActualText();
+    if (_searchBudget != null) return true;
 
     final stream = PdfCosStream(dict, raw);
-    final decoded = flate?.result ?? store.streamResult(stream, decodeDct: true);
-    final laidOut = decoded.dctImage != null ||
+    final decoded =
+        flate?.result ?? store.streamResult(stream, decodeDct: true);
+    final laidOut =
+        decoded.dctImage != null ||
         decoded.jpxImage != null ||
         decoded.jpegEncoded;
-    final expandedBilevel = _isBilevelCodec(dict) &&
-        decoded.bytes?.length == width * height;
+    final expandedBilevel =
+        _isBilevelCodec(dict) && decoded.bytes?.length == width * height;
     if (!validDimensions ||
         decoded.bytes == null ||
-        (!laidOut && !expandedBilevel && decoded.bytes?.length != sampleBytes)) {
+        (!laidOut &&
+            !expandedBilevel &&
+            decoded.bytes?.length != sampleBytes)) {
       frame.issues.add(PdfPageRenderIssue.inlineImage);
       return true;
     }
@@ -1855,10 +1924,17 @@ class _Matrix {
 // All ordinary nested markers share this owner, so closing one cannot reset
 // consumption or shrink the selectable bounds of its enclosing replacement.
 class _ActualText {
-  _ActualText(this.text, {required this.paintLogicalLine});
+  _ActualText(
+    this.text, {
+    required this.paintLogicalLine,
+    required this.artifact,
+    required this.content,
+  });
 
   final String text;
   final bool paintLogicalLine;
+  final bool artifact;
+  final PdfMarkedContent? content;
   int? runIndex;
   var logicalLinePainted = false;
 }
@@ -1956,7 +2032,12 @@ class _Frame {
   PdfBlendMode blend = PdfBlendMode.normal;
   int textRender = 0;
   _ActualText? _actualText;
-  final List<_ActualText?> _actualStack = <_ActualText?>[];
+  PdfMarkedContent? _markedContent;
+  PdfCosRef? _stream;
+  PdfCosRef? _annotation;
+  bool _inPageContent = false;
+  bool _artifact = false;
+  int _markBase = 0;
   double fontSize = 12;
   double charSpace = 0;
   double wordSpace = 0;
@@ -1967,52 +2048,104 @@ class _Frame {
   var clipPending = false;
   var clipEvenOdd = false;
   var _hidden = 0;
-  final List<bool> _marks = <bool>[];
+  final _marks =
+      <
+        ({
+          bool hides,
+          PdfMarkedContent? content,
+          bool artifact,
+          _ActualText? actualText,
+        })
+      >[];
 
   bool get hidden => _hidden > 0;
 
-  void beginMarked(List<Object> stack, PdfCosDict resources) {
+  void beginMarked(
+    List<Object> stack,
+    PdfCosDict resources, {
+    required bool withProperties,
+  }) {
     var hide = false;
     String? marked;
     var paintLogicalLine = false;
-    if (stack.length >= 2 && stack.last is _Name) {
+    int? mcid;
+    final tagIndex = stack.length - (withProperties ? 2 : 1);
+    final Object? tag = tagIndex < 0 ? null : stack[tagIndex];
+    if (withProperties && stack.length >= 2 && stack.last is _Name) {
       final String last = (stack.last as _Name).value;
       final PdfCosDict? props = interp.store.asDict(resources['Properties']);
       final PdfCos? raw = props?[last];
-      final tag = stack[stack.length - 2];
       hide = tag is _Name && tag.value == 'OC' && !interp._visible(raw);
       final properties = interp.store.asDict(raw);
       if (properties != null) {
-        marked = pdfCosText(properties['ActualText']);
+        marked = pdfCosText(interp.store.deref(properties['ActualText']));
         paintLogicalLine = pdfCosInt(properties['QudsLogicalLine']) == 1;
+        mcid = pdfCosInt(interp.store.deref(properties['MCID']));
       }
-    } else if (stack.length >= 2 && stack.last is _Dict) {
+    } else if (withProperties && stack.length >= 2 && stack.last is _Dict) {
       final properties = stack.last as _Dict;
       marked = _asMarkedText(properties);
       paintLogicalLine = properties['QudsLogicalLine'] == 1;
+      final id = properties['MCID'];
+      if (id is num && id >= 0 && id <= 0x7fffffff && id == id.truncate()) {
+        mcid = id.toInt();
+      }
     }
-    _actualStack.add(_actualText);
+    _marks.add((
+      hides: hide,
+      content: _markedContent,
+      artifact: _artifact,
+      actualText: _actualText,
+    ));
+    _artifact = _artifact || tag is _Name && tag.value == 'Artifact';
+    if (mcid != null && mcid >= 0 && mcid <= 0x7fffffff) {
+      _markedContent = PdfMarkedContent(
+        mcid: mcid,
+        inPageContent: _inPageContent,
+        stream: _stream,
+        parent: _markedContent,
+      );
+    }
     // ActualText replaces the complete marked sequence. Its outer owner also
     // covers any nested replacement, including an explicitly empty string.
     if (_actualText == null && marked != null) {
-      _actualText = _ActualText(marked, paintLogicalLine: paintLogicalLine);
+      _actualText = _ActualText(
+        marked,
+        paintLogicalLine: paintLogicalLine,
+        artifact: _artifact,
+        content: _markedContent,
+      );
     }
-    _marks.add(hide);
     if (hide) {
       _hidden++;
     }
   }
 
   void endMarked() {
-    if (_actualStack.isNotEmpty) {
-      _actualText = _actualStack.removeLast();
-    }
-    if (_marks.isEmpty) {
-      return;
-    }
-    if (_marks.removeLast()) {
+    if (_marks.length <= _markBase) return;
+    final previous = _marks.removeLast();
+    _markedContent = previous.content;
+    _artifact = previous.artifact;
+    _actualText = previous.actualText;
+    if (previous.hides) {
       _hidden--;
     }
+  }
+
+  void recordImageActualText() {
+    if (_actualText == null || hidden) return;
+    final points = [map(0, 0), map(0, 1), map(1, 0), map(1, 1)];
+    final xs = points.map((point) => point.$1);
+    final ys = points.map((point) => point.$2);
+    final left = xs.reduce(math.min);
+    final top = ys.reduce(math.min);
+    _recordText(
+      '',
+      x: left,
+      y: top,
+      width: xs.reduce(math.max) - left,
+      height: ys.reduce(math.max) - top,
+    );
   }
 
   static String? _asMarkedText(_Dict dict) {
@@ -2423,6 +2556,11 @@ class _Frame {
     final marked = _actualText;
     final extract = marked?.text ?? text;
     if (extract.isEmpty) return;
+    // The replacement covers its entire authored sequence. An inner artifact
+    // still extends the visual bounds, but cannot take ownership of its text.
+    final content = _artifact && marked?.artifact == false
+        ? marked?.content
+        : _markedContent;
     var left = math.min(x, x + width);
     var top = y;
     var right = math.max(x, x + width);
@@ -2452,6 +2590,8 @@ class _Frame {
       top = math.min(top, previous.y);
       right = math.max(right, previous.x + previous.width);
       bottom = math.max(bottom, previous.y + previous.height);
+      final marks = previous.additionalMarkedContent;
+      final current = content;
       runs[index] = PdfTextRun(
         text: extract,
         x: left,
@@ -2459,6 +2599,16 @@ class _Frame {
         width: right - left,
         height: bottom - top,
         breakBefore: previous.breakBefore,
+        markedContent: previous.markedContent,
+        additionalMarkedContent:
+            current == null ||
+                identical(current, previous.markedContent) ||
+                marks.contains(current) ||
+                marks.length >= 64
+            ? marks
+            : [...marks, current],
+        artifact: previous.artifact,
+        annotation: previous.annotation,
       );
       return;
     }
@@ -2482,6 +2632,9 @@ class _Frame {
         width: right - left,
         height: bottom - top,
         breakBefore: breakBefore,
+        markedContent: content,
+        artifact: marked?.artifact ?? _artifact,
+        annotation: _annotation,
       ),
     );
   }

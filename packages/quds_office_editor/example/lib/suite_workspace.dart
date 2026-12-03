@@ -57,6 +57,7 @@ import 'studio_pdf_organizer.dart';
 import 'studio_pdf_password.dart';
 import 'studio_pdf_outline_presentation.dart';
 import 'studio_pdf_properties.dart';
+import 'studio_pdf_reading_pane.dart';
 import 'studio_ocr_model.dart';
 import 'studio_pdf_tools.dart';
 import 'studio_pdf_surface.dart';
@@ -274,7 +275,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   var _rebuildScheduled = false;
   var _slideshowFullscreen = false;
   var _findOpen = false;
-  var _pdfSideTab = 0; // 0 thumbs, 1 outline
+  var _pdfSideTab = 0; // Page previews, bookmarks, then reading order.
   final ValueNotifier<int> _navigationRevision = ValueNotifier<int>(0);
   final _pdfOutline = StudioPdfOutlinePresentation();
   OverlayEntry? _pdfNavigationMenu;
@@ -4072,9 +4073,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     control: !StudioWindow.isMacOS,
   );
 
-  Future<void> _openPdfProperties() async {
-    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable)
+  Future<void> _openPdfProperties({
+    bool standards = false,
+    bool fromNavigation = false,
+  }) async {
+    final available = fromNavigation ? _fileActionIdle : _fileActionsAvailable;
+    if (_app != SuiteApp.pdf || !_hasActiveFile || !available) {
       return;
+    }
     final controller = _pdf;
     final file = controller.file;
     if (file == null) return;
@@ -4084,6 +4090,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       file: file,
       fileName: _pdfName,
       canEdit: canEdit,
+      showStandards: standards,
       t: _t,
       onApply: canEdit
           ? (edit) {
@@ -4801,7 +4808,23 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         icon: Icons.find_in_page_outlined,
         onSelected: enabled ? _goTo : null,
       ),
+      StudioMenuAction(
+        id: 'pdf-reading-order',
+        label: _pdfReadingOrderLabel,
+        icon: Icons.menu_book_outlined,
+        onSelected: enabled ? _showPdfReadingOrder : null,
+      ),
     ];
+  }
+
+  String get _pdfReadingOrderLabel =>
+      _t('Reading order', 'Lesereihenfolge', 'ترتيب القراءة');
+
+  void _showPdfReadingOrder() {
+    _updateNavigationState(() => _pdfSideTab = 2);
+    if (MediaQuery.sizeOf(context).width < 700) {
+      unawaited(_openCompactNavigation(_look != SuiteLook.light));
+    }
   }
 
   List<StudioRibbonGroup> _pdfView() {
@@ -9393,6 +9416,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ? _slides.presentation
           : null;
       final PdfFile? pdfFile = savedApp == SuiteApp.pdf ? _pdf.file : null;
+      final editedPdf = pdfFile != null && _pdf.isDirty ? pdfFile : null;
       final Uint8List? pdfBytes = savedApp == SuiteApp.pdf
           ? await _pdf.saveBytesAsync()
           : null;
@@ -9418,6 +9442,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _pdf.contentRevision == revision) {
           _pdf.markClean();
         }
+        if (saved && editedPdf != null) _reportPdfStandardsAfterSave(editedPdf);
         return saved;
       }
 
@@ -9462,6 +9487,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (unchanged) {
         controller != null ? controller.markClean() : _pdf.markClean();
       }
+      if (editedPdf != null) _reportPdfStandardsAfterSave(editedPdf);
       setState(() => _saveProgress = 1);
       await Future<void>.delayed(const Duration(milliseconds: 120));
       return unchanged;
@@ -9485,6 +9511,25 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _saveProgress = 0;
         });
       }
+    }
+  }
+
+  void _reportPdfStandardsAfterSave(PdfFile file) {
+    if (!mounted) return;
+    final PdfConformanceInspection standards;
+    try {
+      standards = PdfConformanceInspection.inspect(file);
+    } on Object {
+      return;
+    }
+    if (standards.hasPdfAIdentification || standards.hasPdfUaIdentification) {
+      _toast(
+        _t(
+          'PDF saved. Its declared standard needs validation after editing.',
+          'PDF gespeichert. Der deklarierte Standard muss nach der Bearbeitung validiert werden.',
+          'تم حفظ ملف PDF. يتطلب المعيار المعلن تحققًا بعد التحرير.',
+        ),
+      );
     }
   }
 
@@ -14124,24 +14169,43 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _pdfOutline.attach(file, outline);
     final bool hasOutline = outline != null && outline.children.isNotEmpty;
     final bool showOutlineTab = hasOutline || _canEditPdfNavigation;
-    final int tab = showOutlineTab ? _pdfSideTab.clamp(0, 1) : 0;
-    if (!showOutlineTab && _pdfSideTab != 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _updateNavigationState(() => _pdfSideTab = 0);
-        }
-      });
-    }
+    final bool showReading = file != null && file.pageCount > 0;
+    final int tab = switch (_pdfSideTab) {
+      1 when showOutlineTab => 1,
+      2 when showReading => 2,
+      _ => 0,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Expanded(child: tab == 0 ? _pdfThumbsPane() : _pdfOutlinePane(outline)),
-        if (showOutlineTab) _pdfSideTabBar(tab),
+        Expanded(
+          child: switch (tab) {
+            1 => _pdfOutlinePane(outline),
+            2 => StudioPdfReadingPane(
+              key: ObjectKey(file),
+              controller: _pdf,
+              t: _t,
+              onOpenStandards: () =>
+                  _openPdfProperties(standards: true, fromNavigation: true),
+            ),
+            _ => _pdfThumbsPane(),
+          },
+        ),
+        if (showOutlineTab || showReading)
+          _pdfSideTabBar(
+            tab,
+            showOutlineTab: showOutlineTab,
+            showReading: showReading,
+          ),
       ],
     );
   }
 
-  Widget _pdfSideTabBar(int tab) {
+  Widget _pdfSideTabBar(
+    int tab, {
+    required bool showOutlineTab,
+    required bool showReading,
+  }) {
     Widget iconTab({
       required IconData icon,
       required int index,
@@ -14199,11 +14263,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 'معاينة الصفحات',
               ),
             ),
-            iconTab(
-              icon: Icons.format_list_bulleted_rounded,
-              index: 1,
-              tip: _t('Outline', StudioStrings.de('Outline'), 'المخطط'),
-            ),
+            if (showOutlineTab)
+              iconTab(
+                icon: Icons.format_list_bulleted_rounded,
+                index: 1,
+                tip: _t('Outline', StudioStrings.de('Outline'), 'المخطط'),
+              ),
+            if (showReading)
+              iconTab(
+                icon: Icons.menu_book_outlined,
+                index: 2,
+                tip: _pdfReadingOrderLabel,
+              ),
           ],
         ),
       ),

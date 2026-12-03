@@ -24,6 +24,14 @@ typedef _PdfViewPosition = ({
   Size extent,
 });
 
+typedef _PdfReadingInput = ({
+  PdfStructNode? structure,
+  int pageCount,
+  String language,
+  List<PdfRedactRect> redactions,
+  List<PdfDisplayList> lists,
+});
+
 /// View / select controller for an opened PDF.
 class PdfViewerController extends ChangeNotifier {
   /// PdfViewerController API.
@@ -54,6 +62,14 @@ class PdfViewerController extends ChangeNotifier {
 
   PdfFile? _file;
   List<PdfDisplayList> _lists;
+  PdfFile? _readingFile;
+  List<PdfDisplayList>? _readingLists;
+  PdfStructNode? _readingTree;
+  int _readingRedactions = 0;
+  int _readingRequest = 0;
+  Future<void>? _readingWorker;
+  Future<List<PdfReadingBlock>>? _readingOrder;
+  bool _disposed = false;
   OfficeSurfaceConfig config;
   final VirtualViewport viewport = VirtualViewport();
   PdfTextSelection? selection;
@@ -580,8 +596,29 @@ class PdfViewerController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _discardReadingOrder();
     _stopZoomAnimation();
     super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (_readingOrder != null &&
+        (!identical(_readingFile, _file) ||
+            !identical(_readingLists, _lists) ||
+            !identical(_readingTree, _file?.structTree))) {
+      _discardReadingOrder();
+    }
+    super.notifyListeners();
+  }
+
+  void _discardReadingOrder() {
+    _readingRequest++;
+    _readingFile = null;
+    _readingLists = null;
+    _readingTree = null;
+    _readingOrder = null;
   }
 
   /// copySelection API.
@@ -590,6 +627,128 @@ class PdfViewerController extends ChangeNotifier {
 
   /// Whether this document permits copying selected text.
   bool get canCopyText => _file?.permissions?.canCopy ?? true;
+
+  /// Extracts structured reading text with the current visibility and run
+  /// positions. Repeated calls reuse the same result while the page data is
+  /// unchanged.
+  Future<List<PdfReadingBlock>> readingBlocksAsync({bool refresh = false}) {
+    final file = _file;
+    if (file == null || _disposed) return Future.value(const []);
+    final redactions = file.redactions.length;
+    if (!refresh &&
+        identical(_readingFile, file) &&
+        identical(_readingLists, _lists) &&
+        identical(_readingTree, file.structTree) &&
+        _readingRedactions == redactions) {
+      return _readingOrder!;
+    }
+    _readingFile = file;
+    _readingLists = _lists;
+    _readingTree = file.structTree;
+    _readingRedactions = redactions;
+    final id = ++_readingRequest;
+    final pageLists = _lists;
+    final structure = file.structTree;
+    final pageCount = file.pageCount;
+    final language = file.info.language;
+    final masks = file.redactions.toList();
+    final prior = _readingWorker ?? Future<void>.value();
+    final reading = prior.then<List<PdfReadingBlock>>((_) {
+      if (_disposed || id != _readingRequest) return const [];
+      return compute(_readPdfBlocks, (
+        structure: structure,
+        pageCount: pageCount,
+        language: language,
+        redactions: masks,
+        lists: [
+          for (final list in pageLists)
+            PdfDisplayList(page: list.page, runs: list.runs),
+        ],
+      ), debugLabel: 'Read PDF structure');
+    });
+    _readingWorker = reading.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return _readingOrder = reading;
+  }
+
+  /// Jumps from a reading-order row to its first visible text run or page.
+  void goToReadingBlock(PdfReadingBlock block, {int? onPage}) {
+    final span = onPage == null
+        ? block.spans.firstOrNull
+        : block.spans.where((span) => span.pageIndex == onPage).firstOrNull;
+    final index = span?.pageIndex ?? block.pageIndex;
+    if (index == null || index < 0 || index >= _lists.length) return;
+    if (span == null) {
+      goToPage(index);
+      return;
+    }
+    final run = span.run;
+    final crop = _lists[index].page.cropBox;
+    goToDestination(
+      PdfDestination(
+        pageIndex: index,
+        left: crop.llx + run.x,
+        top: crop.ury - run.y,
+      ),
+    );
+  }
+
+  /// Copies just the current visual selection in document reading order.
+  Future<void> copySelectionInReadingOrder() async {
+    final file = _file;
+    final lists = _lists;
+    final selected = selection;
+    if (!canCopyText ||
+        file == null ||
+        selected == null ||
+        selected.isCollapsed) {
+      return;
+    }
+    final range = selected.normalized;
+    final tree = file.structTree;
+    final redactions = file.redactions.length;
+    final List<PdfReadingBlock> blocks;
+    try {
+      blocks = await readingBlocksAsync();
+    } on Object {
+      return;
+    }
+    if (_disposed ||
+        file.redactions.length != redactions ||
+        !identical(tree, file.structTree) ||
+        !identical(file, _file) ||
+        !identical(lists, _lists) ||
+        !identical(selected, selection) ||
+        !canCopyText)
+      return;
+    final buffer = StringBuffer();
+    for (final block in blocks) {
+      final text = block.selectedText((page, run) {
+        final hit = PdfTextHit(page: page, run: run, offset: 0);
+        final start = range.anchor;
+        final end = range.extent;
+        final from = hit.compareTo(
+          PdfTextHit(page: start.page, run: start.run, offset: 0),
+        );
+        final to = hit.compareTo(
+          PdfTextHit(page: end.page, run: end.run, offset: 0),
+        );
+        if (from < 0 || to > 0) return null;
+        final length = lists[page].runs[run].text.length;
+        return (from == 0 ? start.offset : 0, to == 0 ? end.offset : length);
+      });
+      if (text.isEmpty) continue;
+      if (buffer.isNotEmpty) buffer.write('\n');
+      buffer.write(text);
+    }
+    if (buffer.isNotEmpty) {
+      await OfficeClipboard.instance.write(
+        OfficeClipboardPayload.fromPlain(buffer.toString()),
+      );
+    }
+  }
 
   /// copyToClipboard API.
   Future<void> copyToClipboard() async {
@@ -1668,6 +1827,15 @@ class _PdfFileEditCommand implements OfficeCommand {
 // captures bytes for this revision without changing editor state.
 Uint8List _encodePdfSnapshot(PdfFile file) =>
     PdfIncrementalSave.write(originalBytes: file.originalBytes, file: file);
+
+List<PdfReadingBlock> _readPdfBlocks(_PdfReadingInput input) =>
+    PdfExtract.readingBlocksFromLists(
+      structure: input.structure,
+      pageCount: input.pageCount,
+      language: input.language,
+      redactions: input.redactions,
+      lists: input.lists,
+    );
 
 class _PdfRemoveAnnotCommand implements OfficeCommand {
   _PdfRemoveAnnotCommand(this.file, this.page, this.annot);

@@ -604,6 +604,7 @@ class OfficeStrings {
     this.insertPage = 'Insert blank page',
     this.deletePage = 'Delete page',
     this.pdfMenuSelection = 'Selection',
+    this.copyPdfReadingOrder = 'Copy in reading order',
     this.pdfMenuView = 'View',
     this.pdfMenuPage = 'Page',
     this.previousPdfView = 'Previous view',
@@ -862,6 +863,9 @@ class OfficeStrings {
   /// pdfMenuSelection API.
   final String pdfMenuSelection;
 
+  /// Copy the visual PDF selection in tag order.
+  final String copyPdfReadingOrder;
+
   /// pdfMenuView API.
   final String pdfMenuView;
 
@@ -1060,6 +1064,7 @@ class OfficeStrings {
     insertPage: 'إدراج صفحة فارغة',
     deletePage: 'حذف الصفحة',
     pdfMenuSelection: 'تحديد',
+    copyPdfReadingOrder: 'نسخ بترتيب القراءة',
     pdfMenuView: 'عرض',
     pdfMenuPage: 'صفحة',
     previousPdfView: 'العرض السابق',
@@ -1163,6 +1168,7 @@ class OfficeStrings {
     insertPage: 'Leere Seite einfügen',
     deletePage: 'Seite löschen',
     pdfMenuSelection: 'Auswahl',
+    copyPdfReadingOrder: 'In Lesereihenfolge kopieren',
     pdfMenuView: 'Ansicht',
     pdfMenuPage: 'Seite',
     previousPdfView: 'Vorherige Ansicht',

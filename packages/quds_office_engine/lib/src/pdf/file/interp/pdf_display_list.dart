@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../cos/pdf_cos.dart';
 import '../model/pdf_annot.dart';
 import '../model/pdf_page_info.dart';
 
@@ -324,6 +325,24 @@ class PdfPathVerb {
 /// Class PdfPathKind.
 enum PdfPathKind { move, line, cubic, close, rect }
 
+/// One begin-marked-content sequence containing selectable text.
+///
+/// The same MCID can be used independently in a page and a form, or on
+/// different pages. A sequence keeps its source stream when one is known.
+final class PdfMarkedContent {
+  const PdfMarkedContent({
+    required this.mcid,
+    required this.inPageContent,
+    this.stream,
+    this.parent,
+  });
+
+  final int mcid;
+  final bool inPageContent;
+  final PdfCosRef? stream;
+  final PdfMarkedContent? parent;
+}
+
 /// Selectable text run with a box in top-left page space.
 class PdfTextRun {
   /// PdfTextRun API.
@@ -334,6 +353,10 @@ class PdfTextRun {
     required this.width,
     required this.height,
     this.breakBefore = false,
+    this.markedContent,
+    this.additionalMarkedContent = const [],
+    this.artifact = false,
+    this.annotation,
   });
 
   /// text API.
@@ -353,6 +376,18 @@ class PdfTextRun {
 
   /// breakBefore API.
   final bool breakBefore;
+
+  /// Innermost marked-content sequence, retaining the enclosing MCIDs.
+  final PdfMarkedContent? markedContent;
+
+  /// Other nested sequences spanned by one marked-content ActualText run.
+  final List<PdfMarkedContent> additionalMarkedContent;
+
+  /// Author-identified decoration. Visual copy can still select this text.
+  final bool artifact;
+
+  /// Annotation object owning this appearance, when relevant to an OBJR.
+  final PdfCosRef? annotation;
 
   /// contains API.
   bool contains(double px, double py) =>

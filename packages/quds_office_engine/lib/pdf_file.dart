@@ -11,6 +11,7 @@ export 'src/pdf/file/io/pdf_open_payload.dart';
 export 'src/pdf/file/io/pdf_page_io.dart';
 export 'src/pdf/file/io/pdf_xfdf.dart';
 export 'src/pdf/file/model/pdf_annot.dart';
+export 'src/pdf/file/model/pdf_conformance_inspection.dart';
 export 'src/pdf/file/model/pdf_extra.dart';
 export 'src/pdf/file/model/pdf_file.dart';
 export 'src/pdf/file/model/pdf_form.dart';

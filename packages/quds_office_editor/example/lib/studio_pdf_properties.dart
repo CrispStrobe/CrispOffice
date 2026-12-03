@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:quds_office_engine/pdf_file.dart' show PdfDocInfo, PdfFile;
+import 'package:quds_office_engine/pdf_file.dart'
+    show PdfConformanceInspection, PdfDocInfo, PdfFile;
+
+import 'studio_pdf_standards.dart';
 
 typedef _Translate = String Function(String, String, String);
 
@@ -25,6 +28,7 @@ Future<void> showStudioPdfProperties(
   required String Function(String, String, String) t,
   String? fileName,
   String? language,
+  bool showStandards = false,
   FutureOr<void> Function(StudioPdfPropertiesEdit)? onApply,
 }) => showDialog<void>(
   context: context,
@@ -35,11 +39,12 @@ Future<void> showStudioPdfProperties(
     t: t,
     fileName: fileName,
     language: language,
+    showStandards: showStandards,
     onApply: onApply,
   ),
 );
 
-enum _PdfPropertiesTab { metadata, details, xmp }
+enum _PdfPropertiesTab { metadata, details, standards, xmp }
 
 enum _PdfMetadataField { title, author, subject, keywords, creator, language }
 
@@ -50,6 +55,7 @@ class _PdfPropertiesDialog extends StatefulWidget {
     required this.t,
     required this.fileName,
     required this.language,
+    required this.showStandards,
     required this.onApply,
   });
 
@@ -58,6 +64,7 @@ class _PdfPropertiesDialog extends StatefulWidget {
   final _Translate t;
   final String? fileName;
   final String? language;
+  final bool showStandards;
   final FutureOr<void> Function(StudioPdfPropertiesEdit)? onApply;
 
   @override
@@ -69,10 +76,14 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
   late final _tabs = TabController(
     length: _PdfPropertiesTab.values.length,
     vsync: this,
+    initialIndex: _currentTab.index,
   )..addListener(_tabChanged);
-  _PdfPropertiesTab _currentTab = _PdfPropertiesTab.metadata;
+  late _PdfPropertiesTab _currentTab = widget.showStandards
+      ? _PdfPropertiesTab.standards
+      : _PdfPropertiesTab.metadata;
 
   late final PdfDocInfo _info = widget.file.info;
+  late final _standards = PdfConformanceInspection.inspect(widget.file);
   late final String _xmp = widget.file.documentXmp;
   late final _initial = <_PdfMetadataField, String>{
     _PdfMetadataField.title: _info.title,
@@ -260,6 +271,11 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
                 child: switch (_currentTab) {
                   _PdfPropertiesTab.metadata => _metadata(),
                   _PdfPropertiesTab.details => _details(),
+                  _PdfPropertiesTab.standards => StudioPdfStandards(
+                    report: _standards,
+                    t: t,
+                    copyAllowed: _copyAllowed,
+                  ),
                   _PdfPropertiesTab.xmp => _rawXmp(),
                 },
               ),
@@ -336,6 +352,7 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
             t('File details', 'Dateidetails', 'تفاصيل الملف'),
             Icons.info_outline,
           ),
+          tab(t('Standards', 'Standards', 'المعايير'), Icons.verified_outlined),
           const Tab(text: 'XMP'),
         ],
       );
@@ -457,8 +474,15 @@ class _PdfPropertiesDialogState extends State<_PdfPropertiesDialog>
     final facts = <(String, String)>[
       (t('PDF version', 'PDF-Version', 'إصدار PDF'), file.version),
       (t('Pages', 'Seiten', 'الصفحات'), locale.formatDecimal(file.pageCount)),
-      if (file.pdfAProfile case final profile?)
-        (t('Archival profile', 'Archivprofil', 'ملف الأرشفة'), profile),
+      if (_standards.pdfA case final profile?)
+        (
+          t(
+            'Declared archival profile',
+            'Deklariertes Archivprofil',
+            'ملف الأرشفة المعلن',
+          ),
+          profile.label,
+        ),
       (
         t('Encryption', 'Verschlüsselung', 'التشفير'),
         file.encrypted
