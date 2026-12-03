@@ -6229,6 +6229,18 @@ abstract final class OfficePdfExport {
                       rich.isEmpty &&
                       (styles?.underlineAt(stored.styleIndex) ?? 'none') !=
                           'none';
+                  final styledArialHeading =
+                      nativeStyledArialRows &&
+                      r == 0 &&
+                      native &&
+                      wrap &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      textVertical == SmlVAlign.center &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'arial' &&
+                      stored.fontSize == 14 &&
+                      stored.fontBold;
                   sink.drawText(
                     shown.text,
                     x +
@@ -6309,7 +6321,8 @@ abstract final class OfficePdfExport {
                         calibriLeadingBreak,
                     // A line ending at an authored hyphen can use the
                     // trailing inset before forcing an earlier break.
-                    hardHyphenOverhang: clippedFixedArialLink
+                    hardHyphenOverhang:
+                        clippedFixedArialLink || styledArialHeading
                         ? trailingNativeInset * scale
                         : scaledRichWrap
                         ? scale
