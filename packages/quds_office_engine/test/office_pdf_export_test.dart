@@ -2617,6 +2617,34 @@ void main() {
     },
   );
 
+  test('short centered Calibri labels use a whole-point print baseline', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: 20 / 25.4)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 170);
+    sheet.cellA1('A1')
+      ..horizontalAlign = SmlHAlign.center
+      ..value = 'Centered label';
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    final stream = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    expect(
+      String.fromCharCodes(stream),
+      matches(RegExp(r'1 0 0 -1 [0-9.]+ 67(?:\.0+)? Tm')),
+    );
+  });
+
   test('centered Calibri continuation text clips at the print origin', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

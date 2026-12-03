@@ -6268,6 +6268,18 @@ abstract final class OfficePdfExport {
                   final textVertical =
                       vertical ??
                       (authoredRows && wrap ? SmlVAlign.bottom : null);
+                  final nativeCompactCalibriCenter =
+                      nativeClipPaperHeight != null &&
+                      nativeCalibriPrintRows &&
+                      spanH == calibriRowHeights[11] &&
+                      !wrap &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.center &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      nativeWesternLabel(shown.text);
                   final largest = rich.fold<double>(
                     stored.fontSize * scale,
                     (largest, run) => math.max(largest, run.size),
@@ -6797,7 +6809,11 @@ abstract final class OfficePdfExport {
                         : wrap
                         ? lineAdvance
                         : null,
-                    firstLineBaseline: proseAscent != null && native
+                    firstLineBaseline: nativeCompactCalibriCenter
+                        // Align these short centered labels to the native
+                        // whole-point baseline without changing their width.
+                        ? (y + (spanH + size * 0.65) / 2).roundToDouble()
+                        : proseAscent != null && native
                         ? y + proseAscent * scale
                         : inheritedArialTop
                         ? y + 11 * scale
