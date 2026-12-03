@@ -4861,6 +4861,51 @@ void main() {
     );
   });
 
+  test('continued rotated labels clip to whole-point native page rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" textRotation="90"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Rotated', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: 20 / 25.4)
+      ..setColumnWidth(0, 100)
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(30))
+      ..setRowHeight(1, SmlWorksheet.rowHeightFromExcel(30))
+      ..importManualPageBreak(1, rows: true);
+    sheet.merges.add(SmlMerge.parse('A1:A2'));
+    sheet.cellA1('A1')
+      ..value = 'Rotated label'
+      ..horizontalAlign = SmlHAlign.center;
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        font: font,
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    final stream = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    final commands = String.fromCharCodes(stream);
+    final clips = RegExp(
+      r'^[-.0-9]+ ([-.0-9]+) [-.0-9]+ ([-.0-9]+) re\nW n',
+      multiLine: true,
+    ).allMatches(commands);
+    expect(
+      clips.where(
+        (clip) =>
+            clip[1] == '57' && (double.parse(clip[2]!) - 30).abs() <= .002,
+      ),
+      hasLength(2),
+    );
+    expect(commands, matches(r'1 0 0 1 [-.0-9]+ 86 cm\n0\.000 -1 1'));
+  });
+
   test('a rotated blank style preserves a cached Calibri print row', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

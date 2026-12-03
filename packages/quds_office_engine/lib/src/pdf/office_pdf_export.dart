@@ -5391,10 +5391,33 @@ abstract final class OfficePdfExport {
                 );
                 final width = worksheetRunWidth(run, scale);
                 final centerX = x + spanW / 2;
-                final centerY = y + spanH / 2;
+                final nativeVerticalContinuation =
+                    rotation.abs() == 90 &&
+                    splitMergeRows &&
+                    nativeClipPaperHeight != null;
+                // Native portrait print aligns vertical continuations to
+                // whole-point row bands and insets their text origin by a point.
+                final midY = y + spanH / 2;
+                final centerY = nativeVerticalContinuation
+                    ? midY.roundToDouble() - 1
+                    : midY;
                 sink.canvas.save();
-                clipToBand();
-                sink.canvas.clipRect(x, clipTop, spanW, clipBottom - clipTop);
+                if (nativeVerticalContinuation) {
+                  final clipTopPt = clipTop.roundToDouble();
+                  final clipBottomPt = clipBottom.roundToDouble();
+                  final clipHeight =
+                      clipBottomPt - clipTopPt + rowEdgeExtension(clipBottomPt);
+                  sink.canvas.clipRect(
+                    printedLeft,
+                    clipTopPt,
+                    printedWidth,
+                    clipHeight,
+                  );
+                  sink.canvas.clipRect(x, clipTopPt, spanW, clipHeight);
+                } else {
+                  clipToBand();
+                  sink.canvas.clipRect(x, clipTop, spanW, clipBottom - clipTop);
+                }
                 sink.canvas.rotateAround(
                   centerX,
                   centerY,
