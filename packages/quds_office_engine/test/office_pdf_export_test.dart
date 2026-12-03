@@ -2265,6 +2265,49 @@ void main() {
     expect(label.y, closeTo(100.693, .02));
   });
 
+  test('inferred print projects short centered Calibri header rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="12"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Headers', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(paperSize: 9)
+        ..importedWithoutPageSetup = true)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 180);
+    sheet.row(0).nativeBaselineDescentPx = .25;
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 12
+      ..horizontalAlign = SmlHAlign.center
+      ..wrapText = true
+      ..value = 'Header';
+    sheet.cellA1('A2').value = 'Body';
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    double bodyBaseline(double height) {
+      sheet.importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(height),
+        automatic: true,
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      return pdf.displayList(0).runs.singleWhere((r) => r.text == 'Body').y;
+    }
+
+    expect(bodyBaseline(15.75), closeTo(bodyBaseline(15.6), .001));
+  });
+
   test('XLSX print uses the Normal digit rounded in points', () {
     final source = OpcPackage.openBytes(
       File(

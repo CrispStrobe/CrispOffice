@@ -3624,7 +3624,8 @@ abstract final class OfficePdfExport {
           : _sheetPxToPt(pixels);
       if (nativeCalibriPrintRows &&
           automaticHeight &&
-          (points - 15.6).abs() < 1e-8 &&
+          ((points - 15.6).abs() < 1e-8 ||
+              setup.importedWithoutPageSetup && points == 15.75) &&
           sheet.rows[row]?.nativeBaselineDescentPx != null &&
           sheet.rows[row]!.cells.values.every((cell) {
             if (!cell.hasContent) return cell.fontSize <= 12;
