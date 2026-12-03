@@ -227,7 +227,7 @@ void main() {
       await tester.tap(find.text('Dateidetails'));
       await tester.pumpAndSettle();
       expect(find.text('PDF-Version'), findsOneWidget);
-      expect(find.text('Archivprofil'), findsOneWidget);
+      expect(find.text('Deklariertes Archivprofil'), findsOneWidget);
       expect(find.text('PDF/A-2B'), findsOneWidget);
       await tester.tap(find.text('XMP'));
       await tester.pumpAndSettle();
