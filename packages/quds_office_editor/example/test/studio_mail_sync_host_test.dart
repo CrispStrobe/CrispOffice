@@ -34,7 +34,7 @@ T _value<T>(MailResult<T> result) {
 /// The provider seam is fake; host routing, cursor coordination, account IDs,
 /// repository observers and SQLite persistence below are production code.
 final class _Provider extends Fake
-    implements MailEwsProvider, MailCloudProvider {
+    implements MailEwsProvider, MailCloudProvider, MailCloudInboxResolver {
   _Provider(this.originalAccount, this.kind);
   final MailAccountId originalAccount;
   final MailProviderKind kind;
@@ -43,6 +43,9 @@ final class _Provider extends Fake
   int headerReads = 0;
   int bodyReads = 0;
   int browseCount = 0;
+  String inboxLabel = 'Inbox';
+  int inboxResolutions = 0;
+  MailProblem? headerProblem;
   Completer<void>? bodyGate;
   MailOperationLease? bodyLease;
   bool serveBodies = false;
@@ -85,7 +88,15 @@ final class _Provider extends Fake
   @override
   Future<MailResult<List<MailMailbox>>> listMailboxes(
     MailOperationLease lease,
-  ) async => MailSuccess([MailMailbox(id: inbox, displayName: 'Inbox')]);
+  ) async => MailSuccess([MailMailbox(id: inbox, displayName: inboxLabel)]);
+
+  @override
+  Future<MailResult<MailMailboxId?>> resolveInbox(
+    MailOperationLease lease,
+  ) async {
+    inboxResolutions++;
+    return MailSuccess(inbox);
+  }
 
   @override
   Future<MailResult<MailHeaderPage>> fetchHeaders(
@@ -95,6 +106,7 @@ final class _Provider extends Fake
     required MailOperationLease lease,
   }) async {
     headerReads++;
+    if (headerProblem case final problem?) return MailFailure(problem);
     // Foreground browsing deliberately sees an empty window. The sync result
     // must come from authoritative persisted memberships, not this cache.
     return MailSuccess(
@@ -252,6 +264,8 @@ final class _Harness {
       provider
         ..browseCount = 15
         ..serveBodies = true;
+      if (kind == MailProviderKind.graph)
+        provider.inboxLabel = 'Boîte de réception';
     }
     providers.add(provider);
     return provider;
@@ -457,6 +471,10 @@ void main() {
         final firstLease = offline.bodyLease!;
         expect(foreground.bodyReads, 0);
         expect(offline.account, foreground.account);
+        expect(
+          foreground.inboxResolutions,
+          kind == MailProviderKind.graph ? 1 : 0,
+        );
 
         await _until(
           tester,
@@ -528,6 +546,45 @@ void main() {
               ),
         );
         expect(foreground.bodyReads, 1);
+        final currentReader = tester
+            .widget<MailMessageView>(find.byType(MailMessageView))
+            .controller;
+
+        foreground.headerProblem = const MailProblem(
+          MailProblemCode.providerFailure,
+          retryAfter: Duration(minutes: 5),
+        );
+        await _until(
+          tester,
+          () => _buttonReady(tester, 'studio-mail-account-settings'),
+        );
+        await tester.tap(_key('studio-mail-account-settings'));
+        await _until(
+          tester,
+          () => find.text('Check now').evaluate().isNotEmpty,
+        );
+        await tester.tap(find.text('Check now'));
+        await _until(
+          tester,
+          () => tester
+              .widgetList<IconButton>(_key('studio-mail-account-settings'))
+              .any(
+                (button) =>
+                    button.tooltip?.contains('Inbox check failed') == true,
+              ),
+        );
+        expect(
+          tester
+              .widget<IconButton>(_key('studio-mail-account-settings'))
+              .tooltip,
+          allOf(contains('Last checked'), contains('Retry after')),
+        );
+        expect(
+          tester
+              .widget<MailMessageView>(find.byType(MailMessageView))
+              .controller,
+          same(currentReader),
+        );
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
