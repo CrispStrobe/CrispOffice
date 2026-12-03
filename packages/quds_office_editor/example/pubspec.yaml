@@ -26,6 +26,8 @@ dependencies:
   path: ^1.9.1
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   quds_office_editor:
     path: ..
   quds_office_engine:
