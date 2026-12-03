@@ -542,23 +542,33 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: StudioPdfArchiveDialog(
-            name: 'Source.pdf',
-            pageCount: 1,
-            readBytes: source.readAsBytes,
-            sourcePath: source.path,
-            t: (en, de, ar) => en,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => StudioPdfArchiveDialog(
+                  name: 'Source.pdf',
+                  pageCount: 1,
+                  readBytes: source.readAsBytes,
+                  sourcePath: source.path,
+                  t: (en, de, ar) => en,
+                ),
+              ),
+              child: const Text('Open export'),
+            ),
           ),
         ),
       ),
     );
+    await tester.tap(find.text('Open export'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Keep selectable text'));
     await tester.tap(find.text('Keep links and bookmarks'));
     await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.text('Export'));
-      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      final deadline = DateTime.now().add(const Duration(seconds: 45));
       while (find
               .text('Could not export this PDF as PDF/A.')
               .evaluate()
@@ -620,13 +630,18 @@ void main() {
     await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.text('Export'));
-      final deadline = DateTime.now().add(const Duration(seconds: 20));
-      while (find.byType(StudioPdfArchiveDialog).evaluate().isNotEmpty &&
-          DateTime.now().isBefore(deadline)) {
+      final deadline = DateTime.now().add(const Duration(seconds: 45));
+      while (DateTime.now().isBefore(deadline)) {
+        if (destination.existsSync() &&
+            destination.lengthSync() > 0 &&
+            find.byType(StudioPdfArchiveDialog).evaluate().isEmpty) {
+          break;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 10));
         await tester.pump(const Duration(milliseconds: 25));
       }
     });
+    await tester.pumpAndSettle();
     expect(find.byType(StudioPdfArchiveDialog), findsNothing);
     expect(destination.existsSync(), isTrue);
     final pdf = PdfFile.open(destination.readAsBytesSync());

@@ -317,6 +317,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   final Map<int, ui.Image> _images = <int, ui.Image>{};
   final Set<int> _decoding = <int>{};
+  var _imageEpoch = 0;
   final Map<int, _PageTile> _tiles = <int, _PageTile>{};
   final Set<int> _rasterizing = <int>{};
   Timer? _zoomSettle;
@@ -385,8 +386,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     }
     _stopFling();
     _lists = value;
-    _images.clear();
-    _decoding.clear();
+    _clearImages();
     _clearTiles();
     _live = null;
     _anchor = null;
@@ -1803,6 +1803,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   }
 
   void _warmImages(PdfDisplayList list) {
+    final epoch = _imageEpoch;
     for (final PdfPaintOp op in list.ops) {
       if (op is! PdfDrawImage || op.placeholder || op.bytes.isEmpty) {
         continue;
@@ -1812,11 +1813,24 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         continue;
       }
       PdfRaster.decode(op, (ui.Image image) {
+        if (_disposed || epoch != _imageEpoch) {
+          image.dispose();
+          return;
+        }
         _images[key] = image;
         _decoding.remove(key);
-        markNeedsPaint();
+        if (attached) markNeedsPaint();
       });
     }
+  }
+
+  void _clearImages() {
+    _imageEpoch++;
+    for (final image in _images.values) {
+      image.dispose();
+    }
+    _images.clear();
+    _decoding.clear();
   }
 
   @override
@@ -1830,10 +1844,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     }
     _tiles.clear();
     _rasterizing.clear();
-    for (final ui.Image image in _images.values) {
-      image.dispose();
-    }
-    _images.clear();
+    _clearImages();
     super.dispose();
   }
 }
