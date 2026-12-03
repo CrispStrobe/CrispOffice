@@ -29,6 +29,7 @@ class QudsPdfViewer extends StatefulWidget {
     this.onLinkHandle,
     this.onDraw,
     this.onDocumentProperties,
+    this.onRedactSelection,
   });
 
   /// controller API.
@@ -77,6 +78,9 @@ class QudsPdfViewer extends StatefulWidget {
 
   /// Opens the host's document properties from the PDF canvas context menu.
   final VoidCallback? onDocumentProperties;
+
+  /// Opens the host review for the current text selection.
+  final VoidCallback? onRedactSelection;
 
   @override
   State<QudsPdfViewer> createState() => _QudsPdfViewerState();
@@ -191,6 +195,7 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
         controller: widget.controller,
         hit: hit,
         showDocumentProperties: widget.onDocumentProperties != null,
+        showRedaction: widget.onRedactSelection != null,
       ),
       onSelect: (String id) {
         _contextMenu = null;
@@ -207,6 +212,8 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
         c.copyToClipboard();
       case 'copyReadingOrder':
         c.copySelectionInReadingOrder();
+      case 'redactPdfSelection':
+        widget.onRedactSelection?.call();
       case 'selectAll':
         c.selectAll();
       case 'selectPage':
@@ -435,6 +442,7 @@ class QudsPdfEditor extends StatelessWidget {
     this.onLinkHandle,
     this.onDraw,
     this.onDocumentProperties,
+    this.onRedactSelection,
   });
 
   /// controller API.
@@ -484,6 +492,9 @@ class QudsPdfEditor extends StatelessWidget {
   /// Opens the host's document properties from the PDF canvas context menu.
   final VoidCallback? onDocumentProperties;
 
+  /// Opens the host review for the current text selection.
+  final VoidCallback? onRedactSelection;
+
   @override
   Widget build(BuildContext context) {
     return QudsPdfViewer(
@@ -508,6 +519,7 @@ class QudsPdfEditor extends StatelessWidget {
       onLinkHandle: onLinkHandle,
       onDraw: onDraw,
       onDocumentProperties: onDocumentProperties,
+      onRedactSelection: onRedactSelection,
     );
   }
 }

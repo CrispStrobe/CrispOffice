@@ -17,6 +17,7 @@ class StudioPdfSurface extends StatelessWidget {
     this.events,
     this.onFollowLink,
     this.onDocumentProperties,
+    this.onRedactSelection,
   });
 
   /// Editing controller.
@@ -36,6 +37,9 @@ class StudioPdfSurface extends StatelessWidget {
 
   /// Opens the current PDF's document properties.
   final VoidCallback? onDocumentProperties;
+
+  /// Opens redaction review with marks from the active text selection.
+  final VoidCallback? onRedactSelection;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +64,7 @@ class StudioPdfSurface extends StatelessWidget {
       onLinkHandle: sink?.link,
       onFollowLink: onFollowLink,
       onDocumentProperties: onDocumentProperties,
+      onRedactSelection: onRedactSelection,
       onDraw: sink?.draw,
     );
   }

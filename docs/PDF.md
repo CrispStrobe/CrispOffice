@@ -547,9 +547,8 @@ builders — same pattern as `QudsWordEditor`.
 - Undo / redo of editor mutations (command pipeline, like Word)
 - Clipboard: copy text; paste text into FreeText / text fields only
 - `saveBytes()` incremental by default
-- Header-less “redact” later: **visual** redaction annotation in P6.5;
-  true content-stream redaction (remove glyphs + images) is P6.6 and must
-  be explicit (`PdfRedactMode.removeContent`)
+- **Redact PDF…** reviews and burns content removal into a separate
+  raster PDF on macOS (P6.6).
 
 ### 8.2 Local OCR in CrispOffice
 
@@ -810,7 +809,7 @@ dropped. Links to the same page follow each duplicate, and references from
 other pages use the first copy. The output carries standard document fields
 from the active PDF. The new catalog omits source document attachments,
 tagged structure, and PDF/A claims. Page removal is a layout operation.
-Sensitive content removal remains a dedicated redaction workflow.
+Use **Redact PDF…** for sensitive content removal.
 
 Assembled copies preserve supported AcroForm fields and their widget
 appearances, including field values and inherited field properties. Removing
@@ -869,7 +868,24 @@ such as whether tag order matches the intended reading order needs review.
 - Add low-resolution printing for encrypted PDFs that permit only that mode.
 - Optional write encryption
 - Signature **verify**; visual Sig field
-- True redaction (content removal) behind an explicit API
+**File or Review → Redact PDF…** opens the redaction review for an
+unencrypted PDF on macOS. Drag rectangles on the page preview, or seed marks
+with **Redact selected text…** in the canvas menu or **Redact search matches…**
+in Find. The text commands propose whole intersecting text runs. Review those
+rectangles before exporting. You can remove or undo new marks, navigate marked
+pages, and see existing PDF redaction annotations as locked marks.
+
+The preview and export use the same PDFKit rendering path with the default
+layer visibility and annotation and form-widget appearances omitted. The
+export paints the approved rectangles into opaque pixels and builds a fresh
+image-only PDF at up to 150 DPI. Selectable text, source metadata, attachments,
+interactive objects, and signatures are omitted. The source and its pending
+edits stay open. The destination must be a different file.
+
+The SDK's `PdfRedactMode.removeContent` queues regions. Ordinary save and page
+grafting reject queued redactions. Use the reviewed raster workflow to apply
+them. Vector-preserving redaction, sanitized searchable output, and a
+cross-platform renderer remain open.
 
 **Exit:** STANDARDS updated; no silent PDF/A claim.
 

@@ -18,6 +18,28 @@ abstract final class PdfIncrementalSave {
     required Uint8List originalBytes,
     required PdfFile file,
   }) {
+    if (file.redactions.isNotEmpty) {
+      throw UnsupportedError(
+        'Pending content removal requires a redacted copy',
+      );
+    }
+    return _write(originalBytes: originalBytes, file: file);
+  }
+
+  /// Bytes for a raster redaction renderer in a private staging location.
+  ///
+  /// Pending regions still contain the original content in these bytes.
+  static Uint8List redactionSource(PdfFile file) {
+    if (file.encrypted) {
+      throw UnsupportedError('Redaction requires an unencrypted PDF');
+    }
+    return _write(originalBytes: file.originalBytes, file: file);
+  }
+
+  static Uint8List _write({
+    required Uint8List originalBytes,
+    required PdfFile file,
+  }) {
     if (file.encrypted) {
       if (file.isDirty) {
         throw UnsupportedError(

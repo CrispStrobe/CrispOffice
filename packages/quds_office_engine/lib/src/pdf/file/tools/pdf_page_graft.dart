@@ -130,6 +130,11 @@ abstract final class PdfPageGraft {
     if (slots.isEmpty) {
       throw ArgumentError('at least one page is required');
     }
+    if (slots.any((slot) => slot.file?.redactions.isNotEmpty == true)) {
+      throw UnsupportedError(
+        'Pending content removal requires a redacted copy',
+      );
+    }
     if (slots.any(
       (slot) =>
           slot.file?.encrypted == true &&

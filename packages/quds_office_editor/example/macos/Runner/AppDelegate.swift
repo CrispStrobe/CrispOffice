@@ -17,7 +17,8 @@ class AppDelegate: FlutterAppDelegate {
     let channel = FlutterMethodChannel(
       name: "com.crispoffice/pdf_archive", binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "renderPage" || call.method == "readOutline" else {
+      guard call.method == "renderPage" || call.method == "readOutline"
+              || call.method == "renderRedactedPage" else {
         return result(FlutterMethodNotImplemented)
       }
       guard let self,
@@ -29,6 +30,23 @@ class AppDelegate: FlutterAppDelegate {
       let operation: @Sendable () throws -> Any
       if call.method == "readOutline" {
         operation = { try PdfArchiveRenderer.readOutline(at: path).map(\.channelValue) }
+      } else if call.method == "renderRedactedPage" {
+        guard let pageIndex = args["pageIndex"] as? Int,
+              args["dpi"] == nil || args["dpi"] is Double,
+              let regions = try? PdfArchiveRenderer.redactionRegions(from: args["regions"]) else {
+          return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
+                                     message: nil, details: nil))
+        }
+        let dpi = args["dpi"] as? Double ?? 150
+        operation = {
+          let page = try PdfArchiveRenderer.renderRedactedPage(
+            at: path, pageIndex: pageIndex, dpi: dpi, regions: regions)
+          return [
+            "png": FlutterStandardTypedData(bytes: page.png),
+            "width": page.width, "height": page.height, "pageCount": page.pageCount,
+            "maskCount": page.maskCount, "geometry": page.geometry
+          ] as [String: Any]
+        }
       } else {
         guard let pageIndex = args["pageIndex"] as? Int,
               args["dpi"] == nil || args["dpi"] is Double,

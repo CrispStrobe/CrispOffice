@@ -605,6 +605,7 @@ class OfficeStrings {
     this.deletePage = 'Delete page',
     this.pdfMenuSelection = 'Selection',
     this.copyPdfReadingOrder = 'Copy in reading order',
+    this.redactPdfSelection = 'Redact selected text…',
     this.pdfMenuView = 'View',
     this.pdfMenuPage = 'Page',
     this.previousPdfView = 'Previous view',
@@ -866,6 +867,9 @@ class OfficeStrings {
   /// Copy the visual PDF selection in tag order.
   final String copyPdfReadingOrder;
 
+  /// Opens a review of PDF regions seeded by the current text selection.
+  final String redactPdfSelection;
+
   /// pdfMenuView API.
   final String pdfMenuView;
 
@@ -1065,6 +1069,7 @@ class OfficeStrings {
     deletePage: 'حذف الصفحة',
     pdfMenuSelection: 'تحديد',
     copyPdfReadingOrder: 'نسخ بترتيب القراءة',
+    redactPdfSelection: 'تنقيح النص المحدد…',
     pdfMenuView: 'عرض',
     pdfMenuPage: 'صفحة',
     previousPdfView: 'العرض السابق',
@@ -1169,6 +1174,7 @@ class OfficeStrings {
     deletePage: 'Seite löschen',
     pdfMenuSelection: 'Auswahl',
     copyPdfReadingOrder: 'In Lesereihenfolge kopieren',
+    redactPdfSelection: 'Ausgewählten Text schwärzen…',
     pdfMenuView: 'Ansicht',
     pdfMenuPage: 'Seite',
     previousPdfView: 'Vorherige Ansicht',

@@ -503,6 +503,7 @@ abstract final class OfficeContextMenu {
     required PdfViewerController controller,
     required PdfContextHit hit,
     bool showDocumentProperties = false,
+    bool showRedaction = false,
   }) {
     final OfficeStrings strings = controller.config.strings;
     final bool mutate =
@@ -532,6 +533,13 @@ abstract final class OfficeContextMenu {
           label: strings.copyPdfReadingOrder,
           icon: Icons.menu_book_outlined,
           enabled: canCopy,
+        ),
+      if (showRedaction)
+        OfficeContextAction(
+          id: 'redactPdfSelection',
+          label: strings.redactPdfSelection,
+          icon: Icons.hide_source_outlined,
+          enabled: selection != null && !selection.isCollapsed,
         ),
       OfficeContextAction(
         id: 'selectAll',

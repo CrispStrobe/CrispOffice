@@ -58,6 +58,9 @@ import 'studio_pdf_password.dart';
 import 'studio_pdf_outline_presentation.dart';
 import 'studio_pdf_properties.dart';
 import 'studio_pdf_reading_pane.dart';
+import 'studio_pdf_redacted_copy.dart';
+import 'studio_pdf_redaction_dialog.dart';
+import 'studio_pdf_redaction_marks.dart';
 import 'studio_ocr_model.dart';
 import 'studio_pdf_tools.dart';
 import 'studio_pdf_surface.dart';
@@ -1880,6 +1883,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 : null,
           ),
         if (_app == SuiteApp.pdf) _pdfOrganizeAction(),
+        if (_app == SuiteApp.pdf && StudioWindow.isMacOS) _pdfRedactionAction(),
         if (_app == SuiteApp.word)
           StudioMenuAction(
             id: 'export-odt',
@@ -3870,6 +3874,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   List<StudioRibbonGroup> _pdfFileGroups() {
+    final redact = _pdfRedactionAction();
     return <StudioRibbonGroup>[
       ..._fileGroups(_resetPdf, _newPdf),
       StudioRibbonGroup(
@@ -3888,6 +3893,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _pdfOrganizeLabel,
             _canOrganizePdf ? _openPdfOrganizer : null,
           ),
+          if (StudioWindow.isMacOS)
+            _cmd(redact.icon, redact.label, redact.onSelected),
         ],
       ),
       StudioRibbonGroup(
@@ -4360,6 +4367,199 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     icon: Icons.dashboard_customize_outlined,
     onSelected: _canOrganizePdf ? () => _openPdfOrganizer(page: page) : null,
   );
+
+  bool get _canRedactPdf =>
+      StudioWindow.isMacOS &&
+      _app == SuiteApp.pdf &&
+      _hasActiveFile &&
+      _fileActionsAvailable &&
+      _pdf.pageCount > 0 &&
+      _pdf.file?.encrypted == false;
+
+  StudioMenuAction _pdfRedactionAction() => StudioMenuAction(
+    id: 'pdf-redaction',
+    label: _t('Redact PDF…', 'PDF schwärzen…', 'تنقيح PDF…'),
+    icon: Icons.hide_source_outlined,
+    onSelected: _canRedactPdf ? _openPdfRedaction : null,
+  );
+
+  List<StudioPdfRedactionBox> _pdfSearchRedactionBoxes() {
+    final controller = _pdf;
+    final marks = controller.find(_pdfFind.text);
+    final out = <StudioPdfRedactionBox>[];
+    for (final mark in marks) {
+      final runs = controller.lists[mark.page].runs;
+      final first = mark.firstRun;
+      final last = mark.lastRun;
+      if (first == null || last == null || first < 0 || last >= runs.length) {
+        continue;
+      }
+      for (var index = first; index <= last; index++) {
+        final run = runs[index];
+        out.add((
+          page: mark.page,
+          rect: Rect.fromLTWH(
+            run.x,
+            run.y,
+            math.max(1.0, run.width),
+            math.max(1.0, run.height),
+          ),
+        ));
+      }
+    }
+    return out;
+  }
+
+  Future<void> _openPdfRedaction({bool searchMatches = false}) async {
+    if (!_canRedactPdf) return;
+    final controller = _pdf;
+    final file = controller.file!;
+    final revision = controller.contentRevision;
+    final sourcePath = _pdfPath;
+    final lists = controller.lists;
+    final pages = [
+      for (var index = 0; index < file.pageCount; index++) file.pageAt(index),
+    ];
+    bool isCurrent() =>
+        mounted &&
+        _app == SuiteApp.pdf &&
+        identical(controller, _pdfController) &&
+        identical(file, controller.file) &&
+        revision == controller.contentRevision;
+
+    final suggestions = searchMatches
+        ? _pdfSearchRedactionBoxes()
+        : controller.selection?.redactionBoxes(lists) ?? const [];
+    final initial = studioPdfRedactionMarks(pages, suggestions, padding: 1.5);
+    if (searchMatches && initial.isEmpty) return;
+    final existing = studioPdfRedactionMarks(pages, [
+      for (final (page, record) in file.pageRecs.indexed)
+        for (final annotation in record.annots)
+          if (annotation.subtype == 'Redact')
+            (page: page, rect: _redactionRect(annotation.rect)),
+      for (final pending in file.redactions)
+        (page: pending.pageIndex, rect: _redactionRect(pending.rect)),
+    ]);
+
+    Future<Uint8List>? snapshot;
+    Future<Uint8List> sourceBytes() {
+      if (!isCurrent()) {
+        throw FormatException(_pdfRedactionError);
+      }
+      return snapshot ??= controller.redactionSourceBytesAsync();
+    }
+
+    final saved = await showDialog<bool>(
+      context: _themedContext,
+      barrierDismissible: false,
+      builder: (_) => StudioPdfRedactionDialog(
+        pageCount: pages.length,
+        readPage: (index) => lists[index],
+        readPreview: (index) async => studioPreviewRedactionPage(
+          source: await sourceBytes(),
+          expectedPages: pages,
+          pageIndex: index,
+        ),
+        initialPage: searchMatches
+            ? initial.first.pageIndex
+            : controller.pageIndex,
+        initialMarks: initial,
+        existingMarks: existing,
+        t: _t,
+        onExport: (marks, shouldContinue, onPage) => _saveRedactedPdf(
+          sourceBytes: sourceBytes,
+          pages: pages,
+          regions: [...file.redactions, ...marks],
+          sourcePath: sourcePath,
+          shouldContinue: () => isCurrent() && shouldContinue(),
+          onPage: onPage,
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      _toast(
+        _t(
+          'Redacted copy saved.',
+          'Geschwärzte Kopie gespeichert.',
+          'تم حفظ النسخة المنقّحة.',
+        ),
+      );
+    }
+  }
+
+  Rect _redactionRect(PdfRect rect) =>
+      Rect.fromLTWH(rect.x, rect.y, rect.width, rect.height);
+
+  String get _pdfRedactionError => _t(
+    'Could not create the redacted copy.',
+    'Die geschwärzte Kopie konnte nicht erstellt werden.',
+    'تعذّر إنشاء النسخة المنقّحة.',
+  );
+
+  Future<bool> _saveRedactedPdf({
+    required Future<Uint8List> Function() sourceBytes,
+    required List<PdfPageInfo> pages,
+    required List<PdfRedactRect> regions,
+    required String? sourcePath,
+    required bool Function() shouldContinue,
+    required void Function(int) onPage,
+  }) async {
+    if (!shouldContinue() || _isSaving) return false;
+    setState(() => _savePhase = _SavePhase.saving);
+    try {
+      final bytes = await studioBuildRedactedPdfCopy(
+        readBytes: sourceBytes,
+        pageCount: pages.length,
+        expectedPages: pages,
+        regions: regions,
+        shouldContinue: shouldContinue,
+        onPage: onPage,
+      );
+      if (bytes == null || !shouldContinue()) return false;
+      return await StudioFiles.save(
+        bytes: bytes,
+        fileName: 'Redacted.pdf',
+        ensureExtension: true,
+        sourcePath: sourcePath,
+        onStage: (stage) {
+          if (!shouldContinue()) throw StateError('Redaction export stopped');
+          setState(
+            () => _savePhase = stage == StudioSaveStage.picking
+                ? _SavePhase.picking
+                : _SavePhase.saving,
+          );
+        },
+      );
+    } on StudioExportSourceCollision {
+      throw StudioPdfRedactionReviewError(
+        _t(
+          'Choose a destination different from the source PDF.',
+          'Wählen Sie ein anderes Ziel als die PDF-Quelldatei.',
+          'اختر وجهة مختلفة عن ملف PDF المصدر.',
+        ),
+      );
+    } on StudioPdfRedactionException catch (error) {
+      if (!shouldContinue()) return false;
+      throw StudioPdfRedactionReviewError(switch (error.reason) {
+        StudioPdfRedactionFailure.noRegions => _t(
+          'At least one visible region must be marked.',
+          'Mindestens ein sichtbarer Bereich muss markiert sein.',
+          'يجب تحديد منطقة مرئية واحدة على الأقل.',
+        ),
+        StudioPdfRedactionFailure.limitExceeded => _t(
+          'The copy exceeds the supported size limits.',
+          'Die Kopie überschreitet die unterstützten Größenlimits.',
+          'النسخة تتجاوز حدود الحجم المدعومة.',
+        ),
+        _ => _pdfRedactionError,
+      });
+    } on Object {
+      if (!shouldContinue()) return false;
+      throw StudioPdfRedactionReviewError(_pdfRedactionError);
+    } finally {
+      if (mounted) setState(() => _savePhase = _SavePhase.idle);
+    }
+  }
 
   List<StudioMenuAction> _pdfInteractiveActions() {
     final available =
@@ -5075,6 +5275,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               onPressed: total == 0 ? null : _pdfFindNext,
               icon: const Icon(Icons.keyboard_arrow_down),
             ),
+            if (total > 0 && _canRedactPdf)
+              IconButton(
+                tooltip: _t(
+                  'Redact search matches…',
+                  'Suchtreffer schwärzen…',
+                  'تنقيح نتائج البحث…',
+                ),
+                onPressed: () => _openPdfRedaction(searchMatches: true),
+                icon: const Icon(Icons.hide_source_outlined),
+              ),
             IconButton(onPressed: _closeFind, icon: const Icon(Icons.close)),
           ],
         ),
@@ -5112,6 +5322,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   List<StudioRibbonGroup> _pdfAnnotate() {
+    final redact = _pdfRedactionAction();
     return <StudioRibbonGroup>[
       StudioRibbonGroup(
         id: 'annotate',
@@ -5141,6 +5352,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ],
       ),
       _pdfOcrGroup(),
+      if (StudioWindow.isMacOS)
+        StudioRibbonGroup(
+          id: 'pdf-redaction',
+          title: _t('Redaction', 'Schwärzung', 'التنقيح'),
+          children: [_cmd(redact.icon, redact.label, redact.onSelected)],
+        ),
     ];
   }
 
@@ -9395,6 +9612,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ? _app == SuiteApp.pdf && _fileActionIdle
         : _fileActionsAvailable;
     if (!canSave || !_hasActiveFile) return false;
+    if (_app == SuiteApp.pdf && _pdf.file?.redactions.isNotEmpty == true) {
+      _toast(
+        _t(
+          'Use Redact PDF to export the pending removals.',
+          'Exportieren Sie die ausstehenden Schwärzungen über „PDF schwärzen“.',
+          'استخدم «تنقيح PDF» لتصدير عمليات الإزالة المعلّقة.',
+        ),
+      );
+      return false;
+    }
     final SuiteApp savedApp = _app;
     final OfficeController? controller = savedApp == SuiteApp.pdf
         ? null
@@ -12599,6 +12826,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 options: _pdfViewerOptions,
                 events: _pdfEvents,
                 onDocumentProperties: _openPdfProperties,
+                onRedactSelection: _canRedactPdf ? _openPdfRedaction : null,
                 onFollowLink: (PdfLinkAction action) {
                   final String target =
                       action.uri ??

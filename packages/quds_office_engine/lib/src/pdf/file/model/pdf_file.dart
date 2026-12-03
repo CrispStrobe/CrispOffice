@@ -13,7 +13,6 @@ import '../decode/pdf_cms.dart';
 import '../interp/pdf_display_list.dart';
 import '../interp/pdf_interpreter.dart';
 import '../io/pdf_form_preview.dart';
-import '../text/pdf_stream_redact.dart';
 import '../tools/pdf_page_graft.dart';
 import 'pdf_annot.dart';
 import 'pdf_extra.dart';
@@ -731,6 +730,11 @@ class PdfFile {
     double width = 595.28,
     double height = 841.89,
   }) {
+    if (redactions.isNotEmpty) {
+      throw UnsupportedError(
+        'Page insertion requires clearing pending redactions',
+      );
+    }
     final int at = index.clamp(0, _pages.length);
     final oldCount = pageCount;
     final PdfPageInfo info = PdfPageInfo(
@@ -770,6 +774,11 @@ class PdfFile {
 
   /// deletePage API.
   void deletePage(int index) {
+    if (redactions.isNotEmpty) {
+      throw UnsupportedError(
+        'Page deletion requires clearing pending redactions',
+      );
+    }
     if (_pages.length <= 1) {
       return;
     }
@@ -1184,52 +1193,33 @@ class PdfFile {
     return changed;
   }
 
-  /// redactRect API.
+  /// Records a redaction annotation and, when requested, a pending mask for
+  /// an isolated raster export. The source stream is left intact.
   void redactRect(
     int pageIndex,
     PdfRect rect, {
     PdfRedactMode mode = PdfRedactMode.visual,
   }) {
+    RangeError.checkValidIndex(pageIndex, _pages, 'pageIndex');
+    if (!rect.x.isFinite ||
+        !rect.y.isFinite ||
+        !rect.width.isFinite ||
+        !rect.height.isFinite ||
+        rect.width <= 0 ||
+        rect.height <= 0) {
+      throw ArgumentError.value(
+        rect,
+        'rect',
+        'Expected a finite nonempty region',
+      );
+    }
     addAnnot(
       pageIndex,
-      PdfAnnot(
-        id: 0,
-        subtype: 'Redact',
-        rect: rect,
-        color: 0xFF000000,
-        contents: mode == PdfRedactMode.removeContent ? 'remove' : '',
-      ),
+      PdfAnnot(id: 0, subtype: 'Redact', rect: rect, color: 0xFF000000),
     );
     if (mode == PdfRedactMode.removeContent) {
       redactions.add(PdfRedactRect(pageIndex: pageIndex, rect: rect));
-      final PdfPageRec rec = pageRec(pageIndex);
-      final String overlay =
-          'q 0 0 0 rg ${rect.x} ${rect.y} ${rect.width} ${rect.height} re f Q\n';
-      final String stripped = PdfStreamRedactor.strip(
-        utf8.decode(_pageStream(rec.dict), allowMalformed: true),
-        rect,
-      );
-      rec.pendingContent = Uint8List.fromList(
-        utf8.encode('$stripped\n$overlay'),
-      );
-      rec.dirty = true;
     }
-  }
-
-  Uint8List _pageStream(PdfCosDict dict) {
-    final PdfCos? contents = dict['Contents'];
-    if (contents is PdfCosArray) {
-      final BytesBuilder out = BytesBuilder(copy: false);
-      for (final PdfCos item in contents.items) {
-        final Uint8List? part = store.streamBytes(item);
-        if (part != null) {
-          out.add(part);
-          out.addByte(0x0A);
-        }
-      }
-      return out.takeBytes();
-    }
-    return store.streamBytes(contents) ?? Uint8List(0);
   }
 
   /// signatures API — ByteRange coverage plus CMS `messageDigest` when present.

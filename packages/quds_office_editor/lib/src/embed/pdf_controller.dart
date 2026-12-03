@@ -1773,6 +1773,21 @@ class PdfEditorController extends PdfViewerController {
     return compute<PdfFile, Uint8List>(_encodePdfSnapshot, file);
   }
 
+  /// Captures the current source for private raster redaction staging.
+  ///
+  /// The source still contains sensitive content and is never the export.
+  Future<Uint8List> redactionSourceBytesAsync() async {
+    final file = _file;
+    if (file == null) return Uint8List(0);
+    if (!file.isDirty) {
+      if (file.encrypted) {
+        throw UnsupportedError('Redaction requires an unencrypted PDF');
+      }
+      return file.originalBytes;
+    }
+    return compute(PdfIncrementalSave.redactionSource, file);
+  }
+
   /// undo API.
   void undo() {
     if (canUndo) {

@@ -75,13 +75,21 @@ enum PdfArchiveRenderer {
     let boxWidth: CGFloat
     let boxHeight: CGFloat
     let unit: CGFloat
+    let rotation: Int
 
     var width: CGFloat { boxWidth * unit }
     var height: CGFloat { boxHeight * unit }
+    var channelValue: [String: Any] {
+      [
+        "cropX": crop.minX, "cropY": crop.minY, "cropWidth": crop.width,
+        "cropHeight": crop.height, "rotation": rotation
+      ]
+    }
 
     init(_ page: PDFPage) throws {
       crop = page.bounds(for: .cropBox)
-      let rotated = !page.rotation.isMultiple(of: 180)
+      rotation = (page.rotation % 360 + 360) % 360
+      let rotated = !rotation.isMultiple(of: 180)
       boxWidth = rotated ? crop.height : crop.width
       boxHeight = rotated ? crop.width : crop.height
       // PDFKit draws and reports bounds in source user space even when a
@@ -101,6 +109,55 @@ enum PdfArchiveRenderer {
   private static let wordsPattern = try! NSRegularExpression(pattern: "\\S+")
   private static let outlineDepthLimit = 32
   private static let outlineItemLimit = 4096
+  private static let redactionRegionLimit = 4096
+
+  private struct Raster {
+    let context: CGContext
+    let width: Int
+    let height: Int
+    let scaleX: CGFloat
+    let scaleY: CGFloat
+
+    var bounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
+
+    init(geometry: PageGeometry, dpi: Double) throws {
+      let scale = min(dpi / 72, 4096 / max(geometry.width, geometry.height))
+      width = max(1, Int((geometry.width * scale).rounded()))
+      height = max(1, Int((geometry.height * scale).rounded()))
+      scaleX = CGFloat(width) / geometry.boxWidth
+      scaleY = CGFloat(height) / geometry.boxHeight
+      guard scaleX.isFinite && scaleY.isFinite else { throw Failure.invalidPage }
+      guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(
+              data: nil, width: width, height: height, bitsPerComponent: 8,
+              bytesPerRow: width * 4, space: colorSpace,
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue |
+                CGBitmapInfo.byteOrder32Big.rawValue
+            ) else { throw Failure.rendering }
+      self.context = context
+    }
+
+    func draw(_ page: PDFPage, annotations: Bool) {
+      context.saveGState()
+      defer { context.restoreGState() }
+      context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+      context.fill(bounds)
+      context.scaleBy(x: scaleX, y: scaleY)
+      page.displaysAnnotations = annotations
+      page.draw(with: .cropBox, to: context)
+    }
+
+    func png() throws -> Data {
+      let png = NSMutableData()
+      guard let image = context.makeImage(),
+            let encoder = CGImageDestinationCreateWithData(
+              png, UTType.png.identifier as CFString, 1, nil
+            ) else { throw Failure.rendering }
+      CGImageDestinationAddImage(encoder, image, nil)
+      guard CGImageDestinationFinalize(encoder) else { throw Failure.rendering }
+      return png as Data
+    }
+  }
 
   enum Failure: String, Error {
     case invalidRequest = "pdf_archive_invalid_request"
@@ -125,18 +182,8 @@ enum PdfArchiveRenderer {
     // rotation. Report the resulting page dimensions in points, independent
     // of rounding or reducing the image's sampling resolution.
     let geometry = try PageGeometry(page)
-    let width = geometry.width
-    let height = geometry.height
-    let scale = min(dpi / 72, 4096 / max(width, height))
-    let pixelWidth = max(1, Int((width * scale).rounded()))
-    let pixelHeight = max(1, Int((height * scale).rounded()))
-    guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(
-            data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8,
-            bytesPerRow: pixelWidth * 4, space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue |
-              CGBitmapInfo.byteOrder32Big.rawValue
-          ) else { throw Failure.rendering }
+    let raster = try Raster(geometry: geometry, dpi: dpi)
+    let context = raster.context
     let transform = includeText || includeLinks ? cropTransform(for: page, in: context) : .identity
     let annotations = includeText || includeLinks ? page.annotations : []
     let redactions = annotations.compactMap { annotation -> CGRect? in
@@ -149,27 +196,178 @@ enum PdfArchiveRenderer {
     let links = includeLinks
       ? archiveLinks(in: annotations, excluding: redactions, document: document, geometry: geometry,
                      transform: transform, context: context) : []
-    context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
-    context.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
-    let xScale = CGFloat(pixelWidth) / geometry.boxWidth
-    let yScale = CGFloat(pixelHeight) / geometry.boxHeight
-    guard xScale.isFinite && yScale.isFinite else { throw Failure.invalidPage }
-    context.scaleBy(x: xScale, y: yScale)
-    page.displaysAnnotations = true
-    page.draw(with: .cropBox, to: context)
-
-    let png = NSMutableData()
-    guard let image = context.makeImage(),
-          let encoder = CGImageDestinationCreateWithData(
-            png, UTType.png.identifier as CFString, 1, nil
-          ) else { throw Failure.rendering }
-    CGImageDestinationAddImage(encoder, image, nil)
-    guard CGImageDestinationFinalize(encoder) else { throw Failure.rendering }
+    raster.draw(page, annotations: true)
     // PDFKit supplies physical numbering even when there is no PageLabels
     // tree. Leave equivalent defaults implicit and preserve explicit blanks.
     let label = page.label
-    return (png as Data, width, height, pageCount, textLines, links,
+    return (try raster.png(), geometry.width, geometry.height, pageCount, textLines, links,
             label == String(pageIndex + 1) ? nil : label)
+  }
+
+  /// Validates the wire representation before it reaches the PDF worker.
+  static func redactionRegions(from payload: Any?) throws -> [CGRect] {
+    guard let rows = payload as? [[String: Any]], rows.count <= redactionRegionLimit else {
+      throw Failure.invalidRequest
+    }
+    func number(_ value: Any?) throws -> Double {
+      guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+            number.doubleValue.isFinite else { throw Failure.invalidRequest }
+      return number.doubleValue
+    }
+    return try rows.map { row in
+      guard row.count == 4 else { throw Failure.invalidRequest }
+      let rect = try CGRect(x: number(row["x"]), y: number(row["y"]),
+                            width: number(row["width"]), height: number(row["height"]))
+      guard validRectangle(rect) else { throw Failure.invalidRequest }
+      return rect
+    }
+  }
+
+  struct RedactedRaster {
+    let png: Data
+    let width: Double
+    let height: Double
+    let pageCount: Int
+    let maskCount: Int
+    let geometry: [String: Any]
+  }
+
+  /// The result contains only pixels and non-content dimensions.
+  static func renderRedactedPage(at path: String, pageIndex: Int, dpi: Double = 150,
+                                 regions: [CGRect]) throws -> RedactedRaster {
+    guard pageIndex >= 0, (72...600).contains(dpi), regions.count <= redactionRegionLimit
+      else { throw Failure.invalidRequest }
+    let document = try openDocument(at: path)
+    let pageCount = document.pageCount
+    guard pageIndex < pageCount, let page = document.page(at: pageIndex) else {
+      throw Failure.invalidPage
+    }
+    let geometry = try PageGeometry(page)
+    guard geometry.rotation.isMultiple(of: 90) else { throw Failure.invalidPage }
+    let crop = geometry.crop
+    let tolerance = 0.000001
+    var masks = try regions.map { input -> CGRect in
+      guard validRectangle(input),
+            input.minX >= -tolerance, input.minY >= -tolerance,
+            input.maxX <= crop.width + tolerance, input.maxY <= crop.height + tolerance else {
+        throw Failure.invalidRequest
+      }
+      let raw = CGRect(x: crop.minX + input.minX, y: crop.maxY - input.maxY,
+                       width: input.width, height: input.height)
+      let mask = raw.intersection(crop)
+      guard validRectangle(mask) else { throw Failure.invalidRequest }
+      return mask
+    }
+    masks.append(contentsOf: try importedRedactionMasks(on: page, crop: crop))
+    let raster = try Raster(geometry: geometry, dpi: dpi)
+    let context = raster.context
+    let pixelMasks: [CGRect]
+    context.saveGState()
+    do {
+      defer { context.restoreGState() }
+      context.scaleBy(x: raster.scaleX, y: raster.scaleY)
+      page.transform(context, for: .cropBox)
+      let renderedCrop = context.convertToDeviceSpace(crop)
+      let pixelTolerance = 0.00001
+      guard validRectangle(renderedCrop),
+            abs(renderedCrop.minX) <= pixelTolerance,
+            abs(renderedCrop.minY) <= pixelTolerance,
+            abs(renderedCrop.maxX - raster.bounds.maxX) <= pixelTolerance,
+            abs(renderedCrop.maxY - raster.bounds.maxY) <= pixelTolerance else {
+        throw Failure.invalidPage
+      }
+      pixelMasks = try masks.map { mask in
+        let pixels = context.convertToDeviceSpace(mask)
+        guard validRectangle(pixels) else { throw Failure.invalidPage }
+        let rounded = pixels.integral.intersection(raster.bounds)
+        guard validRectangle(rounded) else { throw Failure.invalidPage }
+        return rounded
+      }
+    }
+    raster.draw(page, annotations: false)
+    // The source is no longer being drawn and its graphics state has been
+    // restored. Every touched device pixel is replaced with opaque black.
+    context.setBlendMode(.copy)
+    context.setShouldAntialias(false)
+    context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+    for rect in pixelMasks { context.fill(context.convertToUserSpace(rect)) }
+    return RedactedRaster(png: try raster.png(), width: geometry.width,
+                          height: geometry.height, pageCount: pageCount,
+                          maskCount: pixelMasks.count, geometry: geometry.channelValue)
+  }
+
+  private static func validRectangle(_ rect: CGRect) -> Bool {
+    rect.origin.x.isFinite && rect.origin.y.isFinite &&
+      rect.width.isFinite && rect.height.isFinite &&
+      rect.size.width > 0 && rect.size.height > 0 &&
+      rect.maxX.isFinite && rect.maxY.isFinite &&
+      rect.minX < rect.maxX && rect.minY < rect.maxY
+  }
+
+  private static func importedRedactionMasks(on page: PDFPage, crop: CGRect) throws -> [CGRect] {
+    guard let dictionary = page.pageRef?.dictionary else { throw Failure.invalidPage }
+    var annotations: CGPDFArrayRef?
+    if !CGPDFDictionaryGetArray(dictionary, "Annots", &annotations) {
+      var value: CGPDFObjectRef?
+      if CGPDFDictionaryGetObject(dictionary, "Annots", &value) { throw Failure.invalidPage }
+      return []
+    }
+    guard let annotations else { throw Failure.invalidPage }
+    let count = CGPDFArrayGetCount(annotations)
+    guard count <= 16384 else { throw Failure.invalidPage }
+    var masks: [CGRect] = []
+    var remaining = redactionRegionLimit
+
+    func coordinates(_ array: CGPDFArrayRef, from index: Int, count: Int) throws -> [CGFloat] {
+      try (index..<(index + count)).map { offset in
+        var value: CGFloat = 0
+        guard CGPDFArrayGetNumber(array, offset, &value), value.isFinite else {
+          throw Failure.invalidPage
+        }
+        return value
+      }
+    }
+
+    func append(_ rect: CGRect) throws {
+      remaining -= 1
+      guard remaining >= 0, validRectangle(rect) else { throw Failure.invalidPage }
+      let visible = rect.intersection(crop)
+      if !visible.isNull && !visible.isEmpty { masks.append(visible) }
+    }
+
+    for index in 0..<count {
+      var annotation: CGPDFDictionaryRef?
+      guard CGPDFArrayGetDictionary(annotations, index, &annotation),
+            let annotation else { throw Failure.invalidPage }
+      var name: UnsafePointer<CChar>?
+      guard CGPDFDictionaryGetName(annotation, "Subtype", &name),
+            let name else { throw Failure.invalidPage }
+      guard String(cString: name) == "Redact" else { continue }
+      var quads: CGPDFArrayRef?
+      if CGPDFDictionaryGetArray(annotation, "QuadPoints", &quads), let quads {
+        let length = CGPDFArrayGetCount(quads)
+        guard length > 0, length.isMultiple(of: 8), length / 8 <= remaining
+          else { throw Failure.invalidPage }
+        for start in stride(from: 0, to: length, by: 8) {
+          let xy = try coordinates(quads, from: start, count: 8)
+          let xs = [xy[0], xy[2], xy[4], xy[6]]
+          let ys = [xy[1], xy[3], xy[5], xy[7]]
+          let x = xs.min()!, y = ys.min()!
+          try append(CGRect(x: x, y: y, width: xs.max()! - x, height: ys.max()! - y))
+        }
+      } else {
+        var badQuads: CGPDFObjectRef?
+        guard !CGPDFDictionaryGetObject(annotation, "QuadPoints", &badQuads)
+          else { throw Failure.invalidPage }
+        var rect: CGPDFArrayRef?
+        guard CGPDFDictionaryGetArray(annotation, "Rect", &rect), let rect,
+              CGPDFArrayGetCount(rect) == 4 else { throw Failure.invalidPage }
+        let xy = try coordinates(rect, from: 0, count: 4)
+        try append(CGRect(x: min(xy[0], xy[2]), y: min(xy[1], xy[3]),
+                          width: abs(xy[2] - xy[0]), height: abs(xy[3] - xy[1])))
+      }
+    }
+    return masks
   }
 
   static func readOutline(at path: String) throws -> [Outline] {

@@ -232,7 +232,7 @@ enum PdfRedactMode {
   /// Annotation only; glyphs stay in the stream.
   visual,
 
-  /// Overlay + hide matching extractable text. Not a certified sanitizer.
+  /// Queue the region for raster redaction. Ordinary PDF writes reject it.
   removeContent,
 }
 
