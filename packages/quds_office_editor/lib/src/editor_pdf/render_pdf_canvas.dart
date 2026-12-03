@@ -1948,7 +1948,13 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         _images[key] = cached;
       } else if (!_failedImages.contains(key) && _decoding.add(key)) {
         unawaited(
-          PdfRaster.decodeAsync(op).then(
+          PdfRaster.decodeAsync(
+            op,
+            stillNeeded: () =>
+                attached &&
+                epoch == _imageEpoch &&
+                _visibleImages.contains(key),
+          ).then(
             (image) {
               if (_disposed || epoch != _imageEpoch) {
                 image.dispose();
@@ -1959,11 +1965,11 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
               _decoding.remove(key);
               if (attached) markNeedsPaint();
             },
-            onError: (Object _) {
+            onError: (Object error) {
               if (_disposed || epoch != _imageEpoch) return;
-              _failedImages.add(key);
               _decoding.remove(key);
-              if (attached) markNeedsPaint();
+              if (error is! PdfRasterDecodeCancelled) _failedImages.add(key);
+              if (attached && _visibleImages.contains(key)) markNeedsPaint();
             },
           ),
         );

@@ -946,6 +946,7 @@ cross-platform renderer remain open.
 - Native PDF raster decoding converts large raw RGB and RGBA images on a worker
   isolate. The viewer can paint and respond to scroll events while scans decode.
   Conversion jobs run one at a time to bound simultaneous pixel buffer copies.
+  The canvas skips queued conversions for images that have left the viewport.
 
 #### Scroll timing for scanned pages
 
@@ -979,6 +980,14 @@ The main gain is first-frame responsiveness during scan loading. Completing and
 presenting a new decoded page raster still takes around 190 ms in this workload.
 These are debug Flutter engine measurements with simulated frame intervals.
 Native macOS screen presentation and GPU frame pacing remain open.
+
+The same harness emits `PDF_SCROLL_BURST_BENCHMARK` for eighteen consecutive
+page jumps. It discards the first trial and records six trials per run. In two
+offscreen runs on the same Mac, median latency from the last input frame to the
+final cached scan was 432–495 ms on `5d1195934` and 158–199 ms with stale work
+skipped. A later visit still decodes the original full-resolution pixels. The
+other workload also reports standalone image decoding to distinguish that work
+from viewport painting and raster installation.
 
 ---
 

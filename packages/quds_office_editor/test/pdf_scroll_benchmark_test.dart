@@ -7,7 +7,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_editor/quds_office_editor.dart' hide PdfRaster;
+import 'package:quds_office_editor/src/editor_pdf/pdf_raster.dart';
 
 const _benchPages = 29;
 const _sourceWidth = 1600;
@@ -62,6 +63,30 @@ Map<String, int> _distribution(List<int> samples) {
   };
 }
 
+void _scroll(WidgetTester tester, double dy) {
+  tester.binding.handlePointerEvent(
+    PointerScrollEvent(
+      position: const Offset(380, 270),
+      scrollDelta: Offset(0, dy),
+      kind: PointerDeviceKind.trackpad,
+    ),
+  );
+}
+
+Future<void> _waitForRaster(
+  WidgetTester tester,
+  Set<int> rendered,
+  int page,
+) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 8));
+  while (!rendered.contains(page) && DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(milliseconds: 1));
+  }
+  expect(rendered, contains(page));
+  await tester.pump();
+}
+
 void main() {
   testWidgets('timed scrolling through raw PDF scans', (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -94,26 +119,6 @@ void main() {
     final boundary =
         key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
 
-    void scroll(double dy) {
-      tester.binding.handlePointerEvent(
-        PointerScrollEvent(
-          position: const Offset(380, 270),
-          scrollDelta: Offset(0, dy),
-          kind: PointerDeviceKind.trackpad,
-        ),
-      );
-    }
-
-    Future<void> waitForRaster(int page) async {
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (!rendered.contains(page) && DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 1));
-        await tester.pump(const Duration(milliseconds: 1));
-      }
-      expect(rendered, contains(page));
-      await tester.pump();
-    }
-
     Future<int> readback() async {
       final watch = Stopwatch()..start();
       final image = await boundary.toImage();
@@ -127,15 +132,16 @@ void main() {
     final coldReadback = <int>[];
     final warmUi = <int>[];
     final warmReadback = <int>[];
+    final scanDecode = <int>[];
     await tester.runAsync(() async {
-      await waitForRaster(0);
+      await _waitForRaster(tester, rendered, 0);
       for (var page = 1; page < pages.length; page++) {
         final origin = PdfPageLayout.stackTop(pages, page, _scale) + 120;
         final watch = Stopwatch()..start();
-        scroll(origin - viewport.origin.dy);
+        _scroll(tester, origin - viewport.origin.dy);
         await tester.pump(const Duration(milliseconds: 8));
         final uiMicros = watch.elapsedMicroseconds;
-        await waitForRaster(page);
+        await _waitForRaster(tester, rendered, page);
         final readyMicros = watch.elapsedMicroseconds;
         final rasterMicros = await readback();
         if (page <= 4) continue;
@@ -145,13 +151,20 @@ void main() {
       }
       for (var step = 0; step < 68; step++) {
         final watch = Stopwatch()..start();
-        scroll(step.isEven ? 3.25 : -3.25);
+        _scroll(tester, step.isEven ? 3.25 : -3.25);
         await tester.pump(const Duration(milliseconds: 8));
         final uiMicros = watch.elapsedMicroseconds;
         final rasterMicros = await readback();
         if (step < 8) continue;
         warmUi.add(uiMicros);
         warmReadback.add(rasterMicros);
+      }
+      for (var page = 0; page < 14; page++) {
+        final op = pages[page].ops.single as PdfDrawImage;
+        final watch = Stopwatch()..start();
+        final image = await PdfRaster.decodeAsync(op);
+        image.dispose();
+        if (page >= 2) scanDecode.add(watch.elapsedMicroseconds);
       }
     });
     final result = {
@@ -161,10 +174,70 @@ void main() {
       'coldOffscreenReadback': _distribution(coldReadback),
       'warmUi': _distribution(warmUi),
       'warmOffscreenReadback': _distribution(warmReadback),
+      'standaloneScanDecode': _distribution(scanDecode),
     };
     // Machine-readable for baseline/candidate comparison.
     // ignore: avoid_print
     print('PDF_SCROLL_BENCHMARK ${jsonEncode(result)}');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, skip: Platform.environment['QUDS_PDF_SCROLL_BENCHMARK'] != '1');
+
+  testWidgets('timed final scan raster after a burst of page jumps', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(760, 540);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final scans = _scans();
+    final rendered = <int>{};
+    final elapsed = <int>[];
+    final burstUi = <int>[];
+
+    for (var trial = 0; trial < 7; trial++) {
+      final pages = scans.toList();
+      final viewport = VirtualViewport(
+        scale: _scale,
+        origin: const Offset(0, 144),
+      );
+      rendered.clear();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: PdfCanvasView(
+            key: ValueKey(trial),
+            lists: pages,
+            viewport: viewport,
+            scale: _scale,
+            config: const OfficeSurfaceConfig(),
+            showScrollIndicators: false,
+            onRender: rendered.add,
+          ),
+        ),
+      );
+
+      await tester.runAsync(() async {
+        await _waitForRaster(tester, rendered, 0);
+        const destination = 18;
+        for (var page = 1; page <= destination; page++) {
+          final origin = PdfPageLayout.stackTop(pages, page, _scale) + 120;
+          final watch = Stopwatch()..start();
+          _scroll(tester, origin - viewport.origin.dy);
+          await tester.pump(const Duration(milliseconds: 1));
+          if (trial > 0) burstUi.add(watch.elapsedMicroseconds);
+        }
+        final readyWatch = Stopwatch()..start();
+        await _waitForRaster(tester, rendered, destination);
+        if (trial > 0) elapsed.add(readyWatch.elapsedMicroseconds);
+      });
+    }
+
+    final result = {
+      'burstInputThroughPaint': _distribution(burstUi),
+      'finalRasterAfterBurst': _distribution(elapsed),
+    };
+    // ignore: avoid_print
+    print('PDF_SCROLL_BURST_BENCHMARK ${jsonEncode(result)}');
     await tester.pumpWidget(const SizedBox.shrink());
   }, skip: Platform.environment['QUDS_PDF_SCROLL_BENCHMARK'] != '1');
 }

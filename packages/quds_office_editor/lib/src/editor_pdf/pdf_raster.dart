@@ -17,9 +17,12 @@ abstract final class PdfRaster {
   }
 
   /// Resolves an entire image before a print or other single-pass paint.
+  /// If [stillNeeded] returns false, a queued native raw conversion can skip
+  /// its work and complete with [PdfRasterDecodeCancelled].
   static Future<ui.Image> decodeAsync(
     PdfDrawImage op, {
     int maxPixels = _maxImagePixels,
+    bool Function()? stillNeeded,
   }) async {
     if (op.placeholder || op.bytes.isEmpty) {
       throw const FormatException('PDF image is unavailable');
@@ -52,11 +55,17 @@ abstract final class PdfRaster {
     if (!kIsWeb && count >= _workerPixelThreshold) {
       // Scans can require tens of megabytes of pixel conversion. Serialize
       // large jobs to limit concurrent buffer copies when a page loads images.
-      final work = _rawPixelWorker.then(
-        (_) => compute(_convertRawPixels, pixels, debugLabel: 'PDF raw pixels'),
-      );
+      final work = _rawPixelWorker.then((_) {
+        if (stillNeeded?.call() == false) {
+          throw const PdfRasterDecodeCancelled();
+        }
+        return compute(_convertRawPixels, pixels, debugLabel: 'PDF raw pixels');
+      });
       _rawPixelWorker = work.then<void>((_) {}, onError: (Object _) {});
       rgba = await work;
+      if (stillNeeded?.call() == false) {
+        throw const PdfRasterDecodeCancelled();
+      }
     } else {
       rgba = _convertRawPixels(pixels);
     }
@@ -184,4 +193,9 @@ abstract final class PdfRaster {
       bytes[1] == 80 &&
       bytes[2] == 78 &&
       bytes[3] == 71;
+}
+
+/// A pending raw image decode skipped after it left the viewport.
+final class PdfRasterDecodeCancelled implements Exception {
+  const PdfRasterDecodeCancelled();
 }

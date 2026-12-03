@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/src/editor_pdf/pdf_raster.dart';
 import 'package:quds_office_engine/pdf_file.dart';
@@ -59,4 +60,38 @@ void main() {
       });
     });
   }
+
+  testWidgets('a queued scan can be skipped and decoded on a later visit', (
+    tester,
+  ) async {
+    final scan = PdfDrawImage(
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 40,
+      bytes: Uint8List(800 * 700 * 3),
+      pixelWidth: 800,
+      pixelHeight: 700,
+    );
+    await tester.runAsync(() async {
+      var visible = true;
+      final active = PdfRaster.decodeAsync(scan);
+      final waiting = PdfRaster.decodeAsync(scan, stillNeeded: () => visible);
+      visible = false;
+      await expectLater(waiting, throwsA(isA<PdfRasterDecodeCancelled>()));
+      (await active).dispose();
+
+      visible = true;
+      final retried = await PdfRaster.decodeAsync(
+        scan,
+        stillNeeded: () => visible,
+      );
+      try {
+        expect(retried.width, 800);
+        expect(retried.height, 700);
+      } finally {
+        retried.dispose();
+      }
+    });
+  }, skip: kIsWeb);
 }
