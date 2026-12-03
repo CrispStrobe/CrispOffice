@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:enough_mail/enough_mail.dart' as mail;
@@ -8,7 +9,11 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
+import 'package:quds_office_studio/studio_mail_draft_store.dart';
+import 'package:quds_office_studio/studio_mail_draft_store_native.dart';
+import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
 import 'package:quds_office_studio/studio_mail_message_loader.dart';
 import 'package:quds_office_studio/studio_mail_bulk_status.dart';
 import 'package:quds_office_studio/studio_mail_native.dart';
@@ -19,6 +24,7 @@ import 'package:quds_office_studio/studio_mail_workspace_strings.dart';
 import 'package:quds_office_studio/studio_strings.dart';
 
 import 'support/mail_draft_store.dart';
+import 'support/mail_outbox_store.dart' show awaitOutboxOperation;
 
 const _flagActions = [
   MailBulkFlagAction.markRead,
@@ -120,6 +126,62 @@ final class _Client extends Fake implements mail.MailClient {
   }) async {
     legacyFetches++;
     throw StateError('The bounded browser must own the header list.');
+  }
+}
+
+final class _HistoryProvider extends Fake
+    implements MailProvider, MailImapHeaderBrowser {
+  _HistoryProvider(this.account, this.history, this.started);
+  @override
+  final MailAccountId account;
+  final Future<MailResult<MailSyncPage>> history;
+  final void Function(MailMailboxId) started;
+
+  @override
+  Future<MailResult<MailCapabilities>> capabilities(
+    MailOperationLease lease,
+  ) async => const MailSuccess(MailCapabilities.none());
+
+  @override
+  Future<MailResult<MailHeaderPage>> fetchNewestHeaders(
+    MailMailboxId mailbox, {
+    required int uidValidity,
+    MailCursor? cursor,
+    required int limit,
+    required MailOperationLease lease,
+  }) async => MailSuccess(
+    MailHeaderPage(
+      messages: [
+        MailHeaderRecord(
+          id: MailMessageId('foreground'),
+          remote: MailImapIdentity(
+            mailbox: mailbox,
+            uidValidity: uidValidity,
+            uid: 300,
+          ),
+          envelope: MailEnvelope(subject: 'Recent IMAP message'),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Future<MailResult<MailMessage>> fetchMessage(
+    MailRemoteIdentity identity, {
+    required MailReadBudget budget,
+    required MailOperationLease lease,
+  }) async => const MailFailure(MailProblem(MailProblemCode.quotaExceeded));
+
+  @override
+  Future<MailResult<MailSyncPage>> pullChanges(
+    MailMailboxId mailbox, {
+    MailCursor? cursor,
+    required int limit,
+    required MailOperationLease lease,
+  }) {
+    expect(limit, 24);
+    started(mailbox);
+    return history;
   }
 }
 
@@ -367,7 +429,9 @@ Future<void> _pump(WidgetTester tester) async {
 
 Future<_Client> _show(
   WidgetTester tester,
-  _Browser browser, {
+  _Browser? browser, {
+  StudioMailMessageLoader Function(mail.MailAccount)? loaderFactory,
+  StudioMailDraftStoreFactory? draftStoreFactory,
   bool compact = false,
   _Browser? reconnectBrowser,
   http.Client Function()? remoteImageClientFactory,
@@ -386,9 +450,10 @@ Future<_Client> _show(
         strings: _strings,
         credentialStore: _SessionCredentials(),
         clientFactory: (_) => client,
-        messageLoaderFactory: (_) =>
-            connections++ == 0 ? browser : reconnectBrowser ?? browser,
-        draftStoreFactory: drafts.open,
+        messageLoaderFactory:
+            loaderFactory ??
+            (_) => connections++ == 0 ? browser! : reconnectBrowser ?? browser!,
+        draftStoreFactory: draftStoreFactory ?? drafts.open,
         remoteImageLoaderFactory: remoteImageClientFactory == null
             ? null
             : () => StudioMailRemoteImageLoader(
@@ -440,6 +505,138 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
 }
 
 void main() {
+  testWidgets(
+    'IMAP refresh retains the visible window while saving offline history',
+    (tester) async {
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('imap-history-ui-'),
+      ))!;
+      final identity = StudioMailDraftAccount(
+        provider: 'imap',
+        endpoint: 'imaps://imap.example.test:993',
+        login: 'reader@example.test',
+        sender: 'reader@example.test',
+      );
+      final inbox = MailMailboxId('Inbox', account: identity.account);
+      final response = Completer<MailResult<MailSyncPage>>();
+      MailMailboxId? historyScope;
+      StudioMailMailboxStore? store;
+      StudioMailDraftStore? openedOwner;
+      addTearDown(() async {
+        if (!response.isCompleted) {
+          response.complete(
+            const MailFailure(MailProblem(MailProblemCode.cancelled)),
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (openedOwner case final owner?) {
+          await awaitOutboxOperation(tester, owner.close());
+        }
+        await tester.runAsync(() => directory.delete(recursive: true));
+      });
+      Future<void> waitFor(bool Function() condition) async {
+        final timeout = Stopwatch()..start();
+        while (!condition() && timeout.elapsed < const Duration(seconds: 15)) {
+          await tester.pump(const Duration(milliseconds: 10));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        expect(condition(), isTrue);
+      }
+
+      await _show(
+        tester,
+        null,
+        loaderFactory: (account) => NativeStudioMailMessageLoader(
+          account,
+          persistentAccount: identity.account,
+          providerFactory:
+              ({
+                required configuration,
+                required credentialStore,
+                required limits,
+              }) => _HistoryProvider(
+                configuration.account,
+                response.future,
+                (mailbox) => historyScope = mailbox,
+              ),
+        ),
+        draftStoreFactory: (account) async {
+          expect(account.account, identity.account);
+          final owner = await openStudioMailDraftStore(
+            account,
+            appDirectory: directory,
+          );
+          openedOwner = owner;
+          store = (owner as StudioMailMailboxStoreOwner).mailboxStore;
+          await (store as StudioMailFolderOfflineStore)
+              .saveFolderOfflineSettings(
+                const MailCachePolicy(
+                  maxMessages: 50,
+                  maxBytes: 16 * 1024 * 1024,
+                ),
+                inbox,
+                MailFolderOfflinePolicy.allDates,
+              );
+          return owner;
+        },
+      );
+      await waitFor(
+        () => _button(_strings.refresh).evaluate().any(
+          (element) => (element.widget as IconButton).onPressed != null,
+        ),
+      );
+      expect(_mailList(tester).items.single.subject, 'Recent IMAP message');
+      expect(historyScope, isNull);
+
+      await tester.tap(_button(_strings.refresh));
+      await waitFor(() => historyScope != null);
+      expect(historyScope, inbox);
+      expect(_mailList(tester).items.single.subject, 'Recent IMAP message');
+      response.complete(
+        MailSuccess(
+          MailSyncPage(
+            mailbox: inbox,
+            upserts: [
+              MailHeaderRecord(
+                id: MailMessageId('history'),
+                remote: MailImapIdentity(
+                  mailbox: inbox,
+                  uidValidity: 91,
+                  uid: 1,
+                ),
+                envelope: MailEnvelope(subject: 'Older IMAP message'),
+              ),
+            ],
+            tombstones: [],
+            next: MailCursor(mailbox: inbox, value: 'history-checkpoint'),
+            hasMore: false,
+            imapRange: MailImapSyncRange(
+              mailbox: inbox,
+              uidValidity: 91,
+              firstUid: 1,
+              lastUid: 1,
+            ),
+          ),
+        ),
+      );
+      MailMailboxSyncSnapshot? saved;
+      final sync = store as StudioMailSyncStore;
+      final timeout = Stopwatch()..start();
+      while (saved == null && timeout.elapsed < const Duration(seconds: 15)) {
+        await tester.pump(const Duration(milliseconds: 10));
+        final result = await awaitOutboxOperation(
+          tester,
+          sync.loadSyncMailbox(inbox),
+        );
+        saved = (result as MailSuccess<MailMailboxSyncSnapshot?>).value;
+      }
+      expect(saved?.headers.single.envelope.subject, 'Older IMAP message');
+      expect(_mailList(tester).items.single.subject, 'Recent IMAP message');
+    },
+  );
+
   _bulkWorkspaceTests();
   _peerBulkWorkspaceTests();
   for (final fail in [false, true]) {

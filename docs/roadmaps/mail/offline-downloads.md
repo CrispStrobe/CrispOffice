@@ -52,9 +52,9 @@ connection under the connected account's OAuth session. Account settings
 show the last successful Inbox check and indicate a failed check.
 
 For an explicit date range or All dates, IMAP, Exchange EWS, Gmail and
-Microsoft 365 can also discover older messages in the currently open folder. Each successful
-Inbox check or same-folder refresh can commit one page of up to 24 headers and
-try up to four missing bodies. Discovery can save older headers in the local
+Microsoft 365 can also discover older messages in the currently open folder.
+A successful Inbox check or same-folder refresh can commit one history page
+of up to 24 headers and try up to four missing bodies. Discovery can save older headers in the local
 folder list. The chosen date range decides which bodies are downloaded.
 The sync checkpoint and body scan position resume after reconnect or restart.
 Completed bodies are skipped, and changing the folder's age rule resets the

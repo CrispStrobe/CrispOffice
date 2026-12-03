@@ -84,6 +84,25 @@ void main() {
   );
 
   test(
+    'bounded discovery progresses beyond the production SEARCH quota',
+    () async {
+      final message = _message();
+      final fixture = ImapFixture(
+        uidNext: 10002,
+        messages: {for (var uid = 1; uid <= 10001; uid++) uid: message},
+      );
+      final provider = fixture.provider(
+        limits: const MailTransportLimits(boundedSyncDiscovery: true),
+      );
+      final page = _page(await _pull(fixture, provider: provider, limit: 24));
+      expect(_uids(page), List.generate(24, (index) => index + 1));
+      expect(page.imapRange!.lastUid, 24);
+      expect(page.hasMore, isTrue);
+      expect(fixture.commands, contains('UID SEARCH UID 1:2048'));
+    },
+  );
+
+  test(
     'sparse unordered discovery pages near the 32-bit UID ceiling',
     () async {
       final fixture = ImapFixture(
