@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../opc/content_types.dart';
 import '../../opc/package_part.dart';
+import '../../opc/relationships.dart';
 import '../../slide/model/pml_presentation.dart';
 import '../../slide/shapes/slide_rich_text.dart';
 import '../../visual/office_visual.dart';
@@ -10,7 +11,15 @@ import '../../xml/xml_node.dart';
 import '../../xml/xml_reader.dart';
 import '../model/sml_workbook.dart';
 
-enum SheetPrintShapePreset { rightBrace, line, textRectangle }
+enum SheetPrintShapePreset { rightBrace, line, textRectangle, picture }
+
+typedef SheetPrintGroupPicture = ({
+  OfficeVisual visual,
+  double left,
+  double top,
+  double right,
+  double bottom,
+});
 
 typedef SheetPrintTextbox = ({
   String? fill,
@@ -38,6 +47,7 @@ class SheetPrintShape {
     required this.bend,
     required this.tip,
     this.textbox,
+    this.picture,
   });
 
   final SheetPrintShapePreset preset;
@@ -49,6 +59,7 @@ class SheetPrintShape {
   final double bend;
   final double tip;
   final SheetPrintTextbox? textbox;
+  final SheetPrintGroupPicture? picture;
 
   static List<SheetPrintShape> read(
     PackagePart? part,
@@ -74,7 +85,11 @@ class SheetPrintShape {
       }
       return [
         for (final anchor in root.childElements)
-          ?_readAnchor(anchor, themeColors, themeFonts),
+          if (anchor.firstChild('grpSp', namespaceUri: OfficeNamespaces.xdr)
+              case final group?)
+            ..._readGroupPictures(part, anchor, group)
+          else
+            ?_readAnchor(anchor, themeColors, themeFonts),
       ];
     } on XmlParseException {
       return const [];
@@ -83,13 +98,10 @@ class SheetPrintShape {
     }
   }
 
-  static SheetPrintShape? _readAnchor(
+  static ({SmlDrawingMarker start, SmlDrawingMarker end})? _readBounds(
     XmlElement anchor,
-    List<String> themeColors,
-    Map<String, String> themeFonts,
   ) {
     const xdr = OfficeNamespaces.xdr;
-    const a = OfficeNamespaces.a;
     final editAs = anchor.getAttribute('editAs', namespaceUri: '');
     if (editAs != null && editAs != 'twoCell') return null;
     final client = anchor.firstChild('clientData', namespaceUri: xdr);
@@ -106,6 +118,19 @@ class SheetPrintShape {
         end == start) {
       return null;
     }
+    return (start: start, end: end);
+  }
+
+  static SheetPrintShape? _readAnchor(
+    XmlElement anchor,
+    List<String> themeColors,
+    Map<String, String> themeFonts,
+  ) {
+    const xdr = OfficeNamespaces.xdr;
+    const a = OfficeNamespaces.a;
+    final bounds = _readBounds(anchor);
+    if (bounds == null) return null;
+    final (start: start, end: end) = bounds;
     final shape =
         anchor.firstChild('sp', namespaceUri: xdr) ??
         anchor.firstChild('cxnSp', namespaceUri: xdr);
@@ -231,6 +256,126 @@ class SheetPrintShape {
       tip: tip / 100000,
     );
   }
+
+  /// Projects axis-aligned children into the outer two-cell anchor. The
+  /// child's space is scaled against the printed grid later, after pagination.
+  static Iterable<SheetPrintShape> _readGroupPictures(
+    PackagePart part,
+    XmlElement anchor,
+    XmlElement group,
+  ) sync* {
+    const xdr = OfficeNamespaces.xdr;
+    const a = OfficeNamespaces.a;
+    final bounds = _readBounds(anchor);
+    if (bounds == null || _hidden(group, 'nvGrpSpPr')) return;
+    final transform = group
+        .firstChild('grpSpPr', namespaceUri: xdr)
+        ?.firstChild('xfrm', namespaceUri: a);
+    if (transform == null || _hasRotationOrFlip(transform)) return;
+    final origin = transform.firstChild('chOff', namespaceUri: a);
+    final extent = transform.firstChild('chExt', namespaceUri: a);
+    int? number(XmlElement? element, String attribute) =>
+        int.tryParse(element?.getAttribute(attribute, namespaceUri: '') ?? '');
+    final left = number(origin, 'x');
+    final top = number(origin, 'y');
+    final width = number(extent, 'cx');
+    final height = number(extent, 'cy');
+    if (left == null ||
+        top == null ||
+        width == null ||
+        height == null ||
+        width <= 0 ||
+        height <= 0) {
+      return;
+    }
+
+    final relationships = part.relationships;
+    for (final picture in group.childElements) {
+      if (picture.namespaceUri != xdr ||
+          picture.localName != 'pic' ||
+          _hidden(picture, 'nvPicPr')) {
+        continue;
+      }
+      final properties = picture.firstChild('spPr', namespaceUri: xdr);
+      final frame = properties?.firstChild('xfrm', namespaceUri: a);
+      if (frame == null || _hasRotationOrFlip(frame)) continue;
+      final offset = frame.firstChild('off', namespaceUri: a);
+      final size = frame.firstChild('ext', namespaceUri: a);
+      final x = number(offset, 'x');
+      final y = number(offset, 'y');
+      final cx = number(size, 'cx');
+      final cy = number(size, 'cy');
+      if (x == null ||
+          y == null ||
+          cx == null ||
+          cy == null ||
+          cx <= 0 ||
+          cy <= 0) {
+        continue;
+      }
+
+      final fill = picture.firstChild('blipFill', namespaceUri: xdr);
+      final embed = fill
+          ?.firstChild('blip', namespaceUri: a)
+          ?.getAttribute('embed', namespaceUri: OfficeNamespaces.r);
+      final stretch = fill?.firstChild('stretch', namespaceUri: a);
+      final fillRect = stretch?.firstChild('fillRect', namespaceUri: a);
+      if (embed == null ||
+          stretch == null ||
+          fillRect?.attributes.isNotEmpty == true) {
+        continue;
+      }
+      final relationship = relationships.byId(embed);
+      if (relationship == null ||
+          relationship.type != RelationshipTypes.image ||
+          relationship.targetMode != RelationshipTargetMode.internal) {
+        continue;
+      }
+      final media = part.package.getPart(relationships.resolve(relationship));
+      if (media == null || media.length == 0) continue;
+      final crop = fill?.firstChild('srcRect', namespaceUri: a);
+      double cropFraction(String side) => (number(crop, side) ?? 0) / 100000;
+      yield SheetPrintShape._(
+        preset: SheetPrintShapePreset.picture,
+        start: bounds.start,
+        end: bounds.end,
+        color: '',
+        flipHorizontal: false,
+        flipVertical: false,
+        bend: 0,
+        tip: 0,
+        picture: (
+          visual: OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            imageBytes: media.bytesView,
+            picture: PictureAdjust()
+              ..cropLeft = cropFraction('l')
+              ..cropTop = cropFraction('t')
+              ..cropRight = cropFraction('r')
+              ..cropBottom = cropFraction('b'),
+          ),
+          left: (x - left) / width,
+          top: (y - top) / height,
+          right: (x - left + cx) / width,
+          bottom: (y - top + cy) / height,
+        ),
+      );
+    }
+  }
+
+  static bool _hidden(XmlElement element, String nonVisual) =>
+      const {'1', 'true'}.contains(
+        element
+            .firstChild(nonVisual, namespaceUri: OfficeNamespaces.xdr)
+            ?.firstChild('cNvPr', namespaceUri: OfficeNamespaces.xdr)
+            ?.getAttribute('hidden', namespaceUri: ''),
+      );
+
+  static bool _hasRotationOrFlip(XmlElement transform) =>
+      ['rot', 'flipH', 'flipV'].any((name) {
+        final value = transform.getAttribute(name, namespaceUri: '');
+        return value != null && value != '0' && value != 'false';
+      });
 
   static SheetPrintTextbox? _readTextbox(
     XmlElement shape,

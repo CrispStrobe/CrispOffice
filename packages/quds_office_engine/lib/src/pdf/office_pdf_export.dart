@@ -4017,17 +4017,32 @@ abstract final class OfficePdfExport {
       return markerY(end, collapseHiddenInset: true);
     }
 
-    final shapeFrames = [
-      for (final shape in printShapes)
-        (
+    final shapeFrames = printShapes.map((shape) {
+      final left = markerX(shape.start);
+      final right = markerX(shape.end);
+      // A marker inside a hidden row follows the collapsed row edge.
+      final top = markerY(shape.start, collapseHiddenInset: true);
+      final bottom = shapeBottom(shape);
+      final picture = shape.picture;
+      if (picture == null) {
+        return (
           shape: shape,
-          left: markerX(shape.start),
-          right: markerX(shape.end),
-          // A marker inside a hidden row follows the collapsed row edge.
-          top: markerY(shape.start, collapseHiddenInset: true),
-          bottom: shapeBottom(shape),
-        ),
-    ];
+          left: left,
+          right: right,
+          top: top,
+          bottom: bottom,
+        );
+      }
+      final width = right - left;
+      final height = bottom - top;
+      return (
+        shape: shape,
+        left: left + width * picture.left,
+        right: left + width * picture.right,
+        top: top + height * picture.top,
+        bottom: top + height * picture.bottom,
+      );
+    }).toList();
     for (final drawing in sheet.drawings) {
       final end = drawing.twoCellEnd;
       if (end == null && !nativeOneCellPicture(drawing)) continue;
@@ -6616,7 +6631,19 @@ abstract final class OfficePdfExport {
               clipRight - clipLeft,
               bandBottom - bandTop,
             );
-            if (frame.shape.textbox case final textbox?) {
+            if (frame.shape.picture case final picture?) {
+              OfficePdfVisuals.paint(
+                sink.canvas,
+                x,
+                y,
+                width,
+                height,
+                picture.visual,
+                sink.images,
+                drawText: sink.drawText,
+                nextImageName: sink.nextImageName,
+              );
+            } else if (frame.shape.textbox case final textbox?) {
               _paintSheetTextbox(
                 sink,
                 textbox,

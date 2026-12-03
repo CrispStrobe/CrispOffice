@@ -7353,6 +7353,79 @@ void main() {
     );
   });
 
+  test('grouped worksheet pictures print using their child coordinates', () {
+    final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    const sheetUri = '/xl/worksheets/sheet1.xml';
+    final drawing = package.createPart(
+      '/xl/drawings/group.xml',
+      OfficeContentTypes.spreadsheetDrawing,
+    );
+    package
+        .createPart('/xl/media/group.png', 'image/png')
+        .writeBytes(
+          PngBytes.rgb(width: 1, height: 1, plot: (_, _, rgb) => rgb[2] = 60),
+        );
+    final imageLink = drawing.relationships.add(
+      type: RelationshipTypes.image,
+      target: '../media/group.png',
+    );
+    String picture(int x, int y) =>
+        """
+      <xdr:pic>
+        <xdr:blipFill><a:blip r:embed="${imageLink.id}"/>
+          <a:stretch><a:fillRect/></a:stretch>
+        </xdr:blipFill>
+        <xdr:spPr><a:xfrm>
+          <a:off x="$x" y="$y"/><a:ext cx="300" cy="200"/>
+        </a:xfrm></xdr:spPr>
+      </xdr:pic>""";
+    drawing.writeText("""
+      <xdr:wsDr xmlns:xdr="${OfficeNamespaces.xdr}" xmlns:a="${OfficeNamespaces.a}"
+                xmlns:r="${OfficeNamespaces.r}">
+        <xdr:twoCellAnchor>
+          <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff>
+            <xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+          <xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff>
+            <xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+          <xdr:grpSp>
+            <xdr:grpSpPr><a:xfrm>
+              <a:chOff x="200" y="300"/><a:chExt cx="1000" cy="800"/>
+            </a:xfrm></xdr:grpSpPr>
+            ${picture(300, 500)}
+            ${picture(700, 700)}
+          </xdr:grpSp>
+          <xdr:clientData/>
+        </xdr:twoCellAnchor>
+      </xdr:wsDr>""");
+    final link = package
+        .relationshipsFor(sheetUri)
+        .add(type: RelationshipTypes.drawing, target: '../drawings/group.xml');
+    final worksheet = package.getPart(sheetUri)!;
+    worksheet.writeText(
+      worksheet.readText().replaceFirst(
+        '</worksheet>',
+        '<drawing xmlns:r="${OfficeNamespaces.r}" r:id="${link.id}"/></worksheet>',
+      ),
+    );
+
+    final book = SheetDeserializer().read(package);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final pictures = pdf.displayList(0).ops.whereType<PdfDrawImage>().toList();
+    expect(pictures, hasLength(2));
+    expect(pictures.last.width, closeTo(pictures.first.width, 0.001));
+    expect(pictures.last.height, closeTo(pictures.first.height, 0.001));
+    expect(
+      (pictures.last.x - pictures.first.x) / pictures.first.width,
+      closeTo(4 / 3, 0.001),
+    );
+    expect(
+      pictures.last.y - pictures.first.y,
+      closeTo(pictures.first.height, 0.001),
+    );
+  });
+
   test('the native Light 1 table prints top and bottom rules', () {
     final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
       ..pageSetup = SmlPageSetup();
