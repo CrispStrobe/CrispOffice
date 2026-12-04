@@ -432,6 +432,7 @@ class OfficeChartLegend {
     bool vertical = false,
     double keyWidth = 14,
     bool spreadsheetBottom = false,
+    double singleRowGap = 0,
   }) {
     fontSize = size;
     if (labels.isEmpty || width <= keyWidth || maxHeight <= 0) return;
@@ -472,9 +473,15 @@ class OfficeChartLegend {
     final preferredRowHeight = spreadsheetBottom ? size * 1.8083 : size + 3;
     rowHeight = math.min(preferredRowHeight, maxHeight / rows);
     fontSize = math.min(size, math.max(1, rowHeight - 2));
-    final offsets = <double>[vertical ? 0 : math.max(0, (width - total()) / 2)];
+    final totalGap = singleRowGap * (columns - 1);
+    final gap = !vertical && rows == 1 && total() + totalGap <= width
+        ? singleRowGap
+        : 0.0;
+    final offsets = <double>[
+      vertical ? 0 : math.max(0, (width - total() - gap * (columns - 1)) / 2),
+    ];
     for (final slot in widths) {
-      offsets.add(offsets.last + slot);
+      offsets.add(offsets.last + slot + gap);
     }
     for (var i = 0; i < labels.length; i++) {
       final col = i % columns;
@@ -925,6 +932,7 @@ class OfficeLineLegendLayout {
       family: display.legendFamily,
       measure: measure,
       keyWidth: worksheet ? size * 3.76 : 22,
+      singleRowGap: worksheet ? size * .933 : 0,
     );
     // The title above a bottom legend stays with that legend as category
     // labels move between the bottom of the plot and the zero crossing.

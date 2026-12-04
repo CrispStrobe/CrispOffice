@@ -188,6 +188,17 @@ void main() {
         expect(legend.grid.entries, hasLength(2));
         expect(
           legend.grid.entries.last.x - legend.grid.entries.first.x,
+          closeTo(66.93, .01),
+        );
+        final narrowLegend = OfficeLineLegendLayout(
+          line,
+          visual.chart.copy()..legendSize = 10,
+          width: 145,
+          height: 230,
+          measure: (_, _, _, _) => 20,
+        );
+        expect(
+          narrowLegend.grid.entries.last.x - narrowLegend.grid.entries.first.x,
           closeTo(57.6, .01),
         );
         expect(legend.keyEnd - legend.keyStart, closeTo(19.2, .01));
