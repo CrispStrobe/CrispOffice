@@ -6749,11 +6749,38 @@ abstract final class OfficePdfExport {
                             _PageSink._isWinAnsi(cp) ||
                             (cp >= 0x0100 && cp <= 0x024f),
                       );
+                  // Excel fits plain Calibri notes on the inferred print
+                  // grid with one more point of trailing clearance.
+                  final fixedCalibriWrap =
+                      (promotesCalibriScreenGrid ||
+                          viewlessCalibriHeightCache) &&
+                      scale == 1 &&
+                      wrap &&
+                      !rtl &&
+                      (merge == null || merge.r0 == merge.r1) &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      (textVertical == SmlVAlign.bottom ||
+                          textVertical == SmlVAlign.top &&
+                              promotesCalibriScreenGrid &&
+                              merge == null) &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r);
                   final native =
                       fittedTopLabel ||
                       fittedGreekLabel ||
                       nativeUnicodeHyphenLabel ||
                       nativeArialProseLabel ||
+                      (fixedCalibriWrap &&
+                          textVertical == SmlVAlign.top &&
+                          shown.text.contains('−') &&
+                          _PageSink._winAnsiOnly(
+                            shown.text.replaceAll('−', '-'),
+                            allowTabs: true,
+                          )) ||
                       (fixedArialBottom &&
                           shown.text.runes.every(
                             (cp) =>
@@ -7004,27 +7031,6 @@ abstract final class OfficePdfExport {
                       shown.text.contains('/') &&
                       !shown.text.contains(' ') &&
                       !shown.text.contains('\n');
-                  // Excel fits plain Calibri notes on the inferred print
-                  // grid with one more point of trailing clearance.
-                  final fixedCalibriWrap =
-                      (promotesCalibriScreenGrid ||
-                          viewlessCalibriHeightCache) &&
-                      scale == 1 &&
-                      native &&
-                      wrap &&
-                      !rtl &&
-                      (merge == null || merge.r0 == merge.r1) &&
-                      rich.isEmpty &&
-                      shown.number == null &&
-                      (textVertical == SmlVAlign.bottom ||
-                          textVertical == SmlVAlign.top &&
-                              promotesCalibriScreenGrid &&
-                              merge == null) &&
-                      (align == _TextAlign.auto || align == _TextAlign.left) &&
-                      family == 'calibri' &&
-                      stored.fontSize == 11 &&
-                      sheet.rowHeights.containsKey(r) &&
-                      !sheet.hasImportedAutomaticRowHeight(r);
                   // A capped rich paragraph can wrap beyond its printed
                   // height. Keep the top inset while its final lines clip.
                   final leadingBlankOrigin =
@@ -7082,7 +7088,7 @@ abstract final class OfficePdfExport {
                             narrowArialHeading ||
                             compactCalibriCaption ||
                             unbrokenCalibriWrap ||
-                            fixedCalibriWrap
+                            (fixedCalibriWrap && native)
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,

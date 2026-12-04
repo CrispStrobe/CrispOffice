@@ -9275,12 +9275,7 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    const label = 'One last word';
     final metrics = FontMetrics(font: face, fontSizePoints: 11);
-    final labelWidth = label.runes.fold<int>(
-      0,
-      (width, cp) => width + metrics.characterWidth(cp).round(),
-    );
     final printDigit = metrics.characterWidth(0x30).round();
     final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
       ..pageSetup = (SmlPageSetup()..importedWithoutPageSetup = true)
@@ -9293,7 +9288,7 @@ void main() {
         automatic: false,
       );
     sheet.cellA1('A1')
-      ..value = label
+      ..value = 'One last word'
       ..wrapText = true;
     final fonts = OfficeFontSet(
       faces: [OfficeFontFace(family: 'Calibri', font: face)],
@@ -9311,12 +9306,21 @@ void main() {
           hasView ? 14.95 : 15,
         );
       imported.pageSetup!.importedWithoutPageSetup = true;
-      for (final (merged, styleIndex) in [
-        (false, 0),
-        if (hasView) (false, 1),
-        (true, 0),
+      for (final (merged, styleIndex, label) in [
+        (false, 0, 'One last word'),
+        if (hasView) ...[
+          (false, 1, 'One last word'),
+          (false, 1, 'Change −100 EUR'),
+        ],
+        (true, 0, 'One last word'),
       ]) {
-        imported.cellA1('A1').styleIndex = styleIndex;
+        imported.cellA1('A1')
+          ..styleIndex = styleIndex
+          ..value = label;
+        final labelWidth = label.runes.fold<int>(
+          0,
+          (width, cp) => width + metrics.characterWidth(cp).round(),
+        );
         const secondColumnWidth = 24;
         if (merged) {
           imported.merges.add(SmlMerge.parse('A1:B1'));
