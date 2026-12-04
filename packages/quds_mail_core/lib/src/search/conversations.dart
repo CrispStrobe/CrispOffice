@@ -1,4 +1,4 @@
-/// Conservative, account-scoped conversation grouping of observed mail headers.
+/// Conservative conversation grouping of observed mail headers.
 ///
 /// This never fetches provider data, guesses from a subject, or treats a
 /// Message-ID as the identity of a mailbox row. The input order is preserved,
@@ -109,15 +109,17 @@ final class MailConversationGroup {
 /// window. Two loaded replies to the same absent ancestor therefore still
 /// belong together. Only strict ASCII dot-atom Message-IDs with brackets are
 /// admitted; malformed or partial References fields are never salvaged.
-/// The function performs at most 66 alias lookups per row and uses union-find,
-/// rather than walking an untrusted ancestor graph recursively.
+/// The function bounds alias lookups per row and uses union-find to group
+/// explicit edges without recursively walking an untrusted ancestor graph.
 ///
 /// Distinct [MailConversationEntry.id] values are required *within* an account.
 /// Repeated RFC Message-IDs, duplicate folder copies and reference cycles are
-/// safe. IDs in different accounts can never merge.
+/// safe. With [acrossAccounts], only explicit reply references bridge accounts.
+/// Repeated Message-IDs alone and account-local conversation keys stay scoped.
 List<MailConversationGroup> groupMailConversations(
-  List<MailConversationEntry> entries,
-) {
+  List<MailConversationEntry> entries, {
+  bool acrossAccounts = false,
+}) {
   if (entries.isEmpty) return const <MailConversationGroup>[];
 
   final seenRows = <(String, String)>{};
@@ -170,6 +172,14 @@ List<MailConversationGroup> groupMailConversations(
     linkKey(index, id);
   }
 
+  final replies = <String, int>{};
+  void linkReply(int index, String id) {
+    linkKey(index, id);
+    if (acrossAccounts) {
+      unite(index, replies.putIfAbsent(id, () => index));
+    }
+  }
+
   for (var index = 0; index < entries.length; index++) {
     final entry = entries[index];
     final conversation = entry.conversationId;
@@ -181,10 +191,21 @@ List<MailConversationGroup> groupMailConversations(
     if (refs.isNotEmpty &&
         refs.every((candidate) => _canonicalMessageId(candidate) != null)) {
       for (final ref in refs) {
-        link(index, ref);
+        linkReply(index, ref);
       }
     }
-    link(index, entry.inReplyTo);
+    if (_canonicalMessageId(entry.inReplyTo) case final replyTo?) {
+      linkReply(index, replyTo);
+    }
+  }
+
+  if (acrossAccounts) {
+    for (var index = 0; index < entries.length; index++) {
+      // Only already-validated IDs can match entries in the reply map.
+      if (replies[entries[index].messageId] case final reply?) {
+        unite(index, reply);
+      }
+    }
   }
 
   final byRoot = <int, List<MailConversationEntry>>{};

@@ -40,6 +40,7 @@ MailHeaderRecord _header(
   int validity = 7,
   int uid = 20,
   String subject = 'Retained message',
+  DateTime? sentAt,
   MailMessageFlags? flags = const MailMessageFlags(isFlagged: true),
 }) => MailHeaderRecord(
   id: MailMessageId('session-dependent-${source.value}-$value-$uid'),
@@ -53,7 +54,7 @@ MailHeaderRecord _header(
   envelope: MailEnvelope(
     subject: subject,
     from: [const MailAddress('writer@example.test', displayName: 'Writer')],
-    sentAt: DateTime.utc(2026, 11, 20, 10),
+    sentAt: sentAt ?? DateTime.utc(2026, 11, 20, 10),
   ),
   flags: flags,
 );
@@ -175,6 +176,211 @@ void main() {
       expect(message?.remoteIdentity, header.remote);
       expect(message?.localId, header.id);
       expect(await live.loadMessage(retired), isNull);
+    },
+  );
+
+  test('automatic copies continue past saved and oversized messages', () async {
+    final store = await open(MailProviderKind.ews);
+    final source = _session('continued-prefetch');
+    final live = capture(store, MailProviderKind.ews, source);
+    final headers = [
+      for (var index = 0; index < 17; index++)
+        _header(MailProviderKind.ews, source, value: 'msg-$index'),
+    ];
+    await save(live, headers);
+    final requests = <MailRemoteIdentity>[];
+    Future<MailResult<MailMessage>> fetch(
+      MailRemoteIdentity identity,
+      MailReadBudget budget,
+      MailOperationLease lease,
+    ) async {
+      requests.add(identity);
+      if (identity == headers.first.remote) {
+        return const MailFailure(MailProblem(MailProblemCode.quotaExceeded));
+      }
+      return MailSuccess(
+        _message(headers.firstWhere((header) => header.remote == identity)),
+      );
+    }
+
+    await live.prefetchBodies(headers, fetch);
+    expect(requests, headers.take(12).map((header) => header.remote));
+    expect(await live.loadMessage(headers.last), isNull);
+    await save(live, headers);
+    requests.clear();
+    await live.prefetchBodies(headers, fetch);
+    expect(requests, headers.skip(12).map((header) => header.remote));
+    expect(await live.loadMessage(headers.last), isNotNull);
+  });
+
+  test(
+    'folder rule survives restart and selects the age range within account policy',
+    () async {
+      final original = await open(MailProviderKind.ews);
+      final originalCache = cache(original) as StudioMailFolderOfflineStore;
+      final path = MailMailboxId('archive', account: cache(original).account);
+      const policy = MailCachePolicy(maxMessages: 300, maxBytes: 1024 * 1024);
+      await originalCache.saveFolderOfflineSettings(
+        policy,
+        path,
+        MailFolderOfflinePolicy.days30,
+      );
+      await original.close();
+      stores.remove(original);
+
+      final reopened = await open(MailProviderKind.ews);
+      final settings = cache(reopened) as StudioMailFolderOfflineStore;
+      expect(
+        await settings.loadFolderOfflinePolicy(path),
+        MailFolderOfflinePolicy.days30,
+      );
+      final source = _session('folder-rule');
+      final captureForFolder = capture(reopened, MailProviderKind.ews, source);
+      final folder = MailMailbox(
+        id: MailMailboxId('archive', account: source),
+        displayName: 'Archive',
+      );
+      final now = DateTime.utc(2026, 12, 3);
+      final recent = _header(
+        MailProviderKind.ews,
+        source,
+        value: 'recent',
+        sentAt: now,
+      );
+      final older = _header(
+        MailProviderKind.ews,
+        source,
+        value: 'older',
+        sentAt: now.subtract(const Duration(days: 31)),
+      );
+      final headers = [recent, older];
+      await save(captureForFolder, headers, folder: 'archive');
+      final requests = <MailRemoteIdentity>[];
+      Future<MailResult<MailMessage>> fetch(
+        MailRemoteIdentity identity,
+        MailReadBudget budget,
+        MailOperationLease lease,
+      ) async {
+        requests.add(identity);
+        return MailSuccess(
+          _message(headers.firstWhere((header) => header.remote == identity)),
+        );
+      }
+
+      await captureForFolder.prefetchBodies(
+        headers,
+        fetch,
+        mailbox: folder,
+        now: now,
+      );
+      expect(requests, [recent.remote]);
+
+      await settings.saveFolderOfflineSettings(
+        const MailCachePolicy(
+          maxMessages: 300,
+          maxBytes: 1024 * 1024,
+          automaticDownload: false,
+        ),
+        path,
+        MailFolderOfflinePolicy.allDates,
+      );
+      await captureForFolder.prefetchBodies(
+        headers,
+        fetch,
+        mailbox: folder,
+        now: now,
+      );
+      expect(requests, [recent.remote]);
+
+      await settings.saveFolderOfflineSettings(
+        policy,
+        path,
+        MailFolderOfflinePolicy.allDates,
+      );
+      await captureForFolder.prefetchBodies(
+        headers,
+        fetch,
+        mailbox: folder,
+        now: now,
+      );
+      expect(requests, [recent.remote, older.remote]);
+      final eligible = _header(
+        MailProviderKind.ews,
+        source,
+        value: 'later-page',
+        sentAt: now,
+      );
+      final window = [
+        for (var index = 0; index < 105; index++)
+          _header(
+            MailProviderKind.ews,
+            source,
+            value: 'older-$index',
+            sentAt: older.envelope.sentAt,
+          ),
+        eligible,
+      ];
+      await save(captureForFolder, window, folder: 'archive');
+      await settings.saveFolderOfflineSettings(
+        policy,
+        path,
+        MailFolderOfflinePolicy.days30,
+      );
+      await captureForFolder.prefetchBodies(
+        window,
+        (identity, _, _) async {
+          requests.add(identity);
+          return MailSuccess(_message(eligible));
+        },
+        mailbox: folder,
+        now: now,
+      );
+      expect(requests, [recent.remote, older.remote, eligible.remote]);
+    },
+  );
+
+  test(
+    'automatic retention honors the server retry delay across folder refresh',
+    () async {
+      final store = await open(MailProviderKind.ews);
+      final source = _session('prefetch-backoff');
+      final live = capture(store, MailProviderKind.ews, source);
+      final header = _header(MailProviderKind.ews, source);
+      final start = DateTime.utc(2026, 12, 3);
+      await save(live, [header]);
+      var attempts = 0;
+      Future<MailResult<MailMessage>> fetch(
+        MailRemoteIdentity identity,
+        MailReadBudget budget,
+        MailOperationLease lease,
+      ) async {
+        if (++attempts == 1) {
+          return const MailFailure(
+            MailProblem(
+              MailProblemCode.providerFailure,
+              retryAfter: Duration(minutes: 3),
+            ),
+          );
+        }
+        return MailSuccess(_message(header));
+      }
+
+      await live.prefetchBodies([header], fetch, now: start);
+      await save(live, [header]);
+      await live.prefetchBodies(
+        [header],
+        fetch,
+        now: start.add(const Duration(minutes: 2)),
+      );
+      expect(attempts, 1);
+      expect(await live.loadMessage(header), isNull);
+      await live.prefetchBodies(
+        [header],
+        fetch,
+        now: start.add(const Duration(minutes: 3)),
+      );
+      expect(attempts, 2);
+      expect(await live.loadMessage(header), isNotNull);
     },
   );
 

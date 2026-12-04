@@ -22,6 +22,8 @@ import '../model/word_link.dart';
 import '../model/word_notes.dart';
 import '../model/word_small_caps.dart';
 import '../model/word_table.dart';
+import '../model/word_table_double_border.dart';
+import '../model/word_table_style_borders.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
 import '../properties/wml_properties.dart';
@@ -32,6 +34,7 @@ part 'word_incremental_layout.dart';
 part 'word_note_layout.dart';
 part 'word_run_measure.dart';
 part 'word_table_row_layout.dart';
+part 'word_table_border_layout.dart';
 part 'word_wrap_layout.dart';
 
 /// Class LaidOutGlyph.
@@ -182,12 +185,20 @@ class LaidOutLine {
     this.justificationRatio = 0,
     this.boxX = 0,
     this.boxWidth = 0,
+    this.isRepeatedTableHeader = false,
+    this.horizontalScale = 1,
     // A named parameter cannot be private; y moves only in layout.
     // ignore: prefer_initializing_formals
   }) : _y = y;
 
   /// Exact model paragraph for this layout story, independent of body indexes.
   final WmlParagraph? sourceParagraph;
+
+  /// A visual copy of a source row on a continuation page.
+  final bool isRepeatedTableHeader;
+
+  /// Horizontal scale of text outlines, already reflected in glyph positions.
+  final double horizontalScale;
 
   /// Source insertion point for a blank paragraph or an empty soft-break line.
   final int? emptyCaretOffset;
@@ -420,6 +431,8 @@ enum LaidOutBoxKind {
 
 /// Decorative box in page coordinates (table cell, picture, chart).
 class LaidOutBox {
+  late final _PictureWrapGeometry? _wrapGeometry = _pictureWrapGeometry(this);
+
   /// LaidOutBox API.
   LaidOutBox({
     required this.x,
@@ -439,13 +452,19 @@ class LaidOutBox {
     this.tableCol,
     this.tableGridCol,
     this.tableRowGeometry,
+    this.tableAvailableWidth,
+    this.tableCellInsetLeft = 0,
+    this.tableCellInsetRight = 0,
     this.frame,
     this.strokeTop = true,
     this.strokeRight = true,
     this.strokeBottom = true,
     this.strokeLeft = true,
     this.strokeWidth = 0.5,
+    this.cellBorders = const {},
+    this.strokePattern = 'single',
     this.isNoteContent = false,
+    this.isRepeatedTableHeader = false,
   });
 
   /// x API.
@@ -502,6 +521,16 @@ class LaidOutBox {
   /// row selection and insertion still need the actual row on this page.
   ({int row, double y, double height})? tableRowGeometry;
 
+  /// Width of the enclosing column, frame, or cell before sizing this table.
+  double? tableAvailableWidth;
+
+  /// Horizontal inset of the painted cell from its logical grid slot.
+  final double tableCellInsetLeft;
+  final double tableCellInsetRight;
+
+  double get tableGridLeft => x - tableCellInsetLeft;
+  double get tableGridRight => x + width + tableCellInsetRight;
+
   /// frame API.
   WmlFrame? frame;
 
@@ -519,9 +548,159 @@ class LaidOutBox {
 
   /// strokeWidth API.
   double strokeWidth;
+  Map<WmlCellEdge, WmlCellBorder> cellBorders;
+  String strokePattern;
+  List<_CellBorderSpan>? _partialCellBorders;
+  Map<WmlCellEdge, List<_CellBorderOverride>>? _cellBorderOverrides;
+  _HorizontalBorderPartition? _topBorderPartition, _bottomBorderPartition;
+
+  /// Physical table edges as straight strokes for both canvas and PDF.
+  Iterable<
+    ({double x1, double y1, double x2, double y2, double weight, String color})
+  >
+  tableBorderSegments() sync* {
+    if (strokeColor == '00000000') return;
+    final separating = table?.properties.separateCellBorders == true;
+    final edges = <(WmlCellEdge, double, double, double, bool, _VisibleInk?)>[
+      if (strokeTop) (WmlCellEdge.top, x, y, width, true, null),
+      if (strokeBottom) (WmlCellEdge.bottom, x, y + height, width, true, null),
+      if (strokeLeft) (WmlCellEdge.left, x, y, height, false, null),
+      if (strokeRight) (WmlCellEdge.right, x + width, y, height, false, null),
+      for (final span in _partialCellBorders ?? const <_CellBorderSpan>[])
+        switch (span.side) {
+          WmlCellEdge.top => (
+            span.side,
+            x + span.start,
+            y,
+            span.end - span.start,
+            true,
+            span.ink,
+          ),
+          WmlCellEdge.bottom => (
+            span.side,
+            x + span.start,
+            y + height,
+            span.end - span.start,
+            true,
+            span.ink,
+          ),
+          WmlCellEdge.left => (
+            span.side,
+            x,
+            y + span.start,
+            span.end - span.start,
+            false,
+            span.ink,
+          ),
+          WmlCellEdge.right => (
+            span.side,
+            x + width,
+            y + span.start,
+            span.end - span.start,
+            false,
+            span.ink,
+          ),
+        },
+    ];
+    for (final (edge, left, top, length, horizontal, resolved) in edges) {
+      final ink = cellBorders[edge];
+      final color = resolved?.color ?? ink?.color ?? strokeColor;
+      final weight = resolved?.width ?? ink?.width ?? strokeWidth;
+      if (color.isEmpty || !weight.isFinite || weight <= 0 || length <= 0) {
+        continue;
+      }
+      final style = resolved?.style ?? ink?.style ?? strokePattern;
+      final doubleLine = WordTableDoubleBorder.forStyle(style);
+      final widths = doubleLine?.components(weight);
+      final footprint = widths == null
+          ? weight
+          : widths.inner + widths.gap + widths.outer;
+      final inward = !separating
+          ? 0.0
+          : (edge == WmlCellEdge.top || edge == WmlCellEdge.left ? 1 : -1) *
+                footprint /
+                2;
+      ({
+        double x1,
+        double y1,
+        double x2,
+        double y2,
+        double weight,
+        String color,
+      })
+      segment(double start, double end, {double offset = 0, double? stroke}) =>
+          (
+            x1: left + (horizontal ? start : offset + inward),
+            y1: top + (horizontal ? offset + inward : start),
+            x2: left + (horizontal ? end : offset + inward),
+            y2: top + (horizontal ? offset + inward : end),
+            weight: stroke ?? weight,
+            color: color,
+          );
+      if (widths != null) {
+        final source = resolved?.sourceSide ?? edge;
+        final innerFollows =
+            source == WmlCellEdge.top || source == WmlCellEdge.left;
+        final before = innerFollows ? widths.outer : widths.inner;
+        final after = innerFollows ? widths.inner : widths.outer;
+        yield segment(
+          0,
+          length,
+          offset: -(widths.gap + after) / 2,
+          stroke: before,
+        );
+        yield segment(
+          0,
+          length,
+          offset: (widths.gap + before) / 2,
+          stroke: after,
+        );
+      } else if (style == 'triple') {
+        const count = 3;
+        final unit = weight / (count * 2 - 1);
+        for (var line = 0; line < count; line++) {
+          yield segment(
+            0,
+            length,
+            offset: (2 * line - count + 1) * unit,
+            stroke: unit,
+          );
+        }
+      } else if (const {
+        'dotted',
+        'dashed',
+        'dashSmallGap',
+        'dotDash',
+        'dotDotDash',
+      }.contains(style)) {
+        final pattern = switch (style) {
+          'dotted' => const [1, 2],
+          'dashSmallGap' => const [2, 1],
+          'dotDash' => const [4, 2, 1, 2],
+          'dotDotDash' => const [4, 2, 1, 2, 1, 2],
+          _ => const [4, 2],
+        };
+        final unit = math.max(weight, length / 2048);
+        final minimumGap = style == 'dotted' || style == 'dashed' ? 1.0 : 0.0;
+        var position = 0.0;
+        while (position < length) {
+          for (var i = 0; i < pattern.length && position < length; i += 2) {
+            final end = position + unit * pattern[i];
+            yield segment(position, math.min(length, end));
+            position = end + math.max(minimumGap, unit * pattern[i + 1]);
+          }
+        }
+      } else if (style != 'nil' && style != 'none') {
+        yield segment(0, length);
+      }
+    }
+  }
 
   /// True for note borders, drawings and separators, outside the body flow.
   final bool isNoteContent;
+
+  /// Whether this box belongs to a repeated header on a continuation page.
+  final bool isRepeatedTableHeader;
 }
 
 /// Class LaidOutBand.
@@ -624,7 +803,11 @@ class LaidOutDocument {
     required List<LaidOutPage> pages,
     required this.pageSize,
     this.isPreview = false,
+    this.contentFitGrids = const {},
   }) : pages = List.unmodifiable(pages);
+
+  /// Grids measured during this pass. Reused pages keep the prior grid.
+  final Map<WmlTable, List<double>> contentFitGrids;
 
   /// A published prefix of an opening layout. Its metrics are still in use
   /// by the paginator and must not be modified for painting.
@@ -659,6 +842,7 @@ class LaidOutDocument {
     for (var ordinal = 0; ordinal < pages.length; ordinal++) {
       final page = pages[ordinal];
       for (final (lineOffset, line) in page.lines.indexed) {
+        if (line.isRepeatedTableHeader) continue;
         final group = index[line.paragraphIndex];
         if (group == null) {
           index[line.paragraphIndex] = _BodyParagraphLines(
@@ -711,7 +895,10 @@ class LaidOutDocument {
           : lines.length;
       for (var offset = first; offset < end; offset++) {
         final line = lines[offset];
-        if (line.paragraphIndex != paragraphIndex) continue;
+        if (line.paragraphIndex != paragraphIndex ||
+            line.isRepeatedTableHeader) {
+          continue;
+        }
         yield (
           position: (page: page, line: offset),
           line: line,
@@ -748,6 +935,14 @@ class LaidOutDocument {
   /// Whether a body line of this paragraph follows [line] on this or a
   /// later page. Lines at the same vertical position may share a boundary.
   bool hasBodyLineAfter(LaidOutPage page, LaidOutLine line) {
+    if (line.isRepeatedTableHeader) {
+      return page.lines.any(
+        (other) =>
+            other.isRepeatedTableHeader &&
+            other.paragraphIndex == line.paragraphIndex &&
+            other.y > line.y + 0.01,
+      );
+    }
     final group = _bodyLinesAt(line.paragraphIndex);
     if (group == null) return false;
     final latest = group.pageWithMaxY;
@@ -1074,7 +1269,14 @@ class WordLayoutEngine {
   Map<WmlFrame, ({double y, int paragraphIndex})>? _deferredContainedFrames;
   int _containedMeasureDepth = 0;
   Map<WmlVisual, double>? _deferredContainedVisuals;
-  ({WmlTable table, List<_TallCellContent> cells})? _captureTallCells;
+  ({
+    WmlTable table,
+    List<_TallCellContent> cells,
+    _TableSpacing spacing,
+    WordTableBorderCascade borderCascade,
+    int sourceRow,
+  })?
+  _captureTallCells;
   WmlSection? _containedPhysicalSection;
   int _containedTableDepth = 0;
   // Sum of one-sided margins of all enclosing table cells. Nested tables may
@@ -1176,7 +1378,9 @@ class WordLayoutEngine {
     }
     if (pending != null) {
       for (final MapEntry<int, List<_NoteSlice>> entry in pending.entries) {
-        if (!_sameSlices(entry.value, _notePages[entry.key]?.slices)) return false;
+        if (!_sameSlices(entry.value, _notePages[entry.key]?.slices)) {
+          return false;
+        }
       }
     }
     return true;
@@ -1540,6 +1744,12 @@ class WordLayoutEngine {
   /// Last line breaks per paragraph (see [_BreakCache]).
   final Expando<_BreakCache> _breakCache = Expando<_BreakCache>();
 
+  final _contentFitGrids = <WmlTable, (double, List<double>)>{};
+  var _contentWidths =
+      Expando<
+        ({String text, double limit, double page, double tab, double width})
+      >();
+
   /// True while laying out a block an incremental layout proved unchanged.
   bool _breakCacheReadable = false;
 
@@ -1689,7 +1899,15 @@ class WordLayoutEngine {
     }
   }
 
-  void _prepareLayout(WmlDocument document, {required bool updateFields}) {
+  void _prepareLayout(
+    WmlDocument document, {
+    required bool updateFields,
+    bool retainContentMetrics = false,
+  }) {
+    if (!retainContentMetrics || !identical(_layoutDoc, document)) {
+      _contentWidths = Expando();
+    }
+    _contentFitGrids.clear();
     _layoutDoc = document;
     _footnotesById.clear();
     for (final note in document.footnotes) {
@@ -1847,6 +2065,11 @@ class WordLayoutEngine {
     return LaidOutDocument(
       pages: pages,
       pageSize: document.sections.first.pageSize,
+      contentFitGrids: _contentFitGrids.isEmpty
+          ? const {}
+          : Map.unmodifiable(
+              _contentFitGrids.map((table, fit) => MapEntry(table, fit.$2)),
+            ),
     ).._incremental = state;
   }
 
@@ -1923,7 +2146,10 @@ class WordLayoutEngine {
       lastCandidate = n - suffix;
       lastOffset = n - m;
     }
-    _prepareLayout(document, updateFields: false);
+    _prepareLayout(document, updateFields: false, retainContentMetrics: true);
+    for (final paragraph in dirtyParagraphs) {
+      _contentWidths[paragraph] = null;
+    }
     final _NoteState? oldNotes = old.notes;
     if (oldNotes != null) {
       // Labels in the body, note stories and their placement are valid only
@@ -2592,34 +2818,123 @@ class WordLayoutEngine {
       .map((cell) => WordTree.paragraphs(cell.blocks).length)
       .fold(0, (count, length) => count + length);
 
+  /// Fits table content using the same font, tab and inline-object metrics
+  /// as the rendered document.
+  void autoFitTableContents(
+    WmlTable table,
+    WmlSection section, {
+    required double contentWidth,
+  }) {
+    WordTable.autoFit(
+      table,
+      WordTableAutoFit.contents,
+      contentWidth: contentWidth,
+      measureBlock: (block) => block is WmlParagraph
+          ? _measureContentWidth(block, section, contentWidth)
+          : null,
+    );
+  }
+
+  double _measureContentWidth(
+    WmlParagraph paragraph,
+    WmlSection section,
+    double contentWidth, {
+    bool memoize = false,
+  }) {
+    final text = memoize ? paragraph.text : '';
+    final tab = _defaultTabWidth;
+    final page = section.pageSize.width;
+    final cached = memoize ? _contentWidths[paragraph] : null;
+    if (cached != null &&
+        cached.text == text &&
+        cached.limit == contentWidth &&
+        cached.page == page &&
+        cached.tab == tab) {
+      return cached.width;
+    }
+    var width = 0.0;
+    _layoutParagraph(
+      paragraph,
+      section,
+      [],
+      [],
+      [],
+      0,
+      0,
+      0,
+      originX: 0,
+      maxWidthOverride: contentWidth,
+      allowBreak: false,
+      measureBody: true,
+      wrapText: false,
+      onIntrinsicWidth: (value) => width = value,
+    );
+    if (memoize) {
+      _contentWidths[paragraph] = (
+        text: text,
+        limit: contentWidth,
+        page: page,
+        tab: tab,
+        width: width,
+      );
+    }
+    return width;
+  }
+
   List<double> _columnWidths(
     WmlTable table,
     WmlSection section, [
     double? maxWidth,
   ]) {
-    final int columns = WordTable.columnCount(table).clamp(1, 64);
-    final double available = maxWidth ?? section.contentWidth;
-    if (table.grid.isNotEmpty) {
-      final List<double> grid = table.grid.length >= columns
-          ? table.grid.sublist(0, columns)
-          : table.grid;
-      if (table.grid.length >= columns) {
-        final double used = grid.fold<double>(0, (double a, double b) => a + b);
-        if (used > available && used > 0) {
-          final double scale = available / used;
-          return <double>[for (final double w in grid) w * scale];
-        }
-        return grid;
+    final authoredColumns = WordTable.columnCount(table, includeOmitted: true);
+    final columns = authoredColumns.clamp(1, 64);
+    final storyWidth = maxWidth ?? section.contentWidth;
+    if (table.properties.reflowsToContents &&
+        authoredColumns == columns &&
+        !identical(table, _captureTallCells?.table) &&
+        !WordTable.hasRowOmissions(table)) {
+      final previous = _contentFitGrids[table];
+      if (previous != null && previous.$1 == storyWidth) {
+        return previous.$2;
       }
-      final double used = table.grid.fold<double>(
-        0,
-        (double a, double b) => a + b,
+      final widths = List<double>.unmodifiable(
+        WordTable.contentFitGrid(
+          table,
+          contentWidth: storyWidth,
+          measureBlock: (block) => block is WmlParagraph
+              ? _measureContentWidth(block, section, storyWidth, memoize: true)
+              : null,
+        ),
       );
-      final int missing = columns - table.grid.length;
-      final double rest = ((available - used) / missing).clamp(36, available);
-      return <double>[...table.grid, ...List<double>.filled(missing, rest)];
+      if (widths.isNotEmpty) {
+        _contentFitGrids[table] = (storyWidth, widths);
+        return widths;
+      }
     }
-    return List<double>.filled(columns, available / columns);
+    final relative = table.properties.preferredWidthPercent;
+    final available = relative == null
+        ? storyWidth
+        : storyWidth * math.min(relative, 100) / 100;
+    final grid = table.grid.take(columns).toList();
+    final used = grid.fold<double>(0, (sum, width) => sum + width);
+    if (grid.length < columns) {
+      final missing = columns - grid.length;
+      final double rest = relative == null && grid.isNotEmpty
+          ? ((available - used) / missing).clamp(36, available)
+          : grid.isEmpty
+          ? available / columns
+          : used / grid.length;
+      grid.addAll(List<double>.filled(missing, rest));
+      if (relative == null) return grid;
+    }
+    final total = relative == null
+        ? used
+        : grid.fold<double>(0, (sum, width) => sum + width);
+    if ((relative != null || total > available) && total > 0) {
+      final scale = available / total;
+      return [for (final width in grid) width * scale];
+    }
+    return grid;
   }
 
   ({double y, int pageIndex}) _layoutParagraph(
@@ -2640,7 +2955,11 @@ class WordLayoutEngine {
     _Flow? flow,
     bool allowBreak = true,
     bool measureBody = false,
+    bool wrapText = true,
+    bool fitText = false,
+    void Function(double)? onIntrinsicWidth,
   }) {
+    wrapText = wrapText && !fitText;
     if (!measureBody && !_breakCacheReadable) {
       // Dirty blocks and full layouts cannot retain breaks from an earlier
       // version of this paragraph. Clear before any empty or frame-wrapping
@@ -2689,13 +3008,14 @@ class WordLayoutEngine {
     // [maxWidthOverride] is the content box (e.g. cell inner width). Indents
     // still consume that box ? otherwise wrapped text overflows the right edge.
     final double contentBox = maxWidthOverride ?? section.contentWidth;
+    final minimumWidth = fitText ? math.min(0.05, contentBox) : 12.0;
     final double maxWidth =
         (contentBox - textLeft - paragraph.properties.indent.right).clamp(
-          12.0,
+          minimumWidth,
           section.pageSize.width,
         );
     final double firstLineWidth = (maxWidth - firstLineShift).clamp(
-      12.0,
+      minimumWidth,
       section.pageSize.width,
     );
     // Empty paragraphs are a full blank line in Word. A tab is content.
@@ -2703,6 +3023,10 @@ class WordLayoutEngine {
         listLabel == null &&
         !paragraph.properties.pageNumberField &&
         paragraph.properties.noteId == null) {
+      if (onIntrinsicWidth != null) {
+        onIntrinsicWidth(0);
+        return (y: y, pageIndex: pageIndex);
+      }
       if (!measureBody) _breakCache[paragraph] = null;
       final lineExtent = paragraph.properties.spacingBefore + lineHeight;
       final gap = lineExtent + paragraph.properties.spacingAfter;
@@ -2748,7 +3072,7 @@ class WordLayoutEngine {
     }
     // Table cells and frames (laid out without page breaks) use a wider em
     // so the painted text stays inside their border.
-    final double em = allowBreak || measureBody
+    final double em = allowBreak || (measureBody && onIntrinsicWidth == null)
         ? fallbackWidthFactor
         : math.max(fallbackWidthFactor, 0.72);
     final runIndex = _LayoutRunIndex(paragraph);
@@ -3018,11 +3342,7 @@ class WordLayoutEngine {
     }
 
     final bool wrapsFrames =
-        allowBreak &&
-        flow != null &&
-        currentFrames.any(
-          (box) => box.frame != null && box.frame!.wrap != WmlFrameWrap.none,
-        );
+        allowBreak && flow != null && currentFrames.any(_excludesWordText);
     // Wrapping uses a separate breaker and does not replace the ordinary
     // paragraph cache. Discard an older entry: a dirty paragraph may change
     // its font or text while wrapping, then later move off the frame's page.
@@ -3033,7 +3353,7 @@ class WordLayoutEngine {
     // layout (incremental layout, clean block) are reused when the width
     // environment is the same; shaping dominates layout cost.
     final _BreakCache? cachedBreaks =
-        measureBody || wrapsFrames || !_breakCacheReadable
+        measureBody || wrapsFrames || !wrapText || !_breakCacheReadable
         ? null
         : _breakCache[paragraph];
     final List<BrokenLine>? reusedBreaks =
@@ -3046,7 +3366,7 @@ class WordLayoutEngine {
         ? cachedBreaks.lines
         : null;
     if (reusedBreaks != null) WordIncrementalLayoutStats.breaksReused++;
-    final hyphenationOffsets = reusedBreaks != null
+    final hyphenationOffsets = reusedBreaks != null || onIntrinsicWidth != null
         ? const <int>[]
         : _layoutDoc?.autoHyphenation == true &&
               paragraph.properties.suppressAutoHyphens != true
@@ -3092,8 +3412,8 @@ class WordLayoutEngine {
                 preserveFinalEmptyLine: true,
                 balanceLines: false,
                 hyphenationOffsets: hyphenationOffsets,
-                maxWidth: maxWidth,
-                firstLineWidth: firstLineWidth == maxWidth
+                maxWidth: wrapText ? maxWidth : 1e12,
+                firstLineWidth: !wrapText || firstLineWidth == maxWidth
                     ? null
                     : firstLineWidth,
                 widthOf: (cp) => widthAt(cp, 0),
@@ -3101,7 +3421,7 @@ class WordLayoutEngine {
                 glyphIdAt: glyphIdAt,
                 markAttachOf: markAttach,
                 baseLevel: paragraph.properties.bidiBaseLevel,
-                justify: justify,
+                justify: wrapText && justify,
                 measureLine: measureRun == null && !hasMeasuredTabs
                     ? null
                     : measuredLine,
@@ -3113,10 +3433,24 @@ class WordLayoutEngine {
                     ? null
                     : measuredRuns,
               );
+    if (onIntrinsicWidth != null) {
+      var width = 0.0;
+      final right = math.max(0.0, paragraph.properties.indent.right);
+      for (final (index, line) in broken.indexed) {
+        final left = math.max(
+          0.0,
+          textLeft + (index == 0 ? firstLineShift : 0),
+        );
+        width = math.max(width, left + line.width + right);
+      }
+      onIntrinsicWidth(width);
+      return (y: y, pageIndex: pageIndex);
+    }
     if (_recorder != null &&
         !measureBody &&
         !wrapsFrames &&
-        reusedBreaks == null) {
+        reusedBreaks == null &&
+        wrapText) {
       _breakCache[paragraph] = _BreakCache(
         broken,
         maxWidth: maxWidth,
@@ -3206,11 +3540,18 @@ class WordLayoutEngine {
       };
     }
 
+    double inlinePictureHeight(OfficeVisual picture, double width) =>
+        picture.width > width
+        ? picture.height * width / picture.width
+        : picture.height;
+
     double pictureHeightOn(BrokenLine line) {
       var tallest = 0.0;
       for (final ShapedGlyph g in line.glyphs) {
         final OfficeVisual? picture = inlinePictures?[g.logicalIndex];
-        if (picture != null) tallest = math.max(tallest, picture.height);
+        if (picture != null) {
+          tallest = math.max(tallest, inlinePictureHeight(picture, maxWidth));
+        }
       }
       return tallest;
     }
@@ -3425,11 +3766,15 @@ class WordLayoutEngine {
       final double x0 = wrapBreaker == null
           ? lineOrigin + textLeft + (lineNumber == 0 ? firstLineShift : 0)
           : lineLeft;
+      final scale = fitText && line.width > lineWidth
+          ? lineWidth / line.width
+          : 1.0;
+      final fittedWidth = line.width * scale;
       double x = x0;
       if (paragraph.properties.justification == WmlJustification.center) {
-        x += (lineWidth - line.width) / 2;
+        x += (lineWidth - fittedWidth) / 2;
       } else if (paragraph.properties.justification == WmlJustification.right) {
-        x += lineWidth - line.width;
+        x += lineWidth - fittedWidth;
       }
       var gx = x;
       final double pictureAscent =
@@ -3475,7 +3820,7 @@ class WordLayoutEngine {
                 : display != null && !display.note
                 ? text.substring(g.logicalIndex, display.end)
                 : null,
-            x: gx + g.paintDx,
+            x: gx + g.paintDx * scale,
             y:
                 cursorY +
                 baselineLeading +
@@ -3504,8 +3849,8 @@ class WordLayoutEngine {
             commentIds: comments == null || comments.isEmpty
                 ? null
                 : List<int>.of(comments),
-            advance: g.advance,
-            paintDx: g.paintDx,
+            advance: g.advance * scale,
+            paintDx: g.paintDx * scale,
             paintDy: g.paintDy,
           ).._baselineShift = props.baselineShift,
         );
@@ -3514,7 +3859,7 @@ class WordLayoutEngine {
               (displayOffsets[g.logicalIndex] ?? 0) +
               (g.codePoint > 0xffff ? 2 : 1);
         }
-        gx += g.advance;
+        gx += g.advance * scale;
       }
       final bool paraRtl =
           paragraph.properties.rightToLeft == true ||
@@ -3526,7 +3871,8 @@ class WordLayoutEngine {
         glyphs: glyphs,
         x: x,
         y: cursorY,
-        width: line.width,
+        width: fittedWidth,
+        horizontalScale: scale,
         height: lineH,
         pageIndex: idx,
         justification: paragraph.properties.justification,
@@ -3564,7 +3910,7 @@ class WordLayoutEngine {
               inlinePictures[placed.glyph.logicalIndex];
           if (picture == null) continue;
           final double width = math.min(picture.width, lineWidth);
-          final double height = picture.height;
+          final double height = inlinePictureHeight(picture, lineWidth);
           currentFrames.add(
             _visualBox(
               picture,
@@ -3786,13 +4132,13 @@ class WordLayoutEngine {
     final firstPage = pages.length;
     final firstFrame = currentFrames.length;
     final List<double> cols = _columnWidths(table, section, maxWidthOverride);
+    final availableWidth = maxWidthOverride ?? section.contentWidth;
     // Word tables occupy their row boxes in the surrounding story flow.
     // Keep the editor's spacing for tables authored without a DOCX source.
     final imported = table.properties.sourcePropertiesXml != null;
     var cursorY = y + (imported ? 0 : 6);
     var idx = pageIndex;
     var para = paragraphIndex;
-    final double tableX = originX ?? section.margins.left;
     final double tableWidth = cols.fold<double>(
       0,
       (double sum, double width) => sum + width,
@@ -3806,10 +4152,162 @@ class WordLayoutEngine {
         'Laid-out table columns must have finite positive widths.',
       );
     }
+    final extraWidth = math.max(
+      0.0,
+      (maxWidthOverride ?? section.contentWidth) - tableWidth,
+    );
+    final alignmentOffset = switch (table.properties.alignment) {
+      WmlJustification.center => extraWidth / 2,
+      WmlJustification.right => extraWidth,
+      _ => 0.0,
+    };
     final bool rtl = table.properties.rightToLeft;
+    final indent = table.properties.leadingIndent;
+    final offset =
+        table.properties.alignment == WmlJustification.left &&
+            indent != null &&
+            indent.isFinite
+        ? (rtl ? extraWidth - indent : indent)
+        : alignmentOffset;
+    final tableX = (originX ?? section.margins.left) + offset;
+    final borderCascade = WordTableBorderCascade(table);
+    final bool adaptPadding = table.properties.preferredWidthPercent != null;
+    // Bound unusually large imported values to the available grid and page.
+    // Keep at least one fifth of the narrowest column available for content.
+    final maxHalfSpacing = math.max(
+      0.0,
+      math.min(
+        cols.reduce(math.min) / 5,
+        (_containedPhysicalSection ?? section).contentHeight / 10,
+      ),
+    );
+    final capture = identical(table, _captureTallCells?.table)
+        ? _captureTallCells
+        : null;
+    final rowBorderCascade = capture?.borderCascade ?? borderCascade;
+    Map<WmlCellEdge, WmlCellBorder> styleEdges(int row, int col) =>
+        rowBorderCascade.at(capture?.sourceRow ?? row, col);
+    _TableSpacing spacingOf(int index) {
+      if (capture != null) return capture.spacing;
+      final half = math.min(
+        twipsToPoints(
+          WordTable.cellSpacingTwips(
+            table,
+            row: table.rows[index],
+          ).clamp(0, 32767),
+        ),
+        maxHalfSpacing,
+      );
+      return _TableSpacing(
+        half: half,
+        top: index == 0 ? half * 2 : half,
+        bottom: index == table.rows.length - 1 ? half * 2 : half,
+      );
+    }
 
-    for (final WmlTableRow row in table.rows) {
-      final int rowIndex = table.rows.indexOf(row);
+    final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;
+    final hasBody = headerCount > 0 && headerCount < table.rows.length;
+    var headerTop = cursorY;
+    var headerPage = idx;
+    var headerLineStart = current.length;
+    var headerFrameStart = currentFrames.length;
+    double headerHeight = 0;
+    List<LaidOutLine> headerLines = const [];
+    List<LaidOutBox> headerFrames = const [];
+
+    double rowHeight(int index, {bool firstBlockOnly = false}) {
+      final row = table.rows[index];
+      return _measureTableRowHeightFrom(
+        row,
+        cols,
+        section,
+        nextBlock: List<int>.filled(row.cells.length, 0),
+        insets: insets,
+        adaptPadding: adaptPadding,
+        spacing: spacingOf(index),
+        firstBlockOnly: firstBlockOnly,
+      );
+    }
+
+    if (hasBody) {
+      var requiredHeight = rowHeight(
+        headerCount,
+        firstBlockOnly: !table.rows[headerCount].cantSplit,
+      );
+      for (var index = 0; index < headerCount; index++) {
+        requiredHeight += rowHeight(index);
+      }
+      final top = _tablePageTop(section);
+      if (cursorY + requiredHeight > _bodyBottom(section, idx) &&
+          top + requiredHeight <= _bodyBottom(section, idx + 1) &&
+          (current.isNotEmpty ||
+              currentFrames.isNotEmpty ||
+              _noteReserve(idx) > 0)) {
+        pages.add(
+          _makePage(
+            section,
+            idx,
+            current,
+            currentFrames,
+            sectionIndex: flow?.sectionIndex ?? 0,
+            firstInSection: false,
+          ),
+        );
+        current.clear();
+        currentFrames.clear();
+        idx++;
+        cursorY = top;
+      }
+    }
+
+    double repeatHeader(int page, double top, double bodyHeight) {
+      if (headerHeight <= 0 ||
+          page <= headerPage ||
+          current.isNotEmpty ||
+          currentFrames.isNotEmpty ||
+          top + headerHeight + bodyHeight > _bodyBottom(section, page)) {
+        return top;
+      }
+      final dy = top - headerTop;
+      for (final line in headerLines) {
+        current.add(
+          _noteLine(
+            line,
+            0,
+            dy,
+            page,
+            line.sourceText,
+            paragraphIndex: line.paragraphIndex,
+            isRepeatedTableHeader: true,
+          ),
+        );
+      }
+      for (final frame in headerFrames) {
+        currentFrames.add(
+          _noteBox(
+            frame,
+            0,
+            dy,
+            double.negativeInfinity,
+            double.infinity,
+            isNoteContent: false,
+            isRepeatedTableHeader: true,
+          ),
+        );
+      }
+      return top + headerHeight;
+    }
+
+    for (final (rowIndex, row) in table.rows.indexed) {
+      if (hasBody &&
+          rowIndex == headerCount &&
+          idx == headerPage &&
+          // A merge crossing the boundary cannot repeat only its top half.
+          !row.cells.any((cell) => cell.vMerge == WmlVMerge.cont)) {
+        headerHeight = cursorY - headerTop;
+        headerLines = current.sublist(headerLineStart);
+        headerFrames = currentFrames.sublist(headerFrameStart);
+      }
       final rowBlocks = [
         for (final cell in row.cells)
           WordTree.visibleBlocks(cell.blocks).toList(),
@@ -3827,13 +4325,9 @@ class WordLayoutEngine {
         }
         blockParagraphOffsets.add(offsets);
       }
-      final double fullRowHeight = _measureTableRowHeightFrom(
-        row,
-        cols,
-        section,
-        nextBlock: List<int>.filled(row.cells.length, 0),
-        insets: insets,
-      );
+      final spacing = spacingOf(rowIndex);
+      final rowSpacing = spacing.vertical;
+      final double fullRowHeight = rowHeight(rowIndex);
       final exactHeight = row.exactHeight;
       final canSplitRow = !row.cantSplit && exactHeight == null;
       if (allowBreak &&
@@ -3854,6 +4348,10 @@ class WordLayoutEngine {
           tableX,
           tableWidth,
           flow?.sectionIndex ?? 0,
+          availableWidth: availableWidth,
+          spacing: spacing,
+          borderCascade: borderCascade,
+          repeatHeader: repeatHeader,
         );
         cursorY = laid.y;
         idx = laid.pageIndex;
@@ -3889,6 +4387,8 @@ class WordLayoutEngine {
             section,
             nextBlock: nextBlock,
             insets: insets,
+            adaptPadding: adaptPadding,
+            spacing: spacing,
           );
           while (cursorY + rowHeight + _minimumNotes(rowNotes, section, idx) >
                   _bodyBottom(section, idx) &&
@@ -3929,7 +4429,8 @@ class WordLayoutEngine {
             (current.isNotEmpty ||
                 currentFrames.isNotEmpty ||
                 _noteReserve(idx) > 0) &&
-            cursorY + (exactHeight ?? insets.top + 12) > pageBottom) {
+            cursorY + (exactHeight ?? insets.top + 12) + rowSpacing >
+                pageBottom) {
           pages.add(
             _makePage(
               section,
@@ -3960,6 +4461,8 @@ class WordLayoutEngine {
             section,
             nextBlock: nextBlock,
             insets: insets,
+            adaptPadding: adaptPadding,
+            spacing: spacing,
           );
           if (cursorY + estimated > pageBottom) {
             pages.add(
@@ -3980,20 +4483,54 @@ class WordLayoutEngine {
           }
         }
 
+        if (hasBody && rowIndex == 0 && sliceStart) {
+          headerTop = cursorY;
+          headerPage = idx;
+          headerLineStart = current.length;
+          headerFrameStart = currentFrames.length;
+        }
+        if (headerHeight > 0 &&
+            idx > headerPage &&
+            current.isEmpty &&
+            currentFrames.isEmpty) {
+          final minimum = canSplitRow
+              ? _measureTableRowHeightFrom(
+                  row,
+                  cols,
+                  section,
+                  nextBlock: nextBlock,
+                  insets: insets,
+                  adaptPadding: adaptPadding,
+                  spacing: spacing,
+                  firstBlockOnly: true,
+                )
+              : fullRowHeight;
+          cursorY = repeatHeader(idx, cursorY, minimum);
+        }
         final double rowStartY = cursorY;
-        var rowBottom = rowStartY;
-        var x = rtl ? tableX + tableWidth : tableX;
-        var gridCol = 0;
+        var rowBottom = rowStartY + rowSpacing;
+        var gridCol = WordTable.omittedBefore(row);
+        final omittedWidth = cols.take(gridCol).fold(0.0, (a, b) => a + b);
+        var x = rtl
+            ? tableX + tableWidth - omittedWidth
+            : tableX + omittedWidth;
         final int rowFrameStart = currentFrames.length;
         final List<LaidOutBox> rowFrames = <LaidOutBox>[];
+        final verticalOffsets =
+            <
+              ({
+                int lineStart,
+                int lineEnd,
+                int frameStart,
+                int frameEnd,
+                double usedBottom,
+                WmlCellVerticalAlignment alignment,
+              })
+            >[];
         var needsContinue = false;
-        final capture = identical(table, _captureTallCells?.table)
-            ? _captureTallCells
-            : null;
-
         for (int c = 0; c < row.cells.length; c++) {
-          final lineStart = capture == null ? 0 : current.length;
-          final frameStart = capture == null ? 0 : currentFrames.length;
+          final lineStart = current.length;
+          final frameStart = currentFrames.length;
           final anchorStart = capture == null
               ? 0
               : _deferredContainedFrames!.length;
@@ -4006,16 +4543,31 @@ class WordLayoutEngine {
           for (int k = 0; k < span; k++) {
             colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
           }
-          final contentWidth = _tableCellContentWidth(colW, insets.horizontal);
+          final (leading, trailing) = spacing.horizontal(c, row.cells.length);
+          final leftSpacing = rtl ? trailing : leading;
+          final rightSpacing = rtl ? leading : trailing;
+          final frameWidth = colW - leading - trailing;
+          final cellInsets = _insetsWithinCell(
+            cell,
+            insets,
+            frameWidth,
+            adaptPadding: adaptPadding || spacing.half > 0,
+          );
+          final contentWidth = _tableCellContentWidth(
+            frameWidth,
+            cellInsets.horizontal,
+          );
           if (rtl) {
             x -= colW;
           }
           final int cellParaStart = cellParagraphStarts[c];
           final int cellParagraphCount = blockParagraphOffsets[c].last;
           var cellPara = cellParaStart + blockParagraphOffsets[c][nextBlock[c]];
-          var cellY = rowStartY + insets.top;
+          final cellTop = rowStartY + spacing.top + cellInsets.top;
+          var cellY = cellTop;
           final firstBlock = nextBlock[c];
           final blocks = rowBlocks[c];
+          final fittedParagraph = _fittedCellParagraph(cell, blocks);
           var bi = firstBlock;
           while (bi < blocks.length) {
             final WmlBlock block = blocks[bi];
@@ -4026,11 +4578,13 @@ class WordLayoutEngine {
               block,
               section,
               maxWidth: contentWidth,
+              wrapText: cell.noWrap != true,
+              fitText: identical(block, fittedParagraph),
             );
             if (allowBreak &&
                 canSplitRow &&
                 blockY + blockH > pageBottom &&
-                cellY > rowStartY + insets.top + 0.5) {
+                cellY > cellTop + 0.5) {
               needsContinue = true;
               break;
             }
@@ -4040,7 +4594,7 @@ class WordLayoutEngine {
             if (allowBreak &&
                 canSplitRow &&
                 bi + 1 < blocks.length &&
-                cellY > rowStartY + insets.top + 0.5 &&
+                cellY > cellTop + 0.5 &&
                 blockY + blockH <= pageBottom) {
               final WmlBlock nextBlock = blocks[bi + 1];
               if (_listOrphanPair(block, nextBlock)) {
@@ -4048,6 +4602,8 @@ class WordLayoutEngine {
                   nextBlock,
                   section,
                   maxWidth: contentWidth,
+                  wrapText: cell.noWrap != true,
+                  fitText: identical(nextBlock, fittedParagraph),
                 );
                 if (blockY +
                         blockH +
@@ -4069,15 +4625,29 @@ class WordLayoutEngine {
               idx,
               blockY,
               cellPara,
-              originX: x + insets.left,
+              originX: x + leftSpacing + cellInsets.left,
               maxWidth: contentWidth,
+              wrapText: cell.noWrap != true,
+              fitText: identical(block, fittedParagraph),
             );
             cellY = laid.y;
             cellPara = laid.nextParagraphIndex;
             bi++;
           }
           nextBlock[c] = bi;
-          rowBottom = math.max(rowBottom, cellY + insets.bottom);
+          final usedBottom = cellY + cellInsets.bottom + spacing.bottom;
+          rowBottom = math.max(rowBottom, usedBottom);
+          final alignment = cell.verticalAlignment;
+          if (alignment != null && alignment != WmlCellVerticalAlignment.top) {
+            verticalOffsets.add((
+              lineStart: lineStart,
+              lineEnd: current.length,
+              frameStart: frameStart,
+              frameEnd: currentFrames.length,
+              usedBottom: usedBottom,
+              alignment: alignment,
+            ));
+          }
           if (capture != null) {
             capture.cells.add(
               _TallCellContent(
@@ -4085,42 +4655,67 @@ class WordLayoutEngine {
                 currentFrames.sublist(frameStart),
                 _deferredContainedFrames!.entries.skip(anchorStart).toList(),
                 _deferredContainedVisuals!.entries.skip(visualStart).toList(),
-                cellY + insets.bottom,
+                usedBottom,
               ),
             );
           }
           final bool firstSlice = sliceStart;
           final bool lastSlice = bi >= rowBlocks[c].length;
+          final styled = styleEdges(rowIndex, c);
           // Empty cells still have visible borders. Their absent paragraph
           // span must not claim the next sibling's text identity.
           {
             rowFrames.add(
               LaidOutBox(
-                x: x,
-                y: rowStartY,
-                width: colW,
+                x: x + leftSpacing,
+                y: rowStartY + spacing.top,
+                width: frameWidth,
                 height: 0,
+                tableCellInsetLeft: leftSpacing,
+                tableCellInsetRight: rightSpacing,
                 fillColor: cell.vMerge == WmlVMerge.cont
                     ? null
-                    : cell.fillColor,
+                    : WordTable.cellFill(
+                        table,
+                        cell,
+                        rowIndex,
+                        gridCol,
+                        cols.length,
+                      ),
                 strokeColor: cell.vMerge == WmlVMerge.cont
                     ? '00000000'
                     : (table.properties.borderColor ?? '000000'),
                 strokeWidth: table.properties.borderWidth,
+                cellBorders: styled.isEmpty
+                    ? cell.borders
+                    : {...cell.borders, ...styled},
+                strokePattern: table.properties.borderStyle,
                 strokeTop: _cellEdge(
-                  cell.borderTop,
+                  (firstSlice
+                          ? WordTableBorderCascade.visible(
+                              styled[WmlCellEdge.top],
+                            )
+                          : null) ??
+                      cell.borderTop,
                   inherit: table.properties.borders && firstSlice,
                 ),
                 strokeBottom: _cellEdge(
-                  cell.borderBottom,
+                  (lastSlice
+                          ? WordTableBorderCascade.visible(
+                              styled[WmlCellEdge.bottom],
+                            )
+                          : null) ??
+                      cell.borderBottom,
                   inherit: table.properties.borders && lastSlice,
                 ),
                 strokeLeft: _cellEdge(
-                  cell.borderLeft,
+                  WordTableBorderCascade.visible(styled[WmlCellEdge.left]) ??
+                      cell.borderLeft,
                   inherit: table.properties.borders,
                 ),
                 strokeRight: _cellEdge(
-                  cell.borderRight,
+                  WordTableBorderCascade.visible(styled[WmlCellEdge.right]) ??
+                      cell.borderRight,
                   inherit: table.properties.borders,
                 ),
                 paragraphIndex: cellParagraphCount == 0 ? null : cellParaStart,
@@ -4131,8 +4726,38 @@ class WordLayoutEngine {
                 tableRow: rowIndex,
                 tableCol: c,
                 tableGridCol: gridCol,
+                tableAvailableWidth: availableWidth,
               ),
             );
+          }
+          if (span > 1 &&
+              (rowBorderCascade.active ||
+                  cell.topBorderSections.isNotEmpty ||
+                  cell.bottomBorderSections.isNotEmpty)) {
+            _HorizontalBorderPartition? partition(bool top) {
+              final directSections = top
+                  ? cell.topBorderSections
+                  : cell.bottomBorderSections;
+              final authored = directSections.isNotEmpty;
+              final sections = authored
+                  ? directSections
+                  : rowBorderCascade.horizontalSections(
+                      capture?.sourceRow ?? rowIndex,
+                      c,
+                      top: top,
+                    );
+              return sections.isEmpty
+                  ? null
+                  : (
+                      sections: sections,
+                      authored: authored,
+                      direct: top ? cell.borderTop : cell.borderBottom,
+                    );
+            }
+
+            final box = rowFrames.last;
+            if (firstSlice) box._topBorderPartition = partition(true);
+            if (lastSlice) box._bottomBorderPartition = partition(false);
           }
           if (!rtl) {
             x += colW;
@@ -4141,10 +4766,45 @@ class WordLayoutEngine {
         }
 
         final double minH = sliceStart ? (row.height ?? 0) : 0;
-        final double height =
-            exactHeight ?? math.max(minH, rowBottom - rowStartY);
+        final double height = exactHeight == null
+            ? math.max(minH + rowSpacing, rowBottom - rowStartY)
+            : exactHeight + rowSpacing;
+        if (sliceStart && !needsContinue) {
+          for (final placement in verticalOffsets) {
+            final extra = rowStartY + height - placement.usedBottom;
+            if (extra <= 0) continue;
+            final dy = placement.alignment == WmlCellVerticalAlignment.center
+                ? extra / 2
+                : extra;
+            for (var i = placement.lineStart; i < placement.lineEnd; i++) {
+              final line = current[i];
+              line._y += dy;
+              for (final glyph in line.glyphs) {
+                glyph._y += dy;
+              }
+            }
+            for (var i = placement.frameStart; i < placement.frameEnd; i++) {
+              final frame = currentFrames[i];
+              frame.y += dy;
+              if (frame.tableRowGeometry case final row?) {
+                frame.tableRowGeometry = (
+                  row: row.row,
+                  y: row.y + dy,
+                  height: row.height,
+                );
+              }
+            }
+          }
+        }
         for (final LaidOutBox frame in rowFrames) {
-          frame.height = height;
+          frame.height = height - rowSpacing;
+          if (spacing.half > 0) {
+            frame.tableRowGeometry = (
+              row: rowIndex,
+              y: rowStartY,
+              height: height,
+            );
+          }
           // Close the bottom edge of a mid-row split on both columns so the
           // page break matches Word's continuous table grid.
           if (needsContinue && frame.strokeBottom == false) {
@@ -4152,7 +4812,13 @@ class WordLayoutEngine {
                 frame.tableCol != null && frame.tableCol! < row.cells.length
                 ? row.cells[frame.tableCol!]
                 : null;
-            if (cell?.borderBottom != false) {
+            final styledBottom = styleEdges(
+              rowIndex,
+              frame.tableCol ?? 0,
+            )[WmlCellEdge.bottom];
+            if ((WordTableBorderCascade.visible(styledBottom) ??
+                    cell?.borderBottom) !=
+                false) {
               frame.strokeBottom = table.properties.borders;
             }
           }
@@ -4185,11 +4851,15 @@ class WordLayoutEngine {
     // Pages copy the frame list, retaining the boxes. Normalize each physical
     // page separately after all rows (including tall-row slices) have their
     // original table identity. A later page may contain only continuations.
-    _applyVerticalMerges(table, [
+    final tablePages = [
       for (var page = firstPage; page < pages.length; page++)
         pages[page].frames.skip(page == firstPage ? firstFrame : 0),
       currentFrames.skip(pages.length == firstPage ? firstFrame : 0),
-    ]);
+    ];
+    if (capture == null) {
+      _applyVerticalMerges(table, tablePages, borderCascade);
+      _resolveSharedCellBorders(table, tablePages, borderCascade, cols);
+    }
     return (y: cursorY + (imported ? 0 : 4), pageIndex: idx);
   }
 
@@ -4251,10 +4921,28 @@ class WordLayoutEngine {
         )
       : 0;
 
+  static WmlParagraph? _fittedCellParagraph(
+    WmlTableCell cell,
+    List<WmlBlock> blocks,
+  ) {
+    if (!cell.fitsText) return null;
+    // Word fits the first paragraph. Keep inline pictures at their own size.
+    final paragraph = blocks.whereType<WmlParagraph>().firstOrNull;
+    if (paragraph == null ||
+        paragraph.inlines.whereType<WmlRun>().any(
+          (run) => run.inlineVisual != null,
+        )) {
+      return null;
+    }
+    return paragraph;
+  }
+
   double _estimateCellBlockHeight(
     WmlBlock block,
     WmlSection section, {
     required double maxWidth,
+    bool wrapText = true,
+    bool fitText = false,
   }) {
     _containedMeasureDepth++;
     try {
@@ -4270,6 +4958,8 @@ class WordLayoutEngine {
         0,
         originX: 0,
         maxWidth: maxWidth,
+        wrapText: wrapText,
+        fitText: fitText,
       ).y;
     } finally {
       _containedMeasureDepth--;
@@ -4282,10 +4972,14 @@ class WordLayoutEngine {
     WmlSection section, {
     required List<int> nextBlock,
     required WmlTableCellInsets insets,
+    required bool adaptPadding,
+    required _TableSpacing spacing,
+    bool firstBlockOnly = false,
   }) {
-    if (row.exactHeight case final height?) return height;
+    final rowSpacing = spacing.vertical;
+    if (row.exactHeight case final height?) return height + rowSpacing;
     var rowBottom = 0.0;
-    var gridCol = 0;
+    var gridCol = WordTable.omittedBefore(row);
     for (int c = 0; c < row.cells.length; c++) {
       final WmlTableCell cell = row.cells[c];
       final int span = WordTable.spanOf(cell);
@@ -4293,10 +4987,25 @@ class WordLayoutEngine {
       for (int k = 0; k < span; k++) {
         colW += cols[(gridCol + k).clamp(0, cols.length - 1)];
       }
-      final contentWidth = _tableCellContentWidth(colW, insets.horizontal);
-      var cellY = insets.top;
+      final (leading, trailing) = spacing.horizontal(c, row.cells.length);
+      final frameWidth = colW - leading - trailing;
+      final cellInsets = _insetsWithinCell(
+        cell,
+        insets,
+        frameWidth,
+        adaptPadding: adaptPadding || spacing.half > 0,
+      );
+      final contentWidth = _tableCellContentWidth(
+        frameWidth,
+        cellInsets.horizontal,
+      );
+      var cellY = cellInsets.top;
       final blocks = WordTree.visibleBlocks(cell.blocks).toList();
-      for (int bi = nextBlock[c]; bi < blocks.length; bi++) {
+      final fittedParagraph = _fittedCellParagraph(cell, blocks);
+      final end = firstBlockOnly
+          ? math.min(blocks.length, nextBlock[c] + 1)
+          : blocks.length;
+      for (int bi = nextBlock[c]; bi < end; bi++) {
         final block = blocks[bi];
         if (bi > nextBlock[c]) {
           cellY -= _cellParagraphOverlap(blocks[bi - 1], block);
@@ -4305,12 +5014,14 @@ class WordLayoutEngine {
           block,
           section,
           maxWidth: contentWidth,
+          wrapText: cell.noWrap != true,
+          fitText: identical(block, fittedParagraph),
         );
       }
-      rowBottom = math.max(rowBottom, cellY + insets.bottom);
+      rowBottom = math.max(rowBottom, cellY + cellInsets.bottom);
       gridCol += span;
     }
-    return math.max(row.height ?? 0, rowBottom);
+    return math.max(row.height ?? 0, rowBottom) + rowSpacing;
   }
 
   static double _tableCellContentWidth(double width, double margin) {
@@ -4323,6 +5034,27 @@ class WordLayoutEngine {
       );
     }
     return innerWidth;
+  }
+
+  static WmlTableCellInsets _insetsWithinCell(
+    WmlTableCell cell,
+    WmlTableCellInsets inherited,
+    double width, {
+    required bool adaptPadding,
+  }) {
+    final direct = cell.resolveInsets(inherited);
+    if (direct.horizontal < width || (cell.padding == null && !adaptPadding)) {
+      return direct;
+    }
+    // The authored padding remains in the model. Keep the text box usable
+    // when an edited or imported padding exceeds the displayed column width.
+    final scale = width / 2 / direct.horizontal;
+    return WmlTableCellInsets(
+      left: direct.left * scale,
+      top: direct.top,
+      right: direct.right * scale,
+      bottom: direct.bottom,
+    );
   }
 
   List<LaidOutBox> _chromeVisualFrames(
@@ -4431,25 +5163,31 @@ class WordLayoutEngine {
   void _applyVerticalMerges(
     WmlTable table,
     List<Iterable<LaidOutBox>> pageFrames,
+    WordTableBorderCascade borderCascade,
   ) {
     // Resolve chains once by exact logical start and span. An orphan, shifted
     // continuation or mismatched native span cannot consume a neighboring cell.
     final origins =
         <(int, int), ({int row, int col, int grid, WmlTableCell cell})>{};
+    final finalRows = <WmlTableCell, int>{};
     var above = <int, ({int row, int col, int grid, WmlTableCell cell})>{};
     for (var r = 0; r < table.rows.length; r++) {
       final row = table.rows[r];
-      // Omitted grid positions are not yet placed by the table renderer.
-      // Do not infer a merge owner at a different physical x coordinate.
-      if (row.gridBefore != 0 ||
-          row.gridAfter != 0 ||
-          row.cells.any((cell) => cell.gridSpan < 1)) {
+      final omitted = row.gridBefore + row.gridAfter;
+      final invalidOmissions =
+          row.gridBefore < 0 ||
+          row.gridAfter < 0 ||
+          (omitted > 0 &&
+              table.grid.isNotEmpty &&
+              row.cells.fold(omitted, (width, cell) => width + cell.gridSpan) >
+                  table.grid.length);
+      if (invalidOmissions || row.cells.any((cell) => cell.gridSpan < 1)) {
         above = {};
         continue;
       }
       final current =
           <int, ({int row, int col, int grid, WmlTableCell cell})>{};
-      var grid = 0;
+      var grid = WordTable.omittedBefore(row);
       for (var c = 0; c < row.cells.length; c++) {
         final cell = row.cells[c];
         ({int row, int col, int grid, WmlTableCell cell})? origin;
@@ -4463,6 +5201,7 @@ class WordLayoutEngine {
         }
         if (origin != null) {
           origins[(r, c)] = origin;
+          finalRows[origin.cell] = r;
           current[grid] = origin;
         }
         grid += WordTable.spanOf(cell);
@@ -4486,6 +5225,7 @@ class WordLayoutEngine {
     final lastSlices = <(int, int), LaidOutBox>{};
     for (final frames in pages) {
       for (final box in frames) {
+        if (box.isRepeatedTableHeader) continue;
         final origin = origins[(box.tableRow, box.tableCol)];
         if (origin != null) {
           final position = (box.tableRow!, box.tableCol!);
@@ -4526,37 +5266,78 @@ class WordLayoutEngine {
         // Border style and physical slicing are separate. A continuation may
         // inherit a different style from its master, while a tall cell's
         // interior page cuts must remain open even with explicit true borders.
-        final firstSlice = identical(
-          firstSlices[(first.tableRow, first.tableCol)],
+        final firstSlice =
+            first.isRepeatedTableHeader ||
+            identical(firstSlices[(first.tableRow, first.tableCol)], first);
+        final lastSlice =
+            last.isRepeatedTableHeader ||
+            identical(lastSlices[(last.tableRow, last.tableCol)], last);
+        final terminalSlice =
+            lastSlice && finalRows[origin.cell] == last.tableRow;
+        final openingBottom = origin.cell.borderBottom;
+        final continuationBottomAllowed =
+            openingBottom == null ||
+            origin.cell.borders[WmlCellEdge.bottom]?.style == 'none';
+        final splitBottom =
+            terminalSlice &&
+                (last.tableRow == origin.row ||
+                    continuationBottomAllowed ||
+                    last._bottomBorderPartition?.authored == true)
+            ? last._bottomBorderPartition
+            : null;
+        if (!firstSlice || first.tableRow != origin.row) {
+          first._topBorderPartition = null;
+        }
+        first._bottomBorderPartition = splitBottom;
+        final styled = borderCascade.at(origin.row, origin.col);
+        _applyMergeBorderOverrides(
+          table,
+          fragments,
           first,
-        );
-        final lastSlice = identical(
-          lastSlices[(last.tableRow, last.tableCol)],
-          last,
+          terminalSlice,
+          origin.row,
+          origin.col,
+          borderCascade,
         );
         first
           ..height = bottom - first.y
-          ..fillColor = origin.cell.fillColor
+          ..fillColor = master.fillColor
           ..strokeColor = table.properties.borderColor ?? '000000'
           ..strokeWidth = table.properties.borderWidth
+          ..cellBorders = styled.isEmpty
+              ? origin.cell.borders
+              : {...origin.cell.borders, ...styled}
+          ..strokePattern = table.properties.borderStyle
           ..strokeTop =
               firstSlice &&
               _cellEdge(
-                origin.cell.borderTop,
+                (first.tableRow == origin.row
+                        ? WordTableBorderCascade.visible(
+                            styled[WmlCellEdge.top],
+                          )
+                        : null) ??
+                    origin.cell.borderTop,
                 inherit: table.properties.borders,
               )
           ..strokeBottom =
               lastSlice &&
               _cellEdge(
-                origin.cell.borderBottom,
+                (terminalSlice
+                        ? WordTableBorderCascade.visible(
+                            styled[WmlCellEdge.bottom],
+                          )
+                        : null) ??
+                    origin.cell.borderBottom,
                 inherit: table.properties.borders,
               )
           ..strokeLeft = _cellEdge(
-            origin.cell.borderLeft,
+            WordTableBorderCascade.visible(styled[WmlCellEdge.left]) ??
+                origin.cell.borderLeft,
             inherit: table.properties.borders,
           )
           ..strokeRight = _cellEdge(
-            origin.cell.borderRight,
+            WordTableBorderCascade.visible(styled[WmlCellEdge.right]) ??
+                origin.cell.borderRight,
             inherit: table.properties.borders,
           )
           ..tableRow = origin.row
@@ -4680,8 +5461,13 @@ class WordLayoutEngine {
       return (y: y, pageIndex: pageIndex);
     }
     final bool atTop = allowBreak && (y - section.margins.top).abs() < 0.5;
-    var cursorY = atTop ? y : y + 8 + visual.offsetY;
+    final topBottom =
+        visual.isPicture && visual.picture.wrap == PictureWrap.topAndBottom;
+    final above = topBottom ? visual.picture.wrapDistT : 0.0;
+    final below = topBottom ? visual.picture.wrapDistB : 0.0;
+    var cursorY = atTop ? y : y + 8 + visual.offsetY + above;
     var idx = pageIndex;
+    final startColumn = flow?.columnIndex;
     var x0 = (originX ?? section.margins.left) + visual.offsetX;
     while (allowBreak &&
         cursorY + height > _bodyBottom(section, idx) &&
@@ -4712,7 +5498,16 @@ class WordLayoutEngine {
       }
     }
     currentFrames.add(_visualBox(visual, x0, cursorY, width, height));
-    return (y: cursorY + height + 10, pageIndex: idx);
+    if (flow != null && _wrapsPicture(visual)) {
+      // Text follows the drawing's anchor and uses the free band alongside it.
+      return (
+        y: idx == pageIndex && flow.columnIndex == startColumn
+            ? y
+            : flow.columnTop,
+        pageIndex: idx,
+      );
+    }
+    return (y: cursorY + height + below + 10, pageIndex: idx);
   }
 
   LaidOutBox _visualBox(

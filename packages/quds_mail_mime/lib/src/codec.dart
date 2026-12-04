@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:enough_mail/mime_core.dart' as mime;
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_office_engine/quds_word_rtf.dart';
 
+part 'rtf_body.dart';
 part 'scan.dart';
 part 'transfer.dart';
 
@@ -55,7 +58,10 @@ final class QudsMimeCodec implements MailCodec {
       try {
         final root = reader.scan(0, raw.length, '1', 1);
         final envelope = reader.envelope(root);
-        final body = reader.project(root, allowBody: true);
+        final body = reader.withRtfFallback(
+          reader.project(root, allowBody: true),
+        );
+        reader.validateRetainedRtf();
         cancellation?.throwIfCancelled();
         final message = MailMessage(
           raw: raw,
@@ -65,6 +71,8 @@ final class QudsMimeCodec implements MailCodec {
             html: body.html,
             plainPartPath: body.plainPath,
             htmlPartPath: body.htmlPath,
+            rtfHtml: body.rtfHtml,
+            rtfPartPath: body.rtfPartPath,
           ),
           attachments: reader.attachments,
         );
@@ -147,11 +155,20 @@ final class _Part {
 }
 
 final class _Body {
-  const _Body({this.plain, this.html, this.plainPath, this.htmlPath});
+  const _Body({
+    this.plain,
+    this.html,
+    this.plainPath,
+    this.htmlPath,
+    this.rtfHtml,
+    this.rtfPartPath,
+  });
   final String? plain;
   final String? html;
   final String? plainPath;
   final String? htmlPath;
+  final String? rtfHtml;
+  final String? rtfPartPath;
   bool get isEmpty => plain == null && html == null;
 }
 
@@ -170,6 +187,8 @@ final class _Reader {
   final MailCancellationToken? cancellation;
   final List<MailDiagnostic> diagnostics = [];
   final List<MailAttachment> attachments = [];
+  MailAttachment? rtfBody;
+  bool rtfBodyIsAlternative = false;
   int partCount = 0;
   int headerBytes = 0;
   int decodedBytes = 0;
@@ -311,7 +330,11 @@ final class _Reader {
     );
   }
 
-  _Body project(_Part part, {required bool allowBody}) {
+  _Body project(
+    _Part part, {
+    required bool allowBody,
+    bool isAlternativePart = false,
+  }) {
     cancellation?.throwIfCancelled();
     currentPath = part.path;
     if (part.children.isNotEmpty && !part.isAttachment) {
@@ -337,7 +360,11 @@ final class _Reader {
             (isRelated
                 ? i == (relatedRoot < 0 ? 0 : relatedRoot)
                 : isAlternative || result.isEmpty);
-        final next = project(child, allowBody: useBody);
+        final next = project(
+          child,
+          allowBody: useBody,
+          isAlternativePart: isAlternative,
+        );
         if (isAlternative) {
           result = _Body(
             plain: next.plain ?? result.plain,
@@ -356,7 +383,14 @@ final class _Reader {
         allowBody &&
         !part.isAttachment &&
         (media == 'text/plain' || media == 'text/html');
-    if (!isBody && ++attachmentCount > budget.maxAttachments) {
+    final isRtfBody =
+        allowBody &&
+        !part.isAttachment &&
+        (media == 'text/rtf' || media == 'application/rtf');
+    final isRtfAlternative = isRtfBody && isAlternativePart && rtfBody == null;
+    if (!isBody &&
+        !isRtfAlternative &&
+        ++attachmentCount > budget.maxAttachments) {
       reject(
         MailDiagnosticCode.attachmentCountLimit,
         'The message exceeds the attachment count limit.',
@@ -394,20 +428,36 @@ final class _Reader {
           : _Body(html: text, htmlPath: part.path);
     }
     final disposition = part.headers.getHeaderContentDisposition();
-    attachments.add(
-      MailAttachment(
-        partPath: part.path,
-        mediaType: media,
-        displayName: safeFileName(part.headers.decodeFileName(), part.path),
-        content: MailBytes(data),
-        contentId: part.cid,
-        declaredSize: disposition?.size,
-        inline:
-            disposition?.disposition == mime.ContentDisposition.inline ||
-            part.cid != null,
-      ),
+    final attachment = MailAttachment(
+      partPath: part.path,
+      mediaType: media,
+      displayName: safeFileName(part.headers.decodeFileName(), part.path),
+      content: MailBytes(data),
+      contentId: part.cid,
+      declaredSize: disposition?.size,
+      inline:
+          disposition?.disposition == mime.ContentDisposition.inline ||
+          part.cid != null,
     );
+    attachments.add(attachment);
+    if (isRtfBody && rtfBody == null) {
+      rtfBody = attachment;
+      rtfBodyIsAlternative = isRtfAlternative;
+    }
     return const _Body();
+  }
+
+  void validateRetainedRtf() {
+    if (rtfBodyIsAlternative &&
+        attachments.contains(rtfBody) &&
+        ++attachmentCount > budget.maxAttachments) {
+      reject(
+        MailDiagnosticCode.attachmentCountLimit,
+        'The message exceeds the attachment count limit.',
+        attachmentCount,
+        budget.maxAttachments,
+      );
+    }
   }
 
   static String safeFileName(String? original, String partPath) {

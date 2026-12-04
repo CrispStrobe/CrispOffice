@@ -1,13 +1,348 @@
+import 'dart:math' as math;
+
+import 'package:intl/intl.dart';
+
 import '../properties/wml_properties.dart';
 import 'wml_clone.dart';
 import 'wml_document.dart';
 import 'word_tree.dart';
+
+part 'word_table_sort.dart';
+part 'word_table_cell_split.dart';
 
 /// Enum WordTableAutoFit.
 enum WordTableAutoFit { contents, window, fixed }
 
 /// Locate and mutate Word tables (insert / delete rows and columns).
 abstract final class WordTable {
+  /// Effective native spacing after applying the row, table and style settings.
+  static int cellSpacingTwips(WmlTable table, {WmlTableRow? row}) =>
+      row?.cellSpacingTwips ??
+      row?.tableSpacingExceptionTwips ??
+      table.properties.cellSpacingTwips ??
+      table.properties.styleCellSpacingTwips ??
+      0;
+
+  /// Word stores the inset on one side of a cell. The spacing control
+  /// presents the distance across two adjoining insets.
+  static double? cellSpacingPoints(int? twips) =>
+      twips == null ? null : twipsToPoints(twips) * 2;
+
+  static int? pointsToCellSpacingTwips(double? points) =>
+      points == null ? null : pointsToTwips(points / 2);
+
+  static const maxCellSpacingPoints = 3276.7;
+
+  /// Applicable regions, from lowest to highest Word style precedence.
+  static Iterable<String> styleRegions(
+    WmlTable table,
+    int row,
+    int gridColumn,
+    int span,
+    int columns, {
+    WmlTableStyleLook? styleLook,
+    bool? rightToLeft,
+  }) sync* {
+    final props = table.properties;
+    final look = styleLook ?? props.styleLook;
+    final firstRow = row == 0 && look.firstRow;
+    final lastRow = row == table.rows.length - 1 && look.lastRow;
+    final firstColumn = gridColumn == 0 && look.firstColumn;
+    final lastColumn = gridColumn + span >= columns && look.lastColumn;
+    final rowOffset = row - (look.firstRow ? 1 : 0);
+    final colOffset = gridColumn - (look.firstColumn ? 1 : 0);
+    final rowBandSize = props.styleRowBandSize ?? 1;
+    final colBandSize = props.styleColumnBandSize ?? 1;
+    yield 'wholeTable';
+    if (look.bandedRows && rowBandSize > 0 && !firstRow && !lastRow) {
+      yield (rowOffset ~/ rowBandSize).isEven ? 'band1Horz' : 'band2Horz';
+    }
+    if (look.bandedColumns && colBandSize > 0 && !firstColumn && !lastColumn) {
+      yield (colOffset ~/ colBandSize).isEven ? 'band1Vert' : 'band2Vert';
+    }
+    if (firstColumn) yield 'firstCol';
+    if (lastColumn) yield 'lastCol';
+    if (firstRow) yield 'firstRow';
+    if (lastRow) yield 'lastRow';
+    final rtl = rightToLeft ?? props.rightToLeft;
+    final left = rtl ? lastColumn : firstColumn;
+    final right = rtl ? firstColumn : lastColumn;
+    if (firstRow && left) yield 'nwCell';
+    if (firstRow && right) yield 'neCell';
+    if (lastRow && left) yield 'swCell';
+    if (lastRow && right) yield 'seCell';
+  }
+
+  static String? conditionalFill(
+    WmlTable table,
+    int row,
+    int gridColumn,
+    int span,
+    int columns,
+  ) {
+    final fills = table.properties.styleFills;
+    if (fills.isEmpty) return null;
+    var fill = fills['base'];
+    for (final region in styleRegions(table, row, gridColumn, span, columns)) {
+      if (fills.containsKey(region)) fill = fills[region];
+    }
+    return fill;
+  }
+
+  static String? cellFill(
+    WmlTable table,
+    WmlTableCell cell,
+    int row,
+    int gridColumn,
+    int columns,
+  ) =>
+      cell.directFillColor ??
+      conditionalFill(table, row, gridColumn, spanOf(cell), columns) ??
+      table.properties.fillColor;
+
+  static void refreshCellStyleFills(WmlTable table) {
+    final columns = columnCount(table, includeOmitted: true);
+    for (final (row, record) in table.rows.indexed) {
+      var column = omittedBefore(record);
+      for (final cell in record.cells) {
+        final span = spanOf(cell);
+        cell.importedStyleFill = conditionalFill(
+          table,
+          row,
+          column,
+          span,
+          columns,
+        );
+        column += span;
+      }
+    }
+  }
+
+  /// The movable groups in their new order. A null result means the keys,
+  /// header boundary or table geometry make this sort unavailable.
+  static List<List<WmlTableRow>>? sortedRowGroups(
+    WmlTable table,
+    List<WordTableSortKey> keys, {
+    required int headerRows,
+    String locale = 'en',
+    bool caseSensitive = false,
+  }) => _sortedTableRowGroups(
+    table,
+    keys,
+    headerRows: headerRows,
+    locale: locale,
+    caseSensitive: caseSensitive,
+  );
+
+  /// Only the contiguous header rows at the start of a table repeat.
+  static int headerRowCount(WmlTable table) =>
+      table.rows.takeWhile((row) => row.repeatHeader).length;
+
+  /// A split before [row] keeps each vertical merge within one table.
+  static bool canSplitAt(WmlTable table, int row) =>
+      row > 0 &&
+      row < table.rows.length &&
+      !_isFloatingForStructure(table) &&
+      !table.rows[row].cells.any((cell) => cell.vMerge == WmlVMerge.cont) &&
+      supportsGridAddressing(table);
+
+  /// Whether both tables can share one native grid and table-property set.
+  static bool canJoin(WmlTable first, WmlTable second) {
+    if (identical(first, second) ||
+        _isFloatingForStructure(first) ||
+        _isFloatingForStructure(second) ||
+        !_sameJoinProperties(first.properties, second.properties) ||
+        first.grid.isEmpty ||
+        first.grid.length != second.grid.length) {
+      return false;
+    }
+    for (var column = 0; column < first.grid.length; column++) {
+      final width = first.grid[column];
+      if (!width.isFinite || width <= 0 || width != second.grid[column]) {
+        return false;
+      }
+    }
+    return first.grid.length == columnCount(first) &&
+        second.grid.length == columnCount(second) &&
+        supportsGridAddressing(first) &&
+        supportsGridAddressing(second);
+  }
+
+  static bool _isFloatingForStructure(WmlTable table) =>
+      table.properties.floating ||
+      (table.properties.sourcePropertiesXml?.contains('tblpPr') ?? false);
+
+  static bool _sameJoinProperties(WmlTableProps a, WmlTableProps b) {
+    final aInsets = a.cellInsets;
+    final bInsets = b.cellInsets;
+    final aSource = a.importedValues;
+    final bSource = b.importedValues;
+    return a.alignment == b.alignment &&
+        a.cellMargin == b.cellMargin &&
+        aInsets.left == bInsets.left &&
+        aInsets.top == bInsets.top &&
+        aInsets.right == bInsets.right &&
+        aInsets.bottom == bInsets.bottom &&
+        a.rightToLeft == b.rightToLeft &&
+        a.borders == b.borders &&
+        a.separateCellBorders == b.separateCellBorders &&
+        a.borderColor == b.borderColor &&
+        a.borderWidth == b.borderWidth &&
+        a.borderStyle == b.borderStyle &&
+        a.fillColor == b.fillColor &&
+        a.preferredWidthPercent == b.preferredWidthPercent &&
+        a.fixedLayout == b.fixedLayout &&
+        a.contentAutoFit == b.contentAutoFit &&
+        a.leadingIndent == b.leadingIndent &&
+        a.cellSpacingTwips == b.cellSpacingTwips &&
+        a.title == b.title &&
+        a.description == b.description &&
+        a.styleId == b.styleId &&
+        a.styleLook.nativeMask == b.styleLook.nativeMask &&
+        a.styleRowBandSize == b.styleRowBandSize &&
+        a.styleColumnBandSize == b.styleColumnBandSize &&
+        a.sourcePropertiesXml == b.sourcePropertiesXml &&
+        (aSource == null
+            ? bSource == null
+            : bSource != null &&
+                  aSource.length == bSource.length &&
+                  aSource.entries.every(
+                    (entry) => bSource[entry.key] == entry.value,
+                  ));
+  }
+
+  /// Whether this table has one independent paragraph per cell.
+  static bool canConvertToText(WmlTable table) =>
+      table.rows.isNotEmpty &&
+      !hasRowOmissions(table) &&
+      table.rows.first.cells.isNotEmpty &&
+      table.rows.every(
+        (row) =>
+            row.cells.length == table.rows.first.cells.length &&
+            row.cells.every(
+              (cell) =>
+                  spanOf(cell) == 1 &&
+                  cell.vMerge == WmlVMerge.none &&
+                  cell.blocks.length == 1 &&
+                  cell.blocks.single is WmlParagraph &&
+                  canConvertParagraph(cell.blocks.single as WmlParagraph),
+            ),
+      );
+
+  static bool canConvertParagraph(WmlParagraph paragraph) {
+    final props = paragraph.properties;
+    return paragraph.contentControlWrappers.isEmpty &&
+        props.fieldInstruction == null &&
+        !props.fieldBegin &&
+        !props.fieldSeparate &&
+        !props.fieldEnd &&
+        !props.pageNumberField &&
+        props.bookmarkName == null &&
+        props.sourceBookmarkName == null &&
+        paragraph.inlines.every(
+          (inline) => inline is WmlRun && inline.commentIds.isEmpty,
+        );
+  }
+
+  static bool isTextSeparator(String? separator) =>
+      separator == null ||
+      (separator.runes.length == 1 && separator != '\n' && separator != '\r');
+
+  /// Converts cells in logical order. A null separator keeps each cell as
+  /// a separate paragraph. A delimiter combines each row into one paragraph.
+  static List<WmlParagraph>? toText(WmlTable table, {String? separator}) {
+    if (!canConvertToText(table) || !isTextSeparator(separator)) {
+      return null;
+    }
+    return [
+      for (final row in table.rows)
+        if (separator == null)
+          for (final cell in row.cells)
+            WmlClone.paragraph(cell.blocks.single as WmlParagraph)
+        else
+          WmlParagraph(
+            properties: (row.cells.first.blocks.single as WmlParagraph)
+                .properties
+                .copy(),
+            inlines: [
+              for (final (index, cell) in row.cells.indexed) ...[
+                if (index != 0) WmlRun(text: separator),
+                ...WmlClone.inlines(
+                  (cell.blocks.single as WmlParagraph).inlines,
+                ),
+              ],
+            ],
+          ),
+    ];
+  }
+
+  /// Treats each paragraph as one row and pads uneven rows with empty cells.
+  static WmlTable? fromText(
+    List<WmlParagraph> paragraphs, {
+    required double width,
+    String? separator,
+  }) {
+    if (paragraphs.isEmpty ||
+        !width.isFinite ||
+        width <= 0 ||
+        !isTextSeparator(separator) ||
+        !paragraphs.every(canConvertParagraph)) {
+      return null;
+    }
+    final contents = [
+      for (final paragraph in paragraphs)
+        if (separator == null)
+          [WmlClone.paragraph(paragraph)]
+        else
+          _splitParagraph(paragraph, separator),
+    ];
+    final columns = contents.fold(
+      1,
+      (count, row) => row.length > count ? row.length : count,
+    );
+    final columnWidth = width / columns;
+    return WmlTable(
+      grid: List.filled(columns, columnWidth, growable: true),
+      rows: [
+        for (final row in contents)
+          WmlTableRow(
+            cells: [
+              for (int column = 0; column < columns; column++)
+                WmlTableCell(
+                  width: columnWidth,
+                  blocks: [
+                    if (column < row.length) row[column] else WmlParagraph(),
+                  ],
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  static List<WmlParagraph> _splitParagraph(
+    WmlParagraph paragraph,
+    String separator,
+  ) {
+    WmlParagraph newCell() =>
+        WmlParagraph(properties: paragraph.properties.copy());
+    final cells = [newCell()];
+    for (final run in paragraph.inlines.cast<WmlRun>()) {
+      if (run.isAtomic || !run.text.contains(separator)) {
+        cells.last.inlines.addAll(WmlClone.inlines([run]));
+        continue;
+      }
+      for (final (index, part) in run.text.split(separator).indexed) {
+        if (index > 0) cells.add(newCell());
+        if (part.isNotEmpty) {
+          final copy = WmlClone.inlines([run]).single as WmlRun;
+          cells.last.inlines.add(copy..text = part);
+        }
+      }
+    }
+    return cells;
+  }
+
   /// emptyCell API.
   static WmlTableCell emptyCell() {
     return WmlTableCell(
@@ -42,7 +377,20 @@ abstract final class WordTable {
     }
     return WmlTableCell(
       width: source.width,
-      fillColor: source.fillColor,
+      fillColor: source.directFillColor,
+      importedStyleFill: source.importedStyleFill,
+      verticalAlignment: source.verticalAlignment,
+      noWrap: source.noWrap,
+      padding: source.padding,
+      borderTop: source.borderTop,
+      borderBottom: source.borderBottom,
+      borderLeft: source.borderLeft,
+      borderRight: source.borderRight,
+      borders: Map.of(source.borders),
+      nativeTextDirection: source.nativeTextDirection,
+      nativeFitText: source.nativeFitText,
+      nativeShadingXml: source.nativeShadingXml,
+      sourceFillColor: source.sourceFillColor,
       blocks: blocks,
     );
   }
@@ -212,10 +560,10 @@ abstract final class WordTable {
   }
 
   /// columnCount API.
-  static int columnCount(WmlTable table) {
+  static int columnCount(WmlTable table, {bool includeOmitted = false}) {
     var max = table.grid.length;
     for (final WmlTableRow row in table.rows) {
-      var cols = 0;
+      var cols = includeOmitted ? omittedBefore(row) + omittedAfter(row) : 0;
       for (final WmlTableCell cell in row.cells) {
         cols += spanOf(cell);
       }
@@ -224,6 +572,37 @@ abstract final class WordTable {
       }
     }
     return max;
+  }
+
+  static int omittedBefore(WmlTableRow row) =>
+      row.gridBefore < 0 ? 0 : row.gridBefore;
+
+  static int omittedAfter(WmlTableRow row) =>
+      row.gridAfter < 0 ? 0 : row.gridAfter;
+
+  /// Accepts an independent cell, including horizontal spans.
+  static bool canConfigureCellSplit(WmlTable table, int row, int col) =>
+      _canConfigureCellSplit(table, row, col);
+
+  /// Whether these dimensions can preserve the surrounding grid.
+  static bool canSplitCell(
+    WmlTable table,
+    int row,
+    int col, {
+    int rows = 1,
+    int columns = 2,
+  }) => _cellSplitGrid(table, row, col, rows, columns) != null;
+
+  /// Subdivides a cell, keeping its content in the first logical cell.
+  static void splitCell(
+    WmlTable table,
+    int row,
+    int col, {
+    int rows = 1,
+    int columns = 2,
+  }) {
+    final grid = _cellSplitGrid(table, row, col, rows, columns);
+    if (grid != null) _applyCellSplit(table, row, col, rows, grid);
   }
 
   static ({int r0, int g0, int r1, int g1})? gridRect(
@@ -513,6 +892,9 @@ abstract final class WordTable {
       at,
       WmlTableRow(
         cantSplit: like?.cantSplit ?? false,
+        cellSpacingTwips: like?.cellSpacingTwips,
+        tableSpacingExceptionTwips: like?.tableSpacingExceptionTwips,
+        repeatHeader: at < headerRowCount(table),
         cells: <WmlTableCell>[
           for (int c = 0; c < width; c++)
             emptyCellLike(
@@ -549,79 +931,185 @@ abstract final class WordTable {
     }
   }
 
-  /// autoFit API.
   static void autoFit(
     WmlTable table,
     WordTableAutoFit mode, {
     double contentWidth = 451,
+    double? Function(WmlBlock)? measureBlock,
   }) {
     switch (mode) {
       case WordTableAutoFit.contents:
-        autoFitContents(table);
+        autoFitContents(
+          table,
+          contentWidth: contentWidth,
+          measureBlock: measureBlock,
+        );
       case WordTableAutoFit.window:
         autoFitWindow(table, contentWidth);
       case WordTableAutoFit.fixed:
         autoFitFixed(table);
     }
+    table.properties.fixedLayout = mode == WordTableAutoFit.fixed;
+    if (mode != WordTableAutoFit.contents) {
+      table.properties.contentAutoFit = false;
+    }
   }
 
-  /// autoFitContents API.
-  static void autoFitContents(WmlTable table) {
+  /// Materializes the content widths on the existing logical grid.
+  static void autoFitContents(
+    WmlTable table, {
+    double contentWidth = double.infinity,
+    double? Function(WmlBlock)? measureBlock,
+  }) {
+    final fitted = contentFitGrid(
+      table,
+      contentWidth: contentWidth,
+      measureBlock: measureBlock,
+    );
+    if (fitted.isNotEmpty) applyContentFitGrid(table, fitted);
+  }
+
+  /// Measures a content-fit grid without changing the table.
+  static List<double> contentFitGrid(
+    WmlTable table, {
+    required double contentWidth,
+    double? Function(WmlBlock)? measureBlock,
+  }) {
     _assertNoRowOmissions(table);
-    final int cols = columnCount(table);
-    if (cols <= 0) {
-      return;
+    final columns = columnCount(table);
+    if (columns == 0 || contentWidth <= 0 || contentWidth.isNaN) {
+      return const [];
     }
-    while (table.grid.length < cols) {
-      table.grid.add(120);
-    }
-    if (table.grid.length > cols) {
-      table.grid.removeRange(cols, table.grid.length);
-    }
-    for (int c = 0; c < cols; c++) {
-      var widest = 36.0;
-      for (final WmlTableRow row in table.rows) {
-        if (c >= row.cells.length) {
-          continue;
-        }
-        for (final WmlBlock block in WordTree.visibleBlocks(
-          row.cells[c].blocks,
-        )) {
-          if (block is WmlParagraph) {
-            final double estimate = block.text.length * 6.2 + 14;
-            if (estimate > widest) {
-              widest = estimate;
-            }
+    final minimum = List<double>.filled(columns, 36);
+    final preferred = List<double>.filled(columns, 36);
+    final spans =
+        <({int start, int count, double minimum, double preferred})>[];
+    for (final row in table.rows) {
+      var column = 0;
+      final spacing = twipsToPoints(
+        cellSpacingTwips(table, row: row).clamp(0, 32767),
+      );
+      for (final (index, cell) in row.cells.indexed) {
+        final count = spanOf(cell);
+        final horizontalInsets =
+            cell.resolveInsets(table.properties.cellInsets).horizontal +
+            spacing *
+                (2 +
+                    (index == 0 ? 1 : 0) +
+                    (index == row.cells.length - 1 ? 1 : 0));
+        var width = 0.0;
+        if (cell.vMerge != WmlVMerge.cont) {
+          for (final block in WordTree.visibleBlocks(cell.blocks)) {
+            final measured =
+                measureBlock?.call(block) ?? _estimateAutoFitBlock(block);
+            if (measured.isFinite) width = math.max(width, measured);
           }
         }
+        final floor = horizontalInsets + 1;
+        final desired = horizontalInsets + math.max(1, width);
+        if (count == 1) {
+          minimum[column] = math.max(minimum[column], floor);
+          preferred[column] = math.max(preferred[column], desired);
+        } else {
+          spans.add((
+            start: column,
+            count: count,
+            minimum: floor,
+            preferred: desired,
+          ));
+        }
+        column += count;
       }
-      table.grid[c] = widest.clamp(36, 360);
-      for (final WmlTableRow row in table.rows) {
-        if (c < row.cells.length) {
-          row.cells[c].width = table.grid[c];
+    }
+
+    spans.sort((a, b) {
+      final order = a.count.compareTo(b.count);
+      return order == 0 ? a.start.compareTo(b.start) : order;
+    });
+    void satisfy(List<double> widths, int start, int count, double required) {
+      var deficit = required;
+      for (var c = start; c < start + count; c++) {
+        deficit -= widths[c];
+      }
+      if (deficit <= 0) return;
+      final share = deficit / count;
+      for (var c = start; c < start + count; c++) {
+        widths[c] += share;
+      }
+    }
+
+    for (final span in spans) {
+      satisfy(minimum, span.start, span.count, span.minimum);
+      satisfy(preferred, span.start, span.count, span.preferred);
+    }
+    for (var c = 0; c < columns; c++) {
+      preferred[c] = math.max(preferred[c], minimum[c]);
+    }
+    final total = preferred.fold(0.0, (sum, width) => sum + width);
+    if (total > contentWidth) {
+      final base = minimum.fold(0.0, (sum, width) => sum + width);
+      if (base < contentWidth) {
+        final scale = (contentWidth - base) / (total - base);
+        for (var c = 0; c < columns; c++) {
+          preferred[c] = minimum[c] + (preferred[c] - minimum[c]) * scale;
+        }
+      } else {
+        for (var c = 0; c < columns; c++) {
+          preferred[c] = minimum[c] * contentWidth / base;
         }
       }
     }
+    return preferred;
   }
 
-  /// autoFitWindow API.
+  /// Records a measured grid and its cell widths for document exchange.
+  static void applyContentFitGrid(WmlTable table, List<double> fitted) {
+    table.grid
+      ..clear()
+      ..addAll(fitted);
+    autoFitFixed(table);
+  }
+
+  static double _estimateAutoFitBlock(WmlBlock block) => switch (block) {
+    WmlParagraph() =>
+      block.text
+          .split(RegExp(r'[\r\n]'))
+          .fold(0.0, (width, line) => math.max(width, line.length * 6.2)),
+    WmlTable() => gridWidth(block),
+    WmlFrame() => block.width,
+    WmlVisual() => block.visual.width,
+    _ => 0,
+  };
+
   static void autoFitWindow(WmlTable table, double contentWidth) {
     _assertNoRowOmissions(table);
-    final int cols = columnCount(table);
-    if (cols <= 0 || contentWidth <= 0) {
-      return;
+    final columns = columnCount(table);
+    if (columns == 0 || !contentWidth.isFinite || contentWidth <= 0) return;
+    final weights = <double>[
+      for (var c = 0; c < columns; c++)
+        if (c < table.grid.length &&
+            table.grid[c].isFinite &&
+            table.grid[c] > 0)
+          table.grid[c]
+        else
+          contentWidth / columns,
+    ];
+    final total = weights.fold(0.0, (sum, width) => sum + width);
+    final floor = math.min(24.0, contentWidth / columns);
+    final shares = [for (final width in weights) width / total * contentWidth];
+    if (shares.any((width) => width < floor)) {
+      final extra = shares.fold(
+        0.0,
+        (sum, width) => sum + math.max(0, width - floor),
+      );
+      final scale = extra == 0 ? 0.0 : (contentWidth - floor * columns) / extra;
+      for (var c = 0; c < columns; c++) {
+        shares[c] = floor + math.max(0, shares[c] - floor) * scale;
+      }
     }
-    while (table.grid.length < cols) {
-      table.grid.add(contentWidth / cols);
-    }
-    if (table.grid.length > cols) {
-      table.grid.removeRange(cols, table.grid.length);
-    }
-    final double total = gridWidth(table);
-    final double scale = total <= 0 ? 1 : contentWidth / total;
-    for (int i = 0; i < table.grid.length; i++) {
-      table.grid[i] = (table.grid[i] * scale).clamp(24, contentWidth);
-    }
+    table.grid
+      ..clear()
+      ..addAll(shares);
     autoFitFixed(table);
   }
 
@@ -633,8 +1121,14 @@ abstract final class WordTable {
       table.grid.add(120);
     }
     for (final WmlTableRow row in table.rows) {
-      for (int c = 0; c < row.cells.length && c < table.grid.length; c++) {
-        row.cells[c].width = table.grid[c];
+      var column = 0;
+      for (final cell in row.cells) {
+        final end = column + spanOf(cell);
+        var width = 0.0;
+        while (column < end) {
+          width += table.grid[column++];
+        }
+        cell.width = width;
       }
     }
   }

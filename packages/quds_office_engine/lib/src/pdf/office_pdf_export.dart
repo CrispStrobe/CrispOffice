@@ -932,45 +932,23 @@ abstract final class OfficePdfExport {
         frame.fillColor!,
       );
     }
-    if (frame.strokeColor.isNotEmpty && frame.strokeColor != '00000000') {
-      final bool edges =
-          frame.kind == LaidOutBoxKind.tableCell &&
-          !(frame.strokeTop &&
-              frame.strokeRight &&
-              frame.strokeBottom &&
-              frame.strokeLeft);
-      if (edges || frame.kind == LaidOutBoxKind.tableCell) {
-        sink.canvas.setStrokeColor(frame.strokeColor);
-        sink.canvas.setLineWidth(frame.strokeWidth.clamp(0.25, 2.0));
-        if (frame.strokeTop) {
-          sink.canvas.moveTo(frame.x, frame.y);
-          sink.canvas.lineTo(frame.x + frame.width, frame.y);
-          sink.canvas.stroke();
-        }
-        if (frame.strokeBottom) {
-          sink.canvas.moveTo(frame.x, frame.y + frame.height);
-          sink.canvas.lineTo(frame.x + frame.width, frame.y + frame.height);
-          sink.canvas.stroke();
-        }
-        if (frame.strokeLeft) {
-          sink.canvas.moveTo(frame.x, frame.y);
-          sink.canvas.lineTo(frame.x, frame.y + frame.height);
-          sink.canvas.stroke();
-        }
-        if (frame.strokeRight) {
-          sink.canvas.moveTo(frame.x + frame.width, frame.y);
-          sink.canvas.lineTo(frame.x + frame.width, frame.y + frame.height);
-          sink.canvas.stroke();
-        }
-      } else {
-        sink.canvas.strokeRect(
-          frame.x,
-          frame.y,
-          frame.width,
-          frame.height,
-          frame.strokeColor,
-        );
+    if (frame.kind == LaidOutBoxKind.tableCell) {
+      for (final segment in frame.tableBorderSegments()) {
+        sink.canvas.setStrokeColor(segment.color);
+        sink.canvas.setLineWidth(segment.weight);
+        sink.canvas.moveTo(segment.x1, segment.y1);
+        sink.canvas.lineTo(segment.x2, segment.y2);
+        sink.canvas.stroke();
       }
+    } else if (frame.strokeColor.isNotEmpty &&
+        frame.strokeColor != '00000000') {
+      sink.canvas.strokeRect(
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height,
+        frame.strokeColor,
+      );
     }
     final LaidOutOmml? omml = frame.omml;
     if (omml != null) {
@@ -980,6 +958,23 @@ abstract final class OfficePdfExport {
     final OfficeVisual? visual = frame.visual;
     if (visual == null) {
       return;
+    }
+    final picture = visual.picture;
+    final rotate = visual.isPicture && picture.rotationDeg.abs() > 0.05;
+    final flip = visual.isPicture && (picture.flipH || picture.flipV);
+    if (rotate || flip) {
+      final cx = frame.x + frame.width / 2;
+      final cy = frame.y + frame.height / 2;
+      sink.canvas.save();
+      if (rotate) sink.canvas.rotateAround(cx, cy, picture.rotationDeg);
+      if (flip) {
+        sink.canvas.scaleAround(
+          cx,
+          cy,
+          picture.flipH ? -1 : 1,
+          picture.flipV ? -1 : 1,
+        );
+      }
     }
     OfficePdfVisuals.paint(
       sink.canvas,
@@ -992,6 +987,7 @@ abstract final class OfficePdfExport {
       drawText: sink.drawText,
       nextImageName: sink.nextImageName,
     );
+    if (rotate || flip) sink.canvas.restore();
   }
 
   static void _paintOmml(
@@ -1178,7 +1174,10 @@ abstract final class OfficePdfExport {
         sink.canvas.beginActualText(actualText);
       }
       for (var index = i; index < end; index++) {
-        sink.drawGlyph(line.glyphs[index]);
+        sink.drawGlyph(
+          line.glyphs[index],
+          horizontalScale: line.horizontalScale,
+        );
         _paintGlyphChrome(sink, line.glyphs[index]);
       }
       if (actualText != null) sink.canvas.endActualText();
@@ -10130,7 +10129,7 @@ class _PageSink {
   }
 
   /// drawGlyph API.
-  void drawGlyph(LaidOutGlyph g) {
+  void drawGlyph(LaidOutGlyph g, {double horizontalScale = 1}) {
     _emit(
       oldGid: g.glyph.glyphId,
       codePoint: g.glyph.codePoint,
@@ -10142,6 +10141,7 @@ class _PageSink {
       bold: g.bold,
       family: g.fontFamily,
       advance: g.advance,
+      horizontalScale: horizontalScale,
     );
   }
 
@@ -10726,6 +10726,7 @@ class _PageSink {
     bool bold = false,
     String? family,
     double? advance,
+    double horizontalScale = 1,
     int? presentation,
     bool snapBitmapX = false,
   }) {
@@ -10795,6 +10796,7 @@ class _PageSink {
           italic: italic && !selected.face.italic,
           bold: bold && selected.face.weight < 600,
           fontName: face.resourceName,
+          horizontalScale: horizontalScale,
         );
         return;
       }
@@ -10807,6 +10809,7 @@ class _PageSink {
         fontSize: size,
         text: String.fromCharCode(codePoint),
         color: color,
+        horizontalScale: horizontalScale,
       );
       return;
     }
@@ -10814,7 +10817,10 @@ class _PageSink {
     // Keep the layout advance and make missing coverage visible even when no
     // fallback font can draw U+FFFD. The host can localize a coverage warning
     // from the bounded diagnostics without parsing a PDF.
-    final boxWidth = math.max(size * 0.25, (advance ?? size * 0.5) * 0.8);
+    final boxWidth = math.max(
+      size * 0.25 * horizontalScale,
+      (advance ?? size * 0.5 * horizontalScale) * 0.8,
+    );
     canvas.save();
     canvas.setLineWidth(math.max(0.35, size * 0.04));
     canvas.strokeRect(x, y - size * 0.75, boxWidth, size * 0.75, color);

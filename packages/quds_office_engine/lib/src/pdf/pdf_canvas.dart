@@ -104,20 +104,25 @@ class PdfCanvas {
     bool italic = false,
     bool bold = false,
     String fontName = 'F1',
+    double horizontalScale = 1,
   }) {
     beginText();
     setFillColor(color);
     _setFont(fontName, fontSize);
     final String hex = glyphId.toRadixString(16).padLeft(4, '0');
-    final double shear = italic ? 0.25 : 0;
+    final String shear = _n(
+      italic ? 0.25 * horizontalScale : 0,
+      precision: horizontalScale == 1 ? 3 : 8,
+    );
+    final String scale = _n(horizontalScale, precision: 8);
     // Page CTM is Y-flipped (top-left). Negate d so glyphs grow up the page.
-    _buf.writeln('1 0 ${_n(shear)} -1 ${_n(x)} ${_n(y)} Tm');
+    _buf.writeln('$scale 0 $shear -1 ${_n(x)} ${_n(y)} Tm');
     _buf.writeln('[<$hex>] TJ');
     if (bold) {
       // A second pass 5% of the em over thickens stems by about the gap
       // between a regular and a bold cut.
-      final double dx = math.max(0.35, fontSize * 0.05);
-      _buf.writeln('1 0 ${_n(shear)} -1 ${_n(x + dx)} ${_n(y)} Tm');
+      final double dx = math.max(0.35, fontSize * 0.05) * horizontalScale;
+      _buf.writeln('$scale 0 $shear -1 ${_n(x + dx)} ${_n(y)} Tm');
       _buf.writeln('[<$hex>] TJ');
     }
   }
@@ -328,11 +333,14 @@ class PdfCanvas {
     required double fontSize,
     required String text,
     required String color,
+    double horizontalScale = 1,
   }) {
     beginText();
     setFillColor(color);
     _setFont('F2', fontSize);
-    _buf.writeln('1 0 0 -1 ${_n(x)} ${_n(y)} Tm');
+    _buf.writeln(
+      '${_n(horizontalScale, precision: 8)} 0 0 -1 ${_n(x)} ${_n(y)} Tm',
+    );
     _buf.writeln('(${_pdfEscape(text)}) Tj');
   }
 
@@ -442,6 +450,6 @@ class PdfCanvas {
     _fontSize = size;
   }
 
-  static String _n(double v) =>
-      v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(3);
+  static String _n(double v, {int precision = 3}) =>
+      v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(precision);
 }

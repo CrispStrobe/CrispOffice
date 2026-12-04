@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_productivity_accounts.dart';
@@ -16,6 +17,7 @@ import 'package:quds_office_studio/studio_mail_credentials.dart';
 import 'package:quds_office_studio/studio_mail_draft.dart';
 import 'package:quds_office_studio/studio_mail_draft_store.dart';
 import 'package:quds_office_studio/studio_mail_ews.dart';
+import 'package:quds_office_studio/studio_mail_inbox_layout.dart';
 import 'package:quds_office_studio/studio_mail_message_loader.dart';
 import 'package:quds_office_studio/studio_mail_native.dart';
 import 'package:quds_office_studio/studio_strings.dart';
@@ -124,7 +126,9 @@ final class _DelayedAccountCatalog extends Fake
 }
 
 final class _NativeClient extends Fake implements mail.MailClient {
-  _NativeClient(this.account);
+  _NativeClient(this.account, {this.messages = const []});
+
+  final List<mail.MimeMessage> messages;
   @override
   final mail.MailAccount account;
   int connections = 0;
@@ -163,10 +167,22 @@ final class _NativeClient extends Fake implements mail.MailClient {
     int page = 1,
     mail.FetchPreference fetchPreference =
         mail.FetchPreference.fullWhenWithinSize,
-  }) async => [];
+  }) async => messages;
 }
 
 final class _NativeLoader extends Fake implements StudioMailMessageLoader {
+  @override
+  Future<Uint8List> fetch(
+    mail.Mailbox mailbox,
+    mail.MimeMessage header,
+  ) async => Uint8List.fromList(
+    utf8.encode(
+      'From: writer@example.test\r\nSubject: ${header.decodeSubject()}\r\n'
+      'Content-Type: text/plain; charset=UTF-8\r\n\r\n'
+      'Body for the IMAP tab.',
+    ),
+  );
+
   @override
   void dispose() {}
   @override
@@ -181,6 +197,24 @@ final class _EwsProvider extends Fake implements MailEwsProvider {
   MailMailboxId? loadedMailbox;
   final bool localizedInbox;
   int calls = 0;
+  int reads = 0;
+
+  @override
+  Future<MailResult<MailMessage>> fetchMessage(
+    MailRemoteIdentity identity, {
+    required MailReadBudget budget,
+    required MailOperationLease lease,
+  }) async {
+    reads++;
+    return MailSuccess(
+      MailMessage(
+        raw: MailBytes(utf8.encode('Exchange fixture')),
+        envelope: MailEnvelope(subject: 'Message in the Exchange Inbox'),
+        body: const MailBody(plainText: 'Body for the Exchange tab.'),
+        remoteIdentity: identity,
+      ),
+    );
+  }
 
   @override
   Future<MailResult<MailCapabilities>> capabilities(
@@ -373,6 +407,20 @@ Future<void> _press(WidgetTester tester, Finder finder) async {
   await _pump(tester);
 }
 
+Finder _inboxAccount(StudioMailDraftAccount account) =>
+    _key('studio-mail-${account.account.value}-inbox-account');
+
+Future<void> _openInboxMenu(WidgetTester tester) =>
+    _press(tester, _key('studio-mail-account-menu'));
+
+Future<void> _switchInbox(
+  WidgetTester tester,
+  StudioMailDraftAccount account,
+) async {
+  await _openInboxMenu(tester);
+  await _press(tester, _inboxAccount(account));
+}
+
 Future<void> _show(
   WidgetTester tester,
   _RouterFixture fixture, {
@@ -459,6 +507,476 @@ Future<StudioCredentialStorage> _sharedExchange(SecureStorage vault) async {
 }
 
 void main() {
+  testWidgets(
+    'inbox layout restores exact accounts without connecting and removes closed tabs',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = StudioMailInboxLayoutStore();
+      final fixture = _RouterFixture();
+      final second = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://other.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['DOMAIN', 'OtherLogin']),
+        sender: 'other@example.test',
+      );
+      fixture.directory.seed(second);
+      final credentials = memoryStudioMailCredentialStore();
+      await (credentials as StudioMailAccountCatalogStore).saveAccount(
+        _imapCredentials,
+      );
+      final imap = _identity('imap');
+      final exchange = _identity('ews');
+      final gmail = _identity('gmail');
+      await store.save(
+        StudioMailInboxLayout(
+          primary: [imap.account.value, exchange.account.value],
+          additional: [gmail.account.value, second.account.value],
+          active: second.account.value,
+        ),
+      );
+      await tester.binding.setSurfaceSize(const Size(1280, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      var signInAttempts = 0;
+      Future<void> open() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StudioMailDialog(
+              strings: _strings,
+              enableInboxTabs: true,
+              inboxLayoutStore: store,
+              credentialStore: credentials,
+              localAccountStore: fixture.directory,
+              autoConnectSavedAccount: true,
+              clientFactory: (_) {
+                signInAttempts++;
+                throw StateError('Unexpected IMAP sign-in');
+              },
+              ewsProviderFactory: (_, _) {
+                signInAttempts++;
+                throw StateError('Unexpected EWS sign-in');
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(signInAttempts, 0);
+      }
+
+      Future<void> close() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      }
+
+      String field(String key) =>
+          tester.widget<TextField>(_key(key)).controller!.text;
+
+      expect((await store.load())!.active, second.account.value);
+      await open();
+      expect(fixture.directory.loads, 1);
+      expect(field('ews-mailbox'), second.sender);
+      final secondaryTab = _inboxAccount(second);
+      final gmailTab = _inboxAccount(gmail);
+      expect(secondaryTab, findsNothing);
+      await _openInboxMenu(tester);
+      expect(secondaryTab, findsOneWidget);
+      expect(
+        tester.getTopLeft(gmailTab).dy,
+        lessThan(tester.getTopLeft(secondaryTab).dy),
+      );
+      await _press(tester, _inboxAccount(imap));
+      expect(tester.widget<TextField>(_email).controller!.text, imap.sender);
+      await _switchInbox(tester, second);
+      await _press(tester, _key('studio-mail-close-inbox-tab'));
+      expect(field('ews-mailbox'), exchange.sender);
+      await _switchInbox(tester, gmail);
+      expect(field('cloud-mailbox'), gmail.sender);
+      await close();
+
+      final saved = (await store.load())!;
+      expect(saved.primary, [imap.account.value, exchange.account.value]);
+      expect(saved.additional, [gmail.account.value]);
+      expect(saved.active, gmail.account.value);
+
+      await open();
+      expect(field('cloud-mailbox'), gmail.sender);
+      await _openInboxMenu(tester);
+      // Closing removes a session from the layout. Its configured account
+      // remains available from the same dropdown.
+      expect(secondaryTab, findsOneWidget);
+      expect(find.byType(SubmenuButton), findsOneWidget);
+      await close();
+
+      fixture.directory.records.remove(gmail.account.value);
+      await open();
+      expect(tester.widget<TextField>(_email).controller!.text, imap.sender);
+      await _openInboxMenu(tester);
+      expect(gmailTab, findsNothing);
+      await close();
+
+      // An existing Exchange shortcut can be opened even if the last layout
+      // recorded only the IMAP account.
+      await store.save(
+        StudioMailInboxLayout(
+          primary: [imap.account.value],
+          additional: [],
+          active: imap.account.value,
+        ),
+      );
+      await open();
+      await _switchInbox(tester, exchange);
+      expect(field('ews-mailbox'), exchange.sender);
+      expect(signInAttempts, 0);
+      await close();
+
+      await setStudioOrganizerDefault(
+        StudioProductivityService.mail,
+        exchange.account.value,
+      );
+      await open();
+      expect(field('ews-mailbox'), exchange.sender);
+      await close();
+      await setStudioOrganizerDefault(StudioProductivityService.mail, null);
+
+      fixture.directory.records.clear();
+      await open();
+      await _openInboxMenu(tester);
+      expect(_inboxAccount(imap), findsNothing);
+      await close();
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        StudioMailInboxLayoutStore.preferenceKey,
+        '{"invalid": true}',
+      );
+      await open();
+      await _openInboxMenu(tester);
+      expect(
+        find.text('The saved inbox tabs could not be read or updated.'),
+        findsOneWidget,
+      );
+      expect(_key('studio-mail-add-inbox-account'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the existing Exchange inbox is available while its keychain is unavailable',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final layout = StudioMailInboxLayoutStore();
+      final imap = _identity('imap');
+      final exchange = _identity('ews');
+      await layout.save(
+        StudioMailInboxLayout(
+          primary: [imap.account.value],
+          additional: [],
+          active: imap.account.value,
+        ),
+      );
+      final vault = Completer<SecureStorage>();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () => vault.future,
+      );
+      addTearDown(storage.dispose);
+      final fixture = _RouterFixture();
+      await tester.binding.setSurfaceSize(const Size(1280, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var signIns = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioMailDialog(
+            strings: _strings,
+            enableInboxTabs: true,
+            inboxLayoutStore: layout,
+            credentialStore: memoryStudioMailCredentialStore(),
+            sharedCredentialStorage: storage,
+            localAccountStore: fixture.directory,
+            ewsProviderFactory: (_, _) {
+              signIns++;
+              throw StateError('Unexpected Exchange connection');
+            },
+          ),
+        ),
+      );
+      await _pump(tester);
+
+      await _openInboxMenu(tester);
+      final exchangeEntry = _inboxAccount(exchange);
+      expect(exchangeEntry, findsOneWidget);
+      expect(vault.isCompleted, isFalse);
+      await _press(tester, exchangeEntry);
+      expect(
+        tester.widget<TextField>(_key('ews-mailbox')).controller!.text,
+        exchange.sender,
+      );
+      expect(
+        tester.widget<TextField>(_key('ews-endpoint')).controller!.text,
+        exchange.endpoint,
+      );
+      expect(
+        tester.widget<TextField>(_key('ews-password')).controller!.text,
+        isEmpty,
+      );
+
+      vault.completeError(StateError('Credential store unavailable'));
+      await _pump(tester);
+      await _openInboxMenu(tester);
+      expect(
+        find.text('Saved sign-ins are unavailable. Check credential storage.'),
+        findsOneWidget,
+      );
+      expect(exchangeEntry, findsOneWidget);
+      final restored = (await layout.load())!;
+      expect(
+        restored.primary,
+        containsAll([imap.account.value, exchange.account.value]),
+      );
+      expect(restored.active, exchange.account.value);
+      expect(fixture.directory.records, contains(exchange.account.value));
+      expect(signIns, 0);
+    },
+  );
+
+  test('inbox layout rejects duplicate, malformed and unknown selections', () {
+    final id = _identity('imap').account.value;
+    for (final layout in [
+      StudioMailInboxLayout(primary: [id], additional: [id]),
+      StudioMailInboxLayout(primary: ['imap@example.test'], additional: []),
+      StudioMailInboxLayout(primary: [], additional: [], active: id),
+    ]) {
+      expect(
+        () => StudioMailInboxLayout.decode(layout.encode()),
+        throwsFormatException,
+      );
+    }
+    expect(
+      () => StudioMailInboxLayout.decode(' ' * 7001),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets(
+    'IMAP and Exchange inbox tabs retain live sessions and reader state',
+    (tester) async {
+      final fixture = _ConnectedFixture();
+      await (fixture.credentials as StudioMailAccountCatalogStore).saveAccount(
+        _imapCredentials,
+      );
+      SharedPreferences.setMockInitialValues({});
+      final layoutStore = StudioMailInboxLayoutStore();
+      final owners = <MailAccountId>{};
+      await tester.binding.setSurfaceSize(const Size(1280, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioMailDialog(
+            strings: _strings,
+            enableInboxTabs: true,
+            inboxLayoutStore: layoutStore,
+            chromeBuilder: (_) => const Text('CrispOffice Mail shell'),
+            credentialStore: fixture.credentials,
+            localAccountStore: fixture.directory,
+            autoConnectSavedAccount: false,
+            draftStoreFactory: (account) async {
+              expect(owners.add(account.account), isTrue);
+              final store = await fixture.drafts.open(account);
+              return _TracedStore(
+                store,
+                account.provider.name,
+                fixture.storeEvents,
+                () async => expect(owners.remove(account.account), isTrue),
+              );
+            },
+            clientFactory: (account) {
+              final client = _NativeClient(
+                account,
+                messages: [
+                  mail.MimeMessage.fromEnvelope(
+                    mail.Envelope(
+                      subject: 'Message in the IMAP Inbox',
+                      from: [mail.MailAddress('Writer', 'writer@example.test')],
+                    ),
+                    uid: 3,
+                    flags: [mail.MessageFlags.seen],
+                  ),
+                ],
+              );
+              fixture.nativeClients.add(client);
+              return client;
+            },
+            messageLoaderFactory: (_) => _NativeLoader(),
+            ewsProviderFactory: (configuration, _) {
+              final provider = _EwsProvider(
+                configuration.account,
+                localizedInbox: true,
+              );
+              fixture.ewsProviders.add(provider);
+              return provider;
+            },
+          ),
+        ),
+      );
+      await _pump(tester);
+      await _press(tester, find.widgetWithText(FilledButton, _strings.connect));
+      await tester.enterText(_key('mail-list-search'), 'IMAP Inbox');
+      await _pump(tester);
+      await _press(tester, find.text('Message in the IMAP Inbox'));
+      final imapReader = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+      final native = fixture.nativeClients.single;
+      expect(imapReader.decodedText, contains('Body for the IMAP tab.'));
+
+      expect(_key('studio-mail-navigate-account'), findsNothing);
+      expect(_key('studio-mail-switch-account'), findsNothing);
+      await _switchInbox(tester, _identity('ews'));
+      expect(native.disconnections, 0);
+      expect(owners, {_identity('imap').account});
+      expect(fixture.ewsProviders, isEmpty);
+      await tester.enterText(_key('ews-password'), 'fixture-ews-password');
+      await _press(tester, _key('ews-connect'));
+      final ews = fixture.ewsProviders.single;
+      await tester.enterText(_key('mail-list-search'), 'Exchange Inbox');
+      await _pump(tester);
+      await _press(tester, find.text('Message in the Exchange Inbox'));
+      final ewsReader = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+      expect(ewsReader.decodedText, contains('Body for the Exchange tab.'));
+      expect(owners, {_identity('imap').account, _identity('ews').account});
+
+      for (final (tab, query, reader) in [
+        (_identity('imap'), 'IMAP Inbox', imapReader),
+        (_identity('ews'), 'Exchange Inbox', ewsReader),
+        (_identity('imap'), 'IMAP Inbox', imapReader),
+      ]) {
+        await _switchInbox(tester, tab);
+        expect(
+          tester
+              .widget<MailMessageView>(find.byType(MailMessageView))
+              .controller,
+          same(reader),
+        );
+        expect(
+          tester.widget<TextField>(_key('mail-list-search')).controller!.text,
+          query,
+        );
+      }
+      expect(fixture.nativeClients, [native]);
+      expect(native.connections, 1);
+      expect(native.disconnections, 0);
+      expect(fixture.ewsProviders, [ews]);
+      expect(ews.calls, 3);
+      expect(ews.reads, 1);
+      expect(ews.lastLease!.isCurrent, isTrue);
+      expect(fixture.storeEvents, isEmpty);
+      final saved = (await layoutStore.load())!;
+      expect(saved.primary, [
+        _identity('imap').account.value,
+        _identity('ews').account.value,
+      ]);
+      expect(saved.additional, isEmpty);
+      expect(saved.active, _identity('imap').account.value);
+
+      final second = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://other.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['DOMAIN', 'OtherLogin']),
+        sender: 'other@example.test',
+      );
+      fixture.directory.seed(second);
+      await _switchInbox(tester, second);
+      expect(
+        tester.widget<TextField>(_key('ews-mailbox')).controller!.text,
+        'other@example.test',
+      );
+      expect(fixture.ewsProviders, [ews]);
+      await tester.enterText(_key('ews-password'), 'other-ews-password');
+      await _press(tester, _key('ews-connect'));
+      final otherEws = fixture.ewsProviders.last;
+      expect(fixture.ewsProviders, hasLength(2));
+      expect(otherEws.account, second.account);
+      expect(owners, {
+        _identity('imap').account,
+        _identity('ews').account,
+        second.account,
+      });
+      await _switchInbox(tester, _identity('imap'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(imapReader),
+      );
+      await _switchInbox(tester, _identity('ews'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(ewsReader),
+      );
+      expect(ews.reads, 1);
+      expect(ews.calls, 3);
+      await _press(tester, find.byTooltip(_strings.disconnect));
+      expect(owners, {_identity('imap').account, second.account});
+      expect(otherEws.lastLease!.isCurrent, isTrue);
+      expect(ews.lastLease!.isCurrent, isFalse);
+      expect(native.disconnections, 0);
+      await _switchInbox(tester, _identity('imap'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(imapReader),
+      );
+      expect(
+        fixture.drafts.records[_identity('imap').account.value]!.draft.body,
+        'imap private working copy',
+      );
+      expect(
+        fixture.drafts.records[_identity('ews').account.value]!.draft.body,
+        'ews private working copy',
+      );
+      const secondCredentials = StudioMailCredentials(
+        email: 'other-imap@example.test',
+        password: 'other-imap-password',
+        imapHost: 'imap.example.test',
+        smtpHost: 'smtp.example.test',
+        manual: true,
+        startTls: false,
+      );
+      final secondImap = StudioMailDraftAccount(
+        provider: 'imap',
+        endpoint: 'imaps://imap.example.test:993',
+        login: secondCredentials.email,
+        sender: secondCredentials.email,
+      );
+      fixture.directory.seed(secondImap);
+      await (fixture.credentials as StudioMailAccountCatalogStore).saveAccount(
+        secondCredentials,
+      );
+      await _switchInbox(tester, secondImap);
+      await _press(tester, find.widgetWithText(FilledButton, _strings.connect));
+      expect(fixture.nativeClients, hasLength(2));
+      expect(fixture.nativeClients.last.account.email, secondCredentials.email);
+      expect(owners, {
+        _identity('imap').account,
+        second.account,
+        secondImap.account,
+      });
+      await _switchInbox(tester, _identity('imap'));
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(imapReader),
+      );
+      expect(native.disconnections, 0);
+      await _switchInbox(tester, secondImap);
+      await _press(tester, _key('studio-mail-close-inbox-tab'));
+      expect(fixture.nativeClients.last.disconnections, 1);
+      expect(owners, {_identity('imap').account, second.account});
+      expect(_inboxAccount(secondImap), findsNothing);
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(imapReader),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'saved Exchange can be selected in either Mail chooser before its first Mail connection',
     (tester) async {

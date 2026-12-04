@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_mime/quds_mail_mime.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
 import 'fixtures/mail_fixture.dart';
@@ -94,6 +95,91 @@ void main() {
     );
   });
 
+  testWidgets('standalone RTF renders formatted text and a table grid', (
+    tester,
+  ) async {
+    final result = const QudsMimeCodec().parse(
+      Uint8List.fromList(
+        ascii.encode(
+          'Subject: RTF fixture\r\nContent-Type: text/rtf\r\n\r\n'
+          r'{\rtf1\ansi {\b Formatted RTF}\par'
+          r'{\trowd\trhdr\cellx1800\cellx3600'
+          r'\pard\intbl Item\cell Total\cell\row}'
+          r'{\trowd\cellx1800\cellx3600'
+          r'\pard\intbl Apples\cell 25.00\cell\row}'
+          r'\pard A closing paragraph}',
+        ),
+      ),
+    );
+    final controller = MailReaderController(result: result, preferHtml: true);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MailMessageView(controller: controller, richHtml: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MailHtmlMessageBody), findsOneWidget);
+    expect(
+      controller.presentation.safeHtml,
+      contains('<strong>Formatted RTF</strong>'),
+    );
+    expect(
+      find.textContaining('A closing paragraph', findRichText: true),
+      findsWidgets,
+    );
+    expect(controller.presentation.safeHtml, contains('<table'));
+    final item = tester.getTopLeft(find.text('Item', findRichText: true));
+    final total = tester.getTopLeft(find.text('Total', findRichText: true));
+    final apples = tester.getTopLeft(find.text('Apples', findRichText: true));
+    expect(total.dx, greaterThan(item.dx));
+    expect(total.dy, closeTo(item.dy, 1));
+    expect(apples.dy, greaterThan(item.dy));
+    expect(result.message!.attachments, isEmpty);
+  });
+
+  testWidgets('RTF row and column spans align with the following cells', (
+    tester,
+  ) async {
+    final result = const QudsMimeCodec().parse(
+      Uint8List.fromList(
+        ascii.encode(
+          'Subject: Merged cells\r\nContent-Type: text/rtf\r\n\r\n'
+          r'{\rtf1'
+          r'{\trowd\clvmgf\cellx3600\cellx5400\intbl Group\cell Upper\cell\row}'
+          r'{\trowd\clvmrg\cellx3600\cellx5400\intbl\cell Lower\cell\row}'
+          r'{\trowd\cellx1800\cellx3600\cellx5400\intbl Left\cell Middle\cell Right\cell\row}}',
+        ),
+      ),
+    );
+    final controller = MailReaderController(result: result, preferHtml: true);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MailMessageView(controller: controller, richHtml: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      controller.presentation.safeHtml,
+      contains('colspan="2" rowspan="2"'),
+    );
+    Offset location(String text) =>
+        tester.getTopLeft(find.text(text, findRichText: true));
+    expect(location('Upper').dx, closeTo(location('Lower').dx, 1));
+    expect(location('Upper').dx, closeTo(location('Right').dx, 1));
+    expect(location('Middle').dx, lessThan(location('Upper').dx));
+    expect(location('Lower').dy, greaterThan(location('Upper').dy));
+    expect(location('Right').dy, greaterThan(location('Lower').dy));
+    expect(find.text('Group', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('an admitted remote image replaces its placeholder', (
     tester,
   ) async {
@@ -134,6 +220,87 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('image follows text order and authored size in a table cell', (
+    tester,
+  ) async {
+    final controller = MailReaderController(
+      result: mailFixture(
+        html:
+            '<table><tr><td>Before '
+            '<img src="cid:logo%40example" width="36" alt="Logo"> after.'
+            '</td></tr></table>',
+        attachments: [
+          byteAttachment(
+            cid: 'logo@example',
+            mediaType: 'image/png',
+            bytes: onePixelPng(),
+          ),
+        ],
+      ),
+      preferHtml: true,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MailMessageView(controller: controller, richHtml: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(Image)), const Size(36, 36));
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is RichText &&
+            widget.text.toPlainText().contains('Before \uFFFC after.'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('admitted image scales and centers in a narrow view', (
+    tester,
+  ) async {
+    final controller = MailReaderController(
+      result: mailFixture(
+        html:
+            '<p><img src="cid:logo@example" width="400" '
+            'style="display:block;max-width:50%;height:auto;margin:0 auto" '
+            'alt="Logo"></p>',
+        attachments: [
+          byteAttachment(
+            cid: 'logo@example',
+            mediaType: 'image/png',
+            bytes: onePixelPng(),
+          ),
+        ],
+      ),
+      preferHtml: true,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 320,
+              child: MailMessageView(controller: controller, richHtml: true),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final image = tester.getRect(find.byType(Image));
+    final body = tester.getRect(find.byKey(const ValueKey('mail-rich-body')));
+    expect(image.width, closeTo(body.width / 2, 1));
+    expect(image.height, image.width);
+    expect(image.center.dx, closeTo(body.center.dx, 1));
+  });
+
   testWidgets('rich HTML offers explicit remote-image loading', (tester) async {
     var loaded = 0;
     final controller = MailReaderController(
@@ -160,6 +327,6 @@ void main() {
     expect(find.text('Load external image'), findsOneWidget);
     await tester.tap(find.text('Load external image'));
     expect(loaded, 1);
-    expect(find.byKey(const ValueKey('mail-copy')), findsNothing);
+    expect(find.byKey(const ValueKey('mail-copy')), findsOneWidget);
   });
 }

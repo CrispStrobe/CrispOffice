@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 
 import 'studio_calendar_grid.dart';
+import 'studio_calendar_strings.dart';
+import 'studio_strings.dart';
 
 typedef StudioCalendarSaveFailure = ({String message, bool retryable});
 
@@ -14,14 +17,20 @@ final class StudioCalendarEditor extends StatefulWidget {
     required this.calendarName,
     required this.save,
     this.event,
-    this.timedOnly = false,
+    this.language = StudioLanguage.en,
+    this.requiresEnd = false,
+    this.editHint,
+    this.canEditCategories = true,
   });
 
   final DateTime initial;
   final String calendarName;
   final Future<StudioCalendarSaveFailure?> Function(CalDavEventFields) save;
   final CalDavEvent? event;
-  final bool timedOnly;
+  final StudioLanguage language;
+  final bool requiresEnd;
+  final String? editHint;
+  final bool canEditCategories;
 
   @override
   State<StudioCalendarEditor> createState() => _StudioCalendarEditorState();
@@ -34,8 +43,12 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
     text: widget.event?.description,
   );
 
+  late final _initialCategories = widget.event?.categories.join('\n') ?? '';
+  late final _categories = TextEditingController(text: _initialCategories);
+
   late bool _allDay = widget.event?.start.kind == CalDavDateKind.date;
-  late bool _hasEnd = widget.event == null || widget.event!.end != null;
+  late bool _hasEnd =
+      widget.requiresEnd || widget.event == null || widget.event!.end != null;
   late DateTime _startDay = _day(_initialStart);
   late TimeOfDay _startTime = TimeOfDay.fromDateTime(_initialStart);
   late DateTime _endDay = _day(
@@ -52,6 +65,7 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
   String? _error;
   bool _saving = false;
   bool _saveBlocked = false;
+  StudioStrings get _strings => StudioStrings(widget.language);
 
   static DateTime _day(DateTime date, [int offset = 0]) =>
       DateTime(date.year, date.month, date.day + offset);
@@ -61,8 +75,17 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
     _title.dispose();
     _location.dispose();
     _description.dispose();
+    _categories.dispose();
     super.dispose();
   }
+
+  Widget _localizePicker(BuildContext context, Widget? child) =>
+      Localizations.override(
+        context: context,
+        locale: Locale(widget.language.name),
+        delegates: GlobalMaterialLocalizations.delegates,
+        child: child,
+      );
 
   Future<void> _pickDay(bool start) async {
     final current = start ? _startDay : _endDay;
@@ -77,6 +100,9 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
           : current,
       firstDate: first,
       lastDate: last,
+      helpText: start ? _strings.calendarStartDate : _strings.calendarEndDate,
+      cancelText: _strings.cancel,
+      builder: _localizePicker,
     );
     if (!mounted || result == null) return;
     setState(() {
@@ -100,6 +126,8 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
       context: context,
       initialTime: start ? _startTime : _endTime,
       initialEntryMode: TimePickerEntryMode.input,
+      cancelText: _strings.cancel,
+      builder: _localizePicker,
     );
     if (!mounted || result == null) return;
     setState(() {
@@ -155,9 +183,7 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
       time.minute,
     );
     if (!matches(chosen)) {
-      throw const FormatException(
-        'That local time is skipped when the clocks change.',
-      );
+      throw FormatException(_strings.calendarTimeSkipped);
     }
     final utc = chosen.toUtc();
     for (final offset in [-1, 1]) {
@@ -167,9 +193,7 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
           .timeZoneOffset;
       final shift = chosen.timeZoneOffset - nearbyZone;
       if (shift != Duration.zero && matches(utc.add(shift).toLocal())) {
-        throw const FormatException(
-          'That local time occurs twice. Choose another time.',
-        );
+        throw FormatException(_strings.calendarTimeRepeated);
       }
     }
     return CalDavDateValue.fromTaskDate(
@@ -181,9 +205,13 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
     if (!_saving && !_saveBlocked) _submit();
   }
 
+  void _cancelIfReady() {
+    if (!_saving) Navigator.pop(context);
+  }
+
   Future<void> _submit() async {
     if (_title.text.trim().isEmpty) {
-      setState(() => _error = 'Enter an event title.');
+      setState(() => _error = _strings.calendarTitleRequired);
       return;
     }
     final CalDavEventFields fields;
@@ -199,13 +227,30 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
       if (end != null && end.value.compareTo(start.value) <= 0) {
         setState(
           () => _error = _allDay
-              ? 'The last day must be on or after the first day.'
-              : 'The end time must be after the start time.',
+              ? _strings.calendarEndDayInvalid
+              : _strings.calendarEndTimeInvalid,
         );
         return;
       }
       String? optionalText(String draft, String? original) =>
           draft.isEmpty && original != '' ? null : draft;
+      final categories = _categories.text == _initialCategories
+          ? null
+          : _categories.text
+                .split(RegExp(r'\r?\n'))
+                .map((category) => category.trim())
+                .where((category) => category.isNotEmpty)
+                .toSet()
+                .toList(growable: false);
+      if (categories != null &&
+          (categories.length > 32 ||
+              categories.any(
+                (category) =>
+                    category.length > 255 ||
+                    category.contains(RegExp(r'[\x00-\x1f\x7f\ufffe\uffff]')),
+              ))) {
+        throw FormatException(_strings.calendarCategoryLimit);
+      }
       fields = CalDavEventFields(
         title: _title.text == widget.event?.title
             ? _title.text
@@ -214,12 +259,13 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
         end: end,
         location: optionalText(_location.text, widget.event?.location),
         description: optionalText(_description.text, widget.event?.description),
+        categories: categories,
       );
     } on FormatException catch (error) {
       setState(() => _error = error.message);
       return;
     } on ArgumentError {
-      setState(() => _error = 'Choose a valid date and time.');
+      setState(() => _error = _strings.calendarInvalidDate);
       return;
     }
     setState(() {
@@ -230,10 +276,7 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
     try {
       result = await widget.save(fields);
     } on Exception {
-      result = (
-        message: 'Check the calendar for the change before trying again.',
-        retryable: false,
-      );
+      result = (message: _strings.calendarUncertainEdit, retryable: false);
     }
     if (!mounted) return;
     setState(() {
@@ -245,41 +288,40 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
   }
 
   Widget _dateRow(bool start) {
-    final locale = MaterialLocalizations.of(context);
     final title = start
-        ? 'Starts'
+        ? _strings.calendarStarts
         : _allDay
-        ? 'Through'
-        : 'Ends';
+        ? _strings.calendarThrough
+        : _strings.calendarEnds;
     final date = start ? _startDay : _endDay;
     final time = start ? _startTime : _endTime;
     return Wrap(
       spacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        SizedBox(width: 58, child: Text(title)),
+        SizedBox(width: 72, child: Text(title)),
         Tooltip(
-          message: start ? 'Start date' : 'End date',
+          message: start
+              ? _strings.calendarStartDate
+              : _strings.calendarEndDate,
           child: OutlinedButton(
             onPressed: _saving ? null : () => _pickDay(start),
-            child: Text(locale.formatMediumDate(date)),
+            child: Text(_strings.calendarDateLabel(date)),
           ),
         ),
         if (!_allDay)
           OutlinedButton(
             onPressed: _saving ? null : () => _pickTime(start),
             child: Text(
-              locale.formatTimeOfDay(
-                time,
-                alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(
-                  context,
-                ),
+              _strings.calendarTimeLabel(
+                DateTime(2000, 1, 1, time.hour, time.minute),
+                use24Hours: MediaQuery.alwaysUse24HourFormatOf(context),
               ),
             ),
           ),
-        if (!start && !widget.timedOnly)
+        if (!start && !widget.requiresEnd)
           IconButton(
-            tooltip: 'Remove end',
+            tooltip: _strings.calendarRemoveEnd,
             icon: const Icon(Icons.clear),
             onPressed: _saving ? null : () => setState(() => _hasEnd = false),
           ),
@@ -288,11 +330,14 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
-    child: AlertDialog(
+  Widget build(BuildContext context) {
+    final dialog = AlertDialog(
       scrollable: true,
-      title: Text(widget.event == null ? 'New event' : 'Edit event'),
+      title: Text(
+        widget.event == null
+            ? _strings.calendarNewEvent
+            : _strings.calendarEditEvent,
+      ),
       content: SizedBox(
         width: 440,
         child: Column(
@@ -314,28 +359,34 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
                 onSubmitted: (_) => _saveIfReady(),
                 controller: _title,
                 readOnly: _saving,
-                decoration: const InputDecoration(labelText: 'Title'),
+                decoration: InputDecoration(
+                  labelText: _strings.productivity('Title'),
+                ),
               ),
             ),
-            if (!widget.timedOnly)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('All day'),
-                value: _allDay,
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() {
-                        _allDay = value;
-                        if (!value &&
-                            _startTime.hour == 0 &&
-                            _startTime.minute == 0 &&
-                            _startTime == _endTime) {
-                          _startTime = const TimeOfDay(hour: 9, minute: 0);
-                          _endTime = const TimeOfDay(hour: 10, minute: 0);
-                        }
-                        if (!_saveBlocked) _error = null;
-                      }),
+            if (widget.editHint case final hint?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(hint),
               ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_strings.calendarAllDay),
+              value: _allDay,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() {
+                      _allDay = value;
+                      if (!value &&
+                          _startTime.hour == 0 &&
+                          _startTime.minute == 0 &&
+                          _startTime == _endTime) {
+                        _startTime = const TimeOfDay(hour: 9, minute: 0);
+                        _endTime = const TimeOfDay(hour: 10, minute: 0);
+                      }
+                      if (!_saveBlocked) _error = null;
+                    }),
+            ),
             _dateRow(true),
             const SizedBox(height: 8),
             if (_hasEnd)
@@ -350,22 +401,37 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
                           _hasEnd = true;
                           if (!_saveBlocked) _error = null;
                         }),
-                  child: const Text('Add end'),
+                  child: Text(_strings.calendarAddEnd),
                 ),
               ),
             const SizedBox(height: 12),
             TextField(
               controller: _location,
               readOnly: _saving,
-              decoration: const InputDecoration(labelText: 'Location'),
+              decoration: InputDecoration(labelText: _strings.calendarLocation),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: _description,
               readOnly: _saving,
               maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Description'),
+              decoration: InputDecoration(
+                labelText: _strings.calendarDescription,
+              ),
             ),
+            if (widget.canEditCategories) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _categories,
+                readOnly: _saving,
+                minLines: 1,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: _strings.calendarCategories,
+                  hintText: _strings.calendarCategoryHint,
+                ),
+              ),
+            ],
             if (_error case final error?)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -384,14 +450,22 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
       ),
       actions: [
         TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: Text(_saveBlocked ? 'Close' : 'Cancel'),
+          onPressed: _saving ? null : _cancelIfReady,
+          child: Text(_saveBlocked ? _strings.close : _strings.cancel),
         ),
         FilledButton(
           onPressed: _saving || _saveBlocked ? null : _submit,
-          child: Text(_saving ? 'Saving…' : 'Save event'),
+          child: Text(
+            _saving ? _strings.calendarSavingEvent : _strings.calendarSaveEvent,
+          ),
         ),
       ],
-    ),
-  );
+    );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): _cancelIfReady,
+      },
+      child: PopScope(canPop: !_saving, child: dialog),
+    );
+  }
 }

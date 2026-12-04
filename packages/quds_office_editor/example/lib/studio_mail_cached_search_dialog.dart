@@ -7,6 +7,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_mail_message_view.dart';
 import 'studio_mail_cached_search.dart';
 import 'studio_mail_cached_search_refresh.dart';
 import 'studio_mail_cached_search_strings.dart';
@@ -1246,6 +1247,8 @@ class _StudioMailCachedSearchDialogState
             '(from:alice OR from:bob) is:unread',
             'NOT(subject:alerts OR from:newsletter)',
             'body:"delivery address"',
+            'filename:invoice.pdf',
+            'attachment:"purchase order"',
           ])
             Directionality(
               textDirection: TextDirection.ltr,
@@ -1518,7 +1521,7 @@ class _StudioMailCachedSearchDialogState
         ),
         Expanded(
           child: reader != null
-              ? MailMessageView(controller: reader, richHtml: true)
+              ? StudioMailMessageView(controller: reader)
               : SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: Text(

@@ -308,12 +308,18 @@ class _ClipboardBody {
       properties: source.properties.copy()
         ..sourcePropertiesXml = null
         ..importedValues = null
-        ..styleId = null,
+        ..styleId = null
+        ..cellSpacingTwips =
+            source.properties.cellSpacingTwips ??
+            source.properties.styleCellSpacingTwips
+        ..styleCellSpacingTwips = null,
       rows: [
         for (final row in source.rows)
           WmlTableRow(
             height: row.height,
             heightIsExact: row.heightIsExact,
+            cellSpacingTwips: row.cellSpacingTwips,
+            tableSpacingExceptionTwips: row.tableSpacingExceptionTwips,
             cantSplit: row.cantSplit,
             gridBefore: row.gridBefore,
             gridAfter: row.gridAfter,

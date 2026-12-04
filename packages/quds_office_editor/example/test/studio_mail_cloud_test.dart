@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
@@ -17,11 +18,13 @@ import 'package:quds_office_studio/studio_mail_native.dart';
 import 'package:quds_office_studio/studio_mail_strings.dart';
 import 'package:quds_office_studio/studio_mail_workspace_strings.dart';
 import 'package:quds_office_studio/studio_strings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quds_office_studio/studio_mail_archive_action.dart';
 import 'package:quds_office_studio/studio_mail_archive_folder_action.dart';
 import 'package:quds_office_studio/studio_mail_archive_strings.dart';
 
 import 'support/mail_attachment_picker.dart';
+import 'support/mail_credential_store.dart';
 import 'support/mail_draft_store.dart';
 
 const _strings = StudioStrings(StudioLanguage.en);
@@ -41,6 +44,7 @@ final class _Provider extends Fake implements MailCloudProvider {
   MailOperationLease? lastLease;
   MailProblem? connectionProblem;
   Completer<MailResult<MailMessage>>? messageGate;
+  final messageRequests = <MailRemoteIdentity>[];
   Completer<MailResult<MailHeaderPage>>? headerGate;
   MailHeaderPage Function(MailMailboxId, MailCursor?)? headerPage;
   final List<MailCursor?> cursors = [];
@@ -179,6 +183,7 @@ final class _Provider extends Fake implements MailCloudProvider {
     required MailOperationLease lease,
   }) async {
     reads++;
+    messageRequests.add(identity);
     lastLease = lease;
     return messageGate == null
         ? MailSuccess(message())
@@ -434,6 +439,339 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
 }
 
 void main() {
+  testWidgets(
+    'cloud Inbox tabs retain independent OAuth sessions and readers',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final gmail = _Harness();
+      final extraGmail = _Harness();
+      final graph = _Harness()
+        ..authorizationGate = Completer<MailResult<MailCloudTokenSource>>();
+      final drafts = MemoryStudioMailDrafts();
+      await tester.binding.setSurfaceSize(const Size(1280, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioMailDialog(
+            strings: _strings,
+            enableInboxTabs: true,
+            autoConnectSavedAccount: false,
+            credentialStore: memoryStudioMailCredentialStore(),
+            draftStoreFactory: drafts.open,
+            cloudAuthorizer:
+                ({
+                  required configuration,
+                  required account,
+                  required openBrowser,
+                  required lease,
+                  log,
+                }) =>
+                    (configuration.service == MailCloudService.gmail
+                            ? configuration.clientId ==
+                                      'test-second-google-client'
+                                  ? extraGmail
+                                  : gmail
+                            : graph)
+                        .authorize(
+                          configuration: configuration,
+                          account: account,
+                          openBrowser: openBrowser,
+                          lease: lease,
+                          log: log,
+                        ),
+            cloudProviderFactory:
+                ({required configuration, required tokenSource, log}) =>
+                    (configuration.service == MailCloudService.gmail
+                            ? configuration.mailboxAddress ==
+                                      'other@gmail.example'
+                                  ? extraGmail
+                                  : gmail
+                            : graph)
+                        .create(
+                          configuration: configuration,
+                          tokenSource: tokenSource,
+                          log: log,
+                        ),
+          ),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await _pump(tester);
+      }
+
+      Future<void> addAccount(String provider) async {
+        await tap(_field('studio-mail-account-menu'));
+        await tap(_field('studio-mail-add-inbox-account'));
+        await tap(_field('studio-mail-add-$provider-inbox'));
+      }
+
+      Future<void> switchAccount(MailAccountId account) async {
+        await tap(_field('studio-mail-account-menu'));
+        await tap(_field('studio-mail-${account.value}-inbox-account'));
+      }
+
+      await _pump(tester);
+      expect(gmail.authorizations + graph.authorizations, 0);
+      await addAccount('gmail');
+      await tester.enterText(_field('cloud-client-id'), 'test-google-client');
+      await tester.enterText(
+        _field('cloud-client-secret'),
+        'test-google-secret',
+      );
+      await _connect(tester);
+      await tap(find.text('Cloud message'));
+      var gmailReader = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+
+      await addAccount('graph');
+      await tester.enterText(
+        _field('cloud-client-id'),
+        'test-microsoft-client',
+      );
+      await _connect(tester);
+      expect(graph.authorizations, 1);
+      expect(graph.provider, isNull);
+      await switchAccount(gmail.authLease!.account);
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      graph.authorizationGate!.complete(MailSuccess(graph.tokens));
+      await _pump(tester);
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+
+      await switchAccount(graph.authLease!.account);
+      await tap(find.text('Cloud message'));
+      final graphReader = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+      expect(graphReader, isNot(same(gmailReader)));
+      expect(drafts.identities.map((identity) => identity.provider), [
+        MailProviderKind.gmail,
+        MailProviderKind.graph,
+      ]);
+
+      await tap(_field('studio-mail-account-menu'));
+      await tap(_field('studio-mail-unified-inbox-menu'));
+      expect(find.text('Cloud message'), findsNWidgets(2));
+      final scheduledGmail = gmail.provider!.headerLimits.length;
+      final scheduledGraph = graph.provider!.headerLimits.length;
+      final scheduledPage = Completer<MailResult<MailHeaderPage>>();
+      gmail.provider!.headerGate = scheduledPage;
+      await tester.pump(const Duration(minutes: 5));
+      await _pump(tester);
+      expect(gmail.provider!.headerLimits.length, scheduledGmail + 1);
+      expect(graph.provider!.headerLimits.length, scheduledGraph);
+      scheduledPage.complete(
+        MailSuccess(
+          MailHeaderPage(
+            messages: [
+              MailHeaderRecord(
+                id: MailMessageId('cloud-message'),
+                remote: gmail.provider!.identity('remote-message'),
+                envelope: MailEnvelope(subject: 'Scheduled Gmail subject'),
+              ),
+            ],
+          ),
+        ),
+      );
+      gmail.provider!.headerGate = null;
+      await _pump(tester);
+      expect(graph.provider!.headerLimits.length, scheduledGraph + 1);
+      expect(find.text('Scheduled Gmail subject'), findsOneWidget);
+      await tap(find.text('Scheduled Gmail subject'));
+      final directActions = _field('studio-mail-unified-flag-actions');
+      await tap(directActions);
+      await tap(find.text('Mark as read'));
+      final scheduledRemote = gmail.provider!.identity('remote-message');
+      expect(
+        gmail.provider!.commands.single,
+        isA<MailSetRead>()
+            .having((action) => action.message, 'message', scheduledRemote)
+            .having((action) => action.read, 'read', true),
+      );
+      await tap(directActions);
+      expect(find.text('Mark as unread'), findsOneWidget);
+      await tap(find.text('Flag'));
+      expect(
+        gmail.provider!.commands.last,
+        isA<MailSetFlagged>()
+            .having((action) => action.message, 'message', scheduledRemote)
+            .having((action) => action.flagged, 'flagged', true),
+      );
+      expect(graph.provider!.commands, isEmpty);
+      expect(gmail.provider!.reads, 1);
+      expect(graph.provider!.reads, 1);
+      await tap(directActions);
+      expect(find.text('Mark as unread'), findsOneWidget);
+      expect(find.text('Remove flag'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _pump(tester);
+      final gmailPageCount = gmail.provider!.headerLimits.length;
+      final graphPageCount = graph.provider!.headerLimits.length;
+      final refreshedRemote = gmail.provider!.identity('new-inbox-message');
+      final refreshedId = MailMessageId('new-inbox-message');
+      gmail.provider!.headerPage = (mailbox, cursor) {
+        expect(mailbox, gmail.provider!.box('inbox'));
+        expect(cursor, isNull);
+        return MailHeaderPage(
+          messages: [
+            MailHeaderRecord(
+              id: refreshedId,
+              remote: refreshedRemote,
+              envelope: MailEnvelope(
+                subject: 'Refreshed Gmail subject',
+                sentAt: DateTime.utc(2026, 12, 3),
+              ),
+            ),
+          ],
+        );
+      };
+      graph.provider!.headerGate = Completer<MailResult<MailHeaderPage>>()
+        ..complete(
+          const MailFailure(MailProblem(MailProblemCode.providerFailure)),
+        );
+      await tap(find.byTooltip('Refresh Inbox accounts'));
+      expect(gmail.provider!.headerLimits.length, gmailPageCount + 1);
+      expect(graph.provider!.headerLimits.length, graphPageCount + 1);
+      expect(find.text('Refreshed Gmail subject'), findsOneWidget);
+      expect(find.text('Cloud message'), findsOneWidget);
+      expect(gmail.authorizations, 1);
+      expect(graph.authorizations, 1);
+      await tap(find.byTooltip('Inbox coverage'));
+      expect(find.textContaining('Refresh failed'), findsOneWidget);
+      await tap(find.text('Close'));
+      await tap(find.text('Refreshed Gmail subject'));
+      expect(
+        find.text('Message body unavailable on this device'),
+        findsOneWidget,
+      );
+      expect(gmail.provider!.reads, 1);
+      await tap(directActions);
+      await tap(find.text('Flag'));
+      expect(
+        find.text(
+          'The change could not be applied. Open the message in its account.',
+        ),
+        findsOneWidget,
+      );
+      expect(gmail.provider!.commands, hasLength(2));
+      expect(graph.provider!.commands, isEmpty);
+      final original = gmail.provider!.message();
+      gmail.provider!.messageGate = Completer<MailResult<MailMessage>>()
+        ..complete(
+          MailSuccess(
+            MailMessage(
+              raw: original.raw,
+              envelope: MailEnvelope(subject: 'Refreshed Gmail subject'),
+              body: const MailBody(
+                plainText: 'Body for the exact Gmail selection',
+              ),
+              localId: refreshedId,
+              remoteIdentity: refreshedRemote,
+            ),
+          ),
+        );
+      await tap(_field('studio-mail-open-source-message'));
+      final handedOff = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+      expect(handedOff, isNot(same(gmailReader)));
+      expect(handedOff.result.message?.remoteIdentity, refreshedRemote);
+      expect(gmail.provider!.messageRequests.last, refreshedRemote);
+      expect(gmail.provider!.headerLimits.length, gmailPageCount + 2);
+      expect(graph.provider!.reads, 1);
+      expect(
+        handedOff.decodedText,
+        contains('Body for the exact Gmail selection'),
+      );
+      gmailReader = handedOff;
+      gmail.provider!.messageGate = null;
+      await tap(find.byTooltip(_strings.ewsFlag));
+      expect(
+        gmail.provider!.commands.last,
+        isA<MailSetFlagged>()
+            .having((action) => action.message, 'message', refreshedRemote)
+            .having((action) => action.flagged, 'flagged', true),
+      );
+      expect(gmail.provider!.commands, hasLength(3));
+      expect(graph.provider!.commands, isEmpty);
+      graph.provider!.headerGate = null;
+      await switchAccount(graph.authLease!.account);
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(graphReader),
+      );
+      await tap(find.byTooltip(_strings.disconnect));
+      expect(graph.tokens.disposals, 1);
+      expect(graph.provider!.disposals, 1);
+      expect(gmail.tokens.disposals, 0);
+      expect(gmail.provider!.disposals, 0);
+      expect(drafts.closes, 1);
+      await switchAccount(gmail.authLease!.account);
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      expect(gmail.authorizations, 1);
+      expect(gmail.provider!.reads, 2);
+      expect(graph.authorizations, 1);
+      await addAccount('gmail');
+      await tester.enterText(
+        _field('cloud-client-id'),
+        'test-second-google-client',
+      );
+      await tester.enterText(
+        _field('cloud-client-secret'),
+        'test-google-secret',
+      );
+      await _connect(tester);
+      expect(
+        extraGmail.authorizations,
+        0,
+        reason: 'duplicate account cannot authorize',
+      );
+      expect(
+        find.text(
+          'This mailbox already has a tab. Use its existing tab to connect.',
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(_field('cloud-mailbox'), 'other@gmail.example');
+      await tap(_field('cloud-connect'));
+      expect(extraGmail.authorizations, 1);
+      expect(extraGmail.provider!.account, isNot(gmail.provider!.account));
+      expect(gmail.provider!.disposals, 0);
+      await switchAccount(gmail.authLease!.account);
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      await switchAccount(extraGmail.authLease!.account);
+      await tap(_field('studio-mail-close-inbox-tab'));
+      expect(extraGmail.tokens.disposals, 1);
+      expect(extraGmail.provider!.disposals, 1);
+      expect(gmail.provider!.disposals, 0);
+      expect(
+        _field(
+          'studio-mail-${extraGmail.authLease!.account.value}-inbox-account',
+        ),
+        findsNothing,
+      );
+      expect(
+        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
+        same(gmailReader),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final service in MailCloudService.values) {
     testWidgets(
       '${service.name} structured search uses headers without provider work',
@@ -991,7 +1329,7 @@ void main() {
       await _send(
         tester,
         beforeSend: () async {
-          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(seconds: 20));
           await tester.pump();
           expect(drafts.saved.last.submissionUncertain, isFalse);
           drafts.saveGate = markerGate;
@@ -1763,7 +2101,7 @@ void main() {
     );
 
     testWidgets(
-      '$serviceName Reply all safely quotes an HTML-only provider message',
+      '$serviceName Reply all shows the formatted original above a plain quote',
       (tester) async {
         final harness = _Harness();
         await _show(tester, harness, service: service);
@@ -1777,6 +2115,8 @@ void main() {
             'Message-ID: <html-parent@example.test>\r\n'
             'Content-Type: text/html; charset=utf-8\r\n\r\n'
             '<p>Quoted cloud HTML.</p>'
+            '<table><tr><th>Quantity</th><td>12 boxes</td></tr></table>'
+            '<img src="https://images.example.test/photo.png">'
             '<script>private-script-content</script>',
           ),
         );
@@ -1817,6 +2157,47 @@ void main() {
         expect(draft.thread.inReplyTo, '<html-parent@example.test>');
         expect(draft.attachments.isEmpty, isTrue);
         expect(harness.provider!.submissions, isEmpty);
+        final body = tester
+            .widget<QudsWordEditor>(find.byType(QudsWordEditor))
+            .controller;
+        expect(body.documentCaret.paragraphIndex, 0);
+        expect(body.documentCaret.logicalIndex, 0);
+        body.insertText('My reply');
+        final caret = body.documentCaret.logicalIndex;
+        await tester.tap(_field('studio-mail-compose-view-original'));
+        await _pump(tester);
+        final preview = _field('studio-mail-compose-original-dialog');
+        final original = tester.widget<MailHtmlMessageBody>(
+          find.descendant(
+            of: preview,
+            matching: find.byType(MailHtmlMessageBody),
+          ),
+        );
+        expect(original.presentation.safeHtml, contains('<table>'));
+        expect(original.presentation.bodyText, contains('12 boxes'));
+        expect(original.presentation.bodyText, isNot(contains('My reply')));
+        expect(
+          original.presentation.safeHtml,
+          isNot(contains('private-script')),
+        );
+        expect(
+          original.presentation.text,
+          isNot(contains('hidden@example.test')),
+        );
+        expect(original.onLoadRemoteImage, isNull);
+        expect(original.onLoadRemoteImages, isNull);
+        expect(original.onOpenLink, isNull);
+        expect(harness.provider!.submissions, isEmpty);
+        await tester.tap(_field('studio-mail-compose-original-close'));
+        await _pump(tester);
+        expect(preview, findsNothing);
+        expect(body.documentCaret.logicalIndex, caret);
+        expect(
+          body.document.paragraphs
+              .map((paragraph) => paragraph.text)
+              .join('\n'),
+          'My reply${draft.body}',
+        );
         await tester.ensureVisible(find.text(_strings.mailDraftSaveClose));
         await tester.tap(find.text(_strings.mailDraftSaveClose));
         await _pump(tester);

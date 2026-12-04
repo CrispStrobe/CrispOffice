@@ -8,7 +8,11 @@ extension _EwsProviderSearch on NativeMailEwsProvider {
     if (!request.isValid || !_mailboxValid(request.mailbox)) {
       return _failure(MailProblemCode.invalidInput);
     }
-    if (!searchFields.contains(request.field)) {
+    if (!searchFields.contains(request.field) ||
+        (request.field == MailProviderSearchField.any &&
+            (request.receivedAfter != null ||
+                request.receivedBefore != null ||
+                !EwsSoap.supportsIndexedSearchLiteral(request.query)))) {
       return _failure(MailProblemCode.unsupported);
     }
     return _run(lease, (client, operation) async {

@@ -13,6 +13,7 @@ import 'office_pdf_export.dart';
 import 'pdf_font.dart';
 import 'pdf_image.dart';
 import 'pdf_save_options.dart';
+import 'pdf_srgb_profile.dart';
 import 'pdf_stream.dart';
 
 /// One embedded CID face written as `/FontFile2`.
@@ -101,13 +102,32 @@ class PdfAcroField {
 /// Native PDF 1.7 compiler.
 class PdfDocument {
   /// PdfDocument API.
-  PdfDocument({this.title = 'CrispOffice', this.author = ''});
+  PdfDocument({
+    this.title = 'CrispOffice',
+    this.author = '',
+    this.subject = '',
+    this.keywords = '',
+    this.creator = '',
+    this.language = '',
+  });
 
   /// title API.
   final String title;
 
   /// author API.
   final String author;
+
+  /// Description stored as Info /Subject and XMP dc:description.
+  final String subject;
+
+  /// Keyword text stored as Info /Keywords and XMP pdf:Keywords.
+  final String keywords;
+
+  /// Application that created the original document.
+  final String creator;
+
+  /// Default document language tag.
+  final String language;
 
   /// pages API.
   final List<PdfPage> pages = <PdfPage>[];
@@ -235,10 +255,14 @@ class PdfDocument {
       outputIntentId = alloc();
       outputProfileId = alloc();
     }
-    if (options.tagged || options.pdfA) {
+    if (options.tagged) {
       markInfoId = alloc();
     }
-    if (options.tagged && outlines.isNotEmpty) {
+    final List<PdfOutlineItem> taggedOutlines =
+        options.tagged && pages.isNotEmpty
+        ? outlines.where((item) => item.hasDestination).toList()
+        : const [];
+    if (taggedOutlines.isNotEmpty) {
       structTreeId = alloc();
     }
     final sharedImageIds = Map<PdfEmbeddedImage, int>.identity();
@@ -273,8 +297,10 @@ class PdfDocument {
       _PdfObj(
         infoId,
         '<</Title ${_pdfString(title)}/Author ${_pdfString(author)}'
-        '/Producer ${_pdfString('CrispOffice Engine')}'
-        '${options.pdfA ? '/GTS_PDFXVersion ${_pdfString('PDF/A')}' : ''}>>',
+        '${subject.isEmpty ? '' : '/Subject ${_pdfString(subject)}'}'
+        '${keywords.isEmpty ? '' : '/Keywords ${_pdfString(keywords)}'}'
+        '${creator.isEmpty ? '' : '/Creator ${_pdfString(creator)}'}'
+        '/Producer ${_pdfString('CrispOffice Engine')}>>',
       ),
     );
 
@@ -284,12 +310,22 @@ class PdfDocument {
     );
 
     int? outlinesId;
-    final List<int> outlineItemIds = <int>[];
     if (outlines.isNotEmpty && pageIds.isNotEmpty) {
       outlinesId = alloc();
-      for (final _ in outlines) {
-        outlineItemIds.add(alloc());
-      }
+      final level = _writeOutlineLevel(
+        outlines,
+        outlinesId,
+        pageIds,
+        objects,
+        alloc,
+      );
+      objects.add(
+        _PdfObj(
+          outlinesId,
+          '<</Type /Outlines/First ${level.first} 0 R'
+          '/Last ${level.last} 0 R/Count ${level.visibleCount}>>',
+        ),
+      );
     }
 
     for (int i = 0; i < embed.length; i++) {
@@ -336,7 +372,10 @@ class PdfDocument {
       final PdfPage page = pages[i];
       for (int j = 0; j < page.links.length; j++) {
         objects.add(
-          _PdfObj(pageAnnotIds[i][j], _linkDict(page.links[j], page, pageIds)),
+          _PdfObj(
+            pageAnnotIds[i][j],
+            _linkDict(page.links[j], page, pageIds, archival: options.pdfA),
+          ),
         );
       }
     }
@@ -404,15 +443,13 @@ class PdfDocument {
             ),
           );
         } else {
+          final extra = '/Type /XObject/Subtype /Image/Width ${img.width}'
+              '/Height ${img.height}/ColorSpace /DeviceRGB'
+              '/BitsPerComponent 8$smask$interpolation';
           objects.add(
-            _PdfObj.stream(
-              id,
-              img.bytes,
-              extra:
-                  '/Type /XObject/Subtype /Image/Width ${img.width}'
-                  '/Height ${img.height}/ColorSpace /DeviceRGB'
-                  '/BitsPerComponent 8$smask$interpolation',
-            ),
+            img._flateEncoded
+                ? _PdfObj.rawStream(id, img.bytes, extra: '$extra/Filter /FlateDecode')
+                : _PdfObj.stream(id, img.bytes, extra: extra),
           );
         }
       }
@@ -516,44 +553,16 @@ class PdfDocument {
       objects.add(_PdfObj.stream(contentIds[i], page.content));
     }
 
-    if (outlinesId != null && outlineItemIds.isNotEmpty) {
-      for (int i = 0; i < outlines.length; i++) {
-        final PdfOutlineItem item = outlines[i];
-        final int pageIdx = item.pageIndex.clamp(0, pageIds.length - 1);
-        final double destTop =
-            pages[pageIdx].height - item.destY.clamp(0, pages[pageIdx].height);
-        final StringBuffer dict = StringBuffer(
-          '<</Title ${_pdfString(item.title)}/Parent $outlinesId 0 R'
-          '/Dest [${pageIds[pageIdx]} 0 R /XYZ 0 ${_n(destTop)} 0]',
-        );
-        if (i > 0) {
-          dict.write('/Prev ${outlineItemIds[i - 1]} 0 R');
-        }
-        if (i + 1 < outlineItemIds.length) {
-          dict.write('/Next ${outlineItemIds[i + 1]} 0 R');
-        }
-        dict.write('>>');
-        objects.add(_PdfObj(outlineItemIds[i], dict.toString()));
-      }
-      objects.add(
-        _PdfObj(
-          outlinesId,
-          '<</Type /Outlines/First ${outlineItemIds.first} 0 R'
-          '/Last ${outlineItemIds.last} 0 R/Count ${outlineItemIds.length}>>',
-        ),
-      );
-    }
-
     if (markInfoId != null) {
       objects.add(_PdfObj(markInfoId, '<</Marked true>>'));
     }
     final List<int> structKids = <int>[];
-    if (structTreeId != null && outlinesId != null) {
-      for (final _ in outlines) {
+    if (structTreeId != null) {
+      for (final _ in taggedOutlines) {
         structKids.add(alloc());
       }
-      for (int i = 0; i < outlines.length; i++) {
-        final PdfOutlineItem item = outlines[i];
+      for (int i = 0; i < taggedOutlines.length; i++) {
+        final PdfOutlineItem item = taggedOutlines[i];
         final int pageIdx = item.pageIndex.clamp(0, pageIds.length - 1);
         objects.add(
           _PdfObj(
@@ -577,22 +586,22 @@ class PdfDocument {
       objects.add(
         _PdfObj.stream(
           metadataId,
-          utf8.encode(_pdfaXmp(title: title, author: author)),
+          utf8.encode(_pdfaXmp()),
           extra: '/Type /Metadata/Subtype /XML',
           filter: false,
         ),
       );
     }
     if (outputProfileId != null && outputIntentId != null) {
-      // Minimal sRGB ICC stub referenced by OutputIntent (PDF/A-oriented).
       objects.add(
-        _PdfObj.stream(outputProfileId, utf8.encode('sRGB'), extra: '/N 3'),
+        _PdfObj.stream(outputProfileId, pdfSrgbProfile(), extra: '/N 3'),
       );
       objects.add(
         _PdfObj(
           outputIntentId,
           '<</Type /OutputIntent/S /GTS_PDFA1'
           '/OutputConditionIdentifier ${_pdfString('sRGB')}'
+          '/RegistryName ${_pdfString('http://www.color.org')}'
           '/Info ${_pdfString('sRGB IEC61966-2.1')}'
           '/DestOutputProfile $outputProfileId 0 R>>',
         ),
@@ -602,6 +611,13 @@ class PdfDocument {
     final StringBuffer catalog = StringBuffer(
       '<</Type /Catalog/Pages $pagesId 0 R',
     );
+    if (language.isNotEmpty) catalog.write('/Lang ${_pdfString(language)}');
+    final pageLabels = _pageLabelTree();
+    if (pageLabels != null) {
+      final pageLabelsId = alloc();
+      catalog.write('/PageLabels $pageLabelsId 0 R');
+      objects.add(_PdfObj(pageLabelsId, pageLabels));
+    }
     if (outlinesId != null) {
       catalog.write('/Outlines $outlinesId 0 R');
     }
@@ -617,9 +633,6 @@ class PdfDocument {
     if (outputIntentId != null) {
       catalog.write('/OutputIntents [$outputIntentId 0 R]');
     }
-    if (options.pdfA) {
-      catalog.write('/Lang ${_pdfString('en-US')}');
-    }
     if (acroFormId != null) {
       catalog.write('/AcroForm $acroFormId 0 R');
     }
@@ -628,11 +641,17 @@ class PdfDocument {
 
     objects.sort((a, b) => a.id - b.id);
     final BytesBuilder body = BytesBuilder(copy: false);
-    body.add(utf8.encode('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n'));
+    var fileCrc = 0;
+    void append(Uint8List bytes) {
+      body.add(bytes);
+      fileCrc = Crc32.compute(bytes, fileCrc);
+    }
+
+    append(utf8.encode('%PDF-1.7\n%\xE2\xE3\xCF\xD3\n'));
     final List<int> offsets = List<int>.filled(nextId, 0);
     for (final _PdfObj obj in objects) {
       offsets[obj.id] = body.length;
-      body.add(obj.serialize());
+      obj.writeTo(append);
     }
     final int xrefAt = body.length;
     final StringBuffer xref = StringBuffer('xref\n0 $nextId\n');
@@ -640,21 +659,20 @@ class PdfDocument {
     for (int i = 1; i < nextId; i++) {
       xref.write('${offsets[i].toString().padLeft(10, '0')} 00000 n \n');
     }
-    body.add(utf8.encode(xref.toString()));
+    append(utf8.encode(xref.toString()));
     final int id1 = Crc32.compute(utf8.encode(title));
-    final int id2 = Crc32.compute(body.toBytes());
     body.add(
       utf8.encode(
         'trailer\n<</Size $nextId/Root $catalogId 0 R/Info $infoId 0 R'
         '/ID [<${id1.toRadixString(16).padLeft(8, '0')}>'
-        '<${id2.toRadixString(16).padLeft(8, '0')}>]>>\n'
+        '<${fileCrc.toRadixString(16).padLeft(8, '0')}>]>>\n'
         'startxref\n$xrefAt\n%%EOF\n',
       ),
     );
     return body.takeBytes();
   }
 
-  static String _pdfaXmp({required String title, required String author}) {
+  String _pdfaXmp() {
     final String safeTitle = _xmlEscape(title);
     final String safeAuthor = _xmlEscape(author);
     return '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
@@ -662,10 +680,17 @@ class PdfDocument {
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
         '<rdf:Description rdf:about="" '
         'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:pdf="http://ns.adobe.com/pdf/1.3/" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
         'xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">'
+        '<pdf:Producer>CrispOffice Engine</pdf:Producer>'
         '<dc:title><rdf:Alt><rdf:li xml:lang="x-default">$safeTitle'
         '</rdf:li></rdf:Alt></dc:title>'
         '<dc:creator><rdf:Seq><rdf:li>$safeAuthor</rdf:li></rdf:Seq></dc:creator>'
+        '${subject.isEmpty ? '' : '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">${_xmlEscape(subject)}</rdf:li></rdf:Alt></dc:description>'}'
+        '${keywords.isEmpty ? '' : '<pdf:Keywords>${_xmlEscape(keywords)}</pdf:Keywords>'}'
+        '${creator.isEmpty ? '' : '<xmp:CreatorTool>${_xmlEscape(creator)}</xmp:CreatorTool>'}'
+        '${language.isEmpty ? '' : '<dc:language><rdf:Bag><rdf:li>${_xmlEscape(language)}</rdf:li></rdf:Bag></dc:language>'}'
         '<pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>'
         '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>';
   }
@@ -679,7 +704,79 @@ class PdfDocument {
   static String _n(double v) =>
       v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(3);
 
-  String _linkDict(PdfLinkAnnot link, PdfPage page, List<int> pageIds) {
+  String? _pageLabelTree() {
+    if (!pages.any((page) => page.label != null)) return null;
+    final entries = StringBuffer();
+    String? previous;
+    var hasCustom = false;
+    for (var index = 0; index < pages.length; index++) {
+      final number = index + 1;
+      var label = pages[index].label;
+      if (label == '$number') label = null;
+      if (index != 0 && label == previous) continue;
+      if (label == null) {
+        entries.write('$index <</S /D/St $number>> ');
+      } else {
+        entries.write('$index <</P ${_pdfString(label)}>> ');
+        hasCustom = true;
+      }
+      previous = label;
+    }
+    return hasCustom ? '<</Nums [$entries]>>' : null;
+  }
+
+  ({int first, int last, int visibleCount}) _writeOutlineLevel(
+    List<PdfOutlineItem> items,
+    int parentId,
+    List<int> pageIds,
+    List<_PdfObj> objects,
+    int Function() alloc,
+  ) {
+    final ids = [for (final _ in items) alloc()];
+    var visibleCount = items.length;
+    for (var index = 0; index < items.length; index++) {
+      final item = items[index];
+      final id = ids[index];
+      final dict = StringBuffer(
+        '<</Title ${_pdfString(item.title)}/Parent $parentId 0 R',
+      );
+      if (item.hasDestination) {
+        final pageIndex = item.pageIndex.clamp(0, pageIds.length - 1);
+        final page = pages[pageIndex];
+        final left = item.destX.clamp(0, page.width).toDouble();
+        final top = page.height - item.destY.clamp(0, page.height);
+        dict.write(
+          '/Dest [${pageIds[pageIndex]} 0 R /XYZ ${_n(left)} ${_n(top)} 0]',
+        );
+      }
+      if (index > 0) dict.write('/Prev ${ids[index - 1]} 0 R');
+      if (index + 1 < items.length) dict.write('/Next ${ids[index + 1]} 0 R');
+      if (item.children.isNotEmpty) {
+        final children = _writeOutlineLevel(
+          item.children,
+          id,
+          pageIds,
+          objects,
+          alloc,
+        );
+        final count = item.isOpen
+            ? children.visibleCount
+            : -children.visibleCount;
+        dict.write(
+          '/First ${children.first} 0 R/Last ${children.last} 0 R/Count $count',
+        );
+        if (item.isOpen) visibleCount += children.visibleCount;
+      }
+      dict.write('>>');
+      objects.add(_PdfObj(id, dict.toString()));
+    }
+    return (first: ids.first, last: ids.last, visibleCount: visibleCount);
+  }
+
+  String _linkDict(
+    PdfLinkAnnot link, PdfPage page, List<int> pageIds, {
+    required bool archival,
+  }) {
     final double llx = link.x;
     final double lly = page.height - (link.y + link.height);
     final double urx = link.x + link.width;
@@ -694,13 +791,14 @@ class PdfDocument {
     } else if (destPage != null && destPage >= 0 && destPage < pageIds.length) {
       final double destTop = pages[destPage].height - (link.destY ?? 0);
       action =
-          '/A <</S /GoTo/D [${pageIds[destPage]} 0 R /XYZ 0 ${_n(destTop)} 0]>>';
+          '/A <</S /GoTo/D [${pageIds[destPage]} 0 R /XYZ ${_n(link.destX ?? 0)} ${_n(destTop)} 0]>>';
     } else if (file != null && file.isNotEmpty) {
       action = '/A <</S /Launch/F ${_pdfString(file)}>>';
     } else {
       action = '';
     }
-    return '<</Type /Annot/Subtype /Link/Rect [$rect]/Border [0 0 0]/H /I$action>>';
+    final flags = archival ? '/F 4' : '';
+    return '<</Type /Annot/Subtype /Link/Rect [$rect]/Border [0 0 0]/H /I$flags$action>>';
   }
 
   static bool _acroRtl(String text) {
@@ -817,7 +915,22 @@ class PdfEmbeddedImage {
     this.interpolate = false,
     this.reuseAcrossPages = false,
     this.colorProfile,
-  });
+  }) : _flateEncoded = false;
+
+  /// Stores a losslessly compressed opaque RGB image. Callers preparing pages
+  /// separately can release the decoded pixels before assembling the PDF.
+  PdfEmbeddedImage.flateRgb({
+    required this.name,
+    required this.width,
+    required this.height,
+    required Uint8List rgb,
+  }) : bytes = PdfFlate.compress(rgb),
+       jpeg = false,
+       maskBytes = null,
+       interpolate = false,
+       reuseAcrossPages = false,
+       colorProfile = null,
+       _flateEncoded = true;
 
   /// name API.
   final String name;
@@ -828,7 +941,7 @@ class PdfEmbeddedImage {
   /// height API.
   final int height;
 
-  /// bytes API.
+  /// Samples or compressed image data, according to the constructor used.
   final Uint8List bytes;
 
   /// jpeg API.
@@ -837,6 +950,7 @@ class PdfEmbeddedImage {
   /// Soft-mask bytes (`DeviceGray`, same size as [bytes] pixels).
   final Uint8List? maskBytes;
 
+  final bool _flateEncoded;
   /// Smoothly sample the image and its mask when scaling.
   final bool interpolate;
 
@@ -853,17 +967,42 @@ class PdfOutlineItem {
   const PdfOutlineItem({
     required this.title,
     required this.pageIndex,
+    this.destX = 0,
     this.destY = 0,
-  });
+    this.children = const [],
+    this.isOpen = true,
+  }) : hasDestination = true;
+
+  /// Section heading without a destination of its own.
+  const PdfOutlineItem.group({
+    required this.title,
+    required this.children,
+    this.isOpen = true,
+  }) : hasDestination = false,
+       pageIndex = -1,
+       destX = 0,
+       destY = 0;
 
   /// Visible outline title.
   final String title;
 
-  /// Zero-based index into [PdfDocument.pages].
+  /// Zero-based index into [PdfDocument.pages], or -1 for a group heading.
   final int pageIndex;
+
+  /// Destination X in top-left page space.
+  final double destX;
 
   /// Destination Y in top-left page space.
   final double destY;
+
+  /// Whether clicking this bookmark jumps to a page.
+  final bool hasDestination;
+
+  /// Child bookmarks in document order.
+  final List<PdfOutlineItem> children;
+
+  /// Whether immediate children are initially visible in the bookmarks pane.
+  final bool isOpen;
 }
 
 /// Class PdfLinkAnnot.
@@ -876,6 +1015,7 @@ class PdfLinkAnnot {
     required this.height,
     this.uri,
     this.destPage,
+    this.destX,
     this.destY,
     this.file,
   });
@@ -898,6 +1038,9 @@ class PdfLinkAnnot {
   /// destPage API.
   final int? destPage;
 
+  /// Destination X in page space.
+  final double? destX;
+
   /// destY API.
   final double? destY;
 
@@ -912,6 +1055,7 @@ class PdfPage {
     required this.width,
     required this.height,
     required this.content,
+    this.label,
     this.images = const <PdfEmbeddedImage>[],
     this.links = const <PdfLinkAnnot>[],
     this.acroFields = const <PdfAcroField>[],
@@ -926,6 +1070,9 @@ class PdfPage {
 
   /// content API.
   final Uint8List content;
+
+  /// Optional alternate page label. Null uses the one-based page number.
+  final String? label;
 
   /// images API.
   final List<PdfEmbeddedImage> images;
@@ -989,27 +1136,24 @@ class _PdfObj {
   /// Prebuilt object body.
   final Uint8List? encoded;
 
-  /// serialize API.
-  Uint8List serialize() {
+  void writeTo(void Function(Uint8List) append) {
     if (encoded != null) {
-      final BytesBuilder b = BytesBuilder(copy: false);
-      b.add(utf8.encode('$id 0 obj\n'));
-      b.add(encoded!);
-      b.add(utf8.encode('\nendobj\n'));
-      return b.takeBytes();
+      append(utf8.encode('$id 0 obj\n'));
+      append(encoded!);
+      append(utf8.encode('\nendobj\n'));
+      return;
     }
     if (stream == null) {
-      return utf8.encode('$id 0 obj\n$dict\nendobj\n');
+      append(utf8.encode('$id 0 obj\n$dict\nendobj\n'));
+      return;
     }
     final String filter = !applyFlateFilter || extra.contains('/Filter')
         ? ''
         : '/Filter /FlateDecode ';
     final String header =
         '$id 0 obj\n<</Length ${stream!.length}$filter$extra>>\nstream\n';
-    final BytesBuilder b = BytesBuilder(copy: false);
-    b.add(utf8.encode(header));
-    b.add(stream!);
-    b.add(utf8.encode('\nendstream\nendobj\n'));
-    return b.takeBytes();
+    append(utf8.encode(header));
+    append(stream!);
+    append(utf8.encode('\nendstream\nendobj\n'));
   }
 }

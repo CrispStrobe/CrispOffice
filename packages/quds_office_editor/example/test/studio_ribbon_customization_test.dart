@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
@@ -83,7 +84,159 @@ List<String> _groupIds(WidgetTester tester) => tester
     .map((group) => group.id)
     .toList();
 
+Future<void> _tapLayoutCommand(WidgetTester tester, String label) async {
+  final button = find.byTooltip(label);
+  final ribbon = find.descendant(
+    of: find.byType(StudioRibbonStrip),
+    matching: find.byType(Scrollable),
+  );
+  if (button.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(button, 180, scrollable: ribbon);
+  }
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  await _frames(tester);
+}
+
 void main() {
+  testWidgets(
+    'hovering the table grid selects a size and inserts empty cells',
+    (tester) async {
+      final word = await _studio(
+        tester,
+        StudioRibbonPreferences(persist: false),
+      );
+      await _selectInsert(tester);
+      await tester.tap(_key('ribbon-menu-word-insert-table'));
+      await _frames(tester);
+      final cell = _key('word-table-size-3-5');
+      expect(cell, findsOneWidget);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final position = tester.getCenter(cell);
+      await mouse.addPointer(location: position);
+      await mouse.moveTo(position + const Offset(1, 0));
+      await _frames(tester);
+      expect(find.text('5 × 3'), findsOneWidget);
+      await tester.tap(cell);
+      await mouse.removePointer();
+      await _frames(tester);
+      final table = word.document.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(table.grid, hasLength(5));
+      expect(table.rows, hasLength(3));
+      expect(
+        WordTree.paragraphs([
+          table,
+        ]).every((paragraph) => paragraph.text.isEmpty),
+        isTrue,
+      );
+      expect(word.tableAtCaret?.col, 0);
+    },
+  );
+
+  testWidgets('Documents Table menu and Layout ribbon open table dialogs', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    await _selectInsert(tester);
+    await _menu(tester, 'table', 'Draw Table…');
+    expect(_key('word-table-drawing-surface'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _frames(tester);
+    await _menu(tester, 'table', 'Insert Table…');
+    await tester.tap(find.widgetWithText(FilledButton, 'Insert'));
+    await _frames(tester);
+    expect(word.isInTable, isTrue);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+    expect(_groupIds(tester), contains('table-layout'));
+    final tableLayout = find.byTooltip('Table Layout…');
+    await tester.ensureVisible(tableLayout);
+    await tester.tap(tableLayout);
+    await _frames(tester);
+    expect(find.widgetWithText(AlertDialog, 'Table Layout…'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _frames(tester);
+    final cellLayout = find.byTooltip('Cell Layout…');
+    await tester.ensureVisible(cellLayout);
+    await tester.tap(cellLayout);
+    await _frames(tester);
+    expect(find.widgetWithText(AlertDialog, 'Cell Layout…'), findsOneWidget);
+  });
+
+  testWidgets('Documents Layout ribbon splits and joins body tables', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    word.insertTable(rows: 3, columns: 1, focusFirstCell: true);
+    word.moveTableCell(forward: true);
+    await _frames(tester);
+    expect(word.tableAtCaret?.row, 1);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+
+    final tables = word.document.sections.single.blocks.whereType<WmlTable>();
+    await _tapLayoutCommand(tester, 'Split Table');
+    expect(tables.map((table) => table.rows.length), [1, 2]);
+    expect(word.tableAtCaret?.table, same(tables.last));
+    await _tapLayoutCommand(tester, 'Join with Previous Table');
+    expect(tables.single.rows, hasLength(3));
+    word.undo();
+    expect(tables.map((table) => table.rows.length), [1, 2]);
+  });
+
+  testWidgets('Documents Layout ribbon sorts rows under a chosen header', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    word.insertTable(
+      rows: 3,
+      columns: 1,
+      focusFirstCell: true,
+      cellText: (row, _) => ['Name', 'Zulu', 'Amber'][row],
+    );
+    await _frames(tester);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+    await _tapLayoutCommand(tester, 'Sort Table Rows…');
+    final header = find.widgetWithText(TextFormField, 'Keep top rows');
+    await tester.ensureVisible(header);
+    await tester.enterText(header, '1');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _frames(tester);
+    List<String> values() => WordTree.paragraphs([
+      word.document.sections.single.blocks.whereType<WmlTable>().single,
+    ]).map((p) => p.text).toList();
+    expect(values(), ['Name', 'Amber', 'Zulu']);
+    word.undo();
+    expect(values(), ['Name', 'Zulu', 'Amber']);
+  });
+
+  testWidgets('Documents Layout ribbon splits a cell into three rows', (
+    tester,
+  ) async {
+    final word = await _studio(tester, StudioRibbonPreferences(persist: false));
+    word.insertTable(rows: 2, columns: 2, focusFirstCell: true);
+    await _frames(tester);
+    await tester.tap(_key('ribbon-tab-layout'));
+    await _frames(tester);
+    await _tapLayoutCommand(tester, 'Split Cell…');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Rows'), '3');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Columns'), '1');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _frames(tester);
+    final table = word.document.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(table.rows, hasLength(4));
+    expect(table.rows.take(3).map((row) => row.cells.last.vMerge), [
+      WmlVMerge.restart,
+      WmlVMerge.cont,
+      WmlVMerge.cont,
+    ]);
+  });
+
   testWidgets(
     'compact Insert menus execute table and footnote commands with undo',
     (tester) async {

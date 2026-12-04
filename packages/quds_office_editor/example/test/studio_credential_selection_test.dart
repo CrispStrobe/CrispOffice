@@ -19,6 +19,57 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('simultaneous passive callers open one selected backend', () async {
+    final pending = Completer<SecureStorage>();
+    var opens = 0;
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () {
+        opens++;
+        return pending.future;
+      },
+    );
+    addTearDown(storage.dispose);
+    await storage.loadSelection();
+    final requests = [
+      withoutStudioKeychainPrompt(() => storage.storage),
+      withoutStudioKeychainPrompt(() => storage.storage),
+    ];
+    expect(opens, 1);
+    final store = _PersistentMemoryStorage();
+    pending.complete(store);
+    expect(await Future.wait(requests), [same(store), same(store)]);
+    expect(await storage.storage, same(store));
+  });
+
+  test(
+    'passive macOS system probes and reads use the silent native route',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel(
+        MacOsCustomKeychainStorage.methodChannelName,
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        expect(call.arguments['dataProtection'], isTrue);
+        if (call.method == 'readSystemQuietly') {
+          expect(call.arguments['key'], 'account');
+          return 'fixture';
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await withoutStudioKeychainPrompt(() async {
+        final store = await PlatformSecureStorage.openMacKeychain();
+        expect(await store.read('account'), 'fixture');
+      });
+      expect(calls, ['verifySystemQuietly', 'readSystemQuietly']);
+    },
+  );
+
   test(
     'slow system initialization cannot become the session backend',
     () async {
@@ -184,8 +235,50 @@ void main() {
       expect(calls, ['initialize']);
     },
   );
+  test('passive custom keychain reads do not request an unlock', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const channel = MethodChannel(MacOsCustomKeychainStorage.methodChannelName);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var locked = true;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (calls.length == 1 || call.method == 'read') {
+        expect(call.arguments['allowPrompt'], isFalse);
+      }
+      if (call.method == 'unlock') {
+        locked = false;
+        return null;
+      }
+      if (locked) throw PlatformException(code: 'custom_keychain_locked');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final store = MacOsCustomKeychainStorage(
+      path: '/fixture/locked.keychain-db',
+    );
+    await expectLater(
+      withoutStudioKeychainPrompt(store.initialize),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(calls, ['initialize']);
+    await store.initialize();
+    expect(calls, ['initialize', 'initialize', 'unlock', 'initialize']);
+    locked = true;
+    await expectLater(
+      withoutStudioKeychainPrompt(() => store.read('fixture-account')),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(calls.last, 'read');
+    expect(calls.where((method) => method == 'unlock'), hasLength(1));
+  });
+
   test('missing entitlement never opens the default file keychain', () async {
-    const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    const channel = MethodChannel(
+      'plugins.it_nomads.com/flutter_secure_storage',
+    );
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final optionsSeen = <String?>[];

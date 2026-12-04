@@ -71,6 +71,26 @@ Future<void> _open(
 }
 
 void main() {
+  testWidgets('downloads keep the bundled inventory behind one help button', (
+    tester,
+  ) async {
+    await _open(tester);
+    final summary = find.byKey(const ValueKey('downloads-summary'));
+    final help = find.byKey(const ValueKey('downloads-included'));
+    expect(tester.getRect(help).overlaps(tester.getRect(summary)), isFalse);
+    expect(tester.getRect(help).top, lessThan(tester.getRect(summary).bottom));
+    expect(
+      find.textContaining('German spelling and writing rules'),
+      findsNothing,
+    );
+    await tester.tap(help);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('German spelling and writing rules'),
+      findsOneWidget,
+    );
+  });
+
   for (final width in <double>[360, 1200]) {
     for (final dark in <bool>[false, true]) {
       for (final rtl in <bool>[false, true]) {
@@ -325,7 +345,7 @@ void main() {
     await _open(tester, language: StudioLanguage.de);
     expect(find.text('Downloads'), findsOneWidget);
     expect(find.text('Schriften'), findsOneWidget);
-    expect(find.text('In der App enthalten'), findsOneWidget);
+    expect(find.byTooltip('In der App enthalten'), findsOneWidget);
     expect(find.text('Arabisch'), findsOneWidget);
     expect(find.text('Installieren…'), findsWidgets);
     expect(find.text('Schließen'), findsOneWidget);

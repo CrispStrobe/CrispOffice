@@ -40,7 +40,11 @@ void main() {
     final input = headers();
     final original = _message(
       input.first.remote,
-      body: const MailBody(plainText: 'ä😀', html: '<b>x</b>'),
+      body: const MailBody(
+        plainText: 'ä😀',
+        html: '<b>x</b>',
+        rtfHtml: '<i>x</i>',
+      ),
       attachments: [_attachment(1, 2)],
     );
     provider.responses[input.first.remote] = MailSuccess(original);
@@ -59,11 +63,11 @@ void main() {
     expect(report.alreadyCached, 0);
     expect(report.processed, 2);
     expect(report.remaining, 0);
-    // First: 3 raw + 6 plain UTF-8 + 8 HTML + 2 attachment = 19.
+    // First: 3 raw + 6 plain UTF-8 + 8 HTML + 8 RTF projection + 2 attachment = 27.
     // Second: 3 raw + 4 plain UTF-8 = 7.
-    expect(report.retainedBytes, 26);
+    expect(report.retainedBytes, 34);
     expect(progress.map((value) => value.downloaded), [1, 2]);
-    expect(progress.first.retainedBytes, 19);
+    expect(progress.first.retainedBytes, 27);
     expect(progress.first.remaining, 1);
     expect(cache.messages.keys, input.map((header) => header.id));
     final saved = cache.messages[input.first.id]!;
@@ -87,8 +91,9 @@ void main() {
     for (final header in input) {
       cache.messages[header.id] = _message(header.remote, localId: header.id);
     }
-    final report = await runner(maxRetainedBytes: 1)
-        .run(mailbox: inbox, headers: input);
+    final report = await runner(
+      maxRetainedBytes: 1,
+    ).run(mailbox: inbox, headers: input);
     expect(report.status, MailBodyDownloadStatus.completed);
     expect(report.alreadyCached, 2);
     expect(report.downloaded, 0);
@@ -147,8 +152,9 @@ void main() {
     'exact byte boundary saves once and avoids fetching the next body',
     () async {
       final input = headers();
-      final report = await runner(maxRetainedBytes: 7)
-          .run(mailbox: inbox, headers: input);
+      final report = await runner(
+        maxRetainedBytes: 7,
+      ).run(mailbox: inbox, headers: input);
       expect(report.status, MailBodyDownloadStatus.paused);
       expect(report.retainedBytes, 7);
       expect(provider.requests, [input.first.remote]);
@@ -158,8 +164,9 @@ void main() {
   test(
     'one message larger than the full byte budget is a quota failure',
     () async {
-      final report = await runner(maxRetainedBytes: 6)
-          .run(mailbox: inbox, headers: headers(1));
+      final report = await runner(
+        maxRetainedBytes: 6,
+      ).run(mailbox: inbox, headers: headers(1));
       expect(report.status, MailBodyDownloadStatus.failed);
       expect(report.problem!.code, MailProblemCode.quotaExceeded);
       expect(report.downloaded, 0);
@@ -570,8 +577,9 @@ void main() {
 
   for (final limit in [-1, 0, 101]) {
     test('invalid message budget $limit fails before operations', () async {
-      final report = await runner(maxMessages: limit)
-          .run(mailbox: inbox, headers: headers());
+      final report = await runner(
+        maxMessages: limit,
+      ).run(mailbox: inbox, headers: headers());
       expect(report.problem!.code, MailProblemCode.invalidInput);
       expect(cache.loads, 0);
       expect(provider.requests, isEmpty);
@@ -582,8 +590,9 @@ void main() {
     test(
       'invalid retained-byte budget $limit fails before operations',
       () async {
-        final report = await runner(maxRetainedBytes: limit)
-            .run(mailbox: inbox, headers: headers());
+        final report = await runner(
+          maxRetainedBytes: limit,
+        ).run(mailbox: inbox, headers: headers());
         expect(report.problem!.code, MailProblemCode.invalidInput);
         expect(cache.loads, 0);
       },
@@ -591,8 +600,9 @@ void main() {
   }
 
   test('invalid per-message budget fails before operations', () async {
-    final report = await runner(budget: const MailReadBudget(maxRawBytes: 0))
-        .run(mailbox: inbox, headers: headers());
+    final report = await runner(
+      budget: const MailReadBudget(maxRawBytes: 0),
+    ).run(mailbox: inbox, headers: headers());
     expect(report.problem!.code, MailProblemCode.invalidInput);
     expect(cache.loads, 0);
   });
@@ -622,8 +632,9 @@ void main() {
         'attachment' => const MailReadBudget(maxAttachmentBytes: 1),
         _ => const MailReadBudget(maxAttachments: 1),
       };
-      final report = await runner(budget: readBudget)
-          .run(mailbox: inbox, headers: input);
+      final report = await runner(
+        budget: readBudget,
+      ).run(mailbox: inbox, headers: input);
       expect(report.problem!.code, MailProblemCode.quotaExceeded);
       expect(cache.saves, 0);
       expect(identical(provider.budgets.single, readBudget), isTrue);

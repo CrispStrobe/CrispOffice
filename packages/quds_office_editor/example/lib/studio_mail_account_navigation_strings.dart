@@ -7,6 +7,45 @@ extension StudioMailAccountNavigationStrings on StudioStrings {
     StudioLanguage.ar => ar,
   };
 
+  String get mailImapInboxTab =>
+      _text('IMAP Inbox', 'IMAP-Posteingang', 'بريد IMAP الوارد');
+  String get mailExchangeInboxTab =>
+      _text('Exchange Inbox', 'Exchange-Posteingang', 'بريد Exchange الوارد');
+  String get mailChooseInboxAccount =>
+      _text('Mail accounts', 'E-Mail-Konten', 'حسابات البريد');
+  String get mailAddInboxAccount =>
+      _text('Add account', 'Konto hinzufügen', 'إضافة حساب');
+  String get mailUnlockSavedSignIns => _text(
+    'Unlock saved sign-ins',
+    'Gespeicherte Anmeldedaten entsperren',
+    'فتح بيانات تسجيل الدخول المحفوظة',
+  );
+  String get mailSavedSignInsUnavailable => _text(
+    'Saved sign-ins are unavailable. Check credential storage.',
+    'Gespeicherte Anmeldedaten sind nicht verfügbar. Prüfen Sie den Passwortspeicher.',
+    'بيانات تسجيل الدخول المحفوظة غير متاحة. تحقق من مخزن بيانات الاعتماد.',
+  );
+  String get mailCloseInboxTab => _text(
+    'Close inbox tab',
+    'Posteingang-Tab schließen',
+    'إغلاق علامة تبويب البريد',
+  );
+  String get mailRestoringInboxLayout => _text(
+    'Restoring inbox tabs',
+    'Posteingang-Tabs werden wiederhergestellt',
+    'استعادة علامات تبويب البريد',
+  );
+  String get mailInboxLayoutFailed => _text(
+    'The saved inbox tabs could not be read or updated.',
+    'Die gespeicherten Posteingang-Tabs konnten nicht gelesen oder aktualisiert werden.',
+    'تعذرت قراءة علامات تبويب البريد المحفوظة أو تحديثها.',
+  );
+  String get mailAccountAlreadyOpen => _text(
+    'This mailbox already has a tab. Use its existing tab to connect.',
+    'Für dieses Postfach gibt es bereits einen Tab. Verbinden Sie sich dort.',
+    'لهذا الصندوق علامة تبويب بالفعل. استخدمها للاتصال.',
+  );
+
   String get mailAccountNavigationTitle =>
       _text('Choose an account', 'Konto auswählen', 'اختيار حساب');
   String get mailAccountNavigationHelp => _text(

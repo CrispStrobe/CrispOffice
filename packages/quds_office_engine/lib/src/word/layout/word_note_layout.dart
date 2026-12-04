@@ -376,45 +376,47 @@ LaidOutLine _noteLine(
   double dx,
   double dy,
   int page,
-  String source, {
+  String? source, {
   int paragraphIndex = -1,
   WmlParagraph? sourceParagraph,
   List<int?>? proofingOffsets,
   bool reuseGlyphs = false,
+  bool isRepeatedTableHeader = false,
 }) => LaidOutLine(
   glyphs: reuseGlyphs && dx == 0 && dy == 0
       ? line.glyphs
       : <LaidOutGlyph>[
-        for (final LaidOutGlyph g in line.glyphs)
-          LaidOutGlyph(
-            glyph: g.glyph,
-            displayText: g.displayText,
-            displayOffset: g.displayOffset,
-            sourceEnd: g.sourceEnd,
-            actualText: g.actualText,
-            x: g.x + dx,
-            y: g.y + dy,
-            color: g.color,
-            fontSize: g.fontSize,
-            bold: g.bold,
-            underline: g.underline,
-            italic: g.italic,
-            kerning: g.kerning,
-            strike: g.strike,
-            highlight: g.highlight,
-            fontFamily: g.fontFamily,
-            vertAlign: g.vertAlign,
-            positionHalfPoints: g.positionHalfPoints,
-            hyperlink: g.hyperlink,
-            commentIds: g.commentIds,
-            advance: g.advance,
-            paintDx: g.paintDx,
-            paintDy: g.paintDy,
-          ).._baselineShift = g._baselineShift,
-      ],
+          for (final LaidOutGlyph g in line.glyphs)
+            LaidOutGlyph(
+              glyph: g.glyph,
+              displayText: g.displayText,
+              displayOffset: g.displayOffset,
+              sourceEnd: g.sourceEnd,
+              actualText: g.actualText,
+              x: g.x + dx,
+              y: g.y + dy,
+              color: g.color,
+              fontSize: g.fontSize,
+              bold: g.bold,
+              underline: g.underline,
+              italic: g.italic,
+              kerning: g.kerning,
+              strike: g.strike,
+              highlight: g.highlight,
+              fontFamily: g.fontFamily,
+              vertAlign: g.vertAlign,
+              positionHalfPoints: g.positionHalfPoints,
+              hyperlink: g.hyperlink,
+              commentIds: g.commentIds,
+              advance: g.advance,
+              paintDx: g.paintDx,
+              paintDy: g.paintDy,
+            ).._baselineShift = g._baselineShift,
+        ],
   x: line.x + dx,
   y: line.y + dy,
   width: line.width,
+  horizontalScale: line.horizontalScale,
   height: line.height,
   pageIndex: page,
   paragraphIndex: paragraphIndex,
@@ -427,6 +429,7 @@ LaidOutLine _noteLine(
   overlayColor: line.overlayColor,
   overlaySize: line.overlaySize,
   overlayBold: line.overlayBold,
+  overlayBaseline: line.overlayBaseline,
   tocTargetParagraph: line.tocTargetParagraph,
   tocLeader: line.tocLeader,
   hyperlink: line.hyperlink,
@@ -437,6 +440,7 @@ LaidOutLine _noteLine(
   boxX: line.boxX + dx,
   boxWidth: line.boxWidth,
   justificationRatio: line.justificationRatio,
+  isRepeatedTableHeader: isRepeatedTableHeader,
 );
 
 bool _noteBoxOverlaps(LaidOutBox box, double start, double end) {
@@ -456,13 +460,14 @@ LaidOutBox _noteBox(
   double start,
   double end, {
   bool isNoteContent = true,
+  bool isRepeatedTableHeader = false,
 }) {
   final double top = math.max(start, b.y);
   final double bottom = math.min(end, b.y + b.height);
   final row = b.tableRowGeometry;
   final rowTop = row == null ? 0.0 : math.max(start, row.y);
   final rowBottom = row == null ? 0.0 : math.min(end, row.y + row.height);
-  return LaidOutBox(
+  final copy = LaidOutBox(
     x: b.x + dx,
     y: top + dy,
     width: b.width,
@@ -470,6 +475,8 @@ LaidOutBox _noteBox(
     fillColor: b.fillColor,
     strokeColor: b.strokeColor,
     strokeWidth: b.strokeWidth,
+    cellBorders: b.cellBorders,
+    strokePattern: b.strokePattern,
     kind: b.kind,
     visual: b.visual,
     equation: b.equation,
@@ -478,6 +485,9 @@ LaidOutBox _noteBox(
     tableRow: b.tableRow,
     tableCol: b.tableCol,
     tableGridCol: b.tableGridCol,
+    tableAvailableWidth: b.tableAvailableWidth,
+    tableCellInsetLeft: b.tableCellInsetLeft,
+    tableCellInsetRight: b.tableCellInsetRight,
     // Keep a zero-height record when this visible merge fragment has no
     // physical origin row in the slice. Falling back to its master tableRow
     // would invent that earlier row on a later note or tall-row page.
@@ -496,5 +506,34 @@ LaidOutBox _noteBox(
     paragraphIndex: b.paragraphIndex,
     paragraphEnd: b.paragraphEnd,
     isNoteContent: isNoteContent,
+    isRepeatedTableHeader: isRepeatedTableHeader,
   );
+  if (b.y >= start) copy._topBorderPartition = b._topBorderPartition;
+  if (b.y + b.height <= end) {
+    copy._bottomBorderPartition = b._bottomBorderPartition;
+  }
+  if (b._partialCellBorders case final spans?) {
+    final clipped = <_CellBorderSpan>[];
+    for (final span in spans) {
+      switch (span.side) {
+        case WmlCellEdge.top:
+          if (b.y >= start) clipped.add(span);
+        case WmlCellEdge.bottom:
+          if (b.y + b.height <= end) clipped.add(span);
+        case WmlCellEdge.left || WmlCellEdge.right:
+          final spanTop = math.max(top, b.y + span.start);
+          final spanBottom = math.min(bottom, b.y + span.end);
+          if (spanBottom > spanTop) {
+            clipped.add((
+              side: span.side,
+              start: spanTop - top,
+              end: spanBottom - top,
+              ink: span.ink,
+            ));
+          }
+      }
+    }
+    if (clipped.isNotEmpty) copy._partialCellBorders = clipped;
+  }
+  return copy;
 }

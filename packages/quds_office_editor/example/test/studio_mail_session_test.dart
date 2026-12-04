@@ -306,7 +306,7 @@ Future<void> _saveAndCloseCompose(WidgetTester tester) async {
 }
 
 Future<void> _autosave(WidgetTester tester) async {
-  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(seconds: 20));
   await _pump(tester);
 }
 
@@ -457,6 +457,28 @@ void main() {
     expect(drafts.records[secondKey]!.draft.subject, 'Other account draft');
     expect(first.sends + second.sends, 0);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('native compose X removes the autosaved draft', (tester) async {
+    final drafts = MemoryStudioMailDrafts();
+    final client = _Client();
+    await _connected(tester, client, drafts: drafts);
+    await _compose(tester);
+    await _autosave(tester);
+    expect(drafts.records.values.single.draft.body, 'Draft body.');
+    await tester.tap(find.byKey(const ValueKey('studio-mail-compose-discard')));
+    await _pump(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('studio-mail-compose-confirm-discard')),
+    );
+    await _pump(tester);
+    expect(find.byType(StudioMailComposeDialog), findsNothing);
+    expect(drafts.records, isEmpty);
+    expect(client.sends, 0);
+    await tester.tap(find.widgetWithIcon(TextButton, Icons.edit_outlined));
+    await _pump(tester);
+    expect(_composeBody(tester), isEmpty);
+    await _saveAndCloseCompose(tester);
   });
 
   testWidgets(

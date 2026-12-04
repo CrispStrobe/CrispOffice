@@ -71,6 +71,48 @@ void _expectOnce(LaidOutDocument layout, WmlParagraph paragraph) {
 }
 
 void main() {
+  test(
+    'continuation borders on later pages keep the terminal edge distinct',
+    () {
+      final table = _table();
+      for (final (row, color) in [
+        (1, 'FF0000'),
+        (2, '006600'),
+        (3, '0000FF'),
+      ]) {
+        table.rows[row].cells.first
+          ..borderLeft = true
+          ..borderBottom = true
+          ..borders = {
+            WmlCellEdge.left: WmlCellBorder(
+              style: 'single',
+              color: color,
+              width: 2,
+            ),
+            WmlCellEdge.bottom: const WmlCellBorder(
+              style: 'single',
+              color: 'FF00FF',
+              width: 3,
+            ),
+          };
+      }
+      final document = _reopen(_document(table));
+      final pages = WordLayoutEngine(font: null).layout(document).pages;
+      expect(pages, hasLength(2));
+      final first = pages.first.frames.expand(
+        (frame) => frame.tableBorderSegments(),
+      );
+      final second = pages.last.frames.expand(
+        (frame) => frame.tableBorderSegments(),
+      );
+      expect(first.where((line) => line.color == 'FF0000'), hasLength(1));
+      expect(first.where((line) => line.color == 'FF00FF'), isEmpty);
+      for (final color in ['006600', '0000FF', 'FF00FF']) {
+        expect(second.where((line) => line.color == color), hasLength(1));
+      }
+    },
+  );
+
   for (final reopen in [false, true]) {
     for (final rtl in [false, true]) {
       for (final span in [1, 2]) {

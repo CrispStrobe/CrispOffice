@@ -30,12 +30,8 @@ const _subjectOnly = MailHeaderSearchDocument(
 bool _matches(String query, MailHeaderSearchDocument document) =>
     MailHeaderSearchQuery.parse(query).matches(document);
 
-Matcher _error(MailHeaderSearchError code) =>
-    isA<MailHeaderSearchException>().having(
-      (error) => error.code,
-      'code',
-      code,
-    );
+Matcher _error(MailHeaderSearchError code) => isA<MailHeaderSearchException>()
+    .having((error) => error.code, 'code', code);
 
 void main() {
   test('recipient finds To and Cc but excludes sender and subject', () {
@@ -155,9 +151,10 @@ void main() {
     );
   });
 
-  test('bare search and Bcc exclusion keep their existing meaning', () {
+  test('bare search includes visible recipients while Bcc stays excluded', () {
     expect(_matches('alice', _incoming), isTrue);
-    expect(_matches('alice', _sent), isFalse);
+    expect(_matches('alice', _sent), isTrue);
+    expect(_matches('alice', _copied), isTrue);
     expect(_matches('alice', _subjectOnly), isTrue);
     expect(
       () => MailHeaderSearchQuery.parse('bcc:alice'),
@@ -165,15 +162,18 @@ void main() {
     );
   });
 
-  test('saved searches accept people fields without widening account scope', () {
-    final saved = MailSavedHeaderSearch(
-      id: 'alice-correspondence',
-      name: 'Alice correspondence',
-      query: 'participant:alice NOT recipient:team',
-      accountIds: const ['account-a'],
-    );
-    expect(saved.isValid, isTrue);
-    expect(saved.accountIds, ['account-a']);
-    expect(saved.query, 'participant:alice NOT recipient:team');
-  });
+  test(
+    'saved searches accept people fields without widening account scope',
+    () {
+      final saved = MailSavedHeaderSearch(
+        id: 'alice-correspondence',
+        name: 'Alice correspondence',
+        query: 'participant:alice NOT recipient:team',
+        accountIds: const ['account-a'],
+      );
+      expect(saved.isValid, isTrue);
+      expect(saved.accountIds, ['account-a']);
+      expect(saved.query, 'participant:alice NOT recipient:team');
+    },
+  );
 }

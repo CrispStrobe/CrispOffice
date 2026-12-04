@@ -97,15 +97,31 @@ crash. The page still paints everything else.
 
 | Item | Wave | Notes |
 | --- | --- | --- |
-| Standard security handler, Rev 2–4 (RC4 / AES-128) | P6.1 | Password open, same host pattern as OOXML |
-| AES-256 (Rev 5/6, Acrobat X+ / PDF 2.0) | P6.3 | |
-| Empty user password / owner-only | P6.1 | |
-| Permissions flags (print, copy, modify, annotate) | P6.1 | Viewer/editor **honor** them; host may offer an override flag for owned files |
+| Standard security handler, Rev 2–4 (RC4 / AES-128) | P6.1 | Password open in Studio and the engine |
+| AES-256 (Rev 5/6, Acrobat X+ / PDF 2.0) | P6.3 / P6.6 | Password open, Unicode preparation, Revision 6 permission validation, and cleartext metadata |
+| Empty user password / owner-only | P6.1 | Studio opens automatically when the empty user password is accepted |
+| Permissions flags (print, copy, modify, annotate) | P6.1 | Studio checks copying and distinguishes no printing, low-resolution printing, and full-quality printing. Encrypted documents are read-only until encrypted writing is supported |
 | Public-key (PKCS#7) encryption | Later | Typed unsupported |
 | Write encryption of a new or incremental file | P6.6 | Optional; not required for annotation save if the source was unencrypted |
 | Certificate / custom handlers | Out | |
 
 Never execute PDF JavaScript. Never follow `/Launch` automatically.
+
+Open an encrypted PDF normally. A password prompt stays open after an
+incorrect attempt and can be canceled to return to the previous work.
+**Save As** preserves the encrypted bytes. **Document properties → Details**
+shows the security revision and the document's declared restrictions.
+**File → Print…** respects the PDF's printing permission. With low-resolution
+permission, choose the pages in preview and send an image-only job at up to
+150 DPI. The raster uses the page's rotated crop and physical dimensions,
+including /UserUnit. Print-layer usage and printable annotation appearances
+are applied to the preview and job. Preparation can be stopped between pages.
+The spool contains page images and generic job metadata. The vector spool
+requires full-quality permission.
+Independently generated qpdf fixtures cover all three print permissions,
+including a rotated, cropped, two-page low-resolution PDF.
+[Adobe Acrobat printing permissions](https://helpx.adobe.com/acrobat/desktop/protect-documents/protect-with-passwords/restrict-printing-editing-and-copying-pdfs.html)
+[ISO 32000-2 encryption corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause07.html)
 
 ### 3.4 Graphics and text (ISO 32000-1 §8–9)
 
@@ -164,7 +180,7 @@ during paint.
 | Named destinations | §12.3.2.3 | P6.2 | Resolve GoTo | Yes |
 | Viewer preferences | §12.2 | P6.3 | `PdfFile.viewerPrefs` (direction, fit, hide chrome) | Honor |
 | Document info + XMP | §14.3 | P6.1 | Read | Edit Info/XMP in P6.5 |
-| Tagged PDF / StructTreeRoot | §14.7, PDF/UA | P6.6 | Expose tree; paint uses it only for copy/read order | Do not strip on incremental save |
+| Tagged PDF / StructTreeRoot | §§14.7–14.9, PDF/UA | P6.6 | Bounded tag parser, reading-order pane, and explicit reading-order copy | Preserve the tag tree in incremental updates |
 | Article threads, collections | — | Out / later | | |
 
 ### 3.7 Annotations (ISO 32000-1 §12.5)
@@ -198,7 +214,7 @@ preserve unknown annotation keys.
 | `/Tx` (text, multiline, password, comb) | P6.4 | Custom IME on the PDF canvas — not `TextField` |
 | `/Btn` (checkbox, radio, push) | P6.4 | |
 | `/Ch` (combo, list) | P6.4 | Host chrome may draw the dropdown **outside** the page; the value is written to the field |
-| `/Sig` | P6.6 | **Display** existing appearance; CMS `messageDigest` vs ByteRange (`valid`/`invalid`); RSA/ECDSA and create-signature stay out |
+| `/Sig` | P6.6 | Display existing appearance. macOS Studio checks eligible detached CMS signatures and reports certificate trust separately |
 | Calculate / validate / format JS | Never | Do not run JS. Optional host callback for “field changed” |
 | XFA (`/XFA`) | Out | Deprecated; `PdfAcroForm.hasXfa` only — extract nothing |
 | FDF / XFDF import-export | P6.5 | |
@@ -212,7 +228,7 @@ and, in `selecting` mode, copy field values — it does not commit new values.
 | --- | --- | --- |
 | **PDF/A-1b, A-2b, A-3b** | ISO 19005 | Writer already emits *oriented* extras. Reader: detect profile from XMP/OutputIntent; **do not claim certification**. Incremental save of a PDF/A file must not strip OutputIntent/XMP; adding annotations may make the file fail a validator — document that. |
 | **PDF/A-2u / A-3u** | Unicode mapped text | Follows ToUnicode work in P6.2 |
-| **PDF/UA-1** | ISO 14289 | P6.6: read structure, expose reading order; no full authoring suite |
+| **PDF/UA-1 and UA-2** | ISO 14289 | Inspect declared profiles and basic file-level requirements, expose tagged reading order. Authoring and conformance validation remain separate |
 | **PDF/X** | ISO 15930 | Out of core (print prepress). Boxes and OutputIntent remain readable |
 | **PDF/E, PDF/VT** | — | Out |
 | **PAdES / ISO 32000 signatures** | ETSI | P6.6 verify; create later |
@@ -387,6 +403,48 @@ unless marked Later / Out.
 
 ### 6.5 Navigation and actions
 
+In Studio, **View → Navigation** provides first, previous, next and last page
+controls, plus **Previous view** and **Next view**. History restores the page,
+zoom and scroll position of explicit jumps through bookmarks, links, search
+results and page controls. Continuous scrolling and page snapping leave
+history alone. On macOS use Command+[ and Command+]. On Windows and Linux use
+Alt+Left and Alt+Right.
+
+Use **Go To…** or F5 to enter a page label, physical page number or named
+destination. Label mode checks for an exact label first and uses the first
+occurrence of duplicate labels. Use **Physical page number** or a `#page=N`
+fragment to disambiguate a numeric label. A `#nameddest=…` fragment also works.
+Right-click a thumbnail or bookmark to copy the page number, custom label or
+path-free page fragment, or to expand or collapse a bookmark branch.
+
+The outline honors the source's initial expansion state and builds visible
+rows on demand. Page previews retain their aspect ratios in uniformly sized
+rows so moving to a distant page avoids measuring intervening thumbnails.
+Scrolling within one page updates the viewer independently of Studio's ribbon
+and status controls.
+Internal destinations handle crop and rotation on both axes, including XYZ
+zoom and rectangle fit. Content-fit destinations use the crop box when
+content bounds are unavailable.
+[ISO 32000-1 destination modes](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=374)
+
+In PDF editing mode, **View → Bookmarks and numbering** adds a bookmark or
+opens page numbering. Command+D on macOS and Ctrl+D on Windows and Linux open
+the bookmark editor. A bookmark can capture the current view, jump to a
+physical page, or serve as a heading. Existing bookmarks keep their target
+when you rename them. From a bookmark's menu you can edit its target, add a
+child, change its order or nesting, or delete its branch. **Find bookmarks**
+shows matching titles and their ancestors without changing expansion settings.
+
+**Page numbering** changes the displayed labels for an inclusive page range.
+Choose decimal, Roman, alphabetic, or fixed labels, with an optional prefix and
+starting number. The same dialog can restore physical numbering for a range.
+The labels feed **Go To**, the page previews, and the status bar.
+
+Undo and Redo cover bookmark and label changes. Save appends a PDF revision
+containing the edited navigation metadata, leaving the original page streams
+intact. Editing these fields requires an unencrypted PDF with modification
+permission and without a certification signature that protects the catalog.
+
 Resolve, do not execute unsafe actions:
 
 | Action | Engine | Viewer |
@@ -397,13 +455,31 @@ Resolve, do not execute unsafe actions:
 | `/Named` | Resolve | Jump |
 | `/Launch`, `/ImportData`, `/JavaScript`, `/SubmitForm` | Typed ignore / host | Never auto |
 
+#### Document properties
+
+Open **File → Document properties…** or choose **Properties** from the PDF
+canvas menu. On macOS press Option+Command+I. On Windows and Linux press
+Ctrl+Alt+I. The dialog shows the PDF format, permissions, and current XMP.
+In editing mode, change the title, author, subject, keywords, creator
+application, or default document language. Apply makes a single undoable
+change. Save appends a PDF revision and keeps unrelated metadata and the
+original page streams.
+
+The engine updates the PDF information dictionary and corresponding document
+XMP properties. It writes the default language to the catalog. Encryption,
+certification, and unreadable metadata may make the dialog read-only.
+[PDF 32000-1 document metadata](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/PDF32000_2008.pdf#page=557)
+
 ### 6.6 Print
 
 - `OfficePrint` for PDF: page range, copies
 - Default: replay display lists through the **existing writer** (new
   `OfficePdfExport.pdfFile`) so print looks like the viewer
-- Optional pass-through of original bytes when the range is the full
-  document and no annotation overlay is pending (P6.3+)
+- Pass through unencrypted PDF bytes for full-document output at original
+  settings.
+- Prepare restricted jobs as opaque images up to 150 DPI. Keep interpretation
+  and compression in one desktop worker and rasterize one page at a time.
+  Send the completed spool to the system print panel.
 
 ### 6.7 Save
 
@@ -475,14 +551,153 @@ builders — same pattern as `QudsWordEditor`.
   incremental when possible
 - Merge: append pages from another `PdfFile` (P6.5)
 - Extract pages to a new `PdfFile` (P6.5)
+- Studio page organizer for composing and extracting a separate PDF from
+  selected pages across files
 - Undo / redo of editor mutations (command pipeline, like Word)
 - Clipboard: copy text; paste text into FreeText / text fields only
 - `saveBytes()` incremental by default
-- Header-less “redact” later: **visual** redaction annotation in P6.5;
-  true content-stream redaction (remove glyphs + images) is P6.6 and must
-  be explicit (`PdfRedactMode.removeContent`)
+- **Redact PDF…** reviews and burns content removal into a separate
+  raster PDF on macOS (P6.6).
 
-### 8.2 Out of Phase 6 (do not pretend)
+### 8.2 Local OCR in CrispOffice
+
+On Apple silicon, open a PDF and choose **Recognize text** from the File or
+Review ribbon. Choose an installed model and enter page numbers or a range.
+An empty range scans the whole document. The command reuses selectable text
+when present, with an option to OCR those pages as images as well. Cancellation
+retains completed pages. The result can be selected, copied, or saved as UTF-8
+text. The current PDF and its save state are preserved.
+
+**Manage OCR models** opens the shared Downloads manager filtered to the
+OCR packages. The manager verifies downloaded files and can remove them
+from application storage. The 11.9 MB PP-OCRv6 package pairs its Tiny
+detector with the Small recognizer. The Tiny recognizer's F16 and Q8 exports
+both missed printed-text acceptance fixtures in the bundled runtime.
+PP-OCRv6 Medium pairs the Medium recognizer with the shared Small detector
+for an on-demand printed-text option under 44 MB. The PDF picker offers
+packages below 400 MB. The choice for one PDF does not change Mail's
+selected model.
+[Paddle detector weights](https://huggingface.co/cstr/PP-OCRv6-tiny-det-GGUF/tree/ea48411f2f3ee9fc72578ddfebec57515a587ed1),
+[Paddle recognizer weights](https://huggingface.co/cstr/PP-OCRv6_medium_rec-GGUF/tree/c67c83efd46f8efc4a0183fc26afbc06b6235ae7).
+
+TrOCR Small Handwritten recovered the reference line in a scanned PDF
+fixture. The unresolved upstream commercial-use question about the IAM
+training data keeps that model out of the Downloads catalog.
+[Upstream issue](https://github.com/microsoft/unilm/issues/1620).
+
+The worker processes a temporary snapshot one page at a time and removes
+the temporary file after completion or cancellation. **Save searchable PDF**
+appends an invisible Unicode text layer to a copy. Existing page content,
+links and document metadata are carried through the original PDF revision.
+Only recognized lines with positions are added, and regions with existing
+selectable text are skipped. The source stays open and can be saved separately.
+
+The OCR layer uses measured whitespace gaps for word placement when the
+recognized words align with the scan. The baseline uses the detected
+quadrilateral and corrects residual tilt when the ink supports it.
+Ambiguous gaps and right-to-left text use line
+placement. For clearly separated columns, the OCR transcript and PDF text
+stream follow column order and retain spanning headings and footers.
+
+Clearly ruled scanned tables are read across each row. OCR preserves empty
+cells and tabs in the transcript. **Save TSV…** exports one detected table as
+a UTF-8 TSV file. **Save XLSX…** exports one detected table as a spreadsheet
+and keeps its recognized values as text, including leading zeros. The searchable
+PDF carries the recognized cells in row order with their page positions.
+
+Aligned borderless tables use the same export when the scan has a recurring
+numeric column. **Include text-only borderless tables** also accepts aligned
+text columns on the selected pages. A single sparse row inside a detected
+table retains its empty cells. OCR needs distinct text regions and visible
+column gaps to infer cells.
+
+Ruled tables can also contain rectangular merged cells. OCR uses the visible
+internal separators to identify horizontal and vertical spans. TSV places
+the merged cell's text in its first reading-order slot and leaves the covered
+slots empty. XLSX preserves the rectangular merges and the detected reading
+direction. The searchable layer uses the original positions on the page.
+
+Table detection can reconnect short breaks in straight outer rules and
+interior dividers when ink survives on both sides. A missing divider can still
+identify a genuine merged cell. A long or ambiguous break can leave the table
+unclassified, with the recognized text still available.
+
+The reader recognizes PDF/A declarations in XMP attributes and elements. When
+a source declares PDF/A, the OCR dialog asks the user to validate its searchable
+copy before archiving. The searchable copy adds a PDF revision, which can affect
+certification of signed documents.
+
+The preservation test covers PDF/A-1b, 2b, 2u, 3b, and 3u. It uses veraPDF on
+an independent archival scan, on the searchable copy, and on an ordinary scan
+after the same OCR write. It uses Poppler to compare the rendered page and
+verify that the Unicode text is searchable, including supplementary-plane
+characters. For PDF/A-3, it also compares the embedded files listed by Poppler.
+The OCR writer removes NUL, U+FEFF, and U+FFFE from text before building the
+Unicode map. The reports record conformance for the supplied inputs.
+
+In the PDF editor, **File → Convert → Images to PDF/A…** combines static PNG
+and JPEG scans with decoded sRGB pixels into one PDF/A-2b document. Review the
+page order before converting multiple scans. The exporter decodes and
+compresses one scan at a time, keeps each image's pixel dimensions, composites
+transparency on white, and sizes each page at 150 dpi within PDF/A page limits.
+The writer embeds the generated LittleCMS sRGB profile shared with CrispEmbed.
+Open the archive in the PDF editor to add a searchable OCR layer.
+
+On macOS, **File → Convert → PDF to PDF/A…** opens a visual export of the
+current unencrypted PDF. It snapshots all pages, renders the rotated crop
+boxes and visible PDFKit appearances over white, and writes an image-page
+PDF/A-2b at up to 150 dpi. Each output page keeps its physical crop dimensions.
+**Keep selectable text** is on by default. It adds an invisible Unicode layer
+using PDFKit's visible crop selections and their estimated word positions.
+Text intersecting a redaction annotation is omitted from this layer. To
+archive a redacted document, first use **Redact PDF…** and open the resulting
+copy as the input for PDF/A export. **Keep links and bookmarks** is also on
+by default. It preserves visible HTTP and HTTPS links,
+resolvable links to pages in the same file, and the bookmark hierarchy with
+its internal destinations. Link areas and bookmark positions follow the
+rotated crop boxes. Links intersecting redaction annotations are omitted.
+Bookmarks that point outside the source file are omitted, though their
+headings can remain as groups for surviving bookmarks. Export uses one page
+raster at a time, shows progress, and can stop between pages. Keep the source
+for forms, attachments, and signatures. Open image-only pages
+in the archive to add OCR. Preserving editable content in PDF-to-PDF/A
+conversion, tagged archival profiles, nonrectangular layouts, and more
+extensive scan damage remain roadmap items.
+[PDFKit page drawing](https://developer.apple.com/documentation/pdfkit/pdfpage/draw(with:to:))
+and [PDFKit text selection](https://developer.apple.com/documentation/pdfkit/pdfselection)
+and [PDFKit document outlines](https://developer.apple.com/documentation/pdfkit/pdfoutline)
+
+Visual PDF/A export preserves displayed page labels, including Roman numerals,
+prefixes, and explicitly blank labels. CrispOffice shows custom labels beside
+physical page numbers in previews and the status bar.
+[PDFKit page labels](https://developer.apple.com/documentation/pdfkit/pdfpage/label)
+
+**Keep document properties** carries the current title, author, subject,
+keywords, creator application, and language into a newly generated PDF/A
+metadata packet. Clear the option to use the source filename stem as its
+title and omit those source fields.
+
+From the repository root, run the test with two image-only PDFs after resolving
+the workspace's Dart dependencies. Use an archival scan that matches the
+selected profile and a regular PDF as the ordinary input. Use a PDF/A-3 source
+with an associated file to exercise attachment preservation. The test overlays
+the same positioned Unicode text on each source, so it can run without OCR
+weights. veraPDF and Poppler must be available to the test process.
+
+```sh
+python3 tool/office-validation/test_ocr_pdfa_live.py \
+  --profile 3u \
+  --archival-scan "$archival_scan" --ordinary-scan "$ordinary_scan" \
+  --artifacts "$report_directory"
+```
+
+The source and its searchable copy must pass the selected PDF/A profile. The
+ordinary searchable copy must produce a valid report with failed rules.
+The output directory keeps the PDFs and the full reports.
+[veraPDF CLI validation](https://docs.verapdf.org/cli/validation/) and
+[PDF/A-2 and PDF/A-3 Unicode mapping rules](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules)
+
+### 8.3 Out of Phase 6
 
 - Rewriting arbitrary body text as if it were Word (reflow, edit a paragraph
   in a magazine PDF)
@@ -492,7 +707,6 @@ builders — same pattern as `QudsWordEditor`.
 - Running SubmitForm / JS
 - Full prepress (PDF/X color-managed print)
 - 3D, video, sound playback
-- OCR (no bitmap-to-text engine in-tree)
 - PDF-to-Office design recovery. `PdfToOffice` places each line and each JPEG/PNG in a page-anchored box, turns a ruled grid into a table, and turns vector bars, wedges, or a polyline into a chart. An outline or a dot-leader list becomes a table of contents. It does not rebuild masters, read a chart that is only a picture, or read a scanned page
 
 ---
@@ -582,17 +796,137 @@ values persist.
 - Insert/delete/rotate/extract/merge pages
 - OCG layers, stamp, embedded files, XFDF
 - LZW, more shadings; JBIG2/JPX placeholders become decoders or stay typed
-- Outline edit, Info/XMP write
+- Bookmark editing, page numbering, and Info/XMP document properties are
+  available in Studio.
+
+**File → Organize pages…**, the PDF View ribbon, and the page preview context
+menu open the visual organizer. Select a page or range, drag or move the
+selection with the toolbar, rotate or duplicate pages, remove pages, insert
+A4 blanks, and add PDFs. The organizer has its own undo and redo. Save the
+arrangement or extract the selected pages as a separate PDF while the active
+document keeps its edits, view, and history. Cancel or correct the destination
+and retry from the same arrangement. The export protects each source file from
+overwrite, including paths that refer to the same file.
+On desktop, imported PDFs are parsed in a preview worker that interprets
+visible pages on demand. The worker prioritizes recent requests and keeps
+up to 36 previews. The active PDF reuses the editor's page display lists.
+
+`PdfToolbox.organize` copies page content, fonts, images, boxes, and markup
+without rasterizing. Custom page labels follow their pages and ordinary
+numbering follows the new order. Local links and bookmark destinations are
+updated to the new page positions. Targets removed from the arrangement are
+dropped. Links to the same page follow each duplicate, and references from
+other pages use the first copy. The output carries standard document fields
+from the active PDF. The new catalog omits source document attachments,
+tagged structure, and PDF/A claims. Page removal is a layout operation.
+Use **Redact PDF…** for sensitive content removal.
+
+Assembled copies preserve supported AcroForm fields and their widget
+appearances, including field values and inherited field properties. Removing
+a page prunes its widgets. Duplicate widgets share the same field value;
+matching field names from different PDFs remain independent. **Form fields…**
+in View or Insert edits text, checkboxes, radio buttons, and single choices.
+Edits preview in the document and apply as one undoable operation. Multiple
+choice values are carried through the organizer. XFA, signatures, scripted
+or calculated fields, and rich-text fields remain outside the organizer's
+supported scope. The organizer requires unencrypted input.
+
+Layered copies retain optional-content groups, membership, configurations,
+visibility defaults, and local layer-toggle links. **Layers…** in View changes
+visibility for the current view and restores the document defaults. Locked
+groups and radio groups follow the loaded document's rules. Choosing alternate
+configurations in Studio and evaluating usage application rules remain open.
+[PDF 1.7 optional content and interactive forms](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)
+
+The separate **PDF tools** dialog supports range-driven jobs, including split,
+crop, numbering, and watermarking. Desktop input parsing and assembly run in
+worker isolates. Multi-file results can be saved together in a fresh folder,
+and opening a result asks before replacing an active document with unsaved edits.
 
 **Exit:** merge two files; toggle a layer; export XFDF.
 
 ### P6.6 — Conformance, redact, signatures
 
-- Tagged-tree read + reading order
-- PDF/A detection; incremental-save warnings
+**View → Reading order** opens a text pane beside the PDF. Follow the
+document's tags, switch to the current page or headings, search the reading
+text, and click a row to jump to its page position. The pane signals when
+it uses page-level fallback text. **Copy in reading order** in the PDF
+canvas menu follows the tags for the selected text. Ordinary Copy retains
+the canvas selection order. Copy commands respect the PDF's copy permission.
+
+The reader resolves scoped marked-content references, annotation links,
+role mappings, inherited language, alternate text, and ActualText. It
+skips artifacts in tagged reading order, falls back to remaining page text
+for incomplete coverage, and reports a truncated tag tree. An authored
+replacement is used in selection copy when the full mapped span is selected.
+Reading order follows existing page visibility and pending applied content
+removal. Visual annotations and a reading view leave source content intact.
+[PDF Association Tagged PDF guide](https://pdfa.org/resource/tagged-pdf-q-a/)
+
+**Document properties → Standards** reports PDF/A and PDF/UA declarations
+and limited file-level findings. It recognizes profile identification by
+its namespace and leaves prescribed-prefix, page-content, and human checks
+to external validation. After saving edits to a file with identification
+metadata, Studio prompts for revalidation in the status message. veraPDF
+can independently check machine-testable requirements. Semantic correctness
+such as whether tag order matches the intended reading order needs review.
+[veraPDF validation scope](https://docs.verapdf.org/validation/)
+
+- Validate reading order on more real-world and primarily image PDFs.
+- Author and repair PDF tags, including accessible alternatives and roles.
+- AES-256 Revision 6 password opening qualified against qpdf fixtures.
+- Low-resolution printing for protected PDFs through a bounded raster spool. Qualify print color management and physical printer behavior on representative hardware.
 - Optional write encryption
-- Signature **verify**; visual Sig field
-- True redaction (content removal) behind an explicit API
+**Document properties → Signatures** on macOS verifies eligible single-signer
+detached CMS signatures. It checks that the ByteRange gap matches the
+physical Contents token before Security.framework receives the signed bytes.
+The tab reports the cryptographic result and the current macOS certificate
+trust separately, with network fetching disabled.
+
+A signature in an incremental PDF can be verified against an earlier
+revision if its signed endpoint is linked by the file's cross-reference
+history and its field and signature dictionary resolve in that revision.
+The result names the field as it appeared in the signed revision and
+explicitly scopes verification to that revision. Later updates are outside
+the check.
+
+After CMS verification, Studio can read DocMDP certification permissions
+and FieldMDP locks from the signed revision. It compares supported saved
+AcroForm values and decoded content streams on pages that exist in both
+revisions. Findings identify restricted fields that changed or were removed
+and certified pages whose content streams differ. The comparison covers
+the two endpoints. Annotation changes, template instantiation, resource
+changes, and changes reverted in intermediate revisions remain outside this
+partial review.
+
+Encrypted files, hybrid cross-reference histories, historical signatures
+removed from the open form, trusted timestamps, online revocation,
+PAdES profile validation, and signature creation remain open. The SDK's
+legacy `PdfFile.signatures` digest status stays available for existing
+callers. Use `signatureInputs()` and each input's signed endpoint for host
+verification.
+[PDF 2.0 signature and ByteRange corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html)
+
+[Apple CMS verification](https://developer.apple.com/documentation/security/cmsdecodercopysignerstatus%28_%3A_%3A_%3A_%3A_%3A_%3A_%3A%29)
+[RFC 5652 Cryptographic Message Syntax](https://www.rfc-editor.org/rfc/rfc5652.html)
+**File or Review → Redact PDF…** opens the redaction review for an
+unencrypted PDF on macOS. Drag rectangles on the page preview, or seed marks
+with **Redact selected text…** in the canvas menu or **Redact search matches…**
+in Find. The text commands propose whole intersecting text runs. Review those
+rectangles before exporting. You can remove or undo new marks, navigate marked
+pages, and see existing PDF redaction annotations as locked marks.
+
+The preview and export use the same PDFKit rendering path with the default
+layer visibility and annotation and form-widget appearances omitted. The
+export paints the approved rectangles into opaque pixels and builds a fresh
+image-only PDF at up to 150 DPI. Selectable text, source metadata, attachments,
+interactive objects, and signatures are omitted. The source and its pending
+edits stay open. The destination must be a different file.
+
+The SDK's `PdfRedactMode.removeContent` queues regions. Ordinary save and page
+grafting reject queued redactions. Use the reviewed raster workflow to apply
+them. Vector-preserving redaction, sanitized searchable output, and a
+cross-platform renderer remain open.
 
 **Exit:** STANDARDS updated; no silent PDF/A claim.
 
@@ -601,7 +935,150 @@ values persist.
 - Studio PDF workspace (File / View / Annotate / Form)
 - `OfficeStrings` entries (English + existing locale table)
 - Pana/doc comments, README sections for engine + editor
-- Performance: tile or list-cull offscreen pages; pool display-list ops
+- PDF scrolling shares the Documents scroll motion for coarse wheel input and
+  keeps precise input at its original resolution. Indexed page geometry limits
+  layout and painting to the visible range, and the canvas repaints independently
+  of Studio chrome. A bounded page raster cache waits for fonts and image
+  decoding before storing a page.
+- Scroll regression tests use a 4,096-page document in both stack directions.
+  The Studio demo test samples all three page 7 gradients in the main view and
+  thumbnail.
+- Native PDF raster decoding converts large raw RGB and RGBA images on a worker
+  isolate. The viewer can paint and respond to scroll events while scans decode.
+  Conversion jobs run one at a time to bound simultaneous pixel buffer copies.
+  The canvas skips queued conversions for images that have left the viewport.
+
+#### Scroll timing for scanned pages
+
+```bash
+cd packages/quds_office_editor
+QUDS_PDF_SCROLL_BENCHMARK=1 flutter test --no-pub \
+  test/pdf_scroll_benchmark_test.dart --concurrency=1 -r expanded
+```
+
+The offscreen Flutter harness scrolls a 760 × 540 viewport across 29 pages of
+1,600 × 2,200 raw image pixels alternating RGB and RGBA. It warms up the first
+five pages and measures twelve cold frames of each format. It then measures
+sixty precise scroll frames within the last page after eight warm-up events.
+The `PDF_SCROLL_BENCHMARK` JSON line reports microsecond percentiles for input
+dispatch through the first painted frame, time until a decoded page raster is
+painted, and offscreen image readback. Run the same harness in a baseline
+checkout to compare revisions and repeat runs to account for machine load.
+
+On an Apple M1 with macOS 26.2 and Flutter 3.50.1, the median of three run
+medians compared with `f6d944823` was:
+
+| Metric | Baseline | Worker conversion |
+|---|---:|---:|
+| Cold RGB input through paint | 23.291 ms | 3.349 ms |
+| Cold RGBA input through paint | 22.736 ms | 3.747 ms |
+| Cold decoded page raster ready | 196.197 ms | 188.619 ms |
+| Cached-page input through paint | 1.631 ms | 1.237 ms |
+| Cached-page offscreen readback | 6.481 ms | 6.428 ms |
+
+The main gain is first-frame responsiveness during scan loading. Completing and
+presenting a new decoded page raster still takes around 190 ms in this workload.
+These are debug Flutter engine measurements with simulated frame intervals.
+
+The same harness emits `PDF_SCROLL_BURST_BENCHMARK` for eighteen consecutive
+page jumps. It discards the first trial and records six trials per run. In two
+offscreen runs on the same Mac, median latency from the last input frame to the
+final cached scan was 432–495 ms on `5d1195934` and 158–199 ms with stale work
+skipped. A later visit still decodes the original full-resolution pixels. The
+other workload also reports standalone image decoding to distinguish that work
+from viewport painting and raster installation.
+
+The 4 December follow-up also measures first-render readiness separately for
+opaque RGB and alpha-bearing RGBA pages. At 112.5% zoom, an opaque,
+unrotated page containing just one full-page image can reuse its decoded
+raster. The source must have no mask or blend operation and at most twice
+the target width and height in pixels. Other pages use the normal page raster.
+The cached source remains usable through nearby zoom changes.
+
+Two alternating runs per revision on Flutter 3.47.8 compared the renderer
+before and after this change. Values are ranges of per-run medians on the same
+M1 Mac, with other compile work active:
+
+| Offscreen workload | Before | Source raster reuse |
+| --- | ---: | ---: |
+| Opaque scan ready to display | 896–1,705 ms | 89–104 ms |
+| Alpha-bearing scan ready to display | 953–1,686 ms | 941–1,094 ms |
+| Cached opaque page readback | 10.0–16.3 ms | 7.5–9.1 ms |
+
+The renderer skips a separate GPU image for qualifying scans. The test drives
+injected scroll and offscreen readback. The elapsed times include scheduling
+and do not measure display scanout.
+
+#### Native macOS profile timing
+
+Run in a separate checkout with enough room for the 760 × 540 logical-point
+benchmark surface. The runner opens a synthetic PDF canvas in a native window.
+
+```bash
+cd packages/quds_office_editor/example
+flutter drive -d macos --profile --no-pub \
+  --dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false \
+  --driver=test_driver/pdf_scroll_profile_driver.dart \
+  --target=integration_test/pdf_scroll_profile_test.dart
+```
+
+The report at `build/pdf_scroll_profile.json` contains build, raster, and total
+frame times plus counts above the reported display budget. It covers first
+visits to scanned pages, small movements on a cached page, and fast scrolling
+through pages with 1,600 vector fills each. It verifies the final viewport
+offset for every sequence. A separate motion test injects mouse wheel steps
+at 96 ms intervals and trackpad pan updates at 120 Hz, independently of the
+paint cadence. It reports displacement per painted frame, time between moving
+frames, and the elapsed time before motion starts and finishes. Flutter records
+frame durations in the native embedder. Physical trackpad delivery and display
+scanout are outside this test.
+
+A 60 Hz native profile comparison measured the 95th percentile of frames
+associated with injected scroll input. Times below are in milliseconds.
+
+| Workload | Build, before → after | Raster, before → after | Total, before → after |
+| --- | ---: | ---: | ---: |
+| First visits to scans | 0.41 → 0.51 | 1.97 → 1.12 | 4.08 → 2.52 |
+| Cached scans | 0.43 → 0.24 | 1.29 → 0.64 | 2.34 → 1.03 |
+| Dense vectors | 4.19 → 1.96 | 0.96 → 1.74 | 5.26 → 3.07 |
+
+The change paints simple axis-aligned PDF paths directly as rectangles. In a
+paired recording microbenchmark with 1,600 fills, median recording time fell
+from 3.49 ms to 1.28 ms. Native first-visit and dense-vector runs still had
+occasional frames over 16.67 ms. Reusing entire recorded pages and suppressing
+painting of dense pages just outside the viewport were also tried. Neither
+improved the native result consistently enough to ship.
+
+#### Studio page crossings and wheel cadence
+
+The 4 December 2026 follow-up mounted the Studio workspace as well as the
+isolated canvas. The Studio viewport was 996 × 544 logical pixels at 2× and
+60 Hz on an Apple M1 with macOS 26.2 and Flutter 3.50.1. Each Studio run drove
+108 input frames across ten interior page crossings in the same vector PDF.
+Values are medians across three runs per revision, with the prebuilt apps
+rerun in alternating order after the first pair.
+
+| Studio measurement | `226f3d8e5` | `8125d5370` |
+| --- | ---: | ---: |
+| Input frame build p95 | 15.96 ms | 5.72 ms |
+| Input frame raster p95 | 10.98 ms | 10.42 ms |
+| Input frame total span p95 | 36.57 ms | 13.19 ms |
+| Input frames with total span above 16.67 ms | 25 | 2 |
+| Observed workspace widget updates | 19 | 0 |
+| Observed canvas widget updates | 19 | 0 |
+
+PDF uses the Documents approach of keeping page changes in the viewport,
+status and navigation consumers. The toolbar updates at the first and last
+page boundaries. The viewport also reuses a bounded recording of the paper
+backdrop. Embedded toolbars and status builders still receive page changes.
+
+In the 40-pixel wheel test, per-frame displacement p95 fell from 20.35 to
+12.23 logical pixels. The median time from the final input to the final painted
+movement fell from 127 to 93 ms. The precise trackpad test retained 17 logical
+pixels per moving frame at p95. Isolated dense-vector frame total-span p95
+fell from 2.71 to 2.12 ms. First-visit scan total-span p95 varied with
+scheduling across runs. These are native frame timings for injected input on
+one test machine. They do not measure physical input timing or display scanout.
 
 ---
 

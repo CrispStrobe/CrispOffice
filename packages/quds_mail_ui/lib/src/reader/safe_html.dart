@@ -92,10 +92,6 @@ MailSafeHtml sanitizeMailHtml(String source, {required MailReadBudget budget}) {
         }
         if (tag == 'img') {
           final image = _safeImage(node);
-          if (image == null) {
-            blocked++;
-            return;
-          }
           output.write(image);
           outputBytes += image.length;
           if (outputBytes > maxSafeMailHtmlBytes) {
@@ -370,7 +366,10 @@ Map<String, String> _safeAttributes(dom.Element element) {
   return result;
 }
 
-String? _safeImage(dom.Element element) {
+final _safeImageWidth = RegExp(r'^\d{1,5}(?:\.\d{1,3})?(?:px|%)?$');
+final _safeImageHeight = RegExp(r'^\d{1,5}(?:\.\d{1,3})?(?:px)?$');
+
+String _safeImage(dom.Element element) {
   final alt = element.attributes['alt']?.trim();
   final title = element.attributes['title']?.trim();
   final output = StringBuffer('<img');
@@ -401,9 +400,52 @@ String? _safeImage(dom.Element element) {
     output.write(const HtmlEscape(HtmlEscapeMode.attribute).convert(title));
     output.write('"');
   }
+  final align = element.attributes['align']?.trim().toLowerCase();
+  if (align == 'center') output.write(' align="center"');
+  final style = _safeCss(element.attributes['style'] ?? '');
+  if (style != null) {
+    final layout = <String>[];
+    for (final declaration in style.split(';')) {
+      final colon = declaration.indexOf(':');
+      if (colon < 0) continue;
+      final name = declaration.substring(0, colon).trim().toLowerCase();
+      final value = declaration.substring(colon + 1).trim().toLowerCase();
+      switch (name) {
+        case 'width':
+        case 'max-width':
+          if (_safeImageWidth.hasMatch(value)) layout.add('$name:$value');
+        case 'height':
+          if (value == 'auto' || _safeImageHeight.hasMatch(value)) {
+            layout.add('$name:$value');
+          }
+        case 'display':
+          if (value == 'block' || value == 'inline-block') {
+            layout.add('$name:$value');
+          }
+        case 'margin-left':
+        case 'margin-right':
+          if (value == 'auto' || _safeImageWidth.hasMatch(value)) {
+            layout.add('$name:$value');
+          }
+        case 'margin':
+          final parts = value.split(RegExp(r'\s+'));
+          if (parts.length > 4 ||
+              !parts.every(
+                (part) => part == 'auto' || _safeImageWidth.hasMatch(part),
+              )) {
+            continue;
+          }
+          final right = parts.length >= 2 ? parts[1] : parts[0];
+          layout.add('margin-right:$right');
+          layout.add('margin-left:${parts.length == 4 ? parts[3] : right}');
+      }
+    }
+    if (layout.isNotEmpty) output.write(' style="${layout.join(';')}"');
+  }
   for (final name in const ['width', 'height']) {
-    final value = element.attributes[name];
-    if (value != null && _safeDimension.hasMatch(value)) {
+    final value = element.attributes[name]?.trim().toLowerCase();
+    final supported = name == 'width' ? _safeImageWidth : _safeImageHeight;
+    if (value != null && supported.hasMatch(value)) {
       output.write(' $name="');
       output.write(const HtmlEscape(HtmlEscapeMode.attribute).convert(value));
       output.write('"');

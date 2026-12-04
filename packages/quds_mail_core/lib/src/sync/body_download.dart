@@ -390,7 +390,12 @@ int? _retainedPayloadBytes(MailMessage message, MailReadBudget budget) {
       ? budget.maxBodyBytes
       : budget.maxRenderTextBytes;
   var bodyBytes = 0;
-  for (final text in [message.body.plainText, message.body.html]) {
+  final body = message.body;
+  for (final text in [
+    body.plainText,
+    body.html,
+    if (body.rtfHtml != body.html) body.rtfHtml,
+  ]) {
     if (text == null) continue;
     for (final rune in text.runes) {
       bodyBytes += rune < 0x80

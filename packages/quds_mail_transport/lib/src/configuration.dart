@@ -89,6 +89,7 @@ final class MailTransportLimits {
     this.maxPageSize = 100,
     this.maxMailboxes = 1000,
     this.maxDiscoveredUids = 10000,
+    this.boundedSyncDiscovery = false,
     this.maxUidScan,
     this.maxHeaderBytes = 256 * 1024,
     this.maxProtocolLineBytes = 64 * 1024,
@@ -102,9 +103,13 @@ final class MailTransportLimits {
   final int maxPageSize;
   final int maxMailboxes;
 
-  /// Maximum existing UIDs admitted by one remaining-sweep SEARCH response.
+  /// Maximum existing UIDs admitted by one sync SEARCH response.
   /// Numeric gaps do not consume this budget. Protocol byte limits also apply.
   final int maxDiscoveredUids;
+
+  /// Allow a sync page to checkpoint a smaller UID range, including an empty
+  /// range, so very large folders can progress within the discovery budget.
+  final bool boundedSyncDiscovery;
 
   /// Optional legacy numeric UID ceiling. Null (the default) imposes no extra
   /// numeric ceiling beyond SELECT's UIDNEXT. An old setting retains its numeric

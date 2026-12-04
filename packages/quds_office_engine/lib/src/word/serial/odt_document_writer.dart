@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../odf/odf_text.dart';
@@ -14,6 +15,10 @@ import '../model/wml_document.dart';
 import '../model/word_bookmarks.dart';
 import '../model/word_fields.dart';
 import '../model/word_notes.dart';
+import '../model/word_table.dart';
+import '../model/word_table_double_border.dart';
+import '../model/word_table_formulas.dart';
+import '../model/word_table_style_borders.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_table_borders.dart';
@@ -25,7 +30,8 @@ import 'odt_writer_zotero.dart';
 /// tables, pictures, frames, page geometry and basic headers/footers. It does
 /// not claim to preserve arbitrary imported ODF XML or every Word feature.
 /// Simple paragraph PAGE fields and bounded inline PAGE/NUMPAGES fields use
-/// native ODF fields. Other Word and Zotero fields export their visible cached
+/// native ODF fields, as do supported local table formulas. Other Word and
+/// Zotero fields export their visible cached
 /// results; their native instructions and editable metadata are not exported.
 abstract final class OdtDocumentWriter {
   /// Serializes [document] as a new ODT package.
@@ -595,6 +601,9 @@ abstract final class OdtDocumentWriter {
     w.writeNamespace('xlink', 'http://www.w3.org/1999/xlink');
     w.writeNamespace('dc', 'http://purl.org/dc/elements/1.1/');
     w.writeNamespace('meta', 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0');
+    w.writeNamespace('ooow', WordTableOdtFormulas.namespace);
+    w.writeNamespace('number', WordTableOdtFormulas.numberNamespace);
+    w.writeNamespace('crisp', odtCrispTableNamespace);
   }
 
   static void _writeBlocks(
@@ -1537,45 +1546,53 @@ abstract final class OdtDocumentWriter {
       );
     }
     final cells = _OdtTableCells(table);
-    final cellPadding = layout.zotero == null
-        ? null
-        : table.properties.cellMargin;
-    if (cellPadding != null &&
-        (!cellPadding.isFinite ||
-            cellPadding < 0 ||
-            cellPadding * 20 > 32767)) {
-      throw ArgumentError.value(
-        cellPadding,
-        'cellMargin',
-        'Editable Zotero ODT needs finite, nonnegative native cell margins.',
-      );
+    final inheritedInsets = table.properties.cellInsets;
+    if (layout.zotero != null) {
+      _validateEditableTablePadding(table, cells, inheritedInsets);
     }
-    if (cellPadding != null) {
-      _validateEditableTablePadding(table, cells, cellPadding);
-    }
-    final borders = cellPadding == null
-        ? null
-        : _OdtEditableTableBorders(table, cells);
+    final borders = _OdtTableBorderStyles(
+      table,
+      cells,
+      editable: layout.zotero != null,
+    );
     final inferredColumns = cells.columnCount - BigInt.from(table.grid.length);
-    // The explicit Zotero path retains the native grid's absolute geometry.
-    // Using the ordinary 100%-width export fallback would rescale its columns
-    // in Writer and falls outside the bounded native ODT reader's contract.
-    final zoteroWidth = layout.zotero == null
-        ? null
-        : table.grid.fold<double>(
+    final props = table.properties;
+    final fixedGrid =
+        props.fixedLayout != null &&
+        props.preferredWidthPercent == null &&
+        inferredColumns == BigInt.zero &&
+        table.grid.isNotEmpty &&
+        table.grid.every((width) => width.isFinite && width >= 0.01) &&
+        (props.alignment == WmlJustification.left ||
+            props.alignment == WmlJustification.center ||
+            props.alignment == WmlJustification.right);
+    final absoluteWidth = (layout.zotero != null || fixedGrid)
+        ? table.grid.fold<double>(
                 0,
                 (sum, width) => sum + double.parse(width.toStringAsFixed(2)),
               ) +
-              inferredColumns.toDouble() * 120;
+              inferredColumns.toDouble() * 120
+        : null;
     w.writeStartElement('table', prefix: 'table');
     w.writeAttribute('table:name', 'Table${layout.tableCount++}');
     w.writeAttribute(
       'table:style-name',
       layout.tableStyle(
         sectionStart: sectionStart,
-        width: zoteroWidth,
-        alignment: layout.zotero == null ? null : table.properties.alignment,
-        collapsingBorders: borders?.stroke != null,
+        width: absoluteWidth,
+        relativeWidth: props.preferredWidthPercent,
+        alignment: absoluteWidth != null || props.preferredWidthPercent != null
+            ? props.alignment
+            : null,
+        borderModel: borders.model,
+        cellSpacingTwips:
+            (props.cellSpacingTwips ?? props.styleCellSpacingTwips)?.clamp(
+              0,
+              32767,
+            ),
+        collapseUnspacedRows: borders.collapseUnspacedRows,
+        contentAutoFit: props.reflowsToContents,
+        rightToLeft: props.rightToLeft,
       ),
     );
     for (final width in table.grid) {
@@ -1599,26 +1616,44 @@ abstract final class OdtDocumentWriter {
       _writeOmittedCells(w, cells.columnCount);
       w.writeEndElement();
     }
+    final headers = WordTable.headerRowCount(table);
+    if (headers > 0) {
+      w.writeStartElement('table-header-rows', prefix: 'table');
+    }
+    final columns = WordTable.columnCount(table, includeOmitted: true);
+    final formulas = WordTableOdtFormulas.export(
+      table,
+      separators: layout.document.fieldNumberSeparators,
+    );
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
       w.writeStartElement('table-row', prefix: 'table');
-      if (row.height case final height?) {
-        if (layout.rowStyle(height) case final style?) {
-          w.writeAttribute('table:style-name', style);
-        }
+      if (layout.rowStyle(row) case final style?) {
+        w.writeAttribute('table:style-name', style);
       }
       _writeOmittedCells(
         w,
         BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0),
       );
+      var gridColumn = WordTable.omittedBefore(row);
       for (var index = 0; index < row.cells.length; index++) {
         final cell = row.cells[index];
         final placement = cells.rows[rowIndex][index];
+        final formula = placement.covered ? null : formulas[cell];
         w.writeStartElement(
           placement.covered ? 'covered-table-cell' : 'table-cell',
           prefix: 'table',
         );
         if (!placement.covered) {
+          if (formula != null) {
+            final style = formula.numberStyle;
+            w.writeAttribute('table:formula', 'ooow:${formula.expression}');
+            w.writeAttribute('office:value-type', style?.valueType ?? 'float');
+            if (style?.currencyCode case final currency?) {
+              w.writeAttribute('office:currency', currency);
+            }
+            w.writeAttribute('office:value', formula.cache.toString());
+          }
           if (placement.columns > 1) {
             w.writeAttribute(
               'table:number-columns-spanned',
@@ -1629,11 +1664,30 @@ abstract final class OdtDocumentWriter {
             w.writeAttribute('table:number-rows-spanned', '${placement.rows}');
           }
         }
+        final fill = WordTable.cellFill(
+          table,
+          cell,
+          rowIndex,
+          gridColumn,
+          columns,
+        );
+        gridColumn += WordTable.spanOf(cell);
+        final insets = (placement.owner?.cell ?? cell).resolveInsets(
+          inheritedInsets,
+        );
         if (layout.cellStyle(
-              cell,
-              padding: cellPadding,
-              borderStyle: borders?.styles[cell],
-              stroke: borders?.stroke,
+              fillColor: fill,
+              padding:
+                  layout.zotero != null ||
+                      (_validCellInsets(insets) &&
+                          (insets.horizontal + insets.vertical > 0))
+                  ? insets
+                  : null,
+              borders: borders.styles[cell] ?? const [],
+              numberStyle: formula?.numberStyle,
+              verticalAlignment: placement.covered
+                  ? null
+                  : cell.verticalAlignment,
             )
             case final style?) {
           w.writeAttribute('table:style-name', style);
@@ -1645,9 +1699,7 @@ abstract final class OdtDocumentWriter {
           layout.commentsAllowed = false;
         }
         try {
-          if (placement.covered &&
-              layout.zotero != null &&
-              _emptyCoveredCell(cell)) {
+          if (placement.covered && _emptyCoveredCell(cell)) {
             // Word requires empty continuation paragraphs. ODF represents the
             // same empty position with an empty covered-cell element. Keep any
             // genuinely stored content rather than silently discarding it.
@@ -1665,10 +1717,23 @@ abstract final class OdtDocumentWriter {
           layout.commentsAllowed = commentsAllowed;
         }
         w.writeEndElement();
+        final extraBorders = borders.coveredTail[cell];
+        final split = borders.coveredRuns[cell];
+        String? coveredStyle(List<_OdtBorderAttribute?>? sides) => sides == null
+            ? null
+            : layout.cellStyle(fillColor: null, borders: sides);
         _writeCoveredCells(
           w,
           placement.columns - 1,
           explicitPositions: layout.zotero != null && placement.columns <= 32,
+          middleStyle: coveredStyle(extraBorders?.middle),
+          lastStyle: coveredStyle(extraBorders?.last),
+          partition: split == null
+              ? null
+              : [
+                  for (final run in split)
+                    (length: run.length, style: coveredStyle(run.sides)),
+                ],
         );
       }
       _writeOmittedCells(
@@ -1678,6 +1743,7 @@ abstract final class OdtDocumentWriter {
             cells.rowWidths[rowIndex],
       );
       w.writeEndElement();
+      if (rowIndex + 1 == headers) w.writeEndElement();
     }
     w.writeEndElement();
   }
@@ -1685,15 +1751,14 @@ abstract final class OdtDocumentWriter {
   static void _validateEditableTablePadding(
     WmlTable table,
     _OdtTableCells cells,
-    double padding,
+    WmlTableCellInsets inherited,
   ) {
     // Check the geometry a reader receives, including two-decimal rounding.
     // A small positive native content width must not become zero on export.
     // Integer hundredths also avoid cancellation when subtracting cumulative
     // offsets, e.g. (240.02 - 240) must equal twice a 0.01 pt margin exactly.
-    final emittedPadding = BigInt.parse(
-      padding.toStringAsFixed(2).replaceFirst('.', ''),
-    );
+    BigInt hundredths(double points) =>
+        BigInt.parse(points.toStringAsFixed(2).replaceFirst('.', ''));
     final offsets = <BigInt>[BigInt.zero];
     for (final width in table.grid) {
       final emitted = BigInt.tryParse(
@@ -1718,10 +1783,18 @@ abstract final class OdtDocumentWriter {
       for (final placement in cells.rows[rowIndex]) {
         final end = column + BigInt.from(placement.columns);
         if (!placement.covered) {
+          final padding = placement.cell.resolveInsets(inherited);
+          if (!_validCellInsets(padding)) {
+            throw ArgumentError(
+              'Editable Zotero ODT needs finite, nonnegative native cell margins.',
+            );
+          }
+          final horizontal =
+              hundredths(padding.left) + hundredths(padding.right);
           final width = offset(end) - offset(column);
-          if (emittedPadding + emittedPadding >= width) {
+          if (horizontal >= width) {
             throw ArgumentError.value(
-              padding,
+              padding.horizontal,
               'cellMargin',
               'Editable Zotero ODT padding must leave positive serialized '
                   'content width in every visible cell.',
@@ -1732,6 +1805,13 @@ abstract final class OdtDocumentWriter {
       }
     }
   }
+
+  static bool _validCellInsets(WmlTableCellInsets insets) => [
+    insets.top,
+    insets.right,
+    insets.bottom,
+    insets.left,
+  ].every((side) => side.isFinite && side >= 0 && side * 20 <= 32767);
 
   static bool _emptyCoveredCell(WmlTableCell cell) => cell.blocks.every(
     (block) =>
@@ -1753,21 +1833,37 @@ abstract final class OdtDocumentWriter {
     XmlWriter w,
     int count, {
     bool explicitPositions = false,
+    String? middleStyle,
+    String? lastStyle,
+    List<({int length, String? style})>? partition,
   }) {
     if (count <= 0) return;
-    if (explicitPositions) {
-      for (var index = 0; index < count; index++) {
-        w.writeEmptyElement('covered-table-cell', prefix: 'table');
+    void positions(int length, String? style) {
+      if (length <= 0) return;
+      final runs = explicitPositions ? length : 1;
+      final repeat = explicitPositions ? 1 : length;
+      for (var run = 0; run < runs; run++) {
+        w.writeEmptyElement(
+          'covered-table-cell',
+          prefix: 'table',
+          attributes: {
+            'table:style-name': ?style,
+            if (repeat > 1) 'table:number-columns-repeated': '$repeat',
+          },
+        );
       }
-      return;
     }
-    w.writeEmptyElement(
-      'covered-table-cell',
-      prefix: 'table',
-      attributes: count == 1
-          ? null
-          : {'table:number-columns-repeated': '$count'},
-    );
+
+    if (partition != null) {
+      for (final run in partition) {
+        positions(run.length, run.style);
+      }
+    } else if (middleStyle == lastStyle) {
+      positions(count, middleStyle);
+    } else {
+      positions(count - 1, middleStyle);
+      positions(1, lastStyle);
+    }
   }
 
   static void _writeOmittedCells(XmlWriter w, BigInt count) {
@@ -1939,7 +2035,7 @@ class _OdtTableCells {
   _OdtTableCells(WmlTable table)
     : columnCount = BigInt.from(table.grid.isEmpty ? 1 : table.grid.length) {
     var previous = <(BigInt, int), _OdtTableCell>{};
-    for (final row in table.rows) {
+    for (final (rowIndex, row) in table.rows.indexed) {
       final placements = <_OdtTableCell>[];
       rows.add(placements);
       final valid =
@@ -1950,7 +2046,12 @@ class _OdtTableCells {
       var column = BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0);
       for (final cell in row.cells) {
         final span = cell.gridSpan > 0 ? cell.gridSpan : 1;
-        final placement = _OdtTableCell(span, cell);
+        final placement = _OdtTableCell(
+          span,
+          cell,
+          rowIndex,
+          placements.length,
+        );
         placements.add(placement);
         final key = (column, span);
         if (valid) {
@@ -1981,55 +2082,302 @@ class _OdtTableCells {
 }
 
 class _OdtTableCell {
-  _OdtTableCell(this.columns, this.cell);
+  _OdtTableCell(this.columns, this.cell, this.row, this.column);
 
   final int columns;
   final WmlTableCell cell;
+  final int row;
+  final int column;
   _OdtTableCell? owner;
   int rows = 1;
   bool covered = false;
 }
 
-/// Preserve the native common stroke and physical side masks. Covered-cell
-/// overrides must agree with their visible merged owner. Each nested table
-/// creates its own plan; unknown colors or nonportable widths refuse before
-/// the export returns any bytes.
-final class _OdtEditableTableBorders {
-  _OdtEditableTableBorders(WmlTable table, _OdtTableCells placements) {
-    List<bool> sides(WmlTableCell cell) => [
-      cell.borderTop ?? table.properties.borders,
-      cell.borderRight ?? table.properties.borders,
-      cell.borderBottom ?? table.properties.borders,
-      cell.borderLeft ?? table.properties.borders,
-    ];
+typedef _OdtBorderAttribute = ({String border, String? lineWidths});
+typedef _OdtCoveredBorderRun = ({int length, List<_OdtBorderAttribute?> sides});
+
+/// The visible stroke and explicit off state on each physical cell side.
+final class _OdtTableBorderStyles {
+  _OdtTableBorderStyles(
+    WmlTable table,
+    _OdtTableCells placements, {
+    required bool editable,
+  }) {
+    final props = table.properties;
+    late final inherited = _stroke(
+      props.borderWidth,
+      props.borderColor,
+      props.borderStyle,
+      editable,
+    );
+    late final inheritedSides = List<_OdtBorderAttribute?>.filled(
+      OdtTableBorder.edges.length,
+      props.borders ? inherited : null,
+    );
+    _OdtBorderAttribute explicitStroke(WmlCellBorder? ink) => ink == null
+        ? inherited
+        : _stroke(
+            ink.width ?? props.borderWidth,
+            ink.color ?? props.borderColor,
+            ink.style,
+            editable,
+          );
+    List<_OdtBorderAttribute?> cellSides(
+      WmlTableCell cell,
+      List<_OdtBorderAttribute?> defaults,
+      Map<WmlCellEdge, WmlCellBorder> styled,
+    ) {
+      if (styled.isEmpty &&
+          cell.borderTop == null &&
+          cell.borderRight == null &&
+          cell.borderBottom == null &&
+          cell.borderLeft == null) {
+        return defaults;
+      }
+      final flags = [
+        cell.borderTop,
+        cell.borderRight,
+        cell.borderBottom,
+        cell.borderLeft,
+      ];
+      return [
+        for (final (index, edge) in OdtTableBorder.edges.indexed)
+          switch (WordTableBorderCascade.visible(styled[edge]) ??
+              flags[index]) {
+            false => _off,
+            null => defaults[index],
+            true => explicitStroke(styled[edge] ?? cell.borders[edge]),
+          },
+      ];
+    }
+
+    bool isTerminal(_OdtTableCell placement, _OdtTableCell owner) =>
+        placement.row == owner.row + owner.rows - 1;
     var visible = false;
+    final borderCascade = WordTableBorderCascade(table);
+    final spaced = table.rows.any(
+      (row) => WordTable.cellSpacingTwips(table, row: row) != 0,
+    );
+    final projectConditional = !editable && borderCascade.active;
+    final continuationStyles =
+        <WmlTableCell, Map<WmlCellEdge, WmlCellBorder>>{};
+    final terminalStyle = <WmlTableCell, WmlCellBorder>{};
+    if (borderCascade.active) {
+      for (final row in placements.rows) {
+        for (final placement in row) {
+          final owner = placement.owner;
+          if (owner == null) continue;
+          final resolved = borderCascade.continuationAt(
+            placement.row,
+            placement.column,
+            originRow: owner.row,
+            originColumn: owner.column,
+            terminal: isTerminal(placement, owner),
+          );
+          if (resolved.isEmpty) continue;
+          continuationStyles[placement.cell] = resolved;
+          // A uniform ODF bottom stroke belongs on the spanning owner.
+          if (resolved[WmlCellEdge.bottom] case final bottom?) {
+            terminalStyle[owner.cell] = bottom;
+          }
+        }
+      }
+    }
+
     for (final row in placements.rows) {
       for (final placement in row) {
-        final flags = sides(placement.cell);
-        if (placement.owner case final owner?) {
-          final ownerFlags = sides(owner.cell);
-          for (var edge = 0; edge < 4; edge++) {
-            if (flags[edge] != ownerFlags[edge]) {
+        final cell = placement.cell;
+        final owner = placement.owner;
+        final defaults = owner == null
+            ? inheritedSides
+            : styles[owner.cell] ??
+                  cellSides(owner.cell, inheritedSides, const {});
+        final terminal = owner != null && isTerminal(placement, owner);
+        var styled = owner == null
+            ? borderCascade.at(placement.row, placement.column)
+            : continuationStyles[cell] ?? const <WmlCellEdge, WmlCellBorder>{};
+        if (terminalStyle[cell] case final bottom?) {
+          styled = {...styled, WmlCellEdge.bottom: bottom};
+        }
+        var sides = cellSides(cell, defaults, styled);
+        final terminalEdge = owner == null ? placement.rows == 1 : terminal;
+        List<WordTableBorderSection> sections(bool top) {
+          if (placement.columns < 2 || (top ? owner != null : !terminalEdge)) {
+            return const [];
+          }
+          final authored = top
+              ? cell.topBorderSections
+              : cell.bottomBorderSections;
+          if (authored.isNotEmpty) return authored;
+          if (!projectConditional) return const [];
+          if (!top &&
+              owner != null &&
+              owner.cell.borderBottom != null &&
+              owner.cell.borders[WmlCellEdge.bottom]?.style != 'none') {
+            return const [];
+          }
+          return borderCascade.horizontalSections(
+            placement.row,
+            placement.column,
+            top: top,
+          );
+        }
+
+        final topSections = sections(true);
+        final bottomSections = sections(false);
+        if (topSections.isNotEmpty || bottomSections.isNotEmpty) {
+          if (editable) {
+            throw UnsupportedError(
+              'Editable ODT cannot carry split border strokes through DOCX.',
+            );
+          }
+          final tailSide = props.rightToLeft ? 3 : 1;
+          final tail =
+              owner != null &&
+                  (sides[tailSide] ?? _off) != (defaults[tailSide] ?? _off)
+              ? sides[tailSide]
+              : null;
+          _OdtBorderAttribute stroke(WmlCellBorder? ink, bool top) {
+            final visible =
+                WordTableBorderCascade.visible(ink) ??
+                (top ? cell.borderTop : cell.borderBottom) ??
+                props.borders;
+            return visible
+                ? explicitStroke(
+                    ink ??
+                        cell.borders[top
+                            ? WmlCellEdge.top
+                            : WmlCellEdge.bottom],
+                  )
+                : _off;
+          }
+
+          final runs = <_OdtCoveredBorderRun>[];
+          var topIndex = 0;
+          var bottomIndex = 0;
+          var start = 0;
+          final tailStart = placement.columns - 1;
+          while (start < placement.columns) {
+            final top = topSections.isEmpty ? null : topSections[topIndex];
+            final bottom = bottomSections.isEmpty
+                ? null
+                : bottomSections[bottomIndex];
+            var end = math.min(
+              top?.end ?? placement.columns,
+              bottom?.end ?? placement.columns,
+            );
+            if (tail != null && start < tailStart) {
+              end = math.min(end, tailStart);
+            }
+            final topStroke = top == null ? null : stroke(top.border, true);
+            final bottomStroke = bottom == null
+                ? null
+                : stroke(bottom.border, false);
+            final coveredStart = math.max(start, 1);
+            if (end > coveredStart) {
+              runs.add((
+                length: end - coveredStart,
+                sides: [topStroke, null, bottomStroke, null]
+                  ..[tailSide] = start == tailStart ? tail : null,
+              ));
+            }
+            visible |=
+                topStroke != null && topStroke != _off ||
+                bottomStroke != null && bottomStroke != _off;
+            if (top?.end == end) topIndex++;
+            if (bottom?.end == end) bottomIndex++;
+            start = end;
+          }
+          coveredRuns[cell] = runs;
+          sides = List<_OdtBorderAttribute?>.of(sides);
+          if (topSections.isNotEmpty) {
+            sides[0] = stroke(topSections.first.border, true);
+          }
+          if (bottomSections.isNotEmpty) {
+            sides[2] = stroke(bottomSections.first.border, false);
+          }
+          if (owner != null) sides[tailSide] = defaults[tailSide];
+        } else if (owner != null) {
+          bool differs(int index) =>
+              (sides[index] ?? _off) != (defaults[index] ?? _off);
+          for (final (index, edge) in OdtTableBorder.edges.indexed) {
+            if (editable &&
+                differs(index) &&
+                !OdtTableBorder.canOverrideCoveredEdge(
+                  edge,
+                  terminal: terminal,
+                )) {
               throw UnsupportedError(
-                'Editable ODT covered-cell borders differ from their owner.',
+                'Editable ODT cannot preserve this covered-cell border.',
               );
             }
           }
+          if (placement.columns > 1) {
+            final tailSide = props.rightToLeft ? 3 : 1;
+            final tail = differs(tailSide) ? sides[tailSide] : null;
+            final bottom = terminal && differs(2) ? sides[2] : null;
+            if (tail != null || bottom != null) {
+              coveredTail[cell] = (
+                middle: bottom == null ? null : [null, null, bottom, null],
+                last: [null, null, bottom, null]..[tailSide] = tail,
+              );
+              visible |= [
+                tail,
+                bottom,
+              ].any((stroke) => stroke != null && stroke != _off);
+              // The first covered position owns the logical leading side.
+              sides = List<_OdtBorderAttribute?>.of(sides)
+                ..[tailSide] = defaults[tailSide];
+            }
+          }
         }
-        visible |= flags.any((flag) => flag);
-        styles[placement.cell] = flags;
+        visible |= sides.any((side) => side != null && side != _off);
+        if (sides.any((side) => side != null)) styles[cell] = sides;
       }
     }
-    if (visible) {
-      stroke = OdtTableBorder(
-        table.properties.borderWidth,
-        table.properties.borderColor ?? '000000',
+    model = props.separateCellBorders || spaced
+        ? 'separating'
+        : visible
+        ? 'collapsing'
+        : null;
+    collapseUnspacedRows = spaced && !props.separateCellBorders;
+  }
+
+  static const _OdtBorderAttribute _off = (border: 'none', lineWidths: null);
+
+  static _OdtBorderAttribute _stroke(
+    double width,
+    String? color,
+    String pattern,
+    bool editable,
+  ) {
+    try {
+      final doubleLine = WordTableDoubleBorder.forStyle(pattern);
+      final stroke = OdtTableBorder(
+        width,
+        color ?? '000000',
+        pattern: doubleLine != null
+            ? 'double'
+            : OdtTableBorder.fromNativePattern(pattern),
+        doubleLine: doubleLine ?? WordTableDoubleBorder.equal,
+        exactNativeWidth: editable,
       );
+      return (border: stroke.odf, lineWidths: stroke.odfLineWidths);
+    } on UnsupportedError {
+      if (editable) rethrow;
+      return (border: '0.5pt solid #000000', lineWidths: null);
     }
   }
 
-  OdtTableBorder? stroke;
-  final styles = Map<WmlTableCell, List<bool>>.identity();
+  late final String? model;
+  late final bool collapseUnspacedRows;
+  final styles = Map<WmlTableCell, List<_OdtBorderAttribute?>>.identity();
+  final coveredRuns = Map<WmlTableCell, List<_OdtCoveredBorderRun>>.identity();
+  final coveredTail =
+      Map<
+        WmlTableCell,
+        ({List<_OdtBorderAttribute?>? middle, List<_OdtBorderAttribute?> last})
+      >.identity();
 }
 
 class _OdtNoteRecord {
@@ -2380,7 +2728,8 @@ class _OdtLayout {
   final Map<String, String> _paragraphStyles = <String, String>{};
   final Map<String, String> _columnStyles = <String, String>{};
   final Map<String, String> _cellStyles = <String, String>{};
-  final Map<String, String> _rowStyles = <String, String>{};
+  final _numberStyles = <OdtFormulaNumberStyle, String>{};
+  final _rowStyles = <(String?, bool, bool, int?), String>{};
   final Map<(String?, String, String, String), String> _listStyles = {};
   late final _listDefinitions = _OdtListDefinitions(document);
   var _listCounters = <int, List<BigInt?>>{};
@@ -2679,8 +3028,13 @@ class _OdtLayout {
   String tableStyle({
     _OdtSectionStart? sectionStart,
     double? width,
+    double? relativeWidth,
     WmlJustification? alignment,
-    bool collapsingBorders = false,
+    String? borderModel,
+    int? cellSpacingTwips,
+    bool collapseUnspacedRows = false,
+    bool contentAutoFit = false,
+    bool rightToLeft = false,
   }) {
     final name = 'Tab${tableCount + 1}';
     String styleXml() {
@@ -2694,15 +3048,19 @@ class _OdtLayout {
           ? _paragraphDecimal(width)
           : null;
       buffer.write('><style:table-properties');
-      buffer.write(
-        absoluteWidth == null
-            ? ' style:rel-width="100%"'
-            : ' style:width="${absoluteWidth}pt"',
-      );
+      if (absoluteWidth != null) {
+        buffer.write(' style:width="${absoluteWidth}pt"');
+      }
+      if (relativeWidth != null || absoluteWidth == null) {
+        final percent = relativeWidth == null
+            ? '100'
+            : _paragraphDecimal(relativeWidth.clamp(0.02, 100));
+        buffer.write(' style:rel-width="$percent%"');
+      }
       // ODF 1.3 section 20.414 gives `margins` a fill-width meaning. Keeping
       // it beside an absolute width makes Writer rescale the native columns.
-      // The explicit editable path supplies its physical model alignment;
-      // ordinary cached-text exports retain their established fill behavior.
+      // An absolute grid and a relative-width preference both carry their
+      // physical alignment. The default table still fills the story width.
       final align = switch (alignment) {
         null => 'margins',
         WmlJustification.left => 'left',
@@ -2713,8 +3071,18 @@ class _OdtLayout {
         ),
       };
       buffer.write(' table:align="$align"');
-      if (collapsingBorders) {
-        buffer.write(' table:border-model="collapsing"');
+      if (rightToLeft) buffer.write(' style:writing-mode="rl-tb"');
+      if (borderModel != null) {
+        buffer.write(' table:border-model="$borderModel"');
+      }
+      if (cellSpacingTwips != null) {
+        buffer.write(' crisp:$odtCellSpacingTwips="$cellSpacingTwips"');
+      }
+      if (collapseUnspacedRows) {
+        buffer.write(' crisp:$odtCollapseUnspacedRows="true"');
+      }
+      if (contentAutoFit) {
+        buffer.write(' crisp:$odtContentAutoFit="true"');
       }
       if (sectionStart?.breakBefore == true) {
         buffer.write(' fo:break-before="page"');
@@ -2950,62 +3318,109 @@ class _OdtLayout {
     );
   }
 
-  String? cellStyle(
-    WmlTableCell cell, {
-    double? padding,
-    List<bool>? borderStyle,
-    OdtTableBorder? stroke,
+  String _numberStyle(OdtFormulaNumberStyle style) =>
+      _numberStyles.putIfAbsent(style, () {
+        final name = 'FormulaNumber${_numberStyles.length + 1}';
+        final w = XmlWriter();
+        w.writeStartElement(style.styleElement, prefix: 'number');
+        w.writeAttribute('style:name', name);
+        w.writeAttribute('number:language', style.decimalComma ? 'de' : 'en');
+        w.writeAttribute('number:country', style.decimalComma ? 'DE' : 'US');
+        w.writeEmptyElement(
+          'number',
+          prefix: 'number',
+          attributes: {
+            'number:decimal-places': '${style.decimalPlaces}',
+            'number:min-decimal-places': '${style.decimalPlaces}',
+            'number:min-integer-digits': '${style.integerDigits}',
+            if (style.grouped) 'number:grouping': 'true',
+          },
+        );
+        if (style.valueType == 'percentage') {
+          w.writeStartElement('text', prefix: 'number');
+          w.writeText(style.suffix);
+          w.writeEndElement();
+        } else if (style.currencyCode != null) {
+          if (style.suffix.startsWith(' ')) {
+            w.writeStartElement('text', prefix: 'number');
+            w.writeText(' ');
+            w.writeEndElement();
+          }
+          w.writeStartElement('currency-symbol', prefix: 'number');
+          w.writeText(style.suffix.trim());
+          w.writeEndElement();
+        }
+        w.writeEndElement();
+        _styleBuffers.add(w.toXml());
+        return name;
+      });
+
+  String? cellStyle({
+    required String? fillColor,
+    required List<_OdtBorderAttribute?> borders,
+    WmlTableCellInsets? padding,
+    OdtFormulaNumberStyle? numberStyle,
+    WmlCellVerticalAlignment? verticalAlignment,
   }) {
-    final fill = _rgbColor(cell.fillColor);
-    final rawBorders = [
-      cell.borderTop,
-      cell.borderRight,
-      cell.borderBottom,
-      cell.borderLeft,
-    ];
-    final borders =
-        borderStyle ??
-        [
-          cell.borderTop == true,
-          cell.borderRight == true,
-          cell.borderBottom == true,
-          cell.borderLeft == true,
-        ];
-    if (fill == null && padding == null && !borders.any((enabled) => enabled)) {
+    final fill = _rgbColor(fillColor);
+    if (numberStyle == null &&
+        fill == null &&
+        padding == null &&
+        verticalAlignment == null &&
+        borders.isEmpty) {
       return null;
     }
     final paddingText = padding == null
         ? null
-        : _paragraphDecimal(padding == 0 ? 0 : padding);
+        : [
+            padding.top,
+            padding.right,
+            padding.bottom,
+            padding.left,
+          ].map((side) => _paragraphDecimal(side == 0 ? 0 : side)!).toList();
+    final format = numberStyle == null ? null : _numberStyle(numberStyle);
+    final alignment = switch (verticalAlignment) {
+      WmlCellVerticalAlignment.center => 'middle',
+      _ => verticalAlignment?.name,
+    };
     final key = jsonEncode([
       fill,
       paddingText,
-      ...borders,
-      stroke?.odf,
-      if (borderStyle != null && stroke == null) rawBorders,
+      format,
+      alignment,
+      for (final side in borders)
+        side == null ? null : [side.border, side.lineWidths],
     ]);
     return _cellStyles.putIfAbsent(key, () {
       final name = 'Ce${_cellStyles.length + 1}';
       final buffer = StringBuffer(
-        '<style:style style:name="$name" style:family="table-cell">'
+        '<style:style style:name="$name" style:family="table-cell"'
+        '${format == null ? '' : ' style:data-style-name="$format"'}>'
         '<style:table-cell-properties',
       );
       if (fill != null) {
         buffer.write(' fo:background-color="#$fill"');
       }
       if (paddingText != null) {
-        buffer.write(' fo:padding="${paddingText}pt"');
+        final first = paddingText.first;
+        if (paddingText.every((side) => side == first)) {
+          buffer.write(' fo:padding="${first}pt"');
+        } else {
+          const sides = ['top', 'right', 'bottom', 'left'];
+          for (final (index, side) in sides.indexed) {
+            buffer.write(' fo:padding-$side="${paddingText[index]}pt"');
+          }
+        }
       }
-      const names = ['top', 'right', 'bottom', 'left'];
-      for (var side = 0; side < 4; side++) {
-        if (borderStyle != null && stroke != null) {
-          buffer.write(
-            ' fo:border-${names[side]}="${borders[side] ? stroke.odf : 'none'}"',
-          );
-        } else if (borders[side]) {
-          buffer.write(' fo:border-${names[side]}="0.5pt solid #000000"');
-        } else if (borderStyle != null && rawBorders[side] == false) {
-          buffer.write(' fo:border-${names[side]}="none"');
+      if (alignment != null) {
+        buffer.write(' style:vertical-align="$alignment"');
+      }
+      for (final (index, stroke) in borders.indexed) {
+        if (stroke == null) continue;
+        final side = OdtTableBorder.edges[index].name;
+        buffer.write(' fo:border-$side="${stroke.border}"');
+        if (stroke.lineWidths case final widths?) {
+          buffer.write(' style:border-line-width-$side="$widths"');
         }
       }
       buffer.write('/></style:style>');
@@ -3014,16 +3429,25 @@ class _OdtLayout {
     });
   }
 
-  String? rowStyle(double height) {
-    final key = _paragraphDecimal(height == 0 ? 0 : height);
-    if (height < 0 || key == null) return null;
+  String? rowStyle(WmlTableRow row) {
+    final height = row.height;
+    final value = height == null || height < 0
+        ? null
+        : _paragraphDecimal(height == 0 ? 0 : height);
+    final spacing = (row.cellSpacingTwips ?? row.tableSpacingExceptionTwips)
+        ?.clamp(0, 32767);
+    if (value == null && !row.cantSplit && spacing == null) return null;
+    final exact = row.exactHeight != null && value != null;
+    final key = (value, exact, row.cantSplit, spacing);
     return _rowStyles.putIfAbsent(key, () {
       final name = 'Ro${_rowStyles.length + 1}';
+      final heightProperty = exact ? 'row-height' : 'min-row-height';
       _styleBuffers.add(
         '<style:style style:name="$name" style:family="table-row">'
-        // The shared model and DOCX writer treat row height as a minimum.
-        // Fixed ODF row heights would clip content that needs a taller row.
-        '<style:table-row-properties style:min-row-height="${key}pt"/>'
+        '<style:table-row-properties'
+        '${value == null ? '' : ' style:$heightProperty="${value}pt"'}'
+        '${row.cantSplit ? ' fo:keep-together="always"' : ''}'
+        '${spacing == null ? '' : ' crisp:$odtCellSpacingTwips="$spacing"'}/>'
         '</style:style>',
       );
       return name;

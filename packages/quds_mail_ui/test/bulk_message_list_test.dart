@@ -455,7 +455,7 @@ void main() {
       );
       _expectSelected(tester, 0);
       expect(
-        tester.widget<TextButton>(_key('mail-list-clear-selection')).onPressed,
+        tester.widget<IconButton>(_key('mail-list-clear-selection')).onPressed,
         isNull,
       );
     },

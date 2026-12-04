@@ -29,6 +29,8 @@ import 'studio_task_editor.dart';
 import 'studio_strings.dart';
 import 'studio_device_tasks.dart';
 import 'studio_ews_credentials.dart';
+import 'studio_mail_local_accounts.dart';
+import 'studio_organizer_exchange.dart';
 import 'studio_productivity_accounts.dart';
 
 Widget buildStudioTasks(
@@ -46,6 +48,7 @@ Widget buildStudioTasks(
   onClose: close,
   chromeBuilder: chromeBuilder,
   openConnections: openConnections,
+  mailAccountStore: NativeStudioMailLocalAccountStore.instance,
   compactRibbon: compactRibbon,
   showCommandLabels: showCommandLabels,
   showGroupLabels: showGroupLabels,
@@ -96,6 +99,7 @@ final class StudioTasksPage extends StatefulWidget {
     required this.title,
     this.openDatabase,
     this.credentialStorage,
+    this.mailAccountStore,
     this.openDavClient,
     this.openEwsProvider,
     this.onClose,
@@ -117,6 +121,7 @@ final class StudioTasksPage extends StatefulWidget {
   final StudioLanguage language;
   final Future<Database> Function()? openDatabase;
   final StudioCredentialStorage? credentialStorage;
+  final StudioMailLocalAccountStore? mailAccountStore;
   final http.Client Function()? openDavClient;
   final EwsTaskProvider Function(
     TaskAccountId account,
@@ -162,6 +167,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     WidgetsBinding.instance.addObserver(this);
     _credentialStorage.addListener(_credentialsChanged);
     studioProductivityAccountChanges.addListener(_accountServicesChanged);
+    studioOrganizerExchangeChanges.addListener(_accountServicesChanged);
     studioDeviceTaskChanges.addListener(_deviceTasksChanged);
     _run(_initialize);
     _timer = Timer.periodic(
@@ -180,6 +186,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     WidgetsBinding.instance.removeObserver(this);
     _credentialStorage.removeListener(_credentialsChanged);
     studioProductivityAccountChanges.removeListener(_accountServicesChanged);
+    studioOrganizerExchangeChanges.removeListener(_accountServicesChanged);
     studioDeviceTaskChanges.removeListener(_deviceTasksChanged);
     _timer?.cancel();
     _closeConnection?.call();
@@ -227,22 +234,59 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     await _restore();
   }
 
+  Map<TaskAccountId, StudioOrganizerExchangeRoute> _mailExchange = {};
+  bool _usingDeviceAccount = false;
+
+  Future<void> _readCatalog(
+    SecureStorage vault,
+    StudioTaskAccountCatalog catalog,
+  ) async {
+    final exchange = await loadStudioOrganizerExchange(
+      _credentialStorage,
+      catalog,
+      directory: widget.mailAccountStore,
+    );
+    if (!mounted ||
+        !identical(vault, _vault) ||
+        _vaultRevision != _credentialStorage.revision)
+      return;
+    _mailExchange = exchange;
+    _records
+      ..clear()
+      ..addAll(catalog.records)
+      ..addEntries(
+        exchange.entries.map(
+          (entry) => MapEntry(entry.key, entry.value.taskRecord),
+        ),
+      );
+    await _readAccountServices(vault);
+  }
+
   Future<void> _restore() async {
     final vault = _vault = await _credentialStorage.storage;
     _vaultRevision = _credentialStorage.revision;
     final catalog = await StudioTaskAccountCatalog.load(vault);
     if (!mounted || _vaultRevision != _credentialStorage.revision) return;
-    _records.addAll(catalog.records);
-    await _readAccountServices(vault);
+    await _readCatalog(vault, catalog);
+    if (!mounted || !identical(_vault, vault)) return;
     if (catalog.fromLegacy) {
       await _saveCatalog(vault, _records, catalog.active);
       await vault.delete(studioTasksLegacyKey);
     }
-    final active = catalog.active;
-    final selected = _taskAccounts.contains(active)
-        ? active
-        : _taskAccounts.firstOrNull;
+    final selected = await _preferredAccount(catalog.active);
     if (selected != null) await _openSaved(selected, vault);
+  }
+
+  Future<TaskAccountId?> _preferredAccount(TaskAccountId? saved) async {
+    final preference = await studioOrganizerDefault(
+      StudioProductivityService.tasks,
+    );
+    return _taskAccounts
+            .where(
+              (account) => studioOrganizerTaskPreference(account) == preference,
+            )
+            .firstOrNull ??
+        (_taskAccounts.contains(saved) ? saved : _taskAccounts.firstOrNull);
   }
 
   Future<void> _readAccountServices(SecureStorage vault) async {
@@ -274,13 +318,10 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
       if (vault == null) return;
       final catalog = await StudioTaskAccountCatalog.load(vault);
       if (!mounted || !identical(_vault, vault)) return;
-      _records
-        ..clear()
-        ..addAll(catalog.records);
-      await _readAccountServices(vault);
+      await _readCatalog(vault, catalog);
       if (!mounted || !identical(_vault, vault)) return;
       final lease = _syncLease;
-      if (_taskAccounts.contains(lease?.account)) return;
+      if (_usingDeviceAccount || _taskAccounts.contains(lease?.account)) return;
       _closeConnection?.call();
       _closeConnection = null;
       if (lease != null) _store?.disconnect(lease);
@@ -288,9 +329,8 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
       _syncLease = null;
       _lists = [];
       _selected = studioDeviceTaskList.id;
-      if (_taskAccounts.firstOrNull case final account?) {
-        await _openSaved(account, vault);
-      }
+      final account = await _preferredAccount(catalog.active);
+      if (account != null) await _openSaved(account, vault);
     });
   }
 
@@ -302,7 +342,10 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     studioTasksAccountsKey,
     jsonEncode({
       'active': active == null ? null : [active.provider, active.value],
-      'accounts': accounts.values.toList(),
+      'accounts': [
+        for (final entry in accounts.entries)
+          if (!_mailExchange.containsKey(entry.key)) entry.value,
+      ],
     }),
   );
 
@@ -342,9 +385,23 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
   void _switchSaved(TaskAccountId? account) => _run(() async {
     final vault = _vault;
     if (account == null ||
-        !_taskAccounts.contains(account) ||
+        (account != studioDeviceTaskList.id.account &&
+            !_taskAccounts.contains(account)) ||
         account == _syncLease?.account ||
         vault == null) {
+      return;
+    }
+    _usingDeviceAccount = account == studioDeviceTaskList.id.account;
+    if (_usingDeviceAccount) {
+      final lease = _syncLease;
+      if (lease != null) _store?.disconnect(lease);
+      _closeConnection?.call();
+      _closeConnection = null;
+      _record = null;
+      _syncLease = null;
+      _lists = [];
+      _selected = studioDeviceTaskList.id;
+      _reload();
       return;
     }
     await _saveCatalog(vault, _records, account);
@@ -446,19 +503,26 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     final session = MailAccountSession(mail);
     _closeConnection = session.dispose;
     final reference = MailCredentialReference(account: mail, key: 'ews-tasks');
-    final configuration = MailEwsConfiguration(
-      account: mail,
-      endpoint: Uri.parse(record['url'] as String),
-      username: record['login'] as String,
-      domain: record['domain'] as String,
-      credential: reference,
-      mailboxAddress: record['mailbox'] as String?,
-    );
-    final credentials = StudioEwsCredentials(reference, () {
+    final route = _mailExchange[account];
+    final configuration =
+        route?.configuration(reference) ??
+        MailEwsConfiguration(
+          account: mail,
+          endpoint: Uri.parse(record['url'] as String),
+          username: record['login'] as String,
+          domain: record['domain'] as String,
+          credential: reference,
+          mailboxAddress: record['mailbox'] as String?,
+        );
+    final credentials = StudioEwsCredentials(reference, () async {
       if (session.isDisposed || _vaultRevision != _credentialStorage.revision) {
         return null;
       }
-      return record['secret'] as String;
+      if (route == null) return record['secret'] as String;
+      final password = await route.readPassword();
+      return session.isDisposed || _vaultRevision != _credentialStorage.revision
+          ? null
+          : password;
     });
     final reader =
         widget.openEwsProvider?.call(account, configuration, credentials) ??
@@ -689,6 +753,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     _record = null;
     _records.clear();
     _taskAccounts.clear();
+    _mailExchange = {};
     _vault = null;
     _vaultRevision = null;
     _syncLease = null;
@@ -798,7 +863,10 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
   void _disconnect() => _run(() async {
     final lease = _syncLease;
     final vault = _vault;
-    if (lease == null || vault == null) return;
+    if (lease == null ||
+        vault == null ||
+        _mailExchange.containsKey(lease.account))
+      return;
     final updated = {..._records}..remove(lease.account);
     final next = _taskAccounts
         .where((account) => account != lease.account)
@@ -1199,7 +1267,8 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
                   onPressed: export,
                   icon: const Icon(Icons.file_download_outlined),
                 ),
-                if (connected)
+                if (connected &&
+                    !_mailExchange.containsKey(_syncLease?.account))
                   TextButton(
                     onPressed: busy ? null : _disconnect,
                     child: Text(_label('Disconnect')),
@@ -1250,7 +1319,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
                 spacing: 12,
                 children: [
                   _listSelector(busy),
-                  if (_taskAccounts.length > 1) _accountSelector(busy),
+                  if (_taskAccounts.isNotEmpty) _accountSelector(busy),
                 ],
               ),
             ),
@@ -1355,9 +1424,16 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
       message: _label('Task account'),
       child: DropdownButton<TaskAccountId>(
         isExpanded: true,
-        value: _syncLease?.account,
+        key: const ValueKey('studio-task-account-menu'),
+        value: _taskAccounts.contains(_syncLease?.account)
+            ? _syncLease?.account
+            : studioDeviceTaskList.id.account,
         onChanged: busy ? null : _switchSaved,
         items: [
+          DropdownMenuItem(
+            value: studioDeviceTaskList.id.account,
+            child: Text(_label('On this device')),
+          ),
           for (final entry in _records.entries)
             if (_taskAccounts.contains(entry.key))
               DropdownMenuItem(
@@ -1410,7 +1486,6 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
                     id: 'task-actions',
                     title: _label('Tasks'),
                     children: [
-                      _listSelector(busy),
                       command(
                         Icons.add_task,
                         'Add task',
@@ -1418,6 +1493,7 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
                             ? null
                             : () => _edit(null),
                       ),
+                      _listSelector(busy),
                       command(
                         Icons.file_download_outlined,
                         studioProductivityExportLabel,
@@ -1430,14 +1506,11 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
                     id: 'task-connection',
                     title: _label('Accounts'),
                     children: [
-                      if (widget.openConnections != null)
-                        command(
-                          Icons.settings_outlined,
-                          'Connections',
-                          widget.openConnections,
-                        ),
-                      if (_taskAccounts.length > 1) _accountSelector(busy),
-                      if (connected)
+                      if (widget.openConnections case final open?)
+                        command(Icons.settings_outlined, 'Connections', open),
+                      if (_taskAccounts.isNotEmpty) _accountSelector(busy),
+                      if (connected &&
+                          !_mailExchange.containsKey(_syncLease?.account))
                         command(
                           Icons.link_off,
                           'Disconnect',

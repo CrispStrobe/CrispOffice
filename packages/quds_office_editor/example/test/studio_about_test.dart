@@ -68,6 +68,7 @@ void main() {
   }
 
   group('version', () {
+    const buildIdKey = ValueKey<String>('studio-about-build-id');
     String versionText(WidgetTester tester) => tester
         .widget<SelectableText>(
           find.byKey(const ValueKey<String>('studio-about-version')),
@@ -83,7 +84,11 @@ void main() {
           home: Scaffold(
             body: StudioAboutDialog(
               strings: strings,
-              version: const StudioAppVersion('2.3.4', '567'),
+              version: const StudioAppVersion(
+                '2.3.4',
+                '567',
+                revision: 'a1b2c3d4e5f6',
+              ),
               versionLoader: () async {
                 loads++;
                 return const StudioAppVersion('9.9.9', '9');
@@ -93,7 +98,11 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(versionText(tester), 'Version 2.3.4 (567)');
+      expect(versionText(tester), 'Version 2.3.4');
+      expect(
+        tester.widget<SelectableText>(find.byKey(buildIdKey)).data,
+        'Build ID 567 (a1b2c3d4e5f6)',
+      );
       expect(find.textContaining('1.0.0'), findsNothing);
       expect(loads, 0);
 
@@ -122,7 +131,11 @@ void main() {
       );
       expect(versionText(tester), isEmpty);
       await tester.pump();
-      expect(versionText(tester), 'Version 1.4.0 (12)');
+      expect(versionText(tester), 'Version 1.4.0');
+      expect(
+        tester.widget<SelectableText>(find.byKey(buildIdKey)).data,
+        'Build-ID 12',
+      );
     });
 
     testWidgets('an unavailable bundle version shows no made-up number', (
@@ -142,6 +155,7 @@ void main() {
       );
       await tester.pump();
       expect(versionText(tester), isEmpty);
+      expect(find.byKey(buildIdKey), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -149,6 +163,7 @@ void main() {
       expect(const StudioAppVersion('1.2.0', '').label, '1.2.0');
       expect(const StudioAppVersion('1.2.0', '1.2.0').label, '1.2.0');
       expect(const StudioAppVersion('1.2.0', '7').label, '1.2.0 (7)');
+      expect(const StudioAppVersion('1.2.0', '1.2.0').buildId, '1.2.0');
     });
   });
 

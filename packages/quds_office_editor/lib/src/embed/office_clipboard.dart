@@ -2,12 +2,12 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
+import 'package:quds_office_engine/quds_word_rtf.dart' show readWordRtf;
 import 'package:super_clipboard/super_clipboard.dart';
 
 import 'word_docx_clipboard.dart';
 import 'word_html_clipboard.dart';
 import 'word_image_import.dart';
-import 'word_rtf_clipboard.dart';
 
 /// How pasted content is applied, matching Office paste options.
 enum OfficePasteMode {
@@ -107,7 +107,7 @@ class OfficeClipboardPayload {
     }
     if (!_hasClipboardText(blocks) && rtf != null) {
       try {
-        blocks = readWordClipboardRtf(rtf);
+        blocks = readWordRtf(rtf);
       } on Exception {
         // The plain representation remains available.
       }

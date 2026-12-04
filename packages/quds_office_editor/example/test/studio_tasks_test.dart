@@ -13,11 +13,67 @@ import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_device_tasks.dart';
 import 'package:quds_office_studio/studio_tasks.dart';
+import 'package:quds_office_studio/studio_mail_draft_store.dart';
+import 'package:quds_office_studio/studio_organizer_exchange.dart';
+import 'package:quds_office_studio/studio_productivity_accounts.dart';
 import 'package:quds_office_studio/studio_chrome.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'Tasks opens the connected Mail Exchange account and keeps device scope available',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final vault = InMemorySecureStorage();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => vault,
+      );
+      addTearDown(storage.dispose);
+      final identity = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://exchange.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['WORK', 'user']),
+        sender: 'work@example.test',
+      );
+      final route = StudioOrganizerExchangeRoute(
+        identity,
+        'user',
+        'WORK',
+        MailEwsAuthentication.basic,
+        () async => 'exchange-secret',
+      );
+      final release = registerStudioOrganizerExchange(route);
+      addTearDown(release);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StudioTasksPage(
+            title: 'Tasks',
+            openDatabase: () async => sqlite3.openInMemory(),
+            credentialStorage: storage,
+            openEwsProvider: (account, configuration, credentials) {
+              expect(account, route.taskId);
+              expect(configuration.authentication, MailEwsAuthentication.basic);
+              return _EwsFixture(account);
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final menu = find.byKey(const ValueKey('studio-task-account-menu'));
+      expect(menu, findsOneWidget);
+      expect(find.text('work@example.test'), findsOneWidget);
+      final catalog = await StudioTaskAccountCatalog.load(vault);
+      expect(catalog.records, isEmpty);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('On this device').last);
+      await tester.pumpAndSettle();
+      expect(find.text('On this device'), findsWidgets);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('device task survives reopening, filters, and can be removed', (
     tester,
   ) async {

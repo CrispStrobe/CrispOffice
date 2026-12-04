@@ -10,6 +10,11 @@ import 'studio_pdf_faces.dart';
 
 enum StudioSaveStage { picking, writing }
 
+/// The selected export destination refers to one of the inputs.
+class StudioExportSourceCollision implements Exception {
+  const StudioExportSourceCollision();
+}
+
 class PickedOfficeFile {
   const PickedOfficeFile({
     required this.bytes,
@@ -672,6 +677,8 @@ abstract final class StudioFiles {
     required Uint8List bytes,
     required String fileName,
     bool ensureExtension = false,
+    String? sourcePath,
+    Iterable<String> additionalSourcePaths = const [],
     void Function(StudioSaveStage stage)? onStage,
   }) async {
     final String ext = fileName.split('.').last;
@@ -690,12 +697,29 @@ abstract final class StudioFiles {
     }
     onStage?.call(StudioSaveStage.writing);
     final destination = ensureExtension ? withExtension(path, fileName) : path;
-    await File(destination).writeAsBytes(bytes, flush: true);
+    final target = File(destination);
+    final inputs = [?sourcePath, ...additionalSourcePaths];
+    if (inputs.isNotEmpty) {
+      final targetExists = await target.exists();
+      for (final input in inputs) {
+        final source = File(input);
+        if (target.absolute.uri.normalizePath() ==
+                source.absolute.uri.normalizePath() ||
+            (targetExists &&
+                await source.exists() &&
+                (await FileSystemEntity.identical(target.path, source.path) ||
+                    await target.resolveSymbolicLinks() ==
+                        await source.resolveSymbolicLinks()))) {
+          throw const StudioExportSourceCollision();
+        }
+      }
+    }
+    await target.writeAsBytes(bytes, flush: true);
     return true;
   }
 
   /// A separate ODT copy never becomes the active Word document's save path.
-  static String zoteroOdtExportName(String name) {
+  static String odtExportName(String name) {
     final clean = name.trim();
     final dot = clean.lastIndexOf('.');
     final stem = dot > 0 ? clean.substring(0, dot) : clean;

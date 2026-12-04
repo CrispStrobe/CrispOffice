@@ -5,6 +5,8 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show PdfCanvas, PdfDocument, PdfPage, ZipWriter;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
@@ -50,10 +52,12 @@ MailHeaderRecord _header(
 final class _ReadProbe extends QueryInterceptor {
   bool bodyRead = false;
   bool oversizedTransferred = false;
+  int attachmentBlobReads = 0;
 
   void reset() {
     bodyRead = false;
     oversizedTransferred = false;
+    attachmentBlobReads = 0;
   }
 
   @override
@@ -62,6 +66,9 @@ final class _ReadProbe extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) async {
+    if (statement.contains('SELECT b.data FROM blobs b JOIN blob_refs r')) {
+      attachmentBlobReads++;
+    }
     bodyRead |=
         RegExp(r'\bblobs\b|\bdrafts\b|\boutbox\b').hasMatch(statement) ||
         (statement.contains('cached_messages') &&
@@ -170,6 +177,217 @@ void main() {
     await store.close();
     database.close();
   });
+
+  test(
+    'recent contacts use retained senders, sent headers and accepted Outbox metadata',
+    () async {
+      final sent = MailMailboxId('sent', account: _account);
+      final drafts = MailMailboxId('drafts', account: _account);
+      final other = MailAccountId('alt-account', profile: _profile);
+      await account(other, MailProviderKind.imap);
+      await saveView([
+        _header(1, sentAt: _now),
+        _header(2, flags: const MailMessageFlags(isDeleted: true)),
+      ]);
+      await saveView([_header(3, mailbox: sent, sentAt: _now)], mailbox: sent);
+      await saveView([
+        _header(4, mailbox: drafts, sentAt: _now),
+      ], mailbox: drafts);
+      final otherBox = MailMailboxId('other-inbox', account: other);
+      await saveView([
+        MailHeaderRecord(
+          id: MailMessageId('different-account'),
+          remote: MailImapIdentity(mailbox: otherBox, uidValidity: 7, uid: 13),
+          envelope: MailEnvelope(
+            from: const [MailAddress('other@example.test')],
+          ),
+        ),
+      ], mailbox: otherBox);
+
+      final queued = MailOutboxEntry.queued(
+        id: 'recent-send',
+        prepared: MailPreparedMessage(
+          account: _account,
+          draftId: 'draft',
+          draftRevision: 1,
+          wire: MailBytes(Uint8List.fromList([65])),
+          envelope: MailTransportEnvelope(
+            sender: 'owner@example.test',
+            recipients: ['accepted@example.test', 'unknown@example.test'],
+          ),
+        ),
+        now: _now,
+      );
+      _value(
+        await store.saveOutbox(
+          queued,
+          expectedState: null,
+          expectedAttemptId: null,
+        ),
+      );
+      final sending = queued.beginAttempt(attemptId: 'try-1', now: _now);
+      _value(
+        await store.saveOutbox(
+          sending,
+          expectedState: MailOutboxState.queued,
+          expectedAttemptId: null,
+        ),
+      );
+      final finished = sending.complete(
+        MailSubmissionResult(
+          attemptId: 'try-1',
+          outcome: MailSubmissionOutcome.accepted,
+          recipients: const [
+            MailRecipientResponse(
+              recipient: 'accepted@example.test',
+              acceptance: MailRecipientAcceptance.accepted,
+            ),
+            MailRecipientResponse(
+              recipient: 'unknown@example.test',
+              acceptance: MailRecipientAcceptance.unknown,
+            ),
+          ],
+        ),
+        now: _now.add(const Duration(seconds: 1)),
+      );
+      _value(
+        await store.saveOutbox(
+          finished,
+          expectedState: MailOutboxState.submitting,
+          expectedAttemptId: 'try-1',
+        ),
+      );
+      probe.reset();
+      final contacts = _value(
+        await store.recentCorrespondents(
+          _account,
+          sentMailboxes: [sent],
+          excludedMailboxes: [drafts],
+        ),
+      );
+      final addresses = contacts
+          .map((contact) => contact.mailbox.address)
+          .toList();
+      expect(addresses.first, 'accepted@example.test');
+      expect(
+        addresses,
+        unorderedEquals([
+          'accepted@example.test',
+          'alice@example.test',
+          'team@example.test',
+          'manager@example.test',
+          'private@example.test',
+        ]),
+      );
+      expect(probe.attachmentBlobReads, 0);
+      database.execute(
+        'UPDATE messages SET envelope=? WHERE account=? AND id=?',
+        ['{broken', _account.value, _header(1).id.value],
+      );
+      final surviving = _value(
+        await store.recentCorrespondents(
+          _account,
+          sentMailboxes: [sent],
+          excludedMailboxes: [drafts],
+        ),
+      );
+      expect(
+        surviving.map((entry) => entry.mailbox.address),
+        isNot(contains('alice@example.test')),
+      );
+      expect(
+        surviving.map((entry) => entry.mailbox.address),
+        contains('accepted@example.test'),
+      );
+      _problem(
+        await store.recentCorrespondents(_account, sentMailboxes: [otherBox]),
+        MailProblemCode.permissionDenied,
+      );
+    },
+  );
+
+  test(
+    'cache policies persist per account and reject excess writes atomically',
+    () async {
+      final other = MailAccountId('other', profile: _profile);
+      await account(other, MailProviderKind.imap);
+      final first = _header(1);
+      final second = _header(2);
+      await saveView([first, second]);
+
+      Future<MailResult<MailUnit>> cache(MailHeaderRecord header) =>
+          store.cacheMessage(
+            _account,
+            header.id,
+            MailMessage(
+              raw: MailBytes(Uint8List.fromList([1, 2, 3])),
+              envelope: header.envelope,
+              body: const MailBody(plainText: 'Retained payload'),
+              localId: header.id,
+              remoteIdentity: header.remote,
+            ),
+          );
+
+      _value(
+        await store.saveCachePolicy(
+          _account,
+          const MailCachePolicy(
+            maxMessages: 1,
+            maxBytes: 1024 * 1024,
+            automaticDownload: false,
+          ),
+        ),
+      );
+      expect(
+        _value(await store.loadCachePolicy(other)).automaticDownload,
+        isTrue,
+      );
+      _value(await cache(first));
+      final usage = _value(await store.loadCacheUsage(_account));
+      expect(usage.messages, 1);
+      expect(usage.bytes, greaterThan(3));
+      expect(_value(await store.loadCacheUsage(other)).bytes, 0);
+
+      _problem(await cache(second), MailProblemCode.quotaExceeded);
+      expect(
+        _value(await store.loadCachedMessage(_account, second.id)),
+        isNull,
+      );
+      expect(_value(await store.loadCacheUsage(_account)).bytes, usage.bytes);
+      _value(await cache(first));
+
+      _value(
+        await store.saveCachePolicy(
+          _account,
+          const MailCachePolicy(maxMessages: 100, maxBytes: 1),
+        ),
+      );
+      _problem(await cache(second), MailProblemCode.quotaExceeded);
+      expect(
+        _value(await store.loadCachedMessage(_account, first.id)),
+        isNotNull,
+      );
+      _value(
+        await store.saveCachePolicy(
+          _account,
+          const MailCachePolicy(
+            maxMessages: 100,
+            maxBytes: 1024,
+            retainBodies: false,
+          ),
+        ),
+      );
+      await store.close();
+      store = await open();
+      expect(
+        _value(await store.loadCachePolicy(_account)).retainBodies,
+        isFalse,
+      );
+      _problem(await cache(second), MailProblemCode.permissionDenied);
+      expect(_value(await store.evictCache(_account)), 1);
+      expect(_value(await store.loadCacheUsage(_account)).messages, 0);
+    },
+  );
 
   test(
     'exact folder sets constrain counts, hits and cursor ownership',
@@ -408,6 +626,201 @@ void main() {
   });
 
   test(
+    'indexed body search reads matching headers without decoding the saved corpus',
+    () async {
+      final target = _header(601, subject: 'Latest delivery');
+      await saveView([
+        for (var uid = 1; uid <= 600; uid++) _header(uid),
+        target,
+      ]);
+      _value(
+        await store.cacheMessage(
+          _account,
+          target.id,
+          MailMessage(
+            raw: MailBytes(Uint8List.fromList([1, 2, 3])),
+            envelope: target.envelope,
+            remoteIdentity: target.remote,
+            body: MailBody(plainText: 'Rare nebula coordinates'),
+          ),
+        ),
+      );
+      probe.reset();
+      final page = _value(
+        await store.searchCachedHeaders(
+          _account,
+          'nebula coordinates',
+          indexedWords: true,
+          scanLimit: 10,
+        ),
+      );
+      expect(page.hits.single.header.id, target.id);
+      expect(page.hits.single.hasCachedBody, isTrue);
+      expect(page.scannedCount, 1);
+      expect(page.totalCount, 1);
+      expect(page.nextCursor, isNull);
+      expect(page.indexedCoverage, (
+        savedHeaders: 601,
+        indexedHeaders: 601,
+        cachedBodies: 1,
+      ));
+      expect(probe.bodyRead, isFalse);
+      final verifiedScan = _value(
+        await store.searchCachedHeaders(
+          _account,
+          'body:nebula',
+          scanLimit: 500,
+        ),
+      );
+      expect(verifiedScan.scannedCount, 500);
+      expect(verifiedScan.hits, isEmpty);
+      expect(verifiedScan.nextCursor, isNotNull);
+      final partialWord = _value(
+        await store.searchCachedHeaders(_account, 'neb', indexedWords: true),
+      );
+      expect(partialWord.hits, isEmpty);
+    },
+  );
+
+  test(
+    'indexed Sent search covers recipients and retained body text',
+    () async {
+      final sent = MailMailboxId('Sent', account: _account);
+      final target = _header(42, mailbox: sent, subject: 'Design review');
+      await saveView([target], mailbox: sent);
+      await saveView([_header(43, subject: 'Team logo')]);
+
+      Future<MailCachedHeaderSearchPage> search(String query) async => _value(
+        await store.searchCachedHeaders(
+          _account,
+          query,
+          indexedWords: true,
+          mailboxIds: [sent],
+        ),
+      );
+
+      expect((await search('team')).hits.single.header.id, target.id);
+      expect((await search('logo')).hits, isEmpty);
+      _value(
+        await store.cacheMessage(
+          _account,
+          target.id,
+          MailMessage(
+            raw: MailBytes(Uint8List.fromList([1, 2, 3])),
+            envelope: target.envelope,
+            remoteIdentity: target.remote,
+            body: MailBody(plainText: 'Please update the logo.'),
+          ),
+        ),
+      );
+      expect((await search('logo')).hits.single.header.id, target.id);
+    },
+  );
+
+  test(
+    'indexed search deduplicates memberships and binds continuations to the folder scope',
+    () async {
+      final gmail = MailAccountId('indexed-gmail', profile: _profile);
+      await account(gmail, MailProviderKind.gmail);
+      final inbox = MailMailboxId('INBOX', account: gmail);
+      final work = MailMailboxId('Work', account: gmail);
+      final archive = MailMailboxId('Archive', account: gmail);
+      final missing = MailMailboxId('Unavailable', account: gmail);
+      MailHeaderRecord record(String id, String subject) => MailHeaderRecord(
+        id: MailMessageId(id),
+        remote: MailOpaqueIdentity(
+          account: gmail,
+          provider: MailProviderKind.gmail,
+          value: id,
+        ),
+        envelope: MailEnvelope(subject: subject),
+      );
+      final shared = record('shared', 'Café approved');
+      final workOnly = record('work', 'Cafe');
+      final archived = record('archive', 'Cafe');
+      final legacy = record('legacy', 'Cafe imported');
+      await sync(inbox, [shared]);
+      await saveView([shared, workOnly, legacy], mailbox: work);
+      await saveView([archived], mailbox: archive);
+      await saveView([_header(42, subject: 'Cafe approved')]);
+      database.execute('DELETE FROM mail_fts WHERE account=? AND message=?', [
+        gmail.value,
+        legacy.id.value,
+      ]);
+      database.execute(
+        'DELETE FROM index_state WHERE account=? AND message=?',
+        [gmail.value, legacy.id.value],
+      );
+      final first = _value(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          indexedWords: true,
+          mailboxIds: [inbox, work, missing],
+          limit: 1,
+        ),
+      );
+      expect(first.indexedCoverage, (
+        savedHeaders: 3,
+        indexedHeaders: 2,
+        cachedBodies: 0,
+      ));
+      expect(first.missingMailboxIds, [missing]);
+      expect(first.totalCount, 2);
+      expect(first.hits.single.header.id, shared.id);
+      expect(first.hits.single.folders.map((folder) => folder.id), [
+        inbox,
+        work,
+      ]);
+
+      final next = _value(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          indexedWords: true,
+          mailboxIds: [missing, work, inbox],
+          cursor: first.nextCursor,
+          limit: 1,
+        ),
+      );
+      expect(next.hits.single.header.id, workOnly.id);
+      expect(next.nextCursor, isNull);
+      _problem(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          indexedWords: true,
+          mailboxIds: [archive],
+          cursor: first.nextCursor,
+        ),
+        MailProblemCode.conflict,
+      );
+      _problem(
+        await store.searchCachedHeaders(
+          gmail,
+          'cafe',
+          mailboxIds: [inbox, work, missing],
+          cursor: first.nextCursor,
+        ),
+        MailProblemCode.conflict,
+      );
+      final all = _value(
+        await store.searchCachedHeaders(gmail, 'cafe', indexedWords: true),
+      );
+      expect(all.hits.map((hit) => hit.header.id), [
+        archived.id,
+        shared.id,
+        workOnly.id,
+      ]);
+      expect(all.indexedCoverage, (
+        savedHeaders: 4,
+        indexedHeaders: 3,
+        cachedBodies: 0,
+      ));
+    },
+  );
+
+  test(
     'deduplicates sync and browse labels with complete provenance',
     () async {
       final gmail = MailAccountId('gmail', profile: _profile);
@@ -543,6 +956,311 @@ void main() {
       );
     },
   );
+
+  test('searches attachment names and text in current and older caches', () async {
+    final header = _header(1);
+    await saveView([header, _header(2)]);
+    MailAttachment part(String name, String type, String content) =>
+        MailAttachment(
+          partPath: name,
+          displayName: name,
+          mediaType: type,
+          content: MailBytes(Uint8List.fromList(content.codeUnits)),
+        );
+    Future<void> cache(int revision, List<MailAttachment> attachments) async {
+      _value(
+        await store.cacheMessage(
+          _account,
+          header.id,
+          MailMessage(
+            raw: MailBytes(Uint8List.fromList([revision])),
+            envelope: header.envelope,
+            body: const MailBody(plainText: 'Body marker'),
+            localId: header.id,
+            remoteIdentity: header.remote,
+            attachments: attachments,
+          ),
+        ),
+      );
+    }
+
+    Future<List<String>> matches(String query) async => _value(
+      await store.searchCachedHeaders(_account, query),
+    ).hits.map((hit) => hit.header.id.value).toList();
+
+    final zip = ZipWriter()
+      ..addFile(
+        'word/document.xml',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>Office contract clause</w:t></w:r></w:p></w:body></w:document>'
+            .codeUnits,
+      );
+    final canvas = PdfCanvas(612, 792)
+      ..showLatin(
+        x: 20,
+        y: 30,
+        fontSize: 12,
+        text: 'Ledger PDF reference',
+        color: '000000',
+      )
+      ..endText();
+    final pdf = PdfDocument()
+      ..addPage(PdfPage(width: 612, height: 792, content: canvas.toStream()));
+    await cache(1, [
+      part('Budget.csv', 'text/csv', 'Operations Aurora'),
+      part(
+        'Readme.html',
+        'text/html',
+        '<script>Invisible</script>Written &amp; ready',
+      ),
+      MailAttachment(
+        partPath: '5',
+        displayName: 'Ledger.pdf',
+        mediaType: 'application/octet-stream',
+        content: MailBytes(pdf.save()),
+      ),
+      part('Broken.pdf', 'application/pdf', 'Unindexedbroken'),
+      part('Photo.png', 'image/png', 'Binarysecret'),
+      MailAttachment(
+        partPath: '4',
+        displayName: 'Contract.docx',
+        mediaType:
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        content: MailBytes(zip.close()),
+      ),
+    ]);
+    expect(await matches('filename:budget'), [header.id.value]);
+    expect(await matches('filename:ledger.pdf'), [header.id.value]);
+    expect(await matches('filename:broken.pdf'), [header.id.value]);
+    expect(await matches('attachment:"ledger pdf reference"'), [
+      header.id.value,
+    ]);
+    expect(await matches('attachment:unindexedbroken'), isEmpty);
+    expect(await matches('filename:photo.png'), [header.id.value]);
+    expect(await matches('attachment:"office contract clause"'), [
+      header.id.value,
+    ]);
+    expect(
+      await matches('attachment:"operations aurora" AND filename:budget'),
+      [header.id.value],
+    );
+    expect(await matches('attachment:"written & ready"'), [header.id.value]);
+    expect(
+      await matches('attachment:invisible OR attachment:binarysecret'),
+      isEmpty,
+    );
+    expect(await matches('aurora OR body:aurora OR filename:aurora'), isEmpty);
+    expect(
+      database.select('SELECT message FROM cached_attachment_search'),
+      hasLength(1),
+    );
+
+    // A projection from the previous build still restores PDF matches.
+    database.execute(
+      "UPDATE cached_attachment_search SET raw_hash=substr(raw_hash,4), content=''",
+    );
+    expect(await matches('filename:ledger.pdf'), [header.id.value]);
+    expect(await matches('attachment:"ledger pdf reference"'), [
+      header.id.value,
+    ]);
+    database.execute('DELETE FROM cached_attachment_search');
+    await store.close();
+    store = await open();
+    probe.reset();
+    expect(await matches('filename:budget'), [header.id.value]);
+    expect(probe.attachmentBlobReads, 0);
+    expect(await matches('attachment:aurora'), [header.id.value]);
+    expect(probe.attachmentBlobReads, greaterThan(0));
+    probe.reset();
+    expect(await matches('attachment:"office contract clause"'), [
+      header.id.value,
+    ]);
+    expect(probe.attachmentBlobReads, 0);
+    expect(
+      database.select('SELECT message FROM cached_attachment_search'),
+      isEmpty,
+    );
+    await saveView([header, _header(2)], revision: 1);
+    probe.reset();
+    expect(await matches('attachment:aurora'), [header.id.value]);
+    expect(probe.attachmentBlobReads, greaterThan(0));
+
+    await cache(2, [part('Replacement.txt', 'text/plain', 'New content')]);
+    expect(await matches('filename:budget OR attachment:aurora'), isEmpty);
+    expect(await matches('filename:replacement AND attachment:"new content"'), [
+      header.id.value,
+    ]);
+    database.execute('DELETE FROM cached_messages');
+    expect(
+      database.select('SELECT message FROM cached_attachment_search'),
+      isEmpty,
+    );
+    expect(await matches('attachment:"new content"'), isEmpty);
+  });
+
+  test('OCR is opt-in, searchable and expires with its cached input', () async {
+    final other = MailAccountId('ocr-off', profile: _profile);
+    await account(other, MailProviderKind.imap);
+    final otherBox = MailMailboxId('inbox', account: other);
+    await saveView([_header(1, mailbox: otherBox)], mailbox: otherBox);
+    final header = _header(1);
+    await saveView([header]);
+    final raw = MailBytes(Uint8List.fromList([1]));
+    final image = MailBytes(Uint8List.fromList([2]));
+    Future<void> cache(MailBytes bytes) async {
+      _value(
+        await store.cacheMessage(
+          _account,
+          header.id,
+          MailMessage(
+            raw: bytes,
+            envelope: header.envelope,
+            body: const MailBody(plainText: 'Body marker'),
+            remoteIdentity: header.remote,
+            attachments: [
+              MailAttachment(
+                partPath: '2',
+                displayName: 'scan.png',
+                mediaType: 'image/png',
+                content: image,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Future<MailResult<MailUnit>> recognize({
+      MailBytes? message,
+      MailBytes? attachment,
+      int version = 2,
+      String text = 'recognized invoice',
+    }) => store.saveCachedAttachmentOcr(
+      _account,
+      header.id,
+      rawHash: (message ?? raw).sha256,
+      attachmentHash: (attachment ?? image).sha256,
+      extractorVersion: version,
+      text: text,
+    );
+
+    Future<List<MailCachedHeaderSearchHit>> search(String query) async =>
+        _value(await store.searchCachedHeaders(_account, query)).hits;
+
+    await cache(raw);
+    final before = _value(await store.loadCacheUsage(_account));
+    expect(_value(await store.loadAttachmentOcrEnabled(_account)), isFalse);
+    expect(
+      _value(await store.listCachedOcrMessages(_account, limit: 1)),
+      isEmpty,
+    );
+    _problem(await recognize(), MailProblemCode.permissionDenied);
+    _value(await store.setAttachmentOcrEnabled(_account, true));
+    probe.reset();
+    final scanMessage = _value(
+      await store.listCachedOcrMessages(_account, limit: 1),
+    ).single;
+    expect(scanMessage.id, header.id);
+    expect(scanMessage.rawHash, raw.sha256);
+    expect(
+      _value(
+        await store.listCachedOcrMessages(
+          _account,
+          after: scanMessage.id,
+          limit: 1,
+        ),
+      ),
+      isEmpty,
+    );
+    expect(probe.attachmentBlobReads, 0);
+    final part = _value(
+      await store.loadNextCachedOcrPart(
+        _account,
+        scanMessage,
+        extractorVersion: 2,
+        attempted: const {},
+      ),
+    );
+    expect(part?.hash, image.sha256);
+    expect(part?.bytes.bytes, [2]);
+    expect(probe.attachmentBlobReads, 1);
+    expect(
+      _value(
+        await store.loadNextCachedOcrPart(
+          _account,
+          scanMessage,
+          extractorVersion: 2,
+          attempted: {image.sha256},
+        ),
+      ),
+      isNull,
+    );
+    expect(probe.attachmentBlobReads, 1);
+    expect(_value(await store.loadAttachmentOcrEnabled(other)), isFalse);
+    _problem(await recognize(attachment: raw), MailProblemCode.conflict);
+    _problem(await recognize(text: 'x' * 4097), MailProblemCode.invalidInput);
+    _value(
+      await store.saveCachePolicy(
+        _account,
+        MailCachePolicy(maxMessages: 10, maxBytes: before.bytes),
+      ),
+    );
+    _problem(await recognize(), MailProblemCode.quotaExceeded);
+    expect(await search('attachment:recognized'), isEmpty);
+    _value(
+      await store.saveCachePolicy(
+        _account,
+        MailCachePolicy(maxMessages: 10, maxBytes: before.bytes + 4096),
+      ),
+    );
+    _value(await recognize());
+    _problem(await recognize(version: 1), MailProblemCode.conflict);
+    await store.close();
+    store = await open();
+    expect(_value(await store.loadAttachmentOcrEnabled(_account)), isTrue);
+    expect(await search('attachment:"recognized invoice"'), hasLength(1));
+    expect(await search('filename:recognized OR body:recognized'), isEmpty);
+    _value(await store.setAttachmentOcrEnabled(other, true));
+    expect(
+      _value(
+        await store.searchCachedHeaders(other, 'attachment:recognized'),
+      ).hits,
+      isEmpty,
+    );
+    _value(await store.setAttachmentOcrEnabled(other, false));
+    expect(
+      _value(await store.loadCacheUsage(_account)).attachmentIndexBytes,
+      before.attachmentIndexBytes + 'recognized invoice'.length,
+    );
+
+    _value(await store.setAttachmentOcrEnabled(_account, false));
+    _problem(await recognize(), MailProblemCode.permissionDenied);
+    _value(await store.setAttachmentOcrEnabled(_account, true));
+    expect(await search('attachment:recognized'), isEmpty);
+    _value(await recognize());
+    final replacement = MailBytes(Uint8List.fromList([3]));
+    await cache(replacement);
+    expect(
+      _value(
+        await store.loadNextCachedOcrPart(
+          _account,
+          scanMessage,
+          extractorVersion: 2,
+          attempted: const {},
+        ),
+      ),
+      isNull,
+    );
+    expect(await search('attachment:recognized'), isEmpty);
+    _problem(await recognize(), MailProblemCode.conflict);
+    _value(await recognize(message: replacement));
+    expect(await search('attachment:recognized'), hasLength(1));
+    expect(_value(await store.evictCache(_account)), 1);
+    expect(database.select('SELECT * FROM cached_attachment_ocr'), isEmpty);
+    expect(await search('attachment:recognized'), isEmpty);
+    _value(await store.removeLocalAccount(_account));
+    expect(database.select('SELECT * FROM account_attachment_ocr'), isEmpty);
+  });
 
   test(
     'searches public address fields and local dates without Bcc or bodies',

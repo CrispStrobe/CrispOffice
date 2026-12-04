@@ -51,6 +51,70 @@ String _collection(String href, String name, String kind) => _row(
 );
 
 void main() {
+  test(
+    'appointment categories preserve untouched properties and round-trip edits',
+    () {
+      const source =
+          'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n'
+          'BEGIN:VEVENT\r\nUID:category-example\r\n'
+          'DTSTAMP:20261101T080000Z\r\nDTSTART:20261125T090000Z\r\n'
+          'SUMMARY:Original\r\nCATEGORIES:Work\\, training\r\n'
+          'CATEGORIES;LANGUAGE=en:Travel\r\nX-FIXTURE:keep-me\r\n'
+          'END:VEVENT\r\nEND:VCALENDAR\r\n';
+      final document = CalDavEventDocument.parse(source);
+      expect(document.event.categories, ['Work, training', 'Travel']);
+      CalDavEventFields fields(List<String>? categories) => CalDavEventFields(
+        title: 'Updated',
+        start: document.event.start,
+        end: document.event.end,
+        categories: categories,
+      );
+      final stamp = DateTime.utc(2026, 11, 25);
+      final preserved = document.update(fields(null), timestamp: stamp);
+      expect(
+        preserved,
+        contains(
+          'CATEGORIES:Work\\, training\r\n'
+          'CATEGORIES;LANGUAGE=en:Travel\r\n',
+        ),
+      );
+      final updated = document.update(
+        fields(['Planning', 'Review, annual']),
+        timestamp: stamp,
+      );
+      expect(CalDavEventDocument.parse(updated).event.categories, [
+        'Planning',
+        'Review, annual',
+      ]);
+      expect(updated, contains('X-FIXTURE:keep-me\r\n'));
+      expect(updated, isNot(contains('LANGUAGE=en')));
+      expect(
+        document.update(fields([]), timestamp: stamp),
+        isNot(contains('CATEGORIES')),
+      );
+    },
+  );
+
+  test(
+    'agenda reads organizer and attendees while preserving scheduling protection',
+    () {
+      const source =
+          'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n'
+          'BEGIN:VEVENT\r\nUID:meeting-example\r\n'
+          'DTSTART:20261125T090000Z\r\nSUMMARY:Meeting\r\nSTATUS:TENTATIVE\r\n'
+          'ORGANIZER;CN=Alex:mailto:alex@example.test\r\n'
+          'ATTENDEE;CN=Bea;PARTSTAT=ACCEPTED:mailto:bea@example.test\r\n'
+          'END:VEVENT\r\nEND:VCALENDAR\r\n';
+      final occurrence = readCalDavAgenda(source).events.single;
+      expect(occurrence.organizer?.label, 'Alex (alex@example.test)');
+      expect(occurrence.attendees.single.label, 'Bea (bea@example.test)');
+      expect(occurrence.attendees.single.participationStatus, 'ACCEPTED');
+      expect(occurrence.status, 'TENTATIVE');
+      expect(occurrence.isMeeting, isTrue);
+      expect(() => CalDavEventDocument.parse(source), throwsUnsupportedError);
+    },
+  );
+
   _recurrenceTests();
   _calendarWriteTests();
   test(

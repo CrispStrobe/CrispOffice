@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_paragraph_dialog.dart';
@@ -259,7 +260,7 @@ void main() {
     await _type(tester, 'line', '6.35 mm');
     await _pick(tester, 'special-kind', 'First line');
     await _type(tester, 'special', '0.25 in');
-    await tester.tap(_key('apply'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await _frames(tester);
     expect(paragraph.properties.lineSpacingRule, WmlLineSpacingRule.exact);
     expect(paragraph.properties.lineSpacing, closeTo(18, 0.0000001));

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../odf/odf_text.dart';
@@ -11,6 +12,9 @@ import '../../xml/xml_node.dart';
 import '../model/wml_document.dart';
 import '../model/word_lists.dart';
 import '../model/word_notes.dart';
+import '../model/word_table.dart';
+import '../model/word_table_double_border.dart';
+import '../model/word_table_formulas.dart';
 import '../model/word_zotero.dart';
 import '../model/word_zotero_data.dart';
 import '../properties/wml_properties.dart';
@@ -25,6 +29,7 @@ const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _xlink = 'http://www.w3.org/1999/xlink';
 const _xml = 'http://www.w3.org/XML/1998/namespace';
 const _meta = 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0';
+const _tableNumericTypes = {'float', 'percentage', 'currency'};
 
 /// Converts a bounded native ODT into an editable Word document.
 ///
@@ -444,7 +449,7 @@ final class _OdtReader {
       }
       if (node is! XmlElement) continue;
       if (isOdfParagraph(node)) {
-        result.add(_paragraph(node, inNote: inNote));
+        result.add(_paragraph(node, inNote: inNote, inTable: tableDepth > 0));
       } else if (_is(node, odfTableNamespace, 'table')) {
         result.add(_table(node, inNote: inNote, depth: tableDepth + 1));
       } else if (_is(node, odfTextNamespace, 'list')) {
@@ -527,7 +532,11 @@ final class _OdtReader {
     return result;
   }
 
-  WmlParagraph _paragraph(XmlElement element, {required bool inNote}) {
+  WmlParagraph _paragraph(
+    XmlElement element, {
+    required bool inNote,
+    required bool inTable,
+  }) {
     if (paragraphs.length + _generatedParagraphs >= limits.maxParagraphs) {
       throw const OdfZoteroLimitException('paragraphs');
     }
@@ -550,7 +559,14 @@ final class _OdtReader {
     final paragraph = WmlParagraph(properties: properties);
     paragraphs[paths[element]!] = paragraph;
     final buffer = _RichText(paragraph, textBudget, runBudget);
-    _inlines(element, buffer, runProperties, null, inNote: inNote);
+    _inlines(
+      element,
+      buffer,
+      runProperties,
+      null,
+      inNote: inNote,
+      inTable: inTable,
+    );
     buffer.finish();
     styles.validateParagraphContent(styleName, paragraph);
     return paragraph;
@@ -562,6 +578,7 @@ final class _OdtReader {
     WmlRunProps properties,
     WmlHyperlink? hyperlink, {
     required bool inNote,
+    required bool inTable,
   }) {
     for (final node in parent.children) {
       if (node is XmlText || node is XmlCdata) {
@@ -604,7 +621,14 @@ final class _OdtReader {
             _attr(node, 'style-name', odfTextNamespace),
             inherited: properties,
           );
-          _inlines(node, buffer, resolved, hyperlink, inNote: inNote);
+          _inlines(
+            node,
+            buffer,
+            resolved,
+            hyperlink,
+            inNote: inNote,
+            inTable: inTable,
+          );
         case 'a':
           if (hyperlink != null) _unsupported(node);
           _attributes(node, {
@@ -656,7 +680,31 @@ final class _OdtReader {
               }
             }
           }
-          _inlines(node, buffer, resolved, link, inNote: inNote);
+          _inlines(
+            node,
+            buffer,
+            resolved,
+            link,
+            inNote: inNote,
+            inTable: inTable,
+          );
+        case 'table-formula':
+          if (!inTable || hyperlink != null) _unsupported(node);
+          _attributes(node, {
+            odfTextNamespace: {'formula'},
+            _style: {'data-style-name'},
+          });
+          styles.validateGeneralNumberStyle(
+            _attr(node, 'data-style-name', _style),
+          );
+          if (node.children.any((child) => child is XmlElement)) {
+            _unsupported(node);
+          }
+          buffer.formula(
+            _tableFormula(node, odfTextNamespace),
+            node.text,
+            properties,
+          );
         case 's':
           _attributes(node, {
             odfTextNamespace: {'c'},
@@ -792,8 +840,11 @@ final class _OdtReader {
       properties: WmlTableProps(borders: false, cellMargin: 0),
     );
     double? tableWidth;
+    var fillWidth = false;
     String? borderModel;
+    var collapseUnspacedRows = false;
     final explicitWidths = <bool>[];
+    final relativeWidths = <double?>[];
     final tableStyle = _attr(element, 'style-name', odfTableNamespace);
     for (final style in styles.styleChain('table', tableStyle)) {
       for (final props in style.childElements) {
@@ -801,7 +852,12 @@ final class _OdtReader {
         _attributes(props, {
           odfTableNamespace: {'align', 'border-model'},
           _fo: {'margin-left', 'margin-right'},
-          _style: {'width'},
+          _style: {'width', 'rel-width', 'writing-mode'},
+          odtCrispTableNamespace: {
+            odtCellSpacingTwips,
+            odtCollapseUnspacedRows,
+            odtContentAutoFit,
+          },
         });
         _empty(props);
         final model = _attr(props, 'border-model', odfTableNamespace);
@@ -809,12 +865,49 @@ final class _OdtReader {
           _unsupported(props);
         }
         borderModel = model ?? borderModel;
-        // Borderless tables retain both models. Visible borders require an
-        // explicit collapsing model and one native solid stroke below.
+        if (_tableCellSpacing(props) case final spacing?) {
+          table.properties.cellSpacingTwips = spacing;
+        }
+        if (_attr(props, odtCollapseUnspacedRows, odtCrispTableNamespace)
+            case final collapse?) {
+          if (collapse != 'true' && collapse != 'false') _unsupported(props);
+          collapseUnspacedRows = collapse == 'true';
+        }
+        if (_attr(props, odtContentAutoFit, odtCrispTableNamespace)
+            case final fit?) {
+          if (fit != 'true' && fit != 'false') _unsupported(props);
+          table.properties.contentAutoFit = fit == 'true';
+        }
+        if (_attr(props, 'writing-mode', _style) case final mode?) {
+          switch (mode) {
+            case 'lr':
+            case 'lr-tb':
+              table.properties.rightToLeft = false;
+            case 'rl':
+            case 'rl-tb':
+              table.properties.rightToLeft = true;
+            default:
+              _unsupported(props);
+          }
+        }
         final width = _attr(props, 'width', _style);
         if (width != null) tableWidth = _length(width);
+        if (_attr(props, 'rel-width', _style) case final relative?) {
+          final raw = relative.trim();
+          final percent = raw.endsWith('%')
+              ? double.tryParse(raw.substring(0, raw.length - 1))
+              : null;
+          if (percent == null ||
+              !percent.isFinite ||
+              percent <= 0 ||
+              percent > 100) {
+            _unsupported(props);
+          }
+          table.properties.preferredWidthPercent = percent;
+        }
         final align = _attr(props, 'align', odfTableNamespace);
         if (align != null) {
+          fillWidth = align == 'margins';
           table.properties.alignment = switch (align) {
             'left' || 'margins' => WmlJustification.left,
             'center' => WmlJustification.center,
@@ -828,11 +921,52 @@ final class _OdtReader {
         }
       }
     }
-    final sourceRows = <({XmlElement source, List<XmlElement> cells})>[];
+    if (collapseUnspacedRows && borderModel != 'separating') {
+      _unsupported(element);
+    }
+    table.properties.separateCellBorders =
+        borderModel == 'separating' && !collapseUnspacedRows;
+    final sourceRows =
+        <({XmlElement source, List<XmlElement> cells, bool header})>[];
+    final columnCellStyles = <String?>[];
+    void addRow(XmlElement row, {required bool header}) {
+      if (_is(row, odfTextNamespace, 'soft-page-break')) {
+        _attributes(row, {});
+        _empty(row);
+        return;
+      }
+      if (!_is(row, odfTableNamespace, 'table-row')) _unsupported(row);
+      _structuralText(row);
+      if (sourceRows.length >= 256) {
+        throw const OdfZoteroLimitException('table rows');
+      }
+      _attributes(row, {
+        odfTableNamespace: {'style-name', 'default-cell-style-name'},
+      });
+      final cells = <XmlElement>[];
+      for (final cell in row.childElements) {
+        final count = _is(cell, odfTableNamespace, 'covered-table-cell')
+            ? _tableSpan(cell, 'number-columns-repeated', 32)
+            : 1;
+        if (cells.length + count > 32) {
+          throw const OdfZoteroLimitException('table cells');
+        }
+        for (var index = 0; index < count; index++) {
+          cells.add(cell);
+        }
+      }
+      if (cells.isEmpty) _unsupported(row);
+      sourceRows.add((source: row, cells: cells, header: header));
+    }
+
     for (final child in element.childElements) {
       if (_is(child, odfTableNamespace, 'table-column') && sourceRows.isEmpty) {
         _attributes(child, {
-          odfTableNamespace: {'style-name', 'number-columns-repeated'},
+          odfTableNamespace: {
+            'style-name',
+            'number-columns-repeated',
+            'default-cell-style-name',
+          },
         });
         _empty(child);
         final count = int.tryParse(
@@ -843,6 +977,7 @@ final class _OdtReader {
         }
         var width = 120.0;
         var explicitWidth = false;
+        double? relativeWidth;
         for (final style in styles.styleChain(
           'table-column',
           _attr(child, 'style-name', odfTableNamespace),
@@ -852,7 +987,7 @@ final class _OdtReader {
               _unsupported(props);
             }
             _attributes(props, {
-              _style: {'column-width'},
+              _style: {'column-width', 'rel-column-width'},
             });
             _empty(props);
             final value = _attr(props, 'column-width', _style);
@@ -860,25 +995,41 @@ final class _OdtReader {
               width = _length(value);
               explicitWidth = true;
             }
+            if (_attr(props, 'rel-column-width', _style) case final relative?) {
+              final value = relative.trim();
+              final magnitude = RegExp(r'^([0-9]+)\*$').firstMatch(value)?[1];
+              relativeWidth = magnitude == null
+                  ? null
+                  : double.tryParse(magnitude);
+              if (relativeWidth == null ||
+                  !relativeWidth.isFinite ||
+                  relativeWidth <= 0) {
+                _unsupported(props);
+              }
+            }
           }
         }
         if (width <= 0 || width > 4000) _unsupported(child);
         table.grid.addAll(List<double>.filled(count, width));
+        columnCellStyles.addAll(
+          List<String?>.filled(
+            count,
+            _attr(child, 'default-cell-style-name', odfTableNamespace),
+          ),
+        );
         explicitWidths.addAll(List<bool>.filled(count, explicitWidth));
-      } else if (_is(child, odfTableNamespace, 'table-row')) {
+        relativeWidths.addAll(List<double?>.filled(count, relativeWidth));
+      } else if (_is(child, odfTableNamespace, 'table-header-rows') &&
+          sourceRows.isEmpty) {
         _structuralText(child);
-        if (sourceRows.length >= 256) {
-          throw const OdfZoteroLimitException('table rows');
+        _attributes(child, {});
+        if (child.childElements.isEmpty) _unsupported(child);
+        for (final row in child.childElements) {
+          addRow(row, header: true);
         }
-        _attributes(child, {
-          odfTableNamespace: {'style-name'},
-        });
-        final cells = child.childElements.toList();
-        if (cells.isEmpty) _unsupported(child);
-        if (cells.length > 32) {
-          throw const OdfZoteroLimitException('table cells');
-        }
-        sourceRows.add((source: child, cells: cells));
+      } else if (_is(child, odfTableNamespace, 'table-row') ||
+          _is(child, odfTextNamespace, 'soft-page-break')) {
+        addRow(child, header: false);
       } else {
         _unsupported(child);
       }
@@ -888,13 +1039,14 @@ final class _OdtReader {
       final columns = sourceRows.first.cells.length;
       table.grid.addAll(List<double>.filled(columns, 120));
       explicitWidths.addAll(List<bool>.filled(columns, false));
+      columnCellStyles.addAll(List<String?>.filled(columns, null));
     }
     final columns = table.grid.length;
     final coverage = [
       for (final _ in sourceRows) List<_OdtTableCell?>.filled(columns, null),
     ];
     final owners = <_OdtTableCell>[];
-    final coveredStyles = <(_OdtTableCell, _OdtCellStyle)>[];
+    final coveredStyles = <(int, int), (_OdtTableCell, _OdtCellStyle)>{};
     // ODF 1.3 section 9.1.5 requires an explicit covered cell at every
     // occupied position. Validate this source grid before parsing rich content
     // or creating native continuation cells. Covered cells may legally store
@@ -902,24 +1054,33 @@ final class _OdtReader {
     // silently discarding or duplicating it into an editable Word cell.
     for (var rowIndex = 0; rowIndex < sourceRows.length; rowIndex++) {
       final sourceRow = sourceRows[rowIndex];
+      final rowCellStyle = _attr(
+        sourceRow.source,
+        'default-cell-style-name',
+        odfTableNamespace,
+      );
       if (sourceRow.cells.length != columns) _unsupported(sourceRow.source);
       for (var column = 0; column < columns; column++) {
         final sourceCell = sourceRow.cells[column];
+        final styleName =
+            _attr(sourceCell, 'style-name', odfTableNamespace) ??
+            rowCellStyle ??
+            columnCellStyles[column];
         final origin = coverage[rowIndex][column];
         if (_is(sourceCell, odfTableNamespace, 'covered-table-cell')) {
           if (origin == null) _unsupported(sourceCell);
           _attributes(sourceCell, {
-            odfTableNamespace: {'style-name'},
+            odfTableNamespace: {'style-name', 'number-columns-repeated'},
           });
           _emptyCoveredCell(sourceCell);
-          final style = _tableCellStyle(sourceCell);
+          final style = _tableCellStyle(sourceCell, styleName);
           // An empty style contributes no appearance. An explicit effective
           // background must agree with the one retained by the merged owner;
           // do not discard a distinct covered-cell override, even transparent.
           if (style.hasFill && style.fill != origin.fill) {
             _unsupported(sourceCell);
           }
-          coveredStyles.add((origin, style));
+          coveredStyles[(rowIndex, column)] = (origin, style);
           continue;
         }
         if (!_is(sourceCell, odfTableNamespace, 'table-cell') ||
@@ -931,11 +1092,23 @@ final class _OdtReader {
             'style-name',
             'number-columns-spanned',
             'number-rows-spanned',
+            'formula',
           },
-          odfOfficeNamespace: {'value-type'},
+          odfOfficeNamespace: {'value-type', 'value', 'currency'},
         });
         final valueType = _attr(sourceCell, 'value-type', odfOfficeNamespace);
-        if (valueType != null && valueType != 'string') {
+        final rawValue = _attr(sourceCell, 'value', odfOfficeNamespace);
+        final number = double.tryParse(rawValue ?? '');
+        final formula = _attr(sourceCell, 'formula', odfTableNamespace);
+        final numeric = _tableNumericTypes.contains(valueType);
+        final currency = _attr(sourceCell, 'currency', odfOfficeNamespace);
+        if ((numeric
+                ? number == null || !number.isFinite
+                : (valueType != null && valueType != 'string') ||
+                      rawValue != null) ||
+            (formula != null && !numeric) ||
+            (numeric && valueType != 'float' && formula == null) ||
+            (currency != null && valueType != 'currency')) {
           _unsupported(sourceCell);
         }
         final columnSpan = _tableSpan(sourceCell, 'number-columns-spanned', 32);
@@ -951,10 +1124,17 @@ final class _OdtReader {
         if (_cellCount > 4096) {
           throw const OdfZoteroLimitException('table cells');
         }
-        final cellStyle = _tableCellStyle(sourceCell);
+        final cellStyle = _tableCellStyle(sourceCell, styleName);
+        if (numeric &&
+            valueType != 'float' &&
+            cellStyle.numberStyle?.matchesValueMetadata(valueType, currency) !=
+                true) {
+          _unsupported(sourceCell);
+        }
         final cell = _OdtTableCell(
           source: sourceCell,
           row: rowIndex,
+          column: column,
           columnSpan: columnSpan,
           rowSpan: rowSpan,
           fill: cellStyle.fill,
@@ -969,7 +1149,16 @@ final class _OdtReader {
         }
       }
     }
-    if (tableWidth != null) {
+    if (relativeWidths.isNotEmpty &&
+        relativeWidths.every((width) => width != null)) {
+      final weights = relativeWidths.cast<double>();
+      final largest = weights.reduce(math.max);
+      final total = weights.fold(0.0, (sum, value) => sum + value / largest);
+      final width = tableWidth ?? WordTable.gridWidth(table);
+      for (final (index, weight) in weights.indexed) {
+        table.grid[index] = width * (weight / largest) / total;
+      }
+    } else if (tableWidth != null) {
       var fixed = 0.0;
       var unspecified = 0;
       for (var column = 0; column < table.grid.length; column++) {
@@ -992,43 +1181,46 @@ final class _OdtReader {
         }
       }
     }
-    if (table.grid.fold<double>(0, (sum, width) => sum + width) > 4000) {
+    if (table.grid.any((width) => width <= 0 || !width.isFinite) ||
+        table.grid.fold<double>(0, (sum, width) => sum + width) > 4000) {
       _unsupported(element);
     }
+    if (tableWidth != null &&
+        !fillWidth &&
+        table.properties.preferredWidthPercent == null) {
+      table.properties.fixedLayout = !table.properties.contentAutoFit;
+    }
     OdtTableBorder? border;
+    var mixedBorders = false;
+    void includeStroke(OdtTableBorder? side) {
+      if (side == null) return;
+      border ??= side;
+      mixedBorders |= border != side;
+    }
+
     for (final owner in owners) {
       for (final side in owner.style.borders) {
-        if (side == null) continue;
-        if (border != null && border != side) {
+        includeStroke(side);
+      }
+    }
+    final commonPadding = owners.firstOrNull?.style.padding.first ?? 0;
+    var uniformPadding = true;
+    for (final owner in owners) {
+      for (final margin in owner.style.padding) {
+        if (margin * 20 > 32767) {
           throw UnsupportedError(
-            'ODT table borders need one solid color and width per table.',
+            'ODT cell padding exceeds native Word margins.',
           );
         }
-        border = side;
+        uniformPadding &= (margin - commonPadding).abs() <= 0.000001;
       }
     }
-    if (border != null && borderModel != 'collapsing') {
-      throw UnsupportedError(
-        'Visible ODT borders require the collapsing border model.',
-      );
-    }
-    double? tablePadding;
-    for (final owner in owners) {
-      final margins = owner.style.padding;
-      final margin = margins.first;
-      if (margins.any((side) => (side - margin).abs() > 0.000001)) {
-        throw UnsupportedError('Asymmetric ODT cell padding is not supported.');
-      }
-      if (margin * 20 > 32767) {
-        throw UnsupportedError('ODT cell padding exceeds native Word margins.');
-      }
-      if (tablePadding != null && (tablePadding - margin).abs() > 0.000001) {
-        throw UnsupportedError('ODT per-cell padding is not uniform.');
-      }
-      tablePadding ??= margin;
-    }
-    for (final (owner, style) in coveredStyles) {
-      for (var side = 0; side < 4; side++) {
+    final coveredBorders = <(int, int), Map<int, OdtTableBorder?>>{};
+    final partitionCandidates = <(int, int, int), _OdtTableCell>{};
+    final rtl = table.properties.rightToLeft;
+    for (final MapEntry(key: at, value: (owner, style))
+        in coveredStyles.entries) {
+      for (final (side, edge) in OdtTableBorder.edges.indexed) {
         if (style.hasPadding[side] &&
             (style.padding[side] - owner.style.padding[side]).abs() >
                 0.000001) {
@@ -1038,24 +1230,80 @@ final class _OdtReader {
         }
         if (style.hasBorders[side] &&
             style.borders[side] != owner.style.borders[side]) {
-          throw UnsupportedError(
-            'ODT covered-cell borders differ from their merged owner.',
-          );
+          final leading = rtl ? WmlCellEdge.right : WmlCellEdge.left;
+          final trailing = rtl ? WmlCellEdge.left : WmlCellEdge.right;
+          final opening = at.$1 == owner.row;
+          final terminal = at.$1 == owner.row + owner.rowSpan - 1;
+          final partition =
+              (edge == WmlCellEdge.top && opening) ||
+              (edge == WmlCellEdge.bottom && terminal);
+          if ((!partition &&
+                  (opening ||
+                      !OdtTableBorder.canOverrideCoveredEdge(
+                        edge,
+                        terminal: terminal,
+                      ))) ||
+              (edge == leading && at.$2 != owner.column) ||
+              (edge == trailing &&
+                  at.$2 != owner.column + owner.columnSpan - 1)) {
+            throw UnsupportedError(
+              'ODT covered-cell border has no native continuation edge.',
+            );
+          }
+          final stroke = style.borders[side];
+          final position = (at.$1, owner.column);
+          coveredBorders.putIfAbsent(position, () => {})[side] = stroke;
+          if (partition) {
+            partitionCandidates[(at.$1, owner.column, side)] = owner;
+          }
+          includeStroke(stroke);
         }
       }
     }
-    table.properties
-      ..cellMargin = tablePadding ?? 0
-      // Store the common stroke on tblBorders during DOCX saving. Explicit
-      // cell flags below keep absent and disabled edges from inheriting it.
-      ..borders = border != null;
-    if (border != null) {
-      table.properties
-        ..borderColor = border.color
-        ..borderWidth = border.width;
+    final edgeSections = <(int, int, int), List<WordTableBorderSection>>{};
+    for (final MapEntry(key: (row, column, side), value: owner)
+        in partitionCandidates.entries) {
+      final strokes = [
+        for (var offset = 0; offset < owner.columnSpan; offset++)
+          switch (coveredStyles[(row, column + offset)]?.$2) {
+            final style? when style.hasBorders[side] => style.borders[side],
+            _ => owner.style.borders[side],
+          },
+      ];
+      coveredBorders[(row, column)]![side] = strokes.first;
+      if (strokes.every((stroke) => stroke == strokes.first)) continue;
+      final sections = <WordTableBorderSection>[];
+      var start = 0;
+      for (var end = 1; end <= strokes.length; end++) {
+        if (end < strokes.length && strokes[end] == strokes[start]) continue;
+        sections.add((
+          start: start,
+          end: end,
+          border: strokes[start]?.native ?? const WmlCellBorder(style: 'none'),
+        ));
+        start = end;
+      }
+      edgeSections[(row, column, side)] = List.unmodifiable(sections);
     }
+    if (border != null && borderModel == null) {
+      throw UnsupportedError(
+        'Visible ODT borders need an explicit border model.',
+      );
+    }
+    final commonStroke = border;
+    table.properties
+      ..cellMargin = uniformPadding ? commonPadding : 0
+      ..borders = commonStroke != null && !mixedBorders;
+    if (commonStroke != null && !mixedBorders) {
+      table.properties
+        ..borderColor = commonStroke.color
+        ..borderWidth = commonStroke.width
+        ..borderStyle = commonStroke.nativePattern;
+    }
+    final formulas = <(int, int)>[];
     for (var rowIndex = 0; rowIndex < sourceRows.length; rowIndex++) {
-      final row = _tableRow(sourceRows[rowIndex].source);
+      final source = sourceRows[rowIndex];
+      final row = _tableRow(source.source)..repeatHeader = source.header;
       var column = 0;
       while (column < columns) {
         final owner = coverage[rowIndex][column]!;
@@ -1069,15 +1317,76 @@ final class _OdtReader {
           }
           blocks.add(WmlParagraph());
         }
+        final paragraph = blocks.singleOrNull;
+        final run = paragraph is WmlParagraph
+            ? paragraph.inlines.singleOrNull
+            : null;
+        if (owner.row == rowIndex &&
+            _tableNumericTypes.contains(
+              _attr(owner.source, 'value-type', odfOfficeNamespace),
+            )) {
+          final cache = double.parse(
+            _attr(owner.source, 'value', odfOfficeNamespace)!,
+          );
+          final numberStyle = owner.style.numberStyle;
+          if (run is! WmlRun ||
+              run.fieldInstruction != null ||
+              run.hyperlink != null ||
+              run.inlineVisual != null ||
+              run.noteRefId != null ||
+              (numberStyle == null && double.tryParse(run.text) != cache)) {
+            _unsupported(owner.source);
+          }
+          if (_attr(owner.source, 'formula', odfTableNamespace) != null) {
+            final code = _tableFormula(owner.source, odfTableNamespace);
+            run.fieldInstruction = numberStyle == null
+                ? code
+                : WordTableOdtFormulas.importFormattedCode(
+                    code,
+                    numberStyle,
+                    cache,
+                    run.text,
+                  );
+            if (run.fieldInstruction == null) _unsupported(owner.source);
+            formulas.add((rowIndex, row.cells.length));
+          }
+        } else if (blocks.whereType<WmlParagraph>().any(
+          (paragraph) => paragraph.inlines.whereType<WmlRun>().any(
+            (run) => run.fieldInstruction != null,
+          ),
+        )) {
+          if (run is! WmlRun || run.fieldInstruction == null) {
+            _unsupported(owner.source);
+          }
+          formulas.add((rowIndex, row.cells.length));
+        }
         var width = 0.0;
         for (var offset = 0; offset < owner.columnSpan; offset++) {
           width += table.grid[column + offset];
         }
-        if (2 * table.properties.cellMargin >= width) {
+        final [top, right, bottom, left] = owner.style.padding;
+        if (left + right >= width) {
           throw UnsupportedError(
             'ODT cell padding consumes its content width.',
           );
         }
+        final overrides = coveredBorders[(rowIndex, column)];
+        final strokes = [
+          for (var side = 0; side < 4; side++)
+            overrides?.containsKey(side) == true
+                ? overrides![side]
+                : owner.style.borders[side],
+        ];
+        final flags = [
+          for (var side = 0; side < 4; side++)
+            strokes[side] != null
+                ? true
+                : table.properties.borders ||
+                      owner.style.hasBorders[side] ||
+                      overrides?.containsKey(side) == true
+                ? false
+                : null,
+        ];
         row.cells.add(
           WmlTableCell(
             blocks: blocks,
@@ -1088,10 +1397,24 @@ final class _OdtReader {
                 ? WmlVMerge.restart
                 : WmlVMerge.cont,
             fillColor: owner.fill,
-            borderTop: _nativeBorder(owner.style, 0, border != null),
-            borderRight: _nativeBorder(owner.style, 1, border != null),
-            borderBottom: _nativeBorder(owner.style, 2, border != null),
-            borderLeft: _nativeBorder(owner.style, 3, border != null),
+            verticalAlignment: owner.style.verticalAlignment,
+            padding: uniformPadding
+                ? null
+                : (left: left, top: top, right: right, bottom: bottom),
+            borderTop: flags[0],
+            borderRight: flags[1],
+            borderBottom: flags[2],
+            borderLeft: flags[3],
+            borders: {
+              for (final (index, edge) in OdtTableBorder.edges.indexed)
+                if (mixedBorders && strokes[index] != null)
+                  edge: strokes[index]!.native
+                else if (flags[index] == false)
+                  edge: const WmlCellBorder(style: 'none'),
+            },
+            topBorderSections: edgeSections[(rowIndex, column, 0)] ?? const [],
+            bottomBorderSections:
+                edgeSections[(rowIndex, column, 2)] ?? const [],
             width: width,
           ),
         );
@@ -1099,7 +1422,18 @@ final class _OdtReader {
       }
       table.rows.add(row);
     }
+    if (!WordTableOdtFormulas.resolveImportedFields(table, formulas)) {
+      _unsupported(element);
+    }
     return table;
+  }
+
+  int? _tableCellSpacing(XmlElement props) {
+    final raw = _attr(props, odtCellSpacingTwips, odtCrispTableNamespace);
+    if (raw == null) return null;
+    final value = RegExp(r'^\d+$').hasMatch(raw) ? int.tryParse(raw) : null;
+    if (value == null || value > 32767) _unsupported(props);
+    return value;
   }
 
   WmlTableRow _tableRow(XmlElement element) {
@@ -1111,12 +1445,20 @@ final class _OdtReader {
       for (final props in style.childElements) {
         if (!_is(props, _style, 'table-row-properties')) _unsupported(props);
         _attributes(props, {
-          _style: {'min-row-height'},
+          _style: {'min-row-height', 'row-height'},
           _fo: {'keep-together'},
+          odtCrispTableNamespace: {odtCellSpacingTwips},
         });
         _empty(props);
-        final height = _attr(props, 'min-row-height', _style);
-        if (height != null) row.height = _length(height);
+        if (_tableCellSpacing(props) case final spacing?) {
+          row.cellSpacingTwips = spacing;
+        }
+        final exact = _attr(props, 'row-height', _style);
+        final height = exact ?? _attr(props, 'min-row-height', _style);
+        if (height != null) {
+          row.height = _length(height);
+          row.heightIsExact = exact != null && row.height! > 0;
+        }
         final keep = _attr(props, 'keep-together', _fo);
         if (keep != null && keep != 'auto' && keep != 'always') {
           _unsupported(props);
@@ -1127,27 +1469,44 @@ final class _OdtReader {
     return row;
   }
 
-  bool? _nativeBorder(_OdtCellStyle style, int side, bool hasStroke) =>
-      style.borders[side] != null
-      ? true
-      : hasStroke || style.hasBorders[side]
-      ? false
-      : null;
-
-  _OdtCellStyle _tableCellStyle(XmlElement element) {
+  _OdtCellStyle _tableCellStyle(XmlElement element, String? styleName) {
     String? fill;
+    WmlCellVerticalAlignment? verticalAlignment;
+    OdtFormulaNumberStyle? formulaStyle;
     var hasFill = false;
     final hasPadding = List<bool>.filled(4, false);
     final padding = List<double>.filled(4, 0);
     final hasBorders = List<bool>.filled(4, false);
-    final borders = List<OdtTableBorder?>.filled(4, null);
-    for (final style in styles.styleChain(
-      'table-cell',
-      _attr(element, 'style-name', odfTableNamespace),
-    )) {
+    final borderValues = List<String?>.filled(4, null);
+    final lineWidths = List<String?>.filled(4, null);
+    for (final style in styles.styleChain('table-cell', styleName)) {
+      final numberStyle = _attr(style, 'data-style-name', _style);
+      // Writer also attaches the owner's number style to empty covered cells.
+      // The covered cell's attributes and lack of content are checked first.
+      if (numberStyle != null &&
+          !_is(element, odfTableNamespace, 'covered-table-cell')) {
+        if (!_tableNumericTypes.contains(
+          _attr(element, 'value-type', odfOfficeNamespace),
+        )) {
+          _unsupported(element);
+        }
+        formulaStyle = styles.formulaNumberStyle(numberStyle);
+        if (formulaStyle != null &&
+            _attr(element, 'formula', odfTableNamespace) == null) {
+          _unsupported(element);
+        }
+      }
       for (final props in style.childElements) {
         if (!_is(props, _style, 'table-cell-properties')) _unsupported(props);
         _attributes(props, {
+          _style: {
+            'vertical-align',
+            'border-line-width',
+            'border-line-width-top',
+            'border-line-width-right',
+            'border-line-width-bottom',
+            'border-line-width-left',
+          },
           _fo: {
             'background-color',
             'padding',
@@ -1163,18 +1522,37 @@ final class _OdtReader {
           },
         });
         _empty(props);
+        final alignment = _attr(props, 'vertical-align', _style);
+        if (alignment != null) {
+          verticalAlignment = switch (alignment) {
+            'top' || 'auto' => WmlCellVerticalAlignment.top,
+            'middle' => WmlCellVerticalAlignment.center,
+            'bottom' => WmlCellVerticalAlignment.bottom,
+            _ => throw UnsupportedError('Unsupported ODT cell alignment.'),
+          };
+        }
         const sides = ['top', 'right', 'bottom', 'left'];
         final commonBorder = _attr(props, 'border', _fo);
         if (commonBorder != null) {
-          borders.fillRange(0, 4, _tableBorder(commonBorder));
+          borderValues.fillRange(0, 4, commonBorder);
           hasBorders.fillRange(0, 4, true);
+        }
+        final commonLineWidths = _attr(props, 'border-line-width', _style);
+        if (commonLineWidths != null) {
+          lineWidths.fillRange(0, 4, commonLineWidths);
         }
         for (var side = 0; side < 4; side++) {
           final value = _attr(props, 'border-${sides[side]}', _fo);
           if (value != null) {
-            borders[side] = _tableBorder(value);
+            borderValues[side] = value;
             hasBorders[side] = true;
           }
+          final lines = _attr(
+            props,
+            'border-line-width-${sides[side]}',
+            _style,
+          );
+          if (lines != null) lineWidths[side] = lines;
         }
         // Resolve shorthands within each inheritance layer. A child shorthand
         // resets inherited sides; individual values on the same layer then
@@ -1210,20 +1588,53 @@ final class _OdtReader {
       hasFill: hasFill,
       padding: padding,
       hasPadding: hasPadding,
-      borders: borders,
+      borders: [
+        for (final (side, value) in borderValues.indexed)
+          value == null ? null : _tableBorder(value, lineWidths[side]),
+      ],
       hasBorders: hasBorders,
+      numberStyle: formulaStyle,
+      verticalAlignment: verticalAlignment,
     );
   }
 
-  OdtTableBorder? _tableBorder(String value) {
+  OdtTableBorder? _tableBorder(String value, String? lineWidths) {
     if (value == 'none') return null;
     final parts = value.split(RegExp(r'[ \t\r\n]+'));
     if (parts.length != 3 ||
-        parts[1] != 'solid' ||
+        !OdtTableBorder.supportsPattern(parts[1]) ||
         !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(parts[2])) {
       throw UnsupportedError('Unsupported visible ODT cell border.');
     }
-    return OdtTableBorder(_length(parts[0]), parts[2].substring(1));
+    final pattern = parts[1];
+    var width = _length(parts[0]);
+    var doubleLine = WordTableDoubleBorder.equal;
+    if (pattern == 'double' && lineWidths != null) {
+      final lines = lineWidths
+          .trim()
+          .split(RegExp(r'\s+'))
+          .map(_length)
+          .toList();
+      if (lines.length != 3 || lines.any((line) => line <= 0)) {
+        throw UnsupportedError('Invalid ODT double border widths.');
+      }
+      final native = WordTableDoubleBorder.fromComponents((
+        inner: lines[0],
+        gap: lines[1],
+        outer: lines[2],
+      ), totalWidth: width);
+      if (native == null) {
+        throw UnsupportedError('Unsupported ODT double border widths.');
+      }
+      width = native.width;
+      doubleLine = native.style;
+    }
+    return OdtTableBorder(
+      width,
+      parts[2].substring(1),
+      pattern: pattern,
+      doubleLine: doubleLine,
+    );
   }
 
   int _tableSpan(XmlElement element, String name, int maximum) {
@@ -1625,6 +2036,7 @@ final class _OdtTableCell {
   const _OdtTableCell({
     required this.source,
     required this.row,
+    required this.column,
     required this.columnSpan,
     required this.rowSpan,
     required this.fill,
@@ -1633,6 +2045,7 @@ final class _OdtTableCell {
 
   final XmlElement source;
   final int row;
+  final int column;
   final int columnSpan;
   final int rowSpan;
   final String? fill;
@@ -1647,6 +2060,8 @@ final class _OdtCellStyle {
     required this.hasPadding,
     required this.borders,
     required this.hasBorders,
+    required this.numberStyle,
+    required this.verticalAlignment,
   });
 
   final String? fill;
@@ -1655,6 +2070,8 @@ final class _OdtCellStyle {
   final List<bool> hasPadding;
   final List<OdtTableBorder?> borders;
   final List<bool> hasBorders;
+  final OdtFormulaNumberStyle? numberStyle;
+  final WmlCellVerticalAlignment? verticalAlignment;
 }
 
 final class _RichText {
@@ -1719,6 +2136,25 @@ final class _RichText {
     paragraph.inlines.add(value);
     _scriptContext.previous = null;
     _started = true;
+  }
+
+  void formula(String code, String cache, WmlRunProps props) {
+    final text = cache.trim().replaceAll(RegExp(r'[ \t\r\n]+'), ' ');
+    if (text.isEmpty) {
+      throw UnsupportedError('An ODT table formula needs a visible result.');
+    }
+    budget.consume(utf8.encode(text).length);
+    runBudget.consume();
+    inline(
+      WmlRun(
+        text: text,
+        properties: props is OdtReaderTextStyle
+            ? props.nativeProperties()
+            : props.copy(),
+        fieldInstruction: code,
+      ),
+    );
+    length += text.length;
   }
 
   void picture(WmlRun value) {
@@ -1836,6 +2272,31 @@ void _structuralText(XmlElement element) {
         : '';
     if (text.trim().isNotEmpty) _unsupported(element);
   }
+}
+
+String _tableFormula(XmlElement element, String attributeNamespace) {
+  final formula = _attr(element, 'formula', attributeNamespace) ?? '';
+  final separator = formula.indexOf(':');
+  if (separator > 0) {
+    final prefix = formula.substring(0, separator);
+    for (XmlElement? owner = element; owner != null; owner = owner.parent) {
+      final declaration = owner.attributes
+          .where(
+            (attribute) =>
+                attribute.prefix == 'xmlns' && attribute.localName == prefix,
+          )
+          .firstOrNull;
+      if (declaration == null) continue;
+      if (declaration.value == WordTableOdtFormulas.namespace) {
+        final code = WordTableOdtFormulas.importExpression(
+          formula.substring(separator + 1),
+        );
+        if (code != null) return code;
+      }
+      break;
+    }
+  }
+  _unsupported(element);
 }
 
 void _attributes(XmlElement element, Map<String, Set<String>> allowed) {

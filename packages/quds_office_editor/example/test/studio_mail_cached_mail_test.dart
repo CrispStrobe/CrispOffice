@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
@@ -797,14 +798,15 @@ void main() {
     expect(find.byKey(const ValueKey('studio-mail-cache-error')), findsNothing);
   });
 
-  testWidgets('close waits for pending open and releases a late owner once', (
+  testWidgets('Escape waits for pending open and releases a late owner once', (
     tester,
   ) async {
     final identity = _identity();
     final (owner, mailbox) = _fixture(identity);
     final open = Completer<StudioMailDraftStore>();
     await _show(tester, identity, (_) => open.future);
-    await _tap(tester, _close);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _pumpCachedWidgets(tester);
     expect(find.byType(StudioMailCachedMailDialog), findsOneWidget);
     expect(owner.closes, 0);
     open.complete(owner);
@@ -1044,6 +1046,31 @@ void main() {
         find.byType(MailMessageView),
       );
       expect(reader.controller.decodedText, contains('Local content'));
+
+      await tester.enterText(
+        find.byKey(const ValueKey('mail-list-search')),
+        'available offline',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      final hit = find.byKey(
+        ValueKey(('studio-mail-indexed-hit', view.headers.first.id.value)),
+      );
+      for (var i = 0; i < 100 && hit.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(hit, findsOneWidget);
+      expect(
+        tester
+            .widget<DropdownButton<bool>>(
+              find.byKey(const ValueKey('studio-mail-indexed-scope')),
+            )
+            .value,
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(hit, findsNothing);
+
       await _tap(tester, _close);
       final check = await awaitOutboxOperation(tester, fixture.openLoaded());
       expect(await awaitOutboxOperation(tester, check.load()), isNull);

@@ -12,6 +12,8 @@ dependencies:
     path: ../../third_party/enough_mail
   quds_mail_core:
     path: ../quds_mail_core
+  quds_office_engine:
+    path: ../quds_office_engine
 
 dev_dependencies:
   lints: ^6.0.0

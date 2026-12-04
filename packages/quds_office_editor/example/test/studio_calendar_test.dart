@@ -1,15 +1,25 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_mail_store/quds_mail_store.dart';
+import 'package:quds_mail_transport/quds_mail_transport.dart';
+import 'package:quds_office_studio/credentials/keychain_interaction.dart';
 import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_calendar.dart';
 import 'package:quds_office_studio/studio_calendar_grid.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_mail_credentials.dart';
 import 'package:quds_office_studio/studio_productivity_accounts.dart';
+import 'package:quds_office_studio/studio_strings.dart';
+import 'package:quds_office_studio/studio_mail_draft_store.dart';
+import 'package:quds_office_studio/studio_mail_local_accounts.dart';
+import 'package:quds_office_studio/studio_mail_ews_credentials.dart';
+import 'package:quds_office_studio/studio_organizer_exchange.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _login = 'mailbox@example.test';
@@ -34,8 +44,132 @@ String _multi(String href, String props) =>
     '<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
     '</D:multistatus>';
 
+final class _CalendarQuietStorage extends InMemorySecureStorage {
+  final readsAllowingPrompts = <bool>[];
+
+  @override
+  Future<String?> read(String key) {
+    readsAllowingPrompts.add(studioKeychainPromptsAllowed);
+    return super.read(key);
+  }
+}
+
+final class _ExchangeDirectory implements StudioMailLocalAccountStore {
+  _ExchangeDirectory(this.identity);
+  final StudioMailDraftAccount identity;
+
+  @override
+  Future<List<MailLocalAccountRecord>> load() async => [
+    MailLocalAccountRecord(
+      id: identity.account.value,
+      provider: MailProviderKind.ews,
+      endpoint: identity.endpoint,
+      login: identity.login,
+      sender: identity.sender,
+      lastConnectedAt: DateTime.utc(2026, 12, 3),
+    ),
+  ];
+
+  @override
+  Future<void> remember(StudioMailDraftAccount identity) async =>
+      throw UnsupportedError('read-only fixture');
+
+  @override
+  Future<void> forget(MailLocalAccountRecord record) async =>
+      throw UnsupportedError('read-only fixture');
+}
+
 void main() {
   _writeWorkflow();
+  testWidgets(
+    'Calendar opens in Month and remembers an explicit Week selection',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => InMemorySecureStorage(),
+      );
+      addTearDown(storage.dispose);
+      Widget calendar() => MaterialApp(
+        home: StudioCalendarPage(
+          title: 'Calendar',
+          chromeBuilder: (_) => const SizedBox.shrink(),
+          openConnections: () {},
+          credentialStorage: storage,
+        ),
+      );
+      await tester.pumpWidget(calendar());
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Range: Month'), findsOneWidget);
+      expect(find.byTooltip('Next month'), findsOneWidget);
+      await tester.tap(find.byTooltip('Range: Month'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Week'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Range: Week'), findsOneWidget);
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getString(studioCalendarPeriodPreferenceKey), 'week');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(calendar());
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Range: Week'), findsOneWidget);
+      expect(find.byTooltip('Next week'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test(
+    'Organizer reuses the saved Mail authentication and honors credential removal',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final vault = InMemorySecureStorage();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => vault,
+      );
+      addTearDown(storage.dispose);
+      final identity = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://exchange.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['WORK', 'user']),
+        sender: 'work@example.test',
+      );
+      final store = StudioMailEwsCredentials(storage);
+      final snapshot = await store.open(identity, MailEwsAuthentication.basic);
+      await snapshot.save('fixture-secret', isCurrent: () => true);
+      final catalog = await StudioTaskAccountCatalog.load(vault);
+      final directory = _ExchangeDirectory(identity);
+      final routes = await loadStudioOrganizerExchange(
+        storage,
+        catalog,
+        directory: directory,
+      );
+      final route = routes.values.single;
+      expect(route.authentication, MailEwsAuthentication.basic);
+      expect(await route.readPassword(), 'fixture-secret');
+      expect(route.taskRecord.containsKey('secret'), isFalse);
+      final id = studioOrganizerTaskPreference(route.taskId);
+      await setStudioOrganizerDefault(StudioProductivityService.tasks, id);
+      expect(await studioOrganizerDefault(StudioProductivityService.tasks), id);
+      expect(
+        await studioOrganizerDefault(StudioProductivityService.calendar),
+        isNull,
+      );
+
+      final latest = await store.open(identity, MailEwsAuthentication.basic);
+      await latest.forget(isCurrent: () => true);
+      expect(await route.readPassword(), isNull);
+      expect(
+        await loadStudioOrganizerExchange(
+          storage,
+          catalog,
+          directory: directory,
+        ),
+        isEmpty,
+      );
+    },
+  );
+
   test(
     'connections group matching Mail and DAV accounts without exposing secrets',
     () async {
@@ -117,11 +251,16 @@ void main() {
   testWidgets('Calendar reads the saved Tasks DAV account and shows its events', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
-    final vault = InMemorySecureStorage();
+    SharedPreferences.setMockInitialValues({
+      studioCalendarPeriodPreferenceKey: StudioCalendarPeriod.week.name,
+    });
+    final vault = _CalendarQuietStorage();
     await _seedDav(vault);
     final storage = StudioCredentialStorage(
-      systemStorageFactory: () async => vault,
+      systemStorageFactory: () async {
+        expect(studioKeychainPromptsAllowed, isFalse);
+        return vault;
+      },
     );
     addTearDown(storage.dispose);
     final paths = <String>[];
@@ -129,6 +268,8 @@ void main() {
     const event =
         'BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\n'
         'UID:fixture\nDTSTART;VALUE=DATE:20261125\nSUMMARY:Fixture appointment\nDESCRIPTION:Bring the signed form\n'
+        'CATEGORIES:Planning,Work\nORGANIZER;CN=Alex:mailto:alex@example.test\n'
+        'ATTENDEE;CN=Bea;PARTSTAT=ACCEPTED:mailto:bea@example.test\n'
         'END:VEVENT\nBEGIN:VEVENT\nUID:repeat\nDTSTART;VALUE=DATE:20261125\n'
         'RRULE:FREQ=DAILY;COUNT=2\nSUMMARY:Recurring appointment\nEND:VEVENT\nEND:VCALENDAR';
 
@@ -178,9 +319,16 @@ void main() {
     expect(find.text('Fixture appointment'), findsOneWidget);
     expect(find.text('Recurring appointment'), findsNWidgets(2));
     expect(paths, ['/', '/home/', '/home/events/']);
+    expect(vault.readsAllowingPrompts, isNotEmpty);
+    expect(vault.readsAllowingPrompts, everyElement(isFalse));
     await tester.tap(find.text('Fixture appointment'));
     await tester.pumpAndSettle();
     expect(find.text('Bring the signed form'), findsOneWidget);
+    expect(find.text('Planning, Work'), findsOneWidget);
+    expect(find.text('Alex (alex@example.test)'), findsOneWidget);
+    expect(find.text('Bea (bea@example.test) · Accepted'), findsOneWidget);
+    expect(find.text('Read-only'), findsOneWidget);
+    expect(find.text('Edit'), findsNothing);
     await tester.tap(find.text('Create follow-up task'));
     await tester.pumpAndSettle();
     expect(
@@ -217,14 +365,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(StudioCalendarGrid), findsNothing);
     expect(reports, hasLength(4));
+    await tester.tap(find.byTooltip('Show grid'));
+    await tester.pumpAndSettle();
+    final grid = tester.widget<StudioCalendarGrid>(
+      find.byType(StudioCalendarGrid),
+    );
+    grid.openDay(DateTime(2026, 12, 14));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Range: Day'), findsOneWidget);
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString(studioCalendarPeriodPreferenceKey), 'month');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
 
 void _writeWorkflow() {
-  testWidgets('Calendar creates, edits and confirms deletion of an appointment', (
-    tester,
-  ) async {
+  _testWriteWorkflow(StudioLanguage.en);
+  _testWriteWorkflow(StudioLanguage.de);
+}
+
+void _testWriteWorkflow(StudioLanguage language) {
+  final german = language == StudioLanguage.de;
+  String label(String english, String germanText) =>
+      german ? germanText : english;
+  final description =
+      'Calendar creates, edits and deletes an event in ${language.name}';
+  testWidgets(description, (tester) async {
     SharedPreferences.setMockInitialValues({});
     final vault = InMemorySecureStorage();
     await _seedDav(vault);
@@ -249,6 +415,7 @@ void _writeWorkflow() {
       MaterialApp(
         home: StudioCalendarPage(
           title: 'Calendar',
+          language: language,
           initialDate: DateTime(2026, 11, 25),
           chromeBuilder: (_) => const SizedBox.shrink(),
           openConnections: () {},
@@ -314,72 +481,152 @@ void _writeWorkflow() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('New event'));
+    await tester.tap(find.byTooltip(label('New event', 'Neuer Termin')));
     await tester.pumpAndSettle();
+    if (german) {
+      Future<void> checkPicker(Finder picker, Finder open) async {
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+        final pickerContext = tester.element(picker);
+        expect(Localizations.localeOf(pickerContext), const Locale('de'));
+        expect(
+          MaterialLocalizations.of(pickerContext).cancelButtonLabel,
+          'Abbrechen',
+        );
+        await tester.tap(
+          find.descendant(of: picker, matching: find.text('Abbrechen')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await checkPicker(
+        find.byType(DatePickerDialog),
+        find.byTooltip('Startdatum'),
+      );
+      await checkPicker(find.byType(TimePickerDialog), find.text('09:00'));
+    }
     await tester.enterText(
-      find.widgetWithText(TextField, 'Title'),
+      find.widgetWithText(TextField, label('Title', 'Titel')),
       'Dental check',
     );
-    await tester.tap(find.widgetWithText(SwitchListTile, 'All day'));
+    await tester.tap(
+      find.widgetWithText(SwitchListTile, label('All day', 'Ganztägig')),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save event'));
+    if (german) {
+      await tester.tap(find.widgetWithText(TextField, 'Titel'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    } else {
+      await tester.tap(find.text('Save event'));
+    }
     await tester.pumpAndSettle();
     expect(find.text('Dental check'), findsOneWidget);
-    expect(find.text('Event created.'), findsOneWidget);
+    expect(
+      find.text(label('Event created.', 'Termin erstellt.')),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.text('Dental check'));
+    await tester.tap(find.byTooltip(label('Edit event', 'Termin bearbeiten')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+    await tester.enterText(
+      find.widgetWithText(TextField, label('Title', 'Titel')),
+      'Checkup',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, label('Categories', 'Kategorien')),
+      'Personal\nMedical',
+    );
+    await tester.tap(find.text(label('Save event', 'Termin speichern')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'Checkup');
-    await tester.tap(find.text('Save event'));
-    await tester.pumpAndSettle();
+    expect(raw, contains('CATEGORIES:Personal,Medical'));
     expect(find.text('Checkup'), findsOneWidget);
-    expect(find.text('Event saved.'), findsOneWidget);
+    expect(
+      find.text(label('Event saved.', 'Termin gespeichert.')),
+      findsOneWidget,
+    );
 
     rejectUpdate = true;
     await tester.tap(find.text('Checkup'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+    final details = find.byType(AlertDialog);
+    for (final text in [
+      label('Starts', 'Beginn'),
+      label('Categories', 'Kategorien'),
+      label('Create follow-up task', 'Folgeaufgabe erstellen'),
+    ]) {
+      expect(
+        find.descendant(of: details, matching: find.text(text)),
+        findsOneWidget,
+      );
+    }
+    expect(find.text('Personal, Medical'), findsOneWidget);
+    if (german) {
+      expect(find.text('Mi., 25. Nov. · Ganztägig'), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    } else {
+      await tester.tap(find.text('Edit'));
+    }
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Title'),
+      find.widgetWithText(TextField, label('Title', 'Titel')),
       'Unsaved draft',
     );
-    await tester.tap(find.text('Save event'));
+    await tester.tap(find.text(label('Save event', 'Termin speichern')));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'Unsaved draft'), findsOneWidget);
     expect(
-      find.text('The event changed on the server. Refresh the calendar.'),
+      find.text(
+        label(
+          'The event changed on the server. Refresh the calendar.',
+          'Der Termin wurde auf dem Server geändert. Aktualisieren Sie den Kalender.',
+        ),
+      ),
       findsOneWidget,
     );
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save event'))
+          .widget<FilledButton>(
+            find.widgetWithText(
+              FilledButton,
+              label('Save event', 'Termin speichern'),
+            ),
+          )
           .onPressed,
       isNull,
     );
-    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    if (german) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    } else {
+      await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    }
     await tester.pumpAndSettle();
     expect(find.text('Checkup'), findsOneWidget);
 
     Future<void> confirmDelete() async {
       await tester.tap(find.text('Checkup'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(
+        find.widgetWithText(TextButton, label('Delete', 'Löschen')),
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Delete event?'), findsOneWidget);
+      expect(
+        find.text(label('Delete event?', 'Termin löschen?')),
+        findsOneWidget,
+      );
     }
 
     await confirmDelete();
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.text(label('Cancel', 'Abbrechen')));
     await tester.pumpAndSettle();
     expect(deletions, 0);
     await confirmDelete();
-    await tester.tap(find.text('Delete event'));
+    await tester.tap(find.text(label('Delete event', 'Termin löschen')));
     await tester.pumpAndSettle();
     expect(deletions, 1);
     expect(find.text('Checkup'), findsNothing);
-    expect(find.text('Event deleted.'), findsOneWidget);
+    expect(
+      find.text(label('Event deleted.', 'Termin gelöscht.')),
+      findsOneWidget,
+    );
   });
 }

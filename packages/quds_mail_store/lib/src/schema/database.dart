@@ -212,6 +212,66 @@ final class MailStoreDatabase extends GeneratedDatabase {
       await customStatement('PRAGMA busy_timeout = 5000');
       // Fail explicitly when an injected/host SQLite lacks the required FTS5.
       await customSelect('SELECT rowid FROM mail_fts LIMIT 1').get();
+      // This derived index is additive. Older builds can still open the same
+      // account cache, and their deletes expire entries through the parent FK.
+      await customStatement(_cachedAttachmentSearchSchema);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS saved_inbox (
+          account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          mailbox TEXT NOT NULL
+        )
+      """);
+      // Older builds can still read the base cached-message encoding.
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS cached_message_rtf (
+          account TEXT NOT NULL, message TEXT NOT NULL, raw_hash TEXT NOT NULL,
+          projection TEXT, part_path TEXT,
+          PRIMARY KEY(account,message),
+          FOREIGN KEY(account,message) REFERENCES cached_messages(account,message)
+            ON DELETE CASCADE
+        )
+      """);
+      for (final statement in _cachedAttachmentOcrSchema) {
+        await customStatement(statement);
+      }
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS account_cache_policy (
+          account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          retain_bodies INTEGER NOT NULL CHECK(retain_bodies IN (0,1)),
+          automatic_download INTEGER NOT NULL CHECK(automatic_download IN (0,1)),
+          max_messages INTEGER NOT NULL CHECK(max_messages > 0),
+          max_bytes INTEGER NOT NULL CHECK(max_bytes > 0)
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS folder_offline_policy (
+          account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          mailbox TEXT NOT NULL,
+          mode TEXT NOT NULL CHECK(mode IN ('manual','days30','days90','days365','allDates')),
+          PRIMARY KEY(account,mailbox)
+        )
+      """);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS folder_offline_scan (
+          account TEXT NOT NULL, mailbox TEXT NOT NULL,
+          scan_offset INTEGER NOT NULL CHECK(scan_offset >= 0),
+          PRIMARY KEY(account,mailbox),
+          FOREIGN KEY(account,mailbox) REFERENCES folder_offline_policy(account,mailbox)
+            ON DELETE CASCADE
+        )
+      """);
+      // Older versions can still read this cache. The existing synchronized
+      // mailbox FK retires a request when those versions remove the account.
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS offline_download_request (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account TEXT NOT NULL UNIQUE,
+          mailbox TEXT NOT NULL,
+          messages TEXT NOT NULL CHECK(length(messages) <= 160000),
+          FOREIGN KEY(account,mailbox) REFERENCES mailbox_sync_state(account,mailbox)
+            ON DELETE CASCADE
+        )
+      """);
     },
   );
 
@@ -638,4 +698,35 @@ const schemaV22 = <String>[
   '''ALTER TABLE account_message_templates ADD COLUMN body_html TEXT
     CHECK(body_html IS NULL OR (typeof(body_html) = 'text' AND
       length(CAST(body_html AS BLOB)) <= 262144))''',
+];
+
+const _cachedAttachmentSearchSchema =
+    """CREATE TABLE IF NOT EXISTS cached_attachment_search (
+      account TEXT NOT NULL, message TEXT NOT NULL, raw_hash TEXT NOT NULL,
+      names TEXT NOT NULL, content TEXT NOT NULL,
+      PRIMARY KEY(account,message),
+      FOREIGN KEY(account,message) REFERENCES cached_messages(account,message)
+        ON DELETE CASCADE
+    )""";
+
+const _cachedAttachmentOcrSchema = [
+  '''CREATE TABLE IF NOT EXISTS account_attachment_ocr (
+    account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE
+  )''',
+  '''CREATE TABLE IF NOT EXISTS cached_attachment_ocr (
+    account TEXT NOT NULL, message TEXT NOT NULL,
+    part_hash TEXT NOT NULL CHECK(length(part_hash)=64),
+    extractor_version INTEGER NOT NULL CHECK(extractor_version > 0),
+    content TEXT NOT NULL CHECK(length(CAST(content AS BLOB)) BETWEEN 1 AND 12288),
+    PRIMARY KEY(account,message,part_hash),
+    FOREIGN KEY(account,message) REFERENCES cached_messages(account,message)
+      ON DELETE CASCADE
+  )''',
+  '''CREATE TRIGGER IF NOT EXISTS expire_cached_attachment_ocr
+    AFTER UPDATE OF raw_hash, data ON cached_messages
+    WHEN OLD.raw_hash != NEW.raw_hash OR OLD.data != NEW.data
+    BEGIN
+      DELETE FROM cached_attachment_ocr
+      WHERE account=OLD.account AND message=OLD.message;
+    END''',
 ];

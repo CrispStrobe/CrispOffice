@@ -1,0 +1,13 @@
+Tesseract Latin LSTM model, Apache License 2.0
+See LICENSE-tessdata-best in this directory.
+
+Source model: tesseract-ocr/tessdata_best, lat.traineddata at
+e12c65a915945e4c28e237a9b52bc4a8f39a0cec
+Source SHA-256: 60054dd32ac03ebd9b4f87d0665bd491a7ffe0d3ee99ceb91aefaf348b65e94f
+
+CrispOffice converted the model to F16 GGUF using the CrispEmbed
+models/convert-tesseract-to-gguf.py converter at
+c364feb974b91e14cbf328c6949f3df36e89ce81 with gguf 0.18.0.
+The conversion uses --fp16 and sets dawg_components to an empty list
+to omit optional dictionaries. The network has not been retrained.
+Bundled SHA-256: 0896c5d7f7f45714624383ec4b794cc272c1599d6e0fa5dfc989eefe9ba77777

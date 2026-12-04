@@ -113,7 +113,11 @@ abstract final class MailStoreCodec {
     }
     return MailStorePayload(
       data: jsonEncode(<String, Object?>{
-        'version': draft.editorState == null ? 1 : 2,
+        'version': draft.editorState?.format != null
+            ? 3
+            : draft.editorState == null
+            ? 1
+            : 2,
         'envelope': _envelopeToJson(draft.envelope),
         'body': <String, Object?>{
           'plainText': draft.body.plainText,
@@ -129,6 +133,7 @@ abstract final class MailStoreCodec {
             'bcc': editor.bcc,
             'submissionUncertain': editor.submissionUncertain,
             'isCleared': editor.isCleared,
+            if (editor.format case final format?) 'format': format.name,
           },
       }),
       blobs: blobs,
@@ -167,8 +172,11 @@ abstract final class MailStoreCodec {
       envelope: _envelopeFromJson(object['envelope']),
       body: _bodyFromJson(object['body']),
       attachments: attachments,
-      editorState: object['version'] == 2
-          ? _editorStateFromJson(object['editorState'])
+      editorState: object['version'] != 1
+          ? _editorStateFromJson(
+              object['editorState'],
+              hasFormat: object['version'] == 3,
+            )
           : null,
     );
   });
@@ -193,6 +201,29 @@ abstract final class MailStoreCodec {
         return body;
       });
 
+  /// Reads validated attachment names and references without loading payloads.
+  static List<({String name, String mediaType, String hash, int bytes})>
+  decodeAttachmentReferences(String data, {required MailStoreLimits limits}) =>
+      _guard(() {
+        final object = _draftObject(_parse(data));
+        final envelope = _envelopeFromJson(object['envelope']);
+        final body = _bodyFromJson(object['body']);
+        final attachments = [
+          for (final value in _list(object['attachments']))
+            _attachmentObject(value),
+        ];
+        _draftMetadataBudget(object, envelope, body, attachments, limits);
+        return [
+          for (final item in attachments)
+            (
+              name: _string(item['displayName']),
+              mediaType: _string(item['mediaType']),
+              hash: _blobReference(item['blob']).$1,
+              bytes: _blobReference(item['blob']).$2,
+            ),
+        ];
+      });
+
   /// Validates the complete metadata shape without resolving attachment blobs.
   /// Catalog navigation never needs to materialize retained file contents.
   static MailDraftSummary decodeDraftSummary(
@@ -209,8 +240,11 @@ abstract final class MailStoreCodec {
     for (final value in attachments) {
       _attachmentObject(value);
     }
-    final editor = object['version'] == 2
-        ? _editorStateFromJson(object['editorState'])
+    final editor = object['version'] != 1
+        ? _editorStateFromJson(
+            object['editorState'],
+            hasFormat: object['version'] == 3,
+          )
         : null;
     if (editor?.isCleared == true &&
         (envelope.subject.isNotEmpty ||
@@ -457,25 +491,31 @@ _JsonObject _blobToJson(MailBytes content) => {
 _JsonObject _draftObject(Object? value) {
   if (value is! _JsonObject) _invalid();
   final version = _integer(value['version']);
-  if (version != 1 && version != 2) _invalid();
+  if (version != 1 && version != 2 && version != 3) _invalid();
   final object = _object(value, [
     'version',
     'envelope',
     'body',
     'attachments',
-    if (version == 2) 'editorState',
+    if (version >= 2) 'editorState',
   ]);
-  if (version == 2) _editorStateFromJson(object['editorState']);
+  if (version >= 2) {
+    _editorStateFromJson(object['editorState'], hasFormat: version == 3);
+  }
   return object;
 }
 
-MailDraftEditorState _editorStateFromJson(Object? value) {
-  final state = _object(value, const [
+MailDraftEditorState _editorStateFromJson(
+  Object? value, {
+  required bool hasFormat,
+}) {
+  final state = _object(value, [
     'to',
     'cc',
     'bcc',
     'submissionUncertain',
     'isCleared',
+    if (hasFormat) 'format',
   ]);
   return MailDraftEditorState(
     to: _string(state['to']),
@@ -483,6 +523,9 @@ MailDraftEditorState _editorStateFromJson(Object? value) {
     bcc: _string(state['bcc']),
     submissionUncertain: _boolean(state['submissionUncertain']),
     isCleared: _boolean(state['isCleared']),
+    format: hasFormat
+        ? MailComposeFormat.values.byName(_string(state['format']))
+        : null,
   );
 }
 
@@ -537,8 +580,11 @@ void _draftMetadataBudget(
   for (final reference in envelope.references) {
     units += reference.length;
   }
-  if (object['version'] == 2) {
-    final editor = _editorStateFromJson(object['editorState']);
+  if (object['version'] != 1) {
+    final editor = _editorStateFromJson(
+      object['editorState'],
+      hasFormat: object['version'] == 3,
+    );
     units += editor.to.length + editor.cc.length + editor.bcc.length;
   }
   if (addresses > 512 ||

@@ -16,6 +16,13 @@ import 'package:quds_office_studio/studio_mail_compose.dart';
 import 'package:quds_office_studio/studio_mail_bulk_status.dart';
 import 'package:quds_office_studio/studio_mail_draft_store.dart';
 import 'package:quds_office_studio/studio_mail_ews.dart';
+import 'package:quds_office_studio/credentials/secure_storage_service.dart';
+import 'package:quds_office_studio/studio_credential_storage.dart';
+import 'package:quds_office_studio/studio_mail_ews_credentials.dart';
+import 'package:quds_office_studio/studio_mail_account_navigation.dart';
+import 'package:quds_office_studio/studio_mail_local_accounts.dart';
+import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quds_office_studio/studio_mail_native.dart';
 import 'package:quds_office_studio/studio_mail_strings.dart';
 import 'package:quds_office_studio/studio_mail_workspace_strings.dart';
@@ -26,8 +33,71 @@ import 'package:quds_office_studio/studio_mail_archive_strings.dart';
 
 import 'support/mail_attachment_picker.dart';
 import 'support/mail_draft_store.dart';
+import 'support/mail_local_accounts.dart';
 
 const _strings = StudioStrings(StudioLanguage.en);
+
+final class _RefreshCache extends Fake
+    implements StudioMailDraftStore, StudioMailMailboxStoreOwner {
+  _RefreshCache(MailAccountId account)
+    : mailboxStore = _RefreshMailbox(account);
+
+  @override
+  final _RefreshMailbox mailboxStore;
+
+  @override
+  Future<StudioMailStoredDraft?> load() async => null;
+
+  @override
+  Future<void> close() async {}
+}
+
+final class _RefreshMailbox extends Fake
+    implements StudioMailMailboxStore, StudioMailMailboxWatchStore {
+  _RefreshMailbox(this.account);
+
+  @override
+  final MailAccountId account;
+  final _messages = <MailMessageId, MailMessage>{};
+  MailCachedMailboxView? view;
+
+  @override
+  Future<MailCachedMailboxView?> loadView(MailMailboxId mailbox) async =>
+      view?.mailbox.id == mailbox ? view : null;
+
+  @override
+  Stream<MailResult<MailCachedMailboxView?>> watchView(MailMailboxId mailbox) =>
+      Stream.multi((events) {
+        events.add(MailSuccess(view?.mailbox.id == mailbox ? view : null));
+      });
+
+  @override
+  Future<MailCachedMailboxView> saveView(
+    MailMailbox mailbox,
+    List<MailHeaderRecord> headers, {
+    required bool hasMore,
+    required MailOperationLease lease,
+  }) async => view = MailCachedMailboxView(
+    mailbox: mailbox,
+    revision: (view?.revision ?? 0) + 1,
+    capturedAt: DateTime.utc(2026, 12, 3),
+    headers: headers,
+    hasMore: hasMore,
+  );
+
+  @override
+  Future<MailMessage?> loadMessage(MailHeaderRecord header) async =>
+      _messages[header.id];
+
+  @override
+  Future<void> cacheMessage(
+    MailHeaderRecord header,
+    MailMessage message, {
+    required MailOperationLease lease,
+  }) async {
+    _messages[header.id] = message;
+  }
+}
 
 final class _GatedDraftCleanup implements StudioMailDraftStore {
   _GatedDraftCleanup(this.delegate);
@@ -268,7 +338,13 @@ final class _Provider extends Fake
     attempts.add(attemptId);
     lastLease = lease;
     return sendGate == null
-        ? MailSubmissionResult(attemptId: attemptId, outcome: outcome)
+        ? MailSubmissionResult(
+            attemptId: attemptId,
+            outcome: outcome,
+            sentCopySaved: outcome == MailSubmissionOutcome.accepted
+                ? true
+                : null,
+          )
         : await sendGate!.future;
   }
 }
@@ -303,6 +379,9 @@ Future<void> _show(
   StudioMailArchiveFolderWriter? archiveFolderWriter,
   MemoryStudioMailDrafts? drafts,
   StudioMailDraftStoreFactory? draftStoreFactory,
+  StudioCredentialStorage? credentialStorage,
+  StudioMailLocalAccountStore? directory,
+  StudioMailAccountNavigationTarget? initialAccount,
 }) async {
   final draftStorage = drafts ?? MemoryStudioMailDrafts();
   tester.view
@@ -321,6 +400,10 @@ Future<void> _show(
                 draftStoreFactory: draftStoreFactory ?? draftStorage.open,
                 strings: _strings,
                 providerFactory: factory,
+                sharedCredentialStorage: credentialStorage,
+                localAccountStore: directory,
+                initialAccount: initialAccount,
+                autoConnectSaved: initialAccount != null,
                 archiveWriter: archiveWriter,
                 archiveFolderWriter: archiveFolderWriter,
               ),
@@ -484,6 +567,281 @@ void _expectCounts(WidgetTester tester, int shown, int loaded) {
 }
 
 void main() {
+  testWidgets(
+    'Exchange checks at the configured interval and preserves the reader',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late _Provider provider;
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _Provider(configuration, credentials),
+      );
+      await _connect(tester);
+      await tester.tap(find.text('First Exchange message'));
+      await _pump(tester);
+      expect(find.byType(MailMessageView), findsOneWidget);
+      final firstCalls = provider.cursors.length;
+      expect(
+        find.byKey(const ValueKey('mail-list-fetch-status')),
+        findsNothing,
+      );
+
+      final gate = provider.headerGate =
+          Completer<MailResult<MailHeaderPage>>();
+      await tester.pump(const Duration(minutes: 4));
+      expect(provider.cursors.length, firstCalls);
+      await tester.pump(const Duration(minutes: 1));
+      expect(provider.cursors.length, firstCalls + 1);
+      expect(find.text('Checking for new mail…'), findsOneWidget);
+      expect(find.byType(MailMessageView), findsOneWidget);
+      await tester.pump(const Duration(minutes: 5));
+      expect(provider.cursors.length, firstCalls + 1);
+
+      gate.complete(
+        MailSuccess(
+          MailHeaderPage(
+            messages: [
+              provider.header('new', 'New Exchange message'),
+              provider.header(
+                provider.firstMessageId,
+                'First Exchange message',
+              ),
+            ],
+          ),
+        ),
+      );
+      await _pump(tester);
+      expect(find.text('New Exchange message'), findsOneWidget);
+      expect(find.byType(MailMessageView), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('mail-list-fetch-status')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Exchange password can be remembered, reused after reopening, and forgotten',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final backend = InMemorySecureStorage();
+      final storage = StudioCredentialStorage(
+        systemStorageFactory: () async => backend,
+      );
+      addTearDown(storage.dispose);
+      final directory = MemoryMailLocalAccounts();
+      final account = StudioMailDraftAccount(
+        provider: 'ews',
+        endpoint: 'https://mail.example.test/EWS/Exchange.asmx',
+        login: jsonEncode(['', r'EXAMPLE\reader']),
+        sender: 'reader@example.test',
+      );
+      final providers = <_Provider>[];
+      _Provider factory(
+        MailEwsConfiguration config,
+        MailCredentialStore credentials,
+      ) {
+        final result = _Provider(config, credentials);
+        providers.add(result);
+        return result;
+      }
+
+      Future<void> tapKey(String key) async {
+        final button = _field(key);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await _pump(tester);
+      }
+
+      await _show(
+        tester,
+        factory,
+        credentialStorage: storage,
+        directory: directory,
+      );
+      await _settings(tester);
+      expect(
+        tester.widget<CheckboxListTile>(_field('ews-remember-password')).value,
+        isFalse,
+      );
+      await tapKey('ews-remember-password');
+      await tapKey('ews-connect');
+      expect(providers.single.connects, 1);
+      expect(find.byType(MailMessageList), findsOneWidget);
+      final repository = StudioMailEwsCredentials(storage);
+      final saved = await repository.open(account, MailEwsAuthentication.ntlm);
+      expect(saved.password, 'ephemeral-test-password');
+
+      directory.seed(account);
+      await tester.tap(find.byTooltip(_strings.close));
+      await _waitForHostDismissal(tester);
+      await tester.tap(find.text('Open Exchange'));
+      await _pump(tester);
+      await tapKey('ews-choose-account');
+      await tapKey('studio-mail-navigation-account-${account.account.value}');
+      await tapKey('studio-mail-account-navigation-continue');
+      expect(
+        tester.widget<TextField>(_field('ews-password')).controller!.text,
+        isEmpty,
+      );
+      await tapKey('ews-connect');
+      expect(providers, hasLength(2));
+      expect(providers.last.configuration.account, account.account);
+      final loaded = await providers.last.credentials.load(
+        providers.last.configuration.credential,
+      );
+      expect(loaded, isA<MailSuccess<MailCredentialRecord?>>());
+      expect(
+        utf8.decode(
+          (loaded as MailSuccess<MailCredentialRecord?>)
+              .value!
+              .opaqueData
+              .bytes,
+        ),
+        'ephemeral-test-password',
+      );
+
+      await tester.tap(find.byTooltip(_strings.disconnect));
+      await _pump(tester);
+      await tapKey('ews-forget-password');
+      await tapKey('ews-confirm-forget-password');
+      expect(
+        (await repository.open(account, MailEwsAuthentication.ntlm)).password,
+        isNull,
+      );
+      expect(directory.records, contains(account.account.value));
+      await tapKey('ews-connect-saved');
+      expect(find.text(_strings.ewsSavedCredentialUnavailable), findsOneWidget);
+      expect(providers, hasLength(2));
+    },
+  );
+
+  testWidgets('saved Basic Exchange inbox uses its password automatically', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => InMemorySecureStorage(),
+    );
+    addTearDown(storage.dispose);
+    final identity = StudioMailDraftAccount(
+      provider: 'ews',
+      endpoint: 'https://mail.example.test/EWS/Exchange.asmx',
+      login: jsonEncode(['', r'EXAMPLE\reader']),
+      sender: 'reader@example.test',
+    );
+    final directory = MemoryMailLocalAccounts()..seed(identity);
+    final snapshot = await StudioMailEwsCredentials(
+      storage,
+    ).open(identity, MailEwsAuthentication.basic);
+    await snapshot.save('saved-basic-secret', isCurrent: () => true);
+    late _Provider provider;
+    await _show(
+      tester,
+      (configuration, credentials) =>
+          provider = _Provider(configuration, credentials),
+      credentialStorage: storage,
+      directory: directory,
+      initialAccount: StudioMailAccountNavigationTarget.fromRecord(
+        (await directory.load()).single,
+      ),
+    );
+    await _pump(tester);
+    expect(find.byType(MailMessageList), findsOneWidget);
+    expect(provider.configuration.authentication, MailEwsAuthentication.basic);
+    final credential = await provider.credentials.load(
+      provider.configuration.credential,
+    );
+    expect(credential, isA<MailSuccess<MailCredentialRecord?>>());
+    expect(
+      utf8.decode(
+        (credential as MailSuccess<MailCredentialRecord?>)
+            .value!
+            .opaqueData
+            .bytes,
+      ),
+      'saved-basic-secret',
+    );
+    expect(find.byKey(const ValueKey('ews-password')), findsNothing);
+  });
+
+  testWidgets('Exchange opt-in never saves a rejected sign-in', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final backend = InMemorySecureStorage();
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => backend,
+    );
+    addTearDown(storage.dispose);
+    await _show(
+      tester,
+      (config, credentials) =>
+          _Provider(config, credentials)..failConnection = true,
+      credentialStorage: storage,
+    );
+    await _settings(tester);
+    await tester.ensureVisible(_field('ews-remember-password'));
+    await tester.tap(_field('ews-remember-password'));
+    await tester.ensureVisible(_field('ews-connect'));
+    await tester.tap(_field('ews-connect'));
+    await _pump(tester);
+    final identity = StudioMailDraftAccount(
+      provider: 'ews',
+      endpoint: 'https://mail.example.test/EWS/Exchange.asmx',
+      login: jsonEncode(['', r'EXAMPLE\reader']),
+      sender: 'reader@example.test',
+    );
+    expect(
+      (await StudioMailEwsCredentials(
+        storage,
+      ).open(identity, MailEwsAuthentication.ntlm)).password,
+      isNull,
+    );
+    expect(find.text(_strings.mailConnectionFailed), findsOneWidget);
+  });
+
+  testWidgets('submitting loaded mail search searches the selected folder', (
+    tester,
+  ) async {
+    late _Provider provider;
+    final requests = <MailProviderSearchRequest>[];
+    await _show(tester, (configuration, credentials) {
+      provider = _Provider(configuration, credentials)
+        ..searchFields = const {MailProviderSearchField.any};
+      provider.searchHandler = (request, lease) async {
+        lease.checkCurrent();
+        requests.add(request);
+        return MailSuccess(
+          MailProviderSearchResult(
+            mailbox: request.mailbox,
+            messages: [provider.header('older-match', 'Older sent message')],
+            hasMore: false,
+          ),
+        );
+      };
+      return provider;
+    });
+    await _connect(tester);
+    await tester.tap(find.text('Archive'));
+    await _pump(tester);
+    final field = _field('mail-list-search');
+    await tester.enterText(field, 'logo');
+    await _pump(tester);
+    expect(requests, isEmpty);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pump(tester);
+    expect(requests.single.query, 'logo');
+    expect(requests.single.field, MailProviderSearchField.any);
+    expect(requests.single.mailbox, provider.box('archive'));
+    expect(find.text('Older sent message'), findsOneWidget);
+    expect(provider.reads, 0);
+    expect(provider.commands, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester);
+  });
+
   testWidgets(
     'provider search opens a result outside the loaded mailbox page',
     (tester) async {
@@ -878,6 +1236,143 @@ void main() {
   );
 
   testWidgets(
+    'EWS refresh keeps folders, cached rows and the reader during success and failure',
+    (tester) async {
+      late _Provider provider;
+      late _RefreshCache cache;
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _Provider(configuration, credentials),
+        draftStoreFactory: (account) async =>
+            cache = _RefreshCache(account.account),
+      );
+      await _connect(tester);
+      await tester.pumpAndSettle();
+      provider.headerPage = (mailbox, cursor) => MailHeaderPage(
+        messages: [provider.header('two', 'Second Exchange message')],
+        next: MailCursor(mailbox: mailbox, value: 'third-page'),
+      );
+      await tester.tap(_field('ews-load-more'));
+      Future<void> waitForMailbox() async {
+        for (var frame = 0; frame < 60 && _bulkList(tester).busy; frame++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(_bulkList(tester).busy, isFalse);
+      }
+
+      await _pump(tester);
+      await waitForMailbox();
+      expect(cache.mailboxStore.view?.headers, hasLength(2));
+      await tester.tap(find.text('First Exchange message'));
+      await _pump(tester);
+      expect(provider.reads, 1);
+      final readerFinder = find.byType(MailMessageView);
+      final reader = tester.widget<MailMessageView>(readerFinder).controller;
+      final folders = tester.element(find.text('Archive'));
+      final list = tester.element(find.byType(MailMessageList));
+      final snapshot = cache.mailboxStore.view;
+      void expectWorkspace() {
+        expect(tester.element(find.text('Archive')), same(folders));
+        expect(tester.element(find.byType(MailMessageList)), same(list));
+        expect(tester.widget<MailMessageView>(readerFinder).controller, reader);
+        expect(
+          reader.presentation.bodyText,
+          contains('A message from Exchange.'),
+        );
+        expect(_field('ews-message-one'), findsOneWidget);
+        expect(_field('ews-message-two'), findsOneWidget);
+      }
+
+      final failure = provider.headerGate =
+          Completer<MailResult<MailHeaderPage>>();
+      await tester.tap(find.byTooltip(_strings.refresh));
+      await _pump(tester);
+      expectWorkspace();
+      expect(_field('mail-list-fetch-status'), findsOneWidget);
+      failure.complete(
+        const MailFailure(MailProblem(MailProblemCode.unavailable)),
+      );
+      await _pump(tester);
+      expectWorkspace();
+      expect(find.text(_strings.mailMailboxRefreshFailed), findsOneWidget);
+      expect(cache.mailboxStore.view, same(snapshot));
+
+      final success = provider.headerGate =
+          Completer<MailResult<MailHeaderPage>>();
+      await tester.tap(find.byTooltip(_strings.refresh));
+      await _pump(tester);
+      expectWorkspace();
+      success.complete(
+        MailSuccess(
+          MailHeaderPage(
+            messages: [
+              provider.header('new', 'New Exchange message'),
+              provider.header('one', 'First Exchange message'),
+            ],
+            next: MailCursor(
+              mailbox: provider.box('inbox'),
+              value: 'next-page',
+            ),
+          ),
+        ),
+      );
+      await _pump(tester);
+      await waitForMailbox();
+      expectWorkspace();
+      expect(_field('ews-message-new'), findsOneWidget);
+      expect(_bulkList(tester).selectedId, 'ews-message-one');
+      expect(_bulkList(tester).items.map((item) => item.id), [
+        'ews-message-new',
+        'ews-message-one',
+        'ews-message-two',
+      ]);
+      expect(find.text(_strings.mailMailboxRefreshFailed), findsNothing);
+      expect(_field('mail-list-fetch-status'), findsNothing);
+      expect(cache.mailboxStore.view?.headers, hasLength(3));
+      expect(provider.reads, 1);
+      expect(provider.commands, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('EWS retains an open body if refresh removes its folder row', (
+    tester,
+  ) async {
+    late _Provider provider;
+    await _show(
+      tester,
+      (configuration, credentials) =>
+          provider = _Provider(configuration, credentials),
+    );
+    await _connect(tester);
+    await tester.tap(_field('ews-message-one'));
+    await _pump(tester);
+    final reader = find.byType(MailMessageView);
+    final controller = tester.widget<MailMessageView>(reader).controller;
+    provider.headerPage = (_, _) => MailHeaderPage(messages: []);
+    await tester.tap(find.byTooltip(_strings.refresh));
+    await _pump(tester);
+    expect(_bulkList(tester).items, isEmpty);
+    expect(_bulkList(tester).selectedId, isNull);
+    expect(tester.widget<MailMessageView>(reader).controller, same(controller));
+    expect(
+      controller.presentation.bodyText,
+      contains('A message from Exchange.'),
+    );
+    expect(
+      tester.widget<IconButton>(_iconButton(_strings.ewsDelete)).onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Archive'));
+    await _pump(tester);
+    expect(reader, findsNothing);
+    expect(provider.commands, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
     'EWS bulk ignores duplicate or missing row identities before dispatch',
     (tester) async {
       late _Provider provider;
@@ -1198,7 +1693,7 @@ void main() {
             .single;
         expect(row.isRead, observed ? isFalse : isNull);
         expect(row.isFlagged, observed ? isFalse : isNull);
-        expect(find.byType(MailMessageView), findsNothing);
+        expect(find.byType(MailMessageView), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1903,7 +2398,7 @@ void main() {
       await _compose(
         tester,
         beforeSend: () async {
-          await tester.pump(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(seconds: 20));
           await tester.pump();
           expect(drafts.saved.last.submissionUncertain, isFalse);
           drafts.saveGate = markerGate;
@@ -1920,12 +2415,16 @@ void main() {
         MailSubmissionResult(
           attemptId: provider.attempts.single,
           outcome: MailSubmissionOutcome.accepted,
+          sentCopySaved: true,
         ),
       );
       await _pump(tester);
       expect(drafts.clears, 1);
       expect(drafts.records, isEmpty);
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
+      expect(find.byTooltip('Sent +1'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.byTooltip('Sent +1'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2214,9 +2713,7 @@ void main() {
     );
     await tester.tap(find.byTooltip(_strings.ewsMove));
     await _pump(tester);
-    await tester.tap(
-      find.widgetWithText(PopupMenuItem<MailMailbox>, 'Archive'),
-    );
+    await tester.tap(find.widgetWithText(SimpleDialogOption, 'Archive'));
     await _pump(tester);
     expect(
       provider.commands.last,
@@ -2313,12 +2810,8 @@ void main() {
         isNull,
       );
       expect(
-        tester
-            .widget<PopupMenuButton<MailMailbox>>(
-              find.byType(PopupMenuButton<MailMailbox>),
-            )
-            .enabled,
-        isFalse,
+        tester.widget<IconButton>(_iconButton(_strings.ewsMove)).onPressed,
+        isNull,
       );
       expect(provider.submissions, isEmpty);
       expect(provider.commands, isEmpty);
@@ -2385,12 +2878,11 @@ void main() {
       );
       await tester.tap(find.byTooltip(_strings.refresh));
       await _pump(tester);
-      await tester.tap(find.text('First Exchange message'));
-      await _pump(tester);
       expect(
         tester.widget<IconButton>(_iconButton(_strings.ewsFlag)).onPressed,
         isNotNull,
       );
+      expect(provider.reads, 1);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2514,7 +3006,7 @@ void main() {
         decoded.message!.body.plainText,
         contains('Composed in the existing Word editor.'),
       );
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(find.byTooltip(_strings.mailDiscardDraft), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -2575,7 +3067,7 @@ void main() {
         utf8.decode(submitted.wire.bytes),
         isNot(contains('hidden@example.test')),
       );
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2660,7 +3152,7 @@ void main() {
         expect(decoded.message!.attachments.single.content.bytes, expected);
         expect(decoded.message!.envelope.bcc, isEmpty);
       }
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2736,7 +3228,7 @@ void main() {
         );
       }
       expect(provider.attempts.toSet(), hasLength(2));
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2770,6 +3262,10 @@ void main() {
           .initialDraft!;
       expect(initial.to, isEmpty);
       expect(initial.cc, isEmpty);
+      expect(
+        find.byKey(const ValueKey('studio-mail-compose-view-original')),
+        findsOneWidget,
+      );
       expect(initial.bcc, isEmpty);
       expect(initial.attachments.items.single.name, 'example.txt');
       expect(
@@ -2780,11 +3276,29 @@ void main() {
       expect(initial.thread.references, isNull);
       expect(initial.body, isNot(contains(_strings.mailTextOnlyForward)));
       expect(provider.submissions, isEmpty);
+      await tester.tap(
+        find.byKey(const ValueKey('studio-mail-compose-view-original')),
+      );
+      await _pump(tester);
+      final preview = find.byKey(
+        const ValueKey('studio-mail-compose-original-dialog'),
+      );
+      expect(
+        find.descendant(
+          of: preview,
+          matching: find.textContaining(source.message!.body.plainText!.trim()),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('studio-mail-compose-original-close')),
+      );
+      await _pump(tester);
       await tester.enterText(
         _composerField(_strings.to),
         'forward@example.test',
       );
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(seconds: 20));
       await tester.pump();
       expect(
         drafts.records.values.single.draft.attachments.items,
@@ -2817,7 +3331,7 @@ void main() {
         isNot(contains('hidden@example.test')),
       );
       expect(drafts.records, isEmpty);
-      expect(find.text(_strings.ewsSubmissionAccepted), findsOneWidget);
+      expect(find.text(_strings.ewsSubmissionAccepted), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

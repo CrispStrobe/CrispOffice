@@ -9,6 +9,8 @@ environment:
   flutter: ">=3.44.0"
 
 dependencies:
+  crisp_link_safety_flutter:
+    path: ../../crisp_link_safety_flutter
   shared_preferences: ^2.5.3
   pointycastle: ^4.0.0
   ffi: ^2.1.4
@@ -25,6 +27,8 @@ dependencies:
   path_provider: ^2.1.5
   path: ^1.9.1
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   quds_office_editor:
     path: ..
@@ -75,6 +79,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/
+    - assets/ocr/
     - assets/licenses/hunspell/
     - assets/licenses/arabic_morph/
     - assets/licenses/open_font_pack/

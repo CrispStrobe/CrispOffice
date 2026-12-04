@@ -5,6 +5,7 @@ import 'studio_font_pack_host.dart';
 
 import 'studio_arabic_morph_host.dart';
 import 'studio_hunspell_host.dart';
+import 'studio_ocr_model.dart';
 import 'studio_spacy_host.dart';
 
 /// What a downloadable language package does; drives the leading icon.
@@ -15,6 +16,7 @@ enum StudioDownloadKind {
   analysis,
   entities,
   fonts,
+  ocr,
 }
 
 /// The state a package row shows in its status chip.
@@ -35,7 +37,7 @@ enum StudioDownloadState {
 
 /// Which existing review dialog shows source, files, SHA-256 and licence and
 /// performs the explicit install.
-enum StudioDownloadReview { dictionaries, analysis, fontPack }
+enum StudioDownloadReview { dictionaries, analysis, fontPack, ocr }
 
 /// One downloadable package, read from the hosts. The Language downloads
 /// overview lists exactly these; the review dialogs install them.
@@ -60,6 +62,8 @@ class StudioDownloadItem {
     this.progress,
     this.remove,
     this.cancel,
+    this.active = false,
+    this.canActivate = false,
   });
 
   /// Stable id; also the [StudioDownloadActivity] key.
@@ -69,6 +73,8 @@ class StudioDownloadItem {
   /// Primary language subtag (`ar`, `de`, `en`, `fr`), or [studioFontGroup].
   final String language;
   final String title;
+  final bool active;
+  final bool canActivate;
 
   /// Download size (and, when [exactSizeOnDisk], the verified size on disk).
   final int bytes;
@@ -185,6 +191,8 @@ List<StudioDownloadItem> studioDownloadCatalog({
   required StudioArabicMorphHost morphology,
   required StudioSpacyHost spacy,
   StudioFontPackHost? fontPacks,
+  StudioOcrModel? ocrModel,
+  bool pdfOcrOnly = false,
   StudioDownloadActivity? activity,
 }) {
   final items = <StudioDownloadItem>[];
@@ -221,6 +229,8 @@ List<StudioDownloadItem> studioDownloadCatalog({
     String? description,
     Future<void> Function()? remove,
     Uri? licenceUrl,
+    bool active = false,
+    bool canActivate = false,
   }) {
     final short = studioShortLicence(licence);
     final running = activity?[id];
@@ -247,6 +257,8 @@ List<StudioDownloadItem> studioDownloadCatalog({
       unavailableReason: unavailable,
       requires: requires,
       progress: running?.progress,
+      active: active,
+      canActivate: canActivate,
       cancel: running == null ? null : () => activity!.cancel(id),
       remove: installed || problem != null ? remove : null,
     );
@@ -406,11 +418,34 @@ List<StudioDownloadItem> studioDownloadCatalog({
       ),
     );
   }
+  if (ocrModel case final host? when host.available) {
+    for (final package in host.packages) {
+      if (pdfOcrOnly && !package.availableForPdf) continue;
+      items.add(
+        item(
+          id: package.id,
+          kind: StudioDownloadKind.ocr,
+          language: studioOcrGroup,
+          title: package.title,
+          bytes: package.bytes,
+          licence: 'Apache 2.0',
+          licenceUrl: Uri.parse('https://www.apache.org/licenses/LICENSE-2.0'),
+          review: StudioDownloadReview.ocr,
+          installed: host.packageInstalled(package.id),
+          active: !pdfOcrOnly && host.activePackageId == package.id,
+          canActivate: !pdfOcrOnly && package.mail,
+          note: StudioDownloadNote.modelFilesOnly,
+          remove: () => host.removePackage(package.id),
+        ),
+      );
+    }
+  }
   return items;
 }
 
 /// The group key of open font packs; listed after every language.
 const studioFontGroup = 'fonts';
+const studioOcrGroup = 'ocr';
 
 /// Display order of language groups; others follow alphabetically.
 const studioDownloadLanguageOrder = <String>['ar', 'de', 'en', 'fr'];

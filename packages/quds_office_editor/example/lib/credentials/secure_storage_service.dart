@@ -9,10 +9,12 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'log_service.dart';
 import 'credential_storage_diagnostics.dart';
+import 'keychain_interaction.dart';
 
 const _secureLog = Log('SecureStorage');
 
@@ -57,18 +59,44 @@ class PlatformSecureStorage extends SecureStorage
   // libsecret (Linux), DPAPI (Windows).
   //
   // Browser startup uses WebEncryptedStorage instead of this implementation.
-  PlatformSecureStorage()
-    : _storage = const FlutterSecureStorage(
-        aOptions: AndroidOptions(encryptedSharedPreferences: true),
-        iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
-        mOptions: MacOsOptions(useDataProtectionKeyChain: true),
+  PlatformSecureStorage({bool dataProtectionKeychain = true})
+    : _dataProtectionKeychain = dataProtectionKeychain,
+      _storage = FlutterSecureStorage(
+        aOptions: const AndroidOptions(encryptedSharedPreferences: true),
+        iOptions: const IOSOptions(
+          accessibility: KeychainAccessibility.first_unlock,
+        ),
+        mOptions: MacOsOptions(
+          useDataProtectionKeyChain: dataProtectionKeychain,
+        ),
       );
+
+  /// Keep an explicitly selected system store usable in an ad-hoc debug build.
+  /// A locked store or a denied prompt is not a missing signing entitlement.
+  static Future<PlatformSecureStorage> openMacKeychain() async {
+    final protected = PlatformSecureStorage();
+    try {
+      await protected.verifyAvailable();
+      return protected;
+    } on PlatformException catch (error) {
+      const missingEntitlement = -34018;
+      if (!kDebugMode || error.details != missingEntitlement) rethrow;
+      final login = PlatformSecureStorage(dataProtectionKeychain: false);
+      await login.verifyAvailable();
+      return login;
+    }
+  }
+
+  final bool _dataProtectionKeychain;
 
   final FlutterSecureStorage _storage;
 
   @override
   String get credentialStoreName => switch (defaultTargetPlatform) {
-    TargetPlatform.macOS => 'macOS Data Protection Keychain',
+    TargetPlatform.macOS =>
+      _dataProtectionKeychain
+          ? 'macOS Data Protection Keychain'
+          : 'macOS login Keychain',
     TargetPlatform.iOS => 'iOS Keychain',
     TargetPlatform.android => 'Android Keystore / encrypted preferences',
     TargetPlatform.windows => 'Windows credential storage',
@@ -90,6 +118,13 @@ class PlatformSecureStorage extends SecureStorage
     ).join();
     final key =
         '__crispcloud_keychain_probe_${DateTime.now().microsecondsSinceEpoch}_$nonce';
+    if (_useQuietMacKeychain) {
+      await _quietMacKeychain.invokeMethod<void>(
+        'verifySystemQuietly',
+        _quietMacArguments(key),
+      );
+      return;
+    }
     Object? failure;
     StackTrace? failureStack;
     try {
@@ -112,6 +147,19 @@ class PlatformSecureStorage extends SecureStorage
     if (failure != null) Error.throwWithStackTrace(failure, failureStack!);
   }
 
+  static const _quietMacKeychain = MethodChannel(
+    'com.crispoffice/custom_keychain',
+  );
+
+  bool get _useQuietMacKeychain =>
+      defaultTargetPlatform == TargetPlatform.macOS &&
+      !studioKeychainPromptsAllowed;
+
+  Map<String, Object> _quietMacArguments(String key) => {
+    'key': key,
+    'dataProtection': _dataProtectionKeychain,
+  };
+
   /// Probe the OS keychain without exposing a secret. A locked or unavailable
   /// keychain throws/returns false instead of making every later read fail.
   Future<bool> isAvailable() async {
@@ -124,7 +172,12 @@ class PlatformSecureStorage extends SecureStorage
   }
 
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) => _useQuietMacKeychain
+      ? _quietMacKeychain.invokeMethod<String>(
+          'readSystemQuietly',
+          _quietMacArguments(key),
+        )
+      : _storage.read(key: key);
 
   @override
   Future<void> write(String key, String value) =>

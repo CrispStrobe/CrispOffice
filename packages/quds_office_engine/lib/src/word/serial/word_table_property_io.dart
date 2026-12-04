@@ -6,16 +6,40 @@ import 'word_property_io.dart';
 
 /// Preserve direct table properties separately from resolved style values.
 abstract final class WordTablePropertyIo {
+  static const contentAutoFitNamespace = 'urn:crispoffice:xmlns:word-table:1.0';
+  static const contentAutoFitAttribute = 'fit-contents';
+
   static Map<String, String> values(
     WmlTableProps properties,
   ) => <String, String>{
     'tblStyle': '${properties.styleId}',
+    'tblLook': '${properties.styleLook.nativeMask}',
+    'tblW': '${properties.preferredWidthPercent}',
+    'tblLayout': '${properties.fixedLayout}|${properties.reflowsToContents}',
+    'tblCaption': '${properties.title}',
+    'tblDescription': '${properties.description}',
     'bidiVisual': '${properties.rightToLeft}',
     'jc': '${properties.alignment}',
     'tblBorders':
-        '${properties.borders}|${properties.borderColor}|${properties.borderWidth}',
+        '${properties.borders}|${properties.borderColor}|${properties.borderWidth}|${properties.borderStyle}',
+    'shd': '${properties.fillColor}',
+    'tblCellSpacing': '${properties.cellSpacingTwips}',
     'tblCellMar': '${properties.cellMargin}',
+    'tblInd': '${properties.leadingIndent}',
   };
+
+  static double? percentWidth(String? type, String? raw) {
+    if (raw == null) return null;
+    final value = raw.trim();
+    final hasPercent = value.endsWith('%');
+    if (!hasPercent && type != 'pct') return null;
+    final number = hasPercent
+        ? double.tryParse(value.substring(0, value.length - 1))
+        : int.tryParse(value)?.toDouble();
+    if (number == null || !number.isFinite || number <= 0) return null;
+    final percent = hasPercent ? number : number / 50;
+    return percent * 50 <= 32767 ? percent : null;
+  }
 
   /// Projects only a complete uniform physical-edge margin into the scalar
   /// model. Partial, logical-edge, asymmetric and extension-bearing containers
@@ -93,6 +117,15 @@ abstract final class WordTablePropertyIo {
     },
   );
 
+  static void writeCellSpacing(XmlWriter writer, int twips) {
+    RangeError.checkValueInInterval(twips, 0, 32767, 'cellSpacingTwips');
+    writer.writeEmptyElement(
+      'tblCellSpacing',
+      prefix: 'w',
+      attributes: {'w:type': 'dxa', 'w:w': '$twips'},
+    );
+  }
+
   static void write(XmlWriter writer, WmlTableProps properties) {
     final XmlElement generated = _generated(properties);
     final String? source = properties.sourcePropertiesXml;
@@ -105,6 +138,13 @@ abstract final class WordTablePropertyIo {
     final Map<String, String> current = values(properties);
     for (final String key in current.keys) {
       if (current[key] == imported[key]) continue;
+      if (key == 'tblLook') {
+        final look = result.firstChild(key, namespaceUri: OfficeNamespaces.w);
+        if (look != null) {
+          _writeLook(look, properties.styleLook);
+          continue;
+        }
+      }
       result.children.removeWhere(
         (XmlNode node) =>
             node is XmlElement &&
@@ -113,7 +153,12 @@ abstract final class WordTablePropertyIo {
       );
       for (final XmlElement child in generated.childrenNamed(key)) {
         result.addChild(
-          child.copy()..setAttribute('w', OfficeNamespaces.w, prefix: 'xmlns'),
+          child.copy()..setAttribute(
+            'w',
+            OfficeNamespaces.w,
+            prefix: 'xmlns',
+            namespaceUri: 'http://www.w3.org/2000/xmlns/',
+          ),
         );
       }
     }
@@ -122,6 +167,8 @@ abstract final class WordTablePropertyIo {
       'tblpPr',
       'tblOverlap',
       'bidiVisual',
+      'tblStyleRowBandSize',
+      'tblStyleColBandSize',
       'tblW',
       'jc',
       'tblCellSpacing',
@@ -142,6 +189,69 @@ abstract final class WordTablePropertyIo {
 
     result.children.sort((XmlNode a, XmlNode b) => rank(a).compareTo(rank(b)));
     result.writeTo(writer);
+  }
+
+  static void _writeLook(XmlElement element, WmlTableStyleLook look) {
+    const word = OfficeNamespaces.w;
+    var prefix = element.prefix;
+    if (prefix.isEmpty) {
+      // A default namespace cannot qualify an attribute. Prefer a native
+      // alias already in use, otherwise introduce an unused local alias.
+      prefix =
+          element.attributes
+              .where((a) => a.namespaceUri == word && a.prefix.isNotEmpty)
+              .firstOrNull
+              ?.prefix ??
+          '';
+      if (prefix.isEmpty) {
+        final used = <String>{};
+        for (XmlElement? scope = element; scope != null; scope = scope.parent) {
+          for (final attribute in scope.attributes) {
+            if (attribute.prefix == 'xmlns') used.add(attribute.localName);
+          }
+        }
+        prefix = 'tblLookW';
+        while (used.contains(prefix)) {
+          prefix += '_';
+        }
+        element.setAttribute(
+          prefix,
+          word,
+          prefix: 'xmlns',
+          namespaceUri: 'http://www.w3.org/2000/xmlns/',
+        );
+      }
+    }
+    final previous =
+        int.tryParse(
+          element.getAttribute('val', namespaceUri: word) ?? '',
+          radix: 16,
+        ) ??
+        0;
+    final mask =
+        (previous & 0xFFFF & ~WmlTableStyleLook.nativeRegionBits) |
+        look.nativeMask;
+    element.setAttribute(
+      'val',
+      mask.toRadixString(16).padLeft(4, '0').toUpperCase(),
+      prefix: prefix,
+      namespaceUri: word,
+    );
+    for (final (name, enabled) in [
+      ('firstRow', look.firstRow),
+      ('lastRow', look.lastRow),
+      ('firstColumn', look.firstColumn),
+      ('lastColumn', look.lastColumn),
+      ('noHBand', !look.bandedRows),
+      ('noVBand', !look.bandedColumns),
+    ]) {
+      element.setAttribute(
+        name,
+        enabled ? '1' : '0',
+        prefix: prefix,
+        namespaceUri: word,
+      );
+    }
   }
 
   static XmlElement _generated(WmlTableProps properties) {
@@ -166,6 +276,21 @@ abstract final class WordTablePropertyIo {
         },
       );
     }
+    if (properties.preferredWidthPercent case final percent?) {
+      writer.writeEmptyElement(
+        'tblW',
+        prefix: 'w',
+        attributes: {'w:type': 'pct', 'w:w': '${(percent * 50).round()}'},
+      );
+    } else if (properties.importedValues?['tblW'] case final previous?
+        when previous != 'null') {
+      // Explicitly reset a removed percentage to native grid-based sizing.
+      writer.writeEmptyElement(
+        'tblW',
+        prefix: 'w',
+        attributes: {'w:type': 'auto', 'w:w': '0'},
+      );
+    }
     writer.writeEmptyElement(
       'jc',
       prefix: 'w',
@@ -179,6 +304,16 @@ abstract final class WordTablePropertyIo {
         },
       },
     );
+    if (properties.cellSpacingTwips case final twips?) {
+      writeCellSpacing(writer, twips);
+    }
+    if (properties.leadingIndent case final indent?) {
+      writer.writeEmptyElement(
+        'tblInd',
+        prefix: 'w',
+        attributes: {'w:type': 'dxa', 'w:w': '${pointsToTwips(indent)}'},
+      );
+    }
     // An explicit off edit must override inherited table-style borders. Merely
     // deleting tblBorders would allow those inherited borders to reappear.
     if (properties.borders ||
@@ -197,7 +332,7 @@ abstract final class WordTablePropertyIo {
           edge,
           prefix: 'w',
           attributes: <String, String>{
-            'w:val': properties.borders ? 'single' : 'nil',
+            'w:val': properties.borders ? properties.borderStyle : 'nil',
             if (properties.borders) ...<String, String>{
               'w:sz': '${(properties.borderWidth * 8).round()}',
               'w:space': '0',
@@ -207,6 +342,13 @@ abstract final class WordTablePropertyIo {
         );
       }
       writer.writeEndElement();
+    }
+    if (properties.fillColor case final fill?) {
+      writer.writeEmptyElement(
+        'shd',
+        prefix: 'w',
+        attributes: {'w:val': 'clear', 'w:fill': fill},
+      );
     }
     final marginTwips = properties.cellMargin * 20;
     if (!marginTwips.isFinite || marginTwips < 0 || marginTwips > 32767) {
@@ -218,6 +360,23 @@ abstract final class WordTablePropertyIo {
     }
     // Fresh native tables own their scalar value, including zero. Imported
     // values are emitted only when changed by the sparse merge in write().
+    if ((properties.reflowsToContents ? false : properties.fixedLayout)
+        case final fixed?) {
+      writer.writeEmptyElement(
+        'tblLayout',
+        prefix: 'w',
+        attributes: {
+          'w:type': fixed ? 'fixed' : 'autofit',
+          if (properties.reflowsToContents) ...{
+            'xmlns:crisp': contentAutoFitNamespace,
+            'xmlns:mc':
+                'http://schemas.openxmlformats.org/markup-compatibility/2006',
+            'mc:Ignorable': 'crisp',
+            'crisp:$contentAutoFitAttribute': '1',
+          },
+        },
+      );
+    }
     writer.writeStartElement('tblCellMar', prefix: 'w');
     for (final edge in const ['top', 'left', 'bottom', 'right']) {
       writer.writeEmptyElement(
@@ -227,6 +386,31 @@ abstract final class WordTablePropertyIo {
       );
     }
     writer.writeEndElement();
+    final lookMask = properties.styleLook.nativeMask;
+    final previousLook = properties.importedValues?['tblLook'];
+    if (properties.styleId != null ||
+        lookMask != const WmlTableStyleLook().nativeMask ||
+        (previousLook != null && previousLook != '$lookMask')) {
+      final look = XmlElement(
+        localName: 'tblLook',
+        prefix: 'w',
+        namespaceUri: OfficeNamespaces.w,
+      );
+      _writeLook(look, properties.styleLook);
+      look.writeTo(writer);
+    }
+    for (final (name, value) in [
+      ('tblCaption', properties.title),
+      ('tblDescription', properties.description),
+    ]) {
+      if (value != null) {
+        writer.writeEmptyElement(
+          name,
+          prefix: 'w',
+          attributes: {'w:val': value},
+        );
+      }
+    }
     writer.writeEndElement();
     return XmlDocument.parse(writer.toXml()).root!;
   }

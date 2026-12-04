@@ -9,6 +9,8 @@ environment:
   flutter: ">=3.44.0"
 
 dependencies:
+  crisp_link_safety:
+    path: ../crisp_link_safety
   flutter:
     sdk: flutter
   quds_mail_core:

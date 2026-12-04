@@ -37,11 +37,12 @@ final class StudioMailRemoteImageLoader {
   http.Client? _client;
   StreamIterator<List<int>>? _body;
   bool _started = false;
-  bool _cancelled = false;
+  final _cancelled = Completer<void>();
   int _downloadedBytes = 0;
 
   void cancel() {
-    _cancelled = true;
+    if (_cancelled.isCompleted) return;
+    _cancelled.complete();
     final client = _client;
     if (client != null) _close(client);
     final body = _body;
@@ -54,15 +55,19 @@ final class StudioMailRemoteImageLoader {
   Future<int> loadInto(
     MailReaderController reader, {
     required bool Function() isCurrent,
+    Uri? only,
   }) async {
     final result = reader.result;
     final revision = reader.revision;
     bool current() =>
+        !_cancelled.isCompleted &&
         !reader.isDisposed &&
         identical(reader.result, result) &&
         reader.revision == revision &&
         isCurrent();
     if (!current() || reader.presentation.rejected) return 0;
+    final urls = reader.presentation.remoteImageUrls;
+    if (only != null && !urls.contains(only)) return 0;
     final message = result.message!;
     var usedBytes = 0;
     for (final body in [message.body.plainText, message.body.html]) {
@@ -78,18 +83,46 @@ final class StudioMailRemoteImageLoader {
         usedBytes += image.attachment.content.length;
       }
     }
-    final images = await _load(
-      reader.presentation.remoteImageUrls,
-      isCurrent: current,
-      maxImagePixels: reader.budget.maxImagePixels - usedPixels,
-      byteLimit: math.min(maxImageBytes, reader.budget.maxAttachmentBytes),
-      totalLimit: math.min(
-        maxTotalBytes,
-        reader.budget.maxDecodedBytes - usedBytes,
-      ),
-    );
+    final requested = only == null ? urls : [only];
+    final failures = <Uri, MailRemoteImageFailure>{};
+    void cancelOnReaderChange() {
+      if (!current()) cancel();
+    }
+
+    reader.addListener(cancelOnReaderChange);
+    final List<MailInlineImage> images;
+    try {
+      images = await Future.any([
+        _load(
+          requested,
+          isCurrent: current,
+          maxImagePixels: reader.budget.maxImagePixels - usedPixels,
+          byteLimit: math.min(maxImageBytes, reader.budget.maxAttachmentBytes),
+          totalLimit: math.min(
+            maxTotalBytes,
+            reader.budget.maxDecodedBytes - usedBytes,
+          ),
+          failures: failures,
+        ),
+        _cancelled.future.then((_) => const <MailInlineImage>[]),
+      ]);
+    } finally {
+      if (!reader.isDisposed) reader.removeListener(cancelOnReaderChange);
+    }
     if (!current()) return 0;
-    return reader.addImages(images, expectedResult: result);
+    final admitted = reader.addImages(images, expectedResult: result);
+    if (!reader.isDisposed &&
+        identical(reader.result, result) &&
+        reader.revision == revision + (admitted == 0 ? 0 : 1) &&
+        isCurrent()) {
+      // The reader can reject otherwise valid bytes when its total image or
+      // attachment budget is exhausted. It only records unresolved URLs.
+      reader.reportRemoteImageFailures({
+        for (final uri in requested)
+          uri: failures[uri] ?? MailRemoteImageFailure.limitExceeded,
+      }, expectedResult: result);
+    }
+    return admitted;
   }
 
   Future<List<MailInlineImage>> load(
@@ -110,11 +143,12 @@ final class StudioMailRemoteImageLoader {
     required int maxImagePixels,
     required int byteLimit,
     required int totalLimit,
+    Map<Uri, MailRemoteImageFailure>? failures,
   }) async {
     if (_started) throw StateError('An image loader can run only once.');
     _started = true;
     if (maxImagePixels < 1 || byteLimit < 1 || totalLimit < 1) return const [];
-    bool current() => !_cancelled && isCurrent();
+    bool current() => !_cancelled.isCompleted && isCurrent();
     final loaded = <MailInlineImage>[];
     final seen = <Uri>{};
     var pixels = 0;
@@ -126,13 +160,14 @@ final class StudioMailRemoteImageLoader {
         continue;
       }
       if (_downloadedBytes >= totalLimit || pixels >= maxImagePixels) break;
-      final client = _clientFactory();
-      _client = client;
+      http.Client? client;
       var timedOut = false;
       try {
+        final activeClient = client = _clientFactory();
+        _client = activeClient;
         final attachment =
             await _fetch(
-              client,
+              activeClient,
               uri,
               () => !timedOut && current(),
               byteLimit: byteLimit,
@@ -141,18 +176,16 @@ final class StudioMailRemoteImageLoader {
               timeout,
               onTimeout: () {
                 timedOut = true;
-                _close(client);
                 final body = _body;
                 if (body != null) unawaited(_cancelBody(body));
-                return null;
+                throw MailRemoteImageFailure.timedOut;
               },
             );
         if (!current()) return const [];
-        if (attachment == null) continue;
         final dimensions = mailRasterDimensions(attachment);
-        if (dimensions == null ||
-            dimensions.$1 * dimensions.$2 > maxImagePixels - pixels) {
-          continue;
+        if (dimensions == null) throw MailRemoteImageFailure.unsupported;
+        if (dimensions.$1 * dimensions.$2 > maxImagePixels - pixels) {
+          throw MailRemoteImageFailure.limitExceeded;
         }
         pixels += dimensions.$1 * dimensions.$2;
         loaded.add(
@@ -162,17 +195,19 @@ final class StudioMailRemoteImageLoader {
             height: dimensions.$2,
           ),
         );
+      } on MailRemoteImageFailure catch (failure) {
+        failures?[uri] = failure;
       } on Object {
-        // Optional remote content never replaces a readable decoded message.
+        failures?[uri] = MailRemoteImageFailure.unavailable;
       } finally {
-        _close(client);
+        if (client != null) _close(client);
         if (identical(_client, client)) _client = null;
       }
     }
     return current() ? List.unmodifiable(loaded) : const [];
   }
 
-  Future<MailAttachment?> _fetch(
+  Future<MailAttachment> _fetch(
     http.Client client,
     Uri uri,
     bool Function() isCurrent, {
@@ -191,13 +226,13 @@ final class StudioMailRemoteImageLoader {
       await _discard(response);
       final location = response.headers['location'];
       if (redirects == 2 || location == null || location.length > 8192) {
-        return null;
+        throw MailRemoteImageFailure.redirectBlocked;
       }
       final next = approvedMailLink(target.resolve(location).toString());
       if (next == null ||
           next.scheme != uri.scheme ||
           next.origin != uri.origin) {
-        return null;
+        throw MailRemoteImageFailure.redirectBlocked;
       }
       target = next;
     }
@@ -211,40 +246,46 @@ final class StudioMailRemoteImageLoader {
         mediaType.isEmpty ||
         mediaType == 'application/octet-stream';
     final declared = response.contentLength;
-    if (!isCurrent() ||
-        response.statusCode != 200 ||
-        (!generic &&
-            mediaType != 'image/png' &&
-            mediaType != 'image/jpeg' &&
-            mediaType != 'image/jpg') ||
-        (declared != null &&
-            (declared > byteLimit ||
-                declared > totalLimit - _downloadedBytes))) {
+    final MailRemoteImageFailure? failure;
+    if (!isCurrent() || response.statusCode != 200) {
+      failure = MailRemoteImageFailure.unavailable;
+    } else if (!generic &&
+        mediaType != 'image/png' &&
+        mediaType != 'image/jpeg' &&
+        mediaType != 'image/jpg') {
+      failure = MailRemoteImageFailure.unsupported;
+    } else if (declared != null &&
+        (declared > byteLimit || declared > totalLimit - _downloadedBytes)) {
+      failure = MailRemoteImageFailure.limitExceeded;
+    } else {
+      failure = null;
+    }
+    if (failure != null) {
       unawaited(_discard(response));
-      return null;
+      throw failure;
     }
     final body = StreamIterator<List<int>>(response.stream);
     _body = body;
     final bytes = BytesBuilder(copy: true);
     try {
       while (await body.moveNext()) {
-        if (!isCurrent()) return null;
+        if (!isCurrent()) throw MailRemoteImageFailure.unavailable;
         final chunk = body.current;
         _downloadedBytes += chunk.length;
         if (chunk.length > byteLimit - bytes.length ||
             _downloadedBytes > totalLimit) {
-          return null;
+          throw MailRemoteImageFailure.limitExceeded;
         }
         bytes.add(chunk);
       }
-      if (!isCurrent()) return null;
+      if (!isCurrent()) throw MailRemoteImageFailure.unavailable;
       final content = bytes.takeBytes();
       final type = generic
           ? _rasterMediaType(content)
           : mediaType == 'image/jpg'
           ? 'image/jpeg'
           : mediaType;
-      if (type == null) return null;
+      if (type == null) throw MailRemoteImageFailure.unsupported;
       return MailAttachment(
         partPath: 'remote:$uri',
         mediaType: type,

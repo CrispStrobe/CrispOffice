@@ -8,10 +8,14 @@ import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart'
     show MailCacheCleanupReport;
+import 'package:quds_mail_ui/quds_mail_ui.dart'
+    show MailHtmlMessageBody, buildMailPresentation;
 import 'package:quds_office_editor/quds_office_editor.dart';
 
 import 'studio_mail_attachment_loader.dart';
 import 'studio_mail_cached_strings.dart';
+import 'studio_mail_recipient_field.dart';
+import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_compose_tools.dart';
 import 'studio_mail_compose_tools_dialog.dart';
 import 'studio_mail_compose_tools_strings.dart';
@@ -23,21 +27,39 @@ import 'studio_mail_outbox_strings.dart';
 import 'studio_mail_pasteboard.dart';
 import 'studio_mail_rich_body.dart';
 import 'studio_mail_rich_strings.dart';
+import 'studio_mail_rtf.dart';
+import 'studio_mail_reader_labels.dart';
 import 'studio_mail_strings.dart';
 import 'studio_mail_threading.dart';
 import 'studio_strings.dart';
 
 export 'studio_mail_draft.dart';
 
+const _draftAutosaveInterval = Duration(seconds: 20);
+
 typedef _MailToolbarState = ({
   bool bold,
   bool italic,
   bool underline,
   bool strike,
+  String color,
+  int fontSize,
   WmlJustification alignment,
   bool? rightToLeft,
   bool canUndo,
   bool canRedo,
+});
+
+typedef _MailEditState = ({
+  int body,
+  MailComposeFormat? format,
+  String to,
+  String cc,
+  String bcc,
+  String subject,
+  StudioMailSender? sender,
+  StudioMailThread thread,
+  StudioMailAttachments attachments,
 });
 
 /// Recipient/subject fields are host chrome. The body uses the shared Word
@@ -48,12 +70,15 @@ class StudioMailComposeDialog extends StatefulWidget {
     required this.strings,
     required this.from,
     this.initialDraft,
+    this.originalMessage,
     this.previousSubmissionUncertain = false,
     this.onSaveDraft,
+    this.onDiscardDraft,
     this.onQueueDraft,
     this.onClearMailCache,
     this.canSend = true,
     this.allowSenderAliases = false,
+    this.loadRecentRecipients,
     this.composeToolsStore,
     this.isComposeToolsCurrent,
     this.maxAttachmentBytes = StudioMailAttachments.defaultMaxTotalBytes,
@@ -62,6 +87,10 @@ class StudioMailComposeDialog extends StatefulWidget {
   final StudioStrings strings;
   final String from;
   final StudioMailDraft? initialDraft;
+
+  /// The message that started this reply or forward. Kept only for this
+  /// compose route so the original body can be read separately.
+  final MailParseResult? originalMessage;
   final bool previousSubmissionUncertain;
 
   /// Local-only workspaces save drafts without producing a transport request.
@@ -72,6 +101,8 @@ class StudioMailComposeDialog extends StatefulWidget {
   /// Qualified native SMTP hosts may submit user-selected From addresses.
   /// Other adapters retain the authored sender but require the account address.
   final bool allowSenderAliases;
+
+  final StudioMailRecentRecipientLoader? loadRecentRecipients;
 
   /// Account-owned writing tools, independent of the draft's immutable text.
   final StudioMailComposeToolsStore? composeToolsStore;
@@ -84,6 +115,9 @@ class StudioMailComposeDialog extends StatefulWidget {
   /// Persists an immutable editor snapshot, including unfinished recipients.
   /// A failed save keeps the composer open and prevents submission.
   final Future<void> Function(StudioMailDraft draft)? onSaveDraft;
+
+  /// Clears only the draft owned by this composer, including autosaved edits.
+  final Future<void> Function()? onDiscardDraft;
 
   /// Atomically transfers the saved draft to the account's local Outbox.
   final Future<void> Function(StudioMailDraft draft)? onQueueDraft;
@@ -99,6 +133,17 @@ class StudioMailComposeDialog extends StatefulWidget {
 }
 
 class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
+  Future<List<MailAddress>>? _recentRecipients;
+
+  Future<List<MailAddress>> _loadRecentRecipients() =>
+      _recentRecipients ??= _readRecentRecipients();
+
+  Future<List<MailAddress>> _readRecentRecipients() async =>
+      studioComposeRecentAddresses(
+        await widget.loadRecentRecipients!(),
+        widget.from,
+      );
+
   late final TextEditingController _to;
   late final TextEditingController _cc;
   late final TextEditingController _bcc;
@@ -120,7 +165,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   StudioMailDraftProblem? _problem;
   Timer? _autosave;
   Future<bool>? _pendingSave;
-  StudioMailDraft? _lastObserved;
+  late _MailEditState _lastObserved;
   int _editRevision = 0;
   int _savedRevision = 0;
   bool _saveFailed = false;
@@ -129,6 +174,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   bool _cacheClearFailed = false;
   MailCacheCleanupReport? _cacheCleanupReport;
   bool _finishing = false;
+  bool _discarding = false;
+  bool _discardFailed = false;
   bool _allowPop = false;
   StudioMailComposeToolsStore? _toolsOwner;
   MailAccountId? _toolsAccount;
@@ -143,6 +190,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   bool _bodyUnsupported = false;
   bool _initialBodyConflict = false;
   bool _editingLink = false;
+  bool _changingFormat = false;
+  MailComposeFormat? _format;
   String? _richFeedback;
   _MailToolbarState? _lastToolbarState;
   bool _toolbarRefreshPending = false;
@@ -159,11 +208,15 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     _sender = widget.initialDraft?.sender;
     _thread = widget.initialDraft?.thread ?? const StudioMailThread.empty();
     _subject = TextEditingController(text: widget.initialDraft?.subject ?? '');
+    _format = widget.initialDraft?.format;
     final richBody = widget.initialDraft?.richBody;
     _initialBodyConflict =
         richBody != null && richBody.plainText != widget.initialDraft!.body;
-    final document = richBody == null || _initialBodyConflict
-        ? WmlDocument.empty(text: widget.initialDraft?.body ?? '')
+    final document =
+        richBody == null ||
+            _initialBodyConflict ||
+            _format == MailComposeFormat.plain
+        ? studioMailPlainDocument(widget.initialDraft?.body ?? '')
         : studioMailDocumentFromRichBody(richBody);
     for (final section in document.sections) {
       section.margins = const WmlPageMargins(
@@ -178,6 +231,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     final arabic = widget.strings.language == StudioLanguage.ar;
     _body = WordEditorController(
       document: document,
+      lineHomeEnd: true,
       config: OfficeSurfaceConfig(
         autofocus: true,
         showRulers: false,
@@ -192,8 +246,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     );
     _body.proofing.enabled = false;
     try {
-      _lastObserved = _snapshot();
-      _bodyUnsupported = !_lastObserved!.hasConsistentBody;
+      _bodyUnsupported = !_snapshot().hasConsistentBody;
     } on Object {
       _bodyUnsupported = true;
     }
@@ -201,12 +254,13 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       _problem = StudioMailDraftProblem.body;
       _saveFailed = widget.onSaveDraft != null;
     }
+    _lastObserved = _editState;
     for (final controller in [_to, _cc, _bcc, _subject, _body]) {
       controller.addListener(_edited);
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _focusBodyAtEnd();
+      _focusBody(atStart: widget.originalMessage != null);
     });
     _toolsOwner = widget.composeToolsStore;
     _toolsAccount = _toolsOwner?.account;
@@ -215,14 +269,14 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     // A new reply/forward is already meaningful work before the first edit.
     if (widget.onSaveDraft != null && widget.initialDraft != null) {
       _editRevision++;
-      _autosave = Timer(const Duration(milliseconds: 500), _saveInBackground);
+      _scheduleAutosave();
     }
   }
 
   @override
   void dispose() {
     _toolsEpoch++;
-    _autosave?.cancel();
+    _cancelAutosave();
     _attachmentLoader?.cancel();
     for (final controller in [_to, _cc, _bcc, _subject, _body]) {
       controller.removeListener(_edited);
@@ -240,28 +294,39 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     if (_initialBodyConflict) throw const FormatException();
     // Validate the Word structure before taking its text. The optional
     // converter keeps legacy plain drafts outside rich-only HTML/run limits.
-    final body = studioMailOptionalRichBodyFromDocument(_body.document);
+    final body = _format == MailComposeFormat.plain
+        ? null
+        : studioMailOptionalRichBodyFromDocument(_body.document);
+    final plainText =
+        body?.plainText ??
+        _body.document.paragraphs.map((paragraph) => paragraph.text).join('\n');
     return StudioMailDraft(
       to: _to.text,
       cc: _cc.text,
       bcc: _bcc.text,
       subject: _subject.text,
-      body:
-          body?.plainText ??
-          _body.document.paragraphs
-              .map((paragraph) => paragraph.text)
-              .join('\n'),
+      body: plainText,
       richBody: body,
+      format: _format,
       sender: _sender,
       thread: _thread,
       attachments: _attachments,
     );
   }
 
-  StudioMailDraft? _snapshotOrReport() {
+  StudioMailDraft? _snapshotOrReport({bool validateTransport = false}) {
     try {
       final draft = _snapshot();
       if (!draft.hasConsistentBody) throw const FormatException();
+      if (validateTransport && draft.format == MailComposeFormat.rtf) {
+        writeStudioMailRtf(draft.body, draft.richBody);
+      }
+      if (_bodyUnsupported) {
+        setState(() {
+          _bodyUnsupported = false;
+          if (_problem == StudioMailDraftProblem.body) _problem = null;
+        });
+      }
       return draft;
     } on Object {
       if (mounted) {
@@ -275,78 +340,107 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     }
   }
 
+  _MailEditState get _editState => (
+    body: _body.contentRevision,
+    format: _format,
+    to: _to.text,
+    cc: _cc.text,
+    bcc: _bcc.text,
+    subject: _subject.text,
+    sender: _sender,
+    thread: _thread,
+    attachments: _attachments,
+  );
+
   void _edited() {
     if (!mounted || _replacingTemplate) return;
-    final next = _snapshotOrReport();
-    if (next == null) {
-      _autosave?.cancel();
-      _editRevision++;
-      return;
-    }
-    final recovered = _bodyUnsupported;
-    _bodyUnsupported = false;
-    final previous = _lastObserved;
-    if (!recovered &&
-        previous != null &&
-        next.to == previous.to &&
-        next.cc == previous.cc &&
-        next.bcc == previous.bcc &&
-        next.subject == previous.subject &&
-        next.body == previous.body &&
-        next.richBody?.html == previous.richBody?.html &&
-        next.sender == previous.sender &&
-        next.thread.inReplyTo == previous.thread.inReplyTo &&
-        next.thread.references == previous.thread.references &&
-        identical(next.attachments, previous.attachments)) {
-      // Selection changes still update formatting and Undo/Redo controls.
-      _refreshToolbar();
-      return;
-    }
+    _refreshToolbar();
+    final next = _editState;
+    if (next == _lastObserved) return;
+    final wasSaved = _savedRevision == _editRevision;
     _lastObserved = next;
     _editRevision++;
-    setState(() {
-      _richFeedback = null;
-      if (_problem == StudioMailDraftProblem.body) _problem = null;
-      _saveFailed = false;
-    });
-    if (widget.onSaveDraft == null) return;
-    _autosave?.cancel();
-    // A late IME/editor notification remains part of the next immutable save,
-    // but cannot start a write while cleanup owns the recovery flow.
-    if (_recoveringCache) return;
-    _autosave = Timer(const Duration(milliseconds: 500), _saveInBackground);
+    // Typing, selection and viewport notifications must not traverse the
+    // document or rebuild dialog chrome for every keystroke.
+    if (_richFeedback != null ||
+        _saveFailed ||
+        (wasSaved && widget.onSaveDraft != null)) {
+      setState(() {
+        _richFeedback = null;
+        _saveFailed = false;
+      });
+    }
+    _scheduleAutosave();
   }
 
-  void _saveInBackground() => unawaited(_save());
+  void _scheduleAutosave() {
+    if (widget.onSaveDraft == null ||
+        _autosave != null ||
+        _pendingSave != null ||
+        _savedRevision == _editRevision ||
+        _saveFailed ||
+        _recoveringCache ||
+        _discarding ||
+        _finishing ||
+        _allowPop) {
+      return;
+    }
+    // Start the interval on the first unsaved edit. Continued typing keeps
+    // this deadline, so we save even during a long uninterrupted session.
+    _autosave = Timer(
+      _draftAutosaveInterval,
+      () => unawaited(_save(background: true)),
+    );
+  }
 
-  Future<bool> _save({bool fromCacheRecovery = false}) {
+  void _cancelAutosave() {
     _autosave?.cancel();
+    _autosave = null;
+  }
+
+  Future<bool> _save({
+    bool background = false,
+    bool fromCacheRecovery = false,
+  }) async {
+    if (_discarding) return false;
+    _cancelAutosave();
     if (_recoveringCache && !fromCacheRecovery) {
-      return _pendingSave ?? Future<bool>.value(false);
+      return await _pendingSave ?? false;
     }
     final save = widget.onSaveDraft;
-    if (_bodyUnsupported) return Future.value(false);
-    if (save == null) return Future.value(true);
+    if (save == null) return true;
     final pending = _pendingSave;
-    if (pending != null) return pending;
-    if (_savedRevision == _editRevision) return Future.value(true);
-    final future = _saveLatest(save);
+    if (pending != null) {
+      if (!await pending || !mounted) return false;
+      // An explicit save may join a background write that captured an older
+      // revision. Flush any remaining edits before returning to the caller.
+      if (background) return true;
+      return _save(fromCacheRecovery: fromCacheRecovery);
+    }
+    if (_savedRevision == _editRevision) return !_bodyUnsupported;
+    final future = _saveLatest(save, background: background);
     _pendingSave = future;
     if (mounted) setState(() {});
     return future;
   }
 
-  Future<bool> _saveLatest(Future<void> Function(StudioMailDraft) save) async {
+  Future<bool> _saveLatest(
+    Future<void> Function(StudioMailDraft) save, {
+    required bool background,
+  }) async {
     try {
       // Install _pendingSave before an injected saver can throw synchronously.
       await Future<void>.value();
-      // An edit arriving during a write gets its own later immutable revision.
       while (mounted && _savedRevision != _editRevision) {
         _body.commitPendingEdits();
         final revision = _editRevision;
-        final snapshot = _snapshot();
+        final snapshot = _snapshotOrReport();
+        if (snapshot == null) return false;
         await save(snapshot);
         _savedRevision = revision;
+        // A background write captures one snapshot. Edits arriving during it
+        // get another interval. Explicit saves drain the remaining revisions.
+        if (background) break;
       }
       if (!mounted) return false;
       _saveFailed = false;
@@ -356,7 +450,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       return false;
     } finally {
       _pendingSave = null;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        _scheduleAutosave();
+      }
     }
   }
 
@@ -367,6 +464,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       return;
     }
     if (_finishing ||
+        _discarding ||
         _recoveringCache ||
         _initialToolsPending ||
         _editingTools ||
@@ -386,7 +484,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     _body.commitPendingEdits();
     _edited();
     FocusScope.of(context).unfocus();
-    final snapshot = _snapshotOrReport();
+    final snapshot = _snapshotOrReport(validateTransport: send);
     if (snapshot == null) return;
     if (send) {
       final problem = snapshot.problem;
@@ -418,7 +516,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       setState(() => _finishing = false);
       return;
     }
-    final finalSnapshot = _snapshotOrReport();
+    final finalSnapshot = _snapshotOrReport(validateTransport: send);
     if (finalSnapshot == null) {
       setState(() => _finishing = false);
       return;
@@ -449,8 +547,79 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     Navigator.pop(context, send && !queue ? finalSnapshot : null);
   }
 
+  bool get _preserveSavedDraft =>
+      widget.previousSubmissionUncertain ||
+      (widget.onSaveDraft != null && widget.onDiscardDraft == null);
+
+  Future<void> _discardDraft() async {
+    if (_finishing ||
+        _discarding ||
+        _recoveringCache ||
+        _editingTools ||
+        _editingLink ||
+        _allowPop) {
+      return;
+    }
+    final hasContent = widget.initialDraft != null || _editRevision != 0;
+    final preserve = _preserveSavedDraft;
+    final strings = widget.strings;
+    final label = preserve
+        ? strings.mailDraftCloseUnsaved
+        : strings.mailComposeDiscard;
+    setState(() {
+      _discarding = true;
+      _discardFailed = false;
+    });
+    _cancelAutosave();
+    try {
+      if (hasContent) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(label),
+            content: Text(
+              preserve
+                  ? strings.mailDraftCloseUnsavedExplanation
+                  : strings.mailComposeDiscardExplanation,
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(strings.cancel),
+              ),
+              FilledButton(
+                key: const ValueKey('studio-mail-compose-confirm-discard'),
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(label),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+      }
+      FocusScope.of(context).unfocus();
+      _attachmentLoader?.cancel();
+      // A completed autosave must never recreate a draft after it is cleared.
+      await _pendingSave;
+      if (!mounted) return;
+      if (hasContent && !preserve) await widget.onDiscardDraft?.call();
+      if (!mounted) return;
+      setState(() => _allowPop = true);
+      Navigator.pop(context);
+    } on Object {
+      if (mounted) setState(() => _discardFailed = true);
+    } finally {
+      if (mounted && !_allowPop) {
+        setState(() => _discarding = false);
+        _scheduleAutosave();
+      }
+    }
+  }
+
   Future<void> _closeWithoutSaving() async {
-    if (_finishing || _recoveringCache || _pendingSave != null) return;
+    if (_finishing || _discarding || _recoveringCache || _pendingSave != null) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -469,7 +638,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       ),
     );
     if (!mounted || confirmed != true) return;
-    _autosave?.cancel();
+    _cancelAutosave();
     _attachmentLoader?.cancel();
     setState(() => _allowPop = true);
     Navigator.pop(context);
@@ -479,13 +648,14 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     if (!mounted ||
         !_saveFailed ||
         _finishing ||
+        _discarding ||
         _recoveringCache ||
         widget.onSaveDraft == null ||
         widget.onClearMailCache == null) {
       return;
     }
     setState(() => _recoveringCache = true);
-    _autosave?.cancel();
+    _cancelAutosave();
     _body.commitPendingEdits();
     _edited();
     FocusScope.of(context).unfocus();
@@ -542,12 +712,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     } finally {
       if (mounted) {
         setState(() => _recoveringCache = false);
-        if (!_saveFailed && _savedRevision != _editRevision) {
-          _autosave = Timer(
-            const Duration(milliseconds: 500),
-            _saveInBackground,
-          );
-        }
+        _scheduleAutosave();
       }
     }
   }
@@ -863,7 +1028,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       !_recoveringCache &&
       !_initialToolsPending &&
       !_editingTools &&
-      !_editingLink;
+      !_editingLink &&
+      !_changingFormat;
 
   _MailToolbarState get _toolbarState {
     final run = _body.activeRunProps;
@@ -873,6 +1039,8 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       italic: run.italic,
       underline: run.underline != WmlUnderline.none,
       strike: run.strike,
+      color: run.color,
+      fontSize: run.fontSizeHalfPoints,
       alignment: paragraph.justification,
       rightToLeft: paragraph.rightToLeft,
       canUndo: _body.canUndo,
@@ -881,7 +1049,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
   }
 
   void _refreshToolbar() {
-    if (_toolbarRefreshPending || _lastToolbarState == _toolbarState) return;
+    if (_toolbarRefreshPending) return;
     _toolbarRefreshPending = true;
     // Controller focus/layout notifications may arrive while a child builds.
     // Defer chrome updates and avoid rebuilding for unchanged caret formatting.
@@ -989,10 +1157,11 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       if (!current()) return;
       if (items.isEmpty) {
         await _body.pasteFromClipboard(
-          mode: keepTextOnly
+          mode: keepTextOnly || _format == MailComposeFormat.plain
               ? OfficePasteMode.keepTextOnly
               : OfficePasteMode.keepSource,
           isCurrent: current,
+          preparePayload: studioMailClipboardPayload,
         );
         return;
       }
@@ -1013,7 +1182,82 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     }
   }
 
-  Widget _richToolbar() {
+  String _formatLabel(MailComposeFormat format) => switch (format) {
+    MailComposeFormat.plain => widget.strings.mailFormatPlain,
+    MailComposeFormat.rtf => widget.strings.mailFormatRtf,
+    MailComposeFormat.html => 'HTML',
+  };
+
+  Future<void> _selectFormat(MailComposeFormat format) async {
+    if (!_canFormatBody || _format == format) return;
+    if (format != MailComposeFormat.plain) {
+      setState(() => _format = format);
+      _edited();
+      _bodyFocus.requestFocus();
+      return;
+    }
+
+    _body.commitPendingEdits();
+    final WmlDocument document = _body.document;
+    try {
+      if (studioMailOptionalRichBodyFromDocument(document) == null) {
+        setState(() => _format = format);
+        _edited();
+        _bodyFocus.requestFocus();
+        return;
+      }
+    } on FormatException {
+      // Switching to a text-only body can also recover unsupported styling.
+    }
+    final strings = widget.strings;
+    setState(() => _changingFormat = true);
+    try {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(strings.mailFormatToPlain),
+          content: Text(strings.mailFormatToPlainDetails),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(strings.mailFormatPlain),
+            ),
+          ],
+        ),
+      );
+      if (!mounted ||
+          accepted != true ||
+          !identical(document, _body.document)) {
+        return;
+      }
+      final plain = document.paragraphs
+          .map((paragraph) => paragraph.text)
+          .join('\n');
+      final replacement = studioMailPlainDocument(plain);
+      replacement.sections.single.margins = document.sections.first.margins;
+      setState(() {
+        _format = format;
+        _bodyUnsupported = false;
+        if (_problem == StudioMailDraftProblem.body) _problem = null;
+      });
+      _body.document = replacement;
+      _body.commands.clear();
+      _body.relayout();
+      _focusBody();
+      _edited();
+    } finally {
+      if (mounted) {
+        setState(() => _changingFormat = false);
+        _bodyFocus.requestFocus();
+      }
+    }
+  }
+
+  List<Widget> _richTools() {
     final strings = widget.strings;
     final run = _body.activeRunProps;
     final paragraph = _body.activeParagraphProperties;
@@ -1038,136 +1282,227 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       WmlJustification.right: strings.mailRichRight,
       WmlJustification.justify: strings.mailRichJustify,
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(strings.mailRichBody),
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            button(
-              'studio-mail-bold',
-              strings.mailRichBold,
-              Icons.format_bold,
-              () => _formatRun((props) => props.bold = !run.bold),
-              selected: run.bold,
+    return [
+      PopupMenuButton<MailComposeFormat>(
+        key: const ValueKey('studio-mail-body-format'),
+        tooltip: strings.mailComposeFormat,
+        style: _compactButtonStyle,
+        initialValue: _format ?? MailComposeFormat.html,
+        enabled: _canFormatBody,
+        onSelected: _selectFormat,
+        itemBuilder: (_) => [
+          for (final format in MailComposeFormat.values)
+            CheckedPopupMenuItem(
+              value: format,
+              checked: format == (_format ?? MailComposeFormat.html),
+              child: Text(_formatLabel(format)),
             ),
-            button(
-              'studio-mail-italic',
-              strings.mailRichItalic,
-              Icons.format_italic,
-              () => _formatRun((props) => props.italic = !run.italic),
-              selected: run.italic,
-            ),
-            button(
-              'studio-mail-underline',
-              strings.mailRichUnderline,
-              Icons.format_underline,
-              () => _formatRun(
-                (props) => props.underline = run.underline == WmlUnderline.none
-                    ? WmlUnderline.single
-                    : WmlUnderline.none,
-              ),
-              selected: run.underline != WmlUnderline.none,
-            ),
-            button(
-              'studio-mail-strike',
-              strings.mailRichStrike,
-              Icons.format_strikethrough,
-              () => _formatRun((props) => props.strike = !run.strike),
-              selected: run.strike,
-            ),
-            PopupMenuButton<WmlJustification>(
-              key: const ValueKey('studio-mail-alignment'),
-              tooltip: strings.mailRichAlignment,
-              enabled: _canFormatBody,
-              icon: Icon(switch (paragraph.justification) {
-                WmlJustification.center => Icons.format_align_center,
-                WmlJustification.right => Icons.format_align_right,
-                WmlJustification.justify => Icons.format_align_justify,
-                _ => Icons.format_align_left,
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(switch (_format) {
+                MailComposeFormat.plain => strings.mailFormatPlain,
+                MailComposeFormat.rtf => 'RTF',
+                MailComposeFormat.html || null => 'HTML',
               }),
-              onSelected: (alignment) => _formatBody(
-                () => _body.applyParagraphFormat((props) {
-                  props.justification = alignment;
-                  props.explicitJustification = true;
-                }),
+              const Icon(Icons.arrow_drop_down, size: 18),
+            ],
+          ),
+        ),
+      ),
+      if (_format != MailComposeFormat.plain) ...[
+        button(
+          'studio-mail-bold',
+          strings.mailRichBold,
+          Icons.format_bold,
+          () => _formatRun((props) => props.bold = !run.bold),
+          selected: run.bold,
+        ),
+        button(
+          'studio-mail-italic',
+          strings.mailRichItalic,
+          Icons.format_italic,
+          () => _formatRun((props) => props.italic = !run.italic),
+          selected: run.italic,
+        ),
+        button(
+          'studio-mail-underline',
+          strings.mailRichUnderline,
+          Icons.format_underline,
+          () => _formatRun(
+            (props) => props.underline = run.underline == WmlUnderline.none
+                ? WmlUnderline.single
+                : WmlUnderline.none,
+          ),
+          selected: run.underline != WmlUnderline.none,
+        ),
+        button(
+          'studio-mail-strike',
+          strings.mailRichStrike,
+          Icons.format_strikethrough,
+          () => _formatRun((props) => props.strike = !run.strike),
+          selected: run.strike,
+        ),
+        PopupMenuButton<int>(
+          key: const ValueKey('studio-mail-font-color'),
+          tooltip: strings.mailRichColor,
+          style: _compactButtonStyle,
+          enabled: _canFormatBody,
+          icon: Icon(
+            Icons.format_color_text,
+            color: run.color == '000000'
+                ? null
+                : Color(0xff000000 | (int.tryParse(run.color, radix: 16) ?? 0)),
+          ),
+          onSelected: (color) => _formatBody(
+            () =>
+                _formatRun((props) => props.color = studioMailHexColor(color)),
+          ),
+          itemBuilder: (_) => [
+            for (final rgb in const [
+              0x000000,
+              0x0563c1,
+              0xa22523,
+              0x226433,
+              0x694098,
+              0xba5000,
+              0x287a83,
+              0x666666,
+            ])
+              CheckedPopupMenuItem(
+                value: rgb,
+                checked: run.color == studioMailHexColor(rgb),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.circle,
+                      size: 14,
+                      color: Color(0xff000000 | rgb),
+                    ),
+                    const SizedBox(width: 8),
+                    Text('#${studioMailHexColor(rgb)}'),
+                  ],
+                ),
               ),
-              itemBuilder: (_) => [
-                for (final entry in alignments.entries)
-                  CheckedPopupMenuItem(
-                    value: entry.key,
-                    checked: paragraph.justification == entry.key,
-                    child: Text(entry.value),
-                  ),
-              ],
-            ),
-            button(
-              'studio-mail-paragraph-direction',
-              paragraph.rightToLeft == true
-                  ? strings.mailRichLtr
-                  : strings.mailRichRtl,
-              paragraph.rightToLeft == true
-                  ? Icons.format_textdirection_r_to_l
-                  : Icons.format_textdirection_l_to_r,
-              () => _body.applyParagraphFormat((props) {
-                final rtl = paragraph.rightToLeft != true;
-                props.rightToLeft = rtl;
-                props.explicitJustification = true;
-                if (rtl && props.justification == WmlJustification.left) {
-                  props.justification = WmlJustification.right;
-                } else if (!rtl &&
-                    props.justification == WmlJustification.right) {
-                  props.justification = WmlJustification.left;
-                }
-              }),
-              selected: paragraph.rightToLeft == true,
-            ),
-            IconButton(
-              key: const ValueKey('studio-mail-add-link'),
-              tooltip: strings.mailRichLink,
-              icon: const Icon(Icons.link),
-              onPressed: _canFormatBody ? _addLink : null,
-            ),
-            button(
-              'studio-mail-undo',
-              strings.mailRichUndo,
-              Icons.undo,
-              _body.undo,
-              enabled: _body.canUndo,
-            ),
-            button(
-              'studio-mail-redo',
-              strings.mailRichRedo,
-              Icons.redo,
-              _body.redo,
-              enabled: _body.canRedo,
-            ),
           ],
         ),
-        Text(
-          strings.mailRichHelp,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        if (_bodyUnsupported)
-          Semantics(
-            liveRegion: true,
+        PopupMenuButton<int>(
+          key: const ValueKey('studio-mail-font-size'),
+          tooltip: strings.mailRichFontSize,
+          style: _compactButtonStyle,
+          enabled: _canFormatBody,
+          onSelected: (size) => _formatBody(
+            () => _formatRun((props) => props.fontSizeHalfPoints = size),
+          ),
+          itemBuilder: (_) => [
+            for (final size in const [8, 9, 10, 11, 12, 14, 16, 18, 24, 36])
+              CheckedPopupMenuItem(
+                value: size * 2,
+                checked: run.fontSizeHalfPoints == size * 2,
+                child: Text('$size pt'),
+              ),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Text(
-              _initialBodyConflict
-                  ? strings.mailRichConflict
-                  : strings.mailRichUnsupported,
-              key: const ValueKey('studio-mail-rich-unsupported'),
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
+              '${run.fontSizeHalfPoints ~/ 2}${run.fontSizeHalfPoints.isOdd ? '.5' : ''} pt',
             ),
           ),
-        if (_richFeedback case final feedback?)
-          Text(
-            feedback,
-            key: const ValueKey('studio-mail-rich-feedback'),
+        ),
+        PopupMenuButton<WmlJustification>(
+          key: const ValueKey('studio-mail-alignment'),
+          style: _compactButtonStyle,
+          tooltip: strings.mailRichAlignment,
+          enabled: _canFormatBody,
+          icon: Icon(switch (paragraph.justification) {
+            WmlJustification.center => Icons.format_align_center,
+            WmlJustification.right => Icons.format_align_right,
+            WmlJustification.justify => Icons.format_align_justify,
+            _ => Icons.format_align_left,
+          }),
+          onSelected: (alignment) => _formatBody(
+            () => _body.applyParagraphFormat((props) {
+              props.justification = alignment;
+              props.explicitJustification = true;
+            }),
+          ),
+          itemBuilder: (_) => [
+            for (final entry in alignments.entries)
+              CheckedPopupMenuItem(
+                value: entry.key,
+                checked: paragraph.justification == entry.key,
+                child: Text(entry.value),
+              ),
+          ],
+        ),
+        button(
+          'studio-mail-paragraph-direction',
+          paragraph.rightToLeft == true
+              ? strings.mailRichLtr
+              : strings.mailRichRtl,
+          paragraph.rightToLeft == true
+              ? Icons.format_textdirection_r_to_l
+              : Icons.format_textdirection_l_to_r,
+          () => _body.applyParagraphFormat((props) {
+            final rtl = paragraph.rightToLeft != true;
+            props.rightToLeft = rtl;
+            props.explicitJustification = true;
+            if (rtl && props.justification == WmlJustification.left) {
+              props.justification = WmlJustification.right;
+            } else if (!rtl && props.justification == WmlJustification.right) {
+              props.justification = WmlJustification.left;
+            }
+          }),
+          selected: paragraph.rightToLeft == true,
+        ),
+        IconButton(
+          key: const ValueKey('studio-mail-add-link'),
+          tooltip: strings.mailRichLink,
+          icon: const Icon(Icons.link),
+          onPressed: _canFormatBody ? _addLink : null,
+        ),
+      ],
+      button(
+        'studio-mail-undo',
+        strings.mailRichUndo,
+        Icons.undo,
+        _body.undo,
+        enabled: _body.canUndo,
+      ),
+      button(
+        'studio-mail-redo',
+        strings.mailRichRedo,
+        Icons.redo,
+        _body.redo,
+        enabled: _body.canRedo,
+      ),
+    ];
+  }
+
+  List<Widget> _richWarnings() {
+    final strings = widget.strings;
+    return [
+      if (_bodyUnsupported)
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            _initialBodyConflict
+                ? strings.mailRichConflict
+                : strings.mailRichUnsupported,
+            key: const ValueKey('studio-mail-rich-unsupported'),
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
-      ],
-    );
+        ),
+      if (_richFeedback case final feedback?)
+        Text(
+          feedback,
+          key: const ValueKey('studio-mail-rich-feedback'),
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ];
   }
 
   bool get _senderAllowed =>
@@ -1206,7 +1541,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
           key: ValueKey((sender, settings.revision)),
           initialValue: selected,
           isExpanded: true,
-          decoration: InputDecoration(labelText: strings.mailSenderAddress),
+          decoration: const InputDecoration(
+            isDense: true,
+            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          ),
           items: [
             DropdownMenuItem(
               value: -1,
@@ -1310,8 +1648,9 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       try {
         // Replace the complete document so only the selected template's
         // supported formatting survives, without old links or undo history.
-        final document = prepared.richBody == null
-            ? WmlDocument.empty(text: prepared.body)
+        final document =
+            prepared.richBody == null || _format == MailComposeFormat.plain
+            ? studioMailPlainDocument(prepared.body)
             : studioMailDocumentFromRichBody(prepared.richBody!);
         for (final section in document.sections) {
           section.margins = const WmlPageMargins(
@@ -1347,7 +1686,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         _replacingTemplate = false;
       }
       _edited();
-      _focusBodyAtEnd();
+      _focusBody();
     } on Object {
       if (mounted) {
         setState(
@@ -1433,7 +1772,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     }
   }
 
-  Widget _composeToolsToolbar() {
+  List<Widget> _composeTools() {
     final strings = widget.strings;
     final settings = _composeSettings;
     final epoch = _toolsEpoch;
@@ -1442,153 +1781,125 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
         _canUseTools &&
         epoch == _toolsEpoch &&
         identical(settings, _composeSettings);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            TextButton.icon(
-              key: const ValueKey('studio-mail-manage-signatures'),
-              onPressed: available ? _manageComposeTools : null,
-              icon: const Icon(Icons.draw),
-              label: Text(strings.mailComposeSignature),
-            ),
-            TextButton.icon(
-              key: const ValueKey('studio-mail-compose-tools'),
-              onPressed: available ? _manageComposeTools : null,
-              icon: const Icon(Icons.edit_note),
-              label: Text(strings.mailComposeTools),
-            ),
-            TextButton.icon(
-              key: const ValueKey('studio-mail-insert-signature'),
-              onPressed: available && settings.signature.isNotEmpty
-                  ? () {
-                      if (currentMenu()) {
-                        _insertComposeText(
-                          studioMailSignatureText(settings.signature),
-                        );
-                      }
-                    }
-                  : null,
-              icon: const Icon(Icons.draw_outlined),
-              label: Text(strings.mailComposeInsertSignature),
-            ),
-            PopupMenuButton<MailQuickText>(
-              key: const ValueKey('studio-mail-insert-quick-text'),
-              enabled: available && settings.quickTexts.isNotEmpty,
-              tooltip: strings.mailComposeInsertQuickText,
-              onSelected: (item) {
-                if (settings != null &&
-                    currentMenu() &&
-                    settings.quickTexts.contains(item)) {
-                  _insertComposeText(item.text);
+    return [
+      IconButton(
+        key: const ValueKey('studio-mail-compose-tools'),
+        onPressed: available ? _manageComposeTools : null,
+        icon: const Icon(Icons.edit_note),
+        tooltip: strings.mailComposeTools,
+      ),
+      IconButton(
+        key: const ValueKey('studio-mail-insert-signature'),
+        onPressed: available && settings.signature.isNotEmpty
+            ? () {
+                if (currentMenu()) {
+                  _insertComposeText(
+                    studioMailSignatureText(settings.signature),
+                  );
                 }
-              },
-              itemBuilder: (_) => [
-                for (final item in settings?.quickTexts ?? <MailQuickText>[])
-                  PopupMenuItem(
-                    value: item,
-                    child: Text(item.name, maxLines: 2),
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Text(strings.mailComposeInsertQuickText),
-              ),
-            ),
-            PopupMenuButton<MailMessageTemplate>(
-              key: const ValueKey('studio-mail-use-template'),
-              enabled: available && settings.templates.isNotEmpty,
-              tooltip: strings.mailMessageTemplateUse,
-              onSelected: (item) {
-                if (settings != null &&
-                    currentMenu() &&
-                    settings.templates.contains(item)) {
-                  unawaited(_applyTemplate(item, settings));
-                }
-              },
-              itemBuilder: (_) => [
-                for (final item
-                    in settings?.templates ?? <MailMessageTemplate>[])
-                  PopupMenuItem(
-                    value: item,
-                    child: Text(item.name, maxLines: 2),
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Text(strings.mailMessageTemplateUse),
-              ),
-            ),
-            TextButton.icon(
-              key: const ValueKey('studio-mail-save-template'),
-              onPressed:
-                  available &&
-                      settings.templates.length <
-                          MailComposeSettings.maxTemplates
-                  ? _saveTemplate
-                  : null,
-              icon: const Icon(Icons.post_add),
-              label: Text(strings.mailMessageTemplateSave),
-            ),
-          ],
-        ),
-        if (_loadingTools)
-          Semantics(
-            liveRegion: true,
-            child: Text(strings.mailComposeToolsLoading),
-          ),
-        if (_toolsLoadFailed) ...[
-          Text(
-            strings.mailComposeToolsLoadFailed,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton(
-              key: const ValueKey('studio-mail-reload-compose-tools'),
-              onPressed: _canUseTools ? _loadComposeTools : null,
-              child: Text(strings.mailComposeToolsReload),
-            ),
-          ),
+              }
+            : null,
+        icon: const Icon(Icons.draw_outlined),
+        tooltip: strings.mailComposeInsertSignature,
+      ),
+      PopupMenuButton<MailQuickText>(
+        key: const ValueKey('studio-mail-insert-quick-text'),
+        style: _compactButtonStyle,
+        enabled: available && settings.quickTexts.isNotEmpty,
+        tooltip: strings.mailComposeInsertQuickText,
+        onSelected: (item) {
+          if (settings != null &&
+              currentMenu() &&
+              settings.quickTexts.contains(item)) {
+            _insertComposeText(item.text);
+          }
+        },
+        itemBuilder: (_) => [
+          for (final item in settings?.quickTexts ?? <MailQuickText>[])
+            PopupMenuItem(value: item, child: Text(item.name, maxLines: 2)),
         ],
-        if (_toolsSelectionFailed)
-          Text(
-            strings.mailComposeToolsSelectionFailed,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        if (_toolsInsertionFailed)
-          Text(
-            strings.mailComposeToolsInsertionFailed,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        if (_templateError case final error?)
-          Text(
-            error,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-      ],
-    );
+        icon: const Icon(Icons.short_text),
+      ),
+      PopupMenuButton<MailMessageTemplate>(
+        key: const ValueKey('studio-mail-use-template'),
+        style: _compactButtonStyle,
+        enabled: available && settings.templates.isNotEmpty,
+        tooltip: strings.mailMessageTemplateUse,
+        onSelected: (item) {
+          if (settings != null &&
+              currentMenu() &&
+              settings.templates.contains(item)) {
+            unawaited(_applyTemplate(item, settings));
+          }
+        },
+        itemBuilder: (_) => [
+          for (final item in settings?.templates ?? <MailMessageTemplate>[])
+            PopupMenuItem(value: item, child: Text(item.name, maxLines: 2)),
+        ],
+        icon: const Icon(Icons.description_outlined),
+      ),
+      IconButton(
+        key: const ValueKey('studio-mail-save-template'),
+        onPressed:
+            available &&
+                settings.templates.length < MailComposeSettings.maxTemplates
+            ? _saveTemplate
+            : null,
+        icon: const Icon(Icons.post_add),
+        tooltip: strings.mailMessageTemplateSave,
+      ),
+    ];
   }
 
-  void _focusBodyAtEnd() {
+  List<Widget> _composeToolWarnings() {
+    final strings = widget.strings;
+    return [
+      if (_loadingTools)
+        Semantics(
+          liveRegion: true,
+          child: Text(strings.mailComposeToolsLoading),
+        ),
+      if (_toolsLoadFailed) ...[
+        Text(
+          strings.mailComposeToolsLoadFailed,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(
+            key: const ValueKey('studio-mail-reload-compose-tools'),
+            onPressed: _canUseTools ? _loadComposeTools : null,
+            child: Text(strings.mailComposeToolsReload),
+          ),
+        ),
+      ],
+      if (_toolsSelectionFailed)
+        Text(
+          strings.mailComposeToolsSelectionFailed,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      if (_toolsInsertionFailed)
+        Text(
+          strings.mailComposeToolsInsertionFailed,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      if (_templateError case final error?)
+        Text(
+          error,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+    ];
+  }
+
+  void _focusBody({bool atStart = false}) {
     final paragraphs = _body.document.paragraphs.toList();
     if (paragraphs.isNotEmpty) {
-      final last = paragraphs.length - 1;
-      final offset = paragraphs[last].text.length;
+      final target = atStart ? 0 : paragraphs.length - 1;
+      final offset = atStart ? 0 : paragraphs[target].text.length;
       _body.documentCaret
-        ..paragraphIndex = last
+        ..paragraphIndex = target
         ..logicalIndex = offset
-        ..selectionAnchorParagraph = last
+        ..selectionAnchorParagraph = target
         ..selectionAnchor = offset
         ..collapseSelection()
         ..resetBlink();
@@ -1619,6 +1930,580 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
     if (changed) _body.relayout();
   }
 
+  static final _compactButtonStyle = IconButton.styleFrom(
+    fixedSize: const Size.square(32),
+    minimumSize: const Size.square(32),
+    padding: EdgeInsets.zero,
+    iconSize: 19,
+    visualDensity: VisualDensity.compact,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
+
+  void _showOriginalMessage() {
+    final original = widget.originalMessage;
+    if (original == null ||
+        !_canFormatBody ||
+        _discarding ||
+        widget.isComposeToolsCurrent?.call() == false ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final strings = widget.strings;
+    final labels = StudioMailReaderLabels(strings.language);
+    // Build the bounded reader projection only when requested. Use the
+    // body projection so recipients and attachment metadata stay out of the preview.
+    final presentation = buildMailPresentation(
+      original,
+      includeHeaders: false,
+      labels: labels,
+    );
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          key: const ValueKey('studio-mail-compose-original-dialog'),
+          child: SizedBox(
+            width: 720,
+            height: 600,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          strings.mailComposeOriginalTitle,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey(
+                          'studio-mail-compose-original-close',
+                        ),
+                        icon: const Icon(Icons.close),
+                        tooltip: strings.close,
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: SelectionArea(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (original.status != MailParseStatus.complete)
+                            Text(labels.status(original.status)),
+                          if (presentation.rejected)
+                            Text(labels.displayUnavailable)
+                          else if (presentation.safeHtml == null)
+                            Text(presentation.bodyText)
+                          else
+                            MailHtmlMessageBody(
+                              presentation: presentation,
+                              selectionProvidedByAncestor: true,
+                              textStyle: Theme.of(context).textTheme.bodyLarge,
+                              labels: labels,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _composeHeader() {
+    final strings = widget.strings;
+    Widget row(String label, Widget field) => Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 68,
+            child: Text(
+              '$label:',
+              maxLines: 2,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Expanded(child: field),
+        ],
+      ),
+    );
+    Widget field(
+      String label,
+      TextEditingController controller, {
+      TextInputType? keyboardType,
+      Widget? suffix,
+    }) {
+      final decoration = InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: Colors.transparent),
+        floatingLabelBehavior: FloatingLabelBehavior.never,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        suffixIcon: suffix,
+        suffixIconConstraints: const BoxConstraints(
+          minHeight: 30,
+          minWidth: 42,
+        ),
+      );
+      return row(
+        label,
+        keyboardType == TextInputType.emailAddress &&
+                widget.loadRecentRecipients != null
+            ? StudioMailRecipientField(
+                controller: controller,
+                decoration: decoration,
+                loadRecent: _loadRecentRecipients,
+              )
+            : TextField(
+                controller: controller,
+                keyboardType: keyboardType,
+                decoration: decoration,
+              ),
+      );
+    }
+
+    final info = '${strings.mailRecipientListHint}\n\n${strings.mailRichHelp}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                strings.compose,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            if (widget.originalMessage != null)
+              IconButton(
+                key: const ValueKey('studio-mail-compose-view-original'),
+                tooltip: strings.mailComposeViewOriginal,
+                style: _compactButtonStyle,
+                icon: const Icon(Icons.mark_email_read_outlined, size: 19),
+                onPressed: _showOriginalMessage,
+              ),
+            IconButton(
+              key: const ValueKey('studio-mail-compose-help'),
+              tooltip: strings.mailComposeHelp,
+              style: _compactButtonStyle,
+              icon: const Icon(Icons.help_outline, size: 19),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: Text(strings.mailComposeHelp),
+                  content: Text(info),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(
+                        MaterialLocalizations.of(context).closeButtonLabel,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('studio-mail-compose-discard'),
+              tooltip: _preserveSavedDraft
+                  ? strings.mailDraftCloseUnsaved
+                  : strings.mailComposeDiscard,
+              style: _compactButtonStyle,
+              icon: const Icon(Icons.close, size: 19),
+              onPressed: _discardDraft,
+            ),
+          ],
+        ),
+        row(StudioMailReaderLabels(strings.language).from, _senderControl()),
+        field(
+          strings.to,
+          _to,
+          keyboardType: TextInputType.emailAddress,
+          suffix: _showCopies
+              ? null
+              : TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => setState(() => _showCopies = true),
+                  child: Text(strings.mailCopyRecipients),
+                ),
+        ),
+        if (_showCopies) ...[
+          field(strings.mailCc, _cc, keyboardType: TextInputType.emailAddress),
+          field(
+            strings.mailBcc,
+            _bcc,
+            keyboardType: TextInputType.emailAddress,
+          ),
+        ],
+        field(strings.subject, _subject),
+        IconButtonTheme(
+          data: IconButtonThemeData(style: _compactButtonStyle),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconButton(
+                key: const ValueKey('studio-mail-add-attachments'),
+                onPressed: _pickingAttachments ? null : _pickAttachments,
+                icon: _pickingAttachments
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.attach_file),
+                tooltip: _pickingAttachments
+                    ? strings.mailReadingAttachments
+                    : strings.mailAddAttachments,
+              ),
+              IconButton(
+                key: const ValueKey('studio-mail-paste-attachment'),
+                tooltip: strings.mailPasteAttachment,
+                onPressed: _pickingAttachments || _finishing || _recoveringCache
+                    ? null
+                    : _pasteAttachment,
+                icon: const Icon(Icons.content_paste),
+              ),
+              if (_pickingAttachments)
+                IconButton(
+                  key: const ValueKey('studio-mail-abort-attachments'),
+                  tooltip: MaterialLocalizations.of(context).cancelButtonLabel,
+                  onPressed: () => _attachmentLoader?.cancel(),
+                  icon: const Icon(Icons.stop_circle_outlined),
+                ),
+              ..._richTools(),
+              if (_toolsOwner != null) ..._composeTools(),
+            ],
+          ),
+        ),
+        if (_attachments.items.isNotEmpty)
+          Wrap(
+            spacing: 4,
+            children: [
+              for (final (index, item) in _attachments.items.indexed)
+                Tooltip(
+                  message:
+                      '${item.name} · ${strings.mailAttachmentSize(item.length)}',
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 220),
+                    child: InputChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              item.name,
+                              textDirection: TextDirection.ltr,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            strings.mailAttachmentSize(item.length),
+                            textDirection: TextDirection.ltr,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                      onDeleted: _pickingAttachments
+                          ? null
+                          : () => _removeAttachment(index),
+                      deleteIcon: Icon(
+                        Icons.close,
+                        key: ValueKey('studio-mail-remove-attachment-$index'),
+                      ),
+                      deleteButtonTooltipMessage: strings.mailRemoveAttachment(
+                        item.name,
+                      ),
+                    ),
+                  ),
+                ),
+              Text(
+                strings.mailAttachmentSummary(
+                  _attachments.items.length,
+                  _attachments.totalBytes,
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        if (_attachmentFailed)
+          Text(
+            strings.mailAttachmentFailedFor(
+              StudioMailAttachments.maxTotalBytes,
+            ),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (_toolsOwner != null) ..._composeToolWarnings(),
+        ..._richWarnings(),
+      ],
+    );
+  }
+
+  Widget _composeFooter() {
+    final strings = widget.strings;
+    Widget? status;
+    if (widget.onSaveDraft != null) {
+      final label = _recoveringCache
+          ? strings.mailCacheClearing
+          : _saveFailed
+          ? strings.mailDraftSaveFailed
+          : _pendingSave != null
+          ? strings.mailDraftSaving
+          : _savedRevision != _editRevision
+          ? strings.mailDraftPending
+          : _savedRevision == 0 && widget.initialDraft == null
+          ? strings.mailDraftAutosave
+          : strings.mailDraftSaved;
+      status = Semantics(
+        liveRegion: true,
+        child: Text(
+          label,
+          key: const ValueKey('studio-mail-draft-status'),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: _saveFailed ? Theme.of(context).colorScheme.error : null,
+          ),
+        ),
+      );
+    }
+    final actions = OverflowBar(
+      alignment: MainAxisAlignment.end,
+      spacing: 8,
+      children: <Widget>[
+        if (_saveFailed)
+          TextButton(
+            onPressed: _finishing || _recoveringCache || _pendingSave != null
+                ? null
+                : _closeWithoutSaving,
+            child: Text(strings.mailDraftCloseUnsaved),
+          ),
+        TextButton(
+          onPressed: _finishing || _recoveringCache
+              ? null
+              : () => _finish(send: false),
+          child: Text(
+            widget.onSaveDraft == null
+                ? strings.cancel
+                : strings.mailDraftSaveClose,
+          ),
+        ),
+        if (widget.onQueueDraft != null)
+          TextButton.icon(
+            key: const ValueKey('studio-mail-queue'),
+            onPressed:
+                !widget.canSend ||
+                    !_senderAllowed ||
+                    _finishing ||
+                    _recoveringCache ||
+                    _pickingAttachments ||
+                    (widget.previousSubmissionUncertain && !_retryAcknowledged)
+                ? null
+                : () => _finish(send: true, queue: true),
+            icon: const Icon(Icons.outbox_outlined),
+            label: Text(strings.mailQueue),
+          ),
+        FilledButton.icon(
+          onPressed:
+              !widget.canSend ||
+                  !_senderAllowed ||
+                  _finishing ||
+                  _recoveringCache ||
+                  _pickingAttachments ||
+                  (widget.previousSubmissionUncertain && !_retryAcknowledged)
+              ? null
+              : () => _finish(send: true),
+          icon: const Icon(Icons.send),
+          label: Text(strings.send),
+        ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: status == null
+          ? actions
+          : Row(
+              children: [
+                Expanded(child: status),
+                Flexible(flex: 3, child: actions),
+              ],
+            ),
+    );
+  }
+
+  Widget _composeLayout(double height, String? feedback) {
+    final header = _composeHeader();
+    final body = _composeEditor();
+    final warnings = _composeWarnings(feedback);
+    final footer = _composeFooter();
+    if (height < 440) {
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            const SizedBox(height: 4),
+            SizedBox(height: 180, child: body),
+            warnings,
+            footer,
+          ],
+        ),
+      );
+    }
+    Widget limit(Widget child, double height) => ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: height),
+      child: SingleChildScrollView(child: child),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        limit(header, height * .48),
+        const SizedBox(height: 4),
+        Expanded(child: body),
+        limit(warnings, height * .25),
+        footer,
+      ],
+    );
+  }
+
+  static void _viewportChanged() {}
+
+  Widget _composeEditor() => DecoratedBox(
+    decoration: BoxDecoration(
+      border: Border.all(color: Theme.of(context).dividerColor),
+    ),
+    child: LayoutBuilder(
+      builder: (context, bodyConstraints) {
+        _fitBodyToWidth(bodyConstraints.maxWidth);
+        return QudsWordEditor(
+          key: const ValueKey<String>('studio-mail-compose-body'),
+          controller: _body,
+          focusNode: _bodyFocus,
+          enableLiveProofing: false,
+          showReviewStatus: false,
+          trimTrailingPageWhitespace: true,
+          // Word's viewport changes repaint the canvas. Mail has no page or
+          // zoom chrome to rebuild in response.
+          onViewportChanged: _viewportChanged,
+          onPasteOverride: _pasteBody,
+          toolbarBuilder: (_, _) => const SizedBox.shrink(),
+          statusBarBuilder: (_, _) => const SizedBox.shrink(),
+        );
+      },
+    ),
+  );
+
+  Widget _composeWarnings(String? feedback) {
+    final strings = widget.strings;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (feedback != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              feedback,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        if (widget.previousSubmissionUncertain)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(strings.mailRetryAcknowledgement),
+            value: _retryAcknowledged,
+            onChanged: (value) =>
+                setState(() => _retryAcknowledged = value ?? false),
+          ),
+        if (_recoveringCache) const LinearProgressIndicator(),
+        if (_saveFailed && widget.onClearMailCache != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const ValueKey('studio-mail-compose-clear-cache'),
+              onPressed: _finishing || _recoveringCache
+                  ? null
+                  : _clearMailCache,
+              icon: const Icon(Icons.delete_sweep_outlined),
+              label: Text(strings.mailCacheClear),
+            ),
+          ),
+        if (_cacheClearFailed)
+          Text(
+            strings.mailCacheDraftClearFailed,
+            key: const ValueKey('studio-mail-compose-cache-error'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (_cacheCleanupReport case final report?)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                strings.mailCacheCleared(
+                  report.removedViews,
+                  report.evictedBodies,
+                  report.removedHeaders,
+                ),
+                key: const ValueKey('studio-mail-compose-cache-cleared'),
+              ),
+              if (report.hasMore) Text(strings.mailCacheDraftClearMore),
+              if (report.retainedBodies > 0)
+                Text(strings.mailCacheProtected(report.retainedBodies)),
+            ],
+          ),
+        if (_discardFailed)
+          Text(
+            strings.mailComposeDiscardFailed,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (_queueFailed)
+          Text(
+            strings.mailQueueFailed,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (!widget.canSend)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(strings.mailDraftConnectToSend),
+          ),
+
+        if (_saveFailed)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: _finishing || _recoveringCache
+                  ? null
+                  : () => unawaited(_save()),
+              child: Text(strings.mailDraftRetrySave),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = widget.strings;
@@ -1636,6 +2521,7 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
       children: [
         PopScope<StudioMailDraft>(
           canPop:
+              !_discarding &&
               !_recoveringCache &&
               !_initialToolsPending &&
               !_editingTools &&
@@ -1648,7 +2534,10 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
             insetPadding: const EdgeInsets.all(12),
             child: DropTarget(
               onDragEntered: (_) {
-                if (_finishing || _recoveringCache || _initialToolsPending) {
+                if (_finishing ||
+                    _discarding ||
+                    _recoveringCache ||
+                    _initialToolsPending) {
                   return;
                 }
                 if (mounted) setState(() => _dragActive = true);
@@ -1658,428 +2547,28 @@ class _StudioMailComposeDialogState extends State<StudioMailComposeDialog> {
               },
               onDragDone: (details) {
                 if (mounted && _dragActive) setState(() => _dragActive = false);
-                if (_finishing || _recoveringCache || _initialToolsPending) {
+                if (_finishing ||
+                    _discarding ||
+                    _recoveringCache ||
+                    _initialToolsPending) {
                   return;
                 }
                 unawaited(_addDroppedFiles(details.files));
               },
               child: AbsorbPointer(
                 absorbing:
-                    _finishing || _recoveringCache || _initialToolsPending,
+                    _finishing ||
+                    _discarding ||
+                    _recoveringCache ||
+                    _initialToolsPending,
                 child: SizedBox(
                   width: 720,
                   height: 760,
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(10),
                     child: LayoutBuilder(
-                      builder: (context, constraints) => SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            Text(
-                              strings.compose,
-                              style: Theme.of(context).textTheme.titleLarge,
-                            ),
-                            const SizedBox(height: 4),
-                            _senderControl(),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _to,
-                              keyboardType: TextInputType.emailAddress,
-                              decoration: InputDecoration(
-                                labelText: strings.to,
-                                helperText: strings.mailRecipientListHint,
-                                helperMaxLines: 2,
-                                suffixIcon: _showCopies
-                                    ? null
-                                    : TextButton(
-                                        onPressed: () =>
-                                            setState(() => _showCopies = true),
-                                        child: Text(strings.mailCopyRecipients),
-                                      ),
-                              ),
-                            ),
-                            if (_showCopies) ...[
-                              const SizedBox(height: 8),
-                              TextField(
-                                controller: _cc,
-                                keyboardType: TextInputType.emailAddress,
-                                decoration: InputDecoration(
-                                  labelText: strings.mailCc,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              TextField(
-                                controller: _bcc,
-                                keyboardType: TextInputType.emailAddress,
-                                decoration: InputDecoration(
-                                  labelText: strings.mailBcc,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _subject,
-                              decoration: InputDecoration(
-                                labelText: strings.subject,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: Wrap(
-                                spacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  TextButton.icon(
-                                    key: const ValueKey(
-                                      'studio-mail-add-attachments',
-                                    ),
-                                    onPressed: _pickingAttachments
-                                        ? null
-                                        : _pickAttachments,
-                                    icon: _pickingAttachments
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(Icons.attach_file),
-                                    label: Text(
-                                      _pickingAttachments
-                                          ? strings.mailReadingAttachments
-                                          : strings.mailAddAttachments,
-                                    ),
-                                  ),
-                                  TextButton.icon(
-                                    key: const ValueKey(
-                                      'studio-mail-paste-attachment',
-                                    ),
-                                    onPressed:
-                                        _pickingAttachments ||
-                                            _finishing ||
-                                            _recoveringCache
-                                        ? null
-                                        : _pasteAttachment,
-                                    icon: const Icon(Icons.content_paste),
-                                    label: const Text('Paste attachment'),
-                                  ),
-                                  if (_pickingAttachments)
-                                    TextButton(
-                                      key: const ValueKey(
-                                        'studio-mail-abort-attachments',
-                                      ),
-                                      onPressed: () =>
-                                          _attachmentLoader?.cancel(),
-                                      child: const Text('Abort'),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              strings.mailAttachmentSummary(
-                                _attachments.items.length,
-                                _attachments.totalBytes,
-                              ),
-                              textDirection: TextDirection.ltr,
-                              textAlign:
-                                  Directionality.of(context) ==
-                                      TextDirection.rtl
-                                  ? TextAlign.right
-                                  : TextAlign.left,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            for (
-                              var index = 0;
-                              index < _attachments.items.length;
-                              index++
-                            )
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.insert_drive_file_outlined,
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _attachments.items[index].name,
-                                      textDirection: TextDirection.ltr,
-                                      textAlign:
-                                          Directionality.of(context) ==
-                                              TextDirection.rtl
-                                          ? TextAlign.right
-                                          : TextAlign.left,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    strings.mailAttachmentSize(
-                                      _attachments.items[index].length,
-                                    ),
-                                    textDirection: TextDirection.ltr,
-                                  ),
-                                  IconButton(
-                                    key: ValueKey(
-                                      'studio-mail-remove-attachment-$index',
-                                    ),
-                                    tooltip: strings.mailRemoveAttachment(
-                                      _attachments.items[index].name,
-                                    ),
-                                    onPressed: _pickingAttachments
-                                        ? null
-                                        : () => _removeAttachment(index),
-                                    icon: const Icon(Icons.close, size: 18),
-                                  ),
-                                ],
-                              ),
-                            if (_attachmentFailed)
-                              Text(
-                                strings.mailAttachmentFailedFor(
-                                  StudioMailAttachments.maxTotalBytes,
-                                ),
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                            const SizedBox(height: 12),
-                            if (_toolsOwner != null) ...[
-                              _composeToolsToolbar(),
-                              const SizedBox(height: 8),
-                            ],
-                            _richToolbar(),
-                            const SizedBox(height: 4),
-                            SizedBox(
-                              height:
-                                  (constraints.maxHeight -
-                                          (widget.previousSubmissionUncertain
-                                              ? 436
-                                              : 340) -
-                                          88 -
-                                          96 -
-                                          (_attachments.items.length * 48) -
-                                          (_attachmentFailed ? 72 : 0) -
-                                          (_showCopies ? 128 : 0) -
-                                          (feedback == null ? 0 : 64))
-                                      .clamp(180.0, 440.0),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: Theme.of(context).dividerColor,
-                                  ),
-                                ),
-                                child: LayoutBuilder(
-                                  builder: (context, bodyConstraints) {
-                                    _fitBodyToWidth(bodyConstraints.maxWidth);
-                                    return QudsWordEditor(
-                                      key: const ValueKey<String>(
-                                        'studio-mail-compose-body',
-                                      ),
-                                      controller: _body,
-                                      focusNode: _bodyFocus,
-                                      enableLiveProofing: false,
-                                      showReviewStatus: false,
-                                      onPasteOverride: _pasteBody,
-                                      toolbarBuilder: (_, _) =>
-                                          const SizedBox.shrink(),
-                                      statusBarBuilder: (_, _) =>
-                                          const SizedBox.shrink(),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                            if (feedback != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: Text(
-                                  feedback,
-                                  style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
-                                  ),
-                                ),
-                              ),
-                            if (widget.previousSubmissionUncertain)
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                controlAffinity:
-                                    ListTileControlAffinity.leading,
-                                title: Text(strings.mailRetryAcknowledgement),
-                                value: _retryAcknowledged,
-                                onChanged: (value) => setState(
-                                  () => _retryAcknowledged = value ?? false,
-                                ),
-                              ),
-                            const SizedBox(height: 8),
-                            if (widget.onSaveDraft != null)
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Semantics(
-                                      liveRegion: true,
-                                      child: Text(
-                                        _recoveringCache
-                                            ? strings.mailCacheClearing
-                                            : _saveFailed
-                                            ? strings.mailDraftSaveFailed
-                                            : _pendingSave != null ||
-                                                  _savedRevision !=
-                                                      _editRevision
-                                            ? strings.mailDraftSaving
-                                            : _savedRevision == 0 &&
-                                                  widget.initialDraft == null
-                                            ? strings.mailDraftAutosave
-                                            : strings.mailDraftSaved,
-                                        key: const ValueKey(
-                                          'studio-mail-draft-status',
-                                        ),
-                                        style: _saveFailed
-                                            ? TextStyle(
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .error,
-                                              )
-                                            : null,
-                                      ),
-                                    ),
-                                  ),
-                                  if (_saveFailed)
-                                    TextButton(
-                                      onPressed: _finishing || _recoveringCache
-                                          ? null
-                                          : _saveInBackground,
-                                      child: Text(strings.mailDraftRetrySave),
-                                    ),
-                                ],
-                              ),
-                            if (_recoveringCache)
-                              const LinearProgressIndicator(),
-                            if (_saveFailed && widget.onClearMailCache != null)
-                              Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: TextButton.icon(
-                                  key: const ValueKey(
-                                    'studio-mail-compose-clear-cache',
-                                  ),
-                                  onPressed: _finishing || _recoveringCache
-                                      ? null
-                                      : _clearMailCache,
-                                  icon: const Icon(Icons.delete_sweep_outlined),
-                                  label: Text(strings.mailCacheClear),
-                                ),
-                              ),
-                            if (_cacheClearFailed)
-                              Text(
-                                strings.mailCacheDraftClearFailed,
-                                key: const ValueKey(
-                                  'studio-mail-compose-cache-error',
-                                ),
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                            if (_cacheCleanupReport case final report?)
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Text(
-                                    strings.mailCacheCleared(
-                                      report.removedViews,
-                                      report.evictedBodies,
-                                      report.removedHeaders,
-                                    ),
-                                    key: const ValueKey(
-                                      'studio-mail-compose-cache-cleared',
-                                    ),
-                                  ),
-                                  if (report.hasMore)
-                                    Text(strings.mailCacheDraftClearMore),
-                                  if (report.retainedBodies > 0)
-                                    Text(
-                                      strings.mailCacheProtected(
-                                        report.retainedBodies,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            if (_queueFailed)
-                              Text(
-                                strings.mailQueueFailed,
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                            if (!widget.canSend)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                child: Text(strings.mailDraftConnectToSend),
-                              ),
-                            OverflowBar(
-                              alignment: MainAxisAlignment.end,
-                              spacing: 8,
-                              children: <Widget>[
-                                if (_saveFailed)
-                                  TextButton(
-                                    onPressed:
-                                        _finishing ||
-                                            _recoveringCache ||
-                                            _pendingSave != null
-                                        ? null
-                                        : _closeWithoutSaving,
-                                    child: Text(strings.mailDraftCloseUnsaved),
-                                  ),
-                                TextButton(
-                                  onPressed: _finishing || _recoveringCache
-                                      ? null
-                                      : () => _finish(send: false),
-                                  child: Text(
-                                    widget.onSaveDraft == null
-                                        ? strings.cancel
-                                        : strings.mailDraftSaveClose,
-                                  ),
-                                ),
-                                if (widget.onQueueDraft != null)
-                                  TextButton.icon(
-                                    key: const ValueKey('studio-mail-queue'),
-                                    onPressed:
-                                        !widget.canSend ||
-                                            !_senderAllowed ||
-                                            _finishing ||
-                                            _recoveringCache ||
-                                            _pickingAttachments ||
-                                            (widget.previousSubmissionUncertain &&
-                                                !_retryAcknowledged)
-                                        ? null
-                                        : () =>
-                                              _finish(send: true, queue: true),
-                                    icon: const Icon(Icons.outbox_outlined),
-                                    label: Text(strings.mailQueue),
-                                  ),
-                                FilledButton.icon(
-                                  onPressed:
-                                      !widget.canSend ||
-                                          !_senderAllowed ||
-                                          _finishing ||
-                                          _recoveringCache ||
-                                          _pickingAttachments ||
-                                          (widget.previousSubmissionUncertain &&
-                                              !_retryAcknowledged)
-                                      ? null
-                                      : () => _finish(send: true),
-                                  icon: const Icon(Icons.send),
-                                  label: Text(strings.send),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
+                      builder: (context, constraints) =>
+                          _composeLayout(constraints.maxHeight, feedback),
                     ),
                   ),
                 ),

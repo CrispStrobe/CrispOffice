@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +44,340 @@ Widget _app(
 );
 
 void main() {
+  for (final rich in [false, true]) {
+    testWidgets(
+      'read-only selection shift-click and drag-scroll (HTML: $rich)',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        await tester.binding.setSurfaceSize(const Size(600, 400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final lines = [
+          for (var i = 0; i < 80; i++) 'Mail line $i with more text.',
+        ];
+        final controller = MailReaderController(
+          result: mailFixture(
+            html: rich ? lines.map((line) => '<p>$line</p>').join() : null,
+            plainText: lines.join('\n'),
+          ),
+          preferHtml: rich,
+          includeHeaders: false,
+        );
+        addTearDown(controller.dispose);
+        String? clipboard;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              clipboard = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await tester.pumpWidget(
+          _app(MailMessageView(controller: controller, richHtml: rich)),
+        );
+        await tester.pumpAndSettle();
+        final firstLine = rich
+            ? find.byWidgetPredicate(
+                (widget) =>
+                    widget is RichText &&
+                    widget.text.toPlainText() == lines.first,
+              )
+            : find.byType(MailSelectionSurface);
+        final start = tester.getTopLeft(firstLine) + const Offset(2, 8);
+        Future<String> selection() async {
+          if (!rich) return controller.selectedText;
+          clipboard = null;
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pump();
+          return clipboard ?? '';
+        }
+
+        await tester.tapAt(start, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.tapAt(
+          start + const Offset(170, 0),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+        expect(await selection(), startsWith('Mail line'));
+        clipboard = null;
+        await tester.tap(
+          find.byKey(const ValueKey('mail-copy')),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump();
+        expect(clipboard, startsWith('Mail line'));
+
+        final scroll = find.byKey(const ValueKey('mail-reader-scroll'));
+        final viewport = tester.getRect(scroll);
+        final position = tester
+            .widget<CustomScrollView>(scroll)
+            .controller!
+            .position;
+        await tester.pump(const Duration(milliseconds: 600));
+        final down = await tester.startGesture(
+          start,
+          kind: PointerDeviceKind.mouse,
+        );
+        await down.moveTo(Offset(start.dx + 100, viewport.bottom + 14));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        expect(position.pixels, greaterThan(60));
+        await down.up();
+        await tester.pumpAndSettle();
+        final forward = await selection();
+        expect(forward, startsWith('Mail line 0'));
+        expect(forward, contains(lines[8]));
+
+        position.jumpTo(600);
+        await tester.pumpAndSettle();
+        final up = await tester.startGesture(
+          viewport.centerLeft + const Offset(55, 30),
+          kind: PointerDeviceKind.mouse,
+        );
+        await up.moveTo(Offset(viewport.left + 42, viewport.top - 14));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        expect(position.pixels, lessThan(540));
+        await up.up();
+        await tester.pumpAndSettle();
+        final stopped = position.pixels;
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(position.pixels, stopped);
+        expect(await selection(), contains('Mail line'));
+      },
+    );
+  }
+
+  testWidgets(
+    'reader shows the subject and moves lower priority commands into More',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(340, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final controller = MailReaderController(result: mailFixture());
+      addTearDown(controller.dispose);
+      var dispatched = 0;
+      await tester.pumpWidget(
+        _app(
+          MailMessageView(
+            controller: controller,
+            messageActions: [
+              MailReaderAction(
+                key: const ValueKey('fixture-secondary'),
+                icon: const Icon(Icons.history),
+                label: 'Fixture history',
+                onPressed: () => dispatched++,
+                secondary: true,
+              ),
+              for (var index = 0; index < 7; index++)
+                MailReaderAction(
+                  icon: const Icon(Icons.reply),
+                  label: 'Primary $index',
+                  onPressed: () {},
+                ),
+            ],
+          ),
+        ),
+      );
+      final subject = find.byKey(const ValueKey('mail-reader-subject'));
+      expect(tester.widget<Text>(subject).data, 'Fixture subject');
+      expect(find.byTooltip('Primary 0'), findsOneWidget);
+      expect(find.byTooltip('Fixture history'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('mail-reader-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('fixture-secondary')));
+      await tester.pumpAndSettle();
+      expect(dispatched, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'address lines stay compact and copy full addresses from the dialog',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(380, 650));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const addresses = [
+        MailAddress(
+          'first@example.test',
+          displayName: 'First recipient with a long display name',
+        ),
+        MailAddress('second@example.test', displayName: 'Second recipient'),
+      ];
+      final bytes = MailBytes(
+        utf8.encode('From: sender@example.test\r\n\r\nBody.'),
+      );
+      final controller = MailReaderController(
+        result: MailParseResult(
+          status: MailParseStatus.complete,
+          message: MailMessage(
+            raw: bytes,
+            envelope: MailEnvelope(subject: 'Long address list', to: addresses),
+            body: const MailBody(plainText: 'Body.'),
+          ),
+        ),
+      );
+      addTearDown(controller.dispose);
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(_app(MailMessageView(controller: controller)));
+      final addressLine = tester.widget<Text>(
+        find.byKey(const ValueKey('mail-metadata-to')),
+      );
+      expect(addressLine.maxLines, 1);
+      expect(addressLine.overflow, TextOverflow.ellipsis);
+      expect(
+        find.byTooltip(
+          'First recipient with a long display name <first@example.test>, '
+          'Second recipient <second@example.test>',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-open-to')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectableText), findsNWidgets(2));
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-copy-1')));
+      expect(copied, ['second@example.test']);
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-copy-all')));
+      expect(copied, [
+        'second@example.test',
+        'first@example.test, second@example.test',
+      ]);
+      controller.replaceResult(mailFixture());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mail-metadata-copy-all')));
+      expect(copied, hasLength(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'one attachment shows a compact tile without repeated inventory',
+    (tester) async {
+      final attachment = byteAttachment(mediaType: 'application/pdf');
+      final controller = MailReaderController(
+        result: mailFixture(
+          plainText: 'Attachments:\nThe writer included this heading.',
+          attachments: [attachment],
+        ),
+        includeHeaders: false,
+      );
+      addTearDown(controller.dispose);
+      final opened = <MailAttachment>[], saved = <MailAttachment>[];
+      await tester.pumpWidget(
+        _app(
+          MailMessageView(
+            controller: controller,
+            onOpenAttachment: (part) async => opened.add(part),
+            onSaveAttachment: (part) async => saved.add(part),
+            onSaveAllAttachments: (_) async {},
+          ),
+        ),
+      );
+      expect(find.byType(ExpansionTile), findsNothing);
+      expect(find.text('Attachments (1)'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('mail-attachment-count')),
+        findsOneWidget,
+      );
+      expect(find.text('original.bin'), findsOneWidget);
+      expect(find.text('4 bytes'), findsOneWidget);
+      expect(find.byIcon(Icons.picture_as_pdf_outlined), findsOneWidget);
+      expect(
+        find.byTooltip('original.bin\napplication/pdf · 4 bytes'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('mail-attachment-save-all')),
+        findsNothing,
+      );
+      expect(
+        controller.decodedText.trim(),
+        'Attachments:\nThe writer included this heading.',
+      );
+      await tester.tap(find.byKey(const ValueKey('mail-attachment-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mail-attachment-save-0')));
+      await tester.pumpAndSettle();
+      expect(opened, [attachment]);
+      expect(saved, [attachment]);
+    },
+  );
+
+  testWidgets('attachment tiles adapt from three columns to two and one', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(900, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final attachments = [
+      for (var index = 0; index < 3; index++)
+        byteAttachment(partPath: '1.${index + 2}'),
+    ];
+    final controller = MailReaderController(
+      result: mailFixture(attachments: attachments),
+    );
+    addTearDown(controller.dispose);
+    final batches = <List<MailAttachment>>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          onOpenAttachment: (_) async {},
+          onSaveAttachment: (_) async {},
+          onSaveAllAttachments: (parts) async => batches.add(parts),
+        ),
+      ),
+    );
+    double row(int index) => tester
+        .getTopLeft(find.byKey(ValueKey('mail-attachment-tile-$index')))
+        .dy;
+    expect(row(0), row(1));
+    expect(row(1), row(2));
+    await tester.tap(find.byKey(const ValueKey('mail-attachment-save-all')));
+    await tester.pumpAndSettle();
+    expect(batches, [attachments]);
+
+    await tester.binding.setSurfaceSize(const Size(600, 700));
+    await tester.pumpAndSettle();
+    expect(row(0), row(1));
+    expect(row(2), greaterThan(row(1)));
+
+    await tester.binding.setSurfaceSize(const Size(340, 700));
+    await tester.pumpAndSettle();
+    expect(row(1), greaterThan(row(0)));
+    expect(row(2), greaterThan(row(1)));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows envelope metadata and opens raw headers', (tester) async {
     final raw = utf8.encode(
       'From: Alice <alice@example.test>\r\n'
@@ -184,10 +520,12 @@ void main() {
         'original.bin',
       );
       await tester.pumpAndSettle();
-      expect(controller.searchMatches, hasLength(1));
+      expect(controller.searchMatches, isEmpty);
+      expect(controller.attachmentSearchMatches, [0]);
       expect(find.text('1 match'), findsOneWidget);
       await tester.tap(find.byTooltip('Next match (F3)'));
       await tester.pumpAndSettle();
+      expect(controller.activeSearchAttachment, 0);
       expect(controller.selectedText, 'original.bin');
       await tester.pumpWidget(const SizedBox());
       controller.dispose();
@@ -284,6 +622,85 @@ void main() {
     },
   );
 
+  testWidgets('rich review gets the label of the actual tapped anchor', (
+    tester,
+  ) async {
+    final target = Uri.parse('https://destination.example/action');
+    final controller = MailReaderController(
+      result: mailFixture(
+        html:
+            '<p><a href="$target">ordinary label</a></p>'
+            '<p><a href="$target">https://<b>displayed.example</b></a></p>',
+      ),
+    );
+    final policy = _Policy()..decision = MailResourceDecision.allow;
+    final labels = <String?>[];
+    final opened = <Uri>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          richHtml: true,
+          externalResources: policy,
+          reviewLink: (uri, label) async {
+            labels.add(label);
+            return label == 'ordinary label' ? uri : null;
+          },
+          onOpenApprovedLink: (uri) async => opened.add(uri),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.text('https://displayed.example', findRichText: true),
+    );
+    await tester.pumpAndSettle();
+    expect(labels, ['https://displayed.example']);
+    expect(opened, isEmpty);
+    final ordinary = tester.getRect(
+      find.text('ordinary label', findRichText: true),
+    );
+    await tester.tapAt(Offset(ordinary.left + 4, ordinary.center.dy));
+    await tester.pumpAndSettle();
+    expect(opened, [target]);
+    expect(policy.resources, 0);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
+  testWidgets('late review cannot launch after the read message changes', (
+    tester,
+  ) async {
+    final controller = MailReaderController(
+      result: mailFixture(
+        plainText: 'See https://destination.example/action.',
+        html: null,
+      ),
+    );
+    final policy = _Policy()..decision = MailResourceDecision.allow;
+    final pending = Completer<Uri?>();
+    final opened = <Uri>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          externalResources: policy,
+          reviewLink: (_, _) => pending.future,
+          onOpenApprovedLink: (uri) async => opened.add(uri),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('mail-link-0')));
+    await tester.pump();
+    expect(policy.links, 1);
+    controller.replaceResult(mailFixture(plainText: 'a new message'));
+    pending.complete(Uri.parse('https://destination.example/action'));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
   testWidgets(
     'late link approval cannot act on a replaced message or disposed view',
     (tester) async {
@@ -350,6 +767,43 @@ void main() {
       controller.dispose();
     },
   );
+
+  testWidgets('received attachments expose Open, Save and Save all', (
+    tester,
+  ) async {
+    final first = byteAttachment(partPath: '2');
+    final second = byteAttachment(partPath: '3');
+    final controller = MailReaderController(
+      result: mailFixture(attachments: [first, second]),
+    );
+    addTearDown(controller.dispose);
+    final opened = <MailAttachment>[];
+    final saved = <MailAttachment>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          onOpenAttachment: (attachment) async => opened.add(attachment),
+          onSaveAttachment: (attachment) async => saved.add(attachment),
+          onSaveAllAttachments: (attachments) async =>
+              saved.addAll(attachments),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('mail-attachment-save-all')));
+    await tester.pumpAndSettle();
+    expect(saved, [first, second]);
+
+    final open = find.text(first.displayName).first;
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    final save = find.byKey(const ValueKey('mail-attachment-save-1'));
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(opened, [first]);
+    expect(saved, [first, second, second]);
+  });
 
   testWidgets(
     'custom RenderBox supports keyboard select/copy and meaningful semantics',

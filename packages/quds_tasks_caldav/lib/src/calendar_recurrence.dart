@@ -99,6 +99,11 @@ List<CalDavEvent>? _expandCalendarSeries(
           location: event.location,
           description: event.description,
           categories: event.categories,
+          organizer: event.organizer,
+          attendees: event.attendees,
+          status: event.status,
+          isRecurring: true,
+          isMeeting: event.isMeeting,
           recurrenceId: _calendarDate(start, kind),
         ),
     ];

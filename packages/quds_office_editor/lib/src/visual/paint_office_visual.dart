@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -33,7 +34,7 @@ class VisualImageCache {
   /// Optional bounded converter supplied by the embedding app for metafiles.
   static FutureOr<Uint8List?> Function(Uint8List bytes)? metafileAsSvg;
 
-  final Map<Uint8List, ui.Image> _ready = Map<Uint8List, ui.Image>.identity();
+  final _ready = LinkedHashMap<Uint8List, ui.Image>.identity();
   final Set<Uint8List> _loading = Set<Uint8List>.identity();
   final Set<Uint8List> _failed = Set<Uint8List>.identity();
   static final _svgElement = RegExp(r'<(?:[\w.-]+:)?svg[\s/>]');
@@ -47,11 +48,35 @@ class VisualImageCache {
     return image;
   }
 
+  /// Keep an already decoded picture without initiating another codec job.
+  /// The original handle remains owned by the caller.
+  void prime(Uint8List bytes, ui.Image image) {
+    final decodedSize = _decodedSize(image);
+    final budget = decodedByteBudget;
+    if (_disposed ||
+        _ready.containsKey(bytes) ||
+        _loading.contains(bytes) ||
+        (budget != null && decodedSize > budget - _decodedBytes)) {
+      return;
+    }
+    _failed.remove(bytes);
+    _ready[bytes] = image.clone();
+    _decodedBytes += decodedSize;
+  }
+
   /// Release offscreen images after painting. All images drawn in the current
   /// frame stay resident even if a large page temporarily exceeds the budget.
   void endFrame() {
     final budget = decodedByteBudget;
     if (budget == null) return;
+    // Move the just-painted images to the end so this removes older
+    // offscreen pixels first when scrolling back and forth.
+    if (_ready.length > 1) {
+      for (final key in _painted) {
+        final image = _ready.remove(key);
+        if (image != null) _ready[key] = image;
+      }
+    }
     if (_decodedBytes > budget) {
       for (final key in _ready.keys.toList()) {
         if (_decodedBytes <= budget) break;
@@ -235,6 +260,23 @@ class VisualImageCache {
 
 /// Class PaintOfficeVisual.
 abstract final class PaintOfficeVisual {
+  static const double pictureOverscan = 24;
+
+  /// Rotated pictures and shadows can reach beyond the authored rectangle.
+  static bool hasBoundedPicturePaint(OfficeVisual visual) =>
+      visual.isPicture &&
+      !visual.picture.shadow &&
+      visual.picture.rotationDeg.abs() <= 0.05;
+
+  /// Whether a picture and its border are wholly outside the visible area.
+  static bool pictureOutsideViewport(
+    OfficeVisual visual,
+    Rect picture,
+    Rect viewport,
+  ) =>
+      hasBoundedPicturePaint(visual) &&
+      !viewport.inflate(pictureOverscan).overlaps(picture);
+
   /// paint API.
   static void paint(
     Canvas canvas,

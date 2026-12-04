@@ -80,6 +80,11 @@ extension StudioMailFeedback on StudioStrings {
     'يحفظ هذا الجهاز بالفعل 20 حساب IMAP. الاتصال الحالي متاح لهذه الجلسة. انسَ أحد الحسابات قبل حفظ حساب آخر.',
   );
 
+  String get mailDraftPending => _mailText(
+    'Unsaved changes',
+    'Ungespeicherte Änderungen',
+    'تعديلات غير محفوظة',
+  );
   String get mailDraftSaving => _mailText(
     'Saving draft…',
     'Entwurf wird gespeichert…',
@@ -135,6 +140,17 @@ extension StudioMailFeedback on StudioStrings {
     '1–100 E-Mail-Adressen ohne Anzeigenamen eingeben, durch Kommas oder Semikolons getrennt.',
     'أدخل من 1 إلى 100 عنوان بريد دون أسماء عرض، وافصل بينها بفواصل أو فواصل منقوطة.',
   );
+  String get mailComposeOriginalTitle =>
+      _mailText('Original message', 'Originalnachricht', 'الرسالة الأصلية');
+  String get mailComposeViewOriginal => _mailText(
+    'View original message',
+    'Originalnachricht anzeigen',
+    'عرض الرسالة الأصلية',
+  );
+  String get mailComposeHelp =>
+      _mailText('Compose help', 'Hilfe zum Verfassen', 'مساعدة إنشاء رسالة');
+  String get mailPasteAttachment =>
+      _mailText('Paste attachment', 'Anhang einfügen', 'لصق مرفق');
   String get mailRecipientListHint => _mailText(
     'Separate email addresses with commas or semicolons.',
     'E-Mail-Adressen durch Kommas oder Semikolons trennen.',
@@ -262,10 +278,20 @@ extension StudioMailFeedback on StudioStrings {
     'Das Postfach konnte nicht geladen werden. Zum erneuten Versuch aktualisieren.',
     'تعذر تحميل صندوق البريد. حدّث الصفحة للمحاولة مجددًا.',
   );
+  String get mailMailboxRefreshFailed => _mailText(
+    'Could not refresh this folder. Showing the last loaded messages.',
+    'Der Ordner konnte nicht aktualisiert werden. Die zuletzt geladenen E-Mails werden angezeigt.',
+    'تعذر تحديث هذا المجلد. تُعرض آخر الرسائل التي تم تحميلها.',
+  );
   String get mailMessageFailed => _mailText(
     'Could not open the complete message safely. Refresh the mailbox and try again.',
     'Die vollständige Nachricht konnte nicht sicher geöffnet werden. Das Postfach aktualisieren und erneut versuchen.',
     'تعذر فتح الرسالة كاملة بأمان. حدّث صندوق البريد وحاول مجددًا.',
+  );
+  String get mailUnifiedMessageOutsideInbox => _mailText(
+    'This message is unavailable in the loaded Inbox. It may be older or have moved.',
+    'Diese Nachricht ist im geladenen Posteingang nicht verfügbar. Sie ist möglicherweise älter oder wurde verschoben.',
+    'هذه الرسالة غير متاحة في صندوق الوارد المحمّل. قد تكون أقدم أو نُقلت.',
   );
   String get mailMarkReadFailed => _mailText(
     'The read status could not be confirmed. Refresh the mailbox before trying again.',
@@ -276,6 +302,18 @@ extension StudioMailFeedback on StudioStrings {
     'Open Compose to review the retained draft, or discard it before starting a reply or forward.',
     'Zum Prüfen des gespeicherten Entwurfs „Verfassen“ öffnen oder den Entwurf vor dem Antworten oder Weiterleiten verwerfen.',
     'افتح إنشاء رسالة لمراجعة المسودة المحفوظة، أو احذفها قبل بدء الرد أو إعادة التوجيه.',
+  );
+  String get mailComposeDiscard =>
+      _mailText('Discard draft', 'Entwurf verwerfen', 'حذف المسودة');
+  String get mailComposeDiscardExplanation => _mailText(
+    'Discard this draft and its attachments?',
+    'Diesen Entwurf und seine Anhänge verwerfen?',
+    'هل تريد حذف هذه المسودة ومرفقاتها؟',
+  );
+  String get mailComposeDiscardFailed => _mailText(
+    'Could not discard the draft. Try again.',
+    'Der Entwurf konnte nicht verworfen werden. Erneut versuchen.',
+    'تعذر حذف المسودة. حاول مجددًا.',
   );
   String get mailDiscardDraft => _mailText(
     'Discard retained draft',
@@ -359,6 +397,51 @@ extension StudioMailFeedback on StudioStrings {
       _mailText('Windows (NTLMv2)', 'Windows (NTLMv2)', 'Windows ‏(NTLMv2)');
   String get ewsBasic =>
       _mailText('Basic over HTTPS', 'Basic über HTTPS', 'Basic عبر HTTPS');
+  String get ewsRememberPassword => _mailText(
+    'Remember this Exchange password',
+    'Dieses Exchange-Passwort speichern',
+    'حفظ كلمة مرور Exchange هذه',
+  );
+  String get ewsConnectSavedPassword => _mailText(
+    'Connect with saved password',
+    'Mit gespeichertem Passwort verbinden',
+    'الاتصال بكلمة المرور المحفوظة',
+  );
+  String get ewsForgetSavedPassword => _mailText(
+    'Forget saved password',
+    'Gespeichertes Passwort entfernen',
+    'نسيان كلمة المرور المحفوظة',
+  );
+  String get ewsSavedPasswordForgotten => _mailText(
+    'Saved password removed for this account and authentication method.',
+    'Das gespeicherte Passwort für dieses Konto und dieses Anmeldeverfahren wurde entfernt.',
+    'أُزيلت كلمة المرور المحفوظة لهذا الحساب وطريقة المصادقة هذه.',
+  );
+  String get ewsSavedCredentialUnavailable => _mailText(
+    'No saved password is available for this Exchange account and authentication method. Check credential storage or enter the password.',
+    'Für dieses Exchange-Konto und dieses Anmeldeverfahren ist kein gespeichertes Passwort verfügbar. Prüfen Sie den Passwortspeicher oder geben Sie das Passwort ein.',
+    'لا تتوفر كلمة مرور محفوظة لحساب Exchange وطريقة المصادقة المحددين. تحقق من مخزن بيانات الاعتماد أو أدخل كلمة المرور.',
+  );
+  String get ewsCredentialStorage => _mailText(
+    'Credential storage',
+    'Passwortspeicher',
+    'مخزن بيانات الاعتماد',
+  );
+  String get ewsRememberedSessionNotice => _mailText(
+    'Passwords are kept for this connection unless you choose Remember. Saved passwords belong to the selected store and authentication method.',
+    'Passwörter bleiben nur für diese Verbindung verfügbar, außer Sie wählen „Speichern“. Gespeicherte Passwörter gehören zum gewählten Speicher und Anmeldeverfahren.',
+    'تبقى كلمات المرور متاحة لهذا الاتصال فقط ما لم تختر حفظها. ترتبط كلمات المرور المحفوظة بالمخزن وطريقة المصادقة المحددين.',
+  );
+  String get ewsChooseAccount => _mailText(
+    'Choose an Exchange account',
+    'Exchange-Konto auswählen',
+    'اختر حساب Exchange',
+  );
+  String get ewsNewAccount => _mailText(
+    'Enter a different Exchange account',
+    'Anderes Exchange-Konto eingeben',
+    'أدخل حساب Exchange مختلفًا',
+  );
   String get ewsSessionNotice => _mailText(
     'Session only: credentials, downloaded messages and unsent drafts are kept in memory and cleared when you disconnect or close this window.',
     'Nur für diese Sitzung: Zugangsdaten, geladene Nachrichten und ungesendete Entwürfe bleiben im Arbeitsspeicher und werden beim Trennen oder Schließen gelöscht.',
@@ -434,9 +517,16 @@ extension StudioMailFeedback on StudioStrings {
     'Als ungelesen markieren',
     'وضع علامة كغير مقروء',
   );
-  String get ewsFlag => _mailText('Flag', 'Kennzeichnen', 'وضع علامة');
-  String get ewsUnflag =>
-      _mailText('Remove flag', 'Kennzeichnung entfernen', 'إزالة العلامة');
+  String get ewsFlag => _mailText(
+    'Flag this message for follow-up',
+    'Nachricht zur Nachverfolgung kennzeichnen',
+    'وضع علامة متابعة على الرسالة',
+  );
+  String get ewsUnflag => _mailText(
+    'Remove follow-up flag from this message',
+    'Kennzeichnung dieser Nachricht entfernen',
+    'إزالة علامة المتابعة من الرسالة',
+  );
   String get ewsMove =>
       _mailText('Move to folder', 'In Ordner verschieben', 'نقل إلى مجلد');
   String get ewsDelete => _mailText(

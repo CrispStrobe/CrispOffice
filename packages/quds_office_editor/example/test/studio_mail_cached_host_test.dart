@@ -57,6 +57,7 @@ final class _Provider extends Fake
   String bodyFiller = '';
   _MessageMismatch? messageMismatch;
   Completer<MailResult<MailMessage>>? bodyGate;
+  Completer<void>? headersGate;
 
   MailMailboxId box(String value) => MailMailboxId(value, account: account);
   MailRemoteIdentity remote(int id, {String? folder}) =>
@@ -146,6 +147,8 @@ final class _Provider extends Fake
     required MailOperationLease lease,
   }) async {
     headerReads++;
+    await headersGate?.future;
+    lease.checkCurrent();
     return MailSuccess(
       MailHeaderPage(
         messages: [
@@ -894,7 +897,7 @@ Future<void> _recoverUnsavedEditor(
   final body = editor.document.paragraphs
       .map((paragraph) => paragraph.text)
       .join('\n');
-  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(seconds: 20));
   await _until(
     tester,
     () => find.text(_strings.mailDraftSaveFailed).evaluate().isNotEmpty,
@@ -969,6 +972,85 @@ Future<void> _recoverUnsavedEditor(
 
 void main() {
   for (final kind in _providers) {
+    testWidgets(
+      '${kind.name} shows cached mail while the live folder is blocked',
+      (tester) async {
+        final harness = await _fixture(tester, kind);
+        await _showHost(tester, harness);
+        final provider = harness.provider!;
+        final cache = harness.stores.owners.single.mailboxStore;
+        final windows = await awaitOutboxOperation(tester, cache.listViews());
+        final window = (await awaitOutboxOperation(
+          tester,
+          cache.loadView(windows.single.mailbox.id),
+        ))!;
+        final header = window.headers.firstWhere(
+          (entry) => entry.envelope.subject == 'Message two',
+        );
+        final original = provider.message(provider.header(2).remote);
+        await awaitOutboxOperation(
+          tester,
+          cache.cacheMessage(
+            header,
+            MailMessage(
+              raw: original.raw,
+              envelope: original.envelope,
+              body: original.body,
+              attachments: original.attachments,
+              localId: header.id,
+              remoteIdentity: header.remote,
+            ),
+            lease: MailAccountSession(cache.account).begin(),
+          ),
+        );
+        final bodyReads = provider.bodyReads;
+        final headerReads = provider.headerReads;
+        final gate = Completer<void>();
+        provider.headersGate = gate;
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+        await tester.tap(find.byTooltip(_strings.refresh));
+        await _until(tester, () => provider.headerReads > headerReads);
+        await _until(
+          tester,
+          () => find.text('Message two').evaluate().isNotEmpty,
+        );
+        final cachedList = tester.widget<MailMessageList>(
+          find.byType(MailMessageList),
+        );
+        expect(cachedList.onBulkAction, isNull);
+        cachedList.onOpen(
+          cachedList.items
+              .firstWhere((entry) => entry.subject == 'Message two')
+              .id,
+        );
+        await _until(
+          tester,
+          () => find.byType(MailMessageView).evaluate().isNotEmpty,
+        );
+        expect(_readMessage(tester).body.plainText, contains('Body version 1'));
+        expect(gate.isCompleted, isFalse);
+        expect(provider.bodyReads, bodyReads);
+
+        gate.complete();
+        await tester.pump();
+        expect(find.byType(MailMessageView), findsOneWidget);
+        await tester.tap(_key('studio-mail-refresh-cache-back'));
+        await _until(
+          tester,
+          () =>
+              _listReady(tester) &&
+              tester
+                      .widget<MailMessageList>(find.byType(MailMessageList))
+                      .onBulkAction !=
+                  null,
+        );
+        await _disconnect(tester, harness);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets(
       '${kind.name} repository observations supersede only changed confirmed bits',
       (tester) async {

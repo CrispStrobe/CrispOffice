@@ -1,6 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:quds_mail_core/quds_mail_core.dart';
+
+import 'credentials/secure_storage_macos_keychain.dart';
 
 import 'studio_credential_storage.dart';
+import 'studio_credential_vault_unlock.dart';
+import 'studio_mail_account_navigation.dart';
+import 'studio_mail_local_accounts.dart';
+import 'studio_organizer_exchange.dart';
 import 'studio_productivity_accounts.dart';
 import 'studio_strings.dart';
 
@@ -26,14 +35,105 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
   bool _saving = false;
   String? _error;
 
-  Future<List<StudioProductivityAccountGroup>> _load() async {
+  final _defaults = <StudioProductivityService, String?>{};
+  bool _savedAccountsUnavailable = false;
+
+  Future<List<StudioProductivityAccount>> _load() async {
     final revision = _storage.revision;
-    final vault = await _storage.storage;
-    final accounts = await loadStudioProductivityAccounts(vault);
+    final directory = <StudioMailAccountNavigationTarget>[];
+    try {
+      final native = await NativeStudioMailLocalAccountStore.instance.load();
+      directory.addAll(
+        StudioMailAccountNavigationTarget.targetsFromRecords(native),
+      );
+    } on Object {
+      // The vault-backed account catalog can still be available.
+    }
+    final local = {for (final target in directory) target.record.id: target};
+    var saved = <StudioProductivityAccount>[];
+    _savedAccountsUnavailable = false;
+    try {
+      saved = await withoutStudioKeychainPrompt(() async {
+        final vault = await _storage.storage;
+        final groups = await loadStudioProductivityAccounts(vault);
+        return [for (final group in groups) ...group.connections];
+      });
+    } on Object {
+      _savedAccountsUnavailable = true;
+    }
+    final defaults = {
+      for (final service in StudioProductivityService.values)
+        service: await studioOrganizerDefault(service),
+    };
     if (_storage.revision != revision) {
       throw StateError('Credential storage changed.');
     }
-    return accounts;
+    _defaults
+      ..clear()
+      ..addAll(defaults);
+    final represented = {
+      for (final account in saved)
+        if (account.mailId != null) account.mailId,
+    };
+    return [
+      for (final row in local.values)
+        if (!represented.contains(row.record.id))
+          (
+            label: row.choiceLabel,
+            id: row.provider == MailProviderKind.ews
+                ? StudioOrganizerExchangeRoute.taskIdFor(row.identity)
+                : null,
+            mailId: row.record.id,
+            protocol: row.providerLabel(StudioStrings(widget.language)),
+            services: {
+              StudioProductivityService.mail,
+              if (row.provider == MailProviderKind.ews) ...[
+                StudioProductivityService.calendar,
+                StudioProductivityService.tasks,
+              ],
+            },
+            available: const <StudioProductivityService>{},
+          ),
+      for (final account in saved)
+        if (account.id != null ||
+            !local.values.any(
+              (row) =>
+                  row.provider == MailProviderKind.imap &&
+                  row.identity.sender == account.label,
+            ))
+          account,
+    ];
+  }
+
+  String? _preferenceId(
+    StudioProductivityAccount row,
+    StudioProductivityService service,
+  ) => service == StudioProductivityService.mail
+      ? row.mailId
+      : row.id == null
+      ? null
+      : studioOrganizerTaskPreference(row.id!);
+
+  Future<void> _toggleDefault(
+    StudioProductivityAccount row,
+    StudioProductivityService service,
+  ) async {
+    final id = _preferenceId(row, service);
+    if (id == null) return;
+    final next = _defaults[service] == id ? null : id;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await setStudioOrganizerDefault(service, next);
+      if (mounted) setState(() => _defaults[service] = next);
+    } on Object {
+      if (mounted)
+        setState(() => _error = 'The default account could not be saved.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   String _name(StudioProductivityService service) {
@@ -48,38 +148,6 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
       },
     };
   }
-
-  Future<void> _editGroup(StudioProductivityAccountGroup group) async {
-    final connections = group.connections
-        .where((connection) => connection.id != null)
-        .toList();
-    if (connections.length == 1) {
-      await _edit(connections.single);
-      return;
-    }
-    final connection = await showDialog<StudioProductivityAccount>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(group.label),
-        children: [
-          for (final row in connections)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, row),
-              child: Text('${row.label} (${_protocol(row)})'),
-            ),
-        ],
-      ),
-    );
-    if (connection != null && mounted) await _edit(connection);
-  }
-
-  String _protocol(StudioProductivityAccount row) => switch (row.id?.provider) {
-    'caldav' => 'CalDAV',
-    'ews' => 'Exchange EWS',
-    'google' => 'Google Tasks',
-    'graph' => 'Microsoft To Do',
-    final value => value ?? 'IMAP/SMTP',
-  };
 
   Future<void> _edit(StudioProductivityAccount row) async {
     final id = row.id;
@@ -151,12 +219,33 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
     }
   }
 
+  Future<void> _unlockSavedAccounts() async {
+    if (_saving || _storage.mode != StudioCredentialMode.encryptedVault) return;
+    final strings = StudioStrings(widget.language);
+    setState(() => _saving = true);
+    try {
+      final unlocked = await unlockStudioCredentialVault(
+        context,
+        manager: _storage,
+        strings: strings,
+      );
+      if (!mounted || unlocked == StudioVaultUnlockOutcome.cancelled) return;
+      final accounts = _load();
+      setState(() => _accounts = accounts);
+      studioProductivityAccountChanges.value++;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(StudioStrings(widget.language).productivity('Accounts')),
+    title: Text(
+      StudioStrings(widget.language).productivity('Account settings'),
+    ),
     content: SizedBox(
       width: 460,
-      child: FutureBuilder<List<StudioProductivityAccountGroup>>(
+      child: FutureBuilder<List<StudioProductivityAccount>>(
         future: _accounts,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
@@ -164,30 +253,88 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
           }
           final rows = snapshot.data;
           if (rows == null) return const LinearProgressIndicator();
-          if (rows.isEmpty) return const Text('No saved connections.');
+
           return ListView(
             shrinkWrap: true,
             children: [
               if (_error case final error?) Text(error),
-              for (final row in rows)
+              if (_savedAccountsUnavailable)
                 ListTile(
-                  title: Text(row.label),
-                  subtitle: Text(
-                    StudioProductivityService.values
-                        .where(row.services.contains)
-                        .map(_name)
-                        .join(' · '),
+                  dense: true,
+                  title: const Text(
+                    'Saved sign-ins are locked or unavailable.',
                   ),
                   trailing:
-                      !row.connections.any(
-                        (connection) => connection.id != null,
-                      )
-                      ? null
-                      : IconButton(
+                      _storage.mode == StudioCredentialMode.encryptedVault &&
+                          !_storage.vaultUnlocked
+                      ? IconButton(
+                          key: const ValueKey('studio-account-settings-unlock'),
+                          tooltip: StudioStrings(
+                            widget.language,
+                          ).productivity('Unlock saved accounts'),
+                          onPressed: _saving ? null : _unlockSavedAccounts,
+                          icon: const Icon(Icons.lock_open_outlined),
+                        )
+                      : null,
+                ),
+              if (rows.isEmpty && !_savedAccountsUnavailable)
+                const ListTile(
+                  dense: true,
+                  title: Text('No accounts configured.'),
+                ),
+              for (final row in rows)
+                ListTile(
+                  dense: true,
+                  title: Text(row.label),
+                  subtitle: Text(
+                    [
+                      row.protocol,
+                      ...StudioProductivityService.values
+                          .where(row.services.contains)
+                          .map(_name),
+                    ].join(' · '),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (row.available.isNotEmpty)
+                        IconButton(
                           tooltip: 'Edit services',
-                          onPressed: _saving ? null : () => _editGroup(row),
+                          onPressed: _saving ? null : () => _edit(row),
                           icon: const Icon(Icons.settings_outlined),
                         ),
+                      if (row.services.any(
+                        (service) => _preferenceId(row, service) != null,
+                      ))
+                        PopupMenuButton<StudioProductivityService>(
+                          tooltip: StudioStrings(
+                            widget.language,
+                          ).productivity('Default account'),
+                          enabled: !_saving,
+                          icon: Icon(
+                            row.services.any(
+                                  (service) =>
+                                      _defaults[service] != null &&
+                                      _defaults[service] ==
+                                          _preferenceId(row, service),
+                                )
+                                ? Icons.star
+                                : Icons.star_border,
+                          ),
+                          onSelected: (service) =>
+                              unawaited(_toggleDefault(row, service)),
+                          itemBuilder: (_) => [
+                            for (final service in row.services)
+                              if (_preferenceId(row, service) case final id?)
+                                CheckedPopupMenuItem(
+                                  value: service,
+                                  checked: _defaults[service] == id,
+                                  child: Text(_name(service)),
+                                ),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
             ],
           );

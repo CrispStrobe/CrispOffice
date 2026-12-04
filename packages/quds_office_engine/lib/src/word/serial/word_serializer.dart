@@ -18,6 +18,7 @@ import '../model/word_field_spans.dart';
 import '../model/word_notes.dart';
 import '../model/word_revision.dart';
 import '../model/word_styles.dart';
+import '../model/word_table_style_preset.dart';
 import '../model/word_toc.dart';
 import '../model/word_tree.dart';
 import '../model/word_zotero.dart';
@@ -27,6 +28,7 @@ import 'word_bibliography_io.dart';
 import 'word_bookmark_io.dart';
 import 'word_comment_io.dart';
 import 'word_content_control_io.dart';
+import 'word_deserializer.dart';
 import 'word_drawing_io.dart';
 import 'word_footnote_separator_io.dart';
 import 'word_frame_io.dart';
@@ -1766,7 +1768,14 @@ class WordSerializer {
     w.writeEndElement();
     for (final WmlTableRow row in table.rows) {
       w.writeStartElement('tr', prefix: 'w');
+      if (row.tableSpacingExceptionTwips case final spacing?) {
+        w.writeStartElement('tblPrEx', prefix: 'w');
+        WordTablePropertyIo.writeCellSpacing(w, spacing);
+        w.writeEndElement();
+      }
       if (row.cantSplit ||
+          row.repeatHeader ||
+          row.cellSpacingTwips != null ||
           row.height != null ||
           row.gridBefore != 0 ||
           row.gridAfter != 0) {
@@ -1797,6 +1806,12 @@ class WordSerializer {
               'w:hRule': row.heightIsExact ? 'exact' : 'atLeast',
             },
           );
+        }
+        if (row.repeatHeader) {
+          w.writeEmptyElement('tblHeader', prefix: 'w');
+        }
+        if (row.cellSpacingTwips case final spacing?) {
+          WordTablePropertyIo.writeCellSpacing(w, spacing);
         }
         w.writeEndElement();
       }
@@ -1853,30 +1868,104 @@ class WordSerializer {
           for (final edge in borders.entries) {
             final enabled = edge.value;
             if (enabled == null) continue;
+            final physical = switch (edge.key) {
+              'top' => WmlCellEdge.top,
+              'bottom' => WmlCellEdge.bottom,
+              'left' =>
+                table.properties.rightToLeft
+                    ? WmlCellEdge.right
+                    : WmlCellEdge.left,
+              _ =>
+                table.properties.rightToLeft
+                    ? WmlCellEdge.left
+                    : WmlCellEdge.right,
+            };
+            final ink = cell.borders[physical];
+            final offStyle = ink?.style == 'none' ? 'none' : 'nil';
+            final preserveInk = enabled
+                ? ink?.style != 'none' && ink?.style != 'nil'
+                : ink?.style == offStyle;
             w.writeEmptyElement(
               edge.key,
               prefix: 'w',
-              attributes: <String, String>{
-                // Explicit off must survive inherited table-style borders.
-                'w:val': enabled ? 'single' : 'nil',
-                if (enabled) ...<String, String>{
-                  'w:sz': '${(table.properties.borderWidth * 8).round()}',
-                  'w:space': '0',
-                  'w:color': table.properties.borderColor ?? '000000',
-                },
-              },
+              attributes:
+                  (preserveInk ? ink?.nativeAttributes : null) ??
+                  <String, String>{
+                    // Explicit off must survive inherited table-style borders.
+                    'w:val': enabled
+                        ? (preserveInk ? ink?.style : null) ??
+                              table.properties.borderStyle
+                        : offStyle,
+                    if (enabled) ...<String, String>{
+                      'w:sz':
+                          '${((ink?.width ?? table.properties.borderWidth) * 8).round()}',
+                      'w:space': '0',
+                      'w:color':
+                          ink?.color ??
+                          table.properties.borderColor ??
+                          '000000',
+                    },
+                  },
             );
           }
           w.writeEndElement();
         }
-        if (cell.fillColor != null && cell.fillColor!.isNotEmpty) {
+        if (cell.nativeShadingXml != null &&
+            cell.directFillColor == cell.sourceFillColor) {
+          w.writeRaw(cell.nativeShadingXml!);
+        } else if (cell.directFillColor case final fill? when fill.isNotEmpty) {
           w.writeEmptyElement(
             'shd',
             prefix: 'w',
-            attributes: <String, String>{
-              'w:val': 'clear',
-              'w:fill': cell.fillColor!,
-            },
+            attributes: <String, String>{'w:val': 'clear', 'w:fill': fill},
+          );
+        }
+        if (cell.noWrap case final value?) {
+          w.writeEmptyElement(
+            'noWrap',
+            prefix: 'w',
+            attributes: {'w:val': value ? '1' : '0'},
+          );
+        }
+        if (cell.padding case final padding?) {
+          final rtl = table.properties.rightToLeft;
+          final margins = {
+            'top': padding.top,
+            'left': rtl ? padding.right : padding.left,
+            'bottom': padding.bottom,
+            'right': rtl ? padding.left : padding.right,
+          };
+          w.writeStartElement('tcMar', prefix: 'w');
+          for (final entry in margins.entries) {
+            if (entry.value case final value?) {
+              w.writeEmptyElement(
+                entry.key,
+                prefix: 'w',
+                attributes: {'w:w': '${pointsToTwips(value)}', 'w:type': 'dxa'},
+              );
+            }
+          }
+          w.writeEndElement();
+        }
+        if (cell.nativeTextDirection case final direction?) {
+          w.writeEmptyElement(
+            'textDirection',
+            prefix: 'w',
+            attributes: {'w:val': direction},
+          );
+        }
+        if (cell.nativeFitText case final fit?) {
+          w.writeEmptyElement(
+            'tcFitText',
+            prefix: 'w',
+            attributes: {'w:val': fit},
+          );
+        }
+        if (cell.verticalAlignment case final alignment?) {
+          w.writeEmptyElement(
+            'vAlign',
+            prefix: 'w',
+            attributes: {'w:val': alignment.name},
           );
         }
         w.writeEndElement();
@@ -2249,6 +2338,7 @@ class WordSerializer {
       oddEven: document.sections.any((s) => s.differentOddEven),
       autoHyphenation: document.autoHyphenation,
       defaultTabStop: document.defaultTabStop,
+      fieldNumberSeparators: document.fieldNumberSeparators,
       footnoteSpecialIds: _footnoteSeparator?.ids,
     );
     if (xml == null) return;
@@ -2670,6 +2760,21 @@ class WordSerializer {
     final PackagePart? original = package.getPart(uri);
     final bool importedWithoutStyles =
         document.package != null && original == null;
+    final styleIds = {
+      for (final section in document.sections)
+        for (final table in WordTree.descendants(
+          section.blocks,
+        ).whereType<WmlTable>())
+          table.properties.styleId,
+      for (final note in [...document.footnotes, ...document.endnotes])
+        for (final table in WordTree.descendants(
+          note.blocks,
+        ).whereType<WmlTable>())
+          table.properties.styleId,
+    };
+    final presets = WordTableStylePreset.values.where(
+      (preset) => styleIds.contains(preset.id),
+    );
     final Map<String, WmlStyle> current = _stylesForExport(
       document,
       includeDefaultStyles: document.package == null,
@@ -2722,6 +2827,7 @@ class WordSerializer {
     }
 
     if (importedWithoutStyles &&
+        presets.isEmpty &&
         current.isEmpty &&
         document.proofingLanguage == null) {
       return;
@@ -2929,6 +3035,37 @@ class WordSerializer {
     }
     final languageDocument = XmlDocument.parse(xml);
     final styleRoot = languageDocument.root!;
+    final existingPresets = {
+      for (final style in styleRoot.childrenNamed(
+        'style',
+        namespaceUri: OfficeNamespaces.w,
+      ))
+        style.getAttribute('styleId', namespaceUri: OfficeNamespaces.w): style,
+    };
+    late final themedFills = WordDeserializer().tableStylePresetFills(document);
+    var changedPreset = false;
+    for (final preset in presets) {
+      final existing = existingPresets[preset.id];
+      final themed = preset.themeAccent != null;
+      if (existing == null) {
+        styleRoot.addChild(
+          preset.definition(resolvedFills: themed ? themedFills[preset] : null),
+        );
+        changedPreset = true;
+      } else if (themed && preset.matches(existing)) {
+        final replacement = preset.definition(
+          resolvedFills: themedFills[preset],
+        );
+        if (XmlDocument(
+              root: existing.copy(),
+            ).toXmlString(declaration: false) !=
+            XmlDocument(root: replacement).toXmlString(declaration: false)) {
+          styleRoot.children[styleRoot.children.indexOf(existing)] = replacement
+            ..parent = styleRoot;
+          changedPreset = true;
+        }
+      }
+    }
     var defaults = styleRoot.firstChild(
       'docDefaults',
       namespaceUri: OfficeNamespaces.w,
@@ -2964,6 +3101,8 @@ class WordSerializer {
         runDefaults.addChild(runProperties);
       }
       WordPropertyIo.mergeLanguage(runProperties, document.proofingLanguage);
+    }
+    if (changedPreset || previousLanguage != document.proofingLanguage) {
       xml = languageDocument.toXmlString();
     }
     _putPart(

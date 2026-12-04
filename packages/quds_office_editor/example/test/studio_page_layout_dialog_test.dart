@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/studio_page_layout_dialog.dart';
@@ -211,8 +212,9 @@ void main() {
     await _pick(tester, 'unit', 'Centimetres (cm)');
     await _pick(tester, 'unit', 'Inches (in)');
     await _pick(tester, 'unit', 'Millimetres (mm)');
-    await tester.tap(_key('apply'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
     await _frames(tester);
+    expect(_key('apply'), findsNothing);
     expect(controller.pageMargins.left, 71.123456789);
     expect(controller.pageMargins.header, 31.987654321);
     expect(controller.isDirty, isFalse);

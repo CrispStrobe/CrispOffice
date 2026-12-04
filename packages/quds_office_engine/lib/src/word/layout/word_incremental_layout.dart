@@ -460,10 +460,8 @@ class _Recorder {
     return lines.sublist(cp.lines, next.lines);
   }
 
-  static bool _hasWrapFrames(List<LaidOutBox> frames) => frames.any(
-    (LaidOutBox box) =>
-        box.frame != null && box.frame!.wrap != WmlFrameWrap.none,
-  );
+  static bool _hasWrapFrames(List<LaidOutBox> frames) =>
+      frames.any(_excludesWordText);
 }
 
 /// A paragraph's line breaks with the environment they were made for. The

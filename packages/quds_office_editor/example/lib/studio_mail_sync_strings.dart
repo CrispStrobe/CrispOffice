@@ -8,13 +8,22 @@ extension StudioMailSyncStrings on StudioStrings {
   };
 
   String get mailSync =>
-      _text('Synchronized mail', 'Synchronisierte E-Mails', 'البريد المتزامن');
-  String get mailSyncStart =>
-      _text('Start sync', 'Synchronisierung starten', 'بدء المزامنة');
-  String get mailSyncContinue =>
-      _text('Continue sync', 'Synchronisierung fortsetzen', 'متابعة المزامنة');
-  String get mailSyncCheckChanges =>
-      _text('Check for changes', 'Änderungen abrufen', 'التحقق من التغييرات');
+      _text('Offline mail', 'Offline-E-Mails', 'البريد المتاح دون اتصال');
+  String get mailSyncStart => _text(
+    'Save message list',
+    'Nachrichtenliste speichern',
+    'حفظ قائمة الرسائل',
+  );
+  String get mailSyncContinue => _text(
+    'Save more list entries',
+    'Weitere Listeneinträge speichern',
+    'حفظ المزيد من عناصر القائمة',
+  );
+  String get mailSyncCheckChanges => _text(
+    'Update saved list',
+    'Gespeicherte Liste aktualisieren',
+    'تحديث القائمة المحفوظة',
+  );
   String get mailSyncStop => _text('Stop', 'Anhalten', 'إيقاف');
   String get mailSyncStopping =>
       _text('Stopping…', 'Wird angehalten…', 'جارٍ الإيقاف…');
@@ -25,41 +34,98 @@ extension StudioMailSyncStrings on StudioStrings {
   String get mailSyncNext =>
       _text('Next page', 'Nächste Seite', 'الصفحة التالية');
 
+  String get mailSyncHelp => _text(
+    'About offline mail',
+    'Über Offline-E-Mails',
+    'حول البريد المتاح دون اتصال',
+  );
+  String get mailSyncSettings => _text(
+    'Offline settings and storage',
+    'Offline-Einstellungen und Speicher',
+    'إعدادات البريد دون اتصال والتخزين',
+  );
+  String get mailSyncReconnect => _text(
+    'Reconnect the account to update its saved list or download messages.',
+    'Verbinden Sie das Konto erneut, um die gespeicherte Liste zu aktualisieren oder E-Mails herunterzuladen.',
+    'أعد اتصال الحساب لتحديث قائمته المحفوظة أو تنزيل الرسائل.',
+  );
   String get mailSyncScope => _text(
-    'Sync saves message headers. Offline reading needs a saved body and attachments. Opening a message here reads only this device. Saved counts may differ from the server.',
-    'Die Synchronisierung speichert Nachrichtenkopfzeilen. Zum Offline-Lesen müssen Inhalt und Anhänge gespeichert sein. Das Öffnen einer Nachricht hier liest nur von diesem Gerät. Die Anzahl kann vom Server abweichen.',
-    'تحفظ المزامنة عناوين الرسائل. تتطلب القراءة دون اتصال حفظ المحتوى والمرفقات. فتح رسالة هنا يقرأ من هذا الجهاز فقط. قد تختلف الأعداد المحفوظة عن الخادم.',
+    'Save the message list to browse senders, subjects and dates offline. Download messages to read their contents and attachments offline.',
+    'Die gespeicherte Nachrichtenliste zeigt offline Absender, Betreff und Datum. Laden Sie E-Mails herunter, um auch Inhalte und Anhänge offline zu lesen.',
+    'احفظ قائمة الرسائل لتصفح المرسلين والمواضيع والتواريخ دون اتصال. نزّل الرسائل لقراءة محتواها ومرفقاتها دون اتصال.',
   );
 
   String get mailDownloadPage => _text(
-    'Download this page',
-    'Diese Seite herunterladen',
-    'تنزيل هذه الصفحة',
+    'Download messages on this page',
+    'E-Mails dieser Seite laden',
+    'تنزيل رسائل هذه الصفحة',
   );
   String get mailDownloadMessage => _text(
-    'Download for offline reading',
-    'Zum Offline-Lesen herunterladen',
-    'تنزيل للقراءة دون اتصال',
+    'Download this message',
+    'Diese E-Mail herunterladen',
+    'تنزيل هذه الرسالة',
   );
   String get mailDownloadScope => _text(
-    'Download this page saves bodies and attachments for up to 100 headers on this page, including rows hidden by filters. Each run saves up to 64 MiB of message content. Already saved messages are skipped. Downloads do not mark messages as read.',
-    '„Diese Seite herunterladen“ speichert Inhalte und Anhänge für bis zu 100 Kopfzeilen dieser Seite, auch für ausgefilterte Zeilen. Pro Durchlauf werden bis zu 64 MiB Nachrichteninhalt gespeichert. Bereits gespeicherte Nachrichten werden übersprungen. Downloads markieren Nachrichten nicht als gelesen.',
-    'يحفظ تنزيل هذه الصفحة المحتوى والمرفقات لما يصل إلى 100 عنوان في هذه الصفحة، بما في ذلك الصفوف المخفية بالفلاتر. يحفظ كل تشغيل ما يصل إلى 64 ميبيبايت من محتوى الرسائل. تُتخطى الرسائل المحفوظة مسبقًا. لا يغيّر التنزيل حالة الرسائل إلى مقروءة.',
+    'A download covers this page, including filtered-out entries, up to 100 messages and 64 MiB per run. It skips saved messages and leaves their read status alone.',
+    'Ein Download umfasst diese Seite samt ausgefilterten Einträgen, bis zu 100 E-Mails und 64 MiB pro Durchlauf. Vorhandene Kopien und der Lesestatus bleiben erhalten.',
+    'يشمل التنزيل هذه الصفحة بما فيها الرسائل المخفية بالفلاتر، حتى 100 رسالة و64 ميبيبايت في كل مرة. تُتخطى النسخ المحفوظة وتبقى حالة القراءة كما هي.',
   );
+  String mailOfflineProgress(String done, String total) => _text(
+    'Offline $done/$total',
+    'Offline $done/$total',
+    'دون اتصال $done/$total',
+  );
+  String get mailOfflineFindingOlder => _text(
+    'Finding older mail',
+    'Ältere E-Mails suchen',
+    'البحث عن البريد الأقدم',
+  );
+  String get mailOfflineCaching => _text(
+    'Saving mail offline',
+    'E-Mails offline speichern',
+    'حفظ البريد دون اتصال',
+  );
+  String mailOfflineSaved(int count) => _text(
+    'Saved offline: $count',
+    'Offline gespeichert: $count',
+    'حُفظ دون اتصال: $count',
+  );
+  String mailOfflineRetry(String time) => _text(
+    'Offline retry at $time',
+    'Offline erneut um $time',
+    'إعادة التنزيل في $time',
+  );
+  String get mailOfflinePaused => _text(
+    'Offline download paused',
+    'Offline-Download pausiert',
+    'تنزيل البريد متوقف مؤقتًا',
+  );
+  String get mailDownloadBackground => _text(
+    'You can close this dialog while messages download. An interrupted download resumes the next time this account connects.',
+    'Sie können diesen Dialog während des Downloads schließen. Nach einer Unterbrechung wird der Download bei der nächsten Verbindung mit diesem Konto fortgesetzt.',
+    'يمكنك إغلاق هذا الحوار أثناء تنزيل الرسائل. يُستأنف التنزيل المتوقف عند اتصال هذا الحساب مجددًا.',
+  );
+  String get mailDownloadOtherFolder => _text(
+    'Download in another folder',
+    'Download in einem anderen Ordner',
+    'تنزيل في مجلد آخر',
+  );
+  String get mailDownloadResume =>
+      _text('Resume download', 'Download fortsetzen', 'استئناف التنزيل');
   String get mailDownloadFinished => _text(
-    'This download request is complete. These messages are available offline.',
-    'Dieser Downloadauftrag ist abgeschlossen. Diese Nachrichten sind offline verfügbar.',
-    'اكتمل طلب التنزيل هذا. هذه الرسائل متاحة دون اتصال.',
+    'These messages are ready to read offline.',
+    'Diese E-Mails sind offline lesbar.',
+    'هذه الرسائل جاهزة للقراءة دون اتصال.',
   );
   String get mailDownloadPaused => _text(
-    'The download reached its batch limit. Download this page again to continue; saved messages will be skipped.',
-    'Das Downloadlimit dieses Durchlaufs wurde erreicht. Laden Sie diese Seite erneut herunter, um fortzufahren. Gespeicherte Nachrichten werden übersprungen.',
-    'وصل التنزيل إلى حد هذا التشغيل. نزّل هذه الصفحة مجددًا للمتابعة؛ ستُتخطى الرسائل المحفوظة.',
+    'Download limit reached for this run. Download again to save more.',
+    'Downloadlimit für diesen Durchlauf erreicht. Laden Sie weitere E-Mails herunter.',
+    'بلغ التنزيل حد هذه المرة. نزّل مجدداً لحفظ المزيد.',
   );
   String get mailDownloadCancelled => _text(
-    'Download stopped. Completed downloads remain saved. Download again to continue.',
-    'Download angehalten. Abgeschlossene Downloads bleiben gespeichert. Laden Sie erneut herunter, um fortzufahren.',
-    'أُوقف التنزيل. تبقى التنزيلات المكتملة محفوظة. نزّل مجددًا للمتابعة.',
+    'Download stopped. Saved messages are available offline.',
+    'Download angehalten. Gespeicherte E-Mails sind offline verfügbar.',
+    'توقف التنزيل. الرسائل المحفوظة متاحة دون اتصال.',
   );
   String get mailDownloadFailed => _text(
     'The download could not finish. Completed downloads remain saved. Check the connection and try again.',
@@ -72,9 +138,9 @@ extension StudioMailSyncStrings on StudioStrings {
     'أعد الاتصال بهذا الحساب قبل التنزيل مجددًا. تبقى التنزيلات المكتملة محفوظة.',
   );
   String get mailDownloadConflict => _text(
-    'The account or message changed. Reopen the synchronized folder before downloading again.',
-    'Das Konto oder die Nachricht wurde geändert. Öffnen Sie den synchronisierten Ordner erneut, bevor Sie wieder herunterladen.',
-    'تغيّر الحساب أو الرسالة. أعد فتح المجلد المتزامن قبل التنزيل مجددًا.',
+    'The account or message changed. Reopen Offline mail to try again.',
+    'Das Konto oder die Nachricht wurde geändert. Öffnen Sie Offline-E-Mails erneut.',
+    'تغيّر الحساب أو الرسالة. أعد فتح البريد المتاح دون اتصال للمحاولة مجدداً.',
   );
   String get mailDownloadQuota => _text(
     'A message or local storage limit stopped this download. Completed downloads remain saved. Free local cache space or download another message.',
@@ -92,87 +158,87 @@ extension StudioMailSyncStrings on StudioStrings {
     int cached,
     int remaining,
   ) => _text(
-    'This request: downloaded $downloaded · already saved $cached · remaining $remaining',
-    'Dieser Auftrag: heruntergeladen $downloaded · bereits gespeichert $cached · verbleibend $remaining',
-    'هذا الطلب: نُزّل $downloaded · محفوظ مسبقًا $cached · متبقٍ $remaining',
+    'Downloaded $downloaded · Already saved $cached · Remaining $remaining',
+    'Heruntergeladen $downloaded · Bereits gespeichert $cached · Verbleibend $remaining',
+    'نُزّل $downloaded · محفوظ مسبقًا $cached · متبقٍ $remaining',
   );
 
   String get mailSyncForeground => _text(
-    'Sync runs only when you start it. Keep this window open while it runs. You can stop and continue from the last saved step.',
-    'Die Synchronisierung läuft nur, wenn Sie sie starten. Lassen Sie dieses Fenster währenddessen geöffnet. Sie können anhalten und beim zuletzt gespeicherten Schritt fortfahren.',
-    'تعمل المزامنة فقط عند بدء تشغيلها. أبقِ هذه النافذة مفتوحة أثناء عملها. يمكنك الإيقاف والمتابعة من آخر خطوة محفوظة.',
+    'Keep this window open while saving the message list. You can continue from the last saved step.',
+    'Lassen Sie dieses Fenster beim Speichern der Nachrichtenliste geöffnet. Sie können beim letzten gespeicherten Schritt fortfahren.',
+    'أبقِ هذه النافذة مفتوحة أثناء حفظ قائمة الرسائل. يمكنك المتابعة من آخر خطوة محفوظة.',
   );
 
   String get mailSyncOffline => _text(
-    'Offline view. Reconnect to an account and open a folder to check for changes.',
-    'Offline-Ansicht. Verbinden Sie sich erneut mit einem Konto und öffnen Sie einen Ordner, um Änderungen abzurufen.',
-    'عرض دون اتصال. أعد الاتصال بحساب وافتح مجلدًا للتحقق من التغييرات.',
+    'Showing mail saved on this device',
+    'Auf diesem Gerät gespeicherte E-Mails',
+    'عرض البريد المحفوظ على هذا الجهاز',
   );
 
   String get mailSyncEmpty => _text(
-    'No synchronized folders yet.',
-    'Noch keine synchronisierten Ordner.',
-    'لا توجد مجلدات متزامنة بعد.',
+    'No saved folders',
+    'Keine gespeicherten Ordner',
+    'لا توجد مجلدات محفوظة',
   );
   String get mailSyncNotStarted => _text(
-    'This folder has no saved sync yet.',
-    'Für diesen Ordner ist noch keine Synchronisierung gespeichert.',
-    'لا توجد مزامنة محفوظة لهذا المجلد بعد.',
+    'No message list saved for this folder',
+    'Für diesen Ordner ist keine Nachrichtenliste gespeichert',
+    'لم تُحفظ قائمة رسائل لهذا المجلد',
   );
   String get mailSyncPartial => _text(
-    'Partial scan saved · Continue sync to scan more headers.',
-    'Teilweise Erfassung gespeichert · Setzen Sie die Synchronisierung für weitere Kopfzeilen fort.',
-    'حُفظ فحص جزئي · تابع المزامنة لفحص المزيد من العناوين.',
+    'More list entries available',
+    'Weitere Listeneinträge verfügbar',
+    'تتوفر المزيد من عناصر القائمة',
   );
   String get mailSyncComplete => _text(
-    'Latest scan finished · Later server changes may not be saved yet.',
-    'Letzte Erfassung abgeschlossen · Spätere Serveränderungen sind möglicherweise noch nicht gespeichert.',
-    'اكتمل آخر فحص · قد لا تكون تغييرات الخادم اللاحقة محفوظة بعد.',
+    'List saved at last check',
+    'Liste bei der letzten Prüfung gespeichert',
+    'حُفظت القائمة في آخر تحقق',
   );
   String get mailSyncPaused => _text(
-    'Sync paused after this step. Choose Continue sync to resume.',
-    'Synchronisierung nach diesem Schritt pausiert. Wählen Sie „Synchronisierung fortsetzen“.',
-    'توقفت المزامنة مؤقتًا بعد هذه الخطوة. اختر متابعة المزامنة للاستئناف.',
+    'List partly saved. Continue to save more entries.',
+    'Liste teilweise gespeichert. Speichern Sie bei Bedarf weitere Einträge.',
+    'حُفظ جزء من القائمة. تابع لحفظ المزيد من العناصر.',
   );
   String get mailSyncCancelled => _text(
-    'Sync stopped. Completed steps remain saved.',
-    'Synchronisierung angehalten. Abgeschlossene Schritte bleiben gespeichert.',
-    'أُوقفت المزامنة. تبقى الخطوات المكتملة محفوظة.',
+    'List update stopped. Saved entries are kept.',
+    'Listenaktualisierung angehalten. Gespeicherte Einträge bleiben erhalten.',
+    'توقف تحديث القائمة. تبقى العناصر المحفوظة.',
   );
   String get mailSyncFinished => _text(
-    'Sync finished. The saved view is ready.',
-    'Synchronisierung abgeschlossen. Die gespeicherte Ansicht ist bereit.',
-    'اكتملت المزامنة. العرض المحفوظ جاهز.',
+    'Message list updated.',
+    'Nachrichtenliste aktualisiert.',
+    'حُدّثت قائمة الرسائل.',
   );
   String get mailSyncFailed => _text(
-    'Sync could not finish. Completed steps remain saved. Try again after checking the connection.',
-    'Die Synchronisierung konnte nicht abgeschlossen werden. Abgeschlossene Schritte bleiben gespeichert. Prüfen Sie die Verbindung und versuchen Sie es erneut.',
-    'تعذر إكمال المزامنة. تبقى الخطوات المكتملة محفوظة. تحقق من الاتصال وحاول مجددًا.',
+    'Could not update the list. Check the connection and try again.',
+    'Die Liste konnte nicht aktualisiert werden. Prüfen Sie die Verbindung und versuchen Sie es erneut.',
+    'تعذر تحديث القائمة. تحقق من الاتصال وحاول مجدداً.',
   );
   String get mailSyncAuthentication => _text(
-    'Reconnect to this account before continuing sync. Completed steps remain saved.',
-    'Verbinden Sie sich erneut mit diesem Konto, bevor Sie fortfahren. Abgeschlossene Schritte bleiben gespeichert.',
-    'أعد الاتصال بهذا الحساب قبل متابعة المزامنة. تبقى الخطوات المكتملة محفوظة.',
+    'Reconnect this account to keep updating the saved list.',
+    'Verbinden Sie dieses Konto erneut, um die gespeicherte Liste zu aktualisieren.',
+    'أعد اتصال الحساب لمواصلة تحديث القائمة المحفوظة.',
   );
   String get mailSyncConflict => _text(
-    'This account or saved folder changed. Reopen the folder before continuing sync.',
-    'Dieses Konto oder der gespeicherte Ordner wurde geändert. Öffnen Sie den Ordner erneut, bevor Sie fortfahren.',
-    'تغيّر هذا الحساب أو المجلد المحفوظ. أعد فتح المجلد قبل متابعة المزامنة.',
+    'The account or folder changed. Reopen Offline mail to try again.',
+    'Das Konto oder der Ordner wurde geändert. Öffnen Sie Offline-E-Mails erneut.',
+    'تغيّر الحساب أو المجلد. أعد فتح البريد المتاح دون اتصال للمحاولة مجدداً.',
   );
   String get mailSyncQuota => _text(
-    'Sync reached a storage or provider limit. Completed steps remain saved.',
-    'Die Synchronisierung hat ein Speicher- oder Anbieterlimit erreicht. Abgeschlossene Schritte bleiben gespeichert.',
-    'وصلت المزامنة إلى حد التخزين أو المزوّد. تبقى الخطوات المكتملة محفوظة.',
+    'A storage or server limit stopped the update. Saved entries are kept.',
+    'Ein Speicher- oder Serverlimit hat die Aktualisierung angehalten. Gespeicherte Einträge bleiben erhalten.',
+    'أوقف حد التخزين أو الخادم التحديث. تبقى العناصر المحفوظة.',
   );
   String get mailSyncUnsupported => _text(
-    'This account does not support folder synchronization.',
-    'Dieses Konto unterstützt keine Ordnersynchronisierung.',
-    'لا يدعم هذا الحساب مزامنة المجلدات.',
+    'This account cannot save message lists for folders.',
+    'Dieses Konto kann keine Nachrichtenlisten für Ordner speichern.',
+    'لا يستطيع هذا الحساب حفظ قوائم رسائل المجلدات.',
   );
   String get mailSyncReadFailed => _text(
-    'Could not read the saved sync. Reopen this window to try again. Your saved mail is retained.',
-    'Die gespeicherte Synchronisierung konnte nicht gelesen werden. Öffnen Sie dieses Fenster erneut. Ihre gespeicherten E-Mails bleiben erhalten.',
-    'تعذرت قراءة المزامنة المحفوظة. أعد فتح هذه النافذة للمحاولة. يبقى بريدك المحفوظ محفوظًا.',
+    'Could not open saved mail. Reopen this window to try again.',
+    'Gespeicherte E-Mails konnten nicht geöffnet werden. Öffnen Sie dieses Fenster erneut.',
+    'تعذر فتح البريد المحفوظ. أعد فتح هذه النافذة للمحاولة مجدداً.',
   );
   String get mailSyncCloseFailed => _text(
     'Could not finish closing this view. Try Close again before leaving this account.',
@@ -185,30 +251,36 @@ extension StudioMailSyncStrings on StudioStrings {
     'اختر رسالة محفوظة لقراءتها دون اتصال.',
   );
   String get mailSyncMissingBody => _text(
-    'Only this message’s header is saved. Connect to this account and choose Download for offline reading in Synchronized mail to save its body and attachments.',
-    'Nur die Kopfzeile dieser Nachricht ist gespeichert. Verbinden Sie sich mit diesem Konto und wählen Sie im synchronisierten Postfach „Zum Offline-Lesen herunterladen“, um Inhalt und Anhänge zu speichern.',
-    'حُفظ عنوان هذه الرسالة فقط. اتصل بهذا الحساب واختر التنزيل للقراءة دون اتصال في البريد المتزامن لحفظ المحتوى والمرفقات.',
+    'The message contents and attachments are not saved on this device.',
+    'Inhalt und Anhänge dieser E-Mail sind auf diesem Gerät nicht gespeichert.',
+    'محتوى الرسالة ومرفقاتها غير محفوظة على هذا الجهاز.',
   );
 
   String mailSyncSaved(DateTime updatedAt, int count) {
     final stamp = updatedAt.toUtc().toIso8601String().substring(0, 19);
     final display = '${stamp.replaceFirst('T', ' ')} UTC';
     return _text(
-      '$count saved headers · Last saved $display',
-      '$count gespeicherte Kopfzeilen · Zuletzt gespeichert $display',
-      '$count من العناوين المحفوظة · آخر حفظ $display',
+      'List entries saved $count · Last saved $display',
+      'Listeneinträge gespeichert $count · Zuletzt gespeichert $display',
+      'عناصر القائمة المحفوظة $count · آخر حفظ $display',
     );
   }
 
+  String mailSyncOfflineCoverage(int readable, int headers) => _text(
+    '$readable/$headers readable offline',
+    '$readable/$headers offline lesbar',
+    '$readable/$headers متاحة للقراءة دون اتصال',
+  );
+
   String mailSyncProgress(int pages, int processed) => _text(
-    '$pages steps saved · $processed headers processed',
-    '$pages Schritte gespeichert · $processed Kopfzeilen verarbeitet',
-    'حُفظت $pages خطوة · عُولج $processed عنوانًا',
+    'List entries processed $processed · Batches saved $pages',
+    'Listeneinträge verarbeitet $processed · Abschnitte gespeichert $pages',
+    'عناصر القائمة المعالجة $processed · الدفعات المحفوظة $pages',
   );
 
   String mailSyncPage(int first, int last, int count) => _text(
-    '$first–$last of $count saved headers',
-    '$first–$last von $count gespeicherten Kopfzeilen',
-    '$first–$last من $count عنوانًا محفوظًا',
+    '$first–$last of $count',
+    '$first–$last von $count',
+    '$first–$last من $count',
   );
 }

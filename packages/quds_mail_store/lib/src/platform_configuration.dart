@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import 'errors.dart';
@@ -26,6 +27,11 @@ String mailStoreNamespace(
       )
       .toString();
 }
+
+const nativeMailDatabaseName = 'mail.sqlite3';
+
+String nativeMailProfileDirectory(String appDirectory, MailProfileId profile) =>
+    p.join(appDirectory, 'quds_mail', mailStoreNamespace(profile));
 
 /// Resolve only explicit same-origin HTTP(S) assets. No CDN default is used.
 Uri mailStoreAssetUri(Uri asset, {required Uri baseUri}) {

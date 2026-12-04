@@ -1,6 +1,6 @@
 part of 'provider.dart';
 
-final class NativeEwsCalendarReader implements EwsCalendarWriter {
+final class NativeEwsCalendarReader implements EwsCalendarCategoryWriter {
   NativeEwsCalendarReader({
     required this.account,
     required this.connection,
@@ -148,8 +148,9 @@ final class NativeEwsCalendarReader implements EwsCalendarWriter {
     EwsAppointmentFields fields,
     MailOperationLease lease, {
     bool Function()? canWrite,
+    List<String>? categories,
   }) async {
-    if (!_folders.contains(calendar) || !_validFields(fields)) {
+    if (!_folders.contains(calendar) || !_validFields(fields, categories)) {
       return _invalidTask();
     }
     return _taskResult(
@@ -161,7 +162,11 @@ final class NativeEwsCalendarReader implements EwsCalendarWriter {
         final xml = await operation.post(
           client,
           'CreateItem',
-          soap.createCalendarAppointment(calendar.value, fields),
+          soap.createCalendarAppointment(
+            calendar.value,
+            fields,
+            categories: categories,
+          ),
           mutation: true,
         );
         soap.calendarMutation(xml, 'CreateItem');
@@ -177,8 +182,10 @@ final class NativeEwsCalendarReader implements EwsCalendarWriter {
     EwsAppointmentFields fields,
     MailOperationLease lease, {
     bool Function()? canWrite,
+    List<String>? categories,
   }) async {
-    if (!_validAppointment(calendar, observed) || !_validFields(fields)) {
+    if (!_validAppointment(calendar, observed) ||
+        !_validFields(fields, categories)) {
       return _invalidTask();
     }
     return _taskResult(
@@ -187,6 +194,8 @@ final class NativeEwsCalendarReader implements EwsCalendarWriter {
         final changes = ewsAppointmentChanges(
           current.appointmentFields,
           fields,
+          beforeCategories: current.categories,
+          afterCategories: categories,
         );
         if (changes.isEmpty) return TaskUnit.value;
         if (canWrite?.call() == false) {
@@ -203,7 +212,10 @@ final class NativeEwsCalendarReader implements EwsCalendarWriter {
           ),
           mutation: true,
         );
-        if (soap.calendarMutation(xml, 'UpdateItem')?.id != current.id) {
+        final updated = soap.calendarMutation(xml, 'UpdateItem');
+        // Turning a generated occurrence into an exception can change its ID.
+        if (updated == null ||
+            (!current.isRecurring && updated.id != current.id)) {
           throw const EwsException(MailProblemCode.conflict);
         }
         return TaskUnit.value;
@@ -226,10 +238,16 @@ final class NativeEwsCalendarReader implements EwsCalendarWriter {
         ),
       );
     }
-    if (!_validAppointment(calendar, observed)) return _invalidTask();
+    if (!_validAppointment(calendar, observed) ||
+        observed.isMeeting ||
+        observed.isRecurring)
+      return _invalidTask();
     return _taskResult(
       await connection._run(lease, (client, operation) async {
         final current = await _open(client, operation, calendar, observed);
+        if (current.isMeeting || current.isRecurring) {
+          throw const EwsException(MailProblemCode.unsupported);
+        }
         if (canWrite?.call() == false) {
           throw const EwsException(MailProblemCode.staleOperation);
         }
@@ -275,11 +293,19 @@ final class NativeEwsCalendarReader implements EwsCalendarWriter {
     );
   }
 
-  bool _validFields(EwsAppointmentFields fields) =>
+  bool _validFields(EwsAppointmentFields fields, List<String>? categories) =>
       fields.title.trim().isNotEmpty &&
       fields.title.length <= 250 &&
       (fields.location?.length ?? 0) <= 1024 &&
       (fields.description?.length ?? 0) <= 8192 &&
+      (categories?.length ?? 0) <= 32 &&
+      (categories?.every(
+            (category) =>
+                category.trim().isNotEmpty &&
+                category.length <= 255 &&
+                !category.contains(RegExp(r'[\x00-\x1f\x7f\ufffe\uffff]')),
+          ) ??
+          true) &&
       [fields.title, fields.location, fields.description].nonNulls.every(
         (text) =>
             !text.contains(RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')),

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -65,6 +66,15 @@ enum MailMessageListSort {
   subjectAscending,
 }
 
+/// A live header request as reported by the mailbox host.
+enum MailMessageFetchStage { checkingInbox, openingFolder, olderHeaders }
+
+typedef MailMessageFetchStatus = ({
+  MailMessageFetchStage stage,
+  int? loaded,
+  int? total,
+});
+
 /// Host-localized copy; the shared list has no application localization global.
 final class MailMessageListStrings {
   const MailMessageListStrings({
@@ -77,6 +87,8 @@ final class MailMessageListStrings {
     required this.loading,
     required this.loadedScope,
     required this.count,
+    this.checkingInbox = 'Checking for new mail…',
+    this.fetchingOlder = 'Fetching older mail',
     this.clearSearch = 'Clear search',
     this.searchHelp = 'Search help',
     this.filter = 'Filters',
@@ -108,6 +120,7 @@ final class MailMessageListStrings {
     this.selectMessage = 'Select message',
     String? selectShown,
     String? selectVisible,
+    this.selectShort = 'Select',
     this.clearSelection = 'Clear selection',
     this.selectionHelp = 'Selection help',
     this.selectionHelpTitle = 'Select messages',
@@ -122,6 +135,7 @@ final class MailMessageListStrings {
         'the range anchor. Only shown rows are included. '
         'Choose an action from Selected messages to apply changes.',
     this.selectedCount = _defaultSelectedCount,
+    this.folderTotal = _defaultFolderTotal,
     this.bulkActions = 'Selected messages',
     this.markRead = 'Mark as read',
     this.markUnread = 'Mark as unread',
@@ -145,6 +159,8 @@ final class MailMessageListStrings {
        ),
        selectShown = selectShown ?? selectVisible ?? 'Select shown';
 
+  final String checkingInbox;
+  final String fetchingOlder;
   final String searchLoaded;
   final String unread;
   final String flagged;
@@ -170,11 +186,13 @@ final class MailMessageListStrings {
   final String selectMessage;
   final String selectShown;
   String get selectVisible => selectShown;
+  final String selectShort;
   final String clearSelection;
   final String selectionHelp;
   final String selectionHelpTitle;
   final String selectionHelpText;
   final String Function(int selected) selectedCount;
+  final String Function(int total) folderTotal;
   final String bulkActions;
   final String markRead;
   final String markUnread;
@@ -206,6 +224,8 @@ String _defaultConversationSummary(int loaded, int unread, int flagged) =>
 
 String _defaultConversationUnknown(int unknownRead, int unknownFlagged) =>
     'Read state unknown: $unknownRead · Flag state unknown: $unknownFlagged';
+
+String _defaultFolderTotal(int total) => '$total in folder';
 
 String _defaultSelectedCount(int selected) => '$selected selected';
 
@@ -271,8 +291,15 @@ class MailMessageList extends StatefulWidget {
     this.scopeId,
     this.busy = false,
     this.hasMore = false,
+    this.folderTotal,
     this.onLoadMore,
+    this.onSearchFolder,
+    this.searchFolderLabel,
+    this.onSearchSaved,
+    this.searchSavedLabel,
     this.autoLoadMore = false,
+    this.fetchStatus,
+    this.idleFooter,
     this.limitNotice,
     this.loadMoreKey,
     this.onBulkAction,
@@ -319,11 +346,30 @@ class MailMessageList extends StatefulWidget {
   final String? scopeId;
   final bool busy;
   final bool hasMore;
+
+  /// Last known provider total, independent of filters or loaded rows.
+  final int? folderTotal;
   final VoidCallback? onLoadMore;
 
-  /// When true, approaching the end requests the next page automatically and
-  /// the explicit Load more button is replaced by a progress indicator.
+  /// Submit the typed text to the host's whole-folder search.
+  final ValueChanged<String>? onSearchFolder;
+  final String? searchFolderLabel;
+
+  /// Searches the local index for this folder. When a server search is
+  /// available, this remains a separate action.
+  final ValueChanged<String>? onSearchSaved;
+  final String? searchSavedLabel;
+
+  /// Request one next page when an unfiltered list approaches its end.
   final bool autoLoadMore;
+
+  /// Active header work only. A continuation cursor or a generic [busy] state
+  /// does not imply a fetch. Updates repaint the footer independently.
+  final ValueListenable<MailMessageFetchStatus?>? fetchStatus;
+
+  /// Optional host status sharing the load-more row. Active header fetches
+  /// temporarily take priority while the idle status remains mounted.
+  final Widget? idleFooter;
   final String? limitNotice;
   final Key? loadMoreKey;
 
@@ -572,47 +618,48 @@ class _MailMessageListState extends State<MailMessageList> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_scheduleAutoLoad);
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleAutoLoad());
   }
 
+  void _onScroll() {
+    if (_scroll.hasClients && _scroll.position.extentAfter > _itemExtent * 3) {
+      _autoLoadSent = false;
+      return;
+    }
+    _scheduleAutoLoad();
+  }
+
+  bool get _canAutoLoad =>
+      mounted &&
+      widget.autoLoadMore &&
+      !_autoLoadSent &&
+      widget.hasMore &&
+      widget.onLoadMore != null &&
+      !widget.busy &&
+      !_filtered &&
+      !_conversations &&
+      _scroll.hasClients &&
+      _scroll.position.extentAfter <= _itemExtent * 3 &&
+      widget.items.isNotEmpty;
+
   void _scheduleAutoLoad() {
-    if (!widget.autoLoadMore ||
-        _autoLoadSent ||
-        _autoLoadScheduled ||
-        !widget.hasMore ||
-        widget.onLoadMore == null ||
-        widget.busy ||
-        !mounted) {
-      return;
-    }
-    if (!_scroll.hasClients) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleAutoLoad());
-      return;
-    }
-    if (_scroll.position.extentAfter > _itemExtent * 3) return;
-    if (_visible.isEmpty) return;
+    if (_autoLoadScheduled || !_canAutoLoad) return;
     _autoLoadScheduled = true;
+    final scope = widget.scopeId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoLoadScheduled = false;
-      if (!mounted ||
-          _autoLoadSent ||
-          !widget.autoLoadMore ||
-          !widget.hasMore ||
-          widget.busy) {
-        return;
-      }
+      if (!_canAutoLoad || widget.scopeId != scope) return;
       _autoLoadSent = true;
-      widget.onLoadMore?.call();
+      widget.onLoadMore!.call();
     });
   }
 
   @override
   void didUpdateWidget(MailMessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.hasMore != widget.hasMore ||
-        oldWidget.items.length != widget.items.length ||
-        oldWidget.busy && !widget.busy) {
+    if (oldWidget.scopeId != widget.scopeId ||
+        !oldWidget.hasMore && widget.hasMore) {
       _autoLoadSent = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => _scheduleAutoLoad());
     }
@@ -652,7 +699,7 @@ class _MailMessageListState extends State<MailMessageList> {
     _query.dispose();
     _listFocus.dispose();
     _headerScroll.dispose();
-    _scroll.removeListener(_scheduleAutoLoad);
+    _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
   }
@@ -1064,6 +1111,7 @@ class _MailMessageListState extends State<MailMessageList> {
     final visible = projection.rows;
     final notAllLoaded = widget.hasMore || widget.limitNotice != null;
     final strings = widget.strings;
+    final total = widget.folderTotal;
     final scaler = MediaQuery.textScalerOf(context);
     final generation = _interactionGeneration;
     final direction = Directionality.of(context);
@@ -1085,24 +1133,17 @@ class _MailMessageListState extends State<MailMessageList> {
                       ? () => _selectShown(generation)
                       : null,
                   icon: const Icon(Icons.select_all, size: 18),
-                  label: Text(strings.selectShown),
+                  label: Text(strings.selectShort),
                 ),
               ),
-              Tooltip(
-                message: strings.clearSelection,
-                child: TextButton.icon(
-                  key: const ValueKey('mail-list-clear-selection'),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: const Size(0, 32),
-                  ),
-                  onPressed: _canBulk && _checkedIds.isNotEmpty
-                      ? () => _clearSelection(generation)
-                      : null,
-                  icon: const Icon(Icons.deselect, size: 18),
-                  label: Text(strings.clearSelection),
-                ),
+              IconButton(
+                key: const ValueKey('mail-list-clear-selection'),
+                tooltip: strings.clearSelection,
+                visualDensity: VisualDensity.compact,
+                onPressed: _canBulk && _checkedIds.isNotEmpty
+                    ? () => _clearSelection(generation)
+                    : null,
+                icon: const Icon(Icons.deselect, size: 18),
               ),
               IconButton(
                 key: const ValueKey('mail-list-selection-help'),
@@ -1165,6 +1206,17 @@ class _MailMessageListState extends State<MailMessageList> {
     if (projection.conversations.isNotEmpty) {
       _itemExtent += scaler.scale(11) * 1.3 + 6;
     }
+    final savedSearch = widget.onSearchSaved;
+    final folderSearch = widget.onSearchFolder ?? savedSearch;
+    final folderSearchLabel = widget.onSearchFolder == null
+        ? widget.searchSavedLabel
+        : widget.searchFolderLabel;
+    final searchText = _query.text.trim();
+    final canSearchFolder = folderSearch != null && searchText.isNotEmpty;
+    final showSavedSearch =
+        widget.onSearchFolder != null &&
+        savedSearch != null &&
+        searchText.isNotEmpty;
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1177,6 +1229,15 @@ class _MailMessageListState extends State<MailMessageList> {
                   key: const ValueKey('mail-list-search'),
                   controller: _query,
                   onChanged: (_) => _filterChanged(_compileQuery),
+                  textInputAction: folderSearch == null
+                      ? null
+                      : TextInputAction.search,
+                  onSubmitted: folderSearch == null
+                      ? null
+                      : (value) {
+                          final query = value.trim();
+                          if (query.isNotEmpty) folderSearch(query);
+                        },
                   style: Theme.of(context).textTheme.bodyMedium,
                   decoration: InputDecoration(
                     isDense: true,
@@ -1184,7 +1245,14 @@ class _MailMessageListState extends State<MailMessageList> {
                       horizontal: 8,
                       vertical: 8,
                     ),
-                    prefixIcon: const Icon(Icons.search, size: 18),
+                    prefixIcon: canSearchFolder
+                        ? IconButton(
+                            tooltip: folderSearchLabel,
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => folderSearch(searchText),
+                            icon: const Icon(Icons.manage_search, size: 18),
+                          )
+                        : const Icon(Icons.search, size: 18),
                     prefixIconConstraints: const BoxConstraints(
                       minWidth: 32,
                       minHeight: 32,
@@ -1220,6 +1288,14 @@ class _MailMessageListState extends State<MailMessageList> {
                 selectedIcon: const Icon(Icons.filter_alt, size: 18),
                 onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
               ),
+              if (showSavedSearch)
+                IconButton(
+                  key: const ValueKey('mail-list-search-saved'),
+                  tooltip: widget.searchSavedLabel,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.offline_bolt_outlined, size: 18),
+                  onPressed: () => savedSearch(searchText),
+                ),
               IconButton(
                 key: const ValueKey('mail-list-search-help'),
                 tooltip: strings.searchHelp,
@@ -1325,7 +1401,7 @@ class _MailMessageListState extends State<MailMessageList> {
                         Tooltip(
                           message: strings.selectedCount(_checkedIds.length),
                           child: Text(
-                            '${_checkedIds.length}',
+                            compactMailCount(_checkedIds.length),
                             key: const ValueKey('mail-list-selected-count'),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
@@ -1340,7 +1416,7 @@ class _MailMessageListState extends State<MailMessageList> {
                             widget.items.length,
                           ),
                           child: Text(
-                            '${visible.length}',
+                            compactMailCount(visible.length),
                             key: const ValueKey('mail-list-shown-count'),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
@@ -1350,12 +1426,15 @@ class _MailMessageListState extends State<MailMessageList> {
                           style: Theme.of(context).textTheme.labelSmall,
                         ),
                         Tooltip(
-                          message: strings.count(
-                            visible.length,
-                            widget.items.length,
-                          ),
+                          message: total == null
+                              ? strings.count(
+                                  visible.length,
+                                  widget.items.length,
+                                )
+                              : '${strings.count(visible.length, widget.items.length)} · '
+                                    '${strings.folderTotal(total)}',
                           child: Text(
-                            '${widget.items.length}',
+                            compactMailCount(total ?? widget.items.length),
                             key: const ValueKey('mail-list-loaded-count'),
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
@@ -1450,15 +1529,26 @@ class _MailMessageListState extends State<MailMessageList> {
                     },
                     child: visible.isEmpty
                         ? Center(
-                            child: Padding(
+                            child: SingleChildScrollView(
                               padding: const EdgeInsets.all(12),
-                              child: Text(
-                                widget.busy && widget.items.isEmpty
-                                    ? strings.loading
-                                    : _filtered
-                                    ? strings.noMatches
-                                    : strings.noMessages,
-                                textAlign: TextAlign.center,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    widget.busy && widget.items.isEmpty
+                                        ? strings.loading
+                                        : _filtered
+                                        ? strings.noMatches
+                                        : strings.noMessages,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  if (canSearchFolder &&
+                                      folderSearchLabel != null)
+                                    TextButton(
+                                      onPressed: () => folderSearch(searchText),
+                                      child: Text(folderSearchLabel),
+                                    ),
+                                ],
                               ),
                             ),
                           )
@@ -1484,28 +1574,154 @@ class _MailMessageListState extends State<MailMessageList> {
             padding: const EdgeInsets.all(10),
             child: Text(notice, style: Theme.of(context).textTheme.bodySmall),
           ),
-        if (widget.hasMore)
-          widget.autoLoadMore
-              ? const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: Center(
-                    child: SizedBox(
-                      key: ValueKey('mail-list-auto-load'),
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                )
-              : TextButton.icon(
-                  key:
-                      widget.loadMoreKey ??
-                      const ValueKey('mail-list-load-more'),
-                  onPressed: widget.busy ? null : widget.onLoadMore,
-                  icon: const Icon(Icons.expand_more),
-                  label: Text(widget.busy ? strings.loading : strings.loadMore),
-                ),
+        if (widget.fetchStatus case final activity?)
+          ValueListenableBuilder<MailMessageFetchStatus?>(
+            valueListenable: activity,
+            child: widget.idleFooter,
+            builder: (context, fetch, child) => _footer(context, fetch, child),
+          )
+        else
+          _footer(context, null, widget.idleFooter),
       ],
+    );
+  }
+
+  Widget _footer(
+    BuildContext context,
+    MailMessageFetchStatus? fetch,
+    Widget? idle,
+  ) {
+    if (idle == null) return _fetchFooter(context, fetch);
+    return Column(
+      children: [
+        if (fetch != null) _fetchFooter(context, fetch),
+        Offstage(
+          key: const ValueKey('mail-list-idle-footer'),
+          offstage: fetch != null,
+          child: ExcludeFocus(
+            excluding: fetch != null,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TickerMode(enabled: fetch == null, child: idle),
+                ),
+                if (widget.hasMore)
+                  Flexible(child: _fetchFooter(context, null)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _fetchFooter(BuildContext context, MailMessageFetchStatus? fetch) {
+    final strings = widget.strings;
+    if (fetch == null) {
+      if (!widget.hasMore) {
+        return const SizedBox.shrink();
+      }
+      return Center(
+        child: TextButton.icon(
+          key: widget.loadMoreKey ?? const ValueKey('mail-list-load-more'),
+          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+          onPressed: widget.busy || widget.onLoadMore == null
+              ? null
+              : () {
+                  _autoLoadSent = true;
+                  widget.onLoadMore!.call();
+                },
+          icon: const Icon(Icons.expand_more, size: 15),
+          label: Text(
+            strings.loadMore,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      );
+    }
+    final (:stage, :loaded, :total) = fetch;
+    final action = switch (stage) {
+      MailMessageFetchStage.checkingInbox => strings.checkingInbox,
+      MailMessageFetchStage.openingFolder => strings.loading,
+      MailMessageFetchStage.olderHeaders => strings.fetchingOlder,
+    };
+    String? counts({required bool compact}) {
+      if (loaded == null) return null;
+      final format = compact ? compactMailCount : (int value) => '$value';
+      return '${format(loaded)}${total == null ? '' : '/${format(total)}'}';
+    }
+
+    final exact = counts(compact: false);
+    final label = exact == null ? action : '$action: $exact';
+    final style = Theme.of(context).textTheme.labelSmall;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: Semantics(
+          label: label,
+          liveRegion: true,
+          excludeSemantics: true,
+          child: Row(
+            key: const ValueKey('mail-list-fetch-status'),
+            children: [
+              const SizedBox(
+                width: 11,
+                height: 11,
+                child: CircularProgressIndicator(strokeWidth: 1.5),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final painter = TextPainter(
+                      text: TextSpan(text: label, style: style),
+                      textDirection: Directionality.of(context),
+                      textScaler: MediaQuery.textScalerOf(context),
+                    )..layout();
+                    final fits = painter.width <= constraints.maxWidth;
+                    painter.dispose();
+                    if (fits || exact == null) {
+                      return Text(
+                        label,
+                        key: const ValueKey('mail-list-fetch-text'),
+                        style: style,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            action,
+                            style: style,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            counts(compact: true)!,
+                            key: const ValueKey('mail-list-fetch-text'),
+                            style: style,
+                            textDirection: TextDirection.ltr,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -1738,4 +1954,18 @@ final class _BulkChoice {
   final MailBulkFlagAction action;
   final List<String> ids;
   final int generation;
+}
+
+/// Keep mailbox chrome readable while its tooltips expose the exact count.
+String compactMailCount(int count) {
+  if (count < 1000) return '$count';
+  final (divisor, suffix) = switch (count) {
+    >= 1000000000 => (1000000000, 'B'),
+    >= 1000000 => (1000000, 'M'),
+    _ => (1000, 'k'),
+  };
+  final tenths = count * 10 ~/ divisor;
+  return tenths % 10 == 0
+      ? '${tenths ~/ 10}$suffix'
+      : '${tenths ~/ 10}.${tenths % 10}$suffix';
 }

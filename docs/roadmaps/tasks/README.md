@@ -79,7 +79,8 @@ event details identify the owning account when several calendars are visible.
 A failed source is listed separately while the other calendars stay visible.
 **Search this range** filters titles, locations and descriptions. Select Day,
 Week, or Month in **Range**. **Show grid** opens the experimental calendar
-layout for the same date range. Select a date number to open that day. Weeks
+layout for the same date range. In the month grid, select a date to use it
+for **New event**, or double-click the day’s empty space to open it. Weeks
 start on Monday. Date navigation reuses discovery results for the selected
 account. Refresh runs discovery again.
 

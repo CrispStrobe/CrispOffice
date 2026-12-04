@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 
+import 'archive_text.dart';
 import 'codec.dart';
 import 'errors.dart';
 import 'flag_journal_models.dart';
@@ -14,7 +15,12 @@ part 'search_journal.dart';
 part 'local_accounts.dart';
 part 'mailbox_views.dart';
 part 'sync_mailboxes.dart';
+part 'offline_downloads.dart';
 part 'cached_header_search.dart';
+part 'saved_folder_headers.dart';
+part 'recent_correspondents.dart';
+part 'cached_attachment_search.dart';
+part 'cached_attachment_ocr.dart';
 part 'saved_header_searches.dart';
 part 'tags.dart';
 part 'rules.dart';
@@ -45,6 +51,8 @@ final class SqliteMailRepository
   final Map<(String, String), String> _interrupted = {};
   final Object _flagJournalOwner = Object();
   final Object _cachedSearchOwner = Object();
+  final Map<(String, String, String), _AttachmentProjection>
+  _legacyAttachmentProjections = {};
   Object _cachedSearchRevision = Object();
   bool _closed = false;
 
@@ -118,6 +126,7 @@ final class SqliteMailRepository
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _legacyAttachmentProjections.clear();
     await _db.close();
   }
 
@@ -227,6 +236,7 @@ final class SqliteMailRepository
 
   void _notify() {
     _cachedSearchRevision = Object();
+    _legacyAttachmentProjections.clear();
     _db.notifyUpdates({const TableUpdate('mail_domain')});
   }
 
@@ -698,6 +708,10 @@ final class SqliteMailRepository
         (draft.body.html?.length ?? 0) +
         (draft.body.plainPartPath?.length ?? 0) +
         (draft.body.htmlPartPath?.length ?? 0) +
+        (draft.body.rtfHtml == draft.body.html
+            ? 0
+            : (draft.body.rtfHtml?.length ?? 0)) +
+        (draft.body.rtfPartPath?.length ?? 0) +
         (draft.editorState?.to.length ?? 0) +
         (draft.editorState?.cc.length ?? 0) +
         (draft.editorState?.bcc.length ?? 0);
@@ -843,6 +857,18 @@ final class SqliteMailRepository
       ('blobs', ['hash', 'data']),
       ('blob_refs', ['owner_kind', 'owner_id', 'hash']),
       ('cached_messages', ['message', 'raw_hash', 'data']),
+      (
+        'cached_message_rtf',
+        ['message', 'raw_hash', 'projection', 'part_path'],
+      ),
+      ('folder_offline_policy', ['mailbox', 'mode']),
+      ('folder_offline_scan', ['mailbox', 'scan_offset']),
+      ('cached_attachment_search', ['message', 'raw_hash', 'names', 'content']),
+      ('account_attachment_ocr', []),
+      (
+        'cached_attachment_ocr',
+        ['message', 'part_hash', 'extractor_version', 'content'],
+      ),
       ('drafts', ['id', 'data']),
       (
         'account_compose_settings',

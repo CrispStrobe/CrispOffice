@@ -3,7 +3,7 @@ import '../model/result.dart';
 import '../sync/cancellation.dart';
 import 'provider.dart';
 
-enum MailProviderSearchField { body, subject, from, to }
+enum MailProviderSearchField { body, subject, from, to, any }
 
 /// The provider's reported cardinality must not be presented as exact unless
 /// the provider actually observed an exact result count.

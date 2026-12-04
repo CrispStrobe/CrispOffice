@@ -7,6 +7,7 @@ import 'package:quds_mail_mime/quds_mail_mime.dart';
 
 import 'studio_mail_draft.dart';
 import 'studio_mail_recipients.dart';
+import 'studio_mail_rtf.dart';
 import 'studio_mail_threading.dart';
 
 /// Content-redacted refusal. The exact frozen EML remains independently
@@ -62,7 +63,8 @@ final class StudioMailOutboxContent {
       // Independently admit the complete bounded MIME shape so extra body parts,
       // hidden headers, inline content and renamed files cannot disappear here.
       final root = mime.MimeMessage.parseFromText(utf8.decode(wire.bytes));
-      final files = _Shape(source).validate(root);
+      final shape = _Shape(source);
+      final files = shape.validate(root);
       _senderHeader(root, envelope.from.single);
       _addressHeader(root, 'reply-to', envelope.replyTo);
       _addressHeader(root, 'to', envelope.to);
@@ -94,6 +96,11 @@ final class StudioMailOutboxContent {
         richBody = MailComposeBody.fromHtml(html);
         if (richBody.plainText != editorText) _unsupported();
       }
+      if (shape.rtf case final rtf?) {
+        if (rtf.trimRight() != writeStudioMailRtf(editorText, richBody)) {
+          _unsupported();
+        }
+      }
       final thread = envelope.inReplyTo == null
           ? const StudioMailThread.empty()
           : StudioMailThread.replyTo(
@@ -117,6 +124,7 @@ final class StudioMailOutboxContent {
         // literal standalone CR characters remain literal.
         body: editorText,
         richBody: richBody,
+        format: shape.format,
         sender: StudioMailSender(
           address: envelope.from.single.address,
           displayName: envelope.from.single.displayName ?? '',
@@ -150,7 +158,7 @@ final class StudioMailOutboxContent {
     maxBodyBytes: 8 * 1024 * 1024,
     maxAttachmentBytes: StudioMailAttachments.hardMaxTotalBytes,
     maxAttachments: StudioMailAttachments.maxCount,
-    maxParts: StudioMailAttachments.maxCount + 4,
+    maxParts: StudioMailAttachments.maxCount + 5,
     maxNestingDepth: 3,
   );
 
@@ -269,6 +277,8 @@ final class _Shape {
 
   final MailMessage source;
   final List<MailAttachment> files = [];
+  MailComposeFormat? format;
+  String? rtf;
 
   List<MailAttachment> validate(mime.MimePart root) {
     _headers(root, root: true);
@@ -296,6 +306,7 @@ final class _Shape {
     if (!root) _headers(part);
     switch (_type(part)) {
       case 'text/plain':
+        format = MailComposeFormat.plain;
         _leaf(part, attachment: false);
         if (source.body.plainPartPath != path ||
             source.body.htmlPartPath != null) {
@@ -304,12 +315,20 @@ final class _Shape {
       case 'multipart/alternative':
         _container(part);
         final children = part.parts!;
-        if (children.length != 2 ||
+        final hasRtf = children.length == 3 && _type(children[1]) == 'text/rtf';
+        if ((!hasRtf && children.length != 2) ||
             _type(children[0]) != 'text/plain' ||
-            _type(children[1]) != 'text/html' ||
+            _type(children.last) != 'text/html' ||
             source.body.plainPartPath != '$path.1' ||
-            source.body.htmlPartPath != '$path.2') {
+            source.body.htmlPartPath != '$path.${children.length}') {
           _unsupported();
+        }
+        if (hasRtf) {
+          format = MailComposeFormat.rtf;
+          rtf = children[1].decodeContentText();
+          if (rtf == null) _unsupported();
+        } else {
+          format = MailComposeFormat.html;
         }
         for (final child in children) {
           _headers(child);
