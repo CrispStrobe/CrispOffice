@@ -358,6 +358,14 @@ Future<void> _pump(WidgetTester tester) async {
   await tester.pump();
 }
 
+Future<void> _waitForMailIdle(WidgetTester tester) async {
+  for (var frame = 0; frame < 60 && _bulkList(tester).busy; frame++) {
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(_bulkList(tester).busy, isFalse);
+}
+
 Future<void> _waitForHostDismissal(WidgetTester tester) async {
   final route = find.byType(StudioMailEwsDialog);
   // A gated release can finish after the ordinary pump starts its last frame.
@@ -1257,16 +1265,9 @@ void main() {
         next: MailCursor(mailbox: mailbox, value: 'third-page'),
       );
       await tester.tap(_field('ews-load-more'));
-      Future<void> waitForMailbox() async {
-        for (var frame = 0; frame < 60 && _bulkList(tester).busy; frame++) {
-          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        expect(_bulkList(tester).busy, isFalse);
-      }
 
       await _pump(tester);
-      await waitForMailbox();
+      await _waitForMailIdle(tester);
       expect(cache.mailboxStore.view?.headers, hasLength(2));
       await tester.tap(find.text('First Exchange message'));
       await _pump(tester);
@@ -1322,7 +1323,7 @@ void main() {
         ),
       );
       await _pump(tester);
-      await waitForMailbox();
+      await _waitForMailIdle(tester);
       expectWorkspace();
       expect(_field('ews-message-new'), findsOneWidget);
       expect(_bulkList(tester).selectedId, 'ews-message-one');
@@ -1354,7 +1355,7 @@ void main() {
             cache = _RefreshCache(account.account),
       );
       await _connect(tester);
-      await tester.pumpAndSettle();
+      await _waitForMailIdle(tester);
       final message = provider.message();
       cache.mailboxStore.loadOverride = () async => cacheHit ? message : null;
 
@@ -1382,7 +1383,7 @@ void main() {
         ),
       );
       await _pump(tester);
-      await tester.pumpAndSettle();
+      await _waitForMailIdle(tester);
       final reader = tester.widget<MailMessageView>(
         find.byType(MailMessageView),
       );
@@ -1408,7 +1409,7 @@ void main() {
           cache = _RefreshCache(account.account),
     );
     await _connect(tester);
-    await tester.pumpAndSettle();
+    await _waitForMailIdle(tester);
     final pendingRead = Completer<MailMessage?>();
     var loads = 0;
     cache.mailboxStore.loadOverride = () {
@@ -1430,7 +1431,7 @@ void main() {
       ),
     );
     await _pump(tester);
-    await tester.pumpAndSettle();
+    await _waitForMailIdle(tester);
     expect(_field('ews-message-one'), findsNothing);
     pendingRead.complete(provider.message());
     await _pump(tester);
