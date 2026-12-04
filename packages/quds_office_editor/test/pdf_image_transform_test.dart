@@ -30,12 +30,15 @@ PdfDisplayList _transformedPage() {
   return PdfFile.open(doc.save()).displayList(0);
 }
 
-Future<(int, int)> _topAndBottom(RenderRepaintBoundary boundary) async {
+Future<(int, int)> _topAndBottom(
+  RenderRepaintBoundary boundary,
+  int pageTop,
+) async {
   final image = await boundary.toImage();
   try {
     final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
     int rgbAt(int y) {
-      final i = (y * image.width + image.width ~/ 2) * 4;
+      final i = ((y + pageTop) * image.width + image.width ~/ 2) * 4;
       return (rgba.getUint8(i) << 16) |
           (rgba.getUint8(i + 1) << 8) |
           rgba.getUint8(i + 2);
@@ -56,6 +59,10 @@ void main() {
         final placement = page.ops.whereType<PdfDrawImage>().single;
         expect(placement.transform, isNotNull);
         expect((placement.width, placement.height), (100, 100));
+        final lists = [page];
+        final pageTop = preview
+            ? 0
+            : PdfPageLayout.stackTop(lists, 0, 1).round();
         var rasterReady = false;
         final key = GlobalKey();
         await tester.pumpWidget(
@@ -64,12 +71,13 @@ void main() {
             child: Center(
               child: RepaintBoundary(
                 key: key,
-                child: SizedBox.square(
-                  dimension: 100,
+                child: SizedBox(
+                  width: 100,
+                  height: 100.0 + pageTop,
                   child: preview
                       ? PdfPageThumb(list: page)
                       : PdfCanvasView(
-                          lists: [page],
+                          lists: lists,
                           viewport: VirtualViewport(scale: 1),
                           scale: 1,
                           config: const OfficeSurfaceConfig(),
@@ -89,7 +97,7 @@ void main() {
           do {
             await Future<void>.delayed(const Duration(milliseconds: 10));
             await tester.pump();
-            colors = await _topAndBottom(boundary);
+            colors = await _topAndBottom(boundary, pageTop);
           } while ((!preview && !rasterReady ||
                   colors == (0xe0e4ea, 0xe0e4ea)) &&
               DateTime.now().isBefore(timeout));
