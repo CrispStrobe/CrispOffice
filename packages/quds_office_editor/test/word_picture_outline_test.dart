@@ -48,6 +48,25 @@ void main() {
     expect(_trace(_uShape)?.points, _uOutline);
   });
 
+  test('large PNG decoding keeps the aspect ratio in the sample', () async {
+    final png = PngBytes.rgba(
+      width: 512,
+      height: 256,
+      plot: (x, y, rgba) {
+        rgba[3] = x >= 128 && x < 384 && y >= 64 && y < 192 ? 255 : 0;
+      },
+    );
+    final outline = await WordPictureOutline.trace(png);
+    expect(outline?.points, [
+      (x: 5400, y: 5400),
+      (x: 16200, y: 5400),
+      (x: 16200, y: 16200),
+      (x: 5400, y: 16200),
+      (x: 5400, y: 5400),
+    ]);
+    expect(await WordPictureOutline.trace(Uint8List(20)), isNull);
+  });
+
   test('opaque, clear and disconnected pixels use safe fallbacks', () {
     expect(_trace((x, y) => true), isNull);
     expect(_trace((x, y) => false), isNull);
