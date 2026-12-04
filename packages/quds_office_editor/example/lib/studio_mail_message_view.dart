@@ -12,7 +12,7 @@ import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_engine/quds_office_engine.dart'
     show isSearchableOfficeDocument;
 
-import 'studio_mail_links.dart';
+import 'studio_link_safety.dart';
 import 'studio_mail_received_attachment_files.dart';
 import 'studio_pdf_viewer_demo.dart';
 
@@ -268,7 +268,9 @@ class _StudioMailMessageViewState extends State<StudioMailMessageView> {
     textDirection: widget.textDirection,
     richHtml: true,
     externalResources: const StudioMailLinkPolicy(),
-    onOpenApprovedLink: openStudioMailLink,
+    reviewLink: (target, label) =>
+        reviewStudioMailLink(context, widget.controller, target, label),
+    onOpenApprovedLink: launchStudioLink,
     messageActions: widget.messageActions,
     messageSubject: widget.messageSubject,
     onOpenAttachment: (attachment) => _save(attachment, open: true),

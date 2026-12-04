@@ -6,10 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_link_safety.dart';
+
 import 'studio_mail_archive.dart';
 import 'studio_mail_archive_strings.dart';
 import 'studio_mail_file.dart';
-import 'studio_mail_links.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
 
@@ -200,14 +201,7 @@ class _StudioSavedMailViewState extends State<StudioSavedMailView> {
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
-        Expanded(
-          child: MailMessageView(
-            controller: _controller,
-            richHtml: true,
-            externalResources: const StudioMailLinkPolicy(),
-            onOpenApprovedLink: openStudioMailLink,
-          ),
-        ),
+        Expanded(child: StudioGuardedMailView(controller: _controller)),
       ],
     ),
   );

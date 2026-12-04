@@ -16,6 +16,11 @@ final class StudioDownloadStrings {
   };
 
   String get title => _t('Downloads', 'Downloads', 'التنزيلات');
+  String get linkSafety => _t(
+    'Link-safety data',
+    'Daten zur Link-Sicherheit',
+    'بيانات أمان الروابط',
+  );
   String get intro => _t(
     'Review language, font and OCR packages before installing.',
     'Sprach-, Schrift- und OCR-Pakete vor der Installation prüfen.',

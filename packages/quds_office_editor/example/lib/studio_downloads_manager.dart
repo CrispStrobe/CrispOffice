@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -379,6 +380,16 @@ class _StudioDownloadsManagerState extends State<StudioDownloadsManager> {
       color: theme.colorScheme.onSurfaceVariant,
     );
     final children = <Widget>[
+      if (!widget.ocrOnly)
+        ExpansionTile(
+          key: const PageStorageKey<String>('downloads-section-link-safety'),
+          tilePadding: EdgeInsets.zero,
+          leading: const Icon(Icons.shield_outlined),
+          title: Text(strings.linkSafety),
+          children: [
+            LinkSafetyDownloadsPanel(languageCode: widget.language.name),
+          ],
+        ),
       if (!widget.ocrOnly && widget.languages.isNotEmpty) ...<Widget>[
         _section(strings.forThisDocument),
         for (final language in (widget.languages.toList()..sort()))

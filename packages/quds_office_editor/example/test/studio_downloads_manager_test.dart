@@ -369,6 +369,23 @@ void main() {
       );
     },
   );
+  testWidgets('Downloads exposes link safety independently of dictionaries', (tester) async {
+    final dictionaries = _Dictionaries();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: StudioDownloadsManager(
+      hunspell: dictionaries,
+      morphology: _Morphology(),
+      spacy: _Models(),
+    ))));
+    await tester.pumpAndSettle();
+    final section = find.byKey(const PageStorageKey<String>('downloads-section-link-safety'));
+    await tester.ensureVisible(section);
+    await tester.tap(section);
+    await tester.pumpAndSettle();
+    expect(find.text('Built-in protection'), findsOneWidget);
+    expect(find.text('Download'), findsWidgets);
+    expect(dictionaries.calls, ['refresh']);
+  });
+
   testWidgets('removing a dictionary leaves models and morphology untouched', (
     tester,
   ) async {

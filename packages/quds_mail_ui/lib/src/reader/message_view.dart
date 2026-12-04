@@ -37,6 +37,7 @@ class MailMessageView extends StatefulWidget {
     this.textDirection,
     this.externalResources = const MailDenyExternalResources(),
     this.onOpenApprovedLink,
+    this.reviewLink,
     this.onOpenAttachmentReadOnly,
     this.onOpenAttachment,
     this.canOpenAttachment,
@@ -59,6 +60,10 @@ class MailMessageView extends StatefulWidget {
   final TextDirection? textDirection;
   final MailExternalResourcePolicy externalResources;
   final MailApprovedLinkAction? onOpenApprovedLink;
+
+  /// Optional host review after resource policy approval and before launching.
+  /// Return the checked destination, or null when the user cancels.
+  final Future<Uri?> Function(Uri target, String? displayedText)? reviewLink;
   final MailReadOnlyAttachmentAction? onOpenAttachmentReadOnly;
   final MailReadOnlyAttachmentAction? onOpenAttachment;
   final bool Function(MailAttachment)? canOpenAttachment;
@@ -148,7 +153,28 @@ class _MailMessageViewState extends State<MailMessageView> {
     }
   }
 
-  Future<void> _openLink(Uri target) async {
+  // The text surface places the caret on the clicked span before invoking us.
+  // A formatted anchor may span several adjacent runs.
+  String? _selectionLinkLabel(Uri target) {
+    final controller = widget.controller;
+    final presentation = controller.presentation;
+    final runs = presentation.runs;
+    final offset = controller.selection.extentOffset;
+    final index = runs.indexWhere(
+      (run) => offset >= run.start && offset < run.end && run.link == target,
+    );
+    if (index < 0) return null;
+    var first = index, last = index;
+    while (first > 0 && runs[first - 1].link == target) {
+      first--;
+    }
+    while (last + 1 < runs.length && runs[last + 1].link == target) {
+      last++;
+    }
+    return presentation.text.substring(runs[first].start, runs[last].end);
+  }
+
+  Future<void> _openLink(Uri target, [String? displayedText]) async {
     final callback = widget.onOpenApprovedLink;
     if (callback == null || approvedMailLink(target.toString()) == null) return;
     final controller = widget.controller;
@@ -160,7 +186,16 @@ class _MailMessageViewState extends State<MailMessageView> {
         setState(() => _notice = controller.labels.linkDenied);
         return;
       }
-      await callback(target);
+      final review = widget.reviewLink;
+      final checked = review == null
+          ? target
+          : await review(target, displayedText);
+      if (!_current(controller, revision, action) ||
+          checked == null ||
+          checked != target) {
+        return;
+      }
+      await callback(checked);
       if (_current(controller, revision, action)) {
         setState(() => _notice = null);
       }
@@ -1100,6 +1135,11 @@ class _MailMessageViewState extends State<MailMessageView> {
                                   onOpenLink: widget.onOpenApprovedLink == null
                                       ? null
                                       : _openLink,
+                                  onOpenLabelledLink:
+                                      widget.reviewLink == null ||
+                                          widget.onOpenApprovedLink == null
+                                      ? null
+                                      : _openLink,
                                   onLoadRemoteImages: html
                                       ? widget.onLoadRemoteImages
                                       : null,
@@ -1134,8 +1174,12 @@ class _MailMessageViewState extends State<MailMessageView> {
                                   onCopy: () => unawaited(_copy()),
                                   onLink: widget.onOpenApprovedLink == null
                                       ? null
-                                      : (target) =>
-                                            unawaited(_openLink(target)),
+                                      : (target) => unawaited(
+                                          _openLink(
+                                            target,
+                                            _selectionLinkLabel(target),
+                                          ),
+                                        ),
                                 ),
                           ],
                         ),

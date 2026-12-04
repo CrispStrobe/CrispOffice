@@ -20,6 +20,12 @@ Mohammed Asaad Asaad. The engine is also used by
 | **Mail, Tasks, and Calendar** | Connect accounts and work in dedicated views. Read, write, and sync capabilities depend on the provider. |
 | **Reports and automation** | Design band reports for PDF, XLSX, or DOCX export. Use the documented MCP bridge and supported macro subsets. |
 
+Web links in mail, Word documents, and PDFs are checked on the device before
+opening. In **Downloads → Link-safety data**, you can turn warnings on or off,
+install additional domain lists, update them, or remove them. The
+[shared Dart package and CLI](packages/crisp_link_safety) explain the built-in
+rules and starter list.
+
 ## Screenshots
 
 Captured from CrispOffice using sample documents.

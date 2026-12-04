@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:crisp_link_safety/crisp_link_safety.dart' show parseWebLink;
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import 'labels.dart';
@@ -1075,8 +1076,8 @@ Uri? approvedMailLink(String value) {
   }
   final uri = Uri.tryParse(value);
   if (uri == null || uri.userInfo.isNotEmpty) return null;
-  if ((uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty) {
-    return uri;
+  if (uri.scheme == 'https' || uri.scheme == 'http') {
+    return parseWebLink(value);
   }
   if (uri.scheme == 'mailto' && uri.path.isNotEmpty) return uri;
   return null;

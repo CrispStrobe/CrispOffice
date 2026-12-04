@@ -622,6 +622,85 @@ void main() {
     },
   );
 
+  testWidgets('rich review gets the label of the actual tapped anchor', (
+    tester,
+  ) async {
+    final target = Uri.parse('https://destination.example/action');
+    final controller = MailReaderController(
+      result: mailFixture(
+        html:
+            '<p><a href="$target">ordinary label</a></p>'
+            '<p><a href="$target">https://<b>displayed.example</b></a></p>',
+      ),
+    );
+    final policy = _Policy()..decision = MailResourceDecision.allow;
+    final labels = <String?>[];
+    final opened = <Uri>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          richHtml: true,
+          externalResources: policy,
+          reviewLink: (uri, label) async {
+            labels.add(label);
+            return label == 'ordinary label' ? uri : null;
+          },
+          onOpenApprovedLink: (uri) async => opened.add(uri),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.text('https://displayed.example', findRichText: true),
+    );
+    await tester.pumpAndSettle();
+    expect(labels, ['https://displayed.example']);
+    expect(opened, isEmpty);
+    final ordinary = tester.getRect(
+      find.text('ordinary label', findRichText: true),
+    );
+    await tester.tapAt(Offset(ordinary.left + 4, ordinary.center.dy));
+    await tester.pumpAndSettle();
+    expect(opened, [target]);
+    expect(policy.resources, 0);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
+  testWidgets('late review cannot launch after the read message changes', (
+    tester,
+  ) async {
+    final controller = MailReaderController(
+      result: mailFixture(
+        plainText: 'See https://destination.example/action.',
+        html: null,
+      ),
+    );
+    final policy = _Policy()..decision = MailResourceDecision.allow;
+    final pending = Completer<Uri?>();
+    final opened = <Uri>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageView(
+          controller: controller,
+          externalResources: policy,
+          reviewLink: (_, _) => pending.future,
+          onOpenApprovedLink: (uri) async => opened.add(uri),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('mail-link-0')));
+    await tester.pump();
+    expect(policy.links, 1);
+    controller.replaceResult(mailFixture(plainText: 'a new message'));
+    pending.complete(Uri.parse('https://destination.example/action'));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
   testWidgets(
     'late link approval cannot act on a replaced message or disposed view',
     (tester) async {
