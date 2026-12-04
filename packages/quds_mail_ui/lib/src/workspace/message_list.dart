@@ -1529,7 +1529,7 @@ class _MailMessageListState extends State<MailMessageList> {
                     },
                     child: visible.isEmpty
                         ? Center(
-                            child: Padding(
+                            child: SingleChildScrollView(
                               padding: const EdgeInsets.all(12),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
