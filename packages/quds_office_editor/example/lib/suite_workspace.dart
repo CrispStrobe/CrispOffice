@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:desktop_drop/desktop_drop.dart' as desktop;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -36,6 +37,7 @@ import 'studio_find_pane.dart';
 import 'studio_iso_image.dart';
 import 'studio_iso_image_dialog.dart';
 import 'studio_linguistic_analysis.dart';
+import 'studio_link_safety.dart';
 import 'studio_mail.dart';
 import 'studio_calendar_unavailable.dart'
     if (dart.library.io) 'studio_calendar.dart';
@@ -201,6 +203,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   SlideEditorController get _slides => _slidesController ??= _createSlides();
   PdfEditorController get _pdf =>
       _pdfController ??= (PdfEditorController.fromBytes(studioSamplePdf())
+        ..onOpenUri = (raw) {
+          unawaited(_openDocumentUri(raw));
+        }
         ..addListener(_rebuild));
   WmlDocument? _commentDraftDocument;
   final Map<int, _CommentReplyDraft> _commentReplyDrafts =
@@ -9887,17 +9892,82 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     _slides.selectShape(shape);
   }
 
-  void _openExternalLink(WmlHyperlink link) {
-    final String? target = link.url ?? link.file;
-    if (target == null || target.isEmpty) {
-      return;
+  Future<void> _openDocumentUri(String raw, {String? displayedText}) async {
+    try {
+      final parsed = Uri.tryParse(raw);
+      // Word and PDF support a compose action alongside web navigation.
+      final checked =
+          parsed != null &&
+              parsed.isScheme('mailto') &&
+              parsed.path.isNotEmpty &&
+              !raw.contains(RegExp(r'[\x00-\x1f\x7f]'))
+          ? parsed
+          : await LinkSafetyGuard.approve(
+              context,
+              raw,
+              displayedText: displayedText,
+              languageCode: _language.name,
+            );
+      if (mounted && checked != null) await launchStudioLink(checked);
+    } on Object {
+      if (mounted) {
+        _toast(
+          _t(
+            'Could not open the link.',
+            'Der Link konnte nicht geöffnet werden.',
+            'تعذّر فتح الرابط.',
+          ),
+        );
+      }
     }
-    if (Platform.isWindows) {
-      Process.start('cmd', <String>['/c', 'start', '', target]);
-    } else if (Platform.isMacOS) {
-      Process.start('open', <String>[target]);
-    } else {
-      Process.start('xdg-open', <String>[target]);
+  }
+
+  // In the Word model one anchor can contain several styled runs. The same
+  // URL can belong to other anchors with different labels in the document.
+  String? _wordLinkLabel(WmlHyperlink link) {
+    final label = StringBuffer();
+    for (final paragraph in _word.document.paragraphs) {
+      for (final inline in paragraph.inlines) {
+        if (inline is WmlRun && identical(inline.hyperlink, link)) {
+          if (label.length + inline.text.length > 8192) return null;
+          label.write(inline.text);
+        } else if (label.isNotEmpty) {
+          return label.toString();
+        }
+      }
+      if (label.isNotEmpty) return label.toString();
+    }
+    return null;
+  }
+
+  Future<void> _openExternalLink(WmlHyperlink link) async {
+    final url = link.url;
+    if (url != null && url.isNotEmpty) {
+      return _openDocumentUri(url, displayedText: _wordLinkLabel(link));
+    }
+    final file = link.file;
+    if (kIsWeb || file == null || file.isEmpty) return;
+    try {
+      final parsed = Uri.tryParse(file);
+      // Imported external relationships may store a web URL in the file field.
+      if (parsed != null &&
+          (parsed.isScheme('https') || parsed.isScheme('http'))) {
+        return _openDocumentUri(file, displayedText: _wordLinkLabel(link));
+      }
+      final local = parsed != null && parsed.isScheme('file')
+          ? parsed
+          : File(file).absolute.uri;
+      await launchStudioLink(local);
+    } on Object {
+      if (mounted) {
+        _toast(
+          _t(
+            'Could not open the file.',
+            'Die Datei konnte nicht geöffnet werden.',
+            'تعذّر فتح الملف.',
+          ),
+        );
+      }
     }
   }
 

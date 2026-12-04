@@ -7,6 +7,7 @@ import 'package:quds_mail_mime/quds_mail_mime.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_link_safety.dart';
 import 'studio_mail_archive_host.dart';
 import 'studio_mail_archive_directory_import.dart';
 import 'studio_mail_archive_restore.dart';
@@ -1725,9 +1726,8 @@ class _StudioMailArchiveDialogState extends State<StudioMailArchiveDialog> {
               ? const Center(child: CircularProgressIndicator())
               : _reader == null
               ? const SizedBox.shrink()
-              : MailMessageView(
+              : StudioGuardedMailView(
                   controller: _reader!,
-                  richHtml: true,
                   compact: compact,
                   textDirection: s.language == StudioLanguage.ar
                       ? TextDirection.rtl

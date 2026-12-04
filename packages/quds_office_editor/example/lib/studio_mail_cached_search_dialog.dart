@@ -7,6 +7,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_link_safety.dart';
 import 'studio_mail_cached_search.dart';
 import 'studio_mail_cached_search_refresh.dart';
 import 'studio_mail_cached_search_strings.dart';
@@ -1518,7 +1519,7 @@ class _StudioMailCachedSearchDialogState
         ),
         Expanded(
           child: reader != null
-              ? MailMessageView(controller: reader, richHtml: true)
+              ? StudioGuardedMailView(controller: reader)
               : SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: Text(

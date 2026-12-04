@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_link_safety.dart';
 import 'studio_mail_remote_images.dart';
 
 /// Handles explicitly loaded images in saved and provider-backed readers.
@@ -64,9 +65,8 @@ class _StudioMailRemoteMessageViewState
   }
 
   @override
-  Widget build(BuildContext context) => MailMessageView(
+  Widget build(BuildContext context) => StudioGuardedMailView(
     controller: widget.controller,
-    richHtml: true,
     onLoadRemoteImages: _pending == null ? _load : null,
     remoteImagesLoading: _pending != null,
   );
