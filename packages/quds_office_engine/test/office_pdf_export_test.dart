@@ -715,7 +715,7 @@ void main() {
     expect(PdfFile.open(bytes).displayList(0).error, isNull);
   });
 
-  test('unscaled native line chart markers snap to printer points', () {
+  test('unscaled native worksheet charts use the drawing margin', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
@@ -759,14 +759,14 @@ void main() {
       ),
     );
 
-    final pdf = PdfFile.open(
-      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    PdfFile printChart() => PdfFile.open(OfficePrint.workbook(book));
+    String pageContent(PdfFile pdf) => String.fromCharCodes(
+      pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!,
     );
-    final stream = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
-    expect(
-      String.fromCharCodes(stream),
-      matches(RegExp(r'1 J\n1 j\n[0-9. ]+ RG\n2 w\n')),
-    );
+    final pdf = printChart();
+    final content = pageContent(pdf);
+    expect(content, matches(RegExp(r'1 J\n1 j\n[0-9. ]+ RG\n2 w\n')));
     final marks = pdf.displayList(0).ops.whereType<PdfDrawImage>();
     expect(marks, hasLength(2));
     for (final mark in marks) {
@@ -774,6 +774,18 @@ void main() {
       expect(mark.x, closeTo(mark.x.round(), .001));
       expect(mark.y, closeTo(mark.y.round(), .001));
     }
+    final chartOrigin = RegExp(r'^1 0 0 1 [\d. ]+ cm$', multiLine: true);
+    final lineOrigin = chartOrigin.firstMatch(content)?.group(0);
+    expect(lineOrigin, isNotNull);
+    sheet.drawings.single.visual = OfficeVisual(
+      kind: OfficeVisualKind.chartPie,
+      chart: ChartDisplay(spreadsheetPieLayout: true),
+      points: OfficeVisual.sampleSeries(),
+    );
+    expect(
+      chartOrigin.firstMatch(pageContent(printChart()))?.group(0),
+      lineOrigin,
+    );
   });
 
   test('automatic fit includes visible unwrapped text past the last cell', () {

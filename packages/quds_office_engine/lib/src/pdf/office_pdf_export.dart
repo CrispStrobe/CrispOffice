@@ -7302,23 +7302,30 @@ abstract final class OfficePdfExport {
         for (final SmlDrawing drawing in sheet.drawings) {
           final native = nativeDrawings[drawing];
           if (native != null) {
-            // These native line charts use the drawing margin before the
-            // inner Calibri cell grid, including on continuation bands.
-            final nativeLineOrigin =
+            // These native charts use the drawing margin before the inner
+            // Calibri cell grid, including on continuation bands.
+            final nativeChartMargin =
                 promotesCalibriScreenGrid &&
                 nativeClipPaperHeight != null &&
                 area == null &&
                 !rtl &&
                 !showHeadings &&
                 !setup.centerHorizontally &&
-                !setup.centerVertically &&
+                !setup.centerVertically;
+            final nativeLineOrigin =
+                nativeChartMargin &&
                 drawing.visual.importedLineChart?.usesWorksheetLayout(
                       drawing.visual.chart,
                     ) ==
                     true;
+            final nativePieOrigin =
+                nativeChartMargin &&
+                drawing.visual.kind == OfficeVisualKind.chartPie &&
+                drawing.visual.chart.spreadsheetPieLayout;
             // The drawing clip follows the native chart margin.
             final inset =
                 nativeLineOrigin ||
+                    nativePieOrigin ||
                     projectScaledChartAnchors && drawing.visual.isChart
                 ? scale
                 : 0.0;
