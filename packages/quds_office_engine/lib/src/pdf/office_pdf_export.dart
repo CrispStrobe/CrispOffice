@@ -7004,6 +7004,24 @@ abstract final class OfficePdfExport {
                       shown.text.contains('/') &&
                       !shown.text.contains(' ') &&
                       !shown.text.contains('\n');
+                  // Excel fits plain Calibri notes on the inferred print
+                  // grid with one more point of trailing clearance.
+                  final fixedCalibriWrap =
+                      (promotesCalibriScreenGrid ||
+                          viewlessCalibriHeightCache) &&
+                      scale == 1 &&
+                      native &&
+                      wrap &&
+                      !rtl &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      textVertical == SmlVAlign.bottom &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r);
                   // A capped rich paragraph can wrap beyond its printed
                   // height. Keep the top inset while its final lines clip.
                   final leadingBlankOrigin =
@@ -7060,7 +7078,8 @@ abstract final class OfficePdfExport {
                             borderedArialWrap ||
                             narrowArialHeading ||
                             compactCalibriCaption ||
-                            unbrokenCalibriWrap
+                            unbrokenCalibriWrap ||
+                            fixedCalibriWrap
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,

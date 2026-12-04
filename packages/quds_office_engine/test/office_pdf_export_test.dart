@@ -9257,6 +9257,65 @@ void main() {
     }
   });
 
+  test('inferred Calibri print wraps text at the trailing inset', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    const label = 'One last word';
+    final metrics = FontMetrics(font: face, fontSizePoints: 11);
+    final labelWidth = label.runes.fold<int>(
+      0,
+      (width, cp) => width + metrics.characterWidth(cp).round(),
+    );
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = (SmlPageSetup()..importedWithoutPageSetup = true)
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(38),
+        automatic: false,
+      );
+    sheet.cellA1('A1')
+      ..value = label
+      ..wrapText = true;
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(family: 'Calibri', font: face)],
+    );
+    for (final hasView in [true, false]) {
+      final workbook = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final imported = workbook.firstSheet
+        ..hasImportedWorksheetView = hasView
+        ..importDefaultColumnWidth(baseCharacters: hasView ? 10 : null)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+          hasView ? 14.95 : 15,
+        );
+      imported.pageSetup!.importedWithoutPageSetup = true;
+      for (final (padding, expected) in [(4, 2), (5, 1)]) {
+        imported.setColumnWidth(0, (labelWidth + padding) * 4 / 3);
+        final pdf = PdfFile.open(OfficePrint.workbook(workbook, fonts: fonts));
+        final baselines = pdf.displayList(0).runs.map((run) => run.y).toSet();
+        expect(baselines, hasLength(expected));
+      }
+    }
+  });
+
   test('Carlito print grid uses a five-point inset for a final Arial line', () {
     final face = SfntFont.parse(
       File(
