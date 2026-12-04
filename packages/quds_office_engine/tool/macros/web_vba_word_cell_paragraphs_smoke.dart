@@ -214,7 +214,8 @@ String wordCellParagraphUntouched(
       name: [for (final node in _elements(root, name)) _xml(node)],
     'parts': {
       for (final part in package.parts)
-        if (part.uri != '/word/document.xml') part.uri: _untouchedPart(part),
+        if (part.uri != '/word/document.xml')
+          part.uri: _untouchedPart(package.getPart(part.uri)!),
     },
   });
 }
