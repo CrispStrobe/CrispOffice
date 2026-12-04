@@ -993,6 +993,27 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     expect(opened, ['large-4095']);
 
+    final list = find.byKey(const ValueKey('mail-list-rows'));
+    final scroll = tester.widget<ListView>(list).controller!;
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      _app(
+        _list(
+          items: List.generate(4096, row),
+          selectedId: 'large-4095',
+          onOpen: opened.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      scroll.offset,
+      0,
+      reason: 'Opening a row does not move the viewport.',
+    );
+    expect(_row('large-0'), findsOneWidget);
+
     final refreshed = List.generate(
       4096,
       (index) => row(index, subject: index == 4095 ? 'Archived' : 'Message'),
