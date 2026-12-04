@@ -606,8 +606,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
-  bool get _blocked =>
-      _busy ||
+  bool get _blocked => _busy || _workspaceBlocked;
+
+  bool get _workspaceBlocked =>
       _dialogOpen ||
       _navigating ||
       _routeRetired ||
@@ -620,9 +621,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _mailboxCapture != null &&
       !_needsRefresh &&
       !_showingUnverifiedFolder &&
-      !_dialogOpen &&
-      !_navigating &&
-      !_routeRetired &&
+      !_workspaceBlocked &&
       _outboxFolder == null;
 
   bool get _canSend => _capabilities.supports(MailCapability.send);
@@ -2941,11 +2940,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           _accountEpoch != accountEpoch ||
           _mailbox?.id != mailbox ||
           _needsRefresh ||
-          _navigating ||
-          _routeRetired ||
-          _dialogOpen ||
+          _workspaceBlocked ||
           _outboxFolder != null ||
-          (_blocked && !identical(_foregroundHeaderRefresh, refresh))) {
+          (_busy && !identical(_foregroundHeaderRefresh, refresh))) {
         return null;
       }
       return _headers
