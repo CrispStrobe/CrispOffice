@@ -172,6 +172,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.closeInboxTab = false,
     this.inboxActive = true,
     this.unifiedInboxSource,
+    this.unifiedInboxScheduler,
     this.claimWorkspaceAccount,
     this.workspaceAccountHeader,
   }) : cloudService = null,
@@ -204,6 +205,7 @@ class StudioMailEwsDialog extends StatefulWidget {
     this.closeInboxTab = false,
     this.inboxActive = true,
     this.unifiedInboxSource,
+    this.unifiedInboxScheduler,
     this.claimWorkspaceAccount,
     this.workspaceAccountHeader,
   }) : autoConnectSaved = false,
@@ -214,6 +216,7 @@ class StudioMailEwsDialog extends StatefulWidget {
   final bool closeInboxTab;
   final bool inboxActive;
   final StudioMailUnifiedInboxSource? unifiedInboxSource;
+  final StudioMailUnifiedInboxScheduler? unifiedInboxScheduler;
 
   /// Reserves the exact account before creating a provider or authenticating.
   final bool Function(StudioMailDraftAccount)? claimWorkspaceAccount;
@@ -1357,6 +1360,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             inbox.id,
             label: sender,
             refresh: () => _pollInbox(fromUnified: true),
+            scheduledRefresh: () async {
+              if (_pollMinutes != 0) await _pollInbox(fromUnified: true);
+            },
             store: _mailboxCapture?.store,
           );
           source.update(inbox.id, page.messages, hasOlder: page.next != null);
@@ -2587,7 +2593,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     _mailPollTimer = minutes == 0
         ? null
         : Timer.periodic(Duration(minutes: minutes), (_) {
-            unawaited(_pollInbox());
+            final source = widget.unifiedInboxSource;
+            if (source == null ||
+                widget.unifiedInboxScheduler?.schedule(source) != true) {
+              unawaited(_pollInbox());
+            }
           });
   }
 

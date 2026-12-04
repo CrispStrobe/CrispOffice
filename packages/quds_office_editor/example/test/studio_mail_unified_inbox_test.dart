@@ -65,6 +65,57 @@ MailHeaderRecord _header(
 T _value<T>(MailResult<T> result) => (result as MailSuccess<T>).value;
 
 void main() {
+  test(
+    'aggregate scheduler serializes checks and drops obsolete queued work',
+    () async {
+      var active = true;
+      final schedule = StudioMailUnifiedInboxScheduler(isActive: () => active);
+      final first = StudioMailUnifiedInboxSource();
+      final second = StudioMailUnifiedInboxSource();
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      final work = _inbox('work');
+      final home = _inbox('home');
+      final gate = Completer<void>();
+      final started = <String>[];
+      first.attach(
+        work,
+        label: 'Work',
+        store: null,
+        refresh: () async {},
+        scheduledRefresh: () async {
+          started.add('work');
+          await gate.future;
+        },
+      );
+      second.attach(
+        home,
+        label: 'Home',
+        store: null,
+        refresh: () async {},
+        scheduledRefresh: () async => started.add('home'),
+      );
+      expect(schedule.schedule(first), isTrue);
+      expect(schedule.schedule(first), isTrue);
+      expect(schedule.schedule(second), isTrue);
+      final obsoleteManual = schedule.runManual(
+        () async => started.add('obsolete'),
+      );
+      expect(started, ['work']);
+      active = false;
+      schedule.cancelPending();
+      expect(schedule.schedule(second), isFalse);
+      active = true;
+      gate.complete();
+      await obsoleteManual;
+      expect(started, ['work']);
+
+      expect(schedule.schedule(second), isTrue);
+      await schedule.runManual(() async => started.add('manual'));
+      expect(started, ['work', 'home', 'manual']);
+    },
+  );
+
   testWidgets(
     'uses SQLite continuations before releasing another account’s older rows',
     (tester) async {

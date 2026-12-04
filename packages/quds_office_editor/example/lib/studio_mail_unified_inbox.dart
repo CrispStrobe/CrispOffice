@@ -7,10 +7,60 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'credentials/utils/async_lock.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_message_view.dart';
 import 'studio_mail_reader_labels.dart';
 import 'studio_strings.dart';
+
+/// Serializes aggregate checks while preserving each connected account's timer.
+class StudioMailUnifiedInboxScheduler {
+  StudioMailUnifiedInboxScheduler({required this.isActive});
+
+  final bool Function() isActive;
+  final _lock = AsyncLock();
+  final _scheduled = <StudioMailUnifiedInboxSource>{};
+  int _visibility = 0;
+
+  void cancelPending() => _visibility++;
+
+  /// Returns true when the active aggregate takes responsibility for this tick.
+  bool schedule(StudioMailUnifiedInboxSource source) {
+    if (!isActive()) return false;
+    final connection = source._connection;
+    final check = source._scheduledRefresh;
+    if (connection == null || check == null || !_scheduled.add(source)) {
+      return true;
+    }
+    final visibility = _visibility;
+    unawaited(
+      _lock.synchronized(() async {
+        try {
+          if (visibility != _visibility ||
+              !isActive() ||
+              source._connection != connection) {
+            return;
+          }
+          try {
+            await check();
+          } on Object {
+            if (source._connection == connection) source.failed();
+          }
+        } finally {
+          _scheduled.remove(source);
+        }
+      }),
+    );
+    return true;
+  }
+
+  Future<void> runManual(Future<void> Function() action) {
+    final visibility = _visibility;
+    return _lock.synchronized(() async {
+      if (visibility == _visibility && isActive()) await action();
+    });
+  }
+}
 
 class StudioMailUnifiedInboxSource extends ChangeNotifier {
   StudioMailUnifiedInboxSource();
@@ -37,6 +87,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   Future<MailMessage?> Function(MailHeaderRecord)? _offlineMessage;
   String? _label;
   Future<void> Function()? _refresh;
+  Future<void> Function()? _scheduledRefresh;
   StudioMailMailboxStore? _store;
   Object? _connection;
   List<MailHeaderRecord> _headers = const [];
@@ -78,6 +129,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     MailMailboxId inbox, {
     required String label,
     required Future<void> Function() refresh,
+    Future<void> Function()? scheduledRefresh,
     required StudioMailMailboxStore? store,
   }) {
     _connection = Object();
@@ -85,6 +137,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _account = inbox.account;
     _label = label;
     _refresh = refresh;
+    _scheduledRefresh = scheduledRefresh;
     _store = store;
     _headers = const [];
     _liveIds.clear();
@@ -103,6 +156,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _offlineMessage = null;
     _label = null;
     _refresh = null;
+    _scheduledRefresh = null;
     _store = null;
     _headers = const [];
     _liveIds.clear();
@@ -317,12 +371,14 @@ class StudioMailUnifiedInbox extends StatefulWidget {
     required this.accountMenu,
     required this.active,
     this.loadOfflineAccounts,
+    this.scheduler,
   });
 
   final StudioStrings strings;
   final List<StudioMailUnifiedInboxEntry> accounts;
   final Widget accountMenu;
   final bool active;
+  final StudioMailUnifiedInboxScheduler? scheduler;
   final Future<List<StudioMailUnifiedInboxEntry>> Function()?
   loadOfflineAccounts;
 
@@ -538,13 +594,22 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
         if (source._refresh != null)
           if (source._connection case final connection?) (source, connection),
     ];
-    setState(() => _refreshing = true);
-    try {
+    Future<void> run() async {
       for (final (source, connection) in sources) {
         if (!mounted || !widget.active) break;
         if (_sources.contains(source) && source._connection == connection) {
           await source.refresh();
         }
+      }
+    }
+
+    setState(() => _refreshing = true);
+    try {
+      final scheduler = widget.scheduler;
+      if (scheduler == null) {
+        await run();
+      } else {
+        await scheduler.runManual(run);
       }
     } finally {
       if (mounted) setState(() => _refreshing = false);

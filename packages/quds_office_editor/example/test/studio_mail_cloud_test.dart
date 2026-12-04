@@ -17,6 +17,7 @@ import 'package:quds_office_studio/studio_mail_native.dart';
 import 'package:quds_office_studio/studio_mail_strings.dart';
 import 'package:quds_office_studio/studio_mail_workspace_strings.dart';
 import 'package:quds_office_studio/studio_strings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quds_office_studio/studio_mail_archive_action.dart';
 import 'package:quds_office_studio/studio_mail_archive_folder_action.dart';
 import 'package:quds_office_studio/studio_mail_archive_strings.dart';
@@ -438,6 +439,7 @@ void main() {
   testWidgets(
     'cloud Inbox tabs retain independent OAuth sessions and readers',
     (tester) async {
+      SharedPreferences.setMockInitialValues({});
       final gmail = _Harness();
       final extraGmail = _Harness();
       final graph = _Harness()
@@ -555,6 +557,31 @@ void main() {
       await tap(_field('studio-mail-account-menu'));
       await tap(_field('studio-mail-unified-inbox-menu'));
       expect(find.text('Cloud message'), findsNWidgets(2));
+      final scheduledGmail = gmail.provider!.headerLimits.length;
+      final scheduledGraph = graph.provider!.headerLimits.length;
+      final scheduledPage = Completer<MailResult<MailHeaderPage>>();
+      gmail.provider!.headerGate = scheduledPage;
+      await tester.pump(const Duration(minutes: 5));
+      await _pump(tester);
+      expect(gmail.provider!.headerLimits.length, scheduledGmail + 1);
+      expect(graph.provider!.headerLimits.length, scheduledGraph);
+      scheduledPage.complete(
+        MailSuccess(
+          MailHeaderPage(
+            messages: [
+              MailHeaderRecord(
+                id: MailMessageId('cloud-message'),
+                remote: gmail.provider!.identity('remote-message'),
+                envelope: MailEnvelope(subject: 'Scheduled Gmail subject'),
+              ),
+            ],
+          ),
+        ),
+      );
+      gmail.provider!.headerGate = null;
+      await _pump(tester);
+      expect(graph.provider!.headerLimits.length, scheduledGraph + 1);
+      expect(find.text('Scheduled Gmail subject'), findsOneWidget);
       final gmailPageCount = gmail.provider!.headerLimits.length;
       final graphPageCount = graph.provider!.headerLimits.length;
       gmail.provider!.headerPage = (mailbox, cursor) {

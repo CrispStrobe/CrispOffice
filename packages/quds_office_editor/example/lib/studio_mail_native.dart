@@ -176,6 +176,7 @@ class StudioMailDialog extends StatefulWidget {
     this.inboxPane = false,
     this.inboxPaneActive = true,
     this.unifiedInboxSource,
+    this.unifiedInboxScheduler,
     this.inboxPaneGeneration = 0,
     this.workspaceKeychainRevision = 0,
     this.claimWorkspaceAccount,
@@ -227,6 +228,7 @@ class StudioMailDialog extends StatefulWidget {
   final bool inboxPane;
   final bool inboxPaneActive;
   final StudioMailUnifiedInboxSource? unifiedInboxSource;
+  final StudioMailUnifiedInboxScheduler? unifiedInboxScheduler;
   final int inboxPaneGeneration;
   final int workspaceKeychainRevision;
   final bool Function(StudioMailDraftAccount)? claimWorkspaceAccount;
@@ -295,6 +297,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   late _ProviderInbox _activeInbox = _primaryInbox;
   int _inboxActivation = 0;
   bool _unifiedInboxVisible = false;
+  late final _unifiedScheduler = StudioMailUnifiedInboxScheduler(
+    isActive: () => mounted && widget.inboxPaneActive && _unifiedInboxVisible,
+  );
   bool _unifiedInboxOpened = false;
   final _offlineUnifiedCache = StudioMailOfflineInboxCache();
 
@@ -2008,6 +2013,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             id,
             label: account.email,
             refresh: () => _pollInbox(manual: true, fromUnified: true),
+            scheduledRefresh: () async {
+              if (_pollMinutes != 0) await _pollInbox(fromUnified: true);
+            },
             store: mailboxStore,
           );
           source.update(id, headers, hasOlder: page.next != null);
@@ -5175,7 +5183,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _mailPollTimer = minutes == 0
         ? null
         : Timer.periodic(Duration(minutes: minutes), (_) {
-            unawaited(_pollInbox());
+            final source = _unifiedSource;
+            final scheduler = _inboxTabs
+                ? _unifiedScheduler
+                : widget.unifiedInboxScheduler;
+            if (source == null || scheduler?.schedule(source) != true) {
+              unawaited(_pollInbox());
+            }
           });
   }
 
@@ -5228,7 +5242,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         MailMessageFetchStage.checkingInbox,
         () => reader.fetchHeaders(inbox, limit: _pageSize),
       );
-      if (_currentSession(client, generation)) {
+      if (!fromUnified && _currentSession(client, generation)) {
         unawaited(_expireMailSnapshots(client, account, generation));
       }
       if (!_currentSession(client, generation)) return;
@@ -6005,6 +6019,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     if (_activeInbox == inbox && !_unifiedInboxVisible) return;
     widget.registerNewItem?.call(null);
     setState(() {
+      if (_unifiedInboxVisible) _unifiedScheduler.cancelPending();
       _unifiedInboxVisible = false;
       _activeInbox = inbox;
       inbox.deferred = false;
@@ -6037,6 +6052,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       } else {
         _extraInboxes.add(inbox);
       }
+      if (_unifiedInboxVisible) _unifiedScheduler.cancelPending();
       _unifiedInboxVisible = false;
       _activeInbox = inbox;
       _inboxActivation++;
@@ -6076,6 +6092,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         inboxPane: true,
         inboxPaneActive: active,
         unifiedInboxSource: inbox.unifiedSource,
+        unifiedInboxScheduler: _unifiedScheduler,
         inboxPaneGeneration: _inboxActivation,
         workspaceKeychainRevision: _workspaceKeychainRevision,
         claimWorkspaceAccount: claim,
@@ -6109,6 +6126,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         closeInboxTab: extra,
         inboxActive: active,
         unifiedInboxSource: inbox.unifiedSource,
+        unifiedInboxScheduler: _unifiedScheduler,
         claimWorkspaceAccount: claim,
         onClose: close,
         onAccountNavigation: _openSavedInbox,
@@ -6132,6 +6150,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       closeInboxTab: extra,
       inboxActive: active,
       unifiedInboxSource: inbox.unifiedSource,
+      unifiedInboxScheduler: _unifiedScheduler,
       claimWorkspaceAccount: claim,
       onClose: close,
       onAccountNavigation: _openSavedInbox,
@@ -6500,7 +6519,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                         enabled: _unifiedInboxVisible,
                         child: _unifiedInboxOpened
                             ? StudioMailUnifiedInbox(
-                                active: _unifiedInboxVisible,
+                                active:
+                                    widget.inboxPaneActive &&
+                                    _unifiedInboxVisible,
+                                scheduler: _unifiedScheduler,
                                 strings: widget.strings,
                                 accountMenu: _workspaceAccountMenu(''),
                                 loadOfflineAccounts: _localAccounts == null
