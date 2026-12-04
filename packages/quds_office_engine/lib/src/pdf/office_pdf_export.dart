@@ -6338,11 +6338,14 @@ abstract final class OfficePdfExport {
                       !splitLabel &&
                       native15PointCalibriGrid &&
                       runX + paintedWidth > inkRight;
+                  // A continued label also needs printer advances when
+                  // only its leading glyphs cross the page boundary.
                   final clippedCalibriBand =
+                      (anchor < firstCol && runX < printedLeft) ||
                       (oversizedNativeBand ||
-                          anchor < firstCol ||
-                          nativeCenteredCalibriCell && splitLabel) &&
-                      runX + paintedWidth > printedLeft + printedWidth;
+                              anchor < firstCol ||
+                              nativeCenteredCalibriCell && splitLabel) &&
+                          runX + paintedWidth > printedLeft + printedWidth;
                   final quantizeClippedCalibriAdvances =
                       nativePlain &&
                       !rtl &&

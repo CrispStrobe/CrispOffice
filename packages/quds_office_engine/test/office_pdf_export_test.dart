@@ -8929,6 +8929,48 @@ void main() {
     });
   }
 
+  test('Calibri overflow keeps subpoint advances on its final print band', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 160)
+      ..setColumnWidth(1, 160)
+      ..importManualPageBreak(1, rows: false)
+      ..cellA1('A1').value = 'A' * 30
+      ..cellA1('B2').value = 'End';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    final continuedGlyphs = pdf
+        .displayList(1)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.text == 'A');
+    expect(continuedGlyphs.length, greaterThan(10));
+    expect(
+      continuedGlyphs.elementAt(10).x - continuedGlyphs.first.x,
+      closeTo(70.004, .001),
+    );
+  });
+
   test('styled blank Aptos grid rows keep the normal print height', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
