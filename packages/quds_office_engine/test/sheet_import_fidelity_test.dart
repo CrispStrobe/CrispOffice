@@ -443,6 +443,11 @@ void main() {
     expect(layout.slices.last.point.color, '112233');
     expect(layout.legend, hasLength(2));
     expect(layout.legend.first.y, greaterThan(layout.cy + layout.radius));
+    final firstEntry = layout.legend.first;
+    expect(
+      layout.legend.last.x - firstEntry.x - firstEntry.width,
+      closeTo(layout.legendSize, .001),
+    );
 
     final pdf = PdfFile.open(OfficePrint.workbook(reopened));
     final content = [

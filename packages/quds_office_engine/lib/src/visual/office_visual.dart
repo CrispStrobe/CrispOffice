@@ -686,6 +686,7 @@ class OfficePieLayout {
         vertical: side,
         keyWidth: nativeBottom ? 13 : 14,
         spreadsheetBottom: nativeBottom,
+        singleRowGap: nativeBottom ? chart.legendSize ?? 8 : 0,
       );
       legendSize = grid.fontSize;
       legendRowHeight = grid.rowHeight;
