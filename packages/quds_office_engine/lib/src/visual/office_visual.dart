@@ -253,6 +253,7 @@ class ChartDisplay {
     this.legendPos = ChartLegendPos.bottom,
     this.titleSize,
     this.titleBold = true,
+    this.titleOverlay = false,
     this.titleFamily,
     this.legendSize,
     this.legendFamily,
@@ -294,6 +295,9 @@ class ChartDisplay {
 
   /// Weight specified by the native chart title.
   bool titleBold;
+
+  /// Authored title overlay. Null uses the spreadsheet default.
+  bool? titleOverlay;
 
   /// Font specified by the native chart title.
   String? titleFamily;
@@ -345,6 +349,7 @@ class ChartDisplay {
     legendPos: legendPos,
     titleSize: titleSize,
     titleBold: titleBold,
+    titleOverlay: titleOverlay,
     titleFamily: titleFamily,
     legendSize: legendSize,
     legendFamily: legendFamily,
@@ -579,7 +584,11 @@ class OfficePieLayout {
       } else if (nativeBottom) {
         // The pie fits within its plot after the title, legend and room for
         // outside data labels have been reserved.
-        top = titleSize * titleLines.length + legendSize * 2.5545;
+        // A title that overlays the plot does not consume title height.
+        // Excel still leaves a top margin proportional to the legend font.
+        top = chart.titleOverlay != false && titleLines.isNotEmpty
+            ? legendSize * 1.2571
+            : titleSize * titleLines.length + legendSize * 2.5545;
         bottom = legendY - legendSize * 1.107;
         plotFill = .4375;
         plotPadding = 0;

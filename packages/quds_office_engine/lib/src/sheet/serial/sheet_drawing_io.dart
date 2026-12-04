@@ -774,7 +774,15 @@ abstract final class SheetDrawingIo {
     final pie = chart?.firstChild('plotArea')?.firstChild('pieChart');
     final series = pie?.firstChild('ser');
     if (series == null) return;
-    _applyTitleStyle(chart?.firstChild('title'), visual.chart);
+    final title = chart?.firstChild('title');
+    _applyTitleStyle(title, visual.chart);
+    if (title != null) {
+      final overlay = title.firstChild('overlay');
+      final value = overlay?.getAttribute('val');
+      visual.chart.titleOverlay = overlay == null
+          ? null
+          : value != '0' && value != 'false';
+    }
     _applyLegendStyle(chart, visual.chart);
     final labels = series.firstChild('dLbls') ?? pie?.firstChild('dLbls');
     final labelStyle = labels

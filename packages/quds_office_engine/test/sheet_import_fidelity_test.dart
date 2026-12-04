@@ -315,6 +315,48 @@ void main() {
     expect(content, contains('75%'));
   });
 
+  test('XLSX pie titles preserve the overlay and automatic plot layout', () {
+    for (final (overlay, titleSetting) in [
+      (null, ''),
+      (true, '<c:overlay val="1"/>'),
+      (false, '<c:overlay val="0"/>'),
+    ]) {
+      final workbook = _openChart(
+        '',
+        cat: '',
+        chartXml:
+            '''
+<c:chartSpace xmlns:c="${OfficeNamespaces.c}" xmlns:a="${OfficeNamespaces.a}">
+<c:chart>
+<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>
+<a:r><a:rPr sz="1800"/><a:t>Distribution</a:t></a:r>
+</a:p></c:rich></c:tx>$titleSetting</c:title>
+<c:plotArea><c:pieChart><c:ser>
+<c:dLbls><c:dLblPos val="bestFit"/><c:showPercent val="1"/></c:dLbls>
+<c:cat><c:strLit><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="1"><c:v>South</c:v></c:pt></c:strLit></c:cat>
+<c:val><c:numLit><c:pt idx="0"><c:v>25</c:v></c:pt><c:pt idx="1"><c:v>75</c:v></c:pt></c:numLit></c:val>
+</c:ser></c:pieChart></c:plotArea>
+<c:legend><c:legendPos val="b"/><c:txPr><a:bodyPr/><a:lstStyle/>
+<a:p><a:pPr><a:defRPr sz="1000"/></a:pPr></a:p></c:txPr>
+<c:overlay val="0"/></c:legend></c:chart></c:chartSpace>''',
+      );
+      final visual = workbook.firstSheet.drawings.single.visual;
+      expect(visual.chart.titleOverlay, overlay);
+      final layout = OfficePieLayout(visual, 546, 308);
+      expect(layout.cy, closeTo(overlay == false ? 157.446 : 141.959, .01));
+      expect(layout.radius, closeTo(overlay == false ? 99.662 : 113.214, .01));
+
+      visual.title = 'Updated distribution';
+      final reopened = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(workbook),
+      );
+      final updated = reopened.firstSheet.drawings.single.visual;
+      expect(updated.title, 'Updated distribution');
+      expect(updated.chart.titleOverlay, overlay);
+      expect(updated.chart.spreadsheetPieLayout, isTrue);
+    }
+  });
+
   test('automatic XLSX bottom legends reserve the fitted number of rows', () {
     final visual = OfficeVisual(
       kind: OfficeVisualKind.chartPie,

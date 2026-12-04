@@ -434,9 +434,7 @@ abstract final class DrawingmlCharts {
       final bool asLine =
           kind == ChartKind.combo && s < lines.length && lines[s];
       final bool sec = s < secondary.length && secondary[s];
-      final String ax = sec
-          ? '<c:axId val="100"/><c:axId val="400"/>'
-          : '';
+      final String ax = sec ? '<c:axId val="100"/><c:axId val="400"/>' : '';
       final String one =
           '<c:ser><c:idx val="$s"/><c:order val="$s"/>'
           '<c:tx><c:v>${OfficeMarkup.escape(row.name)}</c:v></c:tx>'
@@ -453,6 +451,11 @@ abstract final class DrawingmlCharts {
     final String lang = rtl ? 'ar-SA' : 'en-US';
     final String algn = rtl ? 'r' : 'l';
     final bool showTitle = view.showTitle && title.trim().isNotEmpty;
+    final String titleOverlay = switch (view.titleOverlay) {
+      true => '<c:overlay val="1"/>',
+      false => '<c:overlay val="0"/>',
+      null => '',
+    };
     final String titleXml = showTitle
         ? '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>'
               '<a:p><a:pPr algn="$algn"${rtl ? ' rtl="1"' : ''}/><a:r>'
@@ -460,7 +463,7 @@ abstract final class DrawingmlCharts {
               '<a:solidFill><a:srgbClr val="${OfficeMarkup.srgb(titleColor)}"/></a:solidFill>'
               '<a:cs typeface="Arial"/></a:rPr>'
               '<a:t>${OfficeMarkup.escape(title)}</a:t></a:r></a:p>'
-              '</c:rich></c:tx><c:overlay val="0"/></c:title>'
+              '</c:rich></c:tx>$titleOverlay</c:title>'
         : '';
 
     final int showVal = view.showDataLabels && !view.showPercent ? 1 : 0;
@@ -471,7 +474,8 @@ abstract final class DrawingmlCharts {
         ? 1
         : 0;
     final String dLbls =
-        '<c:dLbls><c:showLegendKey val="0"/><c:showVal val="$showVal"/>'
+        '<c:dLbls>${view.spreadsheetPieLayout ? '<c:dLblPos val="bestFit"/>' : ''}'
+        '<c:showLegendKey val="0"/><c:showVal val="$showVal"/>'
         '<c:showCatName val="0"/><c:showSerName val="0"/>'
         '<c:showPercent val="$showPct"/><c:showBubbleSize val="0"/>'
         '<c:showLeaderLines val="1"/></c:dLbls>';
@@ -512,9 +516,7 @@ abstract final class DrawingmlCharts {
         '<c:doughnutChart><c:varyColors val="0"/>$serXml$dLbls'
             '<c:firstSliceAng val="$slice"/><c:holeSize val="$hole"/>'
             '</c:doughnutChart>',
-      ChartKind.bar ||
-      ChartKind.stackedBar ||
-      ChartKind.percentStackedBar =>
+      ChartKind.bar || ChartKind.stackedBar || ChartKind.percentStackedBar =>
         '<c:$barTag><c:barDir val="${horizontal ? 'bar' : 'col'}"/>'
             '<c:grouping val="$grouping"/>'
             '<c:varyColors val="0"/>$serXml$dLbls'
