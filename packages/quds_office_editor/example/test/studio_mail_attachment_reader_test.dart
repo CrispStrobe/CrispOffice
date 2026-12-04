@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,12 +13,15 @@ import 'package:quds_office_engine/quds_office_engine.dart'
     show PdfCanvas, PdfDocument, PdfPage;
 import 'package:quds_office_studio/studio_mail_message_view.dart';
 import 'package:quds_office_studio/studio_mail_received_attachment_files.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   for (final html in [false, true]) {
     testWidgets('click opens a safe ${html ? 'HTML' : 'plain text'} email link', (
       tester,
     ) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.runAsync(LinkSafetyController.instance.load);
       const url = 'https://example.invalid/path?q=one';
       const launcher = MethodChannel('plugins.flutter.io/url_launcher');
       final launched = <String>[];

@@ -696,7 +696,7 @@ final class _Projection {
       add(value.substring(start, match.start));
       add(candidate, link: target);
       start = match.start + candidate.length;
-      if (++added >= budget.maxHtmlNodes) break;
+      if (++added >= 256 || added >= budget.maxHtmlNodes) break;
     }
     add(value.substring(start));
   }

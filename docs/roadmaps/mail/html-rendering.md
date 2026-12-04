@@ -59,9 +59,13 @@ Safe `<style>` blocks are retained when they contain no external resource.
 
 ## Interaction
 
-- Clicking an allowed link in formatted or plain text mail opens the system
-  browser or mail handler through the same Studio approval path. Recognized
-  plain-text addresses retain the original text for selection and copying.
+- Web links in connected mail, saved mail and cached readers go through Studio's
+  offline link checker. For a mismatched anchor, the warning shows the displayed
+  hostname and the destination hostname. Cancel leaves the link unopened.
+  Open anyway passes the checked URI to the system browser. The checker uses
+  local rules and datasets available under Downloads → Link-safety data.
+  Mailto links use the system mail handler. Recognized plain-text addresses
+  retain the original text for selection and copying.
 - Inline CID images render from validated static PNG/JPEG bytes.
 - Explicitly loaded remote images appear at the original image position.
   A failed placeholder shows a bounded reason and offers to retry that image.

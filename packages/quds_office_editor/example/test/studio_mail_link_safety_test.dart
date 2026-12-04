@@ -3,10 +3,11 @@ import 'dart:typed_data';
 import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
-import 'package:quds_office_studio/studio_link_safety.dart';
+import 'package:quds_office_studio/studio_mail_message_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -30,14 +31,18 @@ void main() {
         ),
       );
       final opened = <Uri>[];
+      const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(launcher, (call) async {
+        expect(call.method, 'launch');
+        final url = (call.arguments as Map)['url'] as String;
+        opened.add(Uri.parse(url));
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(
-            body: StudioGuardedMailView(
-              controller: controller,
-              openLink: (uri) async => opened.add(uri),
-            ),
-          ),
+          home: Scaffold(body: StudioMailMessageView(controller: controller)),
         ),
       );
       await tester.pumpAndSettle();
@@ -52,6 +57,7 @@ void main() {
       await tester.tapAt(paragraph.localToGlobal(glyph.center));
       await tester.pumpAndSettle();
       expect(find.text('Check this link'), findsOneWidget);
+      expect(find.text('billing.example'), findsOneWidget);
       expect(find.text('checkout.example'), findsOneWidget);
       expect(opened, isEmpty);
       await tester.tap(find.text('Cancel'));
