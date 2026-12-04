@@ -45,6 +45,28 @@ void main() {
     },
   );
 
+  test('the sole untagged localized base style supplies the Normal font', () {
+    final source =
+        '''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><name val="Arial"/><sz val="10"/></font>
+    <font><name val="Calibri"/><sz val="11"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="1"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Standard" xfId="0"/></cellStyles>
+</styleSheet>''';
+    final font = SmlStyleSheet.parse(source).normalFont!;
+    expect(font.family, 'Calibri');
+    expect(font.sizePoints, 11);
+    final tagged = source.replaceFirst(
+      'name="Standard"',
+      'name="Standard" builtinId="1"',
+    );
+    expect(SmlStyleSheet.parse(tagged).normalFont, isNull);
+  });
+
   test('theme Latin font takes precedence over the cached font name', () {
     final package = _native();
     final source = package

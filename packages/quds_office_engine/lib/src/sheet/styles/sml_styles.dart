@@ -178,6 +178,10 @@ class SmlStyleSheet {
     final styles = root
         .firstChild('cellStyles', namespaceUri: root.namespaceUri)
         ?.childrenNamed('cellStyle', namespaceUri: root.namespaceUri);
+    final xfs = root
+        .firstChild('cellStyleXfs', namespaceUri: root.namespaceUri)
+        ?.childrenNamed('xf', namespaceUri: root.namespaceUri)
+        .toList();
     final implicitNormal = styles == null || styles.isEmpty;
     int? xfId;
     if (implicitNormal) {
@@ -199,15 +203,18 @@ class SmlStyleSheet {
                       _attribute(style, 'name') == 'Normal',
                 )
                 .toList();
-      if (normal.length != 1) return null;
-      xfId = int.tryParse(
-        normal.single.getAttribute('xfId', namespaceUri: '') ?? '',
-      );
+      if (normal.length == 1) {
+        xfId = int.tryParse(_attribute(normal.single, 'xfId') ?? '');
+      } else if (normal.isEmpty &&
+          styles.length == 1 &&
+          xfs?.length == 1 &&
+          _attribute(styles.single, 'builtinId') == null &&
+          int.tryParse(_attribute(styles.single, 'xfId') ?? '') == 0) {
+        // Some producers emit only the default base style and omit its
+        // built-in ID. Its localized name does not change that identity.
+        xfId = 0;
+      }
     }
-    final xfs = root
-        .firstChild('cellStyleXfs', namespaceUri: root.namespaceUri)
-        ?.childrenNamed('xf', namespaceUri: root.namespaceUri)
-        .toList();
     if (xfId == null || xfs == null || xfId < 0 || xfId >= xfs.length) {
       return null;
     }
