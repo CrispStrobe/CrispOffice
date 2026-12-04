@@ -972,12 +972,14 @@ class OfficeLineChart {
     this.axisLabelFamily,
     List<double?> lineWidths = const [],
     List<double?> markerSizes = const [],
+    List<int> nativeSeriesIndices = const [],
   }) : categories = List.unmodifiable(categories),
        series = List.unmodifiable(series),
        labelFormats = List.unmodifiable(labelFormats),
        labelStyles = List.unmodifiable(labelStyles),
        lineWidths = List.unmodifiable(lineWidths),
-       markerSizes = List.unmodifiable(markerSizes);
+       markerSizes = List.unmodifiable(markerSizes),
+       nativeSeriesIndices = List.unmodifiable(nativeSeriesIndices);
 
   /// Shared category axis, including slots with missing values.
   final List<String> categories;
@@ -1022,6 +1024,9 @@ class OfficeLineChart {
   final List<double?> lineWidths;
   final List<double?> markerSizes;
 
+  /// Indices of the projected series in the preserved native chart part.
+  final List<int> nativeSeriesIndices;
+
   double lineWidth(int seriesIndex, double fallback) =>
       lineWidths.elementAtOrNull(seriesIndex) ?? fallback;
 
@@ -1047,6 +1052,7 @@ class OfficeLineChart {
     axisLabelFamily: axisLabelFamily,
     lineWidths: lineWidths,
     markerSizes: markerSizes,
+    nativeSeriesIndices: nativeSeriesIndices,
   );
 
   /// A formatted label, or an empty string when its series has labels disabled.

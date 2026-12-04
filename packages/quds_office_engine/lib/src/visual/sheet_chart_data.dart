@@ -1,6 +1,7 @@
 import '../builders/office_markup.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_workbook.dart';
+import '../sheet/serial/sheet_drawing_io.dart';
 import 'office_visual.dart';
 
 /// Builds chart points from a worksheet range, evaluating formulas.
@@ -101,6 +102,13 @@ abstract final class SheetChartData {
     SmlWorksheet sheet,
     SmlDrawing drawing,
   ) {
+    SheetDrawingIo.refreshSecondaryLineSeries(
+      book,
+      sheet,
+      drawing,
+      (source, ref) =>
+          source.cellOrNull(ref) == null ? null : _number(book, source, ref),
+    );
     final String? fromA1 = drawing.sourceFromA1;
     final String? toA1 = drawing.sourceToA1;
     if (fromA1 == null || toA1 == null || !drawing.visual.isChart) {
@@ -144,6 +152,7 @@ abstract final class SheetChartData {
     final imported = drawing.visual.importedLineChart;
     if (imported == null ||
         imported.series.isEmpty ||
+        (imported.nativeSeriesIndices.firstOrNull ?? 0) != 0 ||
         merged.length != imported.categories.length) {
       return;
     }

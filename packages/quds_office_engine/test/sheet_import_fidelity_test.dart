@@ -315,6 +315,69 @@ void main() {
     expect(content, contains('75%'));
   });
 
+  test(
+    'native line chart refreshes secondary source cells and sparse caches',
+    () {
+      final book = _openChart(
+        '''
+<row r="1"><c r="A1"><v>10</v></c><c r="B1"><v>20</v></c><c r="C1"><v>30</v></c></row>
+<row r="2"><c r="A2"><v>40</v></c><c r="C2"><f>A2*2</f><v>80</v></c></row>
+''',
+        cat: '',
+        chartXml:
+            '''
+<c:chartSpace xmlns:c="${OfficeNamespaces.c}">
+<c:chart><c:plotArea><c:lineChart><c:grouping val="standard"/>
+<c:ser><c:idx val="0"/><c:val><c:numRef><c:f>${r'Sheet1!$A$1:$C$1'}</c:f>
+<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/>
+<c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt>
+<c:pt idx="2"><c:v>30</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>
+<c:ser><c:idx val="1"/><c:val><c:numRef><c:f>${r'Sheet1!$A$2:$C$2'}</c:f>
+<c:numCache><c:formatCode>0.00</c:formatCode><c:ptCount val="3"/>
+<c:pt idx="0"><c:v>41</c:v></c:pt><c:pt idx="2"><c:v>82</c:v></c:pt>
+</c:numCache></c:numRef></c:val></c:ser>
+<c:ser><c:idx val="2"/><c:val><c:numRef><c:f>${r"'[outside.xlsx]Sheet1'!$A$2:$C$2"}</c:f>
+<c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>500</c:v></c:pt></c:numCache>
+</c:numRef></c:val></c:ser>
+</c:lineChart></c:plotArea><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>''',
+      );
+      final sheet = book.firstSheet;
+      final drawing = sheet.drawings.single;
+      List<double> series(int index) => drawing
+          .visual
+          .importedLineChart!
+          .series[index]
+          .points
+          .map((point) => point.value)
+          .toList();
+      expect(series(0), [10, 20, 30]);
+      expect(series(1), [40, 80]);
+      expect(series(2), [500]);
+      expect(sheet.cellOrNull(SmlCellRef.parse('B2')), isNull);
+
+      SheetRename.rename(book, sheet, 'Updated');
+      _cell(book, 'A2').value = 60;
+      final saved = SheetSerializer().writeBytes(book);
+      expect(series(1), [60, 120]);
+      final package = OpcPackage.openBytes(saved);
+      final raw = package.getPart('/xl/charts/chart1.xml')!.readText();
+      expect(raw, contains(r"'Updated'!$A$2:$C$2"));
+      expect(raw, contains('<c:formatCode>0.00</c:formatCode>'));
+      expect(raw, contains('<c:pt idx="2"><c:v>120.0</c:v></c:pt>'));
+      expect(raw, contains('<c:pt idx="0"><c:v>500</c:v></c:pt>'));
+      final reopened = SheetDeserializer().readBytes(saved);
+      final points = reopened
+          .firstSheet
+          .drawings
+          .single
+          .visual
+          .importedLineChart!
+          .series[1]
+          .points;
+      expect(points.map((point) => point.x), [0, 2]);
+    },
+  );
+
   test('XLSX line plots honor chart and axis title overlays', () {
     String title(String text, String overlay) =>
         '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>'

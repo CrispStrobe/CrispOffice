@@ -272,6 +272,14 @@ abstract final class SheetDrawingIo {
             }
           }
         }
+        if (preserve && workbook != null && visual.importedLineChart != null) {
+          _refreshSecondaryLineCaches(
+            workbook,
+            sheet,
+            package.getPart(uri)!,
+            visual.importedLineChart!,
+          );
+        }
         embedIds.add(
           _ensureRel(
             drawingRels,
@@ -362,6 +370,134 @@ abstract final class SheetDrawingIo {
     // normal writer. Preserve the native transform and extension markup when
     // the editable projection and embedded images have not changed.
     return _drawingXml(sheet, const []) == source.projection;
+  }
+
+  /// Refresh modeled line series beyond the first one from their local cells.
+  /// Read their formulas from the native chart part so worksheet renames use
+  /// the same references as the saved chart.
+  static void refreshSecondaryLineSeries(
+    SmlWorkbook workbook,
+    SmlWorksheet owner,
+    SmlDrawing drawing,
+    double? Function(SmlWorksheet sheet, SmlCellRef cell) valueAt,
+  ) {
+    final chart = drawing.visual.importedLineChart;
+    final uri = drawing.sourceChartPartUri;
+    if (chart == null ||
+        uri == null ||
+        !chart.nativeSeriesIndices.any((index) => index > 0)) {
+      return;
+    }
+    final part = workbook.package?.getPart(uri);
+    if (part == null) return;
+    final native = XmlDocument.parse(part.readText());
+    final sources = _secondaryLineSources(workbook, owner, chart, native);
+    final refreshed = chart.series.toList();
+    var changed = false;
+    for (final source in sources) {
+      final original = refreshed[source.index];
+      final range = source.range;
+      final vertical = range.minCol == range.maxCol;
+      final count = vertical
+          ? range.maxRow - range.minRow + 1
+          : range.maxCol - range.minCol + 1;
+      final points = original.points
+          .map((point) {
+            final index = point.x!.toInt();
+            if (index < 0 || index >= count) return point;
+            final row = range.minRow + (vertical ? index : 0);
+            final col = range.minCol + (vertical ? 0 : index);
+            final value = valueAt(source.sheet, SmlCellRef(col, row));
+            if (value == null || !value.isFinite || value == point.value) {
+              return point;
+            }
+            changed = true;
+            return point.copyWith(value: value);
+          })
+          .toList(growable: false);
+      refreshed[source.index] = ChartSeries(
+        name: original.name,
+        color: original.color,
+        points: List.unmodifiable(points),
+      );
+    }
+    if (changed) drawing.visual.importedLineChart = chart.withSeries(refreshed);
+  }
+
+  static void _refreshSecondaryLineCaches(
+    SmlWorkbook workbook,
+    SmlWorksheet owner,
+    PackagePart part,
+    OfficeLineChart chart,
+  ) {
+    if (!chart.nativeSeriesIndices.any((index) => index > 0)) return;
+    final native = XmlDocument.parse(part.readText());
+    var changed = false;
+    for (final source in _secondaryLineSources(
+      workbook,
+      owner,
+      chart,
+      native,
+    )) {
+      final cache = source.reference.firstChild('numCache');
+      if (cache == null) continue;
+      final values = {
+        for (final point in chart.series[source.index].points)
+          point.x!.toInt(): point.value,
+      };
+      // Keep native cache shape, formatting, and the original XML spelling
+      // of values that compare equal.
+      for (final point in cache.childrenNamed('pt')) {
+        final index = int.tryParse(point.getAttribute('idx') ?? '');
+        final value = values[index];
+        final field = point.firstChild('v');
+        if (value == null ||
+            field == null ||
+            double.tryParse(field.text) == value) {
+          continue;
+        }
+        field.text = value.toString();
+        changed = true;
+      }
+    }
+    if (changed) part.writeText(native.toXmlString());
+  }
+
+  static Iterable<
+    ({int index, SmlWorksheet sheet, SmlRange range, XmlElement reference})
+  >
+  _secondaryLineSources(
+    SmlWorkbook workbook,
+    SmlWorksheet owner,
+    OfficeLineChart chart,
+    XmlDocument document,
+  ) sync* {
+    final native =
+        document.root
+            ?.firstChild('chart')
+            ?.firstChild('plotArea')
+            ?.firstChild('lineChart')
+            ?.childrenNamed('ser') ??
+        [];
+    for (final (index, nativeIndex) in chart.nativeSeriesIndices.indexed) {
+      if (nativeIndex <= 0 || nativeIndex >= native.length) continue;
+      final reference = native[nativeIndex]
+          .firstChild('val')
+          ?.firstChild('numRef');
+      if (reference == null) continue;
+      final source = _seriesRange(reference.firstChild('f')?.text);
+      if (source == null) continue;
+      final range = source.range;
+      if (range.minCol != range.maxCol && range.minRow != range.maxRow) {
+        continue;
+      }
+      final sheet = source.sheet == null
+          ? owner
+          : workbook.sheetByName(source.sheet!);
+      if (sheet != null) {
+        yield (index: index, sheet: sheet, range: range, reference: reference);
+      }
+    }
   }
 
   /// Native charts are reusable while their editable projection is unchanged.
@@ -885,6 +1021,7 @@ abstract final class SheetDrawingIo {
 
     final labels = <int, String>{};
     final series = <ChartSeries>[];
+    final nativeSeriesIndices = <int>[];
     final labelFormats = <String?>[];
     final labelStyles = <LinePointLabelStyle>[];
     XmlElement? labelProperties(XmlElement? node) => node
@@ -899,7 +1036,7 @@ abstract final class SheetDrawingIo {
     var categoryCount = 0;
     var sampleBudget = 65536;
     final blanks = chart.firstChild('dispBlanksAs')?.getAttribute('val');
-    for (final item in line.childrenNamed('ser')) {
+    for (final (nativeIndex, item) in line.childrenNamed('ser').indexed) {
       final categoryCache = cacheFor(item.firstChild('cat'));
       final valueCache = cacheFor(item.firstChild('val'));
       final categories = points(categoryCache);
@@ -950,6 +1087,7 @@ abstract final class SheetDrawingIo {
         }
       }
       if (samples.isEmpty) continue;
+      nativeSeriesIndices.add(nativeIndex);
       final strokeWidth = int.tryParse(stroke?.getAttribute('w') ?? '');
       lineWidths.add(
         strokeWidth != null && strokeWidth >= 0 && strokeWidth <= 254000
@@ -1057,6 +1195,7 @@ abstract final class SheetDrawingIo {
         labelStyles: labelStyles,
         lineWidths: lineWidths,
         markerSizes: markerSizes,
+        nativeSeriesIndices: nativeSeriesIndices,
         spreadsheetAxis: axis != null,
         minimum: axisNumber(scaling, 'min'),
         maximum: axisNumber(scaling, 'max'),
