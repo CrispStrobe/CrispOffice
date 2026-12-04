@@ -988,6 +988,27 @@ skipped. A later visit still decodes the original full-resolution pixels. The
 other workload also reports standalone image decoding to distinguish that work
 from viewport painting and raster installation.
 
+The 4 December follow-up also measures first-render readiness separately for
+opaque RGB and alpha-bearing RGBA pages. At 112.5% zoom, an opaque,
+unrotated page containing just one full-page image can reuse its decoded
+raster. The source must have no mask or blend operation and at most twice
+the target width and height in pixels. Other pages use the normal page raster.
+The cached source remains usable through nearby zoom changes.
+
+Two alternating runs per revision on Flutter 3.47.8 compared the renderer
+before and after this change. Values are ranges of per-run medians on the same
+M1 Mac, with other compile work active:
+
+| Offscreen workload | Before | Source raster reuse |
+| --- | ---: | ---: |
+| Opaque scan ready to display | 896–1,705 ms | 89–104 ms |
+| Alpha-bearing scan ready to display | 953–1,686 ms | 941–1,094 ms |
+| Cached opaque page readback | 10.0–16.3 ms | 7.5–9.1 ms |
+
+The renderer skips a separate GPU image for qualifying scans. The test drives
+injected scroll and offscreen readback. The elapsed times include scheduling
+and do not measure display scanout.
+
 #### Native macOS profile timing
 
 Run in a separate checkout with enough room for the 760 × 540 logical-point
