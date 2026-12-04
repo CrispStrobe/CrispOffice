@@ -1080,6 +1080,7 @@ abstract final class SheetDrawingIo {
     final labels = <int, String>{};
     final series = <ChartSeries>[];
     final nativeSeriesIndices = <int>[];
+    final smoothSeries = <bool>[];
     final labelFormats = <String?>[];
     final labelStyles = <LinePointLabelStyle>[];
     final labelPositions = <LineLabelPosition>[];
@@ -1147,6 +1148,10 @@ abstract final class SheetDrawingIo {
       }
       if (samples.isEmpty) continue;
       nativeSeriesIndices.add(nativeIndex);
+      // Excel smooths a series with no setting of its own, even when the
+      // chart-level flag is off.
+      final smooth = item.firstChild('smooth')?.getAttribute('val');
+      smoothSeries.add(smooth == null || smooth == '1' || smooth == 'true');
       final strokeWidth = int.tryParse(stroke?.getAttribute('w') ?? '');
       lineWidths.add(
         strokeWidth != null && strokeWidth >= 0 && strokeWidth <= 254000
@@ -1266,6 +1271,7 @@ abstract final class SheetDrawingIo {
         lineWidths: lineWidths,
         markerSizes: markerSizes,
         nativeSeriesIndices: nativeSeriesIndices,
+        smoothSeries: smoothSeries,
         spreadsheetAxis: axis != null,
         minimum: axisNumber(scaling, 'min'),
         maximum: axisNumber(scaling, 'max'),

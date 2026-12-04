@@ -137,7 +137,7 @@ void main() {
 <c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>
 <c:marker><c:symbol val="circle"/><c:size val="7"/></c:marker>
 <c:cat><c:strLit><c:ptCount val="3"/><c:pt idx="0"><c:v>April</c:v></c:pt><c:pt idx="1"><c:v>May</c:v></c:pt><c:pt idx="2"><c:v>June</c:v></c:pt></c:strLit></c:cat>
-<c:val><c:numLit><c:ptCount val="3"/><c:pt idx="2"><c:v>20</c:v></c:pt><c:pt idx="0"><c:v>-10</c:v></c:pt></c:numLit></c:val></c:ser>
+<c:val><c:numLit><c:ptCount val="3"/><c:pt idx="2"><c:v>20</c:v></c:pt><c:pt idx="0"><c:v>-10</c:v></c:pt></c:numLit></c:val><c:smooth val="0"/></c:ser>
 <c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Services</c:v></c:tx><c:dLbls><c:txPr><a:p><a:pPr><a:defRPr sz="900" b="1">
 <a:solidFill><a:srgbClr val="112233"/></a:solidFill>
 </a:defRPr></a:pPr></a:p></c:txPr><c:showVal val="1"/></c:dLbls>
@@ -145,7 +145,7 @@ void main() {
 <c:val><c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>12</c:v></c:pt><c:pt idx="2"><c:v>7</c:v></c:pt></c:numLit></c:val></c:ser>
 <c:dLbls><c:txPr><a:p><a:pPr><a:defRPr sz="800">
 <a:latin typeface="Arial"/></a:defRPr></a:pPr></a:p></c:txPr></c:dLbls>
-</c:lineChart><c:catAx><c:title><c:tx><c:rich><a:p><a:r><a:t>Month</a:t></a:r></a:p></c:rich></c:tx></c:title></c:catAx>
+<c:smooth val="0"/></c:lineChart><c:catAx><c:title><c:tx><c:rich><a:p><a:r><a:t>Month</a:t></a:r></a:p></c:rich></c:tx></c:title></c:catAx>
 <c:valAx><c:scaling><c:max val="24"/><c:min val="-12"/></c:scaling>
 <c:majorGridlines/><c:numFmt formatCode="0.0" sourceLinked="0"/>
 <c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"><a:latin typeface="Calibri"/></a:defRPr></a:pPr></a:p></c:txPr>
@@ -202,6 +202,7 @@ void main() {
         expect(line.series.first.points.map((point) => point.value), [-10, 20]);
         expect(line.limits, (min: -12.0, max: 24.0));
         expect(line.connectGaps, isFalse);
+        expect(line.smoothSeries, [false, true]);
       }
       final pdf = PdfFile.open(OfficePrint.workbook(reopened));
       final outs = [
@@ -298,6 +299,55 @@ void main() {
     SheetChartData.refreshWorkbook(book);
     expect(chart().series.first.points.first.value, .375);
     expect(chart().pointLabel(0, .375, categoryIndex: 0), '38%');
+  });
+
+  test('line smoothing joins points with Excel tangents and respects gaps', () {
+    final points = [
+      for (final (category, value) in [(0, 3.0), (1, 0.0), (2, 9.0), (4, 5.0)])
+        ChartPoint(label: '', value: value, x: category.toDouble()),
+    ];
+    List<List<double>> trace({
+      required bool smooth,
+      required bool connectGaps,
+    }) {
+      final chart = OfficeLineChart(
+        categories: const ['A', 'B', 'C', 'D', 'E'],
+        series: [ChartSeries(name: 'Test', points: points)],
+        smoothSeries: [smooth],
+        connectGaps: connectGaps,
+      );
+      final path = <List<double>>[];
+      chart.traceSeries(
+        0,
+        category: (index) => index * 3.0,
+        ordinate: (value) => value,
+        moveTo: (x, y) => path.add([x, y]),
+        lineTo: (x, y) => path.add([x, y]),
+        curveTo: (x1, y1, x2, y2, x, y) => path.add([x1, y1, x2, y2, x, y]),
+      );
+      return path;
+    }
+
+    expect(trace(smooth: true, connectGaps: false), [
+      [0, 3],
+      [1, 2, 2, -1, 3, 0],
+      [4, 1, 5, 6, 6, 9],
+      [12, 5],
+    ]);
+    expect(trace(smooth: true, connectGaps: true).last, [
+      8,
+      91 / 9,
+      10,
+      19 / 3,
+      12,
+      5,
+    ]);
+    expect(trace(smooth: false, connectGaps: true), [
+      [0, 3],
+      [3, 0],
+      [6, 9],
+      [12, 5],
+    ]);
   });
 
   test('spreadsheet line charts scale large positive and signed ranges', () {

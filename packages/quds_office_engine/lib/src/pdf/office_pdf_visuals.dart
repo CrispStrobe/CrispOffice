@@ -661,19 +661,14 @@ abstract final class OfficePdfVisuals {
       final width = chart.lineWidth(seriesIndex, 1.5);
       if (width > 0) {
         canvas.setLineWidth(width);
-        int? previous;
-        for (final point in series.points) {
-          final index = point.x!.toInt();
-          final px = category(index);
-          final py = ordinate(point.value);
-          if (previous == null ||
-              (!chart.connectGaps && index != previous + 1)) {
-            canvas.moveTo(px, py);
-          } else {
-            canvas.lineTo(px, py);
-          }
-          previous = index;
-        }
+        chart.traceSeries(
+          seriesIndex,
+          category: category,
+          ordinate: ordinate,
+          moveTo: canvas.moveTo,
+          lineTo: canvas.lineTo,
+          curveTo: canvas.curveTo,
+        );
         canvas.stroke();
       }
       final diameter = chart.markerSize(seriesIndex);

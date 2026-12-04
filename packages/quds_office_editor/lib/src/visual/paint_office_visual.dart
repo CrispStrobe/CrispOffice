@@ -831,19 +831,14 @@ abstract final class PaintOfficeVisual {
     for (final (seriesIndex, series) in chart.series.indexed) {
       final color = _hex(series.color ?? series.points.first.color);
       final path = Path();
-      int? previous;
-      final markers = <Offset>[];
-      for (final point in series.points) {
-        final index = point.x!.toInt();
-        final offset = Offset(category(index), ordinate(point.value));
-        if (previous == null || (!chart.connectGaps && index != previous + 1)) {
-          path.moveTo(offset.dx, offset.dy);
-        } else {
-          path.lineTo(offset.dx, offset.dy);
-        }
-        markers.add(offset);
-        previous = index;
-      }
+      chart.traceSeries(
+        seriesIndex,
+        category: category,
+        ordinate: ordinate,
+        moveTo: path.moveTo,
+        lineTo: path.lineTo,
+        curveTo: path.cubicTo,
+      );
       final width = chart.lineWidth(seriesIndex, 1.6);
       if (width > 0) {
         canvas.drawPath(
@@ -858,7 +853,10 @@ abstract final class PaintOfficeVisual {
       if (diameter > 0) {
         canvas.drawPoints(
           ui.PointMode.points,
-          markers,
+          [
+            for (final point in series.points)
+              Offset(category(point.x!.toInt()), ordinate(point.value)),
+          ],
           Paint()
             ..color = color
             ..strokeCap = StrokeCap.round

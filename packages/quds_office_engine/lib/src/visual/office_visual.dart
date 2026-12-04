@@ -976,6 +976,7 @@ class OfficeLineChart {
     this.axisLabelFamily,
     List<double?> lineWidths = const [],
     List<double?> markerSizes = const [],
+    List<bool> smoothSeries = const [],
     List<int> nativeSeriesIndices = const [],
     List<Map<int, String>> linkedPointLabels = const [],
   }) : categories = List.unmodifiable(categories),
@@ -985,6 +986,7 @@ class OfficeLineChart {
        labelPositions = List.unmodifiable(labelPositions),
        lineWidths = List.unmodifiable(lineWidths),
        markerSizes = List.unmodifiable(markerSizes),
+       smoothSeries = List.unmodifiable(smoothSeries),
        nativeSeriesIndices = List.unmodifiable(nativeSeriesIndices),
        _linkedPointLabels = List.unmodifiable(
          linkedPointLabels.map(Map<int, String>.unmodifiable),
@@ -1054,6 +1056,9 @@ class OfficeLineChart {
   final List<double?> lineWidths;
   final List<double?> markerSizes;
 
+  /// Whether each imported series draws smoothed segments.
+  final List<bool> smoothSeries;
+
   /// Indices of the projected series in the preserved native chart part.
   final List<int> nativeSeriesIndices;
   final List<Map<int, String>> _linkedPointLabels;
@@ -1087,9 +1092,66 @@ class OfficeLineChart {
     axisLabelFamily: axisLabelFamily,
     lineWidths: lineWidths,
     markerSizes: markerSizes,
+    smoothSeries: smoothSeries,
     nativeSeriesIndices: nativeSeriesIndices,
     linkedPointLabels: linkedPointLabels ?? _linkedPointLabels,
   );
+
+  /// Trace a line in display coordinates with gaps and authored smoothing.
+  void traceSeries(
+    int seriesIndex, {
+    required double Function(int) category,
+    required double Function(double) ordinate,
+    required void Function(double, double) moveTo,
+    required void Function(double, double) lineTo,
+    required void Function(double, double, double, double, double, double)
+    curveTo,
+  }) {
+    final points = series[seriesIndex].points;
+    final smooth = smoothSeries.elementAtOrNull(seriesIndex) ?? false;
+    bool joins(ChartPoint a, ChartPoint b) => connectGaps || a.x! + 1 == b.x;
+    var startX = 0.0;
+    var startY = 0.0;
+    for (final (index, point) in points.indexed) {
+      final endX = category(point.x!.toInt());
+      final endY = ordinate(point.value);
+      if (index == 0 || !joins(points[index - 1], point)) {
+        moveTo(endX, endY);
+      } else if (smooth && endX != startX) {
+        final previous = points[index - 1];
+        final before = index >= 2 ? points[index - 2] : null;
+        final after = points.elementAtOrNull(index + 1);
+        final span = endX - startX;
+        final rise = endY - startY;
+        final beforeX = before != null && joins(before, previous)
+            ? category(before.x!.toInt())
+            : startX;
+        final afterX = after != null && joins(point, after)
+            ? category(after.x!.toInt())
+            : endX;
+        // Match Excel's cubic segments with a centered tangent at interior
+        // samples and a one-sided tangent at the edges of contiguous runs.
+        final startRise = beforeX != startX
+            ? (endY - ordinate(before!.value)) * span / (endX - beforeX)
+            : rise;
+        final endRise = afterX != endX
+            ? (ordinate(after!.value) - startY) * span / (afterX - startX)
+            : rise;
+        curveTo(
+          startX + span / 3,
+          startY + startRise / 3,
+          endX - span / 3,
+          endY - endRise / 3,
+          endX,
+          endY,
+        );
+      } else {
+        lineTo(endX, endY);
+      }
+      startX = endX;
+      startY = endY;
+    }
+  }
 
   /// A formatted label, or an empty string when its series has labels disabled.
   String pointLabel(int seriesIndex, double value, {int? categoryIndex}) {
