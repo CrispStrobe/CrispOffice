@@ -737,6 +737,7 @@ void main() {
         importedEndMarker: (col: 7, row: 12, colEmu: 0, rowEmu: 0),
         visual: OfficeVisual(
           kind: OfficeVisualKind.chartLine,
+          chart: ChartDisplay(showDataLabels: true),
           importedLineChart: OfficeLineChart(
             categories: const ['April', 'May'],
             series: [
@@ -751,6 +752,14 @@ void main() {
             connectGaps: false,
             spreadsheetAxis: true,
             betweenCategories: true,
+            labelsAtZero: true,
+            labelFormats: const ['0'],
+            labelStyles: const [
+              (size: 7, family: null, color: 'FF0000', bold: false),
+            ],
+            minimum: -10,
+            maximum: 50,
+            majorUnit: 10,
             axisLabelSize: 10,
             lineWidths: const [2.24],
             markerSizes: const [7],
@@ -777,6 +786,29 @@ void main() {
     final chartOrigin = RegExp(r'^1 0 0 1 [\d. ]+ cm$', multiLine: true);
     final lineOrigin = chartOrigin.firstMatch(content)?.group(0);
     expect(lineOrigin, isNotNull);
+    final originY = double.parse(lineOrigin!.split(' ')[5]);
+    final grid = RegExp(
+      r'0\.529 0\.529 0\.529 RG\n[\d.]+ ([\d.]+) m\n[\d.]+ \1 l\nS',
+    ).allMatches(content).map((mark) => originY + double.parse(mark[1]!));
+    expect(grid, hasLength(7));
+    final [bottom, zeroAxis, ...upper] = grid.toList();
+    for (final y in upper.take(4)) {
+      expect(y, closeTo(y.round(), .001));
+    }
+    for (final y in [bottom, zeroAxis, upper.last]) {
+      expect((y - y.round()).abs(), greaterThan(.001));
+    }
+    final labelGlyphs = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .where((mark) => mark.color == 0xFFFF0000);
+    expect(labelGlyphs.map((mark) => mark.text).join(), '3047');
+    final baselines = labelGlyphs.map((mark) => mark.y).toSet();
+    expect(baselines, hasLength(2));
+    for (final y in baselines) {
+      expect(y, closeTo(y.round(), .001));
+    }
     sheet.drawings.single.visual = OfficeVisual(
       kind: OfficeVisualKind.chartPie,
       chart: ChartDisplay(spreadsheetPieLayout: true),

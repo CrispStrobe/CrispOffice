@@ -42,7 +42,7 @@ abstract final class OfficePdfVisuals {
     ChartTextMeasure? measureChartText,
     PdfChartText? drawChartText,
     String? axisLocale,
-    ({double x, double y})? worksheetMarkerOrigin,
+    ({double x, double y})? worksheetPageOrigin,
   }) {
     switch (visual.kind) {
       case OfficeVisualKind.picture:
@@ -87,7 +87,7 @@ abstract final class OfficePdfVisuals {
           images,
           nextImageName,
           axisLocale,
-          worksheetMarkerOrigin,
+          worksheetPageOrigin,
         );
       case OfficeVisualKind.diagramProcess:
         _process(canvas, x, y, width, height, visual, drawText);
@@ -428,7 +428,7 @@ abstract final class OfficePdfVisuals {
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
     String? axisLocale,
-    ({double x, double y})? worksheetMarkerOrigin,
+    ({double x, double y})? worksheetPageOrigin,
   ) {
     final imported = visual.importedLineChart;
     if (imported != null && w >= 90 && h >= 70) {
@@ -446,7 +446,7 @@ abstract final class OfficePdfVisuals {
         images,
         nextImageName,
         axisLocale,
-        worksheetMarkerOrigin,
+        worksheetPageOrigin,
       );
       return;
     }
@@ -490,7 +490,7 @@ abstract final class OfficePdfVisuals {
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
     String? axisLocale,
-    ({double x, double y})? worksheetMarkerOrigin,
+    ({double x, double y})? worksheetPageOrigin,
   ) {
     canvas.fillRect(x, y, w, h, 'FFFFFF');
     _chartBorder(
@@ -573,6 +573,11 @@ abstract final class OfficePdfVisuals {
     double ordinate(double value) =>
         bottom - OfficeLineChart.valueFraction(value, limits) * plotH;
 
+    final pageOrigin = worksheetPageOrigin;
+    double pageAlignedY(double value) => pageOrigin == null
+        ? value
+        : (pageOrigin.y + value).roundToDouble() - pageOrigin.y;
+
     canvas.setLineWidth(insets == null ? .5 : 1);
     for (final (tick, value) in ticks.indexed) {
       final py = ordinate(value);
@@ -584,8 +589,14 @@ abstract final class OfficePdfVisuals {
               ? '808080'
               : 'D0D0D0',
         );
-        canvas.moveTo(left, py);
-        canvas.lineTo(left + plotW, py);
+        // Native worksheet printing aligns interior gridlines to page
+        // points. The plot bounds and a signed zero axis retain their geometry.
+        final gridY =
+            tick > 0 && tick < ticks.length - 1 && !(signed && value == 0)
+            ? pageAlignedY(py)
+            : py;
+        canvas.moveTo(left, gridY);
+        canvas.lineTo(left + plotW, gridY);
         canvas.stroke();
       }
       if (visual.chart.showAxes) {
@@ -731,7 +742,7 @@ abstract final class OfficePdfVisuals {
           canvas.fill();
         } else {
           final side = diameter + 2;
-          final origin = worksheetMarkerOrigin;
+          final origin = pageOrigin;
           // On the unscaled native grid the bitmap lands on whole printer
           // points. Keep the half-sample offset from the vector line.
           final left = origin == null
@@ -773,7 +784,7 @@ abstract final class OfficePdfVisuals {
           chartText(
             label,
             px + chart.pointLabelLeft(index, advance, worksheet: worksheet),
-            ordinate(point.value) + baselineOffset,
+            pageAlignedY(ordinate(point.value) + baselineOffset),
             style.size,
             style.color,
             style.bold,

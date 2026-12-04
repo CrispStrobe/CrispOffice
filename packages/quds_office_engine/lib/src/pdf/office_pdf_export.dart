@@ -7402,7 +7402,7 @@ abstract final class OfficePdfExport {
               drawChartText: sink.drawChartText,
               nextImageName: sink.nextImageName,
               axisLocale: book.formulaLocale,
-              worksheetMarkerOrigin: nativeLineOrigin ? (x: x, y: y) : null,
+              worksheetPageOrigin: nativeLineOrigin ? (x: x, y: y) : null,
             );
             sink.canvas.restore();
             continue;
