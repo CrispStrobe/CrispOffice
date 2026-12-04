@@ -102,13 +102,19 @@ abstract final class SheetChartData {
     SmlWorksheet sheet,
     SmlDrawing drawing,
   ) {
-    SheetDrawingIo.refreshNativeLineSeries(
-      book,
-      sheet,
-      drawing,
-      (source, ref) =>
-          source.cellOrNull(ref) == null ? null : _number(book, source, ref),
-    );
+    double? valueAt(SmlWorksheet source, SmlCellRef ref) =>
+        source.cellOrNull(ref) == null ? null : _number(book, source, ref);
+    if (drawing.visual.importedBarChart != null) {
+      SheetDrawingIo.refreshNativeBarSeries(
+        book,
+        sheet,
+        drawing,
+        valueAt,
+        (source, ref) => _labelText(book, source, ref),
+      );
+    } else {
+      SheetDrawingIo.refreshNativeLineSeries(book, sheet, drawing, valueAt);
+    }
     final String? fromA1 = drawing.sourceFromA1;
     final String? toA1 = drawing.sourceToA1;
     if (fromA1 == null || toA1 == null || !drawing.visual.isChart) {

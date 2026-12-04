@@ -539,6 +539,60 @@ abstract final class PaintOfficeVisual {
     OfficeVisual visual,
     String fontFamily,
   ) {
+    if (visual.importedBarChart != null) {
+      final layout = OfficeBarLayout(
+        visual,
+        rect.width,
+        rect.height,
+        measure: (text, size, bold, family) =>
+            _measureChartText(text, size, bold, family ?? fontFamily),
+      );
+      canvas.save();
+      canvas.translate(rect.left, rect.top);
+      final frame = Offset.zero & rect.size;
+      canvas.clipRect(frame);
+      canvas.drawRect(frame, Paint()..color = const Color(0xFFFFFFFF));
+      canvas.drawRect(
+        frame.deflate(.5),
+        Paint()
+          ..color = const Color(0xFFD9D9D9)
+          ..style = PaintingStyle.stroke,
+      );
+      final grid = Paint()
+        ..color = const Color(0xFFD9D9D9)
+        ..strokeWidth = .5;
+      for (final line in layout.gridlines) {
+        canvas.drawLine(
+          Offset(line.x1, line.y1),
+          Offset(line.x2, line.y2),
+          grid,
+        );
+      }
+      for (final bar in layout.bars) {
+        canvas.drawRect(
+          Rect.fromLTWH(bar.x, bar.y, bar.width, bar.height),
+          Paint()..color = _hex(bar.color),
+        );
+      }
+      for (final label in layout.labels) {
+        final family = label.family ?? fontFamily;
+        final width =
+            _measureChartText(label.text, label.size, label.bold, family) + 1;
+        final left = math.max(0.0, label.x - label.alignment * width);
+        _label(
+          canvas,
+          Rect.fromLTWH(left, label.y - label.size, width, label.size * 2),
+          label.text,
+          fontSize: label.size,
+          fontFamily: family,
+          color: const Color(0xFF595959),
+          bold: label.bold,
+          align: TextAlign.left,
+        );
+      }
+      canvas.restore();
+      return;
+    }
     _frame(canvas, rect, visual, fontFamily);
     final Rect plot = _plot(rect, visual);
     final List<ChartPoint> pts = visual.points;

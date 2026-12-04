@@ -313,6 +313,20 @@ abstract final class OfficePdfExport {
           }
           _collectShaped(drawing.visual.chart.categoryTitle, cps);
         }
+        if (drawing.visual.importedBarChart case final chart?) {
+          for (final label in chart.axisLabels(
+            chart.axisTicks,
+            localeOverride: book.formulaLocale,
+          )) {
+            _collectShaped(label, cps);
+          }
+          for (final label in chart.categories) {
+            _collectShaped(label, cps);
+          }
+          for (final series in chart.series) {
+            _collectShaped(series.name, cps);
+          }
+        }
         for (final point in drawing.visual.points) {
           _collectShaped(point.label, cps);
         }

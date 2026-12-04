@@ -60,7 +60,65 @@ abstract final class OfficePdfVisuals {
       case OfficeVisualKind.chartColumn:
         _column(canvas, x, y, width, height, visual, drawText);
       case OfficeVisualKind.chartBar:
-        _bar(canvas, x, y, width, height, visual, drawText);
+        if (visual.importedBarChart == null) {
+          _bar(canvas, x, y, width, height, visual, drawText);
+        } else {
+          final layout = OfficeBarLayout(
+            visual,
+            width,
+            height,
+            measure: measureChartText,
+            locale: axisLocale,
+          );
+          canvas.save();
+          canvas.clipRect(x, y, width, height);
+          canvas.fillRect(x, y, width, height, 'FFFFFF');
+          _chartBorder(canvas, x, y, width, height, inset: true);
+          canvas.setLineWidth(.5);
+          canvas.setStrokeColor('BFBFBF');
+          canvas.setDash(const [2.4, 2.4]);
+          for (final line in layout.gridlines) {
+            canvas.moveTo(x + line.x1, y + line.y1);
+            canvas.lineTo(x + line.x2, y + line.y2);
+            canvas.stroke();
+          }
+          canvas.resetDash();
+          for (final bar in layout.bars) {
+            canvas.fillRect(
+              x + bar.x,
+              y + bar.y,
+              bar.width,
+              bar.height,
+              bar.color,
+            );
+          }
+          for (final label in layout.labels) {
+            final advance =
+                measureChartText?.call(
+                  label.text,
+                  label.size,
+                  label.bold,
+                  label.family,
+                ) ??
+                label.text.runes.length * label.size * .5;
+            final left = x + math.max(0, label.x - label.alignment * advance);
+            final baseline = y + label.y + label.size * .32;
+            if (drawChartText case final styled?) {
+              styled(
+                label.text,
+                left,
+                baseline,
+                label.size,
+                '000000',
+                label.bold,
+                label.family,
+              );
+            } else {
+              drawText(label.text, left, baseline, label.size, '000000');
+            }
+          }
+          canvas.restore();
+        }
       case OfficeVisualKind.chartPie:
         _pie(
           canvas,

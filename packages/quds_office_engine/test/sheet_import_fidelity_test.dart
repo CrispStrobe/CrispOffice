@@ -121,6 +121,109 @@ void main() {
     expect(resized.visual.width, closeTo(expectedWidth + 30, .001));
   });
 
+  for (final uncached in [false, true]) {
+    test(
+      'clustered horizontal chart source values (empty cache: $uncached)',
+      () {
+        const categories =
+            '<c:ptCount val="3"/><c:pt idx="0"><c:v>January</c:v></c:pt>'
+            '<c:pt idx="1"><c:v>February</c:v></c:pt>'
+            '<c:pt idx="2"><c:v>March</c:v></c:pt>';
+        const sparse =
+            '<c:ptCount val="3"/><c:pt idx="0"><c:v>9</c:v></c:pt>'
+            '<c:pt idx="2"><c:v>6</c:v></c:pt>';
+        final labels = uncached
+            ? '<c:strRef><c:f>${r"Sheet1!$A$1:$C$1"}</c:f>'
+                  '<c:strCache><c:ptCount val="0"/></c:strCache></c:strRef>'
+            : '<c:strLit>$categories</c:strLit>';
+        final firstValues = uncached
+            ? '<c:numRef><c:f>${r"Sheet1!$A$3:$C$3"}</c:f>'
+                  '<c:numCache><c:ptCount val="0"/></c:numCache></c:numRef>'
+            : '<c:numLit><c:ptCount val="3"/><c:pt idx="0"><c:v>-8</c:v></c:pt>'
+                  '<c:pt idx="1"><c:v>10</c:v></c:pt></c:numLit>';
+        final book = _openChart(
+          '<row r="1"><c r="A1" t="inlineStr"><is><t>January</t></is></c>'
+          '<c r="B1" t="inlineStr"><is><t>February</t></is></c>'
+          '<c r="C1" t="inlineStr"><is><t>March</t></is></c></row>'
+          '<row r="2"><c r="A2"><v>11</v></c><c r="C2"><v>6</v></c></row>'
+          '<row r="3"><c r="A3"><v>-8</v></c><c r="B3"><v>10</v></c></row>',
+          cat: '',
+          chartXml:
+              '''
+<c:chartSpace xmlns:c="${OfficeNamespaces.c}" xmlns:a="${OfficeNamespaces.a}">
+<c:lang val="de-DE"/>
+<c:chart><c:plotArea><c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/>
+<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Plan</c:v></c:tx>
+<c:spPr><a:solidFill><a:srgbClr val="123456"/></a:solidFill></c:spPr>
+<c:cat>$labels</c:cat>
+<c:val>$firstValues</c:val></c:ser>
+<c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Actual</c:v></c:tx>
+<c:spPr><a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill></c:spPr>
+<c:val><c:numRef><c:f>${r'Sheet1!$A$2:$C$2'}</c:f>
+<c:numCache>${uncached ? '<c:ptCount val="0"/>' : sparse}</c:numCache></c:numRef></c:val></c:ser>
+<c:gapWidth val="150"/></c:barChart>
+<c:catAx><c:scaling><c:orientation val="minMax"/></c:scaling></c:catAx>
+<c:valAx><c:scaling><c:min val="-10"/><c:max val="20"/></c:scaling>
+<c:majorGridlines/><c:numFmt formatCode="0.0" sourceLinked="0"/>
+<c:majorUnit val="10"/></c:valAx></c:plotArea>
+<c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>''',
+        );
+        final visual = book.firstSheet.drawings.single.visual;
+        final chart = visual.importedBarChart!;
+        expect(chart.categories, ['January', 'February', 'March']);
+        expect(chart.series.map((series) => series.name), ['Plan', 'Actual']);
+        expect(chart.series.last.points.map((point) => point.x), [0, 2]);
+        expect(chart.series.last.points.map((point) => point.value), [11, 6]);
+        final layout = OfficeBarLayout(visual, 390, 220);
+        expect(
+          layout.labels.map((label) => label.text),
+          containsAll(['Plan', 'Actual', 'February', '20,0']),
+        );
+        expect(layout.gridlines, hasLength(4));
+        final bars = layout.bars.take(4).toList();
+        expect(bars.map((bar) => bar.color), [
+          '123456',
+          '123456',
+          'ABCDEF',
+          'ABCDEF',
+        ]);
+        expect(bars[0].x + bars[0].width, closeTo(bars[2].x, .001));
+        expect(bars[0].y, closeTo(bars[2].y + bars[2].height, .001));
+        expect(bars[3].y, lessThan(bars[1].y));
+        _cell(book, 'A2').value = 18;
+        final saved = SheetSerializer().writeBytes(book);
+        final part = OpcPackage.openBytes(
+          saved,
+        ).getPart('/xl/charts/chart1.xml')!;
+        if (uncached) {
+          expect(
+            part.readText(),
+            contains('<c:numCache><c:ptCount val="0"/></c:numCache>'),
+          );
+        } else {
+          expect(
+            part.readText(),
+            contains('<c:pt idx="0"><c:v>18.0</c:v></c:pt>'),
+          );
+        }
+        final reopened = SheetDeserializer().readBytes(saved);
+        expect(
+          reopened
+              .firstSheet
+              .drawings
+              .single
+              .visual
+              .importedBarChart!
+              .series
+              .last
+              .points
+              .map((point) => point.value),
+          [18, 6],
+        );
+      },
+    );
+  }
+
   test(
     'native XLSX line chart previews multiple series and retains sparse values',
     () {

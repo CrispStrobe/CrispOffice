@@ -1435,10 +1435,26 @@ class OfficeLineChart {
 
   /// Regular grid ticks that enclose the data range.
   List<double> get axisTicks {
-    final range = limits;
+    return _chartValueTicks(
+      limits,
+      minimum,
+      maximum,
+      majorUnit,
+      spreadsheetAxis,
+    );
+  }
+
+  static List<double> _chartValueTicks(
+    ({double min, double max}) range,
+    double? minimum,
+    double? maximum,
+    double? majorUnit,
+    bool spreadsheetAxis, {
+    int targetIntervals = 8,
+  }) {
     final span = range.max - range.min;
     if (span.isFinite && span > 1e-300 && span < 1e300) {
-      final target = span / 8;
+      final target = span / targetIntervals;
       final power = math
           .pow(10, (math.log(target) / math.ln10).floor())
           .toDouble();
@@ -1544,7 +1560,269 @@ class OfficeLineChart {
   }
 }
 
-/// Class OfficeVisual.
+/// Native clustered horizontal bar data with indexed category slots.
+class OfficeBarChart {
+  /// Creates the projection of a worksheet chart.
+  const OfficeBarChart({
+    required this.categories,
+    required this.series,
+    required this.gapWidth,
+    required this.reverseCategories,
+    required this.axisFormat,
+    required this.categoryGridlines,
+    required this.valueGridlines,
+    required this.locale,
+    this.minimum,
+    this.maximum,
+    this.majorUnit,
+  });
+
+  final List<String> categories;
+  final List<ChartSeries> series;
+  final double gapWidth;
+  final bool reverseCategories;
+  final String axisFormat;
+  final bool categoryGridlines;
+  final bool valueGridlines;
+  final String locale;
+  final double? minimum;
+  final double? maximum;
+  final double? majorUnit;
+
+  /// Grid values enclosing the plotted data, or matching explicit bounds.
+  List<double> get axisTicks {
+    var lowest = 0.0;
+    var highest = 0.0;
+    for (final item in series) {
+      for (final point in item.points) {
+        lowest = math.min(lowest, point.value);
+        highest = math.max(highest, point.value);
+      }
+    }
+    final a = minimum ?? lowest;
+    final b = maximum ?? highest;
+    final range = a < b
+        ? (min: a, max: b)
+        : (min: lowest, max: lowest == highest ? 1.0 : highest);
+    return OfficeLineChart._chartValueTicks(
+      range,
+      minimum,
+      maximum,
+      majorUnit,
+      false,
+      targetIntervals: 6,
+    );
+  }
+
+  /// Labels for the numeric axis, using the workbook locale when supplied.
+  List<String> axisLabels(List<double> ticks, {String? localeOverride}) {
+    final verified = Intl.verifiedLocale(
+      localeOverride ?? locale,
+      NumberFormat.localeExists,
+      onFailure: (_) => 'en_US',
+    );
+    final symbols = NumberFormat.decimalPattern(verified).symbols;
+    return [
+      for (final value in ticks)
+        applyNumberFormat(
+          value,
+          axisFormat,
+          displayDecimalSeparator: symbols.DECIMAL_SEP,
+          displayGroupSeparator: symbols.GROUP_SEP,
+        ),
+    ];
+  }
+
+  /// Copies the chart after refreshing the referenced worksheet values.
+  OfficeBarChart withSeries(
+    List<ChartSeries> series, {
+    required List<String> categories,
+  }) => OfficeBarChart(
+    categories: List.unmodifiable(categories),
+    series: List.unmodifiable(series),
+    gapWidth: gapWidth,
+    reverseCategories: reverseCategories,
+    axisFormat: axisFormat,
+    categoryGridlines: categoryGridlines,
+    valueGridlines: valueGridlines,
+    locale: locale,
+    minimum: minimum,
+    maximum: maximum,
+    majorUnit: majorUnit,
+  );
+}
+
+typedef _BarLabel = ({
+  String text,
+  double x,
+  double y,
+  double size,
+  double alignment,
+  bool bold,
+  String? family,
+});
+
+/// Shared geometry for the Flutter worksheet and worksheet PDF.
+class OfficeBarLayout {
+  OfficeBarLayout(
+    OfficeVisual visual,
+    double width,
+    double height, {
+    ChartTextMeasure? measure,
+    String? locale,
+  }) {
+    final chart = visual.importedBarChart!;
+    if (width <= 12 || height <= 12 || chart.categories.isEmpty) return;
+    final display = visual.chart;
+    final showTitle = display.showTitle && visual.title.isNotEmpty;
+    final titleSize = display.titleSize ?? 18;
+    final legendSize = display.legendSize ?? 9;
+    final legend = OfficeChartLegend(
+      [for (final series in chart.series.reversed) series.name],
+      width: width - 12,
+      maxHeight: display.showLegend ? height * .2 : 0,
+      size: legendSize,
+      family: display.legendFamily,
+      measure: measure,
+      singleRowGap: 12,
+    );
+    final legendHeight = legend.entries.isEmpty
+        ? 0.0
+        : legend.entries.last.y + legend.rowHeight + 4;
+    final top = showTitle && display.titleOverlay == false
+        ? titleSize + 12
+        : 12.0;
+    final bottom = height - legendHeight - (display.showAxes ? 36 : 6);
+    final slot = (bottom - top) / chart.categories.length;
+    final labelSize = math.min(9.0, math.max(3.0, slot * .7));
+    final left = display.showAxes
+        ? math.min(
+            width * .45,
+            chart.categories.fold(
+                  0.0,
+                  (max, label) => math.max(
+                    max,
+                    measure?.call(label, labelSize, false, null) ??
+                        label.runes.length * labelSize * .5,
+                  ),
+                ) +
+                19,
+          )
+        : 6.0;
+    final right = width - (display.showAxes ? math.min(34.0, width * .08) : 6);
+    if (slot <= 0 || left >= right) return;
+    if (showTitle) {
+      labels.add((
+        text: visual.title,
+        x: width / 2,
+        y: titleSize * .65 + 8,
+        size: titleSize,
+        alignment: .5,
+        bold: display.titleBold,
+        family: display.titleFamily,
+      ));
+    }
+    final seriesCount = chart.series.length;
+    final barHeight = slot / (seriesCount + chart.gapWidth);
+    final ticks = chart.axisTicks;
+    final limits = (min: ticks.first, max: ticks.last);
+    double x(double value) =>
+        left +
+        (right - left) *
+            OfficeLineChart.valueFraction(value, limits).clamp(0, 1);
+    final zero = x(0);
+    double center(int index) =>
+        top +
+        slot *
+            ((chart.reverseCategories
+                    ? chart.categories.length - 1 - index
+                    : index) +
+                .5);
+    for (final (seriesIndex, series) in chart.series.indexed) {
+      for (final point in series.points) {
+        final index = point.x!.toInt();
+        final value = x(point.value);
+        if (value == zero) continue;
+        bars.add((
+          x: math.min(zero, value),
+          y: center(index) + (seriesCount / 2 - seriesIndex - 1) * barHeight,
+          width: (value - zero).abs(),
+          height: barHeight,
+          color: point.color,
+        ));
+      }
+    }
+    if (display.showAxes || display.showGridlines) {
+      if (display.showGridlines && chart.categoryGridlines) {
+        for (var index = 0; index <= chart.categories.length; index++) {
+          final y = top + slot * index;
+          gridlines.add((x1: left, y1: y, x2: right, y2: y));
+        }
+      }
+      final axisLabels = display.showAxes
+          ? chart.axisLabels(ticks, localeOverride: locale)
+          : const <String>[];
+      for (final (index, value) in ticks.indexed) {
+        final position = x(value);
+        if (display.showGridlines && chart.valueGridlines) {
+          gridlines.add((x1: position, y1: top, x2: position, y2: bottom));
+        }
+        if (display.showAxes) {
+          labels.add((
+            text: axisLabels[index],
+            x: position,
+            y: bottom + 13,
+            size: 9,
+            alignment: .5,
+            bold: false,
+            family: null,
+          ));
+        }
+      }
+      if (display.showAxes && slot >= 4) {
+        for (final (index, label) in chart.categories.indexed) {
+          labels.add((
+            text: label,
+            x: left - 9,
+            y: center(index),
+            size: labelSize,
+            alignment: 1,
+            bold: false,
+            family: null,
+          ));
+        }
+      }
+    }
+    for (final entry in legend.entries) {
+      final series = chart.series[seriesCount - 1 - entry.index];
+      final x = entry.x + 6;
+      final y = height - legendHeight + entry.y + legend.rowHeight / 2;
+      bars.add((
+        x: x,
+        y: y - 3,
+        width: 6,
+        height: 6,
+        color: series.color ?? VisualPalette.fills.first,
+      ));
+      labels.add((
+        text: series.name,
+        x: x + 10,
+        y: y,
+        size: legend.fontSize,
+        alignment: 0,
+        bold: false,
+        family: display.legendFamily,
+      ));
+    }
+  }
+
+  final bars =
+      <({double x, double y, double width, double height, String color})>[];
+  final gridlines = <({double x1, double y1, double x2, double y2})>[];
+  final labels = <_BarLabel>[];
+}
+
+/// An editable visual and its optional native chart projection.
 class OfficeVisual {
   /// OfficeVisual API.
   OfficeVisual({
@@ -1559,6 +1837,7 @@ class OfficeVisual {
     PictureAdjust? picture,
     ChartDisplay? chart,
     this.importedLineChart,
+    this.importedBarChart,
   }) : points = points ?? <ChartPoint>[],
        picture = picture ?? PictureAdjust(),
        chart = chart ?? ChartDisplay();
@@ -1574,6 +1853,9 @@ class OfficeVisual {
 
   /// Native line-chart display data, independent of the editable point list.
   OfficeLineChart? importedLineChart;
+
+  /// Native clustered horizontal chart data.
+  OfficeBarChart? importedBarChart;
 
   /// Offset of a title line from the top of the chart frame.
   double chartTitleLineTop(int index, double size) {
@@ -1670,6 +1952,7 @@ class OfficeVisual {
     picture: picture.copy(),
     chart: chart.copy(),
     importedLineChart: importedLineChart,
+    importedBarChart: importedBarChart,
   );
 
   /// restoreFrom API.
@@ -1689,6 +1972,7 @@ class OfficeVisual {
     picture = source.picture.copy();
     chart = source.chart.copy();
     importedLineChart = source.importedLineChart;
+    importedBarChart = source.importedBarChart;
   }
 
   /// addSamplePoint API.

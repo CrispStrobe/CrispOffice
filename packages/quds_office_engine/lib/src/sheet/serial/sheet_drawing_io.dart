@@ -272,13 +272,27 @@ abstract final class SheetDrawingIo {
             }
           }
         }
-        if (preserve && workbook != null && visual.importedLineChart != null) {
-          _refreshSecondaryLineCaches(
-            workbook,
-            sheet,
-            package.getPart(uri)!,
-            visual.importedLineChart!,
-          );
+        if (preserve && workbook != null) {
+          final part = package.getPart(uri)!;
+          if (visual.importedLineChart case final chart?) {
+            _refreshSecondaryChartCaches(
+              workbook,
+              sheet,
+              part,
+              'lineChart',
+              chart.nativeSeriesIndices,
+              chart.series,
+            );
+          } else if (visual.importedBarChart case final chart?) {
+            _refreshSecondaryChartCaches(
+              workbook,
+              sheet,
+              part,
+              'barChart',
+              Iterable<int>.generate(chart.series.length),
+              chart.series,
+            );
+          }
         }
         embedIds.add(
           _ensureRel(
@@ -388,7 +402,13 @@ abstract final class SheetDrawingIo {
     final part = workbook.package?.getPart(uri);
     if (part == null) return;
     final native = XmlDocument.parse(part.readText());
-    final sources = _lineSources(workbook, owner, chart, native);
+    final sources = _chartSources(
+      workbook,
+      owner,
+      native,
+      'lineChart',
+      chart.nativeSeriesIndices,
+    );
     final refreshed = chart.series.toList();
     final labels = List.generate(
       refreshed.length,
@@ -476,21 +496,146 @@ abstract final class SheetDrawingIo {
     return format == null || linked == '1' || linked == 'true';
   }
 
-  static void _refreshSecondaryLineCaches(
+  /// Refreshes the plotted series from their original worksheet references.
+  static void refreshNativeBarSeries(
+    SmlWorkbook workbook,
+    SmlWorksheet owner,
+    SmlDrawing drawing,
+    double? Function(SmlWorksheet sheet, SmlCellRef cell) valueAt,
+    String Function(SmlWorksheet sheet, SmlCellRef cell) labelAt,
+  ) {
+    final chart = drawing.visual.importedBarChart;
+    final uri = drawing.sourceChartPartUri;
+    if (chart == null || uri == null) return;
+    final part = workbook.package?.getPart(uri);
+    if (part == null) return;
+    final document = XmlDocument.parse(part.readText());
+    final native = document.root
+        ?.firstChild('chart')
+        ?.firstChild('plotArea')
+        ?.firstChild('barChart')
+        ?.childrenNamed('ser');
+    if (native == null || native.length != chart.series.length) return;
+    final categories = chart.categories.toList();
+    void extendCategories(int length) {
+      if (length > categories.length) {
+        categories.addAll(List.filled(length - categories.length, ''));
+      }
+    }
+
+    final series = chart.series.toList();
+    var budget = 65536;
+    for (final source in _chartSources(
+      workbook,
+      owner,
+      document,
+      'barChart',
+      Iterable<int>.generate(series.length),
+    )) {
+      final original = series[source.index];
+      final range = source.range;
+      final vertical = range.minCol == range.maxCol;
+      final count = vertical
+          ? range.maxRow - range.minRow + 1
+          : range.maxCol - range.minCol + 1;
+      final fromCells = _cachePoints(
+        source.reference.firstChild('numCache'),
+      ).isEmpty;
+      budget -= fromCells ? count : original.points.length;
+      if (count > _maxChartCategories || budget < 0) return;
+      final points = <ChartPoint>[];
+      ChartPoint? read(int index, ChartPoint? previous) {
+        if (index >= count) return previous;
+        final value = valueAt(
+          source.sheet,
+          SmlCellRef(
+            range.minCol + (vertical ? 0 : index),
+            range.minRow + (vertical ? index : 0),
+          ),
+        );
+        if (value == null || !value.isFinite) return previous;
+        return previous?.copyWith(value: value) ??
+            ChartPoint(
+              label: '',
+              value: value,
+              x: index.toDouble(),
+              color: original.color ?? VisualPalette.fills.first,
+            );
+      }
+
+      if (fromCells) {
+        extendCategories(count);
+        for (var index = 0; index < count; index++) {
+          if (read(index, null) case final point?) points.add(point);
+        }
+      } else {
+        for (final point in original.points) {
+          points.add(read(point.x!.toInt(), point)!);
+        }
+      }
+      series[source.index] = ChartSeries(
+        name: original.name,
+        color: original.color,
+        points: List.unmodifiable(points),
+      );
+    }
+    final category = native.first.firstChild('cat');
+    final source = _seriesRange(
+      category?.childElements.firstOrNull?.firstChild('f')?.text,
+    );
+    if (source != null) {
+      final sheet = source.sheet == null
+          ? owner
+          : workbook.sheetByName(source.sheet!);
+      final range = source.range;
+      final vertical = range.minCol == range.maxCol;
+      final count = vertical
+          ? range.maxRow - range.minRow + 1
+          : range.maxCol - range.minCol + 1;
+      if (sheet != null &&
+          count <= _maxChartCategories &&
+          (vertical || range.minRow == range.maxRow)) {
+        extendCategories(count);
+        for (var index = 0; index < count; index++) {
+          final cell = SmlCellRef(
+            range.minCol + (vertical ? 0 : index),
+            range.minRow + (vertical ? index : 0),
+          );
+          if (sheet.cellOrNull(cell) != null) {
+            categories[index] = labelAt(sheet, cell);
+          }
+        }
+      }
+    }
+    drawing.visual.importedBarChart = chart.withSeries(
+      series,
+      categories: categories,
+    );
+  }
+
+  static void _refreshSecondaryChartCaches(
     SmlWorkbook workbook,
     SmlWorksheet owner,
     PackagePart part,
-    OfficeLineChart chart,
+    String chartElement,
+    Iterable<int> indices,
+    List<ChartSeries> series,
   ) {
-    if (!chart.nativeSeriesIndices.any((index) => index > 0)) return;
+    if (!indices.any((index) => index > 0)) return;
     final native = XmlDocument.parse(part.readText());
     var changed = false;
-    for (final source in _lineSources(workbook, owner, chart, native)) {
+    for (final source in _chartSources(
+      workbook,
+      owner,
+      native,
+      chartElement,
+      indices,
+    )) {
       if (source.nativeIndex == 0) continue;
       final cache = source.reference.firstChild('numCache');
       if (cache == null) continue;
       final values = {
-        for (final point in chart.series[source.index].points)
+        for (final point in series[source.index].points)
           point.x!.toInt(): point.value,
       };
       // Keep native cache shape, formatting, and the original XML spelling
@@ -522,20 +667,21 @@ abstract final class SheetDrawingIo {
       XmlElement? sharedLabels,
     })
   >
-  _lineSources(
+  _chartSources(
     SmlWorkbook workbook,
     SmlWorksheet owner,
-    OfficeLineChart chart,
     XmlDocument document,
+    String chartElement,
+    Iterable<int> indices,
   ) sync* {
-    final line = document.root
+    final chart = document.root
         ?.firstChild('chart')
         ?.firstChild('plotArea')
-        ?.firstChild('lineChart');
-    if (line == null) return;
-    final native = line.childrenNamed('ser');
-    final sharedLabels = line.firstChild('dLbls');
-    for (final (index, nativeIndex) in chart.nativeSeriesIndices.indexed) {
+        ?.firstChild(chartElement);
+    if (chart == null) return;
+    final native = chart.childrenNamed('ser');
+    final sharedLabels = chart.firstChild('dLbls');
+    for (final (index, nativeIndex) in indices.indexed) {
       if (nativeIndex < 0 || nativeIndex >= native.length) continue;
       final reference = native[nativeIndex]
           .firstChild('val')
@@ -748,6 +894,8 @@ abstract final class SheetDrawingIo {
             _projectLineChart(chartXml, visual, name);
           } else if (visual.kind == OfficeVisualKind.chartPie) {
             _projectPieChart(chartXml, visual, themeColors);
+          } else if (visual.kind == OfficeVisualKind.chartBar) {
+            _projectBarChart(chartXml, visual, themeColors);
           }
           final ({String? categories, String? values}) refs =
               DrawingmlVisualIo.chartSeriesRefs(chartXml);
@@ -1039,6 +1187,169 @@ abstract final class SheetDrawingIo {
     }
   }
 
+  static const _maxChartCategories = 16384;
+
+  static Map<int, String> _cachePoints(XmlElement? cache) {
+    final result = <int, String>{};
+    if (cache == null) return result;
+    for (final point in cache.childrenNamed('pt')) {
+      final index = int.tryParse(point.getAttribute('idx') ?? '');
+      final value = point.firstChild('v')?.text;
+      if (index != null &&
+          index >= 0 &&
+          index < _maxChartCategories &&
+          value != null) {
+        result[index] = value;
+      }
+    }
+    return result;
+  }
+
+  static XmlElement? _seriesCache(XmlElement? region) {
+    final source = region?.childElements.firstOrNull;
+    return switch (source?.localName) {
+      'strRef' => source?.firstChild('strCache'),
+      'numRef' => source?.firstChild('numCache'),
+      'strLit' || 'numLit' => source,
+      _ => null,
+    };
+  }
+
+  static void _projectBarChart(
+    String xml,
+    OfficeVisual visual,
+    List<String> themeColors,
+  ) {
+    final root = XmlDocument.parse(xml).root;
+    final chart = root?.firstChild('chart');
+    final plot = chart?.firstChild('plotArea');
+    final bar = plot?.firstChild('barChart');
+    final native = bar?.childrenNamed('ser');
+    if (native == null ||
+        native.length < 2 ||
+        native.length > 255 ||
+        bar?.firstChild('grouping')?.getAttribute('val') != 'clustered') {
+      return;
+    }
+    final valueAxis = plot?.firstChild('valAx');
+    final scaling = valueAxis?.firstChild('scaling');
+    if (scaling?.firstChild('logBase') != null ||
+        scaling?.firstChild('orientation')?.getAttribute('val') == 'maxMin') {
+      return;
+    }
+    final labels = <int, String>{};
+    final series = <ChartSeries>[];
+    final palette = themeColors.length >= 10
+        ? themeColors.sublist(4, 10)
+        : VisualPalette.fills;
+    var count = 0;
+    var budget = 65536;
+    for (final (index, item) in native.indexed) {
+      final cat = _seriesCache(item.firstChild('cat'));
+      final val = _seriesCache(item.firstChild('val'));
+      final values = _cachePoints(val);
+      final categories = _cachePoints(cat);
+      budget -= values.length + categories.length;
+      if (budget < 0) return;
+      for (final entry in categories.entries) {
+        labels.putIfAbsent(entry.key, () => entry.value);
+      }
+      for (final node in [cat, val]) {
+        final declared =
+            int.tryParse(
+              node?.firstChild('ptCount')?.getAttribute('val') ?? '',
+            ) ??
+            0;
+        if (declared > _maxChartCategories) return;
+        if (declared > count) count = declared;
+      }
+      for (final i in [...categories.keys, ...values.keys]) {
+        if (i >= count) count = i + 1;
+      }
+      final tx = item.firstChild('tx');
+      final fill = item.firstChild('spPr')?.firstChild('solidFill');
+      final rgb = fill?.firstChild('srgbClr')?.getAttribute('val');
+      final scheme = fill?.firstChild('schemeClr')?.getAttribute('val');
+      final accent = scheme != null && scheme.startsWith('accent')
+          ? int.tryParse(scheme.substring(6))
+          : null;
+      final color = rgb != null && RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(rgb)
+          ? rgb.toUpperCase()
+          : accent != null && accent >= 1 && accent <= 6
+          ? palette[(accent - 1) % palette.length]
+          : palette[index % palette.length];
+      series.add(
+        ChartSeries(
+          name:
+              tx?.firstChild('v')?.text ??
+              _cachePoints(_seriesCache(tx))[0] ??
+              'Series ${index + 1}',
+          color: color,
+          points: List.unmodifiable([
+            for (final entry in values.entries)
+              if (double.tryParse(entry.value) case final value?)
+                if (value.isFinite)
+                  ChartPoint(
+                    label: categories[entry.key] ?? '',
+                    value: value,
+                    x: entry.key.toDouble(),
+                    color: color,
+                  ),
+          ]),
+        ),
+      );
+    }
+    final hasValues = series.any((item) => item.points.isNotEmpty);
+    final hasReferences = native.any(
+      (item) =>
+          _seriesRange(
+            item.firstChild('val')?.firstChild('numRef')?.firstChild('f')?.text,
+          ) !=
+          null,
+    );
+    if (!hasValues && !hasReferences) return;
+    double? finite(XmlElement? element) {
+      final value = double.tryParse(element?.getAttribute('val') ?? '');
+      return value != null && value.isFinite ? value : null;
+    }
+
+    final gap = finite(bar?.firstChild('gapWidth')) ?? 150;
+    visual.chart.titleBold = false;
+    _applyTitleStyle(chart?.firstChild('title'), visual.chart);
+    _applyLegendStyle(chart, visual.chart);
+    visual.importedBarChart = OfficeBarChart(
+      categories: List.unmodifiable([
+        for (var i = 0; i < count; i++) labels[i] ?? '',
+      ]),
+      series: List.unmodifiable(series),
+      gapWidth: gap.clamp(0, 500) / 100,
+      reverseCategories:
+          plot
+              ?.firstChild('catAx')
+              ?.firstChild('scaling')
+              ?.firstChild('orientation')
+              ?.getAttribute('val') !=
+          'maxMin',
+      categoryGridlines:
+          plot?.firstChild('catAx')?.firstChild('majorGridlines') != null,
+      valueGridlines: valueAxis?.firstChild('majorGridlines') != null,
+      axisFormat:
+          (valueAxis?.firstChild('numFmt')?.getAttribute('sourceLinked') != '0'
+              ? _seriesCache(
+                  native.first.firstChild('val'),
+                )?.firstChild('formatCode')?.text
+              : null) ??
+          valueAxis?.firstChild('numFmt')?.getAttribute('formatCode') ??
+          '#,##0.###',
+      locale:
+          root?.firstChild('lang')?.getAttribute('val')?.replaceAll('-', '_') ??
+          'en_US',
+      minimum: finite(scaling?.firstChild('min')),
+      maximum: finite(scaling?.firstChild('max')),
+      majorUnit: finite(valueAxis?.firstChild('majorUnit')),
+    );
+  }
+
   static void _projectLineChart(String xml, OfficeVisual visual, String name) {
     final chart = XmlDocument.parse(xml).root?.firstChild('chart');
     final plot = chart?.firstChild('plotArea');
@@ -1054,33 +1365,6 @@ abstract final class SheetDrawingIo {
               cached?.firstChild('pt')?.firstChild('v')?.text ??
               '')
           .trim();
-    }
-
-    const maxCategories = 16384;
-    Map<int, String> points(XmlElement? cache) {
-      final result = <int, String>{};
-      if (cache == null) return result;
-      for (final point in cache.childrenNamed('pt')) {
-        final index = int.tryParse(point.getAttribute('idx') ?? '');
-        final value = point.firstChild('v')?.text;
-        if (index != null &&
-            index >= 0 &&
-            index < maxCategories &&
-            value != null) {
-          result[index] = value;
-        }
-      }
-      return result;
-    }
-
-    XmlElement? cacheFor(XmlElement? region) {
-      final source = region?.childElements.firstOrNull;
-      return switch (source?.localName) {
-        'strRef' => source?.firstChild('strCache'),
-        'numRef' => source?.firstChild('numCache'),
-        'strLit' || 'numLit' => source,
-        _ => null,
-      };
     }
 
     final labels = <int, String>{};
@@ -1103,10 +1387,10 @@ abstract final class SheetDrawingIo {
     var sampleBudget = 65536;
     final blanks = chart.firstChild('dispBlanksAs')?.getAttribute('val');
     for (final (nativeIndex, item) in line.childrenNamed('ser').indexed) {
-      final categoryCache = cacheFor(item.firstChild('cat'));
-      final valueCache = cacheFor(item.firstChild('val'));
-      final categories = points(categoryCache);
-      final values = points(valueCache);
+      final categoryCache = _seriesCache(item.firstChild('cat'));
+      final valueCache = _seriesCache(item.firstChild('val'));
+      final categories = _cachePoints(categoryCache);
+      final values = _cachePoints(valueCache);
       for (final entry in categories.entries) {
         labels.putIfAbsent(entry.key, () => entry.value);
       }
@@ -1115,7 +1399,7 @@ abstract final class SheetDrawingIo {
             valueCache?.firstChild('ptCount')?.getAttribute('val') ?? '',
           ) ??
           0;
-      var size = declared.clamp(0, maxCategories);
+      var size = declared.clamp(0, _maxChartCategories);
       for (final index in [...categories.keys, ...values.keys]) {
         if (index >= size) size = index + 1;
       }
@@ -1124,7 +1408,9 @@ abstract final class SheetDrawingIo {
       if (size > categoryCount) categoryCount = size;
       final title = item.firstChild('tx');
       final seriesName =
-          title?.firstChild('v')?.text ?? points(cacheFor(title))[0] ?? '';
+          title?.firstChild('v')?.text ??
+          _cachePoints(_seriesCache(title))[0] ??
+          '';
       final stroke = item.firstChild('spPr')?.firstChild('ln');
       final rgb = stroke
           ?.firstChild('solidFill')
