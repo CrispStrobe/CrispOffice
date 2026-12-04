@@ -4392,6 +4392,64 @@ void main() {
     }
   });
 
+  test('fixed print rows bottom-align and clip wrapped Arial notes', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="9"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .75)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95)
+      ..setColumnWidth(0, 360)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(34),
+        automatic: false,
+      )
+      ..importRowHeight(
+        1,
+        SmlWorksheet.rowHeightFromExcel(54),
+        automatic: false,
+      );
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 9
+      ..value = 'A\nB\nC\nD\nE';
+    sheet.cellA1('A2')
+      ..styleIndex = 1
+      ..fontSize = 9
+      ..value = 'F\nG';
+    final workbook = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final imported = workbook.firstSheet
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10);
+    for (final implicitSetup in [false, true]) {
+      imported.pageSetup!.importedWithoutPageSetup = implicitSetup;
+      final pdf = PdfFile.open(OfficePrint.workbook(workbook, font: font));
+      final runs = pdf.displayList(0).runs;
+      expect(runs.map((run) => run.text), ['A', 'B', 'C', 'F', 'G']);
+      expect(runs[1].y - runs[0].y, closeTo(12, .01));
+      expect(runs[2].y - runs[1].y, closeTo(12, .01));
+      expect(runs.last.y - runs[2].y, closeTo(50, .01));
+      expect(runs.last.y - runs[3].y, closeTo(12, .01));
+    }
+  });
+
   test('width-fitted chart anchors use the projected Calibri print grid', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

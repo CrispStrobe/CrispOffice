@@ -6573,6 +6573,20 @@ abstract final class OfficePdfExport {
                     stored,
                     shown.text,
                   );
+                  final fixedArialBottom =
+                      nativeClipPaperHeight != null &&
+                      (calibri1495Grid || promotesCalibriScreenGrid) &&
+                      wrap &&
+                      !rtl &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      textVertical == SmlVAlign.bottom &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'arial' &&
+                      stored.fontSize == 9 &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r);
                   final thickArialBottom =
                       usesNativeBottom &&
                       arial12Grid &&
@@ -6659,6 +6673,8 @@ abstract final class OfficePdfExport {
                       ? y + spanH - 6 * scale
                       : bandWrappedArial
                       ? y + spanH - 2 * scale
+                      : fixedArialBottom
+                      ? y + spanH - 4
                       : usesNativeBottom &&
                             sheet.hasImportedAutomaticRowHeight(r) &&
                             (merge == null || merge.r0 == merge.r1)
@@ -6738,6 +6754,15 @@ abstract final class OfficePdfExport {
                       fittedGreekLabel ||
                       nativeUnicodeHyphenLabel ||
                       nativeArialProseLabel ||
+                      (fixedArialBottom &&
+                          shown.text.runes.every(
+                            (cp) =>
+                                cp == 0x0a ||
+                                cp == 0x0d ||
+                                cp == 0x0394 ||
+                                cp == 0x2212 ||
+                                _PageSink._isWinAnsi(cp),
+                          )) ||
                       (wrap
                           ? nativeWrappedLabel(stored, shown.text, family)
                           : vertical == SmlVAlign.center &&
@@ -6865,6 +6890,8 @@ abstract final class OfficePdfExport {
                       cellRight - cellLeft,
                       spanH - scale,
                     );
+                  } else if (fixedArialBottom) {
+                    clipTo(cellRight, left: x, includeBottomInset: true);
                   } else {
                     clipTo(
                       cellRight,
@@ -7103,7 +7130,13 @@ abstract final class OfficePdfExport {
                         inferredCalibriBottom ||
                         refittedCalibriBottom ||
                         scaledArialBottom ||
-                        bandWrappedArial,
+                        bandWrappedArial ||
+                        fixedArialBottom,
+                    // Excel clips the opening and closing glyphs at the
+                    // row edges while keeping only the leading lines.
+                    maxWrappedLines: fixedArialBottom
+                        ? math.max(1, (spanH / lineAdvance).ceil())
+                        : null,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
                     topMixedWorksheetMetrics: topMixedArial,
                     snapBitmapX: fittedTopLabel,
@@ -10137,6 +10170,7 @@ class _PageSink {
     double? wrappedCenterTopBaseline,
     double? authoredLineBottom,
     bool anchorWrappedBottom = false,
+    int? maxWrappedLines,
     bool centeredMixedWorksheetMetrics = false,
     bool topMixedWorksheetMetrics = false,
     bool snapBitmapX = false,
@@ -10178,7 +10212,7 @@ class _PageSink {
       final centerOnPrintedLines = cellBox?.centerOnPrintedLines ?? false;
       final quantizeCenteredMerge =
           splitMergeLabel && align == _TextAlign.center && nativeScale != null;
-      final List<BrokenLine> lines = _layoutLines(
+      final laidOutLines = _layoutLines(
         text,
         size,
         maxWidth: !wrapText || cellBox?.wrap == false
@@ -10204,6 +10238,10 @@ class _PageSink {
         hardHyphenOverhang: hardHyphenOverhang,
         fitWithFractionalAdvances: fitWithFractionalAdvances,
       );
+      final lines =
+          maxWrappedLines != null && laidOutLines.length > maxWrappedLines
+          ? laidOutLines.sublist(0, maxWrappedLines)
+          : laidOutLines;
       var advance = lineAdvance ?? size * 1.25;
       var cy = y;
       final mixedBaselines =
