@@ -654,6 +654,14 @@ void main() {
       );
       gmailReader = handedOff;
       gmail.provider!.messageGate = null;
+      await tap(find.byTooltip(_strings.ewsFlag));
+      expect(
+        gmail.provider!.commands.single,
+        isA<MailSetFlagged>()
+            .having((action) => action.message, 'message', refreshedRemote)
+            .having((action) => action.flagged, 'flagged', true),
+      );
+      expect(graph.provider!.commands, isEmpty);
       graph.provider!.headerGate = null;
       await switchAccount(graph.authLease!.account);
       expect(
