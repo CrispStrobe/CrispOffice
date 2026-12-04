@@ -5457,7 +5457,11 @@ class WordLayoutEngine {
       return (y: y, pageIndex: pageIndex);
     }
     final bool atTop = allowBreak && (y - section.margins.top).abs() < 0.5;
-    var cursorY = atTop ? y : y + 8 + visual.offsetY;
+    final topBottom =
+        visual.isPicture && visual.picture.wrap == PictureWrap.topAndBottom;
+    final above = topBottom ? visual.picture.wrapDistT : 0.0;
+    final below = topBottom ? visual.picture.wrapDistB : 0.0;
+    var cursorY = atTop ? y : y + 8 + visual.offsetY + above;
     var idx = pageIndex;
     final startColumn = flow?.columnIndex;
     var x0 = (originX ?? section.margins.left) + visual.offsetX;
@@ -5499,7 +5503,7 @@ class WordLayoutEngine {
         pageIndex: idx,
       );
     }
-    return (y: cursorY + height + 10, pageIndex: idx);
+    return (y: cursorY + height + below + 10, pageIndex: idx);
   }
 
   LaidOutBox _visualBox(

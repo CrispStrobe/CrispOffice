@@ -427,20 +427,12 @@ abstract final class WordDrawingIo {
         w.writeEmptyElement(
           'wrapSquare',
           prefix: 'wp',
-          attributes: <String, String>{'wrapText': 'bothSides'},
+          attributes: <String, String>{'wrapText': adj.wrapSide.name},
         );
       case PictureWrap.tight:
-        w.writeEmptyElement(
-          'wrapTight',
-          prefix: 'wp',
-          attributes: <String, String>{'wrapText': 'bothSides'},
-        );
+        _writeOutlineWrap(w, 'wrapTight', adj);
       case PictureWrap.through:
-        w.writeEmptyElement(
-          'wrapThrough',
-          prefix: 'wp',
-          attributes: <String, String>{'wrapText': 'bothSides'},
-        );
+        _writeOutlineWrap(w, 'wrapThrough', adj);
       case PictureWrap.topAndBottom:
         w.writeEmptyElement('wrapTopAndBottom', prefix: 'wp');
       case PictureWrap.behind:
@@ -449,6 +441,67 @@ abstract final class WordDrawingIo {
       case PictureWrap.inline:
         break;
     }
+  }
+
+  static void _writeOutlineWrap(
+    XmlWriter writer,
+    String element,
+    PictureAdjust adjust,
+  ) {
+    final outline = adjust.wrapOutline;
+    const edge = PictureWrapOutline.extent;
+    final points = outline != null && outline.points.length >= 3
+        ? outline.points
+        : const <PictureWrapPoint>[
+            (x: 0, y: 0),
+            (x: 0, y: edge),
+            (x: edge, y: edge),
+            (x: edge, y: 0),
+            (x: 0, y: 0),
+          ];
+    writer.writeStartElement(element, prefix: 'wp');
+    writer.writeAttribute('wrapText', adjust.wrapSide.name);
+    writer.writeStartElement('wrapPolygon', prefix: 'wp');
+    final edited = outline?.edited;
+    if (edited != null) writer.writeAttribute('edited', edited ? '1' : '0');
+    for (var index = 0; index < points.length; index++) {
+      final point = points[index];
+      writer.writeEmptyElement(
+        index == 0 ? 'start' : 'lineTo',
+        prefix: 'wp',
+        attributes: {'x': '${point.x}', 'y': '${point.y}'},
+      );
+    }
+    writer.writeEndElement(); // wp:wrapPolygon
+    writer.writeEndElement(); // wp:wrapTight or wp:wrapThrough
+  }
+
+  static PictureWrapOutline? _readOutline(XmlPullReader reader) {
+    final element = XmlDocument.readElement(reader);
+    final start = element.firstChild(
+      'start',
+      namespaceUri: OfficeNamespaces.wp,
+    );
+    if (start == null) return null;
+    final points = <PictureWrapPoint>[];
+    for (final node in [
+      start,
+      ...element.childrenNamed('lineTo', namespaceUri: OfficeNamespaces.wp),
+    ]) {
+      final x = int.tryParse(node.getAttribute('x') ?? '');
+      final y = int.tryParse(node.getAttribute('y') ?? '');
+      if (x == null || y == null) return null;
+      points.add((x: x, y: y));
+    }
+    if (points.length < 3) return null;
+    return PictureWrapOutline(
+      points,
+      edited: switch (element.getAttribute('edited')) {
+        '1' || 'true' || 'on' => true,
+        '0' || 'false' || 'off' => false,
+        _ => null,
+      },
+    );
   }
 
   /// writeChart API.
@@ -598,15 +651,25 @@ abstract final class WordDrawingIo {
           behindDoc = reader.getAttribute('behindDoc') == '1';
           wrap = behindDoc ? PictureWrap.behind : PictureWrap.inFront;
           _readWrapDist(adj, reader);
-        } else if (reader.localName.startsWith('wrap')) {
+        } else if (reader.localName == 'wrapPolygon' &&
+            reader.namespaceUri == OfficeNamespaces.wp) {
+          adj.wrapOutline = _readOutline(reader);
+        } else if (reader.namespaceUri == OfficeNamespaces.wp &&
+            reader.localName.startsWith('wrap')) {
           wrap = DrawingmlVisualIo.wrapFromDrawing(
             localName: reader.localName,
             behindDoc: behindDoc,
           );
+          adj.wrapSide =
+              PictureWrapSide.values.asNameMap()[reader.getAttribute(
+                'wrapText',
+              )] ??
+              PictureWrapSide.bothSides;
           if (reader.localName == 'wrapTopAndBottom') {
             frameWrap = WmlFrameWrap.topBottom;
           } else if (reader.localName == 'wrapSquare' ||
-              reader.localName == 'wrapTight') {
+              reader.localName == 'wrapTight' ||
+              reader.localName == 'wrapThrough') {
             frameWrap = WmlFrameWrap.square;
           }
         } else if (reader.localName == 'positionH') {

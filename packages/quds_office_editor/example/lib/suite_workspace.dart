@@ -13766,6 +13766,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   value: visual.picture.wrap,
                   language: _language,
                   onChanged: _canMutate ? _setPictureWrap : null,
+                  side: _app == SuiteApp.word ? visual.picture.wrapSide : null,
+                  onSideChanged: _canMutate && _app == SuiteApp.word
+                      ? (side) => _mutateVisual(
+                          (visual) => visual.picture.wrapSide = side,
+                        )
+                      : null,
                 ),
               ),
               _visualSlider(

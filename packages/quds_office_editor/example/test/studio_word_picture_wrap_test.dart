@@ -5,6 +5,41 @@ import 'package:quds_office_studio/studio_picture_wrap.dart';
 import 'package:quds_office_studio/studio_strings.dart';
 
 void main() {
+  testWidgets('a compact wrap menu offers and changes the text side', (
+    tester,
+  ) async {
+    final choices = <PictureWrapSide>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 172,
+              child: StudioPictureWrap(
+                value: PictureWrap.through,
+                language: StudioLanguage.de,
+                onChanged: null,
+                side: PictureWrapSide.bothSides,
+                onSideChanged: choices.add,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final dropdown = find.byKey(const ValueKey('studio-picture-wrap-side'));
+    expect(
+      tester.widget<DropdownButton<PictureWrapSide>>(dropdown).items,
+      hasLength(4),
+    );
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nur rechts').last);
+    await tester.pumpAndSettle();
+    expect(choices, [PictureWrapSide.right]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('wide wrap grid and narrow menu expose all seven choices', (
     tester,
   ) async {

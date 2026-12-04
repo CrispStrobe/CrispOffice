@@ -9,11 +9,15 @@ class StudioPictureWrap extends StatelessWidget {
     required this.value,
     required this.language,
     required this.onChanged,
+    this.side,
+    this.onSideChanged,
   });
 
   final PictureWrap value;
   final StudioLanguage language;
   final ValueChanged<PictureWrap>? onChanged;
+  final PictureWrapSide? side;
+  final ValueChanged<PictureWrapSide>? onSideChanged;
 
   static const _floating = [
     PictureWrap.square,
@@ -49,6 +53,21 @@ class StudioPictureWrap extends StatelessWidget {
   };
 
   String get _title => _text('Text wrap', 'Textumbruch', 'التفاف النص');
+
+  String _sideLabel(PictureWrapSide side) => switch (side) {
+    PictureWrapSide.bothSides => _text(
+      'Both sides',
+      'Beide Seiten',
+      'الجانبان',
+    ),
+    PictureWrapSide.left => _text('Left only', 'Nur links', 'اليسار فقط'),
+    PictureWrapSide.right => _text('Right only', 'Nur rechts', 'اليمين فقط'),
+    PictureWrapSide.largest => _text(
+      'Largest side',
+      'Größere Seite',
+      'الجانب الأوسع',
+    ),
+  };
 
   Widget _icon(BuildContext context, PictureWrap wrap) {
     final colors = Theme.of(context).colorScheme;
@@ -119,7 +138,54 @@ class StudioPictureWrap extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    final gallery = _buildGallery();
+    if (side == null ||
+        (value != PictureWrap.square &&
+            value != PictureWrap.tight &&
+            value != PictureWrap.through)) {
+      return gallery;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        gallery,
+        const SizedBox(height: 8),
+        InputDecorator(
+          decoration: InputDecoration(
+            labelText: _text('Wrap side', 'Umbruchseite', 'جانب الالتفاف'),
+            isDense: true,
+            contentPadding: const EdgeInsets.all(8),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<PictureWrapSide>(
+              key: const ValueKey('studio-picture-wrap-side'),
+              value: side,
+              isDense: true,
+              isExpanded: true,
+              onChanged: onSideChanged == null
+                  ? null
+                  : (choice) {
+                      if (choice != null) onSideChanged!(choice);
+                    },
+              items: [
+                for (final choice in PictureWrapSide.values)
+                  DropdownMenuItem(
+                    value: choice,
+                    child: Text(
+                      _sideLabel(choice),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGallery() => LayoutBuilder(
     builder: (context, constraints) {
       final labelStyle = Theme.of(context).textTheme.labelMedium;
       if (constraints.maxWidth < 220 ||

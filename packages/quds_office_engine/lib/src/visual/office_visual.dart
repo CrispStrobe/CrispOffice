@@ -32,6 +32,21 @@ enum PictureWrap {
 /// Sides on which Word stores an optional distance between a picture and text.
 enum PictureWrapDistanceEdge { top, bottom, left, right }
 
+/// Which side of a floating picture can contain text.
+enum PictureWrapSide { bothSides, left, right, largest }
+
+typedef PictureWrapPoint = ({int x, int y});
+
+/// Word's outline coordinates use a 21600 × 21600 picture-relative grid.
+class PictureWrapOutline {
+  PictureWrapOutline(Iterable<PictureWrapPoint> points, {this.edited})
+    : points = List.unmodifiable(points);
+
+  static const int extent = 21600;
+  final List<PictureWrapPoint> points;
+  final bool? edited;
+}
+
 /// Legend placement (`c:legendPos`).
 enum ChartLegendPos { bottom, top, left, right, topRight }
 
@@ -72,6 +87,8 @@ class PictureAdjust {
     this.flipV = false,
     this.lockAspect = true,
     this.wrap = PictureWrap.inline,
+    this.wrapSide = PictureWrapSide.bothSides,
+    this.wrapOutline,
     this._wrapDistT = 0,
     this._wrapDistB = 0,
     this._wrapDistL = 9,
@@ -123,6 +140,8 @@ class PictureAdjust {
 
   /// wrap API.
   PictureWrap wrap;
+  PictureWrapSide wrapSide;
+  PictureWrapOutline? wrapOutline;
 
   double _wrapDistT;
   double _wrapDistB;
@@ -201,6 +220,8 @@ class PictureAdjust {
           flipV: flipV,
           lockAspect: lockAspect,
           wrap: wrap,
+          wrapSide: wrapSide,
+          wrapOutline: wrapOutline,
           wrapDistT: wrapDistT,
           wrapDistB: wrapDistB,
           wrapDistL: wrapDistL,
@@ -229,6 +250,8 @@ class PictureAdjust {
     flipV = false;
     lockAspect = true;
     wrap = PictureWrap.inline;
+    wrapSide = PictureWrapSide.bothSides;
+    wrapOutline = null;
     wrapDistT = 0;
     wrapDistB = 0;
     wrapDistL = 9;
