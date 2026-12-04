@@ -7,6 +7,20 @@ import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'fixtures/mail_fixture.dart';
 
 void main() {
+  test('ambiguous web links remain inert before URI normalization', () {
+    for (final raw in [
+      r'https://good.example\other',
+      'https://%67ood.example',
+    ]) {
+      expect(approvedMailLink(raw), isNull);
+      final html = buildMailPresentation(
+        mailFixture(html: '<a href="$raw">site</a>'),
+      );
+      expect(html.runs.where((run) => run.link != null), isEmpty);
+      expect(html.safeHtml, isNot(contains('href=')));
+    }
+  });
+
   _nestedWrapperWhitespaceTest();
   test(
     'existing presentation constructors default to an empty body projection',

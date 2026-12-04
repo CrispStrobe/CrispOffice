@@ -19,6 +19,7 @@ import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_transport/quds_mail_transport.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_link_safety.dart';
 import 'studio_diagnostics.dart';
 import 'studio_live_productivity.dart';
 import 'studio_mcp_mail_actions.dart';
@@ -6746,9 +6747,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                                 children: <Widget>[
                                   _messageActions(),
                                   Expanded(
-                                    child: MailMessageView(
+                                    child: StudioGuardedMailView(
                                       controller: _reader!,
-                                      richHtml: true,
                                       onLoadRemoteImages: _remoteImagesLoading
                                           ? null
                                           : _loadRemoteImages,
@@ -7390,9 +7390,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             ),
             _messageActions(),
             Expanded(
-              child: MailMessageView(
+              child: StudioGuardedMailView(
                 controller: _reader!,
-                richHtml: true,
                 onLoadRemoteImages: _remoteImagesLoading
                     ? null
                     : _loadRemoteImages,

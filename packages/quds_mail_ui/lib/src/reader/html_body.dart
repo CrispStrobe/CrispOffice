@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/dom.dart' as dom;
@@ -21,6 +22,7 @@ class MailHtmlMessageBody extends StatelessWidget {
     required this.presentation,
     this.textStyle,
     this.onOpenLink,
+    this.onOpenLabelledLink,
     this.onLoadRemoteImages,
     this.remoteImagesLoading = false,
     this.labels = const MailReaderLabels(),
@@ -29,6 +31,7 @@ class MailHtmlMessageBody extends StatelessWidget {
   final MailReaderPresentation presentation;
   final TextStyle? textStyle;
   final Future<void> Function(Uri target)? onOpenLink;
+  final Future<void> Function(Uri target, String label)? onOpenLabelledLink;
   final VoidCallback? onLoadRemoteImages;
   final bool remoteImagesLoading;
   final MailReaderLabels labels;
@@ -49,6 +52,7 @@ class MailHtmlMessageBody extends StatelessWidget {
             remoteImagesLoading,
             onLoadRemoteImages != null,
             labels.loadExternalImage,
+            if (onOpenLabelledLink != null) onOpenLabelledLink!,
             for (final image in presentation.images) ...[
               image.attachment.partPath,
               identityHashCode(image.attachment),
@@ -56,6 +60,9 @@ class MailHtmlMessageBody extends StatelessWidget {
           ]),
         ),
         textStyle: textStyle,
+        factoryBuilder: onOpenLabelledLink == null
+            ? null
+            : () => _MailLinkFactory(onOpenLabelledLink!),
         onTapUrl: (url) {
           final target = approvedMailLink(url);
           if (target != null) {
@@ -90,6 +97,29 @@ class MailHtmlMessageBody extends StatelessWidget {
         },
       ),
     );
+  }
+}
+
+/// Capture the clicked anchor rather than guessing its label from the URL.
+final class _MailLinkFactory extends WidgetFactory {
+  _MailLinkFactory(this.open);
+  final Future<void> Function(Uri, String) open;
+
+  @override
+  GestureRecognizer? buildGestureRecognizer(
+    BuildTree tree, {
+    GestureTapCallback? onTap,
+  }) {
+    final element = tree.element;
+    if (element.localName == 'a' && onTap != null) {
+      final target = approvedMailLink(element.attributes['href'] ?? '');
+      if (target == null) return null;
+      return super.buildGestureRecognizer(
+        tree,
+        onTap: () => unawaited(open(target, element.text.trim())),
+      );
+    }
+    return super.buildGestureRecognizer(tree, onTap: onTap);
   }
 }
 

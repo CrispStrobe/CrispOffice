@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:crisp_link_safety/crisp_link_safety.dart' show parseWebLink;
 import 'package:quds_mail_core/quds_mail_core.dart';
 
 import 'labels.dart';
@@ -298,7 +299,7 @@ MailReaderPresentation buildMailPresentation(
     if (useHtml) {
       builder.html(body.html!);
     } else {
-      builder.add(body.plainText ?? labels.noBody);
+      builder.plainText(body.plainText ?? labels.noBody);
     }
     final bodyEnd = builder.text.length;
     if (message.attachments.isNotEmpty) {
@@ -645,6 +646,30 @@ final class _Projection {
     );
     newline = value.endsWith('\n');
     whitespaceAtEnd = _space(value.codeUnitAt(value.length - 1));
+  }
+
+  // Limit the number of actionable spans and corresponding accessibility rows.
+  static final _webLink = RegExp(
+    r"""\bhttps?://[^\s<>"']+""",
+    caseSensitive: false,
+  );
+
+  void plainText(String value) {
+    var cursor = 0;
+    for (final match in _webLink.allMatches(value).take(256)) {
+      var end = match.end;
+      if (end - match.start > 8192) continue;
+      while (end > match.start && '.,;:!?'.contains(value[end - 1])) {
+        end--;
+      }
+      final candidate = value.substring(match.start, end);
+      final target = approvedMailLink(candidate);
+      if (target == null) continue;
+      add(value.substring(cursor, match.start));
+      add(candidate, link: target);
+      cursor = end;
+    }
+    add(value.substring(cursor));
   }
 
   void node() {
@@ -1022,8 +1047,8 @@ Uri? approvedMailLink(String value) {
   }
   final uri = Uri.tryParse(value);
   if (uri == null || uri.userInfo.isNotEmpty) return null;
-  if ((uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty) {
-    return uri;
+  if (uri.scheme == 'https' || uri.scheme == 'http') {
+    return parseWebLink(value);
   }
   if (uri.scheme == 'mailto' && uri.path.isNotEmpty) return uri;
   return null;

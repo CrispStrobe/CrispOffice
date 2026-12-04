@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/material.dart';
 
 import 'sample_library.dart';
@@ -22,11 +25,35 @@ Future<void> main() async {
   runApp(const QudsOfficeStudioApp());
 }
 
-class QudsOfficeStudioApp extends StatelessWidget {
+class QudsOfficeStudioApp extends StatefulWidget {
   const QudsOfficeStudioApp({super.key, this.home});
 
   /// The workspace to show; defaults to the ordinary [SuiteWorkspace].
   final Widget? home;
+
+  @override
+  State<QudsOfficeStudioApp> createState() => _QudsOfficeStudioAppState();
+}
+
+class _QudsOfficeStudioAppState extends State<QudsOfficeStudioApp> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(LinkSafetyController.instance.start());
+    _lifecycle = AppLifecycleListener(
+      onResume: () => unawaited(LinkSafetyController.instance.resume()),
+      onPause: LinkSafetyController.instance.pause,
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    LinkSafetyController.instance.pause();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +69,7 @@ class QudsOfficeStudioApp extends StatelessWidget {
       builder: (BuildContext context, Widget? child) {
         return StudioWindow.wrap(child ?? const SizedBox.shrink());
       },
-      home: home ?? const SuiteWorkspace(),
+      home: widget.home ?? const SuiteWorkspace(),
     );
   }
 }

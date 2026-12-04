@@ -9,6 +9,8 @@ environment:
   flutter: ">=3.44.0"
 
 dependencies:
+  crisp_link_safety_flutter:
+    path: ../../crisp_link_safety_flutter
   shared_preferences: ^2.5.3
   pointycastle: ^4.0.0
   ffi: ^2.1.4
