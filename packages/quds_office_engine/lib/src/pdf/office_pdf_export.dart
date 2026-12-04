@@ -3041,6 +3041,10 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null;
 
+    final compactInheritedArialRows =
+        (portraitArialColumnRows && fixedPrintPercent == 100) ||
+        scaledCompactCalibriRows;
+
     ({double height, bool nativeArial})? columnDefaultRowMetrics() {
       final styles = book.styles;
       final columns = sheet.columnProperties;
@@ -3078,11 +3082,11 @@ abstract final class OfficePdfExport {
           size == 10 &&
           !bold &&
           !italic &&
-          ((normalFontFamily == 'aptos narrow' &&
-                  normalFont?.sizePoints == 10) ||
-              portraitArialColumnRows) &&
           !fit &&
-          fixedPrintPercent == 100) {
+          ((normalFontFamily == 'aptos narrow' &&
+                  normalFont?.sizePoints == 10 &&
+                  fixedPrintPercent == 100) ||
+              compactInheritedArialRows)) {
         return (height: 12, nativeArial: true);
       }
       final stored = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
@@ -3841,7 +3845,7 @@ abstract final class OfficePdfExport {
           );
           printedLines = math.max(printedLines, lines);
         }
-        if (portraitArialColumnRows && printedLines == 1) {
+        if (compactInheritedArialRows && printedLines == 1) {
           // A single wrapped line still uses the inherited Arial row pitch.
           return styledDefaultRowHeight!;
         }

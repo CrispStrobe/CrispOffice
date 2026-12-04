@@ -7290,6 +7290,44 @@ void main() {
       expect(baselines.elementAt(1) - baselines.first, closeTo(12, .01));
       expect(pdf.displayList(1).runs.map((run) => run.text), ['Final row']);
       expect(pdf.displayList(2).runs.map((run) => run.text), ['Right']);
+
+      final landscape =
+          SmlWorksheet(
+              name: 'Landscape',
+              sheetId: 2,
+              pageSetup: SmlPageSetup(
+                orientation: SmlPageOrientation.landscape,
+                scale: 47,
+                marginTopIn: 70.85 / 72,
+                marginBottomIn: 70.85 / 72,
+              ),
+              columnProperties: sheet.columnProperties,
+            )
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+              12.75,
+            )
+            ..setColumnWidth(0, 300);
+      for (var row = 0; row < 107; row++) {
+        landscape.cell(SmlCellRef(0, row))
+          ..value = 'Row'
+          ..styleIndex = 1
+          ..fontSize = 10;
+      }
+      final scaledBook = SmlWorkbook(sheets: [landscape], styles: styles);
+      final scaledPdf = PdfFile.open(
+        OfficePrint.workbook(scaledBook, font: printFont),
+      );
+      expect(scaledPdf.pageCount, 2);
+      final scaledBaselines = scaledPdf
+          .displayList(0)
+          .runs
+          .map((run) => run.y)
+          .toSet();
+      expect(scaledBaselines, hasLength(80));
+      expect(
+        scaledBaselines.elementAt(1) - scaledBaselines.first,
+        closeTo(12 * .47, .01),
+      );
     });
 
     test('automatic Aptos Narrow rows use the largest printed line pitch', () {
