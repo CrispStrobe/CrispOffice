@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'package:quds_office_studio/main.dart';
 import 'package:quds_office_studio/studio_chrome.dart';
 import 'package:quds_office_studio/studio_pdf_surface.dart';
 import 'package:quds_office_studio/studio_pdf_thumbnails.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Future<void> settle(WidgetTester tester) async {
   await tester.pump();
@@ -19,6 +21,65 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a PDF annotation reviews the URI before dispatch', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.runAsync(LinkSafetyController.instance.load);
+    await tester.binding.setSurfaceSize(const Size(1440, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const uri = 'https://192.0.2.1/view?ref=pdf';
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final opened = <String>[];
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      expect(call.method, 'launch');
+      opened.add((call.arguments as Map)['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+    final document = PdfDocument()
+      ..addPage(
+        PdfPage(
+          width: 400,
+          height: 600,
+          content: (PdfCanvas(
+            400,
+            600,
+          )..fillRect(5, 5, 40, 40, '1565C0')).toStream(),
+          links: const [
+            PdfLinkAnnot(x: 0, y: 0, width: 400, height: 600, uri: uri),
+          ],
+        ),
+      );
+    await tester.pumpWidget(const QudsOfficeStudioApp());
+    await settle(tester);
+    final switcher = find.byWidgetPredicate(
+      (widget) => widget is StudioAppSwitcher && widget.label == 'PDF',
+    );
+    await tester.ensureVisible(switcher);
+    await tester.tap(switcher);
+    await settle(tester);
+    final controller = tester
+        .widget<StudioPdfSurface>(find.byType(StudioPdfSurface))
+        .controller;
+    await tester.runAsync(() => controller.loadBytesAsync(document.save()));
+    await settle(tester);
+    final target = tester.getCenter(find.byType(PdfCanvasView));
+    await tester.tapAt(target);
+    await tester.pumpAndSettle();
+    expect(find.text('Check this link'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.tapAt(target);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open anyway'));
+    await tester.pumpAndSettle();
+    expect(opened, [uri]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets(
     'a real rotated PDF follows links and reconstructs prior view in Studio',
     (tester) async {

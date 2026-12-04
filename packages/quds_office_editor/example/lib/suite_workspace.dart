@@ -228,8 +228,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   SlideEditorController get _slides => _slidesController ??= _createSlides();
   PdfEditorController get _pdf =>
       _pdfController ??= (PdfEditorController.fromBytes(studioSamplePdf())
-        ..onOpenUri = (raw) =>
-            unawaited(_openDocumentUri(raw))..addListener(_rebuildPdfChrome));
+        ..onOpenUri = (raw) {
+          unawaited(_openDocumentUri(raw));
+        }
+        ..addListener(_rebuildPdfChrome));
   WmlDocument? _commentDraftDocument;
   final Map<int, _CommentReplyDraft> _commentReplyDrafts =
       <int, _CommentReplyDraft>{};
