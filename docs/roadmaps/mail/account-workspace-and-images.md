@@ -22,6 +22,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   headers during refresh. Message actions wait for a verified update. The
   refreshed first page replaces the cached rows and retains an overlapping
   older tail when the server reports more results.
+- IMAP keeps a header preview for up to four visited folders during the
+  connection. The preview holds display data and disappears as soon as the
+  server reports a different UIDVALIDITY. Message actions use the newly
+  verified page.
 - Native Studio groups Mail, Calendar and Tasks in one app-bar menu. Each
   view keeps its own ribbon and account selector. Account Settings lists
   configured routes and supports a startup default per service.

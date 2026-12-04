@@ -139,6 +139,12 @@ final class _StudioMailNavigationExpired implements Exception {
   const _StudioMailNavigationExpired();
 }
 
+typedef _ImapFolderPreview = ({
+  int uidValidity,
+  StudioLanguage language,
+  List<MailMessageListItem> rows,
+});
+
 /// IMAP/SMTP client with optional host-managed account persistence.
 ///
 /// Account setup is explicit. Remembered credentials use the selected backend;
@@ -343,6 +349,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   final _smtpHost = TextEditingController();
   static const _pageSize = 50;
   static const _maxHeaders = 1000;
+  static const _rememberedFolderLimit = 4;
   final _messageListKey = GlobalKey(debugLabel: 'mail-imap-list');
   final _usedHeaderCursors = <String>{};
   final _confirmedFlags =
@@ -421,6 +428,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   String? _pollAccount;
   mail.Mailbox? _mailbox;
   List<mail.MimeMessage> _messages = const <mail.MimeMessage>[];
+  final _recentFolderPreviews = <String, _ImapFolderPreview>{};
+  _ImapFolderPreview? _folderPreview;
   // Refresh can keep the previously loaded tail until new pages verify it.
   int? _cachedTailBoundary;
   mail.MimeMessage? _selected;
@@ -1908,6 +1917,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _unreadOnly = false;
         _mailbox = inbox;
         _messages = const [];
+        _recentFolderPreviews.clear();
+        _folderPreview = null;
         _cachedTailBoundary = null;
         _nextHeaders = null;
         _usedHeaderCursors.clear();
@@ -2180,6 +2191,23 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final refreshing = refresh && previousMailbox?.path == mailbox.path;
     final checkingInbox = refreshing && mailbox.path == _pollInboxMailbox?.path;
     final replacing = !more && !refreshing;
+    final cached = _recentFolderPreviews[mailbox.path];
+    final usePreviews = replacing && loader is StudioMailMailboxBrowser;
+    final preview =
+        usePreviews &&
+            !unreadOnly &&
+            cached?.language == widget.strings.language
+        ? cached
+        : null;
+    if (preview != null) {
+      _recentFolderPreviews.remove(mailbox.path);
+      _recentFolderPreviews[mailbox.path] = preview;
+    }
+    if (usePreviews &&
+        previousMailbox != null &&
+        previousMailbox.path != mailbox.path) {
+      _rememberFolderPreview(previousMailbox);
+    }
     final cursor = more ? _nextHeaders : null;
     setState(() {
       if (!refresh) _outboxFolder = null;
@@ -2194,12 +2222,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       }
     }
     if (!_currentSession(client, generation)) return;
-    setState(() {
-      _error = null;
-      _notice = null;
-      _openingFolder = replacing && !unreadOnly ? mailbox : null;
-    });
-
     var replaced = false;
     void replaceFolder() {
       if (!replacing || replaced) return;
@@ -2210,7 +2232,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _bulkSubjects = const {};
       _mailbox = mailbox;
       _unreadOnly = unreadOnly;
+      // Preview rows have no backing messages or continuation cursor.
       _messageMailbox = null;
+      _folderPreview = preview;
+      if (preview != null) _needsRefresh = true;
       _selected = null;
       _messages = const <mail.MimeMessage>[];
       _cachedTailBoundary = null;
@@ -2221,6 +2246,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _showCompactMessage = false;
       _retireReader(previous);
     }
+
+    setState(() {
+      _error = null;
+      _notice = null;
+      _openingFolder = replacing && !unreadOnly ? mailbox : null;
+      if (preview != null) replaceFolder();
+    });
 
     var mailboxEpochChanged = false;
     try {
@@ -2248,6 +2280,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             throw const StudioMailMessageLoadException(
               MailProblemCode.conflict,
             );
+          }
+          if (preview != null && preview.uidValidity != observed.uidValidity) {
+            mailboxEpochChanged = true;
+            setState(() {
+              _recentFolderPreviews.remove(mailbox.path);
+              _folderPreview = null;
+            });
           }
           final page = loader is StudioMailMailboxBrowser
               ? await (loader as StudioMailMailboxBrowser).fetchHeaders(
@@ -2316,9 +2355,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               error is StudioMailMessageLoadException &&
                   error.code == MailProblemCode.conflict) {
             _needsRefresh = true;
+            if (preview != null) {
+              _recentFolderPreviews.remove(mailbox.path);
+              _folderPreview = null;
+            }
             _error = widget.strings.mailWorkspaceRefreshRequired;
           } else {
-            _error = refreshing
+            _error = refreshing || preview != null
                 ? widget.strings.mailMailboxRefreshFailed
                 : widget.strings.mailMailboxFailed;
           }
@@ -2382,6 +2425,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _showCompactMessage = false;
       }
       _messageMailbox = mailbox;
+      _folderPreview = null;
+      _recentFolderPreviews.remove(mailbox.path);
       if (!more && mailbox.isInbox) _pollInboxMailbox = mailbox;
       _nextHeaders = page.next;
       _needsRefresh = false;
@@ -5743,6 +5788,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _mailboxes = const <mail.Mailbox>[];
       _mailbox = null;
       _messages = const <mail.MimeMessage>[];
+      _recentFolderPreviews.clear();
+      _folderPreview = null;
       _cachedTailBoundary = null;
       _nextHeaders = null;
       _usedHeaderCursors.clear();
@@ -8785,14 +8832,100 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     );
   }
 
+  void _rememberFolderPreview(mail.Mailbox mailbox) {
+    final uidValidity = mailbox.uidValidity;
+    if (uidValidity == null ||
+        uidValidity <= 0 ||
+        _needsRefresh ||
+        _unreadOnly ||
+        _messages.isEmpty) {
+      return;
+    }
+    _recentFolderPreviews.remove(mailbox.path);
+    _recentFolderPreviews[mailbox.path] = (
+      uidValidity: uidValidity,
+      language: widget.strings.language,
+      rows: List.unmodifiable(_messageListItems()),
+    );
+    if (_recentFolderPreviews.length > _rememberedFolderLimit) {
+      _recentFolderPreviews.remove(_recentFolderPreviews.keys.first);
+    }
+  }
+
+  List<MailMessageListItem> _messageListItems() => [
+    for (final message
+        in _unreadOnly
+            ? _messages.where((message) => _observedRead(message) == false)
+            : _messages)
+      MailMessageListItem(
+        id: _messageKey(message),
+        subject: message.decodeSubject() ?? '(no subject)',
+        accountId: 'imap-session-$_sessionGeneration',
+        conversationId: MailConversationKey.fromParts(
+          messageId: message.getHeaderValue('Message-ID'),
+          inReplyTo: message.getHeaderValue('In-Reply-To'),
+          references: _studioMailLoadedReferences(
+            message.getHeaderValue('References'),
+          ),
+          fallbackId: _messageKey(message),
+        ),
+        messageId: message.getHeaderValue('Message-ID'),
+        inReplyTo: message.getHeaderValue('In-Reply-To'),
+        references: _studioMailLoadedReferences(
+          message.getHeaderValue('References'),
+        ),
+        sender:
+            message.from
+                ?.map(
+                  (address) =>
+                      address.personalName == null ||
+                          address.personalName!.isEmpty
+                      ? address.email
+                      : '${address.personalName} <${address.email}>',
+                )
+                .join(', ') ??
+            '',
+        to:
+            message.to
+                ?.map(
+                  (address) => address.personalName?.isNotEmpty == true
+                      ? '${address.personalName} <${address.email}>'
+                      : address.email,
+                )
+                .join(', ') ??
+            '',
+        cc:
+            message.cc
+                ?.map(
+                  (address) => address.personalName?.isNotEmpty == true
+                      ? '${address.personalName} <${address.email}>'
+                      : address.email,
+                )
+                .join(', ') ??
+            '',
+        date: message.decodeDate(),
+        dateLabel: studioMailListDate(
+          message.decodeDate(),
+          widget.strings.language,
+        ),
+        isRead: _observedRead(message),
+        isFlagged: _observedFlagged(message),
+      ),
+  ];
+
   Widget _messageList() {
     final mailboxGeneration = _mailboxGeneration;
     final cancellation = _bulkCancellation;
     final total = _messageMailbox?.messagesExists ?? _mailbox?.messagesExists;
+    final preview = _folderPreview;
+    final items = preview != null && preview.language == widget.strings.language
+        ? preview.rows
+        : _messageListItems();
+    final uidValidity = preview?.uidValidity ?? _messageMailbox?.uidValidity;
     final atHeaderLimit = _verifiedHeaderCount >= _maxHeaders;
     return MailMessageList(
       key: _messageListKey,
-      scopeId: '$_sessionGeneration:${_mailbox?.path}',
+      scopeId: '$_sessionGeneration:$uidValidity:${_mailbox?.path}',
       rememberFolderScroll: true,
       fetchStatus: _fetchActivity,
       idleFooter: _offlineStatus(),
@@ -8803,72 +8936,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               _mailboxCapture?.store is StudioMailIndexedSearchStore
           ? (query) => unawaited(_openIndexedSearch(initialQuery: query))
           : null,
-      folderTotal: total != null && total >= _messages.length ? total : null,
+      folderTotal: total != null && total >= items.length ? total : null,
       selectionScopeId: '$mailboxGeneration',
       bulkStatus: _bulkStatus(),
       strings: widget.strings.mailMessageListStrings,
-      items: [
-        for (final message
-            in _unreadOnly
-                ? _messages.where((message) => _observedRead(message) == false)
-                : _messages)
-          MailMessageListItem(
-            id: _messageKey(message),
-            subject: message.decodeSubject() ?? '(no subject)',
-            accountId: 'imap-session-$_sessionGeneration',
-            conversationId: MailConversationKey.fromParts(
-              messageId: message.getHeaderValue('Message-ID'),
-              inReplyTo: message.getHeaderValue('In-Reply-To'),
-              references: _studioMailLoadedReferences(
-                message.getHeaderValue('References'),
-              ),
-              fallbackId: _messageKey(message),
-            ),
-            messageId: message.getHeaderValue('Message-ID'),
-            inReplyTo: message.getHeaderValue('In-Reply-To'),
-            references: _studioMailLoadedReferences(
-              message.getHeaderValue('References'),
-            ),
-            sender:
-                message.from
-                    ?.map(
-                      (address) =>
-                          address.personalName == null ||
-                              address.personalName!.isEmpty
-                          ? address.email
-                          : '${address.personalName} <${address.email}>',
-                    )
-                    .join(', ') ??
-                '',
-            to:
-                message.to
-                    ?.map(
-                      (address) => address.personalName?.isNotEmpty == true
-                          ? '${address.personalName} <${address.email}>'
-                          : address.email,
-                    )
-                    .join(', ') ??
-                '',
-            cc:
-                message.cc
-                    ?.map(
-                      (address) => address.personalName?.isNotEmpty == true
-                          ? '${address.personalName} <${address.email}>'
-                          : address.email,
-                    )
-                    .join(', ') ??
-                '',
-            date: message.decodeDate(),
-            dateLabel: studioMailListDate(
-              message.decodeDate(),
-              widget.strings.language,
-            ),
-            isRead: _observedRead(message),
-            isFlagged: _observedFlagged(message),
-          ),
-      ],
+      items: items,
       selectedId: _selected == null ? null : _messageKey(_selected!),
-      busy: _busy || _dialogOpen,
+      busy: _busy || _dialogOpen || preview != null,
       supportedBulkActions: {
         if (_messageLoader is StudioMailMessageActions) ...[
           MailBulkFlagAction.markRead,

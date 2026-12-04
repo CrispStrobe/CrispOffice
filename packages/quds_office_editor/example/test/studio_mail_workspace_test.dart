@@ -88,6 +88,7 @@ final class _Client extends Fake implements mail.MailClient {
   final _incoming = _Incoming();
   final _outgoing = _Outgoing();
   mail.Mailbox? _selected;
+  Completer<void>? selectGate;
   int legacyFetches = 0;
 
   @override
@@ -112,6 +113,7 @@ final class _Client extends Fake implements mail.MailClient {
     bool enableCondStore = false,
     mail.QResyncParameters? qresync,
   }) async {
+    if (selectGate case final gate?) await gate.future;
     _selected = mailbox;
     return mailbox;
   }
@@ -757,6 +759,96 @@ void main() {
       expect(_mailList(tester).hasMore, isFalse);
     },
   );
+
+  testWidgets('IMAP revisits show retained headers before fetch completes', (
+    tester,
+  ) async {
+    final browser = _Browser();
+    await _show(tester, browser);
+    await tester.tap(_key('imap-load-more'));
+    await _pump(tester);
+    final list = tester.element(find.byType(MailMessageList));
+    final archive = find.widgetWithText(ListTile, 'Archive');
+    final sidebar = tester.element(archive);
+    await tester.tap(archive);
+    await _pump(tester);
+    expect(_key('imap-message-92:50'), findsOneWidget);
+
+    final pending = Completer<StudioMailHeaderPage>();
+    browser.pages = (_, _, _) => pending.future;
+    await tester.tap(find.widgetWithText(ListTile, 'Inbox'));
+    await _pump(tester);
+    expect(browser.requests.last, ('Inbox', null, 50));
+    expect(pending.isCompleted, isFalse);
+    expect(tester.element(find.byType(MailMessageList)), same(list));
+    expect(tester.element(archive), same(sidebar));
+    expect(_key('imap-message-91:300'), findsOneWidget);
+    expect(_key('imap-message-91:100'), findsOneWidget);
+    expect(_key('imap-message-92:50'), findsNothing);
+    expect(_key('mail-list-fetch-status'), findsOneWidget);
+    expect(_mailList(tester).busy, isTrue);
+    expect(_mailList(tester).bulkActionsEnabled, isFalse);
+
+    pending.completeError(
+      const StudioMailMessageLoadException(MailProblemCode.unavailable),
+    );
+    await _pump(tester);
+    expect(_key('imap-message-91:300'), findsOneWidget);
+    expect(_key('mail-list-fetch-status'), findsNothing);
+    expect(find.text(_strings.mailMailboxRefreshFailed), findsOneWidget);
+    _mailList(tester).onOpen('imap-message-91:300');
+    await _pump(tester);
+    expect(browser.reads, 0);
+    expect(browser.changes, isEmpty);
+
+    browser.pages = (_, _, _) async =>
+        StudioMailHeaderPage(messages: [_header(400, 'New arrival')]);
+    await tester.tap(_button(_strings.refresh));
+    await _pump(tester);
+    expect(_key('imap-message-91:400'), findsOneWidget);
+    expect(_key('imap-message-91:300'), findsNothing);
+    expect(_mailList(tester).busy, isFalse);
+    expect(_mailList(tester).bulkActionsEnabled, isTrue);
+  });
+
+  testWidgets('IMAP UIDVALIDITY change drops a preview before fetching rows', (
+    tester,
+  ) async {
+    final browser = _Browser();
+    final client = await _show(tester, browser);
+    final oldScope = _mailList(tester).scopeId;
+    await tester.tap(find.widgetWithText(ListTile, 'Archive'));
+    await _pump(tester);
+    final selecting = client.selectGate = Completer<void>();
+    final fetching = Completer<StudioMailHeaderPage>();
+    browser.pages = (_, _, _) => fetching.future;
+    await tester.tap(find.widgetWithText(ListTile, 'Inbox'));
+    await _pump(tester);
+    expect(_key('imap-message-91:300'), findsOneWidget);
+    expect(_mailList(tester).scopeId, oldScope);
+    expect(browser.requests.last.$1, 'Archive');
+
+    client.boxes.first.uidValidity = 99;
+    selecting.complete();
+    await _pump(tester);
+    expect(browser.requests.last.$1, 'Inbox');
+    expect(fetching.isCompleted, isFalse);
+    expect(_key('imap-message-91:300'), findsNothing);
+    expect(_mailList(tester).items, isEmpty);
+    expect(_key('mail-list-fetch-status'), findsOneWidget);
+
+    fetching.complete(
+      StudioMailHeaderPage(
+        messages: [_header(300, 'Different message after mailbox reset')],
+      ),
+    );
+    await _pump(tester);
+    expect(_key('imap-message-99:300'), findsOneWidget);
+    expect(_mailList(tester).scopeId, isNot(oldScope));
+    expect(_mailList(tester).selectedId, isNull);
+    expect(browser.reads, 0);
+    expect(browser.changes, isEmpty);
+  });
 
   testWidgets('IMAP manual refresh never attaches a reader to a reused UID', (
     tester,
