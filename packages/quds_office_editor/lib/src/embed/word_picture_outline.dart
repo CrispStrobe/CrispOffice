@@ -240,9 +240,10 @@ abstract final class WordPictureOutline {
 
   static PictureWrapOutline _outline(
     List<int> vertices,
-    int width,
-    int height,
+    PictureWrapMask source,
   ) {
+    final width = source.width;
+    final height = source.height;
     final stride = width + 1;
     const extent = PictureWrapOutline.extent;
     return PictureWrapOutline(
