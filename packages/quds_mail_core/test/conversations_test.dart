@@ -23,6 +23,59 @@ List<List<String>> _groups(List<MailConversationEntry> rows) =>
     ).map((group) => group.entries.map((row) => row.id).toList()).toList();
 
 void main() {
+  test('cross-account grouping requires an explicit reply alias', () {
+    final entries = [
+      MailConversationEntry(
+        id: 'reply',
+        accountId: 'work',
+        inReplyTo: '<root@example.test>',
+      ),
+      MailConversationEntry(
+        id: 'parent',
+        accountId: 'home',
+        messageId: '<root@example.test>',
+      ),
+      MailConversationEntry(
+        id: 'sibling',
+        accountId: 'third',
+        references: ['<root@example.test>'],
+      ),
+      MailConversationEntry(
+        id: 'copy1',
+        accountId: 'work',
+        messageId: '<copy@example.test>',
+        conversationId: 'local-key',
+      ),
+      MailConversationEntry(
+        id: 'copy2',
+        accountId: 'home',
+        messageId: '<copy@example.test>',
+        conversationId: 'local-key',
+      ),
+      MailConversationEntry(
+        id: 'broken',
+        accountId: 'home',
+        references: ['<root@example.test>', 'invalid'],
+      ),
+    ];
+    expect(
+      groupMailConversations(entries).map((group) => group.length),
+      everyElement(1),
+    );
+    expect(
+      groupMailConversations(
+        entries,
+        acrossAccounts: true,
+      ).map((group) => group.entries.map((entry) => entry.id)),
+      [
+        ['reply', 'parent', 'sibling'],
+        ['copy1'],
+        ['copy2'],
+        ['broken'],
+      ],
+    );
+  });
+
   group('explicit conversation links', () {
     test('keeps loaded order and never infers from subject or sender', () {
       final rows = [

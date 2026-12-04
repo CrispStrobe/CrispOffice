@@ -190,9 +190,13 @@ session.
   use short cache leases and never start provider sign-in. Existing IMAP and
   Gmail caches can resolve their protocol Inbox IDs. EWS and Microsoft 365
   caches need an Inbox saved by a build that records the verified folder ID.
-- Continue with cross-account conversations, scheduling while the aggregate
-  is open, and source-scoped message commands. Cross-account search and saved
-  views share the same account attribution.
+- **Conversations** groups loaded Unified Inbox messages across connected
+  and offline accounts using explicit reply headers. The conversation picker
+  shows each message's account and opens its own cached copy. It works over
+  the loaded pages, with normal Inbox paging available to load older replies.
+- Continue with scheduling while the aggregate is open and source-scoped
+  message commands. Cross-account search and saved views share the same
+  account attribution.
 - Follow with provider Drafts/Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.
   Preserve local conflict and uncertain-send recovery and qualify capabilities

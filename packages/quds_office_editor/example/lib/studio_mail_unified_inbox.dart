@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -332,6 +333,8 @@ class StudioMailUnifiedInbox extends StatefulWidget {
 class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   List<StudioMailUnifiedInboxRow> _rows = const [];
   Map<MailRemoteIdentity, int> _rowIndexes = const {};
+  List<List<StudioMailUnifiedInboxRow>> _conversations = const [];
+  bool _groupConversations = false;
   StudioMailUnifiedInboxRow? _selected;
   MailReaderController? _reader;
   bool _reading = false;
@@ -430,10 +433,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
 
   void _updateRows() {
     _rows = StudioMailUnifiedInboxSource.merge(_sources);
-    _rowIndexes = {
-      for (var index = 0; index < _rows.length; index++)
-        _rows[index].header.remote: index,
-    };
+    _updateList();
     if (_selected case final selected?) {
       if (!_sources.contains(selected.source) ||
           selected.source._connection != selected.connection) {
@@ -443,6 +443,49 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
         _retireReader();
       }
     }
+  }
+
+  void _updateList() {
+    if (_groupConversations) {
+      final groups = groupMailConversations([
+        for (var index = 0; index < _rows.length; index++)
+          _conversationEntry(_rows[index], index),
+      ], acrossAccounts: true);
+      _conversations = [
+        for (final group in groups)
+          [for (final entry in group.entries) _rows[int.parse(entry.id)]],
+      ];
+    } else {
+      _conversations = const [];
+    }
+    final count = _groupConversations ? _conversations.length : _rows.length;
+    _rowIndexes = {
+      for (var index = 0; index < count; index++)
+        (_groupConversations ? _conversations[index].first : _rows[index])
+                .header
+                .remote:
+            index,
+    };
+  }
+
+  MailConversationEntry _conversationEntry(
+    StudioMailUnifiedInboxRow row,
+    int index,
+  ) {
+    final account = row.header.remote.account;
+    final envelope = row.header.envelope;
+    return MailConversationEntry(
+      id: '$index',
+      accountId: jsonEncode([
+        account.profile.hostId,
+        account.profile.value,
+        account.value,
+      ]),
+      messageId: envelope.messageId,
+      inReplyTo: envelope.inReplyTo,
+      references: envelope.references,
+      conversationId: row.header.conversationId,
+    );
   }
 
   void _retireReader() {
@@ -699,6 +742,69 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   String get _openAccountLabel =>
       t('Open account', 'Konto öffnen', 'فتح الحساب');
 
+  String _subject(StudioMailUnifiedInboxRow row) {
+    final subject = row.header.envelope.subject;
+    return subject.isEmpty
+        ? t('(No subject)', '(Kein Betreff)', '(بلا موضوع)')
+        : subject;
+  }
+
+  String _rowDetails(StudioMailUnifiedInboxRow row) {
+    final envelope = row.header.envelope;
+    final from = envelope.from.firstOrNull;
+    final date = envelope.sentAt;
+    return [
+      if (from != null) from.displayName ?? from.address,
+      row.account,
+      if (date != null) _date(date),
+    ].join(' · ');
+  }
+
+  Future<void> _openConversation(List<StudioMailUnifiedInboxRow> rows) async {
+    final selected = await showDialog<StudioMailUnifiedInboxRow>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          _subject(rows.first),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: SizedBox(
+          width: 520,
+          height: 360,
+          child: ListView.builder(
+            itemCount: rows.length,
+            itemBuilder: (context, index) {
+              final row = rows[index];
+              return ListTile(
+                title: Text(
+                  _subject(row),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(_rowDetails(row)),
+                onTap: () => Navigator.pop(context, row),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          ),
+        ],
+      ),
+    );
+    if (mounted &&
+        widget.active &&
+        selected != null &&
+        _sources.contains(selected.source) &&
+        selected.source._connection == selected.connection) {
+      await _select(selected);
+    }
+  }
+
   Widget _list() => _rows.isEmpty
       ? Center(
           child: Text(
@@ -710,35 +816,44 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           ),
         )
       : ListView.builder(
-          itemCount: _rows.length,
+          itemCount: _groupConversations ? _conversations.length : _rows.length,
           findChildIndexCallback: (key) => key is ValueKey<MailRemoteIdentity>
               ? _rowIndexes[key.value]
               : null,
           itemBuilder: (context, index) {
-            final row = _rows[index];
-            final envelope = row.header.envelope;
-            final from = envelope.from.firstOrNull;
-            final date = envelope.sentAt;
+            final group = _groupConversations ? _conversations[index] : null;
+            final row = group?.first ?? _rows[index];
+            final conversation = group != null && group.length > 1;
             return ListTile(
               key: ValueKey(row.header.remote),
-              selected: _selected?.header.remote == row.header.remote,
+              selected: conversation
+                  ? group.any(
+                      (entry) =>
+                          entry.header.remote == _selected?.header.remote,
+                    )
+                  : _selected?.header.remote == row.header.remote,
               title: Text(
-                envelope.subject.isEmpty
-                    ? t('(No subject)', '(Kein Betreff)', '(بلا موضوع)')
-                    : envelope.subject,
+                _subject(row),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
               subtitle: Text(
-                [
-                  if (from != null) from.displayName ?? from.address,
-                  row.account,
-                  if (date != null) _date(date),
-                ].join(' · '),
+                _rowDetails(row),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              onTap: () => unawaited(_select(row)),
+              trailing: conversation
+                  ? Text(
+                      t(
+                        '${group.length} messages',
+                        '${group.length} Nachrichten',
+                        '${group.length} رسائل',
+                      ),
+                    )
+                  : null,
+              onTap: conversation
+                  ? () => unawaited(_openConversation(group))
+                  : () => unawaited(_select(row)),
             );
           },
         );
@@ -864,6 +979,15 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
                     : Icons.cloud_off_outlined,
               ),
             ),
+          IconButton(
+            tooltip: t('Conversations', 'Unterhaltungen', 'المحادثات'),
+            isSelected: _groupConversations,
+            icon: const Icon(Icons.forum_outlined),
+            onPressed: () => setState(() {
+              _groupConversations = !_groupConversations;
+              _updateList();
+            }),
+          ),
           IconButton(
             tooltip: t(
               'Inbox coverage',

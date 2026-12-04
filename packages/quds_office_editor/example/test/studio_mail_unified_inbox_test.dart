@@ -358,6 +358,78 @@ void main() {
     },
   );
 
+  testWidgets('opens a conversation member from its own account cache', (
+    tester,
+  ) async {
+    final workBox = _inbox('work');
+    final homeBox = _inbox('home');
+    final work = StudioMailUnifiedInboxSource();
+    final home = StudioMailUnifiedInboxSource();
+    addTearDown(work.dispose);
+    addTearDown(home.dispose);
+    final workCache = _Cache();
+    final homeCache = _Cache();
+    work.attach(
+      workBox,
+      label: 'Work account',
+      refresh: () async {},
+      store: workCache,
+    );
+    home.attach(
+      homeBox,
+      label: 'Home account',
+      refresh: () async {},
+      store: homeCache,
+    );
+    final parent = _header(homeBox, 'Original message', 1).copyWith(
+      envelope: MailEnvelope(
+        subject: 'Original message',
+        sentAt: DateTime.utc(2026, 12, 1),
+        messageId: '<original@example.test>',
+      ),
+    );
+    final reply = _header(workBox, 'A reply', 2).copyWith(
+      envelope: MailEnvelope(
+        subject: 'A reply',
+        sentAt: DateTime.utc(2026, 12, 2),
+        inReplyTo: '<original@example.test>',
+      ),
+    );
+    work.update(workBox, [reply], hasOlder: false);
+    home.update(homeBox, [parent], hasOlder: false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudioMailUnifiedInbox(
+            strings: const StudioStrings(StudioLanguage.en),
+            active: true,
+            accounts: [
+              (source: work, fallback: 'Work', openAccount: () {}),
+              (source: home, fallback: 'Home', openAccount: () {}),
+            ],
+            accountMenu: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Original message'), findsOneWidget);
+    await tester.tap(find.byTooltip('Conversations'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 messages'), findsOneWidget);
+    expect(find.text('Original message'), findsNothing);
+    await tester.tap(find.text('A reply'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Home account'), findsOneWidget);
+    await tester.tap(find.text('Original message'));
+    await tester.pump();
+    expect(homeCache.reads.single.remote, parent.remote);
+    expect(workCache.reads, isEmpty);
+    homeCache.reply.complete(null);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('merges scoped Inbox rows and reads from their own caches', (
     tester,
   ) async {
