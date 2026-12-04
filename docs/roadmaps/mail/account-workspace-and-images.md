@@ -17,6 +17,11 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   recently visited folders per mounted account pane. It restores the first
   visible message by its stable ID when new headers arrive above it. Search,
   filters and selection reset on folder changes.
+- Exchange, Gmail and Microsoft 365 keep headers from up to four recently
+  visited folders in each connected workspace. Revisiting a folder shows its
+  headers during refresh. Message actions wait for a verified update. The
+  refreshed first page replaces the cached rows and retains an overlapping
+  older tail when the server reports more results.
 - Native Studio groups Mail, Calendar and Tasks in one app-bar menu. Each
   view keeps its own ribbon and account selector. Account Settings lists
   configured routes and supports a startup default per service.

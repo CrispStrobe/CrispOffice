@@ -1337,6 +1337,118 @@ void main() {
     },
   );
 
+  testWidgets('a revisited folder paints retained headers before its fetch', (
+    tester,
+  ) async {
+    late _Provider provider;
+    await _show(
+      tester,
+      (configuration, credentials) =>
+          provider = _Provider(configuration, credentials),
+    );
+    await _connect(tester);
+    await tester.tap(_field('ews-load-more'));
+    await _pump(tester);
+    expect(_bulkList(tester).items.map((item) => item.id), [
+      'ews-message-one',
+      'ews-message-two',
+    ]);
+    final list = tester.element(find.byType(MailMessageList));
+    final sidebar = tester.element(find.text('Archive'));
+
+    await tester.tap(find.text('Archive'));
+    await _pump(tester);
+    expect(_field('ews-message-archive-message'), findsOneWidget);
+    final inboxFetch = provider.headerGate =
+        Completer<MailResult<MailHeaderPage>>();
+    await tester.tap(find.text('Inbox'));
+    await _pump(tester);
+    expect(inboxFetch.isCompleted, isFalse);
+    expect(tester.element(find.byType(MailMessageList)), same(list));
+    expect(tester.element(find.text('Archive')), same(sidebar));
+    expect(_field('ews-message-one'), findsOneWidget);
+    expect(_field('ews-message-two'), findsOneWidget);
+    expect(_field('ews-message-archive-message'), findsNothing);
+    expect(_field('mail-list-fetch-status'), findsOneWidget);
+    expect(_bulkList(tester).bulkActionsEnabled, isFalse);
+    expect(provider.cursors.last, isNull);
+    await tester.tap(_field('ews-message-one'));
+    await _pump(tester);
+    expect(provider.reads, 0);
+
+    inboxFetch.complete(
+      MailSuccess(
+        MailHeaderPage(
+          messages: [
+            provider.header('new', 'New Exchange message'),
+            provider.header('one', 'First Exchange message'),
+          ],
+          next: MailCursor(mailbox: provider.box('inbox'), value: 'fresh-page'),
+        ),
+      ),
+    );
+    await _pump(tester);
+    expect(_bulkList(tester).items.map((item) => item.id), [
+      'ews-message-new',
+      'ews-message-one',
+      'ews-message-two',
+    ]);
+    expect(_bulkList(tester).busy, isFalse);
+    expect(_bulkList(tester).bulkActionsEnabled, isTrue);
+    expect(_field('mail-list-fetch-status'), findsNothing);
+    expect(provider.commands, isEmpty);
+  });
+
+  testWidgets('warm folder failures retain safe browsing until retry', (
+    tester,
+  ) async {
+    late _Provider provider;
+    await _show(
+      tester,
+      (configuration, credentials) =>
+          provider = _Provider(configuration, credentials),
+    );
+    await _connect(tester);
+    await tester.tap(find.text('Archive'));
+    await _pump(tester);
+    final failedFetch = provider.headerGate =
+        Completer<MailResult<MailHeaderPage>>();
+    await tester.tap(find.text('Inbox'));
+    await _pump(tester);
+    failedFetch.complete(
+      const MailFailure(MailProblem(MailProblemCode.unavailable)),
+    );
+    await _pump(tester);
+    expect(_field('ews-message-one'), findsOneWidget);
+    expect(_field('mail-list-fetch-status'), findsNothing);
+    expect(_bulkList(tester).busy, isTrue);
+    expect(_bulkList(tester).bulkActionsEnabled, isFalse);
+    expect(find.text(_strings.mailMailboxRefreshFailed), findsOneWidget);
+    await tester.tap(_field('ews-message-one'));
+    await _pump(tester);
+    expect(provider.reads, 0);
+
+    final conflictedFetch = provider.headerGate =
+        Completer<MailResult<MailHeaderPage>>();
+    await tester.tap(find.byTooltip(_strings.refresh));
+    await _pump(tester);
+    conflictedFetch.complete(
+      const MailFailure(MailProblem(MailProblemCode.conflict)),
+    );
+    await _pump(tester);
+    expect(_bulkList(tester).items, isEmpty);
+    expect(find.text(_strings.mailWorkspaceRefreshRequired), findsOneWidget);
+
+    provider.headerGate = null;
+    provider.firstMessageId = 'replacement';
+    await tester.tap(find.byTooltip(_strings.refresh));
+    await _pump(tester);
+    expect(_field('ews-message-replacement'), findsOneWidget);
+    expect(_field('ews-message-one'), findsNothing);
+    expect(_bulkList(tester).bulkActionsEnabled, isTrue);
+    expect(provider.commands, isEmpty);
+  });
+
   testWidgets('EWS retains an open body if refresh removes its folder row', (
     tester,
   ) async {

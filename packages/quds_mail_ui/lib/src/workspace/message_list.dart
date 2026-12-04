@@ -368,7 +368,8 @@ class MailMessageList extends StatefulWidget {
   final String? scopeId;
 
   /// Restores the viewport of recently visited, unfiltered folders while this
-  /// list is mounted. Requires an account- and folder-specific [scopeId].
+  /// list is mounted, and anchors the unfiltered viewport during refresh.
+  /// Requires an account- and folder-specific [scopeId].
   final bool rememberFolderScroll;
   final bool busy;
   final bool hasMore;
@@ -736,6 +737,13 @@ class _MailMessageListState extends State<MailMessageList> {
       _rememberScroll(oldWidget.scopeId);
     }
     final rowsChanged = scopeChanged || !_sameRows(oldWidget.items);
+    final refreshAnchor =
+        widget.rememberFolderScroll &&
+            !scopeChanged &&
+            rowsChanged &&
+            !_listFocus.hasFocus
+        ? _captureFolderScroll()
+        : null;
     if (rowsChanged) {
       _cachedProjection = null;
       _groupable = null;
@@ -758,6 +766,12 @@ class _MailMessageListState extends State<MailMessageList> {
       }
       _reconcileCursor();
       if (rowsChanged && _listFocus.hasFocus) _revealCursor();
+      if (refreshAnchor != null) {
+        final newIndex = _projection.indices[refreshAnchor.rowId];
+        if (newIndex != null && newIndex != refreshAnchor.index) {
+          _pendingFolderScroll = refreshAnchor;
+        }
+      }
     }
     if (scopeChanged || _pendingFolderScroll != null) {
       final scope = widget.scopeId;
@@ -770,9 +784,19 @@ class _MailMessageListState extends State<MailMessageList> {
   }
 
   void _rememberScroll(String? scope) {
+    if (scope == null) return;
+    final anchor = _captureFolderScroll();
+    if (anchor == null) return;
+    _folderScroll.remove(scope);
+    _folderScroll[scope] = anchor;
+    if (_folderScroll.length > _rememberedFolderLimit) {
+      _folderScroll.remove(_folderScroll.keys.first);
+    }
+  }
+
+  _FolderScrollAnchor? _captureFolderScroll() {
     final rows = _cachedProjection?.rows;
-    if (scope == null ||
-        rows == null ||
+    if (rows == null ||
         rows.isEmpty ||
         !_scroll.hasClients ||
         _scroll.offset <= 0 ||
@@ -780,19 +804,15 @@ class _MailMessageListState extends State<MailMessageList> {
         _filtered ||
         _conversations ||
         _sort != MailMessageListSort.providerOrder) {
-      return;
+      return null;
     }
     final rowOffset = _scroll.offset / _itemExtent;
     final index = rowOffset.floor().clamp(0, rows.length - 1);
-    _folderScroll.remove(scope);
-    _folderScroll[scope] = (
+    return (
       rowId: rows[index].id,
       index: index,
       fraction: rowOffset - rowOffset.floor(),
     );
-    if (_folderScroll.length > _rememberedFolderLimit) {
-      _folderScroll.remove(_folderScroll.keys.first);
-    }
   }
 
   void _restoreFolderScroll({required bool reset}) {
