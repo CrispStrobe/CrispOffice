@@ -297,8 +297,10 @@ final _searchExampleLine = RegExp(
 /// loaded members and keep unobserved read/flag states separate.
 ///
 /// Change [scopeId] (or the widget key) for a different account or mailbox.
-/// That resets query, filters, sort, keyboard focus and scroll position. Within
-/// one scope the keyboard cursor follows the stable row ID through reordering.
+/// That resets query, filters, sort and keyboard focus. The scroll position
+/// also resets unless [rememberFolderScroll] restores a previous visit.
+/// Within one scope the keyboard cursor follows the stable row ID through
+/// reordering.
 class MailMessageList extends StatefulWidget {
   MailMessageList({
     super.key,
@@ -307,6 +309,7 @@ class MailMessageList extends StatefulWidget {
     required this.onOpen,
     this.selectedId,
     this.scopeId,
+    this.rememberFolderScroll = false,
     this.busy = false,
     this.hasMore = false,
     this.folderTotal,
@@ -363,6 +366,10 @@ class MailMessageList extends StatefulWidget {
   final void Function(String id) onOpen;
   final String? selectedId;
   final String? scopeId;
+
+  /// Restores the viewport of recently visited, unfiltered folders while this
+  /// list is mounted. Requires an account- and folder-specific [scopeId].
+  final bool rememberFolderScroll;
   final bool busy;
   final bool hasMore;
 
@@ -425,7 +432,13 @@ class MailMessageList extends StatefulWidget {
   State<MailMessageList> createState() => _MailMessageListState();
 }
 
+typedef _FolderScrollAnchor = ({String rowId, int index, double fraction});
+
 class _MailMessageListState extends State<MailMessageList> {
+  static const _rememberedFolderLimit = 12;
+  final _folderScroll = <String, _FolderScrollAnchor>{};
+  _FolderScrollAnchor? _pendingFolderScroll;
+
   final _query = TextEditingController();
   final _listFocus = FocusNode(debugLabel: 'Mail message list');
   final _headerScroll = ScrollController();
@@ -674,6 +687,7 @@ class _MailMessageListState extends State<MailMessageList> {
       mounted &&
       widget.autoLoadMore &&
       !_autoLoadSent &&
+      _pendingFolderScroll == null &&
       widget.hasMore &&
       widget.onLoadMore != null &&
       !widget.busy &&
@@ -715,6 +729,12 @@ class _MailMessageListState extends State<MailMessageList> {
       _checkedIds.clear();
     }
     final scopeChanged = oldWidget.scopeId != widget.scopeId;
+    if (!widget.rememberFolderScroll) {
+      _folderScroll.clear();
+      _pendingFolderScroll = null;
+    } else if (scopeChanged && oldWidget.rememberFolderScroll) {
+      _rememberScroll(oldWidget.scopeId);
+    }
     final rowsChanged = scopeChanged || !_sameRows(oldWidget.items);
     if (rowsChanged) {
       _cachedProjection = null;
@@ -730,7 +750,7 @@ class _MailMessageListState extends State<MailMessageList> {
       _sort = MailMessageListSort.providerOrder;
       _activeId = null;
       _listFocus.unfocus();
-      _resetScroll(header: true);
+      _pendingFolderScroll = _folderScroll.remove(widget.scopeId);
     } else {
       if (rowsChanged) {
         _reconcileCollapsedMembers();
@@ -738,6 +758,65 @@ class _MailMessageListState extends State<MailMessageList> {
       }
       _reconcileCursor();
       if (rowsChanged && _listFocus.hasFocus) _revealCursor();
+    }
+    if (scopeChanged || _pendingFolderScroll != null) {
+      final scope = widget.scopeId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.scopeId != scope) return;
+        if (scopeChanged && _headerScroll.hasClients) _headerScroll.jumpTo(0);
+        _restoreFolderScroll(reset: scopeChanged);
+      });
+    }
+  }
+
+  void _rememberScroll(String? scope) {
+    final rows = _cachedProjection?.rows;
+    if (scope == null ||
+        rows == null ||
+        rows.isEmpty ||
+        !_scroll.hasClients ||
+        _scroll.offset <= 0 ||
+        _pendingFolderScroll != null ||
+        _filtered ||
+        _conversations ||
+        _sort != MailMessageListSort.providerOrder) {
+      return;
+    }
+    final rowOffset = _scroll.offset / _itemExtent;
+    final index = rowOffset.floor().clamp(0, rows.length - 1);
+    _folderScroll.remove(scope);
+    _folderScroll[scope] = (
+      rowId: rows[index].id,
+      index: index,
+      fraction: rowOffset - rowOffset.floor(),
+    );
+    if (_folderScroll.length > _rememberedFolderLimit) {
+      _folderScroll.remove(_folderScroll.keys.first);
+    }
+  }
+
+  void _restoreFolderScroll({required bool reset}) {
+    final anchor = _pendingFolderScroll;
+    final index = anchor == null ? null : _projection.indices[anchor.rowId];
+    // An opening folder can have no rows or only an initial cached page.
+    final ready = anchor != null && (!widget.busy || index != null);
+    if (ready) _pendingFolderScroll = null;
+    if ((!ready && !reset) || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    final offset = ready
+        ? ((index ?? anchor.index) + anchor.fraction) * _itemExtent
+        : 0.0;
+    final target = offset
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if (position.pixels != target) _scroll.jumpTo(target);
+    if (ready) {
+      final rows = _projection.rows;
+      if (!_listFocus.hasFocus && rows.isNotEmpty) {
+        final firstVisible = (target / _itemExtent).floor();
+        _activeId = rows[firstVisible.clamp(0, rows.length - 1)].id;
+      }
+      _scheduleAutoLoad();
     }
   }
 
@@ -764,12 +843,12 @@ class _MailMessageListState extends State<MailMessageList> {
         : projection.rows.firstOrNull?.id;
   }
 
-  void _resetScroll({bool header = false}) {
+  void _resetScroll() {
+    _pendingFolderScroll = null;
+    final scope = widget.scopeId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
-      if (mounted && header && _headerScroll.hasClients) {
-        _headerScroll.jumpTo(0);
-      }
+      if (!mounted || widget.scopeId != scope) return;
+      if (_scroll.hasClients) _scroll.jumpTo(0);
     });
   }
 
@@ -804,6 +883,7 @@ class _MailMessageListState extends State<MailMessageList> {
   };
 
   void _sortChanged(MailMessageListSort value) {
+    _pendingFolderScroll = null;
     setState(() {
       _interactionGeneration++;
       _resetRangeSelection();

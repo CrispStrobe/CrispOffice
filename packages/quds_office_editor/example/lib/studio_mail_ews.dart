@@ -5908,6 +5908,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 : null,
             idleFooter: _offlineStatus(),
             scopeId: '${identityHashCode(_provider)}:${_mailbox?.id.value}',
+            rememberFolderScroll: true,
             folderTotal: _mailbox == null ? null : _folderTotal(_mailbox!),
             selectionScopeId: '$mailboxGeneration',
             bulkStatus: _bulkStatus(),

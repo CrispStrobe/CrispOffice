@@ -77,6 +77,8 @@ MailMessageList _list({
   void Function(String)? onOpen,
   String? selectedId,
   String scopeId = 'account-a/inbox',
+  bool rememberFolderScroll = false,
+  bool autoLoadMore = false,
   bool busy = false,
   bool hasMore = false,
   VoidCallback? onLoadMore,
@@ -88,6 +90,8 @@ MailMessageList _list({
   onOpen: onOpen ?? (_) {},
   selectedId: selectedId,
   scopeId: scopeId,
+  rememberFolderScroll: rememberFolderScroll,
+  autoLoadMore: autoLoadMore,
   busy: busy,
   hasMore: hasMore,
   onLoadMore: onLoadMore,
@@ -966,6 +970,145 @@ void main() {
       expect(opened, isEmpty);
     },
   );
+
+  group('folder scroll memory', () {
+    const inbox = 'account-a/inbox';
+    const sent = 'account-a/sent';
+    const otherAccount = 'account-b/inbox';
+    final rows = List.generate(
+      80,
+      (i) => MailMessageListItem(
+        id: 'item-$i',
+        subject: 'Message $i',
+        sender: 'sender@example.test',
+      ),
+    );
+    final listFinder = find.byKey(const ValueKey('mail-list-rows'));
+    ScrollController scroll(WidgetTester tester) =>
+        tester.widget<ListView>(listFinder).controller!;
+    double rowHeight(WidgetTester tester) =>
+        tester.widget<ListView>(listFinder).itemExtent!;
+
+    testWidgets('returns to the same header after new messages arrive', (
+      tester,
+    ) async {
+      final opened = <String>[];
+      Future<void> show(String scope, List<MailMessageListItem> items) async {
+        await tester.pumpWidget(
+          _app(
+            _list(
+              scopeId: scope,
+              items: items,
+              rememberFolderScroll: true,
+              onOpen: opened.add,
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await show(inbox, rows);
+      final controller = scroll(tester);
+      final offset = rowHeight(tester) * 25.25;
+      controller.jumpTo(offset);
+      await tester.pump();
+      final rowY = tester.getTopLeft(_row('item-25')).dy;
+
+      await show(otherAccount, rows);
+      expect(scroll(tester), same(controller));
+      expect(controller.offset, 0);
+      controller.jumpTo(rowHeight(tester) * 8);
+      await tester.pump();
+      await show(sent, rows);
+      expect(controller.offset, 0);
+      await show(inbox, [
+        const MailMessageListItem(id: 'new', subject: 'New mail', sender: ''),
+        ...rows,
+      ]);
+      expect(controller.offset, closeTo(offset + rowHeight(tester), 0.01));
+      expect(tester.getTopLeft(_row('item-25')).dy, closeTo(rowY, 0.01));
+      await _focusList(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(opened, ['item-26']);
+      await show(otherAccount, rows);
+      expect(controller.offset, closeTo(rowHeight(tester) * 8, 0.01));
+      await show(sent, [
+        const MailMessageListItem(id: 'recent', subject: 'Recent', sender: ''),
+        ...rows,
+      ]);
+      expect(
+        controller.offset,
+        0,
+        reason: 'A folder left at the top shows new mail.',
+      );
+    });
+
+    testWidgets('waits for the folder rows and clamps a missing anchor', (
+      tester,
+    ) async {
+      var loads = 0;
+      Future<void> show(
+        String scope,
+        List<MailMessageListItem> items, {
+        bool busy = false,
+      }) async {
+        await tester.pumpWidget(
+          _app(
+            _list(
+              scopeId: scope,
+              items: items,
+              busy: busy,
+              rememberFolderScroll: true,
+              autoLoadMore: true,
+              hasMore: true,
+              onLoadMore: () => loads++,
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await show(inbox, rows);
+      final controller = scroll(tester);
+      controller.jumpTo(rowHeight(tester) * 40);
+      await tester.pump();
+      await show(sent, rows);
+      await show(inbox, [], busy: true);
+      expect(listFinder, findsNothing);
+      await show(inbox, rows.take(5).toList(), busy: true);
+      expect(controller.offset, 0);
+      expect(loads, 0);
+      await show(inbox, rows.take(15).toList());
+      expect(controller.offset, controller.position.maxScrollExtent);
+      await tester.pump();
+      expect(loads, 1);
+    });
+
+    testWidgets('does not remember a filtered view as the folder position', (
+      tester,
+    ) async {
+      Future<void> show(String scope) async {
+        await tester.pumpWidget(
+          _app(_list(scopeId: scope, items: rows, rememberFolderScroll: true)),
+        );
+        await tester.pump();
+      }
+
+      await show(inbox);
+      await tester.enterText(find.byType(TextField), 'subject:Message');
+      await tester.pump();
+      scroll(tester).jumpTo(rowHeight(tester) * 20);
+      await tester.pump();
+      await show(sent);
+      await show(inbox);
+      expect(scroll(tester).offset, 0);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+    });
+  });
 
   testWidgets('navigates and refreshes a 4096-row search result', (
     tester,

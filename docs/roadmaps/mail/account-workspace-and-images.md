@@ -13,6 +13,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   lists open and configured accounts, including accounts outside the restored
   layout. **Add account** opens provider setup. Each open account retains its
   own folder, query, reader, drafts and Outbox.
+- The connected message list remembers the scroll position for up to 12
+  recently visited folders per mounted account pane. It restores the first
+  visible message by its stable ID when new headers arrive above it. Search,
+  filters and selection reset on folder changes.
 - Native Studio groups Mail, Calendar and Tasks in one app-bar menu. Each
   view keeps its own ribbon and account selector. Account Settings lists
   configured routes and supports a startup default per service.
