@@ -557,7 +557,7 @@ abstract final class PaintOfficeVisual {
         canvas,
         Rect.fromLTWH(
           rect.left + 10,
-          rect.top + 3 + index * layout.titleSize,
+          rect.top + visual.chartTitleLineTop(index, layout.titleSize),
           rect.width - 20,
           layout.titleSize + 5,
         ),
@@ -697,7 +697,7 @@ abstract final class PaintOfficeVisual {
         canvas,
         Rect.fromLTWH(
           rect.left + 10,
-          rect.top + 3 + index * titleSize,
+          rect.top + visual.chartTitleLineTop(index, titleSize),
           rect.width - 20,
           titleSize + 5,
         ),

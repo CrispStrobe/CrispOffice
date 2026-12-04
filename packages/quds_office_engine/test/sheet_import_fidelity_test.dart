@@ -795,6 +795,15 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
         value.length * size * .44;
     final title = chart.chartTitleLines(308, 18, measure: measure);
     expect(title, [chart.title]);
+    expect(chart.chartTitleLineTop(1, 18), 21);
+    chart.chart
+      ..spreadsheetPieLayout = true
+      ..titleOverlay = null;
+    expect(chart.chartTitleLineTop(0, 18), 6);
+    expect(chart.chartTitleLineTop(1, 18), 28);
+    chart.chart.titleOverlay = false;
+    expect(chart.chartTitleLineTop(1, 18), 21);
+    chart.chart.spreadsheetPieLayout = false;
     final compact = OfficePieLayout(chart, 218, 170, measure: measure);
     expect(
       compact.legend.map((entry) => entry.point.label),

@@ -1407,6 +1407,18 @@ class OfficeVisual {
   /// Native line-chart display data, independent of the editable point list.
   OfficeLineChart? importedLineChart;
 
+  /// Offset of a title line from the top of the chart frame.
+  double chartTitleLineTop(int index, double size) {
+    final worksheetOverlay =
+        chart.titleOverlay != false &&
+        (chart.spreadsheetPieLayout ||
+            importedLineChart?.usesWorksheetLayout(chart) == true);
+    // The standard 18-point worksheet title has more clearance above the
+    // first baseline and between lines than the compact title treatment.
+    if (worksheetOverlay && size == 18) return 6.0 + index * 22;
+    return 3 + index * size;
+  }
+
   /// Wraps an authored chart title within its frame.
   List<String> chartTitleLines(
     double width,

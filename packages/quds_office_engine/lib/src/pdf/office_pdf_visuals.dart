@@ -309,7 +309,7 @@ abstract final class OfficePdfVisuals {
       chartText(
         title,
         x + math.max(10, (w - advance) / 2),
-        y + size * (index + 1) + 3,
+        y + visual.chartTitleLineTop(index, size) + size,
         size,
         '222222',
         bold,
@@ -510,7 +510,7 @@ abstract final class OfficePdfVisuals {
       chartText(
         title,
         x + math.max(10, (w - advance) / 2),
-        y + titleSize * (index + 1) + 3,
+        y + visual.chartTitleLineTop(index, titleSize) + titleSize,
         titleSize,
         '222222',
         bold,
