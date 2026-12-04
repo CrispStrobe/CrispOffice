@@ -838,7 +838,7 @@ void main() {
       ]);
       final result = _value(
         await f.provider().search(
-          const MailProviderSearchRequest(
+          MailProviderSearchRequest(
             mailbox: _mailbox,
             field: MailProviderSearchField.any,
             query: 'logo AND to:sample & team',
