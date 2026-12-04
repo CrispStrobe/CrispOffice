@@ -1358,7 +1358,12 @@ class SheetDeserializer {
           reader.localName == 'mergeCell') {
         final String? ref = reader.getAttribute('ref');
         if (ref != null && ref.isNotEmpty) {
-          sheet.merges.add(SmlMerge.parse(ref));
+          final merge = SmlMerge.parse(ref);
+          // Keep the first authored merge when ranges overlap. Excel rejects
+          // an overlapping merged region even when its anchor has no value.
+          if (!sheet.merges.any(merge.overlaps)) {
+            sheet.merges.add(merge);
+          }
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
@@ -1827,6 +1832,7 @@ class SheetSerializer {
     package
         .getPart('/xl/workbook.xml')!
         .writeText(_workbookXml(book, package, sheetIds));
+    _syncTableHeaders(book, package);
     book.package = package;
     book.sharedStrings = sst.values;
     return package;

@@ -26,6 +26,96 @@ void _assertDrawingSchema(OpcPackage package) {
 }
 
 void main() {
+  test('saved table names use plain headers and retain referenced columns', () {
+    const uri = '/xl/worksheets/sheet1.xml';
+    const tableUri = '/xl/tables/table1.xml';
+    const x = OfficeNamespaces.x;
+    const r = OfficeNamespaces.r;
+    final sheet = SmlWorksheet(name: 'Table data', sheetId: 1);
+    sheet.cellA1('A1').value = 'New status';
+    sheet.cellA1('B1').value = 'New cost';
+    sheet.cellA1('D1')
+      ..type = SmlCellType.number
+      ..formula = 'SUM(Example[Old cost])'
+      ..value = 1;
+    final package = SheetSerializer().write(
+      SmlWorkbook(sheets: [sheet]),
+      recalculate: false,
+    );
+    final relationship = package
+        .relationshipsFor(uri)
+        .add(type: '$r/table', target: '../tables/table1.xml');
+    final part = package.getPart(uri)!;
+    part.writeText(
+      part.readText().replaceFirst('</worksheet>', '''
+<tableParts count="1"><tablePart xmlns:r="$r" r:id="${relationship.id}"/></tableParts>
+</worksheet>'''),
+    );
+    package
+        .createPart(
+          tableUri,
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml',
+          [],
+        )
+        .writeText('''
+<table xmlns="$x" id="1" name="Example" displayName="Example" ref="A1:B2">
+  <tableColumns count="2">
+    <tableColumn id="1" name="Old status"/>
+    <tableColumn id="2" name="Old cost"/>
+  </tableColumns>
+</table>''');
+
+    final book = SheetDeserializer().read(package);
+    final saved = SheetSerializer().write(book, recalculate: false);
+    final table = XmlDocument.parse(saved.getPart(tableUri)!.readText()).root!;
+    expect(
+      table
+          .firstChild('tableColumns')!
+          .childrenNamed('tableColumn')
+          .map((column) => column.getAttribute('name')),
+      ['New status', 'Old cost'],
+    );
+    final reopened = SheetDeserializer().read(saved).firstSheet;
+    expect(reopened.cellA1('A1').value, 'New status');
+    expect(reopened.cellA1('B1').value, 'New cost');
+    expect(reopened.cellA1('D1').formula, 'SUM(Example[Old cost])');
+  });
+
+  test('overlapping imported merges keep their first range and cell data', () {
+    const uri = '/xl/worksheets/sheet1.xml';
+    final sheet = SmlWorksheet(name: 'Merges', sheetId: 1);
+    sheet.cellA1('D4').value = 'Keep this value';
+    final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    final part = source.getPart(uri)!;
+    part.writeText(
+      part.readText().replaceFirst('</worksheet>', '''
+<mergeCells count="4">
+  <mergeCell ref="A2:D2"/>
+  <mergeCell ref="C2:D4"/>
+  <mergeCell ref="A2:D2"/>
+  <mergeCell ref="A3:B4"/>
+</mergeCells></worksheet>'''),
+    );
+
+    final book = SheetDeserializer().read(source);
+    expect(book.firstSheet.merges.map((merge) => merge.a1), ['A2:D2', 'A3:B4']);
+
+    final saved = SheetSerializer().write(book);
+    final xml = XmlDocument.parse(saved.getPart(uri)!.readText());
+    final merges = xml.root!.firstChild('mergeCells')!;
+    expect(merges.getAttribute('count'), '2');
+    expect(
+      merges
+          .childrenNamed('mergeCell')
+          .map((element) => element.getAttribute('ref')),
+      ['A2:D2', 'A3:B4'],
+    );
+    expect(
+      SheetDeserializer().read(saved).firstSheet.cellA1('D4').value,
+      'Keep this value',
+    );
+  });
+
   test(
     'saves validation prompt and operator edits with native alert settings',
     () {
