@@ -650,6 +650,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Show grid'));
+    await tester.pumpAndSettle();
     final cell = find.byKey(
       const ValueKey(('calendar-month-day', 2026, 11, 27)),
     );
