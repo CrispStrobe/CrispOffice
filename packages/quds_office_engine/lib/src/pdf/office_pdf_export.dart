@@ -3029,6 +3029,18 @@ abstract final class OfficePdfExport {
       );
     }
 
+    final portraitArialColumnRows =
+        useGridOrigin &&
+        calibri11Grid &&
+        gridDefault == 12.75 &&
+        setup.paperSize == 9 &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        options.landscapeOverride == null &&
+        options.marginOverride == null &&
+        options.paperOverride == null &&
+        options.scalePercentOverride == null;
+
     ({double height, bool nativeArial})? columnDefaultRowMetrics() {
       final styles = book.styles;
       final columns = sheet.columnProperties;
@@ -3066,8 +3078,9 @@ abstract final class OfficePdfExport {
           size == 10 &&
           !bold &&
           !italic &&
-          normalFontFamily == 'aptos narrow' &&
-          normalFont?.sizePoints == 10 &&
+          ((normalFontFamily == 'aptos narrow' &&
+                  normalFont?.sizePoints == 10) ||
+              portraitArialColumnRows) &&
           !fit &&
           fixedPrintPercent == 100) {
         return (height: 12, nativeArial: true);
@@ -3827,6 +3840,10 @@ abstract final class OfficePdfExport {
             preserveFinalEmptyLine: true,
           );
           printedLines = math.max(printedLines, lines);
+        }
+        if (portraitArialColumnRows && printedLines == 1) {
+          // A single wrapped line still uses the inherited Arial row pitch.
+          return styledDefaultRowHeight!;
         }
         if (printedLines > 0) {
           return math.min(
@@ -4588,7 +4605,7 @@ abstract final class OfficePdfExport {
         area == null &&
         !showHeadings &&
         !showGridlines &&
-        hf == null &&
+        (hf == null || hf.isEmpty) &&
         titleRows == null &&
         sheet.printTitleCols == null &&
         sheet.drawings.isEmpty &&

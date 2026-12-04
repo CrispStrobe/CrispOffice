@@ -7231,6 +7231,67 @@ void main() {
       expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(22.5));
     });
 
+    test('inherited Arial rows paginate without a blank final band', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(
+              name: 'Rows',
+              sheetId: 1,
+              pageSetup: SmlPageSetup(
+                marginTopIn: 70.85 / 72,
+                marginBottomIn: 70.85 / 72,
+              ),
+              columnProperties: {
+                for (var col = 0; col < SmlWorksheet.excelColumnCount; col++)
+                  col: {'style': '1'},
+              },
+            )
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+              12.75,
+            )
+            ..headerFooter = SmlHeaderFooter(alignWithMargins: false)
+            ..setColumnWidth(0, 440 * 4 / 3)
+            ..setColumnWidth(1, 200 * 4 / 3);
+      for (var row = 0; row < 58; row++) {
+        sheet.cell(SmlCellRef(0, row))
+          ..value = row == 57 ? 'Final row' : 'Left'
+          ..styleIndex = row < 11 ? 2 : 1
+          ..fontSize = 10
+          ..wrapText = row < 11;
+        if (row >= 11 && row <= 24) {
+          sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(14.25));
+        }
+      }
+      sheet.cellA1('B1')
+        ..value = 'Right'
+        ..styleIndex = 1
+        ..fontSize = 10;
+
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: printFont));
+      expect(pdf.pageCount, 3);
+      final baselines = pdf.displayList(0).runs.map((run) => run.y).toSet();
+      expect(baselines, hasLength(57));
+      expect(baselines.elementAt(1) - baselines.first, closeTo(12, .01));
+      expect(pdf.displayList(1).runs.map((run) => run.text), ['Final row']);
+      expect(pdf.displayList(2).runs.map((run) => run.text), ['Right']);
+    });
+
     test('automatic Aptos Narrow rows use the largest printed line pitch', () {
       const sizes = [12, 17, 18, 19, 24];
       const cachedHeights = [16.0, 22.75, 24.0, 25.25, 32.0];
