@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
@@ -12,6 +14,8 @@ void main() {
     'the Studio reader opens the checked destination only after approval',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
+      // The default controller restores local storage using platform IO.
+      await tester.runAsync(LinkSafetyController.instance.load);
       const href = 'https://checkout.example/invoice?reference=123';
       final controller = MailReaderController(
         result: MailParseResult(
@@ -38,7 +42,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       final link = find.text('https://billing.example', findRichText: true);
-      await tester.tapAt(tester.getRect(link).centerLeft + const Offset(3, 0));
+      final paragraph = tester.renderObject<RenderParagraph>(link);
+      final glyph = paragraph
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 1, extentOffset: 2),
+          )
+          .first
+          .toRect();
+      await tester.tapAt(paragraph.localToGlobal(glyph.center));
       await tester.pumpAndSettle();
       expect(find.text('Check this link'), findsOneWidget);
       expect(find.text('checkout.example'), findsOneWidget);
@@ -46,7 +57,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(opened, isEmpty);
-      await tester.tapAt(tester.getRect(link).centerLeft + const Offset(3, 0));
+      await tester.tapAt(paragraph.localToGlobal(glyph.center));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Open anyway'));
       await tester.pumpAndSettle();
