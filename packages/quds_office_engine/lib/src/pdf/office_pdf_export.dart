@@ -5321,13 +5321,25 @@ abstract final class OfficePdfExport {
                 );
               }
               if (rightColumn == table.maxCol) {
-                sink.canvas.fillRect(
-                  rtl ? x - nativeInset : endX - scale + nativeInset,
-                  firstEdge,
-                  scale,
-                  endY - firstEdge,
-                  mediumRule,
-                );
+                final headerOnly =
+                    viewlessCalibriHeightCache && leftColumn > table.minCol;
+                // On an inferred Calibri grid, this rule closes the header
+                // on a horizontal continuation. Body rows keep their horizontal rules.
+                final ruleEnd = headerOnly
+                    ? hasHeader && firstRow <= table.minRow
+                          ? math.min(firstEdge + rowHAt(table.minRow), endY)
+                          : firstEdge
+                    : endY;
+                if (ruleEnd > firstEdge) {
+                  final inset = headerOnly ? 0.0 : nativeInset;
+                  sink.canvas.fillRect(
+                    rtl ? x - inset : endX - scale + inset,
+                    firstEdge,
+                    scale,
+                    ruleEnd - firstEdge,
+                    mediumRule,
+                  );
+                }
               }
               continue;
             }

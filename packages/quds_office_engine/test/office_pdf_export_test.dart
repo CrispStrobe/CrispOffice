@@ -8384,6 +8384,58 @@ void main() {
     }
   });
 
+  test('Medium 2 table closes only the header on an inferred Calibri grid', () {
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 480)
+      ..setColumnWidth(1, 480);
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('B1').value = 'Other';
+    sheet.cellA1('B4').value = 'Data';
+    for (var row = 0; row < 4; row++) {
+      sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(230));
+    }
+    final workbook = workbookWithPrintTable(
+      sheet,
+      range: 'A1:B4',
+      style: 'TableStyleMedium2',
+      stripeRows: true,
+    );
+    final imported = workbook.firstSheet;
+    workbook.styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    imported.pageSetup!.importedWithoutPageSetup = true;
+    Iterable<double> verticalRuleHeights(PdfFile pdf, int page) {
+      return pdf
+          .displayList(page)
+          .ops
+          .whereType<PdfFillPath>()
+          .where(
+            (op) =>
+                op.color == 0xff95b3d7 &&
+                (op.points[1].x - op.points[0].x).abs() <= 1.001,
+          )
+          .map((op) => (op.points[2].y - op.points[1].y).abs());
+    }
+
+    imported.hasImportedWorksheetView = false;
+    final inferred = PdfFile.open(OfficePrint.workbook(workbook));
+    expect(inferred.pageCount, 4);
+    expect(verticalRuleHeights(inferred, 2).single, greaterThan(1));
+    expect(verticalRuleHeights(inferred, 3), isEmpty);
+
+    imported.hasImportedWorksheetView = true;
+    final savedView = PdfFile.open(OfficePrint.workbook(workbook));
+    expect(savedView.pageCount, 4);
+    expect(verticalRuleHeights(savedView, 3).single, greaterThan(1));
+  });
+
   test(
     'XLSX line feeds survive round-trip and appear on separate PDF lines',
     () {
