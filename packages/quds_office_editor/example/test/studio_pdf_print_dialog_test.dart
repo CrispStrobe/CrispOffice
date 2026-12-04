@@ -157,10 +157,16 @@ void main() {
     );
     await tester.tap(find.text('Open Word print'));
     await _until(tester, () => _printEnabled(tester));
+    await tester.pumpAndSettle();
     expect(find.text('Page 1 of 3'), findsOneWidget);
     await tester.tap(find.byTooltip('Next page'));
-    await _until(tester, () => _printEnabled(tester));
-    expect(find.text('Page 2 of 3'), findsOneWidget);
+    await tester.pump();
+    await _until(
+      tester,
+      () =>
+          _printEnabled(tester) &&
+          find.text('Page 2 of 3').evaluate().isNotEmpty,
+    );
     await tester.tap(_action('Print'));
     await _until(tester, () => delivered != null);
     final output = PdfFile.open(delivered!.bytes);

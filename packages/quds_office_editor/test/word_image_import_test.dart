@@ -147,6 +147,46 @@ void main() {
     },
   );
 
+  test(
+    'in-line drop keeps its character position in DOCX and history',
+    () async {
+      final paragraph = WmlParagraph(inlines: [WmlRun(text: 'Alpha Beta')]);
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [paragraph]),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      final image = await WordImageImport.normalize(
+        PngBytes.studioCard(width: 40, height: 20),
+      );
+      expect(
+        controller.insertImportedPictures(
+          [image!],
+          after: paragraph,
+          inlineOffset: 6,
+        ),
+        isTrue,
+      );
+      expect(paragraph.text, 'Alpha \uFFFCBeta');
+      expect(
+        controller.document.inlineVisuals.single.visual.imageBytes,
+        same(image.imageBytes),
+      );
+      final reopened = WordDeserializer().read(
+        OfficeRepair.open(controller.saveBytes()),
+      );
+      expect(reopened.paragraphs.single.text, 'Alpha \uFFFCBeta');
+      expect(reopened.inlineVisuals.single.visual.imageBytes, image.imageBytes);
+      controller.undo();
+      expect(paragraph.text, 'Alpha Beta');
+      controller.redo();
+      expect(paragraph.text, 'Alpha \uFFFCBeta');
+    },
+  );
+
   testWidgets('native file drop inserts a PNG through the Word canvas', (
     tester,
   ) async {
