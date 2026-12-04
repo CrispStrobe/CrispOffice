@@ -752,6 +752,7 @@ void main() {
             spreadsheetAxis: true,
             betweenCategories: true,
             axisLabelSize: 10,
+            lineWidths: const [2.24],
             markerSizes: const [7],
           ),
         ),
@@ -760,6 +761,11 @@ void main() {
 
     final pdf = PdfFile.open(
       OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    );
+    final stream = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    expect(
+      String.fromCharCodes(stream),
+      matches(RegExp(r'1 J\n1 j\n[0-9. ]+ RG\n2 w\n')),
     );
     final marks = pdf.displayList(0).ops.whereType<PdfDrawImage>();
     expect(marks, hasLength(2));

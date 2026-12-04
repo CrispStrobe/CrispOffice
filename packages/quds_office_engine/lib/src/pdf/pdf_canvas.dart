@@ -164,6 +164,9 @@ class PdfCanvas {
   /// setLineWidth API.
   void setLineWidth(double w) => _buf.writeln('${_n(w)} w');
 
+  /// Line cap style: 0 butt, 1 round, 2 projecting square.
+  void setLineCap(int style) => _buf.writeln('$style J');
+
   /// Line join style: 0 miter, 1 round, 2 bevel.
   void setLineJoin(int style) => _buf.writeln('$style j');
 

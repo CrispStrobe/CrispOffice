@@ -1237,8 +1237,8 @@ class OfficeLineChart {
         ? 3.73
         // Category labels drawn at zero need less space below the plot.
         : labelsOnZeroLine
-        ? 2.2146
-        : 1.6095;
+        ? 2.2185
+        : 1.6134;
     return (
       left: widestAxisLabel + labels * (valueTitleReservesSpace ? 3.7 : 1.6),
       top: titleHeight > 0 && display.titleOverlay != false

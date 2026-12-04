@@ -597,7 +597,7 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
     )!;
     expect(insets.top, closeTo(11.1026, .001));
     expect(insets.left, closeTo(77, .001));
-    expect(insets.bottom, closeTo(54.095, .001));
+    expect(insets.bottom, closeTo(54.134, .001));
     final signedInsets = line.worksheetInsets(
       display,
       titleHeight: 18,
@@ -605,7 +605,7 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
       widestAxisLabel: 40,
       signed: true,
     )!;
-    expect(signedInsets.bottom, closeTo(40.146, .001));
+    expect(signedInsets.bottom, closeTo(40.185, .001));
 
     OfficeLineLegendLayout legend(ChartDisplay display) =>
         OfficeLineLegendLayout(

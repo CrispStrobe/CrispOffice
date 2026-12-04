@@ -667,13 +667,19 @@ abstract final class OfficePdfVisuals {
     }
     canvas.save();
     canvas.clipRect(left - 3, top - 3, plotW + 6, plotH + 6);
+    if (insets != null) {
+      canvas.setLineCap(1);
+      canvas.setLineJoin(1);
+    }
     final markerImages = <(int, String), String>{};
     for (final (seriesIndex, series) in chart.series.indexed) {
       final color = series.color ?? series.points.first.color;
       canvas.setStrokeColor(color);
       final width = chart.lineWidth(seriesIndex, 1.5);
       if (width > 0) {
-        canvas.setLineWidth(width);
+        canvas.setLineWidth(
+          insets == null ? width : math.max(1.0, width.roundToDouble()),
+        );
         chart.traceSeries(
           seriesIndex,
           category: category,
