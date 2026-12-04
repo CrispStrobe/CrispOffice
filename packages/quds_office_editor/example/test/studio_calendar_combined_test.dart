@@ -11,6 +11,7 @@ import 'package:quds_tasks_caldav/quds_tasks_caldav.dart';
 import 'package:quds_tasks_core/quds_tasks_core.dart';
 import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_calendar.dart';
+import 'package:quds_office_studio/studio_calendar_editor.dart';
 import 'package:quds_office_studio/studio_calendar_grid.dart';
 import 'package:quds_office_studio/studio_credential_storage.dart';
 import 'package:quds_office_studio/studio_productivity_accounts.dart';
@@ -594,7 +595,7 @@ void main() {
     expect(find.widgetWithText(TextButton, 'Delete'), findsNothing);
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
-    expect(find.text('All day'), findsNothing);
+    expect(find.text('All day'), findsOneWidget);
     expect(find.byTooltip('Remove end'), findsNothing);
     await tester.enterText(
       find.widgetWithText(TextField, 'Title'),
@@ -610,6 +611,62 @@ void main() {
     await tester.tap(find.text('Changed appointment'));
     await tester.pumpAndSettle();
     expect(find.text('New category'), findsOneWidget);
+  });
+  testWidgets('New event starts on the day selected in the month grid', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final vault = InMemorySecureStorage();
+    await vault.write(
+      studioTasksAccountsKey,
+      jsonEncode({
+        'active': ['ews', 'work'],
+        'accounts': [
+          {
+            'id': 'work',
+            'provider': 'ews',
+            'url': 'https://exchange.example.test/EWS/Exchange.asmx',
+            'login': 'work-login',
+            'domain': 'WORK',
+            'secret': 'exchange-secret',
+          },
+        ],
+      }),
+    );
+    final storage = StudioCredentialStorage(
+      systemStorageFactory: () async => vault,
+    );
+    addTearDown(storage.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StudioCalendarPage(
+          title: 'Calendar',
+          chromeBuilder: (_) => const SizedBox.shrink(),
+          openConnections: () {},
+          initialDate: DateTime(2026, 11, 25),
+          credentialStorage: storage,
+          openEwsReader: _ExchangeWriter.new,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final cell = find.byKey(
+      const ValueKey(('calendar-month-day', 2026, 11, 27)),
+    );
+    await tester.tapAt(tester.getCenter(cell));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    final grid = tester.widget<StudioCalendarGrid>(
+      find.byType(StudioCalendarGrid),
+    );
+    expect(grid.period, StudioCalendarPeriod.month);
+    expect(grid.selectedDay?.day, 27);
+    await tester.tap(find.byTooltip('New event'));
+    await tester.pumpAndSettle();
+    final editor = tester.widget<StudioCalendarEditor>(
+      find.byType(StudioCalendarEditor),
+    );
+    expect(editor.initial, DateTime(2026, 11, 27, 9));
   });
   testWidgets('fits month rows and expands event overflow inside its week', (
     tester,

@@ -18,7 +18,8 @@ final class StudioCalendarEditor extends StatefulWidget {
     required this.save,
     this.event,
     this.language = StudioLanguage.en,
-    this.timedOnly = false,
+    this.requiresEnd = false,
+    this.editHint,
     this.canEditCategories = true,
   });
 
@@ -27,7 +28,8 @@ final class StudioCalendarEditor extends StatefulWidget {
   final Future<StudioCalendarSaveFailure?> Function(CalDavEventFields) save;
   final CalDavEvent? event;
   final StudioLanguage language;
-  final bool timedOnly;
+  final bool requiresEnd;
+  final String? editHint;
   final bool canEditCategories;
 
   @override
@@ -45,7 +47,8 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
   late final _categories = TextEditingController(text: _initialCategories);
 
   late bool _allDay = widget.event?.start.kind == CalDavDateKind.date;
-  late bool _hasEnd = widget.event == null || widget.event!.end != null;
+  late bool _hasEnd =
+      widget.requiresEnd || widget.event == null || widget.event!.end != null;
   late DateTime _startDay = _day(_initialStart);
   late TimeOfDay _startTime = TimeOfDay.fromDateTime(_initialStart);
   late DateTime _endDay = _day(
@@ -316,7 +319,7 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
               ),
             ),
           ),
-        if (!start && !widget.timedOnly)
+        if (!start && !widget.requiresEnd)
           IconButton(
             tooltip: _strings.calendarRemoveEnd,
             icon: const Icon(Icons.clear),
@@ -361,25 +364,29 @@ final class _StudioCalendarEditorState extends State<StudioCalendarEditor> {
                 ),
               ),
             ),
-            if (!widget.timedOnly)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(_strings.calendarAllDay),
-                value: _allDay,
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() {
-                        _allDay = value;
-                        if (!value &&
-                            _startTime.hour == 0 &&
-                            _startTime.minute == 0 &&
-                            _startTime == _endTime) {
-                          _startTime = const TimeOfDay(hour: 9, minute: 0);
-                          _endTime = const TimeOfDay(hour: 10, minute: 0);
-                        }
-                        if (!_saveBlocked) _error = null;
-                      }),
+            if (widget.editHint case final hint?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(hint),
               ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_strings.calendarAllDay),
+              value: _allDay,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() {
+                      _allDay = value;
+                      if (!value &&
+                          _startTime.hour == 0 &&
+                          _startTime.minute == 0 &&
+                          _startTime == _endTime) {
+                        _startTime = const TimeOfDay(hour: 9, minute: 0);
+                        _endTime = const TimeOfDay(hour: 10, minute: 0);
+                      }
+                      if (!_saveBlocked) _error = null;
+                    }),
+            ),
             _dateRow(true),
             const SizedBox(height: 8),
             if (_hasEnd)

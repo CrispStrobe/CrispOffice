@@ -23,6 +23,7 @@ extension EwsCalendarSoap on EwsSoap {
               'calendar:CalendarItemType',
               'calendar:IsCancelled',
               'calendar:IsMeeting',
+              'calendar:MyResponseType',
             ]) {
               builder.element('t:FieldURI', attributes: {'FieldURI': field});
             }
@@ -88,6 +89,7 @@ extension EwsCalendarSoap on EwsSoap {
               'calendar:CalendarItemType',
               'calendar:IsCancelled',
               'calendar:IsMeeting',
+              'calendar:MyResponseType',
             ]) {
               builder.element('t:FieldURI', attributes: {'FieldURI': field});
             }
@@ -259,7 +261,10 @@ extension EwsCalendarSoap on EwsSoap {
     final cancelled = field('IsCancelled');
     if (cancelled != null && EwsSoap._parseBoolean(cancelled)) return null;
     final meeting = field('IsMeeting');
-    final isAppointment = meeting != null && !EwsSoap._parseBoolean(meeting);
+    final isMeeting = meeting != null && EwsSoap._parseBoolean(meeting);
+    final canEdit =
+        meeting != null &&
+        (!isMeeting || field('MyResponseType') == 'Organizer');
     final type = field('CalendarItemType');
     if (!const {'Single', 'Occurrence', 'Exception'}.contains(type)) {
       EwsSoap._invalid();
@@ -287,14 +292,10 @@ extension EwsCalendarSoap on EwsSoap {
                   .map((entry) => EwsSoap._text(entry, budget)),
             ),
       isRecurring: type != 'Single',
-      isMeeting: meeting != null && !isAppointment,
+      isMeeting: isMeeting,
       allDayStart: dayStart,
       allDayEnd: dayEnd,
-      appointmentRevision:
-          type == 'Single' &&
-              isAppointment &&
-              !allDay &&
-              end.instant.isAfter(start.instant)
+      appointmentRevision: canEdit && end.instant.isAfter(start.instant)
           ? id.changeKey
           : null,
     );
@@ -359,6 +360,7 @@ Map<String, Object?> _appointmentProperties(
   'item:Body': fields.description,
   'calendar:Start': fields.start.toIso8601String(),
   'calendar:End': fields.end.toIso8601String(),
+  'calendar:IsAllDayEvent': fields.allDay ? 'true' : null,
   'calendar:Location': fields.location,
   if (categories case final values?)
     'item:Categories': values.isEmpty ? null : values,
@@ -379,6 +381,16 @@ Map<String, Object?> ewsAppointmentChanges(
         first.indexed.every((entry) => entry.$2 == second[entry.$1]);
   }
 
-  return _appointmentProperties(after, afterCategories)
+  final changes = _appointmentProperties(after, afterCategories)
     ..removeWhere((key, value) => same(previous[key], value));
+  if (before.allDay && !after.allDay) {
+    changes['calendar:IsAllDayEvent'] = 'false';
+  }
+  // Exchange applies fields in request order. Extend the end first when
+  // the new start passes the previous end.
+  if (after.start.isAfter(before.end)) {
+    final end = changes.remove('calendar:End');
+    if (end != null) return {'calendar:End': end, ...changes};
+  }
+  return changes;
 }

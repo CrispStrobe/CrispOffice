@@ -27,6 +27,16 @@ extension StudioCalendarStrings on StudioStrings {
     'Einzeltermin einer Terminserie',
     'موعد ضمن حدث متكرر',
   );
+  String get calendarEditOccurrence => _text(
+    'Changes apply to this occurrence only.',
+    'Änderungen gelten nur für diesen Einzeltermin.',
+    'تُطبَّق التغييرات على هذا الموعد فقط.',
+  );
+  String get calendarMeetingSaveOnly => _text(
+    'Saving updates your Exchange calendar without notifying attendees.',
+    'Beim Speichern wird Ihr Exchange-Kalender aktualisiert. Teilnehmende werden nicht benachrichtigt.',
+    'يحدّث الحفظ تقويم Exchange الخاص بك دون إشعار المشاركين.',
+  );
   String get calendarEventType => _text('Event type', 'Termintyp', 'نوع الحدث');
   String get calendarMeeting => _text('Meeting', 'Besprechung', 'اجتماع');
   String get calendarStatus => _text('Status', 'Status', 'الحالة');

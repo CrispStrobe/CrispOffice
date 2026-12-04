@@ -35,7 +35,7 @@ final class EwsCalendarEvent {
   final bool isRecurring;
   final bool isMeeting;
 
-  /// Present only for a standalone timed appointment without invitations.
+  /// Present when Exchange identifies an editable appointment or organizer copy.
   final String? appointmentRevision;
 
   EwsAppointmentFields get appointmentFields => (
@@ -44,6 +44,7 @@ final class EwsCalendarEvent {
     end: end,
     location: location,
     description: description,
+    allDay: allDayStart != null,
   );
 
   /// Civil dates represented at midnight UTC. The end date is exclusive.
@@ -68,6 +69,7 @@ typedef EwsAppointmentFields = ({
   DateTime end,
   String? location,
   String? description,
+  bool allDay,
 });
 
 abstract interface class EwsCalendarWriter implements EwsCalendarReader {

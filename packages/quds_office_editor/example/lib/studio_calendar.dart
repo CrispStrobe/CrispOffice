@@ -122,7 +122,8 @@ typedef _CalendarWrites = ({
   bool canCreate,
   bool canUpdate,
   bool canDelete,
-  bool timedOnly,
+  bool requiresEnd,
+  bool Function(CalDavEvent) canDeleteEvent,
   bool canEditCategories,
   bool Function(CalDavEvent) hasRevision,
   Future<TaskResult<_EditableAppointment>> Function(CalDavEvent) open,
@@ -634,9 +635,14 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       canCreate: calendar.canCreate,
       canUpdate: calendar.canUpdate,
       canDelete: calendar.canDelete,
-      timedOnly: false,
+      requiresEnd: false,
+      canDeleteEvent: (_) => calendar.canDelete,
       canEditCategories: true,
-      hasRevision: (event) => provider.hasEventRevision(calendar, event),
+      hasRevision: (event) =>
+          !event.isRecurring &&
+          event.recurrenceId == null &&
+          !event.isMeeting &&
+          provider.hasEventRevision(calendar, event),
       create: (fields, _) {
         final random = Random.secure();
         final id = List.generate(
@@ -782,7 +788,10 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     }) async {
       final start = fields.start;
       final end = fields.end;
-      if (start.kind != CalDavDateKind.utc || end?.kind != CalDavDateKind.utc) {
+      final allDay = start.kind == CalDavDateKind.date;
+      if ((!allDay && start.kind != CalDavDateKind.utc) ||
+          end == null ||
+          end.kind != start.kind) {
         return const TaskFailure(
           TaskProblem(
             TaskProblemCode.invalidInput,
@@ -790,18 +799,44 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
           ),
         );
       }
-      // The display codec rounds to a second. Preserve untouched provider
-      // instants, including fractional seconds.
+      DateTime instant(
+        CalDavDateValue value,
+        CalDavDateValue? previous,
+        DateTime? observedTime,
+        DateTime? observedDay,
+      ) {
+        // Preserve the exact server instant when the displayed value is unchanged.
+        if (value.kind == previous?.kind && value.value == previous?.value) {
+          return observedTime!;
+        }
+        final date = studioCalendarDisplayTime(value);
+        if (!allDay || observedDay == null) return date.toUtc();
+        final local = observedTime!.toLocal();
+        final localMidnight = DateTime(
+          observedDay.year,
+          observedDay.month,
+          observedDay.day,
+        );
+        if (local == localMidnight) {
+          return DateTime(date.year, date.month, date.day).toUtc();
+        }
+        // The agenda supplies the civil date and instant, which together
+        // carry the original offset for events in another zone.
+        return date.add(observedTime.difference(observedDay));
+      }
+
       final values = (
         title: fields.title,
-        start: start.value == original?.start.value
-            ? observed!.start
-            : studioCalendarDisplayTime(start).toUtc(),
-        end: end!.value == original?.end?.value
-            ? observed!.end
-            : studioCalendarDisplayTime(end).toUtc(),
+        start: instant(
+          start,
+          original?.start,
+          observed?.start,
+          observed?.allDayStart,
+        ),
+        end: instant(end, original?.end, observed?.end, observed?.allDayEnd),
         location: fields.location,
         description: fields.description,
+        allDay: allDay,
       );
       if (writer is EwsCalendarCategoryWriter) {
         return run(
@@ -847,7 +882,11 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       canCreate: true,
       canUpdate: true,
       canDelete: writer.canDeleteAppointments,
-      timedOnly: true,
+      requiresEnd: true,
+      canDeleteEvent: (event) =>
+          writer.canDeleteAppointments &&
+          !event.isMeeting &&
+          !event.isRecurring,
       canEditCategories: writer is EwsCalendarCategoryWriter,
       hasRevision: (event) => observations[event]?.appointmentRevision != null,
       create: (fields, current) => save(fields, current),
@@ -980,9 +1019,6 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final source = _eventSources[event];
     if (_busy ||
         source == null ||
-        event.isRecurring ||
-        event.recurrenceId != null ||
-        event.isMeeting ||
         event.hasDuration ||
         (event.start.kind != CalDavDateKind.utc &&
             event.start.kind != CalDavDateKind.date)) {
@@ -1018,7 +1054,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
     final source = _eventSources[event];
     final target = _mutationTarget(event);
     final canEdit = target?.writes.canUpdate == true;
-    final canDelete = target?.writes.canDelete == true;
+    final canDelete = target?.writes.canDeleteEvent(event) == true;
     final attendeeLabels = [
       for (final attendee in event.attendees)
         if (attendee.participationStatus case final status?)
@@ -1209,7 +1245,14 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         calendarName: _visibleSources.length > 1
             ? _sourceName(target.source)
             : target.source.name,
-        timedOnly: target.writes.timedOnly,
+        requiresEnd: target.writes.requiresEnd,
+        editHint: switch (editable?.event) {
+          CalDavEvent(isMeeting: true, isRecurring: true) =>
+            '${_strings.calendarEditOccurrence} ${_strings.calendarMeetingSaveOnly}',
+          CalDavEvent(isMeeting: true) => _strings.calendarMeetingSaveOnly,
+          CalDavEvent(isRecurring: true) => _strings.calendarEditOccurrence,
+          _ => null,
+        },
         language: widget.language,
         canEditCategories: target.writes.canEditCategories,
         event: editable?.event ?? draft,
@@ -1299,7 +1342,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
       };
 
   Future<void> _deleteEvent(_CalendarTarget target, CalDavEvent event) async {
-    if (_busy || !target.writes.canDelete) return;
+    if (_busy || !target.writes.canDeleteEvent(event)) return;
     final editable = await _openEditable(target, event);
     if (!mounted || !_currentTarget(target) || editable == null) return;
     final confirmed = await _showCalendarDialog<bool>(
@@ -1704,7 +1747,7 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
             },
           );
         }
-        if (target.writes.canDelete) {
+        if (target.writes.canDeleteEvent(event)) {
           yield ProductivityAction(
             label: 'Delete appointment',
             destination: destination,
@@ -2047,6 +2090,10 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
                     events: events,
                     openEvent: _showEvent,
                     openDay: _showDay,
+                    selectedDay: _anchor,
+                    selectDay: (day) {
+                      if (!_busy) setState(() => _anchor = _day(day));
+                    },
                     createEvent: canCreate
                         ? (startsAt) => _editEvent(startsAt: startsAt)
                         : null,

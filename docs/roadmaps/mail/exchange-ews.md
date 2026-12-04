@@ -57,15 +57,17 @@ calendar and appointment folders. Exchange expands
 recurring events for the visible date range. Refresh reloads the selected
 calendars, including when CalDAV calendars are selected alongside them.
 
-CrispOffice can create, edit and reschedule standalone timed appointments.
+CrispOffice can create timed and all-day appointments, edit individual
+recurring occurrences and edit meetings on the organizer’s Exchange calendar.
+Select a day in the month grid to use that date for **New event**.
 It checks folder membership and the current Exchange ChangeKey before editing
 and requests conditional updates without meeting notifications. Enable
 **Allow deleting Exchange appointments** in the Exchange connection to offer
 deletion. It moves an appointment to Deleted Items. Check that your server
 enforces the ChangeKey on DeleteItem before enabling this option. A concurrent
 edit can otherwise race with the move. Ambiguous results require a refresh
-before retrying. Existing all-day events, recurring appointments and meetings
-can be viewed.
+before retrying. Attendee copies remain read-only. Whole-series edits and
+attendee notifications need separate calendar actions.
 For all-day events Exchange returns as UTC instants away from midnight, the
 adapter derives the dates in the device time zone. These dates can differ
 from the original event dates when viewed from a different zone.

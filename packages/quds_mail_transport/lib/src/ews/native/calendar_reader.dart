@@ -212,7 +212,10 @@ final class NativeEwsCalendarReader implements EwsCalendarCategoryWriter {
           ),
           mutation: true,
         );
-        if (soap.calendarMutation(xml, 'UpdateItem')?.id != current.id) {
+        final updated = soap.calendarMutation(xml, 'UpdateItem');
+        // Turning a generated occurrence into an exception can change its ID.
+        if (updated == null ||
+            (!current.isRecurring && updated.id != current.id)) {
           throw const EwsException(MailProblemCode.conflict);
         }
         return TaskUnit.value;
@@ -235,10 +238,16 @@ final class NativeEwsCalendarReader implements EwsCalendarCategoryWriter {
         ),
       );
     }
-    if (!_validAppointment(calendar, observed)) return _invalidTask();
+    if (!_validAppointment(calendar, observed) ||
+        observed.isMeeting ||
+        observed.isRecurring)
+      return _invalidTask();
     return _taskResult(
       await connection._run(lease, (client, operation) async {
         final current = await _open(client, operation, calendar, observed);
+        if (current.isMeeting || current.isRecurring) {
+          throw const EwsException(MailProblemCode.unsupported);
+        }
         if (canWrite?.call() == false) {
           throw const EwsException(MailProblemCode.staleOperation);
         }

@@ -292,16 +292,32 @@ void main() {
       String revision = 'event-key',
       String folder = 'main',
       bool meeting = false,
-    }) => event('appointment')
-        .replaceFirst('event-key', revision)
-        .replaceFirst(
-          '<t:Subject>',
-          '<t:ParentFolderId Id="$folder"/><t:Body BodyType="Text">Keep notes</t:Body><t:Subject>',
-        )
-        .replaceFirst(
-          '<t:IsCancelled>',
-          '<t:IsMeeting>$meeting</t:IsMeeting><t:IsCancelled>',
-        );
+      String? responseType,
+      String type = 'Single',
+      bool allDay = false,
+    }) =>
+        event(
+              'appointment',
+              type: type,
+              allDay: allDay,
+              start: allDay
+                  ? '2026-11-25T00:00:00+01:00'
+                  : '2026-11-25T10:00:00Z',
+              end: allDay
+                  ? '2026-11-26T00:00:00+01:00'
+                  : '2026-11-26T12:00:00Z',
+            )
+            .replaceFirst('event-key', revision)
+            .replaceFirst(
+              '<t:Subject>',
+              '<t:ParentFolderId Id="$folder"/><t:Body BodyType="Text">Keep notes</t:Body><t:Subject>',
+            )
+            .replaceFirst(
+              '<t:IsCancelled>',
+              '<t:IsMeeting>$meeting</t:IsMeeting>'
+                  '${responseType == null ? '' : '<t:MyResponseType>$responseType</t:MyResponseType>'}'
+                  '<t:IsCancelled>',
+            );
 
     String itemResponse(String action, String item) =>
         _response(action, _success(action, '<m:Items>$item</m:Items>'));
@@ -328,6 +344,7 @@ void main() {
       end: observed.end,
       location: null,
       description: 'Keep notes',
+      allDay: false,
     );
 
     const categories = ['Travel & training', 'Work'];
@@ -430,6 +447,78 @@ void main() {
         isA<TaskSuccess<TaskUnit>>(),
       );
     });
+
+    test(
+      'updates an all-day occurrence on the organizer’s Exchange calendar',
+      () async {
+        final fixture = _Fixture();
+        final reader = NativeEwsCalendarReader(
+          account: account,
+          connection: fixture.provider(),
+        );
+        final item = appointment(
+          meeting: true,
+          responseType: 'Organizer',
+          allDay: true,
+          type: 'Occurrence',
+        );
+        fixture.scripts.addAll([
+          discovery(),
+          [('FindItem', (_) => page(item))],
+          [
+            ('GetItem', (_) => itemResponse('GetItem', item)),
+            (
+              'UpdateItem',
+              (request) {
+                expect(
+                  request,
+                  contains('Id="appointment" ChangeKey="event-key"'),
+                );
+                expect(request, contains('FieldURI="item:Subject"'));
+                expect(
+                  request,
+                  contains(
+                    'SendMeetingInvitationsOrCancellations="SendToNone"',
+                  ),
+                );
+                expect(request, isNot(contains('FieldURI="calendar:Start"')));
+                expect(request, isNot(contains('FieldURI="calendar:End"')));
+                expect(
+                  request,
+                  isNot(contains('FieldURI="calendar:IsAllDayEvent"')),
+                );
+                return itemResponse(
+                  'UpdateItem',
+                  '<t:CalendarItem><t:ItemId Id="exception" ChangeKey="changed"/></t:CalendarItem>',
+                );
+              },
+            ),
+          ],
+        ]);
+        final id = await calendarId(reader, fixture);
+        final result = await reader.agenda(
+          id,
+          start: start,
+          end: end,
+          lease: fixture.session.begin(),
+        );
+        final listed =
+            (result as TaskSuccess<List<EwsCalendarEvent>>).value.single;
+        expect(listed.allDayStart, DateTime.utc(2026, 11, 25));
+        expect(listed.appointmentRevision, 'event-key');
+        expect(
+          await reader.updateAppointment(id, listed, (
+            title: 'Edited occurrence',
+            start: listed.start,
+            end: listed.end,
+            location: listed.location,
+            description: 'Keep notes',
+            allDay: true,
+          ), fixture.session.begin()),
+          isA<TaskSuccess<TaskUnit>>(),
+        );
+      },
+    );
 
     test(
       'rejects stale, moved, meeting and revoked writes before dispatch',
