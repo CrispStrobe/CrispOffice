@@ -646,6 +646,11 @@ class OfficePieLayout {
     final innerRadius =
         radius *
         (slices.every((slice) => slice.sweep >= math.pi / 2) ? .83 : .79);
+    // On overlaid plots, Excel keeps inside labels a font-relative distance
+    // from the arc as the plot grows. Keep the usual fit test for narrow slices.
+    final insideDistance = chart.titleOverlay != false && titleLines.isNotEmpty
+        ? math.max(innerRadius, radius - size * 1.35)
+        : innerRadius;
     final exterior = <(int, double)>[];
     final occupied = <({String text, double x, double y, double width})>[];
     for (final slice in slices) {
@@ -664,7 +669,7 @@ class OfficePieLayout {
       final distance = bestFit
           ? outside
                 ? radius + size
-                : innerRadius
+                : insideDistance
           : radius * (outside ? 1.10 : .73);
       final label = (
         text: slice.label,

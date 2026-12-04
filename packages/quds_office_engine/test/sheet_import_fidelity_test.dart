@@ -332,7 +332,9 @@ void main() {
 <a:r><a:rPr sz="1800"/><a:t>Distribution</a:t></a:r>
 </a:p></c:rich></c:tx>$titleSetting</c:title>
 <c:plotArea><c:pieChart><c:ser>
-<c:dLbls><c:dLblPos val="bestFit"/><c:showPercent val="1"/></c:dLbls>
+<c:dLbls><c:txPr><a:bodyPr/><a:lstStyle/><a:p>
+<a:pPr><a:defRPr sz="1000"/></a:pPr></a:p></c:txPr>
+<c:dLblPos val="bestFit"/><c:showPercent val="1"/></c:dLbls>
 <c:cat><c:strLit><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="1"><c:v>South</c:v></c:pt></c:strLit></c:cat>
 <c:val><c:numLit><c:pt idx="0"><c:v>25</c:v></c:pt><c:pt idx="1"><c:v>75</c:v></c:pt></c:numLit></c:val>
 </c:ser></c:pieChart></c:plotArea>
@@ -345,6 +347,15 @@ void main() {
       final layout = OfficePieLayout(visual, 546, 308);
       expect(layout.cy, closeTo(overlay == false ? 157.446 : 141.959, .01));
       expect(layout.radius, closeTo(overlay == false ? 99.662 : 113.214, .01));
+
+      final inside = overlay == false
+          ? layout.radius * .83
+          : layout.radius - 13.5;
+      for (final label in layout.dataLabels) {
+        final x = label.x - layout.cx;
+        final y = label.y - layout.cy;
+        expect(x * x + y * y, closeTo(inside * inside, .01));
+      }
 
       visual.title = 'Updated distribution';
       final reopened = SheetDeserializer().readBytes(
