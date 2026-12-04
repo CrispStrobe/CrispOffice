@@ -732,11 +732,17 @@ abstract final class OfficePdfVisuals {
           final advance =
               measure?.call(label, style.size, style.bold, style.family) ??
               label.runes.length * style.size * .515;
+          final worksheet = insets != null;
+          final gap = worksheet ? chart.markerSize(index) / 2 + 6 : 4.0;
+          final baselineOffset = switch (chart.pointLabelPosition(index)) {
+            LineLabelPosition.above => -gap,
+            LineLabelPosition.below => gap + style.size * .8,
+            _ => style.size * .4,
+          };
           chartText(
             label,
-            px - advance / 2,
-            ordinate(point.value) -
-                (insets == null ? 4 : chart.markerSize(index) / 2 + 6),
+            px + chart.pointLabelLeft(index, advance, worksheet: worksheet),
+            ordinate(point.value) + baselineOffset,
             style.size,
             style.color,
             style.bold,

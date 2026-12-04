@@ -951,6 +951,9 @@ typedef LinePointLabelStyle = ({
   bool bold,
 });
 
+/// Placement of a value label relative to a line chart point.
+enum LineLabelPosition { above, below, left, right, center }
+
 /// Read-only line-chart data projected from an imported DrawingML cache.
 class OfficeLineChart {
   /// Creates a chart whose point X values are zero-based category indices.
@@ -960,6 +963,7 @@ class OfficeLineChart {
     required this.connectGaps,
     List<String?> labelFormats = const [],
     List<LinePointLabelStyle> labelStyles = const [],
+    List<LineLabelPosition> labelPositions = const [],
     this.locale = 'en_US',
     this.betweenCategories = false,
     this.labelsAtZero = false,
@@ -977,6 +981,7 @@ class OfficeLineChart {
        series = List.unmodifiable(series),
        labelFormats = List.unmodifiable(labelFormats),
        labelStyles = List.unmodifiable(labelStyles),
+       labelPositions = List.unmodifiable(labelPositions),
        lineWidths = List.unmodifiable(lineWidths),
        markerSizes = List.unmodifiable(markerSizes),
        nativeSeriesIndices = List.unmodifiable(nativeSeriesIndices);
@@ -995,6 +1000,27 @@ class OfficeLineChart {
 
   /// Text styles parallel to [series], with default values for omitted properties.
   final List<LinePointLabelStyle> labelStyles;
+
+  /// Authored positions parallel to [series].
+  final List<LineLabelPosition> labelPositions;
+
+  /// Value-label placement for a series.
+  LineLabelPosition pointLabelPosition(int seriesIndex) =>
+      labelPositions.elementAtOrNull(seriesIndex) ?? LineLabelPosition.above;
+
+  /// Horizontal offset of the label's leading edge from the point.
+  double pointLabelLeft(
+    int seriesIndex,
+    double width, {
+    required bool worksheet,
+  }) {
+    final gap = worksheet ? markerSize(seriesIndex) / 2 + 5 : 4.0;
+    return switch (pointLabelPosition(seriesIndex)) {
+      LineLabelPosition.left => -width - gap,
+      LineLabelPosition.right => gap,
+      _ => -width / 2,
+    };
+  }
 
   LinePointLabelStyle pointLabelStyle(int seriesIndex) =>
       labelStyles.elementAtOrNull(seriesIndex) ??
@@ -1040,6 +1066,7 @@ class OfficeLineChart {
     connectGaps: connectGaps,
     labelFormats: labelFormats,
     labelStyles: labelStyles,
+    labelPositions: labelPositions,
     locale: locale,
     betweenCategories: betweenCategories,
     labelsAtZero: labelsAtZero,

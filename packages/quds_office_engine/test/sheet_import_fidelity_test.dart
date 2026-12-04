@@ -378,6 +378,46 @@ void main() {
     },
   );
 
+  test('native XLSX line point labels retain series and chart placement', () {
+    final positions = <String?>[null, 't', 'b', 'l', 'r', 'ctr'];
+    String chartXml(String? sharedPosition) {
+      final series = StringBuffer();
+      for (final (index, position) in positions.indexed) {
+        series.write(
+          '<c:ser><c:idx val="$index"/><c:dLbls>'
+          '${position == null ? '' : '<c:dLblPos val="$position"/>'}'
+          '<c:showVal val="1"/></c:dLbls>'
+          '<c:val><c:numLit><c:ptCount val="1"/>'
+          '<c:pt idx="0"><c:v>${index + 10}</c:v></c:pt></c:numLit></c:val></c:ser>',
+        );
+      }
+      return '''
+<c:chartSpace xmlns:c="${OfficeNamespaces.c}"><c:chart><c:plotArea>
+<c:lineChart><c:grouping val="standard"/>$series
+${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:dLbls>'}
+</c:lineChart></c:plotArea></c:chart></c:chartSpace>''';
+    }
+
+    for (final inherited in [null, 'l']) {
+      final workbook = _openChart('', cat: '', chartXml: chartXml(inherited));
+      final saved = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(workbook),
+      );
+      final chart = saved.firstSheet.drawings.single.visual.importedLineChart!;
+      expect(chart.labelPositions, [
+        inherited == null ? LineLabelPosition.right : LineLabelPosition.left,
+        LineLabelPosition.above,
+        LineLabelPosition.below,
+        LineLabelPosition.left,
+        LineLabelPosition.right,
+        LineLabelPosition.center,
+      ]);
+      expect(chart.pointLabelLeft(3, 24, worksheet: true), -31);
+      expect(chart.pointLabelLeft(4, 24, worksheet: true), 7);
+      expect(chart.pointLabelLeft(5, 24, worksheet: true), -12);
+    }
+  });
+
   test('XLSX line plots honor chart and axis title overlays', () {
     String title(String text, String overlay) =>
         '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>'

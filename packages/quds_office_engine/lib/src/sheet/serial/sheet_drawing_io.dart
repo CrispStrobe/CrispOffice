@@ -1024,6 +1024,7 @@ abstract final class SheetDrawingIo {
     final nativeSeriesIndices = <int>[];
     final labelFormats = <String?>[];
     final labelStyles = <LinePointLabelStyle>[];
+    final labelPositions = <LineLabelPosition>[];
     XmlElement? labelProperties(XmlElement? node) => node
         ?.firstChild('txPr')
         ?.firstChild('p')
@@ -1110,6 +1111,16 @@ abstract final class SheetDrawingIo {
             : null,
       );
       final labelSettings = item.firstChild('dLbls');
+      final position =
+          labelSettings?.firstChild('dLblPos')?.getAttribute('val') ??
+          sharedSettings?.firstChild('dLblPos')?.getAttribute('val');
+      labelPositions.add(switch (position) {
+        't' => LineLabelPosition.above,
+        'b' => LineLabelPosition.below,
+        'l' => LineLabelPosition.left,
+        'ctr' => LineLabelPosition.center,
+        _ => LineLabelPosition.right,
+      });
       final properties = labelProperties(labelSettings);
       final labelSize = int.tryParse(
         properties?.getAttribute('sz') ??
@@ -1193,6 +1204,7 @@ abstract final class SheetDrawingIo {
         series: series,
         labelFormats: labelFormats,
         labelStyles: labelStyles,
+        labelPositions: labelPositions,
         lineWidths: lineWidths,
         markerSizes: markerSizes,
         nativeSeriesIndices: nativeSeriesIndices,

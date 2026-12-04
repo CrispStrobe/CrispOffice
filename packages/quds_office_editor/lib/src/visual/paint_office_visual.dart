@@ -879,13 +879,33 @@ abstract final class PaintOfficeVisual {
             label.runes.length * style.size.toDouble(),
           );
           final height = style.size + 4;
+          final worksheet = insets != null;
+          final gap = worksheet ? chart.markerSize(index) / 2 + 5 : 3.0;
+          final position = chart.pointLabelPosition(index);
+          final offset = switch (position) {
+            LineLabelPosition.above => -gap - height,
+            LineLabelPosition.below => gap,
+            _ => .5 - height / 2,
+          };
+          final advance = switch (position) {
+            LineLabelPosition.left || LineLabelPosition.right => measure(
+              label,
+              style.size,
+              style.bold,
+              style.family,
+            ),
+            _ => 0.0,
+          };
+          final left = chart.pointLabelLeft(
+            index,
+            advance,
+            worksheet: worksheet,
+          );
           _label(
             canvas,
             Rect.fromLTWH(
-              px - width / 2,
-              ordinate(point.value) -
-                  (insets == null ? 3 : chart.markerSize(index) / 2 + 5) -
-                  height,
+              px + left - (width - advance) / 2,
+              ordinate(point.value) + offset,
               width,
               height,
             ),
