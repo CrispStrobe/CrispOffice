@@ -259,6 +259,9 @@ final class EwsSoap {
     );
   }, attributes: const {'Traversal': 'Deep'});
 
+  static bool supportsIndexedSearchLiteral(String query) =>
+      !query.contains(RegExp(r'["\*?]'));
+
   String findItems(
     String folderId, {
     required int offset,
@@ -279,10 +282,12 @@ final class EwsSoap {
         'BasePoint': 'Beginning',
       },
     );
-    if (search != null) {
-      if (!search.isValid || search.mailbox.value != folderId) {
-        throw const EwsException(MailProblemCode.invalidInput);
-      }
+    if (search != null &&
+        (!search.isValid || search.mailbox.value != folderId)) {
+      throw const EwsException(MailProblemCode.invalidInput);
+    }
+    final indexed = search?.field == MailProviderSearchField.any;
+    if (search != null && !indexed) {
       final field = switch (search.field) {
         MailProviderSearchField.body => 'item:Body',
         MailProviderSearchField.subject => 'item:Subject',
@@ -359,6 +364,19 @@ final class EwsSoap {
         _folderId(builder, folderId);
       },
     );
+    if (indexed && search != null) {
+      if (search.receivedAfter != null ||
+          search.receivedBefore != null ||
+          !supportsIndexedSearchLiteral(search.query)) {
+        throw const EwsException(MailProblemCode.unsupported);
+      }
+      final phrase = '"${search.query.trim()}"';
+      final query = [
+        for (final field in ['subject', 'body', 'from', 'to', 'cc'])
+          '$field:$phrase',
+      ].join(' OR ');
+      builder.element('m:QueryString', nest: query);
+    }
   }, attributes: const {'Traversal': 'Shallow'});
 
   String syncFolderItems(

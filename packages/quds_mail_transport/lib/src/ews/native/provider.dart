@@ -94,6 +94,7 @@ final class NativeMailEwsProvider
   Set<MailProviderSearchField> get searchFields => const {
     MailProviderSearchField.body,
     MailProviderSearchField.subject,
+    MailProviderSearchField.any,
   };
 
   @override

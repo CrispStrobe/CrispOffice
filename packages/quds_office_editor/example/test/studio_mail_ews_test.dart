@@ -802,6 +802,46 @@ void main() {
     expect(find.text(_strings.mailConnectionFailed), findsOneWidget);
   });
 
+  testWidgets('submitting loaded mail search searches the selected folder', (
+    tester,
+  ) async {
+    late _Provider provider;
+    final requests = <MailProviderSearchRequest>[];
+    await _show(tester, (configuration, credentials) {
+      provider = _Provider(configuration, credentials)
+        ..searchFields = const {MailProviderSearchField.any};
+      provider.searchHandler = (request, lease) async {
+        lease.checkCurrent();
+        requests.add(request);
+        return MailSuccess(
+          MailProviderSearchResult(
+            mailbox: request.mailbox,
+            messages: [provider.header('older-match', 'Older sent message')],
+            hasMore: false,
+          ),
+        );
+      };
+      return provider;
+    });
+    await _connect(tester);
+    await tester.tap(find.text('Archive'));
+    await _pump(tester);
+    final field = _field('mail-list-search');
+    await tester.enterText(field, 'logo');
+    await _pump(tester);
+    expect(requests, isEmpty);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pump(tester);
+    expect(requests.single.query, 'logo');
+    expect(requests.single.field, MailProviderSearchField.any);
+    expect(requests.single.mailbox, provider.box('archive'));
+    expect(find.text('Older sent message'), findsOneWidget);
+    expect(provider.reads, 0);
+    expect(provider.commands, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester);
+  });
+
   testWidgets(
     'provider search opens a result outside the loaded mailbox page',
     (tester) async {

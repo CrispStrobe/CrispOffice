@@ -4180,7 +4180,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
-  Future<void> _openServerSearch() async {
+  Future<void> _openServerSearch({String initialQuery = ''}) async {
     final provider = _provider;
     final session = _session;
     final mailbox = _mailbox;
@@ -4208,6 +4208,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         strings: widget.strings,
         mailboxName: mailbox.displayName,
         fields: searchProvider.searchFields,
+        initialQuery: initialQuery,
         search: (field, range, query, cancellation) async {
           if (!current()) {
             throw const MailCancelled(MailCancellationReason.accountChanged);
@@ -5802,6 +5803,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   Widget _messageList({required bool compact}) {
     final mailboxGeneration = _mailboxGeneration;
     final cancellation = _bulkCancellation;
+    final provider = _provider;
+    final canSearchFolder =
+        !_blocked &&
+        provider is MailProviderSearch &&
+        (provider as MailProviderSearch).searchFields.contains(
+          MailProviderSearchField.any,
+        );
     return Column(
       children: [
         if (compact && widget.workspaceAccountHeader != null)
@@ -5856,6 +5864,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           child: MailMessageList(
             key: _messageListKey,
             fetchStatus: _fetchActivity,
+            searchFolderLabel: widget.strings.mailServerSearch,
+            onSearchFolder: canSearchFolder
+                ? (query) => unawaited(_openServerSearch(initialQuery: query))
+                : null,
             idleFooter: _offlineStatus(),
             scopeId: '${identityHashCode(_provider)}:${_mailbox?.id.value}',
             folderTotal: _mailbox == null ? null : _folderTotal(_mailbox!),

@@ -830,6 +830,41 @@ void main() {
       },
     );
 
+    test('EWS indexed search keeps the literal and exact folder scope', () async {
+      final f = _Fixture();
+      f.scripts.add([
+        ('FindItem', (_) => found(['sent-result'])),
+        ('GetItem', (_) => _response('GetItem', _item('sent-result'))),
+      ]);
+      final result = _value(
+        await f.provider().search(
+          const MailProviderSearchRequest(
+            mailbox: _mailbox,
+            field: MailProviderSearchField.any,
+            query: 'logo AND to:sample & team',
+          ),
+          lease: f.session.begin(),
+        ),
+      );
+      expect(result.messages, hasLength(1));
+      final xml = f.clients.single.requests.first.$2;
+      expect(xml, contains('Id="${_mailbox.value}"'));
+      expect(xml, isNot(contains('m:Restriction')));
+      expect(
+        XmlDocument.parse(xml)
+            .findAllElements(
+              'QueryString',
+              namespaceUri:
+                  'http://schemas.microsoft.com/exchange/services/2006/messages',
+            )
+            .single
+            .innerText,
+        'subject:"logo AND to:sample & team" OR '
+        'body:"logo AND to:sample & team" OR from:"logo AND to:sample & team" OR '
+        'to:"logo AND to:sample & team" OR cc:"logo AND to:sample & team"',
+      );
+    });
+
     test(
       'EWS search pages are bounded and stale membership lowers count certainty',
       () async {

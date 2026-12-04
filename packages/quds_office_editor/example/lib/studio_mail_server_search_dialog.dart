@@ -34,7 +34,10 @@ Future<mail.MimeMessage?> showStudioMailServerSearchDialog(
   builder: (_) => _StudioMailServerSearchDialog<mail.MimeMessage>(
     strings: strings,
     mailboxName: mailboxName,
-    fields: StudioMailServerSearchField.values,
+    fields: [
+      for (final field in StudioMailServerSearchField.values)
+        if (field != StudioMailServerSearchField.any) field,
+    ],
     help: strings.mailServerSearchHelp,
     search: (field, range, query, cancellation) async {
       final result = await search(field, range, query, cancellation);
@@ -71,6 +74,7 @@ Future<MailHeaderRecord?> showStudioMailProviderSearchDialog(
   required String mailboxName,
   required Set<MailProviderSearchField> fields,
   required StudioMailProviderSearchRunner search,
+  String initialQuery = '',
 }) {
   if (fields.isEmpty) throw ArgumentError.value(fields, 'fields');
   final available = [
@@ -83,6 +87,7 @@ Future<MailHeaderRecord?> showStudioMailProviderSearchDialog(
       strings: strings,
       mailboxName: mailboxName,
       fields: available,
+      initialQuery: initialQuery,
       help: strings.mailProviderSearchHelp,
       search: (field, range, query, cancellation) async {
         final result = await search(
@@ -150,6 +155,7 @@ class _StudioMailServerSearchDialog<T> extends StatefulWidget {
     required this.strings,
     required this.mailboxName,
     required this.fields,
+    this.initialQuery = '',
     required this.help,
     required this.search,
   });
@@ -158,6 +164,7 @@ class _StudioMailServerSearchDialog<T> extends StatefulWidget {
   final String mailboxName;
   final List<StudioMailServerSearchField> fields;
   final String help;
+  final String initialQuery;
   final Future<_SearchPage<T>> Function(
     StudioMailServerSearchField,
     StudioMailServerSearchRange,
@@ -186,6 +193,12 @@ class _StudioMailServerSearchDialogState<T>
   void initState() {
     super.initState();
     _field = widget.fields.first;
+    _query.text = widget.initialQuery;
+    if (_query.text.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _run();
+      });
+    }
   }
 
   @override
@@ -206,7 +219,9 @@ class _StudioMailServerSearchDialogState<T>
     }
     final source = MailCancellationSource();
     final field = _field;
-    final range = _range;
+    final range = _field == StudioMailServerSearchField.any
+        ? StudioMailServerSearchRange.anyTime
+        : _range;
     setState(() {
       _source = source;
       _running = true;
@@ -285,6 +300,7 @@ class _StudioMailServerSearchDialogState<T>
     StudioStrings strings,
     StudioMailServerSearchField field,
   ) => switch (field) {
+    StudioMailServerSearchField.any => strings.mailServerSearchAnywhere,
     StudioMailServerSearchField.body => strings.mailServerSearchBody,
     StudioMailServerSearchField.subject => strings.mailServerSearchSubject,
     StudioMailServerSearchField.from => strings.mailServerSearchFrom,
@@ -353,29 +369,30 @@ class _StudioMailServerSearchDialogState<T>
                   ),
                 ),
                 const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: DropdownButtonFormField<StudioMailServerSearchRange>(
-                    key: const ValueKey('studio-mail-server-range'),
-                    initialValue: _range,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: strings.mailServerSearchRange,
+                if (_field != StudioMailServerSearchField.any)
+                  Expanded(
+                    flex: 2,
+                    child: DropdownButtonFormField<StudioMailServerSearchRange>(
+                      key: const ValueKey('studio-mail-server-range'),
+                      initialValue: _range,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: strings.mailServerSearchRange,
+                      ),
+                      items: [
+                        for (final range in StudioMailServerSearchRange.values)
+                          DropdownMenuItem(
+                            value: range,
+                            child: Text(_rangeLabel(strings, range)),
+                          ),
+                      ],
+                      onChanged: _running
+                          ? null
+                          : (range) {
+                              if (range != null) setState(() => _range = range);
+                            },
                     ),
-                    items: [
-                      for (final range in StudioMailServerSearchRange.values)
-                        DropdownMenuItem(
-                          value: range,
-                          child: Text(_rangeLabel(strings, range)),
-                        ),
-                    ],
-                    onChanged: _running
-                        ? null
-                        : (range) {
-                            if (range != null) setState(() => _range = range);
-                          },
                   ),
-                ),
                 const SizedBox(width: 8),
                 Expanded(
                   flex: 3,

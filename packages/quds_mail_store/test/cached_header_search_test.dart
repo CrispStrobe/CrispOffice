@@ -685,6 +685,41 @@ void main() {
   );
 
   test(
+    'indexed Sent search covers recipients and retained body text',
+    () async {
+      final sent = MailMailboxId('Sent', account: _account);
+      final target = _header(42, mailbox: sent, subject: 'Design review');
+      await saveView([target], mailbox: sent);
+      await saveView([_header(43, subject: 'Team logo')]);
+
+      Future<MailCachedHeaderSearchPage> search(String query) async => _value(
+        await store.searchCachedHeaders(
+          _account,
+          query,
+          indexedWords: true,
+          mailboxIds: [sent],
+        ),
+      );
+
+      expect((await search('team')).hits.single.header.id, target.id);
+      expect((await search('logo')).hits, isEmpty);
+      _value(
+        await store.cacheMessage(
+          _account,
+          target.id,
+          MailMessage(
+            raw: MailBytes(Uint8List.fromList([1, 2, 3])),
+            envelope: target.envelope,
+            remoteIdentity: target.remote,
+            body: MailBody(plainText: 'Please update the logo.'),
+          ),
+        ),
+      );
+      expect((await search('logo')).hits.single.header.id, target.id);
+    },
+  );
+
+  test(
     'indexed search deduplicates memberships and binds continuations to the folder scope',
     () async {
       final gmail = MailAccountId('indexed-gmail', profile: _profile);

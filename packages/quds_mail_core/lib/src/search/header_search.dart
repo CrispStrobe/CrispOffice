@@ -47,7 +47,7 @@ final class MailHeaderSearchDocument {
 /// their contents and follow an operator directly, as in `NOT(a OR b)`.
 ///
 /// Bare text and quoted phrases match case-insensitive substrings of the
-/// subject or sender. The fields `from`, `subject`, `to` and `cc` restrict that
+/// subject, sender, To or Cc. The fields `from`, `subject`, `to` and `cc` restrict that
 /// match to one header group. Field names are case-insensitive and require an
 /// adjacent value, for example `from:alice subject:"quarterly report"`.
 /// `recipient` matches To or Cc; `participant` matches From, To or Cc.
@@ -212,7 +212,10 @@ final class _TextTerm extends _HeaderSearchTerm {
   @override
   bool matches(_SearchDocumentView document) => switch (field) {
     _TextField.any =>
-      document.subject.contains(value) || document.sender.contains(value),
+      document.subject.contains(value) ||
+          document.sender.contains(value) ||
+          document.to.contains(value) ||
+          document.cc.contains(value),
     _TextField.subject => document.subject.contains(value),
     _TextField.sender => document.sender.contains(value),
     _TextField.to => document.to.contains(value),
