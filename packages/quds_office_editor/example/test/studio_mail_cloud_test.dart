@@ -43,6 +43,7 @@ final class _Provider extends Fake implements MailCloudProvider {
   MailOperationLease? lastLease;
   MailProblem? connectionProblem;
   Completer<MailResult<MailMessage>>? messageGate;
+  final messageRequests = <MailRemoteIdentity>[];
   Completer<MailResult<MailHeaderPage>>? headerGate;
   MailHeaderPage Function(MailMailboxId, MailCursor?)? headerPage;
   final List<MailCursor?> cursors = [];
@@ -181,6 +182,7 @@ final class _Provider extends Fake implements MailCloudProvider {
     required MailOperationLease lease,
   }) async {
     reads++;
+    messageRequests.add(identity);
     lastLease = lease;
     return messageGate == null
         ? MailSuccess(message())
@@ -519,7 +521,7 @@ void main() {
       );
       await _connect(tester);
       await tap(find.text('Cloud message'));
-      final gmailReader = tester
+      var gmailReader = tester
           .widget<MailMessageView>(find.byType(MailMessageView))
           .controller;
 
@@ -584,14 +586,16 @@ void main() {
       expect(find.text('Scheduled Gmail subject'), findsOneWidget);
       final gmailPageCount = gmail.provider!.headerLimits.length;
       final graphPageCount = graph.provider!.headerLimits.length;
+      final refreshedRemote = gmail.provider!.identity('new-inbox-message');
+      final refreshedId = MailMessageId('new-inbox-message');
       gmail.provider!.headerPage = (mailbox, cursor) {
         expect(mailbox, gmail.provider!.box('inbox'));
         expect(cursor, isNull);
         return MailHeaderPage(
           messages: [
             MailHeaderRecord(
-              id: MailMessageId('cloud-message'),
-              remote: gmail.provider!.identity('remote-message'),
+              id: refreshedId,
+              remote: refreshedRemote,
               envelope: MailEnvelope(
                 subject: 'Refreshed Gmail subject',
                 sentAt: DateTime.utc(2026, 12, 3),
@@ -620,11 +624,36 @@ void main() {
         findsOneWidget,
       );
       expect(gmail.provider!.reads, 1);
-      await tap(find.text('Open account'));
+      final original = gmail.provider!.message();
+      gmail.provider!.messageGate = Completer<MailResult<MailMessage>>()
+        ..complete(
+          MailSuccess(
+            MailMessage(
+              raw: original.raw,
+              envelope: MailEnvelope(subject: 'Refreshed Gmail subject'),
+              body: const MailBody(
+                plainText: 'Body for the exact Gmail selection',
+              ),
+              localId: refreshedId,
+              remoteIdentity: refreshedRemote,
+            ),
+          ),
+        );
+      await tap(_field('studio-mail-open-source-message'));
+      final handedOff = tester
+          .widget<MailMessageView>(find.byType(MailMessageView))
+          .controller;
+      expect(handedOff, isNot(same(gmailReader)));
+      expect(handedOff.result.message?.remoteIdentity, refreshedRemote);
+      expect(gmail.provider!.messageRequests.last, refreshedRemote);
+      expect(gmail.provider!.headerLimits.length, gmailPageCount + 2);
+      expect(graph.provider!.reads, 1);
       expect(
-        tester.widget<MailMessageView>(find.byType(MailMessageView)).controller,
-        same(gmailReader),
+        handedOff.decodedText,
+        contains('Body for the exact Gmail selection'),
       );
+      gmailReader = handedOff;
+      gmail.provider!.messageGate = null;
       graph.provider!.headerGate = null;
       await switchAccount(graph.authLease!.account);
       expect(
@@ -643,7 +672,7 @@ void main() {
         same(gmailReader),
       );
       expect(gmail.authorizations, 1);
-      expect(gmail.provider!.reads, 1);
+      expect(gmail.provider!.reads, 2);
       expect(graph.authorizations, 1);
       await addAccount('gmail');
       await tester.enterText(

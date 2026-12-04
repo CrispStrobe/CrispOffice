@@ -1363,6 +1363,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             scheduledRefresh: () async {
               if (_pollMinutes != 0) await _pollInbox(fromUnified: true);
             },
+            openAccountMessage: _openUnifiedMessage,
             store: _mailboxCapture?.store,
           );
           source.update(inbox.id, page.messages, hasOlder: page.next != null);
@@ -2791,7 +2792,42 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     );
   }
 
-  Future<void> _openMessage(MailHeaderRecord header) async {
+  Future<void> _openUnifiedMessage(
+    MailRemoteIdentity remote,
+    bool Function() current,
+  ) async {
+    final inbox = _pollInboxMailbox;
+    final provider = _provider;
+    if (!current() ||
+        !widget.inboxActive ||
+        _blocked ||
+        inbox == null ||
+        provider == null ||
+        remote.account != inbox.id.account) {
+      return;
+    }
+    MailHeaderRecord? matchingHeader() =>
+        _mailbox?.id == inbox.id && _outboxFolder == null && !_needsRefresh
+        ? _headers.where((header) => header.remote == remote).singleOrNull
+        : null;
+
+    var header = matchingHeader();
+    if (header == null) {
+      await _loadHeaders(inbox);
+      if (!current() || !identical(provider, _provider)) return;
+      header = matchingHeader();
+    }
+    if (header == null) {
+      setState(() => _notice = widget.strings.mailUnifiedMessageOutsideInbox);
+      return;
+    }
+    await _openMessage(header, handoffIsCurrent: current);
+  }
+
+  Future<void> _openMessage(
+    MailHeaderRecord header, {
+    bool Function()? handoffIsCurrent,
+  }) async {
     final provider = _provider;
     final session = _session;
     if (provider == null || session == null || _blocked) return;
@@ -2814,6 +2850,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         }
       }
       if (!_current(provider, lease)) return;
+      if (handoffIsCurrent?.call() == false) {
+        setState(() => _busy = false);
+        return;
+      }
       final message =
           cached ??
           _value<MailMessage>(
@@ -2824,6 +2864,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             ),
           );
       if (!_current(provider, lease)) return;
+      if (handoffIsCurrent?.call() == false) {
+        setState(() => _busy = false);
+        return;
+      }
       if (message.remoteIdentity != header.remote ||
           message.localId != null && message.localId != header.id) {
         throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));

@@ -2016,6 +2016,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             scheduledRefresh: () async {
               if (_pollMinutes != 0) await _pollInbox(fromUnified: true);
             },
+            openAccountMessage: _openUnifiedMessage,
             store: mailboxStore,
           );
           source.update(id, headers, hasOlder: page.next != null);
@@ -2379,9 +2380,66 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _retireReader(retiredReader);
   }
 
+  Future<void> _openUnifiedMessage(
+    MailRemoteIdentity remote,
+    bool Function() current,
+  ) async {
+    final inbox = _pollInboxMailbox;
+    final loader = _messageLoader;
+    if (!current() ||
+        !_imapPaneActive ||
+        _busy ||
+        _dialogOpen ||
+        _accountNavigationPending ||
+        _navigationReleaseRequired ||
+        inbox == null ||
+        loader is! NativeStudioMailMessageLoader ||
+        remote is! MailImapIdentity ||
+        remote.mailbox != MailMailboxId(inbox.path, account: loader.account)) {
+      return;
+    }
+    bool showingInbox() =>
+        _messageMailbox?.path == inbox.path &&
+        _mailbox?.path == inbox.path &&
+        _outboxFolder == null &&
+        !_needsRefresh;
+    mail.MimeMessage? matchingHeader() {
+      final displayed = _messageMailbox;
+      if (!showingInbox() ||
+          displayed == null ||
+          displayed.uidValidity != remote.uidValidity) {
+        return null;
+      }
+      for (final header in _messages.where(_isVerifiedHeader)) {
+        if (header.uid != remote.uid) continue;
+        try {
+          if (loader.observedHeader(displayed, header).remote == remote) {
+            return header;
+          }
+        } on StudioMailMessageLoadException {
+          // A cached row without a live observation cannot authorize a command.
+        }
+      }
+      return null;
+    }
+
+    var header = matchingHeader();
+    if (header == null) {
+      await _selectMailbox(inbox, refresh: showingInbox());
+      if (!current() || !identical(loader, _messageLoader)) return;
+      header = matchingHeader();
+    }
+    if (header == null) {
+      setState(() => _notice = widget.strings.mailUnifiedMessageOutsideInbox);
+      return;
+    }
+    await _openMessage(header, handoffIsCurrent: current);
+  }
+
   Future<void> _openMessage(
-    mail.MimeMessage message,
-  ) => runStudioMailOperation(() async {
+    mail.MimeMessage message, {
+    bool Function()? handoffIsCurrent,
+  }) => runStudioMailOperation(() async {
     final client = _client;
     final loader = _messageLoader;
     final mailbox = _messageMailbox;
@@ -2414,6 +2472,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         }
       }
       if (!_currentSession(client, generation)) return;
+      if (handoffIsCurrent?.call() == false) {
+        setState(() => _busy = false);
+        return;
+      }
       final observed =
           cached ??
           (records == null
@@ -2428,6 +2490,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           ? MailParseResult(status: MailParseStatus.complete, message: observed)
           : const QudsMimeCodec().parse(await loader.fetch(mailbox, message));
       if (!_currentSession(client, generation)) return;
+      if (handoffIsCurrent?.call() == false) {
+        setState(() => _busy = false);
+        return;
+      }
       final reader = MailReaderController(
         result: result,
         preferHtml: false,
@@ -6493,6 +6559,26 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     ];
   }
 
+  Future<void> _openUnifiedSourceMessage(StudioMailUnifiedInboxRow row) async {
+    if (!mounted || !_unifiedInboxVisible) return;
+    final inbox = _openInboxes
+        .where((inbox) => identical(inbox.unifiedSource, row.source))
+        .singleOrNull;
+    if (inbox == null || inbox.deferred) return;
+    _selectInbox(inbox);
+    final activation = _inboxActivation;
+    await WidgetsBinding.instance.endOfFrame;
+    await row.source.openInAccount(
+      row,
+      () =>
+          mounted &&
+          widget.inboxPaneActive &&
+          !_unifiedInboxVisible &&
+          identical(_activeInbox, inbox) &&
+          _inboxActivation == activation,
+    );
+  }
+
   Widget _inboxWorkspace(BuildContext context) => Scaffold(
     backgroundColor: Theme.of(context).colorScheme.surface,
     body: Column(
@@ -6523,6 +6609,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                                     widget.inboxPaneActive &&
                                     _unifiedInboxVisible,
                                 scheduler: _unifiedScheduler,
+                                openSourceMessage: _openUnifiedSourceMessage,
                                 strings: widget.strings,
                                 accountMenu: _workspaceAccountMenu(''),
                                 loadOfflineAccounts: _localAccounts == null

@@ -155,7 +155,8 @@ items:
    error states and reader/composer ownership.
 2. Extend the [Unified Inbox](account-workspace-and-images.md#4-unified-inbox-and-everyday-parity)
    from globally paged saved Inbox history and loaded cross-account
-   conversations to source-scoped message commands. Extend indexed words to
+   conversations and exact account handoff to direct source-scoped message
+   commands. Extend indexed words to
    attachment text and multi-account search.
 3. Extend the existing command journal to move/archive/delete with
    provider-specific destinations and uncertain-outcome recovery.

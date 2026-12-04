@@ -199,8 +199,12 @@ session.
   aggregate's manual refresh and update its recent rows. Leaving the view
   drops queued checks. Account panes resume their existing polling when
   selected, and offline accounts continue to use local cache reads.
-- Continue with source-scoped message commands. Cross-account search and
-  saved views share the same account attribution.
+- **Open in account** hands a connected Unified Inbox selection to the exact
+  owning account and opens its verified Inbox row for normal message actions.
+  It can refresh the newest Inbox page once when the row is outside the
+  current window. Offline selections can open the account separately.
+  Continue with direct source-scoped commands in the aggregate and handoff
+  for older rows outside the source Inbox window.
 - Follow with provider Drafts/Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.
   Preserve local conflict and uncertain-send recovery and qualify capabilities

@@ -88,6 +88,9 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   String? _label;
   Future<void> Function()? _refresh;
   Future<void> Function()? _scheduledRefresh;
+  Future<void> Function(MailRemoteIdentity, bool Function())?
+  _openAccountMessage;
+
   StudioMailMailboxStore? _store;
   Object? _connection;
   List<MailHeaderRecord> _headers = const [];
@@ -130,6 +133,8 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     required String label,
     required Future<void> Function() refresh,
     Future<void> Function()? scheduledRefresh,
+    Future<void> Function(MailRemoteIdentity, bool Function())?
+    openAccountMessage,
     required StudioMailMailboxStore? store,
   }) {
     _connection = Object();
@@ -138,6 +143,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _label = label;
     _refresh = refresh;
     _scheduledRefresh = scheduledRefresh;
+    _openAccountMessage = openAccountMessage;
     _store = store;
     _headers = const [];
     _liveIds.clear();
@@ -157,6 +163,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _label = null;
     _refresh = null;
     _scheduledRefresh = null;
+    _openAccountMessage = null;
     _store = null;
     _headers = const [];
     _liveIds.clear();
@@ -275,6 +282,19 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     }
   }
 
+  Future<void> openInAccount(
+    StudioMailUnifiedInboxRow row,
+    bool Function() routeIsCurrent,
+  ) async {
+    bool current() =>
+        identical(row.source, this) &&
+        _connection == row.connection &&
+        row.header.remote.account == _account &&
+        routeIsCurrent();
+    final open = _openAccountMessage;
+    if (open != null && current()) await open(row.header.remote, current);
+  }
+
   Future<MailMessage?> _read(StudioMailUnifiedInboxRow row) async {
     if (_connection != row.connection) return null;
     final offline = _offlineMessage;
@@ -372,6 +392,7 @@ class StudioMailUnifiedInbox extends StatefulWidget {
     required this.active,
     this.loadOfflineAccounts,
     this.scheduler,
+    this.openSourceMessage,
   });
 
   final StudioStrings strings;
@@ -379,6 +400,7 @@ class StudioMailUnifiedInbox extends StatefulWidget {
   final Widget accountMenu;
   final bool active;
   final StudioMailUnifiedInboxScheduler? scheduler;
+  final Future<void> Function(StudioMailUnifiedInboxRow)? openSourceMessage;
   final Future<List<StudioMailUnifiedInboxEntry>> Function()?
   loadOfflineAccounts;
 
@@ -923,6 +945,23 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           },
         );
 
+  Widget _openSource(StudioMailUnifiedInboxRow row) {
+    final openMessage = widget.openSourceMessage;
+    if (openMessage != null && row.source._openAccountMessage != null) {
+      return TextButton(
+        key: const ValueKey('studio-mail-open-source-message'),
+        onPressed: () => unawaited(openMessage(row)),
+        child: Text(t('Open in account', 'Im Konto öffnen', 'فتح في الحساب')),
+      );
+    }
+    return TextButton(
+      onPressed: _entries
+          .firstWhere((account) => account.source == row.source)
+          .openAccount,
+      child: Text(_openAccountLabel),
+    );
+  }
+
   Widget _preview(StudioMailUnifiedInboxRow row) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -943,12 +982,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(row.account),
-        trailing: TextButton(
-          onPressed: _entries
-              .firstWhere((account) => account.source == row.source)
-              .openAccount,
-          child: Text(_openAccountLabel),
-        ),
+        trailing: _openSource(row),
       ),
       const Divider(height: 1),
       Expanded(

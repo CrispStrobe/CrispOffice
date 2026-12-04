@@ -288,6 +288,11 @@ extension StudioMailFeedback on StudioStrings {
     'Die vollständige Nachricht konnte nicht sicher geöffnet werden. Das Postfach aktualisieren und erneut versuchen.',
     'تعذر فتح الرسالة كاملة بأمان. حدّث صندوق البريد وحاول مجددًا.',
   );
+  String get mailUnifiedMessageOutsideInbox => _mailText(
+    'This message is unavailable in the loaded Inbox. It may be older or have moved.',
+    'Diese Nachricht ist im geladenen Posteingang nicht verfügbar. Sie ist möglicherweise älter oder wurde verschoben.',
+    'هذه الرسالة غير متاحة في صندوق الوارد المحمّل. قد تكون أقدم أو نُقلت.',
+  );
   String get mailMarkReadFailed => _mailText(
     'The read status could not be confirmed. Refresh the mailbox before trying again.',
     'Der Lesestatus konnte nicht bestätigt werden. Vor einem erneuten Versuch das Postfach aktualisieren.',

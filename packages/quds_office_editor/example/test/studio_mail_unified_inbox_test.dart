@@ -66,6 +66,46 @@ T _value<T>(MailResult<T> result) => (result as MailSuccess<T>).value;
 
 void main() {
   test(
+    'handoff accepts only the captured account and current connection',
+    () async {
+      final workBox = _inbox('work');
+      final homeBox = _inbox('home');
+      final source = StudioMailUnifiedInboxSource();
+      addTearDown(source.dispose);
+      final calls = <MailRemoteIdentity>[];
+      bool Function()? stillCurrent;
+      source.attach(
+        workBox,
+        label: 'Work',
+        store: null,
+        refresh: () async {},
+        openAccountMessage: (identity, current) async {
+          calls.add(identity);
+          stillCurrent = current;
+        },
+      );
+      final selected = _header(workBox, 'Selected', 3);
+      source.update(workBox, [selected], hasOlder: false);
+      final row = StudioMailUnifiedInboxSource.merge([source]).single;
+      await source.openInAccount(row, () => false);
+      await source.openInAccount((
+        source: source,
+        connection: row.connection,
+        account: 'Other',
+        header: _header(homeBox, 'Other', 3),
+      ), () => true);
+      expect(calls, isEmpty);
+      await source.openInAccount(row, () => true);
+      expect(calls, [selected.remote]);
+      expect(stillCurrent!(), isTrue);
+      source.detach();
+      expect(stillCurrent!(), isFalse);
+      await source.openInAccount(row, () => true);
+      expect(calls, [selected.remote]);
+    },
+  );
+
+  test(
     'aggregate scheduler serializes checks and drops obsolete queued work',
     () async {
       var active = true;
