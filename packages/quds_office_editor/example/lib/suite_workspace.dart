@@ -9956,7 +9956,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       }
       final local = parsed != null && parsed.isScheme('file')
           ? parsed
-          : Uri.file(file);
+          : File(file).absolute.uri;
       await launchStudioLink(local);
     } on Object {
       if (mounted) {
