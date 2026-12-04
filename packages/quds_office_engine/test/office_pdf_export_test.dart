@@ -9278,6 +9278,7 @@ void main() {
       0,
       (width, cp) => width + metrics.characterWidth(cp).round(),
     );
+    final printDigit = metrics.characterWidth(0x30).round();
     final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
       ..pageSetup = (SmlPageSetup()..importedWithoutPageSetup = true)
       ..hasImportedWorksheetView = true
@@ -9307,11 +9308,27 @@ void main() {
           hasView ? 14.95 : 15,
         );
       imported.pageSetup!.importedWithoutPageSetup = true;
-      for (final (padding, expected) in [(4, 2), (5, 1)]) {
-        imported.setColumnWidth(0, (labelWidth + padding) * 4 / 3);
-        final pdf = PdfFile.open(OfficePrint.workbook(workbook, fonts: fonts));
-        final baselines = pdf.displayList(0).runs.map((run) => run.y).toSet();
-        expect(baselines, hasLength(expected));
+      for (final merged in [false, true]) {
+        const secondColumnWidth = 24;
+        if (merged) {
+          imported.merges.add(SmlMerge.parse('A1:B1'));
+          imported.importColumnWidth(1, secondColumnWidth / printDigit);
+        }
+        for (final (padding, expected) in [(4, 2), (5, 1)]) {
+          final firstColumnWidth =
+              labelWidth + padding - (merged ? secondColumnWidth : 0);
+          imported.importColumnWidth(0, firstColumnWidth / printDigit);
+          final pdf = PdfFile.open(
+            OfficePrint.workbook(workbook, fonts: fonts),
+          );
+          final baselines = pdf.displayList(0).runs.map((run) => run.y).toSet();
+          expect(
+            baselines,
+            hasLength(expected),
+            reason:
+                'Worksheet view: $hasView, merged: $merged, clearance: $padding',
+          );
+        }
       }
     }
   });

@@ -7013,7 +7013,7 @@ abstract final class OfficePdfExport {
                       native &&
                       wrap &&
                       !rtl &&
-                      merge == null &&
+                      (merge == null || merge.r0 == merge.r1) &&
                       rich.isEmpty &&
                       shown.number == null &&
                       textVertical == SmlVAlign.bottom &&
