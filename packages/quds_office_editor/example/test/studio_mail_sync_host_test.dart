@@ -460,6 +460,7 @@ Future<void> _showHost(WidgetTester tester, _Harness harness) async {
   } else {
     await tester.enterText(_key('cloud-mailbox'), 'reader@example.test');
     await tester.ensureVisible(_key('cloud-connect'));
+    await tester.pumpAndSettle();
     await tester.tap(_key('cloud-connect'));
   }
   await _until(tester, () => _buttonReady(tester, 'studio-mail-open-sync'));
@@ -769,91 +770,102 @@ void main() {
     );
   }
 
-  testWidgets('connected Mail opens a cached body through indexed search', (
-    tester,
-  ) async {
-    final harness = await _fixture(tester, MailProviderKind.gmail);
-    await _showHost(tester, harness);
-    await _openSync(tester);
-    await _startSync(tester);
-    final snapshot = (await _readSync(tester, harness))!;
-    final header = snapshot.headers.first;
-    final owner = harness.owners.single;
-    final lifetime = MailAccountSession(owner.mailboxStore.account);
-    addTearDown(lifetime.dispose);
-    await awaitOutboxOperation(
-      tester,
-      owner.mailboxStore.cacheMessage(
-        header,
-        MailMessage(
-          raw: MailBytes(Uint8List.fromList([0, 1, 2])),
-          envelope: header.envelope,
-          localId: header.id,
-          remoteIdentity: header.remote,
-          body: MailBody(plainText: 'Rare indexed atlas'),
-        ),
-        lease: lifetime.begin(),
-      ),
-    );
-    await _closeSync(tester);
+  for (final kind in [MailProviderKind.ews, MailProviderKind.gmail]) {
+    testWidgets(
+      'connected ${kind.name} opens a cached body through indexed search',
+      (tester) async {
+        final harness = await _fixture(tester, kind);
+        await _showHost(tester, harness);
+        await _openSync(tester);
+        await _startSync(tester);
+        final snapshot = (await _readSync(tester, harness))!;
+        final header = snapshot.headers.first;
+        final owner = harness.owners.single;
+        final lifetime = MailAccountSession(owner.mailboxStore.account);
+        addTearDown(lifetime.dispose);
+        await awaitOutboxOperation(
+          tester,
+          owner.mailboxStore.cacheMessage(
+            header,
+            MailMessage(
+              raw: MailBytes(Uint8List.fromList([0, 1, 2])),
+              envelope: header.envelope,
+              localId: header.id,
+              remoteIdentity: header.remote,
+              body: MailBody(plainText: 'Rare indexed atlas'),
+            ),
+            lease: lifetime.begin(),
+          ),
+        );
+        await _closeSync(tester);
 
-    final provider = harness.providers.single;
-    final headerReads = provider.headerReads;
-    await tester.tap(_key('studio-mail-open-indexed-search'));
-    await _until(
-      tester,
-      () => _key('studio-mail-indexed-query').evaluate().isNotEmpty,
-    );
-    await tester.enterText(_key('studio-mail-indexed-query'), 'indexed atlas');
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    final result = find.byKey(
-      ValueKey(('studio-mail-indexed-hit', header.id.value)),
-    );
-    await _until(tester, () => result.evaluate().isNotEmpty);
-    expect(
-      find.text(
-        _strings.mailIndexedCoverage(
-          1,
-          snapshot.headerCount,
-          snapshot.headerCount,
-          1,
-        ),
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(result);
-    await _until(
-      tester,
-      () => find.byType(MailMessageView).evaluate().isNotEmpty,
-    );
-    final reader = tester.widget<MailMessageView>(find.byType(MailMessageView));
-    expect(
-      reader.controller.result.message?.body.plainText,
-      'Rare indexed atlas',
-    );
-    expect(reader.controller.presentation.text, contains('Rare indexed atlas'));
-    expect(provider.headerReads, headerReads);
-    expect(provider.bodyReads, 0);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await _until(
-      tester,
-      () => _key('studio-mail-indexed-query').evaluate().isEmpty,
-    );
+        final provider = harness.providers.single;
+        final headerReads = provider.headerReads;
+        await tester.tap(_key('studio-mail-open-indexed-search'));
+        await _until(
+          tester,
+          () => _key('studio-mail-indexed-query').evaluate().isNotEmpty,
+        );
+        await tester.enterText(
+          _key('studio-mail-indexed-query'),
+          'indexed atlas',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        final result = find.byKey(
+          ValueKey(('studio-mail-indexed-hit', header.id.value)),
+        );
+        await _until(tester, () => result.evaluate().isNotEmpty);
+        expect(
+          find.text(
+            _strings.mailIndexedCoverage(
+              1,
+              snapshot.headerCount,
+              snapshot.headerCount,
+              1,
+            ),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(result);
+        await _until(
+          tester,
+          () => find.byType(MailMessageView).evaluate().isNotEmpty,
+        );
+        final reader = tester.widget<MailMessageView>(
+          find.byType(MailMessageView),
+        );
+        expect(
+          reader.controller.result.message?.body.plainText,
+          'Rare indexed atlas',
+        );
+        expect(
+          reader.controller.presentation.text,
+          contains('Rare indexed atlas'),
+        );
+        expect(provider.headerReads, headerReads);
+        expect(provider.bodyReads, 0);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await _until(
+          tester,
+          () => _key('studio-mail-indexed-query').evaluate().isEmpty,
+        );
 
-    await tester.enterText(_key('mail-list-search'), 'indexed atlas');
-    await tester.pump();
-    expect(result, findsNothing);
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await _until(tester, () => result.evaluate().isNotEmpty);
-    expect(
-      tester
-          .widget<DropdownButton<bool>>(_key('studio-mail-indexed-scope'))
-          .value,
-      isTrue,
+        await tester.enterText(_key('mail-list-search'), 'indexed atlas');
+        await tester.pump();
+        expect(result, findsNothing);
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await _until(tester, () => result.evaluate().isNotEmpty);
+        expect(
+          tester
+              .widget<DropdownButton<bool>>(_key('studio-mail-indexed-scope'))
+              .value,
+          isTrue,
+        );
+        expect(provider.headerReads, headerReads);
+        expect(provider.bodyReads, 0);
+      },
     );
-    expect(provider.headerReads, headerReads);
-    expect(provider.bodyReads, 0);
-  });
+  }
 
   testWidgets('a queued cloud download continues after closing Offline Mail', (
     tester,
