@@ -364,6 +364,87 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'an opaque full-page PDF scan retains its decoded image on zoom',
+    (tester) async {
+      const side = 32;
+      final pixels = Uint8List(side * side * 3);
+      for (var index = 0; index < pixels.length; index += 3) {
+        pixels[index] = 170;
+        pixels[index + 1] = 45;
+        pixels[index + 2] = 105;
+      }
+      final document = PdfDocument()
+        ..addPage(
+          PdfPage(
+            width: 360,
+            height: 480,
+            content: (PdfCanvas(
+              360,
+              480,
+            )..drawImage('Scan', 0, 0, 360, 480)).toStream(),
+            images: [
+              PdfEmbeddedImage(
+                name: 'Scan',
+                width: side,
+                height: side,
+                bytes: pixels,
+              ),
+            ],
+          ),
+        );
+      final lists = PdfFile.open(document.save()).displayLists();
+      final rendered = <int>[];
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: RepaintBoundary(
+            key: key,
+            child: PdfCanvasView(
+              lists: lists,
+              viewport: VirtualViewport(scale: 0.75),
+              scale: 0.75,
+              config: const OfficeSurfaceConfig(),
+              onRender: rendered.add,
+            ),
+          ),
+        ),
+      );
+      await _waitForRaster(tester, () => rendered.contains(0));
+      tester.renderObject<RenderPdfCanvas>(find.byType(PdfCanvasView)).scale =
+          1.5;
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump(const Duration(milliseconds: 230));
+      await tester.runAsync(() async {
+        final boundary =
+            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final painted = await boundary.toImage();
+        try {
+          final bytes = (await painted.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          final center =
+              ((painted.height ~/ 2) * painted.width + painted.width ~/ 2) * 4;
+          expect(
+            [
+              bytes.getUint8(center),
+              bytes.getUint8(center + 1),
+              bytes.getUint8(center + 2),
+              bytes.getUint8(center + 3),
+            ],
+            [170, 45, 105, 255],
+          );
+        } finally {
+          painted.dispose();
+        }
+      });
+      await tester.pump();
+      expect(rendered, [0]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('a page raster waits for decoded PDF images', (tester) async {
     const side = 256;
     final image = Uint8List(side * side * 3);

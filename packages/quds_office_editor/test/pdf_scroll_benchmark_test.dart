@@ -13,7 +13,7 @@ import 'package:quds_office_editor/src/editor_pdf/pdf_raster.dart';
 const _benchPages = 29;
 const _sourceWidth = 1600;
 const _sourceHeight = 2200;
-const _scale = 0.75;
+const _scale = 1.125;
 const _page = PdfBox(llx: 0, lly: 0, urx: 612, ury: 792);
 
 List<PdfDisplayList> _scans() {
@@ -129,6 +129,8 @@ void main() {
     final coldRgb = <int>[];
     final coldRgba = <int>[];
     final coldReady = <int>[];
+    final coldRgbReady = <int>[];
+    final coldRgbaReady = <int>[];
     final coldReadback = <int>[];
     final warmUi = <int>[];
     final warmReadback = <int>[];
@@ -147,6 +149,7 @@ void main() {
         if (page <= 4) continue;
         (page.isEven ? coldRgb : coldRgba).add(uiMicros);
         coldReady.add(readyMicros);
+        (page.isEven ? coldRgbReady : coldRgbaReady).add(readyMicros);
         coldReadback.add(rasterMicros);
       }
       for (var step = 0; step < 68; step++) {
@@ -171,6 +174,8 @@ void main() {
       'coldRgbUi': _distribution(coldRgb),
       'coldRgbaUi': _distribution(coldRgba),
       'coldImageAndTileReady': _distribution(coldReady),
+      'coldRgbReady': _distribution(coldRgbReady),
+      'coldRgbaReady': _distribution(coldRgbaReady),
       'coldOffscreenReadback': _distribution(coldReadback),
       'warmUi': _distribution(warmUi),
       'warmOffscreenReadback': _distribution(warmReadback),

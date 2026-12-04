@@ -818,8 +818,19 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     _failedRasters.clear();
   }
 
-  bool _tileMatchesScale(_PageTile tile, double scale) =>
-      (tile.scale - scale).abs() / scale < 0.03;
+  bool _tileMatchesScale(_PageTile tile, PdfDisplayList list, double scale) {
+    final rasterScale = tile.rasterScale;
+    return rasterScale == null
+        ? _scanFitsViewport(tile.image, list, scale)
+        : (rasterScale - scale).abs() / scale < 0.03;
+  }
+
+  bool _scanFitsViewport(ui.Image image, PdfDisplayList list, double scale) {
+    final (width, height, _) = _rasterGeometry(list, scale, _devicePixelRatio);
+    // Downsample very large images once into the ordinary viewport raster.
+    // Nearby source resolutions are cheap enough to sample directly.
+    return image.width <= width * 2 && image.height <= height * 2;
+  }
 
   void _removeTile(int index) {
     final old = _tiles.remove(index);
@@ -871,18 +882,31 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     // keep at most one full-page image pending on the raster thread.
     SchedulerBinding.instance.addPostFrameCallback((_) async {
       try {
-        if (!attached || epoch != _tileEpoch || _previewZoom) return;
-        final image = await _rasterPage(list, targetScale, _devicePixelRatio);
+        if (!attached ||
+            epoch != _tileEpoch ||
+            _previewZoom ||
+            !_rasterWanted.contains(pageIndex)) {
+          return;
+        }
+        final source = _fullPageScan(list, targetScale);
+        final raster = source == null
+            ? await _rasterPage(list, targetScale, _devicePixelRatio)
+            : null;
+        final tile = source != null
+            ? _PageTile(source.clone(), null)
+            : raster == null
+            ? null
+            : _PageTile(raster, targetScale);
         if (!attached ||
             epoch != _tileEpoch ||
             _previewZoom ||
             !_rasterWanted.contains(pageIndex) ||
             (_viewScale - targetScale).abs() / targetScale > 0.05) {
-          image?.dispose();
+          tile?.image.dispose();
           return;
         }
-        if (image != null) {
-          _storeTile(pageIndex, _PageTile(image, targetScale));
+        if (tile != null) {
+          _storeTile(pageIndex, tile);
           onRender?.call(pageIndex);
         } else {
           _failedRasters[pageIndex] = targetScale;
@@ -955,6 +979,34 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       }
     }
     return result;
+  }
+
+  ui.Image? _fullPageScan(PdfDisplayList list, double scale) {
+    if (list.page.rotate != 0) return null;
+    final image = switch (list.ops) {
+      [final PdfDrawImage image] ||
+      [PdfSaveGState(), final PdfDrawImage image, PdfRestoreGState()] => image,
+      _ => null,
+    };
+    if (image == null ||
+        image.placeholder ||
+        image.x != 0 ||
+        image.y != 0 ||
+        image.width != list.page.width ||
+        image.height != list.page.height ||
+        image.blend != PdfBlendMode.normal ||
+        !PdfRaster.isOpaqueScan(image)) {
+      return null;
+    }
+    final decoded = _images[image.bytes];
+    if (decoded == null ||
+        decoded.width * decoded.height > _maxRasterPixels ||
+        !_scanFitsViewport(decoded, list, scale)) {
+      return null;
+    }
+    // Holding another handle lets the decoded-image and page caches evict
+    // independently without allocating a second full-page GPU image.
+    return decoded;
   }
 
   Future<ui.Image?> _rasterPage(
@@ -1228,7 +1280,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       if (!view.overlaps(paper)) continue;
       final tile = _tiles.remove(i);
       if (tile != null) _tiles[i] = tile;
-      final scaleMatch = tile != null && _tileMatchesScale(tile, scale);
+      final scaleMatch = tile != null && _tileMatchesScale(tile, list, scale);
       final rasterCandidate = !scaleMatch && candidates.contains(i);
       List<PdfDrawImage>? images;
       if (tile == null || rasterCandidate) {
@@ -2048,10 +2100,12 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
 }
 
 class _PageTile {
-  const _PageTile(this.image, this.scale);
+  const _PageTile(this.image, this.rasterScale);
 
   final ui.Image image;
-  final double scale;
+
+  /// Source scan tiles have no rasterization scale and persist through zoom.
+  final double? rasterScale;
 
   int get pixels => image.width * image.height;
 }

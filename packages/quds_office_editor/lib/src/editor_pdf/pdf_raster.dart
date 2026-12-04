@@ -187,6 +187,17 @@ abstract final class PdfRaster {
     }
   }
 
+  /// True for source formats whose decoded pixels fill an opaque page.
+  static bool isOpaqueScan(PdfDrawImage image) =>
+      !image.hasAlpha &&
+      image.softMaskJpeg == null &&
+      (image.jpeg
+          ? image.bytes.length >= 3 &&
+                image.bytes[0] == 0xff &&
+                image.bytes[1] == 0xd8 &&
+                image.bytes[2] == 0xff
+          : !_isPng(image.bytes));
+
   static bool _isPng(Uint8List bytes) =>
       bytes.length >= 8 &&
       bytes[0] == 137 &&
