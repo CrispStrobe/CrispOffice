@@ -81,7 +81,7 @@ final class ThreatDataset {
   }) {
     final entries = <String>{};
     for (final value in urls) {
-      final uri = _webUri(value);
+      final uri = parseWebLink(value);
       if (uri == null) throw const FormatException('Invalid feed URL');
       entries.add(_urlKey(uri));
     }
@@ -184,7 +184,7 @@ bool _validDnsName(String host) =>
     host.split('.').every(_dnsLabel.hasMatch);
 
 /// Reject ambiguous browser syntax before Uri.parse can normalize it away.
-Uri? _webUri(String value) {
+Uri? parseWebLink(String value) {
   if (value.length > 65536 ||
       value.trim() != value ||
       !_webPrefix.hasMatch(value) ||
@@ -250,7 +250,8 @@ String _urlKey(Uri uri) {
       .toString();
 }
 
-String? _claimedHost(String? text) {
+/// The hostname claimed by a visible, URL-shaped label, when recognizable.
+String? displayedWebHost(String? text) {
   if (text == null || text.length > 65536) return null;
   final trimmed = text.trim();
   if (trimmed.isEmpty || trimmed.contains(RegExp(r'\s'))) return null;
@@ -259,7 +260,7 @@ String? _claimedHost(String? text) {
       : _bareUrlLabel.hasMatch(trimmed)
       ? 'https://$trimmed'
       : null;
-  return url == null ? null : _webUri(url)?.host;
+  return url == null ? null : parseWebLink(url)?.host;
 }
 
 final class LinkSafetyChecker {
@@ -270,7 +271,7 @@ final class LinkSafetyChecker {
 
   /// Performs no I/O and never resolves redirects or fetches the destination.
   LinkAssessment check(String href, {String? displayedText}) {
-    final uri = _webUri(href);
+    final uri = parseWebLink(href);
     if (uri == null) {
       return LinkAssessment._(LinkVerdict.blocked, null, const [
         LinkReason(
@@ -297,7 +298,7 @@ final class LinkSafetyChecker {
     final listed = reasons.isNotEmpty;
 
     final host = _domainKey(uri.host);
-    final claimed = _claimedHost(displayedText);
+    final claimed = displayedWebHost(displayedText);
     if (claimed != null && _domainKey(claimed) != host) {
       reasons.add(
         const LinkReason(
