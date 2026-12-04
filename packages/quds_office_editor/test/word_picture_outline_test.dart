@@ -164,6 +164,52 @@ void main() {
     expect(picture.visual.picture.wrapOutline, same(existing));
   });
 
+  test('cropped silhouette traces on a flipped and rotated image', () async {
+    final picture = _visual(_png((x, y) => x >= 2 && x < 6));
+    final adjust = picture.visual.picture
+      ..cropLeft = .2
+      ..flipH = true
+      ..rotationDeg = 90;
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [picture]),
+      ],
+    );
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    controller.selectVisual(picture);
+    expect(
+      await controller.applySelectedPictureWrap(PictureWrap.tight),
+      isTrue,
+    );
+    expect(adjust.wrapOutline?.points.map((point) => point.x).toSet(), {
+      0,
+      10800,
+    });
+
+    final initial = adjust.wrapOutline;
+    controller.beginVisualTransform();
+    controller.previewVisualCrop(left: 0, top: 0, right: 0, bottom: 0);
+    controller.commitVisualTransform();
+    expect(adjust.wrapOutline?.points.map((point) => point.x).toSet(), {
+      4320,
+      12960,
+    });
+    controller.undo();
+    expect(adjust.wrapOutline, same(initial));
+    expect(adjust.cropLeft, .2);
+    final reopened = WordDeserializer()
+        .readBytes(await OfficeIsolateSave.word(document))
+        .visuals
+        .single
+        .visual
+        .picture;
+    expect(reopened.cropLeft, .2);
+    expect(reopened.flipH, isTrue);
+    expect(reopened.rotationDeg, 90);
+    expect(reopened.wrapOutline?.points, initial?.points);
+  });
+
   test(
     'stale traces cannot overwrite a more recent wrap or selection',
     () async {

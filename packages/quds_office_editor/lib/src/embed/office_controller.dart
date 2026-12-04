@@ -8446,6 +8446,18 @@ class WordEditorController extends OfficeController {
         crop.cropBottom == snap.cropBottom) {
       return;
     }
+    final previousOutline = crop.wrapOutline;
+    final cropViewport = WordPictureOutline.cropOf(crop);
+    final updatedOutline =
+        cropViewport ==
+            (
+              left: snap.cropLeft,
+              top: snap.cropTop,
+              right: snap.cropRight,
+              bottom: snap.cropBottom,
+            )
+        ? previousOutline
+        : WordPictureOutline.recrop(previousOutline, cropViewport);
     commands.commit(
       _CallbackCommand(
         executeFn: () {
@@ -8459,7 +8471,8 @@ class WordEditorController extends OfficeController {
             ..cropLeft = crop.cropLeft
             ..cropTop = crop.cropTop
             ..cropRight = crop.cropRight
-            ..cropBottom = crop.cropBottom;
+            ..cropBottom = crop.cropBottom
+            ..wrapOutline = updatedOutline;
         },
         undoFn: () {
           visual
@@ -8472,7 +8485,8 @@ class WordEditorController extends OfficeController {
             ..cropLeft = snap.cropLeft
             ..cropTop = snap.cropTop
             ..cropRight = snap.cropRight
-            ..cropBottom = snap.cropBottom;
+            ..cropBottom = snap.cropBottom
+            ..wrapOutline = previousOutline;
         },
       ),
     );
@@ -9127,16 +9141,6 @@ class WordEditorController extends OfficeController {
         !WordPictureOutline.canSample(bytes)) {
       return null;
     }
-    final adjust = visual.picture;
-    if (adjust.rotationDeg % 360 != 0 ||
-        adjust.flipH ||
-        adjust.flipV ||
-        adjust.cropTop != 0 ||
-        adjust.cropBottom != 0 ||
-        adjust.cropLeft != 0 ||
-        adjust.cropRight != 0) {
-      return null;
-    }
     return bytes;
   }
 
@@ -9162,11 +9166,13 @@ class WordEditorController extends OfficeController {
     if (bytes != null &&
         (visual.picture.wrapOutline == null || retraceOutline)) {
       final revision = contentRevision;
-      outline = await WordPictureOutline.trace(bytes);
+      final crop = WordPictureOutline.cropOf(visual.picture);
+      outline = await WordPictureOutline.trace(bytes, crop: crop);
       if (isDisposed ||
           request != _pictureWrapRequest ||
           revision != contentRevision ||
           !identical(picture, selectedVisual) ||
+          crop != WordPictureOutline.cropOf(visual.picture) ||
           !identical(bytes, _traceablePictureBytes(visual))) {
         return false;
       }
@@ -9285,6 +9291,13 @@ class WordEditorController extends OfficeController {
     final OfficeVisual visual = wrap.visual;
     final OfficeVisual before = visual.copy();
     edit(visual);
+    final crop = WordPictureOutline.cropOf(visual.picture);
+    if (crop != WordPictureOutline.cropOf(before.picture)) {
+      visual.picture.wrapOutline = WordPictureOutline.recrop(
+        visual.picture.wrapOutline,
+        crop,
+      );
+    }
     final OfficeVisual after = visual.copy();
     commands.commit(
       _CallbackCommand(

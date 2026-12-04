@@ -4,11 +4,73 @@ part of 'word_layout.dart';
 typedef _WrapBand = ({double left, double width, double y});
 typedef _WrapInterval = ({double left, double right});
 
+typedef _WrapPoint = ({double x, double y});
+typedef _PictureWrapGeometry = ({
+  List<_WrapPoint>? contour,
+  double left,
+  double top,
+  double right,
+  double bottom,
+});
+
+_PictureWrapGeometry? _pictureWrapGeometry(LaidOutBox box) {
+  final picture = box.frame == null ? box.visual?.picture : null;
+  if (picture == null) return null;
+  final contourMode =
+      picture.wrap == PictureWrap.tight || picture.wrap == PictureWrap.through;
+  final outline = contourMode ? picture.wrapOutline?.points : null;
+  // Bound layout cost for complex imported outlines, keeping the DOCX data.
+  final hasOutline =
+      outline != null && outline.length >= 3 && outline.length <= 256;
+  final angle = picture.rotationDeg % 360;
+  final rotated = angle.isFinite && angle.abs() > 0.05;
+  if (!hasOutline && !rotated) return null;
+  const extent = PictureWrapOutline.extent;
+  final points = hasOutline
+      ? outline
+      : const <PictureWrapPoint>[
+          (x: 0, y: 0),
+          (x: extent, y: 0),
+          (x: extent, y: extent),
+          (x: 0, y: extent),
+        ];
+  final radians = rotated ? angle * math.pi / 180 : 0.0;
+  final cos = math.cos(radians);
+  final sin = math.sin(radians);
+  final cx = box.width / 2;
+  final cy = box.height / 2;
+  final sx = (picture.flipH ? -1 : 1) * box.width / extent;
+  final sy = (picture.flipV ? -1 : 1) * box.height / extent;
+  final result = <_WrapPoint>[];
+  var left = double.infinity;
+  var right = double.negativeInfinity;
+  var top = double.infinity;
+  var bottom = double.negativeInfinity;
+  for (final point in points) {
+    final x = (point.x - extent / 2) * sx;
+    final y = (point.y - extent / 2) * sy;
+    final px = cx + x * cos - y * sin;
+    final py = cy + x * sin + y * cos;
+    result.add((x: px, y: py));
+    left = math.min(left, px);
+    right = math.max(right, px);
+    top = math.min(top, py);
+    bottom = math.max(bottom, py);
+  }
+  return (
+    contour: contourMode ? result : null,
+    left: left,
+    top: top,
+    right: right,
+    bottom: bottom,
+  );
+}
+
 /// Project a simple polygon onto the line's horizontal axis. Between
 /// consecutive vertex heights its crossings stay ordered, so the two ends of
 /// each intersected slab bound the space used anywhere in the line.
 List<_WrapInterval> _pictureOutlineBands(
-  List<PictureWrapPoint> points,
+  List<_WrapPoint> points,
   double top,
   double bottom,
 ) {
@@ -16,7 +78,7 @@ List<_WrapInterval> _pictureOutlineBands(
     top,
     bottom,
     for (final point in points)
-      if (point.y > top && point.y < bottom) point.y.toDouble(),
+      if (point.y > top && point.y < bottom) point.y,
   }.toList()..sort();
   final bands = <_WrapInterval>[];
   for (var level = 1; level < levels.length; level++) {
@@ -109,27 +171,10 @@ _WrapBand _frameWrapBand(
       final distanceRight = picture?.wrapDistR ?? 0;
       final distanceTop = picture?.wrapDistT ?? 0;
       final distanceBottom = picture?.wrapDistB ?? 0;
-      final outline = switch (picture?.wrap) {
-        PictureWrap.tight ||
-        PictureWrap.through => picture?.wrapOutline?.points,
-        _ => null,
-      };
-      // Keep complex source outlines intact on save. Bound per-line layout
-      // work for imported contours and use the square bounds for those cases.
-      final contour =
-          outline != null && outline.length >= 3 && outline.length <= 256
-          ? outline
-          : null;
-      final scaleX = box.width / PictureWrapOutline.extent;
-      final scaleY = box.height / PictureWrapOutline.extent;
-      var boxTop = box.y;
-      var boxBottom = box.y + box.height;
-      if (contour != null) {
-        boxTop =
-            box.y + contour.map((point) => point.y).reduce(math.min) * scaleY;
-        boxBottom =
-            box.y + contour.map((point) => point.y).reduce(math.max) * scaleY;
-      }
+      final geometry = box._wrapGeometry;
+      final contour = geometry?.contour;
+      var boxTop = box.y + (geometry?.top ?? 0);
+      var boxBottom = box.y + (geometry?.bottom ?? box.height);
       boxTop -= distanceTop;
       boxBottom += distanceBottom;
       if (boxBottom <= top + 0.001 || boxTop >= top + height - 0.001) {
@@ -143,21 +188,21 @@ _WrapBand _frameWrapBand(
         }
         continue;
       }
-      var contourLeft = box.x - distanceLeft;
-      var contourRight = box.x + box.width + distanceRight;
+      var contourLeft = box.x + (geometry?.left ?? 0) - distanceLeft;
+      var contourRight = box.x + (geometry?.right ?? box.width) + distanceRight;
       List<_WrapInterval>? occupied;
       if (contour != null) {
         final projected = _pictureOutlineBands(
           contour,
-          (top - box.y - distanceBottom) / scaleY,
-          (top + height - box.y + distanceTop) / scaleY,
+          top - box.y - distanceBottom,
+          top + height - box.y + distanceTop,
         );
         if (projected.isEmpty) continue;
         occupied = [
           for (final band in projected)
             (
-              left: box.x + band.left * scaleX - distanceLeft,
-              right: box.x + band.right * scaleX + distanceRight,
+              left: box.x + band.left - distanceLeft,
+              right: box.x + band.right + distanceRight,
             ),
         ];
         contourLeft = occupied.map((band) => band.left).reduce(math.min);

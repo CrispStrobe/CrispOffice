@@ -4,12 +4,22 @@ import 'dart:ui' as ui;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
 
+typedef PictureCrop = ({double left, double top, double right, double bottom});
+
 /// Trace the outer silhouette of a small alpha sample. DOCX supports a single
 /// polygon, so holes are filled and disconnected details use a bounding box.
 abstract final class WordPictureOutline {
   static const sampleSize = 64;
   static const _maxEncodedBytes = 12 * 1024 * 1024;
   static const _minimumVisibleAlpha = 16;
+  static final _sources = Expando<({Uint8List rgba, int width, int height})>();
+
+  static PictureCrop cropOf(PictureAdjust adjust) => (
+    left: adjust.cropLeft,
+    top: adjust.cropTop,
+    right: adjust.cropRight,
+    bottom: adjust.cropBottom,
+  );
 
   static bool canSample(Uint8List encoded) =>
       encoded.length >= 12 &&
@@ -17,7 +27,10 @@ abstract final class WordPictureOutline {
       (encoded[0] != 0xff || encoded[1] != 0xd8);
 
   /// Decode on demand. Ordinary image import and scrolling never call this.
-  static Future<PictureWrapOutline?> trace(Uint8List encoded) async {
+  static Future<PictureWrapOutline?> trace(
+    Uint8List encoded, {
+    PictureCrop crop = (left: 0, top: 0, right: 0, bottom: 0),
+  }) async {
     if (!canSample(encoded)) return null;
     ui.ImmutableBuffer? buffer;
     ui.ImageDescriptor? descriptor;
@@ -39,11 +52,14 @@ abstract final class WordPictureOutline {
       image = (await codec.getNextFrame()).image;
       final rgba = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (rgba == null) return null;
-      return fromRgba(
-        rgba.buffer.asUint8List(rgba.offsetInBytes, rgba.lengthInBytes),
+      final source = (
+        rgba: rgba.buffer.asUint8List(rgba.offsetInBytes, rgba.lengthInBytes),
         width: image.width,
         height: image.height,
       );
+      final outline = _traceSample(source, crop);
+      if (outline != null) _sources[outline] = source;
+      return outline;
     } on Exception {
       return null;
     } finally {
@@ -52,6 +68,58 @@ abstract final class WordPictureOutline {
       descriptor?.dispose();
       buffer?.dispose();
     }
+  }
+
+  static PictureWrapOutline? recrop(
+    PictureWrapOutline? outline,
+    PictureCrop crop,
+  ) {
+    final source = outline == null ? null : _sources[outline];
+    if (source == null) return outline;
+    const edge = PictureWrapOutline.extent;
+    final updated =
+        _traceSample(source, crop) ??
+        PictureWrapOutline(const [
+          (x: 0, y: 0),
+          (x: edge, y: 0),
+          (x: edge, y: edge),
+          (x: 0, y: edge),
+          (x: 0, y: 0),
+        ], edited: true);
+    _sources[updated] = source;
+    return updated;
+  }
+
+  static PictureWrapOutline? _traceSample(
+    ({Uint8List rgba, int width, int height}) source,
+    PictureCrop crop,
+  ) {
+    final (:rgba, :width, :height) = source;
+    if (crop == (left: 0, top: 0, right: 0, bottom: 0)) {
+      return fromRgba(rgba, width: width, height: height);
+    }
+    final left = crop.left.clamp(0, .99);
+    final top = crop.top.clamp(0, .99);
+    final keepWidth = (1 - left - crop.right.clamp(0, .99)).clamp(1 / width, 1);
+    final keepHeight = (1 - top - crop.bottom.clamp(0, .99)).clamp(
+      1 / height,
+      1,
+    );
+    final result = Uint8List(rgba.length);
+    for (var y = 0; y < height; y++) {
+      final sy = ((top * height + (y + .5) * keepHeight).floor()).clamp(
+        0,
+        height - 1,
+      );
+      for (var x = 0; x < width; x++) {
+        final sx = ((left * width + (x + .5) * keepWidth).floor()).clamp(
+          0,
+          width - 1,
+        );
+        result[(y * width + x) * 4 + 3] = rgba[(sy * width + sx) * 4 + 3];
+      }
+    }
+    return fromRgba(result, width: width, height: height);
   }
 
   /// Convert an RGBA sample no larger than [sampleSize] in either dimension.

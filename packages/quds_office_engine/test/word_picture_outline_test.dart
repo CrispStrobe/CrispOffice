@@ -142,4 +142,62 @@ void main() {
     final padded = engine.layout(doc).pages.first.lines.first.y;
     expect(padded - baseline, closeTo(24, 0.1));
   });
+
+  test('the outline follows horizontal flip and rotation in word and PDF', () {
+    final adjust = PictureAdjust(
+      wrap: PictureWrap.tight,
+      wrapSide: PictureWrapSide.right,
+      wrapOutline: PictureWrapOutline(const [
+        (x: 0, y: 0),
+        (x: 4320, y: 0),
+        (x: 4320, y: 21600),
+        (x: 0, y: 21600),
+      ]),
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlVisual(
+              visual: OfficeVisual(
+                kind: OfficeVisualKind.picture,
+                width: 100,
+                height: 100,
+                imageBytes: PngBytes.rgba(
+                  width: 10,
+                  height: 10,
+                  plot: (x, y, rgba) => rgba[3] = x < 2 ? 255 : 0,
+                ),
+                picture: adjust,
+              ),
+            ),
+            WmlParagraph(inlines: [WmlRun(text: 'Words beside the picture.')]),
+          ],
+        ),
+      ],
+    );
+    final engine = WordLayoutEngine(font: null);
+    double paragraphStart() {
+      final page = engine.layout(document).pages.first;
+      return page.lines.first.x - page.frames.single.x;
+    }
+
+    expect(paragraphStart(), closeTo(29, .1));
+    adjust.flipH = true;
+    expect(paragraphStart(), closeTo(109, .1));
+    adjust.rotationDeg = 90;
+    expect(paragraphStart(), closeTo(0, .1));
+    adjust.flipH = false;
+    expect(paragraphStart(), closeTo(109, .1));
+
+    adjust.flipV = true;
+    final pdf = PdfFile.open(OfficePdfExport.word(document));
+    final stream = pdf.store.streamBytes(pdf.pageDict(0)['Contents'])!;
+    expect(
+      String.fromCharCodes(stream),
+      contains(RegExp(r'0(?:\.0+)? 1 -1 0(?:\.0+)? 0 0 cm')),
+    );
+    expect(String.fromCharCodes(stream), contains('1 0 0 -1 0 0 cm'));
+    expect(pdf.displayList(0).error, isNull);
+  });
 }

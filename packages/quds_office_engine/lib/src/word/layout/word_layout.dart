@@ -431,6 +431,8 @@ enum LaidOutBoxKind {
 
 /// Decorative box in page coordinates (table cell, picture, chart).
 class LaidOutBox {
+  late final _PictureWrapGeometry? _wrapGeometry = _pictureWrapGeometry(this);
+
   /// LaidOutBox API.
   LaidOutBox({
     required this.x,

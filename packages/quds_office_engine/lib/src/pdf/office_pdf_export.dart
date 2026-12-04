@@ -892,6 +892,23 @@ abstract final class OfficePdfExport {
     if (visual == null) {
       return;
     }
+    final picture = visual.picture;
+    final rotate = visual.isPicture && picture.rotationDeg.abs() > 0.05;
+    final flip = visual.isPicture && (picture.flipH || picture.flipV);
+    if (rotate || flip) {
+      final cx = frame.x + frame.width / 2;
+      final cy = frame.y + frame.height / 2;
+      sink.canvas.save();
+      if (rotate) sink.canvas.rotateAround(cx, cy, picture.rotationDeg);
+      if (flip) {
+        sink.canvas.scaleAround(
+          cx,
+          cy,
+          picture.flipH ? -1 : 1,
+          picture.flipV ? -1 : 1,
+        );
+      }
+    }
     OfficePdfVisuals.paint(
       sink.canvas,
       frame.x,
@@ -903,6 +920,7 @@ abstract final class OfficePdfExport {
       drawText: sink.drawText,
       nextImageName: sink.nextImageName,
     );
+    if (rotate || flip) sink.canvas.restore();
   }
 
   static void _paintOmml(
