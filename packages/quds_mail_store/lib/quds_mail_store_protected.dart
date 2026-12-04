@@ -26,6 +26,7 @@ Future<MailResult<SqliteMailRepository>> openProtectedNativeMailStore({
   required Directory appDirectory,
   required MailProfileId profile,
   required NativeMailStoreKeyProvider keyProvider,
+  bool existingOnly = false,
   MailStoreLimits limits = const MailStoreLimits(),
   DateTime Function()? clock,
   MailStoreFaultInjector? faultInjector,
@@ -54,6 +55,9 @@ Future<MailResult<SqliteMailRepository>> openProtectedNativeMailStore({
     }
     final exists = type == FileSystemEntityType.file;
     final plaintext = exists && nativeMailDatabaseHasPlaintextHeader(file);
+    if (existingOnly && (!exists || plaintext)) {
+      return const MailFailure(MailProblem(MailProblemCode.unavailable));
+    }
     final saved = await keyProvider(createIfMissing: !exists || plaintext);
     if (saved case MailFailure(:final problem)) return MailFailure(problem);
     key = (saved as MailSuccess<Uint8List?>).value;
@@ -74,6 +78,7 @@ Future<MailResult<SqliteMailRepository>> openProtectedNativeMailStore({
       appDirectory: appDirectory,
       profile: profile,
       encryptionKey: key,
+      existingOnly: existingOnly,
       limits: limits,
       clock: clock,
       faultInjector: faultInjector,

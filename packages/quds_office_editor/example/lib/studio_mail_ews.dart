@@ -2029,7 +2029,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       await _stopCachedView();
       if (!current()) return;
       final saved = await capture.saveView(
-        mailbox,
+        _knownInbox(_mailboxes)?.id == mailbox.id
+            ? _withInboxRole(mailbox)
+            : mailbox,
         headers,
         hasMore: _next != null,
       );

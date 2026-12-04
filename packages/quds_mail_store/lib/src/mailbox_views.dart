@@ -453,6 +453,13 @@ extension MailCachedMailboxViews on SqliteMailRepository {
             mailbox.isLabel ? 1 : 0,
           ],
         );
+        if (mailbox.isInbox) {
+          await _db.customStatement(
+            'INSERT INTO saved_inbox(account,mailbox) VALUES(?,?) '
+            'ON CONFLICT(account) DO UPDATE SET mailbox=excluded.mailbox',
+            [account.value, mailbox.id.value],
+          );
+        }
         for (final (header, remote, envelope) in encoded) {
           final conflicts = await _rows(
             'SELECT id,remote FROM messages WHERE account=? AND (id=? OR remote=?)',

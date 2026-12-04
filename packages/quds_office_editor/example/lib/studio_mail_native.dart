@@ -59,6 +59,7 @@ import 'studio_mail_draft_store_native.dart';
 import 'studio_mail_drafts_dialog.dart';
 import 'studio_mail_drafts_strings.dart';
 import 'studio_mail_local_accounts.dart';
+import 'studio_mail_offline_inbox.dart';
 import 'studio_mail_local_accounts_dialog.dart';
 import 'studio_mail_local_accounts_strings.dart';
 import 'studio_mail_rule_strings.dart';
@@ -295,6 +296,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   int _inboxActivation = 0;
   bool _unifiedInboxVisible = false;
   bool _unifiedInboxOpened = false;
+  final _offlineUnifiedCache = StudioMailOfflineInboxCache();
 
   StudioMailUnifiedInboxSource? get _unifiedSource =>
       _inboxTabs ? _primaryInbox.unifiedSource : widget.unifiedInboxSource;
@@ -995,6 +997,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   @override
   void dispose() {
+    if (_unifiedInboxOpened) {
+      unawaited(_offlineUnifiedCache.release().catchError((Object _) {}));
+    }
     _offlineDownloads.dispose();
     _offlineHistory.dispose();
     _folderActivity.dispose();
@@ -6410,6 +6415,65 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     );
   }
 
+  Future<List<StudioMailUnifiedInboxEntry>>
+  _loadOfflineUnifiedAccounts() async {
+    final directory = _localAccounts;
+    if (directory == null) return const [];
+    final records = await directory.load();
+    final targets = StudioMailAccountNavigationTarget.targetsFromRecords(
+      records,
+    );
+    final open =
+        widget.draftStoreFactory ??
+        (StudioMailDraftAccount account) =>
+            openStudioMailDraftStore(account, existingOnly: true);
+    return [
+      for (final target in targets)
+        (
+          fallback: target.choiceLabel,
+          openAccount: () => _openSavedInbox(target),
+          source: StudioMailUnifiedInboxSource.offline(
+            account: target.identity.account,
+            label: target.choiceLabel,
+            loadPage: (cursor, limit) async {
+              try {
+                return await _offlineUnifiedCache.read(
+                  target.record,
+                  directory: directory,
+                  openStore: open,
+                  action: (store) async {
+                    if (store is! StudioMailSavedInboxStore ||
+                        store is! StudioMailSavedFolderHeaderStore) {
+                      return const MailSavedFolderHeaderPage([], null);
+                    }
+                    final inbox = await (store as StudioMailSavedInboxStore)
+                        .savedInbox();
+                    if (inbox == null)
+                      return const MailSavedFolderHeaderPage([], null);
+                    return (store as StudioMailSavedFolderHeaderStore)
+                        .listSavedFolderHeaders(
+                          inbox,
+                          cursor: cursor,
+                          limit: limit,
+                        );
+                  },
+                );
+              } on StudioMailDraftStoreException catch (error) {
+                if (error.code != MailProblemCode.unavailable) rethrow;
+                return const MailSavedFolderHeaderPage([], null);
+              }
+            },
+            readMessage: (header) => _offlineUnifiedCache.read(
+              target.record,
+              directory: directory,
+              openStore: open,
+              action: (store) => store.loadMessage(header),
+            ),
+          ),
+        ),
+    ];
+  }
+
   Widget _inboxWorkspace(BuildContext context) => Scaffold(
     backgroundColor: Theme.of(context).colorScheme.surface,
     body: Column(
@@ -6439,6 +6503,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                                 active: _unifiedInboxVisible,
                                 strings: widget.strings,
                                 accountMenu: _workspaceAccountMenu(''),
+                                loadOfflineAccounts: _localAccounts == null
+                                    ? null
+                                    : _loadOfflineUnifiedAccounts,
                                 accounts: [
                                   for (final inbox in _openInboxes)
                                     if (!inbox.deferred)

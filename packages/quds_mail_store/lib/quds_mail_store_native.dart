@@ -34,6 +34,7 @@ Future<MailResult<SqliteMailRepository>> openNativeMailStore({
   required MailProfileId profile,
   MailStoreLimits limits = const MailStoreLimits(),
   Uint8List? encryptionKey,
+  bool existingOnly = false,
   DateTime Function()? clock,
   MailStoreFaultInjector? faultInjector,
 }) async {
@@ -54,14 +55,21 @@ Future<MailResult<SqliteMailRepository>> openNativeMailStore({
     final directory = Directory(
       nativeMailProfileDirectory(appDirectory.path, profile),
     );
-    await directory.create(recursive: true);
+    if (!existingOnly) await directory.create(recursive: true);
+    final database = File(p.join(directory.path, nativeMailDatabaseName));
+    if (existingOnly && !await database.exists()) {
+      return const MailFailure(MailProblem(MailProblemCode.unavailable));
+    }
     owner = sqlite.sqlite3.open(p.join(directory.path, 'owner.sqlite3'));
     owner.execute('PRAGMA busy_timeout = 0');
     owner.execute('BEGIN EXCLUSIVE');
+    if (existingOnly && !await database.exists()) {
+      throw const MailStoreStorageException(MailProblemCode.unavailable);
+    }
     final heldOwner = owner;
     executor = OwnerLockedMailExecutor(
       NativeDatabase.createInBackground(
-        File(p.join(directory.path, nativeMailDatabaseName)),
+        database,
         setup: _configureMailDatabase(key),
         readPool: 0,
       ),

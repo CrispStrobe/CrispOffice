@@ -184,10 +184,15 @@ session.
   next click retries the failed read. The view holds up to 1,000 saved headers
   per account. The coverage dialog reports saved-history progress separately
   from server checks.
-- Continue with cross-account conversations, an explicit scope for saved mail
-  from disconnected accounts, scheduling while the aggregate is open, and
-  source-scoped message commands. Cross-account
-  search and saved views share the same account attribution.
+- **Include offline accounts** adds locally known disconnected accounts to
+  the scope of **Load saved Inbox messages** for the current Unified Inbox.
+  The same global paging covers connected and offline sources. Offline reads
+  use short cache leases and never start provider sign-in. Existing IMAP and
+  Gmail caches can resolve their protocol Inbox IDs. EWS and Microsoft 365
+  caches need an Inbox saved by a build that records the verified folder ID.
+- Continue with cross-account conversations, scheduling while the aggregate
+  is open, and source-scoped message commands. Cross-account search and saved
+  views share the same account attribution.
 - Follow with provider Drafts/Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.
   Preserve local conflict and uncertain-send recovery and qualify capabilities

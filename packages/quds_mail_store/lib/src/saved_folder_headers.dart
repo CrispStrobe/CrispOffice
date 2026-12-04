@@ -8,17 +8,16 @@ final class MailSavedFolderHeaderPage {
   final MailSavedFolderHeaderCursor? next;
 }
 
-/// Continuation scoped to one mailbox and one open repository.
+/// A position scoped to one exact account profile and mailbox. It can be
+/// resumed after reopening that profile without keeping a cache owner alive.
 final class MailSavedFolderHeaderCursor {
   const MailSavedFolderHeaderCursor._(
-    this._owner,
     this._mailbox,
     this._year,
     this._suffix,
     this._id,
   );
 
-  final Object _owner;
   final MailMailboxId _mailbox;
   final int _year;
   final String _suffix;
@@ -26,6 +25,30 @@ final class MailSavedFolderHeaderCursor {
 }
 
 extension MailSavedFolderHeaders on SqliteMailRepository {
+  /// Uses the last verified Inbox role. Legacy IMAP and Gmail caches can
+  /// resolve their protocol-defined Inbox ID without a new connection.
+  Future<MailResult<MailMailboxId?>> savedInbox(MailAccountId account) => _run(
+    () => _db.transaction(() async {
+      final owner = await _account(account);
+      final recorded = await _rows(
+        'SELECT mailbox FROM saved_inbox WHERE account=?',
+        [account.value],
+      );
+      final id =
+          recorded.singleOrNull?.read<String>('mailbox') ??
+          switch (owner.read<String>('provider')) {
+            'imap' || 'gmail' => 'INBOX',
+            _ => null,
+          };
+      if (id == null) return null;
+      final local = await _rows(
+        'SELECT id FROM mailboxes WHERE account=? AND id=?',
+        [account.value, id],
+      );
+      return local.isEmpty ? null : MailMailboxId(id, account: account);
+    }),
+  );
+
   /// Combines the observed browsed window and durable sync membership. Paging
   /// uses absolute message dates and stable IDs, including for undated rows.
   /// Only the selected folder's headers are read, without body/blob queries.
@@ -38,9 +61,7 @@ extension MailSavedFolderHeaders on SqliteMailRepository {
       SqliteMailRepository._fail(MailProblemCode.invalidInput);
     }
     _id(mailbox.value);
-    if (cursor != null &&
-        (!identical(cursor._owner, _cachedSearchOwner) ||
-            cursor._mailbox != mailbox)) {
+    if (cursor != null && cursor._mailbox != mailbox) {
       SqliteMailRepository._fail(MailProblemCode.conflict);
     }
     return _db.transaction(() async {
@@ -129,7 +150,6 @@ extension MailSavedFolderHeaders on SqliteMailRepository {
         positions.length <= limit
             ? null
             : MailSavedFolderHeaderCursor._(
-                _cachedSearchOwner,
                 mailbox,
                 last.read<int>('year'),
                 last.read<String>('suffix'),

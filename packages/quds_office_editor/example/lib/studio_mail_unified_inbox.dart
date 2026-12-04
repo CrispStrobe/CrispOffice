@@ -12,7 +12,28 @@ import 'studio_mail_reader_labels.dart';
 import 'studio_strings.dart';
 
 class StudioMailUnifiedInboxSource extends ChangeNotifier {
+  StudioMailUnifiedInboxSource();
+
+  StudioMailUnifiedInboxSource.offline({
+    required MailAccountId account,
+    required String label,
+    required Future<MailSavedFolderHeaderPage> Function(
+      MailSavedFolderHeaderCursor?,
+      int,
+    )
+    loadPage,
+    required Future<MailMessage?> Function(MailHeaderRecord) readMessage,
+  }) : _account = account,
+       _label = label,
+       _connection = Object(),
+       _offlinePage = loadPage,
+       _offlineMessage = readMessage;
+
   MailMailboxId? _inbox;
+  MailAccountId? _account;
+  Future<MailSavedFolderHeaderPage> Function(MailSavedFolderHeaderCursor?, int)?
+  _offlinePage;
+  Future<MailMessage?> Function(MailHeaderRecord)? _offlineMessage;
   String? _label;
   Future<void> Function()? _refresh;
   StudioMailMailboxStore? _store;
@@ -29,7 +50,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
 
   bool get _canLoadSaved =>
       _connection != null &&
-      _store is StudioMailSavedFolderHeaderStore &&
+      (_offlinePage != null || _store is StudioMailSavedFolderHeaderStore) &&
       (!_savedComplete || _pendingSaved.isNotEmpty) &&
       _savedHeaders.length < _savedLimit;
 
@@ -60,6 +81,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   }) {
     _connection = Object();
     _inbox = inbox;
+    _account = inbox.account;
     _label = label;
     _refresh = refresh;
     _store = store;
@@ -75,6 +97,9 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     if (_connection == null) return;
     _connection = null;
     _inbox = null;
+    _account = null;
+    _offlinePage = null;
+    _offlineMessage = null;
     _label = null;
     _refresh = null;
     _store = null;
@@ -158,24 +183,29 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   Future<bool> _loadSavedPage() async {
     final connection = _connection;
     final mailbox = _inbox;
+    final account = _account;
     final store = _store;
-    if (connection == null ||
-        mailbox == null ||
-        store is! StudioMailSavedFolderHeaderStore) {
-      return false;
-    }
+    final offline = _offlinePage;
+    if (connection == null || account == null) return false;
     try {
-      final history = store as StudioMailSavedFolderHeaderStore;
-      final page = await history.listSavedFolderHeaders(
-        mailbox,
-        cursor: _savedCursor,
-        limit: _savedPageSize,
-      );
+      final MailSavedFolderHeaderPage page;
+      if (offline != null) {
+        page = await offline(_savedCursor, _savedPageSize);
+      } else {
+        final history = store as StudioMailSavedFolderHeaderStore;
+        page = await history.listSavedFolderHeaders(
+          mailbox!,
+          cursor: _savedCursor,
+          limit: _savedPageSize,
+        );
+      }
       if (connection != _connection) return false;
       for (final header in page.headers) {
         final remote = header.remote;
-        if (remote.account != mailbox.account ||
-            remote is MailImapIdentity && remote.mailbox != mailbox) {
+        if (remote.account != account ||
+            mailbox != null &&
+                remote is MailImapIdentity &&
+                remote.mailbox != mailbox) {
           throw const StudioMailMailboxStoreException(MailProblemCode.conflict);
         }
       }
@@ -192,7 +222,10 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
 
   Future<MailMessage?> _read(StudioMailUnifiedInboxRow row) async {
     if (_connection != row.connection) return null;
-    final message = await _store?.loadMessage(row.header);
+    final offline = _offlineMessage;
+    final message = offline == null
+        ? await _store?.loadMessage(row.header)
+        : await offline(row.header);
     if (_connection != row.connection ||
         message?.localId != row.header.id ||
         message?.remoteIdentity != row.header.remote) {
@@ -282,12 +315,15 @@ class StudioMailUnifiedInbox extends StatefulWidget {
     required this.accounts,
     required this.accountMenu,
     required this.active,
+    this.loadOfflineAccounts,
   });
 
   final StudioStrings strings;
   final List<StudioMailUnifiedInboxEntry> accounts;
   final Widget accountMenu;
   final bool active;
+  final Future<List<StudioMailUnifiedInboxEntry>> Function()?
+  loadOfflineAccounts;
 
   @override
   State<StudioMailUnifiedInbox> createState() => _StudioMailUnifiedInboxState();
@@ -302,19 +338,64 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   bool _readFailed = false;
   bool _refreshing = false;
   bool _loadingSaved = false;
+  List<StudioMailUnifiedInboxEntry>? _offlineAccounts;
+  bool _loadingOfflineAccounts = false;
+  bool _offlineAccountsFailed = false;
   bool _rebuildQueued = false;
   int _readRevision = 0;
 
   String t(String en, String de, String ar) =>
       _text(widget.strings, en, de, ar);
 
+  Iterable<StudioMailUnifiedInboxEntry> get _entries sync* {
+    final connected = {
+      for (final entry in widget.accounts)
+        if (entry.source._account != null) entry.source._account,
+    };
+    yield* widget.accounts;
+    if (_offlineAccounts case final offline?) {
+      yield* offline.where(
+        (entry) => !connected.contains(entry.source._account),
+      );
+    }
+  }
+
   Iterable<StudioMailUnifiedInboxSource> get _sources =>
-      widget.accounts.map((account) => account.source);
+      _entries.map((account) => account.source);
+
+  Future<void> _toggleOfflineAccounts() async {
+    if (_offlineAccounts != null) {
+      setState(() {
+        _offlineAccounts = null;
+        _updateRows();
+      });
+      return;
+    }
+    final load = widget.loadOfflineAccounts;
+    if (_loadingOfflineAccounts || load == null) return;
+    setState(() {
+      _loadingOfflineAccounts = true;
+      _offlineAccountsFailed = false;
+    });
+    try {
+      final entries = await load();
+      if (mounted && widget.active) {
+        setState(() {
+          _offlineAccounts = entries;
+          _updateRows();
+        });
+      }
+    } on Object {
+      if (mounted) setState(() => _offlineAccountsFailed = true);
+    } finally {
+      if (mounted) setState(() => _loadingOfflineAccounts = false);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    for (final source in _sources) {
+    for (final source in widget.accounts.map((entry) => entry.source)) {
       source.addListener(_scheduleUpdate);
     }
     _updateRows();
@@ -326,7 +407,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
     final oldSources = oldWidget.accounts
         .map((account) => account.source)
         .toSet();
-    final sources = _sources.toSet();
+    final sources = widget.accounts.map((entry) => entry.source).toSet();
     for (final source in oldSources.difference(sources)) {
       source.removeListener(_scheduleUpdate);
     }
@@ -408,10 +489,11 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   }
 
   Future<void> _refresh() async {
-    if (_refreshing || _loadingSaved) return;
+    if (_refreshing || _loadingSaved || _loadingOfflineAccounts) return;
     final sources = [
       for (final source in _sources)
-        if (source._connection case final connection?) (source, connection),
+        if (source._refresh != null)
+          if (source._connection case final connection?) (source, connection),
     ];
     setState(() => _refreshing = true);
     try {
@@ -427,7 +509,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   }
 
   Future<void> _loadSaved() async {
-    if (_loadingSaved || _refreshing) return;
+    if (_loadingSaved || _refreshing || _loadingOfflineAccounts) return;
     final connections = {
       for (final source in _sources)
         if (source._connection case final connection?) source: connection,
@@ -496,7 +578,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
 
   @override
   void dispose() {
-    for (final source in _sources) {
+    for (final source in widget.accounts.map((entry) => entry.source)) {
       source.removeListener(_scheduleUpdate);
     }
     _reader?.dispose();
@@ -522,7 +604,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           child: ListView(
             shrinkWrap: true,
             children: [
-              for (final account in widget.accounts)
+              for (final account in _entries)
                 ListTile(
                   title: Text(account.source._label ?? account.fallback),
                   subtitle: Text(_coverage(account.source)),
@@ -549,7 +631,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
 
   String _coverage(StudioMailUnifiedInboxSource source) {
     final checkedAt = source._checkedAt;
-    if (checkedAt == null) {
+    if (checkedAt == null && source._offlinePage == null) {
       return t(
         'Inbox unavailable',
         'Posteingang nicht verfügbar',
@@ -558,7 +640,10 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
     }
     final count = source._headers.length;
     return [
-      t('$count loaded', '$count geladen', 'تم تحميل $count'),
+      if (source._offlinePage != null)
+        t('Offline account', 'Offlinekonto', 'حساب غير متصل')
+      else
+        t('$count loaded', '$count geladen', 'تم تحميل $count'),
       if (source._savedHeaders.isNotEmpty)
         t(
           '${source._savedHeaders.length} from cache',
@@ -577,6 +662,15 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           'Saved history display limit reached',
           'Anzeigegrenze für den gespeicherten Verlauf erreicht',
           'تم بلوغ حد عرض السجل المحفوظ',
+        )
+      else if (source._offlinePage != null &&
+          source._savedComplete &&
+          source._pendingSaved.isEmpty &&
+          source._savedHeaders.isEmpty)
+        t(
+          'No saved Inbox messages',
+          'Keine gespeicherten Posteingangsnachrichten',
+          'لا توجد رسائل واردة محفوظة',
         )
       else if (source._savedComplete && source._pendingSaved.isEmpty)
         t(
@@ -598,7 +692,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           'Aktualisierung zurückgestellt',
           'تم تأجيل التحديث',
         ),
-      _date(checkedAt),
+      if (checkedAt != null) _date(checkedAt),
     ].join(' · ');
   }
 
@@ -670,7 +764,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
         ),
         subtitle: Text(row.account),
         trailing: TextButton(
-          onPressed: widget.accounts
+          onPressed: _entries
               .firstWhere((account) => account.source == row.source)
               .openAccount,
           child: Text(_openAccountLabel),
@@ -712,7 +806,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
               child: SizedBox(width: 255, child: widget.accountMenu),
             ),
           ),
-          if (_refreshing || _loadingSaved)
+          if (_refreshing || _loadingSaved || _loadingOfflineAccounts)
             const SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
@@ -726,7 +820,8 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
             onPressed:
                 _refreshing ||
                     _loadingSaved ||
-                    !_sources.any((source) => source._connection != null)
+                    _loadingOfflineAccounts ||
+                    !_sources.any((source) => source._refresh != null)
                 ? null
                 : () => unawaited(_refresh()),
             icon: const Icon(Icons.refresh),
@@ -740,12 +835,35 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
             onPressed:
                 _loadingSaved ||
                     _refreshing ||
-                    _loadingSaved ||
+                    _loadingOfflineAccounts ||
                     !_sources.any((source) => source._canLoadSaved)
                 ? null
                 : () => unawaited(_loadSaved()),
             icon: const Icon(Icons.history),
           ),
+          if (widget.loadOfflineAccounts != null)
+            IconButton(
+              isSelected: _offlineAccounts != null,
+              tooltip: _offlineAccountsFailed
+                  ? t(
+                      'Could not load offline accounts. Retry',
+                      'Offlinekonten konnten nicht geladen werden. Erneut versuchen',
+                      'تعذر تحميل الحسابات غير المتصلة. أعد المحاولة',
+                    )
+                  : t(
+                      'Include offline accounts',
+                      'Offlinekonten einbeziehen',
+                      'تضمين الحسابات غير المتصلة',
+                    ),
+              onPressed: _loadingSaved || _refreshing || _loadingOfflineAccounts
+                  ? null
+                  : () => unawaited(_toggleOfflineAccounts()),
+              icon: Icon(
+                _offlineAccountsFailed
+                    ? Icons.error_outline
+                    : Icons.cloud_off_outlined,
+              ),
+            ),
           IconButton(
             tooltip: t(
               'Inbox coverage',

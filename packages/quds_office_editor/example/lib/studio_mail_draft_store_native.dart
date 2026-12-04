@@ -20,6 +20,7 @@ const _mailCacheEncryption = bool.fromEnvironment(
 Future<StudioMailDraftStore> openStudioMailDraftStore(
   StudioMailDraftAccount identity, {
   Directory? appDirectory,
+  bool existingOnly = false,
   MailStoreLimits limits = const MailStoreLimits(),
   MailStoreFaultInjector? faultInjector,
 }) async {
@@ -30,6 +31,7 @@ Future<StudioMailDraftStore> openStudioMailDraftStore(
         ? await openProtectedNativeMailStore(
             appDirectory: directory,
             profile: identity.profile,
+            existingOnly: existingOnly,
             keyProvider: ({required createIfMissing}) =>
                 const StudioMailCacheKeychain().load(
                   identity.account.value,
@@ -41,6 +43,7 @@ Future<StudioMailDraftStore> openStudioMailDraftStore(
         : await openNativeMailStore(
             appDirectory: directory,
             profile: identity.profile,
+            existingOnly: existingOnly,
             limits: limits,
             faultInjector: faultInjector,
           );
@@ -54,6 +57,9 @@ Future<StudioMailDraftStore> openStudioMailDraftStore(
       MailFailure<List<MailStoreAccount>>(:final problem) =>
         throw StudioMailDraftStoreException(problem.code),
     };
+    if (accounts.isEmpty && existingOnly) {
+      throw const StudioMailDraftStoreException(MailProblemCode.unavailable);
+    }
     if (accounts.isEmpty) {
       final created = await repository.createAccount(
         MailStoreAccount(

@@ -301,6 +301,10 @@ abstract interface class StudioMailMailboxStore {
 }
 
 /// Chronological pages over the exact folder's retained browse and sync headers.
+abstract interface class StudioMailSavedInboxStore {
+  Future<MailMailboxId?> savedInbox();
+}
+
 abstract interface class StudioMailSavedFolderHeaderStore {
   Future<MailSavedFolderHeaderPage> listSavedFolderHeaders(
     MailMailboxId mailbox, {
@@ -410,6 +414,7 @@ final class SqliteStudioMailMailboxStore
         StudioMailCachedHeaderSearchStore,
         StudioMailIndexedSearchStore,
         StudioMailSavedFolderHeaderStore,
+        StudioMailSavedInboxStore,
         StudioMailRecentRecipientsStore,
         StudioMailScopedHeaderSearchStore,
         StudioMailFolderScopedHeaderSearchStore,
@@ -526,6 +531,10 @@ final class SqliteStudioMailMailboxStore
       ),
     ),
   );
+
+  @override
+  Future<MailMailboxId?> savedInbox() =>
+      _serialize(() async => _value(await _repository.savedInbox(account)));
 
   @override
   Future<MailSavedFolderHeaderPage> listSavedFolderHeaders(
@@ -1371,6 +1380,7 @@ final class StudioMailMailboxCapture {
       id: MailMailboxId(mailbox.id.value, account: store.account),
       displayName: mailbox.displayName,
       isLabel: mailbox.isLabel,
+      isInbox: mailbox.isInbox,
     );
     final mapped = [for (final header in headers) _header(header)];
     final sourceIds = <MailMessageId>{};

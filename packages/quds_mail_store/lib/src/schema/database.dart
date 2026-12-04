@@ -215,6 +215,12 @@ final class MailStoreDatabase extends GeneratedDatabase {
       // This derived index is additive. Older builds can still open the same
       // account cache, and their deletes expire entries through the parent FK.
       await customStatement(_cachedAttachmentSearchSchema);
+      await customStatement("""
+        CREATE TABLE IF NOT EXISTS saved_inbox (
+          account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          mailbox TEXT NOT NULL
+        )
+      """);
       // Older builds can still read the base cached-message encoding.
       await customStatement("""
         CREATE TABLE IF NOT EXISTS cached_message_rtf (
