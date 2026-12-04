@@ -6793,9 +6793,15 @@ abstract final class OfficePdfExport {
                       (align == _TextAlign.auto || align == _TextAlign.left) &&
                       family == 'calibri' &&
                       (stored.fontSize == 11 ||
-                          (merge != null && stored.fontSize == 9)) &&
+                          (merge != null && stored.fontSize == 9) ||
+                          (textVertical == SmlVAlign.top &&
+                              stored.fontSize == 10)) &&
                       sheet.rowHeights.containsKey(r) &&
                       !sheet.hasImportedAutomaticRowHeight(r);
+                  final topCalibriNote =
+                      fixedCalibriWrap &&
+                      textVertical == SmlVAlign.top &&
+                      stored.fontSize == 10;
                   final native =
                       fittedTopLabel ||
                       fittedGreekLabel ||
@@ -6803,10 +6809,8 @@ abstract final class OfficePdfExport {
                       nativeArialProseLabel ||
                       splitCalibriMathLabel ||
                       (fixedCalibriWrap &&
-                          textVertical == SmlVAlign.top &&
-                          shown.text.contains('−') &&
                           _PageSink._winAnsiOnly(
-                            shown.text.replaceAll('−', '-'),
+                            shown.text.replaceAll('−', '').replaceAll('Δ', ''),
                             allowTabs: true,
                           )) ||
                       (fixedArialBottom &&
@@ -7157,6 +7161,8 @@ abstract final class OfficePdfExport {
                     splitMergeLabel: splitMerge,
                     lineAdvance: inheritedLargeArialWrap
                         ? 16 * scale
+                        : topCalibriNote && native
+                        ? 14 * scale
                         : wrap
                         ? lineAdvance
                         : null,
@@ -7168,7 +7174,7 @@ abstract final class OfficePdfExport {
                         ? (y + (spanH + size * 0.65) / 2).roundToDouble()
                         : proseAscent != null && native
                         ? y + proseAscent * scale
-                        : inheritedArialTop
+                        : inheritedArialTop || topCalibriNote && native
                         ? y + 11 * scale
                         : inheritedLargeArialWrap
                         ? y + 13 * scale

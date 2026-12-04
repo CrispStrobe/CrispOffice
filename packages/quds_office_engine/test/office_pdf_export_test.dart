@@ -9464,11 +9464,14 @@ void main() {
       imported.pageSetup!.importedWithoutPageSetup = true;
       for (final (merged, styleIndex, size, label) in [
         (false, 0, 11.0, 'One last word'),
+        (false, 0, 11.0, 'Δ equals −100 EUR'),
         if (hasView) ...[
+          (false, 1, 10.0, 'Estimated change from plan'),
           (false, 1, 11.0, 'One last word'),
           (false, 1, 11.0, 'Change −100 EUR'),
         ],
         (true, 0, 11.0, 'One last word'),
+        (true, 0, 11.0, 'Δ equals −100 EUR'),
         (true, 0, 9.0, 'One last word'),
       ]) {
         imported.cellA1('A1')
@@ -9499,6 +9502,9 @@ void main() {
             reason:
                 'Worksheet view: $hasView, merged: $merged, style: $styleIndex, font size: $size, clearance: $padding',
           );
+          if (styleIndex == 1 && size == 10 && expected == 2) {
+            expect(baselines.last - baselines.first, closeTo(14, .001));
+          }
         }
       }
     }
