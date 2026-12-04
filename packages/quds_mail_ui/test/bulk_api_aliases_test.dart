@@ -100,7 +100,7 @@ void main() {
     );
   });
 
-  testWidgets('visible label alias supplies the rendered select-shown button', (
+  testWidgets('visible label alias supplies the select-shown tooltip', (
     tester,
   ) async {
     final strings = _strings(visible: 'Choose loaded');
@@ -120,7 +120,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Choose loaded'), findsOneWidget);
+    expect(find.byTooltip('Choose loaded'), findsOneWidget);
+    expect(find.text(strings.selectShort), findsOneWidget);
     expect(
       find.byKey(const ValueKey('mail-list-select-shown')),
       findsOneWidget,

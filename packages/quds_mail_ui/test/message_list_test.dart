@@ -967,6 +967,64 @@ void main() {
     },
   );
 
+  testWidgets('navigates and refreshes a 4096-row search result', (
+    tester,
+  ) async {
+    MailMessageListItem row(int index, {String subject = 'Message'}) =>
+        MailMessageListItem(
+          id: 'large-$index',
+          subject: '$subject $index',
+          sender: 'sender@example.test',
+        );
+
+    final rows = List.generate(4096, row);
+    final opened = <String>[];
+    await tester.pumpWidget(_app(_list(items: rows, onOpen: opened.add)));
+    await tester.enterText(find.byType(TextField), 'subject:Message');
+    await tester.pump();
+    await _focusList(tester);
+
+    for (var index = 0; index < 10; index++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(opened, ['large-4095']);
+
+    final list = find.byKey(const ValueKey('mail-list-rows'));
+    final scroll = tester.widget<ListView>(list).controller!;
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      _app(
+        _list(
+          items: List.generate(4096, row),
+          selectedId: 'large-4095',
+          onOpen: opened.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      scroll.offset,
+      0,
+      reason: 'Opening a row does not move the viewport.',
+    );
+    expect(_row('large-0'), findsOneWidget);
+
+    final refreshed = List.generate(
+      4096,
+      (index) => row(index, subject: index == 4095 ? 'Archived' : 'Message'),
+    );
+    await tester.pumpWidget(_app(_list(items: refreshed, onOpen: opened.add)));
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(opened, ['large-4095', 'large-4094']);
+  });
+
   testWidgets('End reveals the final virtualized row and Enter opens that id', (
     tester,
   ) async {

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,8 +47,6 @@ void main() {
     testWidgets(
       'read-only selection shift-click and drag-scroll (HTML: $rich)',
       (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-        addTearDown(() => debugDefaultTargetPlatformOverride = null);
         await tester.binding.setSurfaceSize(const Size(600, 400));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final lines = [
@@ -160,6 +157,7 @@ void main() {
         expect(position.pixels, stopped);
         expect(await selection(), contains('Mail line'));
       },
+      variant: const TargetPlatformVariant({TargetPlatform.macOS}),
     );
   }
 
