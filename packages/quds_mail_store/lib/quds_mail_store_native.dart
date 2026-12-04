@@ -57,12 +57,16 @@ Future<MailResult<SqliteMailRepository>> openNativeMailStore({
     );
     if (!existingOnly) await directory.create(recursive: true);
     final database = File(p.join(directory.path, nativeMailDatabaseName));
+    // Opening cached mail can run on the UI isolate.
+    // ignore: avoid_slow_async_io
     if (existingOnly && !await database.exists()) {
       return const MailFailure(MailProblem(MailProblemCode.unavailable));
     }
     owner = sqlite.sqlite3.open(p.join(directory.path, 'owner.sqlite3'));
     owner.execute('PRAGMA busy_timeout = 0');
     owner.execute('BEGIN EXCLUSIVE');
+    // Recheck asynchronously after acquiring the owner lock.
+    // ignore: avoid_slow_async_io
     if (existingOnly && !await database.exists()) {
       throw const MailStoreStorageException(MailProblemCode.unavailable);
     }

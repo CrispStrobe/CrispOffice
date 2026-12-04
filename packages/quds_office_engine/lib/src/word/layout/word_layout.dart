@@ -606,8 +606,9 @@ class LaidOutBox {
       final ink = cellBorders[edge];
       final color = resolved?.color ?? ink?.color ?? strokeColor;
       final weight = resolved?.width ?? ink?.width ?? strokeWidth;
-      if (color.isEmpty || !weight.isFinite || weight <= 0 || length <= 0)
+      if (color.isEmpty || !weight.isFinite || weight <= 0 || length <= 0) {
         continue;
+      }
       final style = resolved?.style ?? ink?.style ?? strokePattern;
       final doubleLine = WordTableDoubleBorder.forStyle(style);
       final widths = doubleLine?.components(weight);
@@ -1377,8 +1378,9 @@ class WordLayoutEngine {
     }
     if (pending != null) {
       for (final MapEntry<int, List<_NoteSlice>> entry in pending.entries) {
-        if (!_sameSlices(entry.value, _notePages[entry.key]?.slices))
+        if (!_sameSlices(entry.value, _notePages[entry.key]?.slices)) {
           return false;
+        }
       }
     }
     return true;

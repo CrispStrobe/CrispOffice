@@ -22,8 +22,9 @@ final class MailComposeRun {
     if (link != null && !isSupportedLink(link)) _invalid();
     if (colorRgb != null && (colorRgb < 0 || colorRgb > 0xffffff)) _invalid();
     if (fontSizeHalfPoints != null &&
-        (fontSizeHalfPoints < minFontSize || fontSizeHalfPoints > maxFontSize))
+        (fontSizeHalfPoints < minFontSize || fontSizeHalfPoints > maxFontSize)) {
       _invalid();
+    }
     return MailComposeRun._(
       text,
       bold,

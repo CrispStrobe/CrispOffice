@@ -6721,8 +6721,9 @@ class WordEditorController extends OfficeController {
   void insertLineBreak() {
     if (!config.allowsMutation ||
         selectedVisual != null ||
-        selectedEquation != null)
+        selectedEquation != null) {
       return;
+    }
     _coalescingNotifications(() {
       _assertSelectionCanChange();
       final text = _activeParagraph.text;

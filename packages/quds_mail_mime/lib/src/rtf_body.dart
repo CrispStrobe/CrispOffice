@@ -7,8 +7,9 @@ final _rtfCodePage = RegExp(
 extension _RtfFallback on _Reader {
   _Body withRtfFallback(_Body body) {
     final rtf = rtfBody;
-    if (rtf == null || (body.html != null && !rtfBodyIsAlternative))
+    if (rtf == null || (body.html != null && !rtfBodyIsAlternative)) {
       return body;
+    }
     final hasHtml = body.html != null;
     // The chosen HTML body retains precedence. A genuine RTF alternative
     // remains separately selectable, including when both parts are present.

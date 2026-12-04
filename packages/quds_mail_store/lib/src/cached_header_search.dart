@@ -14,10 +14,9 @@ final class MailCachedHeaderSearchCursor {
     this._mailboxScope,
     this._indexedWords,
     this._afterId, {
-    MailIndexedSearchCoverage? indexedCoverage,
-    int? indexedMatches,
-  }) : _indexedCoverage = indexedCoverage,
-       _indexedMatches = indexedMatches;
+    this._indexedCoverage,
+    this._indexedMatches,
+  });
 
   final Object _owner;
   final Object _revision;
@@ -272,8 +271,9 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
     String? match;
     if (indexedWords) {
       match = _mailFtsLiteralMatch(query);
-      if (match == null)
+      if (match == null) {
         SqliteMailRepository._fail(MailProblemCode.invalidInput);
+      }
       parsed = null;
     } else {
       try {
