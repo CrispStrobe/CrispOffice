@@ -600,8 +600,17 @@ class OfficeChartLegend {
     final preferredRowHeight = spreadsheetBottom ? size * 1.8083 : size + 3;
     rowHeight = math.min(preferredRowHeight, maxHeight / rows);
     fontSize = math.min(size, math.max(1, rowHeight - 2));
-    final totalGap = singleRowGap * (columns - 1);
-    final gap = !vertical && rows == 1 && total() + totalGap <= width
+    // A compact worksheet legend shares the spare width between the
+    // entries and the outer gutters, with a point clear at each edge.
+    final spareWidth = width - total();
+    final gap = vertical || rows != 1
+        ? 0.0
+        : spreadsheetBottom
+        ? math.min(
+            singleRowGap,
+            math.max(0.0, (spareWidth - 2) / (columns + 1)),
+          )
+        : singleRowGap * (columns - 1) <= spareWidth
         ? singleRowGap
         : 0.0;
     final offsets = <double>[

@@ -321,18 +321,25 @@ abstract final class OfficePdfVisuals {
     final cx = x + layout.cx;
     final cy = y + layout.cy;
     final radius = layout.radius;
+    final worksheet = visual.chart.spreadsheetPieLayout;
     for (final slice in layout.slices) {
       if (slice.sweep == 0) continue;
       canvas.setFillColor(slice.point.color);
-      canvas.moveTo(cx, cy);
-      canvas.lineTo(
-        cx + radius * math.cos(slice.start),
-        cy + radius * math.sin(slice.start),
-      );
-      final segments = (slice.sweep / (math.pi / 2)).ceil();
+      final startX = cx + radius * math.cos(slice.start);
+      final startY = cy + radius * math.sin(slice.start);
+      if (worksheet) {
+        canvas.moveTo(startX, startY);
+      } else {
+        canvas.moveTo(cx, cy);
+        canvas.lineTo(startX, startY);
+      }
+      const quarterTurn = math.pi / 2;
+      final segments = (slice.sweep / quarterTurn).ceil();
+      // Excel draws complete quarter arcs before the final partial arc.
+      final step = worksheet ? quarterTurn : slice.sweep / segments;
       for (var i = 0; i < segments; i++) {
-        final start = slice.start + i * slice.sweep / segments;
-        final end = slice.start + (i + 1) * slice.sweep / segments;
+        final start = slice.start + i * step;
+        final end = slice.start + math.min((i + 1) * step, slice.sweep);
         final t = 4 / 3 * math.tan((end - start) / 4);
         final sx = math.cos(start);
         final sy = math.sin(start);
@@ -347,6 +354,7 @@ abstract final class OfficePdfVisuals {
           cy + radius * ey,
         );
       }
+      if (worksheet) canvas.lineTo(cx, cy);
       canvas.closePath();
       canvas.fill();
     }

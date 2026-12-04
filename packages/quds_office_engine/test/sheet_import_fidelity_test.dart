@@ -745,6 +745,13 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
         'F',
       ]);
       expect(layout.radius, closeTo(radius, .03));
+      if (rows == 1) {
+        final first = layout.legend.first;
+        expect(
+          layout.legend[1].x - first.x - first.width,
+          closeTo(16 / 7, .001),
+        );
+      }
       if (rows == 2) {
         final x = layout.legend.take(3).map((entry) => entry.x).toList();
         expect(x[1] - x[0], closeTo(x[2] - x[1], .001));
