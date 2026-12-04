@@ -356,9 +356,21 @@ final class _ForeignCache extends Fake implements StudioMailMailboxStore {
 
 /// Real persistence and events, with cancellation held at the host boundary.
 final class _WatchProbe extends Fake
-    implements StudioMailMailboxStore, StudioMailMailboxWatchStore {
+    implements
+        StudioMailMailboxStore,
+        StudioMailMailboxWatchStore,
+        StudioMailCacheManagerStore {
   _WatchProbe(this.delegate);
-  final StudioMailMailboxStore delegate;
+  final SqliteStudioMailMailboxStore delegate;
+  @override
+  Future<MailCachePolicy> loadCachePolicy() => delegate.loadCachePolicy();
+  @override
+  Future<MailCacheUsage> loadCacheUsage() => delegate.loadCacheUsage();
+  @override
+  Future<void> saveCachePolicy(MailCachePolicy policy) =>
+      delegate.saveCachePolicy(policy);
+  @override
+  Future<int> evictCachedBodies() => delegate.evictCachedBodies();
   Completer<void>? cancelGate;
   int watches = 0;
   int emissions = 0;
@@ -392,7 +404,7 @@ final class _WatchProbe extends Fake
   Future<MailCacheCleanupReport> clearCache() => delegate.clearCache();
   @override
   Stream<MailResult<List<MailCachedMailboxSummary>>> watchViews() =>
-      (delegate as StudioMailMailboxWatchStore).watchViews();
+      delegate.watchViews();
   @override
   Stream<MailResult<MailCachedMailboxView?>> watchView(MailMailboxId mailbox) {
     watches++;
@@ -401,7 +413,7 @@ final class _WatchProbe extends Fake
     controller = StreamController<MailResult<MailCachedMailboxView?>>(
       sync: true,
       onListen: () {
-        subscription = (delegate as StudioMailMailboxWatchStore)
+        subscription = delegate
             .watchView(mailbox)
             .listen(
               (value) {
@@ -498,6 +510,19 @@ final class _Stores {
               },
             )
             as SqliteStudioMailDraftStore;
+    if (owners.isEmpty) {
+      // These scenarios control explicit reads and commits. Background
+      // downloads would race their barriers and populate the cache early.
+      final policy = await delegate.mailboxStore.loadCachePolicy();
+      await delegate.mailboxStore.saveCachePolicy(
+        MailCachePolicy(
+          maxMessages: policy.maxMessages,
+          maxBytes: policy.maxBytes,
+          retainBodies: policy.retainBodies,
+          automaticDownload: false,
+        ),
+      );
+    }
     final owner = _Owner(
       delegate,
       watchProbe: observeWatches ? _WatchProbe(delegate.mailboxStore) : null,
@@ -707,7 +732,17 @@ Future<void> _showHost(WidgetTester tester, _Harness harness) async {
     await tester.ensureVisible(_key('cloud-connect'));
     await tester.tap(_key('cloud-connect'));
   }
-  await _until(tester, () => _listReady(tester));
+  // The cache-first startup list is read-only and can be ready before the
+  // provider-backed list and its session have finished loading.
+  await _until(
+    tester,
+    () =>
+        _listReady(tester) &&
+        tester
+                .widget<MailMessageList>(find.byType(MailMessageList))
+                .onBulkAction !=
+            null,
+  );
   expect(
     harness.stores.owners,
     isNotEmpty,
@@ -724,6 +759,16 @@ Future<void> _tapMessage(WidgetTester tester, String subject) async {
   );
   await tester.ensureVisible(row);
   await tester.tap(row);
+  await tester.pump();
+}
+
+Future<void> _reloadMessage(WidgetTester tester) async {
+  final action = find.byKey(const ValueKey('studio-mail-reload-message'));
+  if (action.evaluate().isEmpty) {
+    await tester.tap(find.byKey(const ValueKey('mail-reader-more')));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(action);
   await tester.pump();
 }
 
@@ -973,36 +1018,14 @@ Future<void> _recoverUnsavedEditor(
 void main() {
   for (final kind in _providers) {
     testWidgets(
-      '${kind.name} shows cached mail while the live folder is blocked',
+      '${kind.name} retains the list and open message while a refresh is blocked',
       (tester) async {
         final harness = await _fixture(tester, kind);
         await _showHost(tester, harness);
         final provider = harness.provider!;
-        final cache = harness.stores.owners.single.mailboxStore;
-        final windows = await awaitOutboxOperation(tester, cache.listViews());
-        final window = (await awaitOutboxOperation(
-          tester,
-          cache.loadView(windows.single.mailbox.id),
-        ))!;
-        final header = window.headers.firstWhere(
-          (entry) => entry.envelope.subject == 'Message two',
-        );
-        final original = provider.message(provider.header(2).remote);
-        await awaitOutboxOperation(
-          tester,
-          cache.cacheMessage(
-            header,
-            MailMessage(
-              raw: original.raw,
-              envelope: original.envelope,
-              body: original.body,
-              attachments: original.attachments,
-              localId: header.id,
-              remoteIdentity: header.remote,
-            ),
-            lease: MailAccountSession(cache.account).begin(),
-          ),
-        );
+        await _tapMessage(tester, 'Message two');
+        await _until(tester, () => _listReady(tester));
+        final original = _readMessage(tester);
         final bodyReads = provider.bodyReads;
         final headerReads = provider.headerReads;
         final gate = Completer<void>();
@@ -1012,40 +1035,20 @@ void main() {
         });
         await tester.tap(find.byTooltip(_strings.refresh));
         await _until(tester, () => provider.headerReads > headerReads);
-        await _until(
-          tester,
-          () => find.text('Message two').evaluate().isNotEmpty,
-        );
-        final cachedList = tester.widget<MailMessageList>(
+
+        final list = tester.widget<MailMessageList>(
           find.byType(MailMessageList),
         );
-        expect(cachedList.onBulkAction, isNull);
-        cachedList.onOpen(
-          cachedList.items
-              .firstWhere((entry) => entry.subject == 'Message two')
-              .id,
-        );
-        await _until(
-          tester,
-          () => find.byType(MailMessageView).evaluate().isNotEmpty,
-        );
-        expect(_readMessage(tester).body.plainText, contains('Body version 1'));
-        expect(gate.isCompleted, isFalse);
+        expect(list.items.map((row) => row.subject), [
+          'Message two',
+          'Message one',
+        ]);
+        expect(_readMessage(tester), same(original));
         expect(provider.bodyReads, bodyReads);
 
         gate.complete();
-        await tester.pump();
-        expect(find.byType(MailMessageView), findsOneWidget);
-        await tester.tap(_key('studio-mail-refresh-cache-back'));
-        await _until(
-          tester,
-          () =>
-              _listReady(tester) &&
-              tester
-                      .widget<MailMessageList>(find.byType(MailMessageList))
-                      .onBulkAction !=
-                  null,
-        );
+        await _until(tester, () => _listReady(tester));
+        expect(_readMessage(tester), same(original));
         await _disconnect(tester, harness);
         expect(tester.takeException(), isNull);
       },
@@ -1483,7 +1486,7 @@ void main() {
     );
 
     testWidgets(
-      '${kind.name} awaits repository cancellation before refresh and owner close',
+      '${kind.name} drains the repository watch before replacing it or closing its owner',
       (tester) async {
         final harness = await _fixture(tester, kind);
         harness.stores.observeWatches = true;
@@ -1495,7 +1498,8 @@ void main() {
         final before = harness.provider!.headerReads;
         await tester.tap(find.byTooltip(_strings.refresh));
         await _until(tester, () => probe.cancellations == 1);
-        expect(harness.provider!.headerReads, before);
+        expect(harness.provider!.headerReads, before + 1);
+        expect(probe.watches, 1);
         expect(probe.completedCancellations, 0);
         expect(owner.closed, isFalse);
         gate.complete();
@@ -1609,7 +1613,7 @@ void main() {
           harness.provider!
             ..bodyVersion = 2
             ..messageMismatch = mismatch;
-          await _tapMessage(tester, 'Message two');
+          await _reloadMessage(tester);
           await _until(tester, () => _listReady(tester));
           expect(
             _readMessage(tester).raw.copyBytes(),
@@ -1637,9 +1641,17 @@ void main() {
         await _tapMessage(tester, 'Message two');
         await _until(tester, () => _listReady(tester));
         final original = _readMessage(tester).raw.copyBytes();
-        harness.provider!.bodyVersion = 2;
-        harness.stores.failNextCommit = true;
+        // A normal reopen reads locally even when the server has a new body.
+        final provider = harness.provider!;
+        final bodyReads = provider.bodyReads;
+        provider.bodyVersion = 2;
         await _tapMessage(tester, 'Message two');
+        await _until(tester, () => _listReady(tester));
+        expect(_readMessage(tester).raw.copyBytes(), original);
+        expect(provider.bodyReads, bodyReads);
+
+        harness.stores.failNextCommit = true;
+        await _reloadMessage(tester);
         await _until(tester, () => _listReady(tester));
         expect(_readMessage(tester).body.plainText, contains('Body version 2'));
         expect(find.text(_strings.mailCacheSaveFailed), findsOneWidget);
@@ -1739,12 +1751,12 @@ void main() {
         await _refresh(tester, harness);
         expect(find.text(_strings.mailCacheSaveFailed), findsNothing);
         harness.stores.failNextCommit = true;
-        await _tapMessage(tester, 'Message two');
+        await _reloadMessage(tester);
         await _until(tester, () => _listReady(tester));
         expect(find.text(_strings.mailCacheSaveFailed), findsOneWidget);
         await _refresh(tester, harness);
         expect(find.text(_strings.mailCacheSaveFailed), findsOneWidget);
-        await _tapMessage(tester, 'Message two');
+        await _reloadMessage(tester);
         await _until(tester, () => _listReady(tester));
         expect(find.text(_strings.mailCacheSaveFailed), findsNothing);
         expect(tester.takeException(), isNull);

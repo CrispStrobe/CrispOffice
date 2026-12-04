@@ -283,6 +283,11 @@ extension StudioMailFeedback on StudioStrings {
     'Der Ordner konnte nicht aktualisiert werden. Die zuletzt geladenen E-Mails werden angezeigt.',
     'تعذر تحديث هذا المجلد. تُعرض آخر الرسائل التي تم تحميلها.',
   );
+  String get mailReloadMessage => _mailText(
+    'Reload message from server',
+    'Nachricht erneut vom Server laden',
+    'أعد تحميل الرسالة من الخادم',
+  );
   String get mailMessageFailed => _mailText(
     'Could not open the complete message safely. Refresh the mailbox and try again.',
     'Die vollständige Nachricht konnte nicht sicher geöffnet werden. Das Postfach aktualisieren und erneut versuchen.',
