@@ -4948,7 +4948,7 @@ void main() {
     }
   });
 
-  test('fixed Calibri row heights project with a saved worksheet view', () {
+  test('fixed Calibri row heights project from imported grid dimensions', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
@@ -4959,7 +4959,11 @@ void main() {
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
     const fixedHeights = [11.75, 15.85, 15.90, 20.25, 32.0, 55.5, 113.25];
-    for (final hasView in [false, true]) {
+    for (final (hasView, hasPageSetup) in [
+      (false, true),
+      (true, true),
+      (false, false),
+    ]) {
       final sheet = SmlWorksheet(name: 'Fixed sizes', sheetId: 1)
         ..pageSetup = SmlPageSetup(paperSize: 9)
         ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
@@ -4969,19 +4973,30 @@ void main() {
         sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(height));
       }
       sheet.cell(SmlCellRef(0, fixedHeights.length)).value = 'X';
-      final book = SheetDeserializer().readBytes(
-        SheetSerializer().writeBytes(
-          SmlWorkbook(sheets: [sheet], styles: styles),
-        ),
+      final source = SheetSerializer().write(
+        SmlWorkbook(sheets: [sheet], styles: styles),
       );
+      if (!hasPageSetup) {
+        final part = source.getPart('/xl/worksheets/sheet1.xml')!;
+        part.writeText(
+          part.readText().replaceFirst(RegExp(r'<pageSetup\b[^>]*/>'), ''),
+        );
+      }
+      final book = SheetDeserializer().readBytes(source.save());
       expect(book.firstSheet.hasImportedWorksheetView, hasView);
+      expect(
+        book.firstSheet.pageSetup!.importedWithoutPageSetup,
+        !hasPageSetup,
+      );
       final marks = PdfFile.open(
         OfficePrint.workbook(book),
       ).displayList(0).runs.where((run) => run.text == 'X').toList();
       expect(marks, hasLength(fixedHeights.length + 1));
-      final expected = hasView
-          ? [11, 14, 15, 19, 29, 51, 105]
-          : [11, 15, 15, 20, 32, 55, 113];
+      final expected = switch ((hasView, hasPageSetup)) {
+        (true, _) => [11, 14, 15, 19, 29, 51, 105],
+        (false, true) => [11, 15, 15, 20, 32, 55, 113],
+        (false, false) => [14, 19, 19, 25, 40, 69, 141],
+      };
       expect(
         List.generate(
           fixedHeights.length,

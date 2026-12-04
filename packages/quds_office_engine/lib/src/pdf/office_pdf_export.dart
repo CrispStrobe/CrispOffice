@@ -3185,6 +3185,13 @@ abstract final class OfficePdfExport {
         !fit &&
         fixedPrintPercent == 100 &&
         !sheet.importedDefaultRowHeightIsCustom;
+    final viewlessCalibriHeightCache =
+        nativeCalibriPrintRows &&
+        book.package != null &&
+        setup.importedWithoutPageSetup &&
+        !sheet.hasImportedWorksheetView &&
+        sheet.nativeBaseColumnWidth == null &&
+        sheet.nativeDefaultColumnWidth == null;
     final shortCalibriNativeRows = <int>{};
     // Some writers cache single-line heights at quarter-point intervals.
     // The 14-point title's cache distinguishes this layout from 15.75-point
@@ -3657,13 +3664,17 @@ abstract final class OfficePdfExport {
         }
       }
       if (nativeCalibriPrintRows &&
-          sheet.hasImportedWorksheetView &&
+          (sheet.hasImportedWorksheetView || viewlessCalibriHeightCache) &&
           explicitHeight &&
           !automaticHeight) {
-        // Excel retains the worksheet height with a saved view. It rounds
-        // to quarter points, projects the 15-point grid at a 14-point pitch,
-        // then truncates with a tenth-point allowance.
-        final quarterPoints = (_sheetPxToPt(pixels) * 4 + 1e-9).round();
+        // With no saved view or base column dimensions, Excel recovers fixed
+        // heights from the screen grid. A saved view already uses points.
+        final height = viewlessCalibriHeightCache
+            ? pixels
+            : _sheetPxToPt(pixels);
+        // Excel rounds to quarter points, projects the 15-point grid at a
+        // 14-point pitch, then truncates with a tenth-point allowance.
+        final quarterPoints = (height * 4 + 1e-9).round();
         return ((quarterPoints * 7 + 3) ~/ 30).toDouble();
       }
       final projectCachedHeight =
