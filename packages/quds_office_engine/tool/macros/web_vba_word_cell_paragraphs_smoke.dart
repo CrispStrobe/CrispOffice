@@ -156,8 +156,42 @@ Object _coreMetadata(String source) {
   return _xml(root);
 }
 
+String _storyXmlWithoutRedundantNamespaces(String source) {
+  final document = XmlDocument.parse(source);
+  void visit(XmlElement element, Map<String, String> inherited) {
+    final namespaces = {...inherited};
+    element.attributes.removeWhere((attribute) {
+      final String? prefix = switch (attribute.qualifiedName) {
+        'xmlns' => '',
+        _ when attribute.prefix == 'xmlns' => attribute.localName,
+        _ => null,
+      };
+      if (prefix == null) return false;
+      if (inherited[prefix] == attribute.value) return true;
+      namespaces[prefix] = attribute.value;
+      return false;
+    });
+    for (final child in element.childElements) {
+      visit(child, namespaces);
+    }
+  }
+
+  visit(document.root!, const {});
+  return document.toXmlString();
+}
+
+Object _untouchedPart(PackagePart part) {
+  if (part.uri == '/docProps/core.xml') return _coreMetadata(part.readText());
+  return switch (part.contentType) {
+    OfficeContentTypes.wordHeader || OfficeContentTypes.wordFooter =>
+      _storyXmlWithoutRedundantNamespaces(part.readText()),
+    _ => base64Encode(part.readBytes()),
+  };
+}
+
 /// Independently snapshots unselected paragraphs, cells, table geometry,
-/// headers and opaque parts using expanded XML names, not serializer spacing.
+/// headers and opaque parts. Header and footer snapshots ignore repeated
+/// namespace declarations only when the inherited binding is identical.
 /// Only the first [selectedCellCount] cells may have their contents changed.
 String wordCellParagraphUntouched(
   Uint8List bytes, {
@@ -181,9 +215,7 @@ String wordCellParagraphUntouched(
     'parts': {
       for (final part in package.parts)
         if (part.uri != '/word/document.xml')
-          part.uri: part.uri == '/docProps/core.xml'
-              ? _coreMetadata(package.getPart(part.uri)!.readText())
-              : base64Encode(package.getPart(part.uri)!.readBytes()),
+          part.uri: _untouchedPart(package.getPart(part.uri)!),
     },
   });
 }
