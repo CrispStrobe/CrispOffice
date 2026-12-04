@@ -4149,7 +4149,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
-  Future<void> _openIndexedSearch() async {
+  Future<void> _openIndexedSearch({String initialQuery = ''}) async {
     final provider = _provider;
     final session = _session;
     final store = _mailboxCapture?.store;
@@ -4173,6 +4173,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           store: store as StudioMailIndexedSearchStore,
           currentMailbox: mailbox.id,
           isCurrent: current,
+          initialQuery: initialQuery,
         ),
       );
     } finally {
@@ -5865,6 +5866,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             key: _messageListKey,
             fetchStatus: _fetchActivity,
             searchFolderLabel: widget.strings.mailServerSearch,
+            searchSavedLabel: widget.strings.mailIndexedSearch,
+            onSearchSaved:
+                !_blocked &&
+                    _mailboxCapture?.store is StudioMailIndexedSearchStore
+                ? (query) => unawaited(_openIndexedSearch(initialQuery: query))
+                : null,
             onSearchFolder: canSearchFolder
                 ? (query) => unawaited(_openServerSearch(initialQuery: query))
                 : null,

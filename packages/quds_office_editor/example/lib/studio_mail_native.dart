@@ -4232,7 +4232,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
   });
 
-  Future<void> _openIndexedSearch() async {
+  Future<void> _openIndexedSearch({String initialQuery = ''}) async {
     final client = _client;
     final store = _mailboxCapture?.store;
     final path = _mailbox?.path;
@@ -4257,6 +4257,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           store: store as StudioMailIndexedSearchStore,
           currentMailbox: MailMailboxId(path, account: store.account),
           isCurrent: current,
+          initialQuery: initialQuery,
         ),
       );
     } finally {
@@ -8753,6 +8754,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       scopeId: '$_sessionGeneration:${_mailbox?.path}',
       fetchStatus: _fetchActivity,
       idleFooter: _offlineStatus(),
+      searchSavedLabel: widget.strings.mailIndexedSearch,
+      onSearchSaved:
+          !_busy &&
+              !_dialogOpen &&
+              _mailboxCapture?.store is StudioMailIndexedSearchStore
+          ? (query) => unawaited(_openIndexedSearch(initialQuery: query))
+          : null,
       folderTotal: total != null && total >= _messages.length ? total : null,
       selectionScopeId: '$mailboxGeneration',
       bulkStatus: _bulkStatus(),

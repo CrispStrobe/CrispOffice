@@ -6,7 +6,9 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_mail_cached_search_strings.dart';
 import 'studio_mail_cached_strings.dart';
+import 'studio_mail_indexed_search_dialog.dart';
 import 'studio_mail_draft_store.dart';
 import 'studio_mail_flag_journal.dart';
 import 'studio_mail_journal_dialog.dart';
@@ -696,6 +698,29 @@ class _StudioMailCachedMailDialogState
     Navigator.of(context).pop();
   }
 
+  Future<void> _openIndexedSearch(String query) async {
+    final store = _store;
+    final mailbox = _selectedMailbox;
+    if (!_current ||
+        _busy ||
+        store is! StudioMailIndexedSearchStore ||
+        mailbox == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => StudioMailIndexedSearchDialog(
+        strings: widget.strings,
+        store: store as StudioMailIndexedSearchStore,
+        currentMailbox: mailbox,
+        isCurrent: () =>
+            _current && identical(store, _store) && mailbox == _selectedMailbox,
+        initialQuery: query,
+      ),
+    );
+  }
+
   Widget _messages() => MailMessageList(
     key: _listKey,
     scopeId:
@@ -703,6 +728,10 @@ class _StudioMailCachedMailDialogState
     strings: widget.strings.mailMessageListStrings,
     selectedId: _selected?.id.value,
     busy: _busy || !_current,
+    searchSavedLabel: widget.strings.mailIndexedSearch,
+    onSearchSaved: _current && !_busy && _store is StudioMailIndexedSearchStore
+        ? (query) => unawaited(_openIndexedSearch(query))
+        : null,
     items: [
       for (final header in _headers)
         MailMessageListItem(

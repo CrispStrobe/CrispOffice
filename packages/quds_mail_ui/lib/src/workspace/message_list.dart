@@ -295,6 +295,8 @@ class MailMessageList extends StatefulWidget {
     this.onLoadMore,
     this.onSearchFolder,
     this.searchFolderLabel,
+    this.onSearchSaved,
+    this.searchSavedLabel,
     this.autoLoadMore = false,
     this.fetchStatus,
     this.idleFooter,
@@ -352,6 +354,11 @@ class MailMessageList extends StatefulWidget {
   /// Submit the typed text to the host's whole-folder search.
   final ValueChanged<String>? onSearchFolder;
   final String? searchFolderLabel;
+
+  /// Searches the local index for this folder. When a server search is
+  /// available, this remains a separate action.
+  final ValueChanged<String>? onSearchSaved;
+  final String? searchSavedLabel;
 
   /// Request one next page when an unfiltered list approaches its end.
   final bool autoLoadMore;
@@ -1199,9 +1206,17 @@ class _MailMessageListState extends State<MailMessageList> {
     if (projection.conversations.isNotEmpty) {
       _itemExtent += scaler.scale(11) * 1.3 + 6;
     }
-    final folderSearch = widget.onSearchFolder;
+    final savedSearch = widget.onSearchSaved;
+    final folderSearch = widget.onSearchFolder ?? savedSearch;
+    final folderSearchLabel = widget.onSearchFolder == null
+        ? widget.searchSavedLabel
+        : widget.searchFolderLabel;
     final searchText = _query.text.trim();
     final canSearchFolder = folderSearch != null && searchText.isNotEmpty;
+    final showSavedSearch =
+        widget.onSearchFolder != null &&
+        savedSearch != null &&
+        searchText.isNotEmpty;
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1214,6 +1229,9 @@ class _MailMessageListState extends State<MailMessageList> {
                   key: const ValueKey('mail-list-search'),
                   controller: _query,
                   onChanged: (_) => _filterChanged(_compileQuery),
+                  textInputAction: folderSearch == null
+                      ? null
+                      : TextInputAction.search,
                   onSubmitted: folderSearch == null
                       ? null
                       : (value) {
@@ -1229,7 +1247,7 @@ class _MailMessageListState extends State<MailMessageList> {
                     ),
                     prefixIcon: canSearchFolder
                         ? IconButton(
-                            tooltip: widget.searchFolderLabel,
+                            tooltip: folderSearchLabel,
                             visualDensity: VisualDensity.compact,
                             onPressed: () => folderSearch(searchText),
                             icon: const Icon(Icons.manage_search, size: 18),
@@ -1270,6 +1288,14 @@ class _MailMessageListState extends State<MailMessageList> {
                 selectedIcon: const Icon(Icons.filter_alt, size: 18),
                 onPressed: () => setState(() => _filtersOpen = !_filtersOpen),
               ),
+              if (showSavedSearch)
+                IconButton(
+                  key: const ValueKey('mail-list-search-saved'),
+                  tooltip: widget.searchSavedLabel,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.offline_bolt_outlined, size: 18),
+                  onPressed: () => savedSearch(searchText),
+                ),
               IconButton(
                 key: const ValueKey('mail-list-search-help'),
                 tooltip: strings.searchHelp,
@@ -1517,10 +1543,10 @@ class _MailMessageListState extends State<MailMessageList> {
                                     textAlign: TextAlign.center,
                                   ),
                                   if (canSearchFolder &&
-                                      widget.searchFolderLabel != null)
+                                      folderSearchLabel != null)
                                     TextButton(
                                       onPressed: () => folderSearch(searchText),
-                                      child: Text(widget.searchFolderLabel!),
+                                      child: Text(folderSearchLabel),
                                     ),
                                 ],
                               ),

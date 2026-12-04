@@ -839,6 +839,20 @@ void main() {
       tester,
       () => _key('studio-mail-indexed-query').evaluate().isEmpty,
     );
+
+    await tester.enterText(_key('mail-list-search'), 'indexed atlas');
+    await tester.pump();
+    expect(result, findsNothing);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _until(tester, () => result.evaluate().isNotEmpty);
+    expect(
+      tester
+          .widget<DropdownButton<bool>>(_key('studio-mail-indexed-scope'))
+          .value,
+      isTrue,
+    );
+    expect(provider.headerReads, headerReads);
+    expect(provider.bodyReads, 0);
   });
 
   testWidgets('a queued cloud download continues after closing Offline Mail', (

@@ -22,12 +22,14 @@ class StudioMailIndexedSearchDialog extends StatefulWidget {
     required this.store,
     required this.currentMailbox,
     required this.isCurrent,
+    this.initialQuery = '',
   });
 
   final StudioStrings strings;
   final StudioMailIndexedSearchStore store;
   final MailMailboxId currentMailbox;
   final bool Function() isCurrent;
+  final String initialQuery;
 
   @override
   State<StudioMailIndexedSearchDialog> createState() =>
@@ -38,19 +40,32 @@ class _StudioMailIndexedSearchDialogState
     extends State<StudioMailIndexedSearchDialog> {
   static const _pageSize = 50;
   static const _resultLimit = 1000;
-  final _query = TextEditingController();
+  late final TextEditingController _query;
   List<MailCachedHeaderSearchHit> _hits = const [];
   MailCachedHeaderSearchPage? _page;
   MailCachedHeaderSearchHit? _selected;
   MailReaderController? _reader;
   String? _error;
-  bool _folderOnly = false;
+  late bool _folderOnly;
   bool _searching = false;
   bool _reading = false;
   int _revision = 0;
   int _readRevision = 0;
 
   bool get _current => mounted && widget.isCurrent();
+
+  @override
+  void initState() {
+    super.initState();
+    final initialQuery = widget.initialQuery.trim();
+    _query = TextEditingController(text: initialQuery);
+    _folderOnly = initialQuery.isNotEmpty;
+    if (_folderOnly) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_current && _query.text == initialQuery) unawaited(_search());
+      });
+    }
+  }
 
   void _retireReader() {
     final previous = _reader;

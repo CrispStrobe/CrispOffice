@@ -1046,6 +1046,31 @@ void main() {
         find.byType(MailMessageView),
       );
       expect(reader.controller.decodedText, contains('Local content'));
+
+      await tester.enterText(
+        find.byKey(const ValueKey('mail-list-search')),
+        'available offline',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      final hit = find.byKey(
+        ValueKey(('studio-mail-indexed-hit', view.headers.first.id.value)),
+      );
+      for (var i = 0; i < 100 && hit.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(hit, findsOneWidget);
+      expect(
+        tester
+            .widget<DropdownButton<bool>>(
+              find.byKey(const ValueKey('studio-mail-indexed-scope')),
+            )
+            .value,
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(hit, findsNothing);
+
       await _tap(tester, _close);
       final check = await awaitOutboxOperation(tester, fixture.openLoaded());
       expect(await awaitOutboxOperation(tester, check.load()), isNull);

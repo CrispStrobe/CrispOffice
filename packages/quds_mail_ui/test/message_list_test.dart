@@ -170,6 +170,38 @@ String _compactArabicError(MailHeaderSearchError _) =>
     'استخدم 32 عاملًا صريحًا كحد أقصى.';
 
 void main() {
+  testWidgets('keeps Exchange submission and saved index search distinct', (
+    tester,
+  ) async {
+    final serverQueries = <String>[];
+    final savedQueries = <String>[];
+    await tester.pumpWidget(
+      _app(
+        MailMessageList(
+          items: _items,
+          strings: _strings,
+          onOpen: (_) {},
+          onSearchFolder: serverQueries.add,
+          searchFolderLabel: 'Search on server',
+          onSearchSaved: savedQueries.add,
+          searchSavedLabel: 'Search indexed mail',
+        ),
+      ),
+    );
+    final field = find.byKey(const ValueKey('mail-list-search'));
+    await tester.enterText(field, '  logo  ');
+    await tester.pump();
+    expect(serverQueries, isEmpty);
+    expect(savedQueries, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('mail-list-search-saved')));
+    expect(savedQueries, ['logo']);
+    expect(serverQueries, isEmpty);
+    await tester.tap(field);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    expect(serverQueries, ['logo']);
+    expect(savedQueries, ['logo']);
+  });
+
   test('row collection is immutable and identities cannot alias', () {
     final source = [..._items];
     final list = _list(items: source);

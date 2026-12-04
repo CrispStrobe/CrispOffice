@@ -6,7 +6,9 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 
+import 'studio_mail_cached_search_strings.dart';
 import 'studio_mail_cached_strings.dart';
+import 'studio_mail_indexed_search_dialog.dart';
 import 'studio_mail_mailbox_store.dart';
 import 'studio_mail_message_view.dart';
 import 'studio_mail_reader_labels.dart';
@@ -98,6 +100,28 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
     }
   }
 
+  Future<void> _openIndexedSearch(String query) async {
+    final store = widget.store;
+    final mailbox = widget.mailbox;
+    if (store is! StudioMailIndexedSearchStore ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => StudioMailIndexedSearchDialog(
+        strings: widget.strings,
+        store: store as StudioMailIndexedSearchStore,
+        currentMailbox: mailbox,
+        isCurrent: () =>
+            mounted &&
+            identical(store, widget.store) &&
+            mailbox == widget.mailbox,
+        initialQuery: query,
+      ),
+    );
+  }
+
   void _closeReader() {
     _readEpoch++;
     final previous = _reader;
@@ -171,12 +195,8 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
                 sender: header.envelope.from
                     .map((address) => address.displayName ?? address.address)
                     .join(', '),
-                to: header.envelope.to
-                    .map((address) => address.address)
-                    .join(', '),
-                cc: header.envelope.cc
-                    .map((address) => address.address)
-                    .join(', '),
+                to: header.envelope.to.map(_searchAddress).join(', '),
+                cc: header.envelope.cc.map(_searchAddress).join(', '),
                 date: header.envelope.sentAt,
                 dateLabel: studioMailListDate(
                   header.envelope.sentAt,
@@ -190,6 +210,10 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
           folderTotal: _total,
           fetchStatus: widget.fetchStatus,
           selectedId: _selected,
+          searchSavedLabel: strings.mailIndexedSearch,
+          onSearchSaved: widget.store is StudioMailIndexedSearchStore
+              ? (query) => unawaited(_openIndexedSearch(query))
+              : null,
           strings: strings.mailMessageListStrings,
           onOpen: (id) => unawaited(_open(id)),
         );
@@ -236,3 +260,8 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
     );
   }
 }
+
+String _searchAddress(MailAddress address) =>
+    address.displayName?.isNotEmpty == true
+    ? '${address.displayName} <${address.address}>'
+    : address.address;
