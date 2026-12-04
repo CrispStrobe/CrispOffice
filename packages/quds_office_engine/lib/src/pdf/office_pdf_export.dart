@@ -6772,7 +6772,8 @@ abstract final class OfficePdfExport {
                               merge == null) &&
                       (align == _TextAlign.auto || align == _TextAlign.left) &&
                       family == 'calibri' &&
-                      stored.fontSize == 11 &&
+                      (stored.fontSize == 11 ||
+                          (merge != null && stored.fontSize == 9)) &&
                       sheet.rowHeights.containsKey(r) &&
                       !sheet.hasImportedAutomaticRowHeight(r);
                   final native =

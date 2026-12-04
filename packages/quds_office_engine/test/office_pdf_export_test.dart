@@ -9275,8 +9275,10 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    final metrics = FontMetrics(font: face, fontSizePoints: 11);
-    final printDigit = metrics.characterWidth(0x30).round();
+    final printDigit = FontMetrics(
+      font: face,
+      fontSizePoints: 11,
+    ).characterWidth(0x30).round();
     final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
       ..pageSetup = (SmlPageSetup()..importedWithoutPageSetup = true)
       ..hasImportedWorksheetView = true
@@ -9306,23 +9308,26 @@ void main() {
           hasView ? 14.95 : 15,
         );
       imported.pageSetup!.importedWithoutPageSetup = true;
-      for (final (merged, styleIndex, label) in [
-        (false, 0, 'One last word'),
+      for (final (merged, styleIndex, size, label) in [
+        (false, 0, 11.0, 'One last word'),
         if (hasView) ...[
-          (false, 1, 'One last word'),
-          (false, 1, 'Change −100 EUR'),
+          (false, 1, 11.0, 'One last word'),
+          (false, 1, 11.0, 'Change −100 EUR'),
         ],
-        (true, 0, 'One last word'),
+        (true, 0, 11.0, 'One last word'),
+        (true, 0, 9.0, 'One last word'),
       ]) {
         imported.cellA1('A1')
           ..styleIndex = styleIndex
+          ..fontSize = size
           ..value = label;
+        final metrics = FontMetrics(font: face, fontSizePoints: size);
         final labelWidth = label.runes.fold<int>(
           0,
           (width, cp) => width + metrics.characterWidth(cp).round(),
         );
         const secondColumnWidth = 24;
-        if (merged) {
+        if (merged && imported.merges.isEmpty) {
           imported.merges.add(SmlMerge.parse('A1:B1'));
           imported.importColumnWidth(1, secondColumnWidth / printDigit);
         }
@@ -9338,7 +9343,7 @@ void main() {
             baselines,
             hasLength(expected),
             reason:
-                'Worksheet view: $hasView, merged: $merged, style: $styleIndex, clearance: $padding',
+                'Worksheet view: $hasView, merged: $merged, style: $styleIndex, font size: $size, clearance: $padding',
           );
         }
       }
