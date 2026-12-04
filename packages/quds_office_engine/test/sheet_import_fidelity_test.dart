@@ -568,6 +568,37 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
     )!;
     expect(signedInsets.bottom, closeTo(40.146, .001));
 
+    OfficeLineLegendLayout legend(ChartDisplay display) =>
+        OfficeLineLegendLayout(
+          line,
+          display,
+          width: 420,
+          height: 230,
+          measure: (_, _, _, _) => 30,
+        );
+    final overlayLegend = legend(display.copy()..legendSize = 10);
+    final firstLegendBaseline =
+        -overlayLegend.grid.height -
+        overlayLegend.bottomInset +
+        overlayLegend.grid.fontSize +
+        1;
+    expect(
+      firstLegendBaseline - overlayLegend.categoryTitleBaselineFromBottom!,
+      closeTo(27, .01),
+    );
+    expect(
+      legend(
+        display.copy()..categoryTitleOverlay = false,
+      ).categoryTitleBaselineFromBottom,
+      isNull,
+    );
+    expect(
+      legend(
+        display.copy()..showLegend = false,
+      ).categoryTitleBaselineFromBottom,
+      isNull,
+    );
+
     visual.title = 'Updated line chart';
     final reopened = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(workbook),

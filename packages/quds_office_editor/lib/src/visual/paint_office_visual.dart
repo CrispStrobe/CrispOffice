@@ -790,16 +790,19 @@ abstract final class PaintOfficeVisual {
           fontSize: axisSize,
         );
       }
+      final overlayBaseline = legendLayout.categoryTitleBaselineFromBottom;
       _label(
         canvas,
         Rect.fromLTWH(
           plot.left,
-          plot.bottom +
-              (insets == null
-                  ? 12
-                  : chart.labelsAtZero && signed
-                  ? 2.5
-                  : 22.5),
+          overlayBaseline != null
+              ? rect.bottom + overlayBaseline - 9
+              : plot.bottom +
+                    (insets == null
+                        ? 12
+                        : chart.labelsAtZero && signed
+                        ? 2.5
+                        : 22.5),
           plot.width,
           12,
         ),

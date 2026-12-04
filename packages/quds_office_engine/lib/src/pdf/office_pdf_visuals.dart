@@ -609,6 +609,7 @@ abstract final class OfficePdfVisuals {
         );
       }
       final title = visual.chart.categoryTitle;
+      final overlayBaseline = legendLayout.categoryTitleBaselineFromBottom;
       chartText(
         title,
         left +
@@ -618,12 +619,14 @@ abstract final class OfficePdfVisuals {
                         : (measure?.call(title, axisSize, true, axisFamily) ??
                               axisWidth(title)))) /
                 2,
-        bottom +
-            (insets == null
-                ? 21
-                : chart.labelsAtZero && signed
-                ? 11.5
-                : 31.5),
+        overlayBaseline != null
+            ? y + h + overlayBaseline
+            : bottom +
+                  (insets == null
+                      ? 21
+                      : chart.labelsAtZero && signed
+                      ? 11.5
+                      : 31.5),
         insets == null ? 7 : axisSize,
         '444444',
         insets != null,

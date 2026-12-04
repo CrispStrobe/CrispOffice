@@ -926,11 +926,23 @@ class OfficeLineLegendLayout {
       measure: measure,
       keyWidth: worksheet ? size * 3.76 : 22,
     );
+    // The title above a bottom legend stays with that legend as category
+    // labels move between the bottom of the plot and the zero crossing.
+    categoryTitleBaselineFromBottom =
+        worksheet &&
+            display.categoryTitle.isNotEmpty &&
+            display.categoryTitleOverlay != false &&
+            grid.entries.isNotEmpty
+        ? -grid.height - bottomInset - 1.6 * grid.fontSize
+        : null;
   }
 
   final bool worksheet;
   final double size;
   late final OfficeChartLegend grid;
+
+  /// Baseline relative to the chart bottom for an overlaid category title.
+  late final double? categoryTitleBaselineFromBottom;
 
   double get leftInset => worksheet ? size * 2.215 : 12;
   double get bottomInset => worksheet ? size : 5;
