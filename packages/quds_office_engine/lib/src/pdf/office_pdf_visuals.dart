@@ -42,6 +42,7 @@ abstract final class OfficePdfVisuals {
     ChartTextMeasure? measureChartText,
     PdfChartText? drawChartText,
     String? axisLocale,
+    ({double x, double y})? worksheetMarkerOrigin,
   }) {
     switch (visual.kind) {
       case OfficeVisualKind.picture:
@@ -86,6 +87,7 @@ abstract final class OfficePdfVisuals {
           images,
           nextImageName,
           axisLocale,
+          worksheetMarkerOrigin,
         );
       case OfficeVisualKind.diagramProcess:
         _process(canvas, x, y, width, height, visual, drawText);
@@ -418,6 +420,7 @@ abstract final class OfficePdfVisuals {
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
     String? axisLocale,
+    ({double x, double y})? worksheetMarkerOrigin,
   ) {
     final imported = visual.importedLineChart;
     if (imported != null && w >= 90 && h >= 70) {
@@ -435,6 +438,7 @@ abstract final class OfficePdfVisuals {
         images,
         nextImageName,
         axisLocale,
+        worksheetMarkerOrigin,
       );
       return;
     }
@@ -478,6 +482,7 @@ abstract final class OfficePdfVisuals {
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
     String? axisLocale,
+    ({double x, double y})? worksheetMarkerOrigin,
   ) {
     canvas.fillRect(x, y, w, h, 'FFFFFF');
     _chartBorder(
@@ -712,15 +717,16 @@ abstract final class OfficePdfVisuals {
           canvas.fill();
         } else {
           final side = diameter + 2;
-          // Worksheet marker artwork is registered half a sample above
-          // the vector series line in the native print coordinate system.
-          canvas.drawImage(
-            image,
-            px - side / 2,
-            py - side / 2 - .5,
-            side,
-            side,
-          );
+          final origin = worksheetMarkerOrigin;
+          // On the unscaled native grid the bitmap lands on whole printer
+          // points. Keep the half-sample offset from the vector line.
+          final left = origin == null
+              ? px - side / 2
+              : (origin.x + px - side / 2 - .5).roundToDouble() - origin.x;
+          final top = origin == null
+              ? py - side / 2 - .5
+              : (origin.y + py - side / 2 - .5).roundToDouble() - origin.y;
+          canvas.drawImage(image, left, top, side, side);
         }
       }
     }

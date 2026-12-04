@@ -7302,9 +7302,24 @@ abstract final class OfficePdfExport {
         for (final SmlDrawing drawing in sheet.drawings) {
           final native = nativeDrawings[drawing];
           if (native != null) {
-            // Fitted chart frames start one unscaled point before the
-            // printed cell grid. Extend the drawing clip to that edge.
-            final inset = projectScaledChartAnchors && drawing.visual.isChart
+            // These native line charts use the drawing margin before the
+            // inner Calibri cell grid, including on continuation bands.
+            final nativeLineOrigin =
+                promotesCalibriScreenGrid &&
+                nativeClipPaperHeight != null &&
+                area == null &&
+                !rtl &&
+                !showHeadings &&
+                !setup.centerHorizontally &&
+                !setup.centerVertically &&
+                drawing.visual.importedLineChart?.usesWorksheetLayout(
+                      drawing.visual.chart,
+                    ) ==
+                    true;
+            // The drawing clip follows the native chart margin.
+            final inset =
+                nativeLineOrigin ||
+                    projectScaledChartAnchors && drawing.visual.isChart
                 ? scale
                 : 0.0;
             // Fixed-scale native pictures start at the page margin snapped
@@ -7376,6 +7391,7 @@ abstract final class OfficePdfExport {
               drawChartText: sink.drawChartText,
               nextImageName: sink.nextImageName,
               axisLocale: book.formulaLocale,
+              worksheetMarkerOrigin: nativeLineOrigin ? (x: x, y: y) : null,
             );
             sink.canvas.restore();
             continue;

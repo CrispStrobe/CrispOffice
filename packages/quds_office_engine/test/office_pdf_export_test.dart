@@ -715,6 +715,61 @@ void main() {
     expect(PdfFile.open(bytes).displayList(0).error, isNull);
   });
 
+  test('unscaled native line chart markers snap to printer points', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf xfId="0" fontId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Charts', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(paperSize: 9)
+        ..importedWithoutPageSetup = true)
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95);
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 0,
+        row: 0,
+        offsetY: 3.5,
+        importedEndMarker: (col: 7, row: 12, colEmu: 0, rowEmu: 0),
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.chartLine,
+          importedLineChart: OfficeLineChart(
+            categories: const ['April', 'May'],
+            series: [
+              ChartSeries(
+                name: 'Values',
+                points: [
+                  ChartPoint(label: 'April', value: 30, x: 0),
+                  ChartPoint(label: 'May', value: 47, x: 1),
+                ],
+              ),
+            ],
+            connectGaps: false,
+            spreadsheetAxis: true,
+            betweenCategories: true,
+            axisLabelSize: 10,
+            markerSizes: const [7],
+          ),
+        ),
+      ),
+    );
+
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(SmlWorkbook(sheets: [sheet], styles: styles)),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawImage>();
+    expect(marks, hasLength(2));
+    for (final mark in marks) {
+      expect((mark.pixelWidth, mark.pixelHeight), (9, 9));
+      expect(mark.x, closeTo(mark.x.round(), .001));
+      expect(mark.y, closeTo(mark.y.round(), .001));
+    }
+  });
+
   test('automatic fit includes visible unwrapped text past the last cell', () {
     final sheet =
         SmlWorksheet(
