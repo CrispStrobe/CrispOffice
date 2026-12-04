@@ -4,7 +4,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -15,6 +14,9 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
 import '../tool/archive_crash_fixture.dart' as fixture;
+import 'support/native_crash_fixture.dart';
+
+final _crashFixture = NativeCrashFixture('archive_crash_fixture');
 
 T _value<T>(MailResult<T> result) {
   expect(result, isA<MailSuccess<T>>());
@@ -110,19 +112,7 @@ Future<void> _killAtBarrier(
   Directory directory,
   fixture.ArchiveCrashScenario scenario,
 ) async {
-  final library = await Isolate.resolvePackageUri(
-    Uri.parse('package:quds_mail_store/quds_mail_archive_native.dart'),
-  );
-  final package = File.fromUri(library!).parent.parent;
-  // A kernel test runner may be dartvm. The adjacent official Dart CLI runs
-  // the child through the same real native-assets hook as normal consumers.
-  final dart = p.join(p.dirname(Platform.resolvedExecutable), 'dart');
-  final process = await Process.start(dart, [
-    'run',
-    p.join(package.path, 'tool/archive_crash_fixture.dart'),
-    directory.path,
-    scenario.name,
-  ], workingDirectory: package.path);
+  final process = await _crashFixture.start([directory.path, scenario.name]);
   final ready = Completer<int>();
   final output = <String>[];
   final errors = StringBuffer();
@@ -200,6 +190,7 @@ Future<void> _killAtBarrier(
 }
 
 void main() {
+  tearDownAll(_crashFixture.close);
   late Directory directory;
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('crisp-archive-native-');
@@ -699,7 +690,7 @@ void main() {
           database.close();
         }
       },
-      timeout: const Timeout(Duration(seconds: 90)),
+      timeout: nativeCrashTestTimeout,
       skip: Platform.isWindows ? 'Requires POSIX SIGKILL.' : false,
     );
   }

@@ -4,7 +4,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
@@ -17,6 +16,9 @@ import 'package:quds_mail_store/src/errors.dart';
 import 'package:test/test.dart';
 
 import '../tool/archive_export_crash_fixture.dart' as fixture;
+import 'support/native_crash_fixture.dart';
+
+final _crashFixture = NativeCrashFixture('archive_export_crash_fixture');
 
 final _profile = MailProfileId('exports', hostId: 'native-export-tests');
 const _limits = MailArchiveExportLimits();
@@ -66,6 +68,7 @@ String _redigest(Map<String, Object?> manifest) {
 }
 
 void main() {
+  tearDownAll(_crashFixture.close);
   late Directory parent;
   late List<MailBytes> originals;
   late List<String> loads;
@@ -738,16 +741,7 @@ void main() {
   test(
     'SIGKILL after first publication releases ownership and resumes twice',
     () async {
-      final library = await Isolate.resolvePackageUri(
-        Uri.parse('package:quds_mail_store/quds_mail_store.dart'),
-      );
-      final package = File.fromUri(library!).parent.parent;
-      final dart = p.join(p.dirname(Platform.resolvedExecutable), 'dart');
-      final process = await Process.start(dart, [
-        'run',
-        p.join(package.path, 'tool/archive_export_crash_fixture.dart'),
-        parent.path,
-      ], workingDirectory: package.path);
+      final process = await _crashFixture.start([parent.path]);
       final ready = Completer<(int, String)>();
       final errors = StringBuffer();
       final stderr = process.stderr
@@ -773,7 +767,11 @@ void main() {
           );
       int? child;
       try {
-        final barrier = await ready.future.timeout(const Duration(seconds: 45));
+        final barrier = await ready.future.timeout(
+          const Duration(seconds: 45),
+          onTimeout: () =>
+              throw TestFailure('No archive export barrier. stderr: $errors'),
+        );
         child = barrier.$1;
         final root = Directory(barrier.$2);
         final values = fixture.exportCrashOriginals();
@@ -788,7 +786,7 @@ void main() {
         final exit = await process.exitCode.timeout(
           const Duration(seconds: 10),
         );
-        expect(exit, isNot(0));
+        expect(exit, -ProcessSignal.sigkill.signalNumber);
         child = null;
         final resumed = await recovery.resume(root);
         expect(resumed.status, MailArchiveExportStatus.completed);
@@ -811,6 +809,7 @@ void main() {
         await stderr.cancel();
       }
     },
-    timeout: const Timeout(Duration(seconds: 75)),
+    timeout: nativeCrashTestTimeout,
+    skip: Platform.isWindows ? 'Requires POSIX SIGKILL.' : false,
   );
 }
