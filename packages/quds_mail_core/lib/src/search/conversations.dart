@@ -173,9 +173,7 @@ List<MailConversationGroup> groupMailConversations(
   }
 
   final replies = <String, int>{};
-  void linkReply(int index, String? candidate) {
-    final id = _canonicalMessageId(candidate);
-    if (id == null) return;
+  void linkReply(int index, String id) {
     linkKey(index, id);
     if (acrossAccounts) {
       unite(index, replies.putIfAbsent(id, () => index));
@@ -196,13 +194,17 @@ List<MailConversationGroup> groupMailConversations(
         linkReply(index, ref);
       }
     }
-    linkReply(index, entry.inReplyTo);
+    if (_canonicalMessageId(entry.inReplyTo) case final replyTo?) {
+      linkReply(index, replyTo);
+    }
   }
 
   if (acrossAccounts) {
     for (var index = 0; index < entries.length; index++) {
-      final id = _canonicalMessageId(entries[index].messageId);
-      if (replies[id] case final reply?) unite(index, reply);
+      // Only already-validated IDs can match entries in the reply map.
+      if (replies[entries[index].messageId] case final reply?) {
+        unite(index, reply);
+      }
     }
   }
 
