@@ -59,6 +59,7 @@ final class _RefreshMailbox extends Fake
   @override
   final MailAccountId account;
   final _messages = <MailMessageId, MailMessage>{};
+  Future<MailMessage?> Function()? loadOverride;
   MailCachedMailboxView? view;
 
   @override
@@ -86,8 +87,10 @@ final class _RefreshMailbox extends Fake
   );
 
   @override
-  Future<MailMessage?> loadMessage(MailHeaderRecord header) async =>
-      _messages[header.id];
+  Future<MailMessage?> loadMessage(MailHeaderRecord header) async {
+    if (loadOverride case final load?) return load();
+    return _messages[header.id];
+  }
 
   @override
   Future<void> cacheMessage(
@@ -1336,6 +1339,105 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final cacheHit in [true, false]) {
+    testWidgets('opening during refresh uses a cached body first ($cacheHit)', (
+      tester,
+    ) async {
+      late _Provider provider;
+      late _RefreshCache cache;
+      await _show(
+        tester,
+        (configuration, credentials) =>
+            provider = _Provider(configuration, credentials),
+        draftStoreFactory: (account) async =>
+            cache = _RefreshCache(account.account),
+      );
+      await _connect(tester);
+      await tester.pumpAndSettle();
+      final message = provider.message();
+      cache.mailboxStore.loadOverride = () async => cacheHit ? message : null;
+
+      final refresh = provider.headerGate =
+          Completer<MailResult<MailHeaderPage>>();
+      await tester.tap(find.byTooltip(_strings.refresh));
+      await _pump(tester);
+      expect(_bulkList(tester).busy, isTrue);
+      await tester.tap(_field('ews-message-one'));
+      await _pump(tester);
+      expect(provider.reads, 0);
+      expect(provider.commands, isEmpty);
+      expect(refresh.isCompleted, isFalse);
+      expect(_field('mail-list-fetch-status'), findsOneWidget);
+      expect(
+        find.byType(MailMessageView),
+        cacheHit ? findsOneWidget : findsNothing,
+      );
+
+      refresh.complete(
+        MailSuccess(
+          MailHeaderPage(
+            messages: [provider.header('one', 'First Exchange message')],
+          ),
+        ),
+      );
+      await _pump(tester);
+      await tester.pumpAndSettle();
+      final reader = tester.widget<MailMessageView>(
+        find.byType(MailMessageView),
+      );
+      expect(
+        reader.controller.presentation.bodyText,
+        contains('A message from Exchange.'),
+      );
+      expect(provider.reads, cacheHit ? 0 : 1);
+      expect(provider.commands, isEmpty);
+    });
+  }
+
+  testWidgets('a delayed cache read cannot open a row removed by refresh', (
+    tester,
+  ) async {
+    late _Provider provider;
+    late _RefreshCache cache;
+    await _show(
+      tester,
+      (configuration, credentials) =>
+          provider = _Provider(configuration, credentials),
+      draftStoreFactory: (account) async =>
+          cache = _RefreshCache(account.account),
+    );
+    await _connect(tester);
+    await tester.pumpAndSettle();
+    final pendingRead = Completer<MailMessage?>();
+    var loads = 0;
+    cache.mailboxStore.loadOverride = () {
+      loads++;
+      return pendingRead.future;
+    };
+    final refresh = provider.headerGate =
+        Completer<MailResult<MailHeaderPage>>();
+    await tester.tap(find.byTooltip(_strings.refresh));
+    await _pump(tester);
+    await tester.tap(_field('ews-message-one'));
+    await _pump(tester);
+    expect(loads, 1);
+    refresh.complete(
+      MailSuccess(
+        MailHeaderPage(
+          messages: [provider.header('two', 'Replacement message')],
+        ),
+      ),
+    );
+    await _pump(tester);
+    await tester.pumpAndSettle();
+    expect(_field('ews-message-one'), findsNothing);
+    pendingRead.complete(provider.message());
+    await _pump(tester);
+    expect(find.byType(MailMessageView), findsNothing);
+    expect(provider.reads, 0);
+    expect(provider.commands, isEmpty);
+  });
 
   testWidgets('a revisited folder paints retained headers before its fetch', (
     tester,
