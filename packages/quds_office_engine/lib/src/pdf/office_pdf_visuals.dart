@@ -357,7 +357,7 @@ abstract final class OfficePdfVisuals {
         x + label.x - label.width / 2,
         y + label.y + size / 3,
         size,
-        '222222',
+        visual.chart.spreadsheetPieLayout ? '000000' : '222222',
         false,
         visual.chart.dataLabelFamily,
       );
