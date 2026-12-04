@@ -9267,8 +9267,11 @@ void main() {
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="1">
+  <cellXfs count="2">
     <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
@@ -9308,7 +9311,12 @@ void main() {
           hasView ? 14.95 : 15,
         );
       imported.pageSetup!.importedWithoutPageSetup = true;
-      for (final merged in [false, true]) {
+      for (final (merged, styleIndex) in [
+        (false, 0),
+        if (hasView) (false, 1),
+        (true, 0),
+      ]) {
+        imported.cellA1('A1').styleIndex = styleIndex;
         const secondColumnWidth = 24;
         if (merged) {
           imported.merges.add(SmlMerge.parse('A1:B1'));
@@ -9326,7 +9334,7 @@ void main() {
             baselines,
             hasLength(expected),
             reason:
-                'Worksheet view: $hasView, merged: $merged, clearance: $padding',
+                'Worksheet view: $hasView, merged: $merged, style: $styleIndex, clearance: $padding',
           );
         }
       }

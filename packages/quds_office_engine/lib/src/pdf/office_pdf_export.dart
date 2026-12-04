@@ -7016,7 +7016,10 @@ abstract final class OfficePdfExport {
                       (merge == null || merge.r0 == merge.r1) &&
                       rich.isEmpty &&
                       shown.number == null &&
-                      textVertical == SmlVAlign.bottom &&
+                      (textVertical == SmlVAlign.bottom ||
+                          textVertical == SmlVAlign.top &&
+                              promotesCalibriScreenGrid &&
+                              merge == null) &&
                       (align == _TextAlign.auto || align == _TextAlign.left) &&
                       family == 'calibri' &&
                       stored.fontSize == 11 &&
