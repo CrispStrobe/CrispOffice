@@ -11,6 +11,7 @@ class StudioPictureWrap extends StatelessWidget {
     required this.onChanged,
     this.side,
     this.onSideChanged,
+    this.onTraceOutline,
   });
 
   final PictureWrap value;
@@ -18,6 +19,7 @@ class StudioPictureWrap extends StatelessWidget {
   final ValueChanged<PictureWrap>? onChanged;
   final PictureWrapSide? side;
   final ValueChanged<PictureWrapSide>? onSideChanged;
+  final VoidCallback? onTraceOutline;
 
   static const _floating = [
     PictureWrap.square,
@@ -151,39 +153,55 @@ class StudioPictureWrap extends StatelessWidget {
       children: [
         gallery,
         const SizedBox(height: 8),
-        InputDecorator(
-          decoration: InputDecoration(
-            labelText: _text('Wrap side', 'Umbruchseite', 'جانب الالتفاف'),
-            isDense: true,
-            contentPadding: const EdgeInsets.all(8),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<PictureWrapSide>(
-              key: const ValueKey('studio-picture-wrap-side'),
-              value: side,
-              isDense: true,
-              isExpanded: true,
-              onChanged: onSideChanged == null
-                  ? null
-                  : (choice) {
-                      if (choice != null) onSideChanged!(choice);
-                    },
-              items: [
-                for (final choice in PictureWrapSide.values)
-                  DropdownMenuItem(
-                    value: choice,
-                    child: Text(
-                      _sideLabel(choice),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-            ),
-          ),
+        Row(
+          children: [
+            Expanded(child: _sidePicker()),
+            if (onTraceOutline != null &&
+                (value == PictureWrap.tight || value == PictureWrap.through))
+              IconButton(
+                key: const ValueKey('studio-picture-trace-outline'),
+                tooltip: _text(
+                  'Trace image outline',
+                  'Bildkontur erkennen',
+                  'تتبّع حدود الصورة',
+                ),
+                onPressed: onTraceOutline,
+                icon: const Icon(Icons.gesture),
+                visualDensity: VisualDensity.compact,
+              ),
+          ],
         ),
       ],
     );
   }
+
+  Widget _sidePicker() => InputDecorator(
+    decoration: InputDecoration(
+      labelText: _text('Wrap side', 'Umbruchseite', 'جانب الالتفاف'),
+      isDense: true,
+      contentPadding: const EdgeInsets.all(8),
+    ),
+    child: DropdownButtonHideUnderline(
+      child: DropdownButton<PictureWrapSide>(
+        key: const ValueKey('studio-picture-wrap-side'),
+        value: side,
+        isDense: true,
+        isExpanded: true,
+        onChanged: onSideChanged == null
+            ? null
+            : (choice) {
+                if (choice != null) onSideChanged!(choice);
+              },
+        items: [
+          for (final choice in PictureWrapSide.values)
+            DropdownMenuItem(
+              value: choice,
+              child: Text(_sideLabel(choice), overflow: TextOverflow.ellipsis),
+            ),
+        ],
+      ),
+    ),
+  );
 
   Widget _buildGallery() => LayoutBuilder(
     builder: (context, constraints) {

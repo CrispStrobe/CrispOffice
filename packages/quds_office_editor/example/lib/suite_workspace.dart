@@ -13380,9 +13380,31 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   void _setPictureWrap(PictureWrap wrap) {
     if (_app == SuiteApp.word) {
-      _word.setSelectedPictureWrap(wrap);
+      unawaited(_word.applySelectedPictureWrap(wrap));
     } else {
       _mutateVisual((visual) => visual.picture.wrap = wrap);
+    }
+  }
+
+  Future<void> _tracePictureOutline(OfficeVisual visual) async {
+    final controller = _word;
+    final revision = controller.contentRevision;
+    final traced = await controller.applySelectedPictureWrap(
+      visual.picture.wrap,
+      retraceOutline: true,
+    );
+    if (!traced &&
+        mounted &&
+        _app == SuiteApp.word &&
+        identical(controller.selectedVisual?.visual, visual) &&
+        revision == controller.contentRevision) {
+      _toast(
+        _t(
+          'No transparent outline found',
+          'Keine transparente Kontur gefunden',
+          'لم يتم العثور على حدود شفافة',
+        ),
+      );
     }
   }
 
@@ -13771,6 +13793,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       ? (side) => _mutateVisual(
                           (visual) => visual.picture.wrapSide = side,
                         )
+                      : null,
+                  onTraceOutline:
+                      _canMutate &&
+                          _app == SuiteApp.word &&
+                          _word.canTraceSelectedPictureOutline
+                      ? () => unawaited(_tracePictureOutline(visual))
                       : null,
                 ),
               ),

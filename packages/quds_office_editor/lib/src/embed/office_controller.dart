@@ -26,6 +26,7 @@ import 'office_host_fonts.dart';
 import 'office_theme.dart';
 import 'word_autocorrect.dart';
 import 'word_page_layout.dart';
+import 'word_picture_outline.dart';
 
 /// The persistent review workspace shown beside (or below) a Word document.
 enum WordReviewPaneTab { proofing, changes }
@@ -1192,6 +1193,7 @@ class WordEditorController extends OfficeController {
 
   /// selectedVisual API.
   WmlVisual? selectedVisual;
+  var _pictureWrapRequest = 0;
 
   /// selectedFrame API.
   WmlFrame? selectedFrame;
@@ -9113,9 +9115,75 @@ class WordEditorController extends OfficeController {
     notifyListeners();
   }
 
+  /// Whether this picture has pixels that can be traced in the editor.
+  bool get canTraceSelectedPictureOutline =>
+      _traceablePictureBytes(selectedVisual?.visual) != null;
+
+  Uint8List? _traceablePictureBytes(OfficeVisual? visual) {
+    final bytes = visual?.imageBytes;
+    if (visual == null ||
+        !visual.isPicture ||
+        bytes == null ||
+        !WordPictureOutline.canSample(bytes)) {
+      return null;
+    }
+    final adjust = visual.picture;
+    if (adjust.rotationDeg % 360 != 0 ||
+        adjust.flipH ||
+        adjust.flipV ||
+        adjust.cropTop != 0 ||
+        adjust.cropBottom != 0 ||
+        adjust.cropLeft != 0 ||
+        adjust.cropRight != 0) {
+      return null;
+    }
+    return bytes;
+  }
+
+  /// Apply a wrap mode and trace a transparent image when it needs an outline.
+  /// A later wrap request, edit, or selection change invalidates pending work.
+  Future<bool> applySelectedPictureWrap(
+    PictureWrap wrap, {
+    bool retraceOutline = false,
+  }) async {
+    final request = ++_pictureWrapRequest;
+    final picture = selectedVisual;
+    if (isDisposed ||
+        picture == null ||
+        !picture.visual.isPicture ||
+        !config.allowsMutation) {
+      return false;
+    }
+    final visual = picture.visual;
+    final contourMode =
+        wrap == PictureWrap.tight || wrap == PictureWrap.through;
+    final bytes = contourMode ? _traceablePictureBytes(visual) : null;
+    PictureWrapOutline? outline;
+    if (bytes != null &&
+        (visual.picture.wrapOutline == null || retraceOutline)) {
+      final revision = contentRevision;
+      outline = await WordPictureOutline.trace(bytes);
+      if (isDisposed ||
+          request != _pictureWrapRequest ||
+          revision != contentRevision ||
+          !identical(picture, selectedVisual) ||
+          !identical(bytes, _traceablePictureBytes(visual))) {
+        return false;
+      }
+    }
+    if (retraceOutline && outline == null) return false;
+    _setSelectedPictureWrap(wrap, outline);
+    return outline != null;
+  }
+
   /// Applies Word picture wrapping, moving the picture between the paragraph
   /// run and the floating drawing model when its anchor type changes.
   void setSelectedPictureWrap(PictureWrap wrap) {
+    _pictureWrapRequest++;
+    _setSelectedPictureWrap(wrap, null);
+  }
+
+  void _setSelectedPictureWrap(PictureWrap wrap, PictureWrapOutline? outline) {
     final picture = selectedVisual;
     if (picture == null ||
         !picture.visual.isPicture ||
@@ -9164,8 +9232,9 @@ class WordEditorController extends OfficeController {
         revisions.restore(document);
       };
     }
-    if (previous == wrap && changeAnchor == null) return;
+    if (previous == wrap && changeAnchor == null && outline == null) return;
     final visual = picture.visual;
+    final previousOutline = visual.picture.wrapOutline;
     final previousOffset = (visual.offsetX, visual.offsetY);
     final toPagePosition =
         (wrap == PictureWrap.behind || wrap == PictureWrap.inFront) &&
@@ -9183,6 +9252,7 @@ class WordEditorController extends OfficeController {
         _CallbackCommand(
           executeFn: () {
             visual.picture.wrap = wrap;
+            visual.picture.wrapOutline = outline ?? previousOutline;
             visual.offsetX = offset.$1;
             visual.offsetY = offset.$2;
             changeAnchor?.call();
@@ -9190,6 +9260,7 @@ class WordEditorController extends OfficeController {
           },
           undoFn: () {
             visual.picture.wrap = previous;
+            visual.picture.wrapOutline = previousOutline;
             visual.offsetX = previousOffset.$1;
             visual.offsetY = previousOffset.$2;
             restoreAnchor?.call();

@@ -9,6 +9,7 @@ void main() {
     tester,
   ) async {
     final choices = <PictureWrapSide>[];
+    var traces = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -21,6 +22,7 @@ void main() {
                 onChanged: null,
                 side: PictureWrapSide.bothSides,
                 onSideChanged: choices.add,
+                onTraceOutline: () => traces++,
               ),
             ),
           ),
@@ -37,6 +39,8 @@ void main() {
     await tester.tap(find.text('Nur rechts').last);
     await tester.pumpAndSettle();
     expect(choices, [PictureWrapSide.right]);
+    await tester.tap(find.byTooltip('Bildkontur erkennen'));
+    expect(traces, 1);
     expect(tester.takeException(), isNull);
   });
 
