@@ -531,9 +531,8 @@ final class _StudioCalendarPageState extends State<StudioCalendarPage>
         final first =
             firstByAccount[initial] ?? firstByAccount.values.firstOrNull;
         final automatic = {
-          if (first != null) first,
-          for (final id in exchange.keys)
-            if (firstByAccount[id] case final key?) key,
+          ?first,
+          for (final id in exchange.keys) ?firstByAccount[id],
         };
         setState(() {
           _discovered = true;

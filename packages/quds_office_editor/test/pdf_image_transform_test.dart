@@ -5,7 +5,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
-import 'package:quds_office_editor/src/editor_pdf/pdf_page_thumb.dart';
 
 PdfDisplayList _transformedPage() {
   final source = Uint8List.fromList([

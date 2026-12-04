@@ -139,11 +139,12 @@ final class StudioMailAccountNavigationTarget {
   static Future<StudioSavedExchangeAccounts> _readSavedExchange(
     StudioCredentialStorage? storage,
   ) async {
-    if (storage == null)
+    if (storage == null) {
       return (
         accounts: const <StudioMailAccountNavigationTarget>[],
         unavailable: false,
       );
+    }
     final revision = storage.revision;
     try {
       final vault = await storage.storage;
@@ -487,8 +488,7 @@ class _StudioMailAccountNavigationDialogState
           for (final target in _targets) target.identity.account: target,
           for (final target in shared.accounts.where(matchesProvider))
             target.identity.account: target,
-          if (_selected case final selected?)
-            selected.identity.account: selected,
+          ?_selected?.identity.account: ?_selected,
         }.values.toList(growable: false);
       });
     } on Object {

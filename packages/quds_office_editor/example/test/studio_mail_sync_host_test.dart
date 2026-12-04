@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -316,8 +315,9 @@ final class _Harness {
         ..historyOnly = history
         ..historyFolder = historyFolder
         ..serveBodies = true;
-      if (kind == MailProviderKind.graph)
+      if (kind == MailProviderKind.graph) {
         provider.inboxLabel = 'Boîte de réception';
+      }
     }
     providers.add(provider);
     return provider;

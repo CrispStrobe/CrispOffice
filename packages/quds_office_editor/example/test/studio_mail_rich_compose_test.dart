@@ -706,6 +706,8 @@ void main() {
       expect(sent!.richBody!.html, rich.html);
       expect(sent!.body, rich.plainText);
       expect(sent!.subject, template.subject);
+      expect(sent!.cc, isEmpty);
+      expect(sent!.bcc, template.bcc);
       expect(tester.takeException(), isNull);
     },
   );

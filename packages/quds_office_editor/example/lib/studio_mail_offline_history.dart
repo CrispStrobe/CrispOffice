@@ -157,7 +157,7 @@ final class StudioMailOfflineHistory extends ChangeNotifier {
       final eligible = [
         for (final id in configured)
           if (id != mailbox.id && !_isBackingOff(today, mailbox: id))
-            if (catalog[id] case final folder?) folder,
+            ?catalog[id],
       ]..sort((a, b) => a.id.value.compareTo(b.id.value));
       if (eligible.isEmpty) return;
       final last = _lastOtherFolder;

@@ -1591,8 +1591,9 @@ Widget _number(
     keyboardType: TextInputType.numberWithOptions(decimal: !integer),
     validator: (text) {
       if (optional && (text ?? '').trim().isEmpty) return null;
-      if (text == initialText && initial != null && initial.isFinite)
+      if (text == initialText && initial != null && initial.isFinite) {
         return null;
+      }
       final value = parse(text);
       if (value != null &&
           value.isFinite &&

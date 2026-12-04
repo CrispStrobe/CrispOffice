@@ -722,8 +722,9 @@ class PdfViewerController extends ChangeNotifier {
         !identical(file, _file) ||
         !identical(lists, _lists) ||
         !identical(selected, selection) ||
-        !canCopyText)
+        !canCopyText) {
       return;
+    }
     final buffer = StringBuffer();
     for (final block in blocks) {
       final text = block.selectedText((page, run) {

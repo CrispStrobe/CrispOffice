@@ -1,5 +1,4 @@
 // Run through flutter drive --profile. See docs/PDF.md.
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';

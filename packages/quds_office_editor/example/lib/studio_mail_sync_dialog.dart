@@ -424,8 +424,9 @@ class _StudioMailSyncDialogState extends State<StudioMailSyncDialog> {
   Future<void> _loadCoverage(MailMailboxId mailbox, int generation) async {
     final store = widget.mailboxStore;
     if (store is! StudioMailFolderOfflineStore ||
-        !_viewCurrent(mailbox, generation))
+        !_viewCurrent(mailbox, generation)) {
       return;
+    }
     final request = ++_coverageRequest;
     MailFolderOfflineCoverage? coverage;
     try {

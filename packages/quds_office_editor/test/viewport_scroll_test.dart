@@ -54,8 +54,8 @@ class _CountingList<T> extends ListBase<T> {
 }
 
 class _TrackedPicture extends OfficeVisual {
-  _TrackedPicture({double height = 64})
-    : super(kind: OfficeVisualKind.picture, width: 120, height: height);
+  _TrackedPicture({super.height = 64})
+    : super(kind: OfficeVisualKind.picture, width: 120);
 
   var reads = 0;
 

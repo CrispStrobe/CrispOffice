@@ -207,8 +207,9 @@ void main() {
       save: (plan) async {
         calls.add(plan);
         if (calls.length == 1) return firstAttempt.future;
-        if (calls.length == 2)
+        if (calls.length == 2) {
           throw const FormatException('Choose another file.');
+        }
         return true;
       },
       onClose: (value) => result = value,

@@ -324,8 +324,9 @@ Future<void> showStudioMailPolling(
                               retention = previous;
                               failed = true;
                             } finally {
-                              if (context.mounted)
+                              if (context.mounted) {
                                 setState(() => saving = false);
+                              }
                             }
                           },
                   ),

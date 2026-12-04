@@ -89,8 +89,9 @@ class _StudioPdfReadingPaneState extends State<StudioPdfReadingPane> {
       if (text.isEmpty ||
           (_query.isNotEmpty &&
               !text.toLowerCase().contains(_query) &&
-              !block.role.toLowerCase().contains(_query)))
+              !block.role.toLowerCase().contains(_query))) {
         continue;
+      }
       rows.add((block: block, text: text));
     }
     return _rows = rows;

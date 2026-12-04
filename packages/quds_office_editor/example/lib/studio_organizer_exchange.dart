@@ -131,8 +131,9 @@ loadStudioOrganizerExchange(
   for (final target in local) {
     final identity = target.identity;
     if (target.provider != MailProviderKind.ews ||
-        covered.contains(identity.account.value))
+        covered.contains(identity.account.value)) {
       continue;
+    }
     final id = TaskAccountId(identity.account.value, provider: 'ews');
     if (result.containsKey(id)) continue;
     final credentials = StudioMailEwsCredentials(storage);
