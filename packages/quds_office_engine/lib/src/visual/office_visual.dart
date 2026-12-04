@@ -977,6 +977,7 @@ class OfficeLineChart {
     List<double?> lineWidths = const [],
     List<double?> markerSizes = const [],
     List<int> nativeSeriesIndices = const [],
+    List<Map<int, String>> linkedPointLabels = const [],
   }) : categories = List.unmodifiable(categories),
        series = List.unmodifiable(series),
        labelFormats = List.unmodifiable(labelFormats),
@@ -984,7 +985,10 @@ class OfficeLineChart {
        labelPositions = List.unmodifiable(labelPositions),
        lineWidths = List.unmodifiable(lineWidths),
        markerSizes = List.unmodifiable(markerSizes),
-       nativeSeriesIndices = List.unmodifiable(nativeSeriesIndices);
+       nativeSeriesIndices = List.unmodifiable(nativeSeriesIndices),
+       _linkedPointLabels = List.unmodifiable(
+         linkedPointLabels.map(Map<int, String>.unmodifiable),
+       );
 
   /// Shared category axis, including slots with missing values.
   final List<String> categories;
@@ -1052,6 +1056,7 @@ class OfficeLineChart {
 
   /// Indices of the projected series in the preserved native chart part.
   final List<int> nativeSeriesIndices;
+  final List<Map<int, String>> _linkedPointLabels;
 
   double lineWidth(int seriesIndex, double fallback) =>
       lineWidths.elementAtOrNull(seriesIndex) ?? fallback;
@@ -1060,7 +1065,10 @@ class OfficeLineChart {
       markerSizes.elementAtOrNull(seriesIndex) ?? 4;
 
   /// Refresh source values independently of the chart's display settings.
-  OfficeLineChart withSeries(List<ChartSeries> series) => OfficeLineChart(
+  OfficeLineChart withSeries(
+    List<ChartSeries> series, {
+    List<Map<int, String>>? linkedPointLabels,
+  }) => OfficeLineChart(
     categories: categories,
     series: series,
     connectGaps: connectGaps,
@@ -1080,13 +1088,15 @@ class OfficeLineChart {
     lineWidths: lineWidths,
     markerSizes: markerSizes,
     nativeSeriesIndices: nativeSeriesIndices,
+    linkedPointLabels: linkedPointLabels ?? _linkedPointLabels,
   );
 
   /// A formatted label, or an empty string when its series has labels disabled.
-  String pointLabel(int seriesIndex, double value) {
-    if (seriesIndex >= labelFormats.length) return '';
-    final format = labelFormats[seriesIndex];
-    return format == null ? '' : _format(value, format);
+  String pointLabel(int seriesIndex, double value, {int? categoryIndex}) {
+    final format = labelFormats.elementAtOrNull(seriesIndex);
+    if (format == null) return '';
+    return _linkedPointLabels.elementAtOrNull(seriesIndex)?[categoryIndex] ??
+        _format(value, format);
   }
 
   /// Numeric axis labels follow the chart locale.

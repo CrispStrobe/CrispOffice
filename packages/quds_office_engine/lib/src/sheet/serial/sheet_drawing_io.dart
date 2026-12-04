@@ -372,10 +372,9 @@ abstract final class SheetDrawingIo {
     return _drawingXml(sheet, const []) == source.projection;
   }
 
-  /// Refresh modeled line series beyond the first one from their local cells.
-  /// Read their formulas from the native chart part so worksheet renames use
-  /// the same references as the saved chart.
-  static void refreshSecondaryLineSeries(
+  /// Refresh secondary values and source-linked labels from local cells.
+  /// Read native formulas so worksheet renames use the saved references.
+  static void refreshNativeLineSeries(
     SmlWorkbook workbook,
     SmlWorksheet owner,
     SmlDrawing drawing,
@@ -383,20 +382,40 @@ abstract final class SheetDrawingIo {
   ) {
     final chart = drawing.visual.importedLineChart;
     final uri = drawing.sourceChartPartUri;
-    if (chart == null ||
-        uri == null ||
-        !chart.nativeSeriesIndices.any((index) => index > 0)) {
+    if (chart == null || uri == null || chart.nativeSeriesIndices.isEmpty) {
       return;
     }
     final part = workbook.package?.getPart(uri);
     if (part == null) return;
     final native = XmlDocument.parse(part.readText());
-    final sources = _secondaryLineSources(workbook, owner, chart, native);
+    final sources = _lineSources(workbook, owner, chart, native);
     final refreshed = chart.series.toList();
-    var changed = false;
+    final labels = List.generate(refreshed.length, (_) => <int, String>{});
+    final styles = workbook.styles;
     for (final source in sources) {
       final original = refreshed[source.index];
       final range = source.range;
+      final first = source.nativeIndex == 0;
+      final usesCurrentRange =
+          !first ||
+          (source.sheet.name == (drawing.sourceSheetName ?? owner.name) &&
+              range.start.a1 == drawing.sourceFromA1 &&
+              range.end.a1 == drawing.sourceToA1);
+      final linkLabels =
+          styles != null &&
+          chart.labelFormats.elementAtOrNull(source.index) != null &&
+          usesCurrentRange;
+      final seriesLabels = labels[source.index];
+      final format =
+          source.seriesLabels?.firstChild('numFmt') ??
+          source.sharedLabels?.firstChild('numFmt');
+      final pointLabels = {
+        if (linkLabels)
+          for (final label
+              in source.seriesLabels?.childrenNamed('dLbl') ?? <XmlElement>[])
+            int.tryParse(label.firstChild('idx')?.getAttribute('val') ?? ''):
+                label,
+      };
       final vertical = range.minCol == range.maxCol;
       final count = vertical
           ? range.maxRow - range.minRow + 1
@@ -407,12 +426,31 @@ abstract final class SheetDrawingIo {
             if (index < 0 || index >= count) return point;
             final row = range.minRow + (vertical ? index : 0);
             final col = range.minCol + (vertical ? 0 : index);
-            final value = valueAt(source.sheet, SmlCellRef(col, row));
-            if (value == null || !value.isFinite || value == point.value) {
-              return point;
+            final ref = SmlCellRef(col, row);
+            final value = valueAt(source.sheet, ref);
+            if (value == null || !value.isFinite) return point;
+            final pointLabel = pointLabels[index];
+            if (linkLabels &&
+                pointLabel?.firstChild('tx') == null &&
+                _lineLabelIsLinked(
+                  pointLabel?.firstChild('numFmt') ?? format,
+                )) {
+              final cell = source.sheet.cellOrNull(ref);
+              if (cell != null) {
+                final label = styles.format(
+                  value,
+                  cell.styleIndex,
+                  locale: workbook.formulaLocale ?? chart.locale,
+                  uses1904Dates: workbook.uses1904Dates,
+                );
+                seriesLabels[index] = label.startsWith('RED:')
+                    ? label.substring(4)
+                    : label;
+              }
             }
-            changed = true;
-            return point.copyWith(value: value);
+            return first || value == point.value
+                ? point
+                : point.copyWith(value: value);
           })
           .toList(growable: false);
       refreshed[source.index] = ChartSeries(
@@ -421,7 +459,15 @@ abstract final class SheetDrawingIo {
         points: List.unmodifiable(points),
       );
     }
-    if (changed) drawing.visual.importedLineChart = chart.withSeries(refreshed);
+    drawing.visual.importedLineChart = chart.withSeries(
+      refreshed,
+      linkedPointLabels: labels,
+    );
+  }
+
+  static bool _lineLabelIsLinked(XmlElement? format) {
+    final linked = format?.getAttribute('sourceLinked');
+    return format == null || linked == '1' || linked == 'true';
   }
 
   static void _refreshSecondaryLineCaches(
@@ -433,12 +479,8 @@ abstract final class SheetDrawingIo {
     if (!chart.nativeSeriesIndices.any((index) => index > 0)) return;
     final native = XmlDocument.parse(part.readText());
     var changed = false;
-    for (final source in _secondaryLineSources(
-      workbook,
-      owner,
-      chart,
-      native,
-    )) {
+    for (final source in _lineSources(workbook, owner, chart, native)) {
+      if (source.nativeIndex == 0) continue;
       final cache = source.reference.firstChild('numCache');
       if (cache == null) continue;
       final values = {
@@ -464,23 +506,31 @@ abstract final class SheetDrawingIo {
   }
 
   static Iterable<
-    ({int index, SmlWorksheet sheet, SmlRange range, XmlElement reference})
+    ({
+      int index,
+      int nativeIndex,
+      SmlWorksheet sheet,
+      SmlRange range,
+      XmlElement reference,
+      XmlElement? seriesLabels,
+      XmlElement? sharedLabels,
+    })
   >
-  _secondaryLineSources(
+  _lineSources(
     SmlWorkbook workbook,
     SmlWorksheet owner,
     OfficeLineChart chart,
     XmlDocument document,
   ) sync* {
-    final native =
-        document.root
-            ?.firstChild('chart')
-            ?.firstChild('plotArea')
-            ?.firstChild('lineChart')
-            ?.childrenNamed('ser') ??
-        [];
+    final line = document.root
+        ?.firstChild('chart')
+        ?.firstChild('plotArea')
+        ?.firstChild('lineChart');
+    if (line == null) return;
+    final native = line.childrenNamed('ser');
+    final sharedLabels = line.firstChild('dLbls');
     for (final (index, nativeIndex) in chart.nativeSeriesIndices.indexed) {
-      if (nativeIndex <= 0 || nativeIndex >= native.length) continue;
+      if (nativeIndex < 0 || nativeIndex >= native.length) continue;
       final reference = native[nativeIndex]
           .firstChild('val')
           ?.firstChild('numRef');
@@ -495,7 +545,15 @@ abstract final class SheetDrawingIo {
           ? owner
           : workbook.sheetByName(source.sheet!);
       if (sheet != null) {
-        yield (index: index, sheet: sheet, range: range, reference: reference);
+        yield (
+          index: index,
+          nativeIndex: nativeIndex,
+          sheet: sheet,
+          range: range,
+          reference: reference,
+          seriesLabels: native[nativeIndex].firstChild('dLbls'),
+          sharedLabels: sharedLabels,
+        );
       }
     }
   }

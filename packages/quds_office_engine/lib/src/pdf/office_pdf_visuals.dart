@@ -725,9 +725,14 @@ abstract final class OfficePdfVisuals {
     if (visual.chart.showDataLabels) {
       for (final (index, series) in chart.series.indexed) {
         for (final point in series.points) {
-          final label = chart.pointLabel(index, point.value);
+          final categoryIndex = point.x!.toInt();
+          final label = chart.pointLabel(
+            index,
+            point.value,
+            categoryIndex: categoryIndex,
+          );
           if (label.isEmpty) continue;
-          final px = category(point.x!.toInt());
+          final px = category(categoryIndex);
           final style = chart.pointLabelStyle(index);
           final advance =
               measure?.call(label, style.size, style.bold, style.family) ??

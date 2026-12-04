@@ -249,6 +249,57 @@ void main() {
     },
   );
 
+  test('native line labels refresh linked cell formats by category', () {
+    String series(int index, String column, String format) =>
+        '<c:ser><c:idx val="$index"/><c:order val="$index"/>'
+        '<c:dLbls>$format<c:showVal val="1"/></c:dLbls>'
+        '<c:cat><c:strLit><c:ptCount val="2"/>'
+        '<c:pt idx="0"><c:v>One</c:v></c:pt>'
+        '<c:pt idx="1"><c:v>Two</c:v></c:pt></c:strLit></c:cat>'
+        '<c:val><c:numRef><c:f>Sheet1!$column'
+        '1:$column'
+        '2</c:f>'
+        '<c:numCache><c:formatCode>0</c:formatCode><c:ptCount val="2"/>'
+        '<c:pt idx="0"><c:v>1234.5</c:v></c:pt>'
+        '<c:pt idx="1"><c:v>0.25</c:v></c:pt>'
+        '</c:numCache></c:numRef></c:val></c:ser>';
+    final book = _openChart(
+      '<row r="1"><c r="B1"><v>1234.5</v></c>'
+      '<c r="C1"><v>1234.5</v></c></row>'
+      '<row r="2"><c r="B2"><v>0.25</v></c>'
+      '<c r="C2"><v>0.25</v></c></row>',
+      cat: '',
+      chartXml:
+          '<c:chartSpace xmlns:c="${OfficeNamespaces.c}"><c:lang val="en-US"/>'
+          '<c:chart><c:plotArea><c:lineChart><c:grouping val="standard"/>'
+          '${series(0, 'B', '')}'
+          '${series(1, 'C', '<c:numFmt formatCode="0.0" sourceLinked="0"/>')}'
+          '</c:lineChart></c:plotArea></c:chart></c:chartSpace>',
+    );
+    book.formulaLocale = 'de_DE';
+    book.styles = SmlStyleSheet.parse(
+      '<styleSheet xmlns="$_x"><cellXfs count="3">'
+      '<xf numFmtId="0"/><xf numFmtId="4"/><xf numFmtId="9"/>'
+      '</cellXfs></styleSheet>',
+    );
+    final sheet = book.firstSheet;
+    sheet.cellA1('B1').styleIndex = 1;
+    sheet.cellA1('B2').styleIndex = 2;
+    sheet.cellA1('C1').styleIndex = 1;
+    SheetChartData.refreshWorkbook(book);
+    OfficeLineChart chart() => sheet.drawings.single.visual.importedLineChart!;
+    expect(chart().pointLabel(0, 1234.5, categoryIndex: 0), '1.234,50');
+    expect(chart().pointLabel(0, .25, categoryIndex: 1), '25%');
+    expect(chart().pointLabel(1, 1234.5, categoryIndex: 0), '1234.5');
+
+    sheet.cellA1('B1')
+      ..styleIndex = 2
+      ..value = .375;
+    SheetChartData.refreshWorkbook(book);
+    expect(chart().series.first.points.first.value, .375);
+    expect(chart().pointLabel(0, .375, categoryIndex: 0), '38%');
+  });
+
   test('spreadsheet line charts scale large positive and signed ranges', () {
     OfficeLineChart line(double first) => OfficeLineChart(
       categories: const ['A', 'B'],

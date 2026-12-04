@@ -102,7 +102,7 @@ abstract final class SheetChartData {
     SmlWorksheet sheet,
     SmlDrawing drawing,
   ) {
-    SheetDrawingIo.refreshSecondaryLineSeries(
+    SheetDrawingIo.refreshNativeLineSeries(
       book,
       sheet,
       drawing,
