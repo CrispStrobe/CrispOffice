@@ -221,6 +221,22 @@ class StudioMailReaderLabels extends MailReaderLabels {
   };
 
   @override
+  String get linkDenied => _t(
+    'This link is blocked.',
+    'Dieser Link ist gesperrt.',
+    'هذا الرابط محظور.',
+  );
+  @override
+  String get linkOpenFailed => _t(
+    'Could not open this link.',
+    'Dieser Link konnte nicht geöffnet werden.',
+    'تعذّر فتح هذا الرابط.',
+  );
+  @override
+  String openLink(String target) =>
+      _t('Open link: $target', 'Link öffnen: $target', 'فتح الرابط: $target');
+
+  @override
   String get displayUnavailable => _t(
     'Message display unavailable',
     'Nachricht kann nicht angezeigt werden',

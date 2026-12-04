@@ -59,7 +59,9 @@ Safe `<style>` blocks are retained when they contain no external resource.
 
 ## Interaction
 
-- Links call the same host approval path as the text reader.
+- Clicking an allowed link in formatted or plain text mail opens the system
+  browser or mail handler through the same Studio approval path. Recognized
+  plain-text addresses retain the original text for selection and copying.
 - Inline CID images render from validated static PNG/JPEG bytes.
 - Explicitly loaded remote images appear at the original image position.
   A failed placeholder shows a bounded reason and offers to retry that image.

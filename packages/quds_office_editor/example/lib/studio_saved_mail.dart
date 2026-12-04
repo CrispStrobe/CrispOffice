@@ -9,6 +9,7 @@ import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'studio_mail_archive.dart';
 import 'studio_mail_archive_strings.dart';
 import 'studio_mail_file.dart';
+import 'studio_mail_links.dart';
 import 'studio_strings.dart';
 import 'studio_mail_reader_labels.dart';
 
@@ -200,7 +201,12 @@ class _StudioSavedMailViewState extends State<StudioSavedMailView> {
             ),
           ),
         Expanded(
-          child: MailMessageView(controller: _controller, richHtml: true),
+          child: MailMessageView(
+            controller: _controller,
+            richHtml: true,
+            externalResources: const StudioMailLinkPolicy(),
+            onOpenApprovedLink: openStudioMailLink,
+          ),
         ),
       ],
     ),

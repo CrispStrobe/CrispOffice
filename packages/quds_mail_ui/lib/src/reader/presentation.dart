@@ -310,7 +310,7 @@ MailReaderPresentation buildMailPresentation(
     if (useHtml) {
       builder.html(selectedMarkup);
     } else {
-      builder.add(body.plainText ?? labels.noBody);
+      builder.plainBody(body.plainText ?? labels.noBody);
     }
     final bodyEnd = builder.text.length;
     if (includeAttachmentSummary && message.attachments.isNotEmpty) {
@@ -659,6 +659,45 @@ final class _Projection {
     );
     newline = value.endsWith('\n');
     whitespaceAtEnd = _space(value.codeUnitAt(value.length - 1));
+  }
+
+  static final _plainUrl = RegExp(
+    r"""\b(?:https?://|mailto:)[^\s<>"'\u202a-\u202e\u2066-\u2069]+""",
+    caseSensitive: false,
+  );
+  static final _sentencePunctuation = RegExp(r'[.,;!?:]+$');
+
+  void plainBody(String value) {
+    var start = 0;
+    var added = 0;
+    for (final match in _plainUrl.allMatches(value)) {
+      final token = match[0]!;
+      if (token.length > 8192) continue;
+      var candidate = token.replaceFirst(_sentencePunctuation, '');
+      // A closing bracket can be URL content, as in a Wikipedia title or
+      // an IPv6 host. Trim it only when the text has no matching opener.
+      for (final (open, close) in const [('(', ')'), ('[', ']'), ('{', '}')]) {
+        final excess =
+            close.allMatches(candidate).length -
+            open.allMatches(candidate).length;
+        if (excess > 0) {
+          for (
+            var index = 0;
+            index < excess && candidate.endsWith(close);
+            index++
+          ) {
+            candidate = candidate.substring(0, candidate.length - 1);
+          }
+        }
+      }
+      final target = approvedMailLink(candidate);
+      if (target == null) continue;
+      add(value.substring(start, match.start));
+      add(candidate, link: target);
+      start = match.start + candidate.length;
+      if (++added >= budget.maxHtmlNodes) break;
+    }
+    add(value.substring(start));
   }
 
   void node() {

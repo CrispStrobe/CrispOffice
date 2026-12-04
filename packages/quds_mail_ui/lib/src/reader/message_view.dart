@@ -157,7 +157,7 @@ class _MailMessageViewState extends State<MailMessageView> {
       final decision = await widget.externalResources.openLink(target);
       if (!_current(controller, revision, action)) return;
       if (decision == MailResourceDecision.deny) {
-        setState(() => _notice = 'The host did not approve this link.');
+        setState(() => _notice = controller.labels.linkDenied);
         return;
       }
       await callback(target);
@@ -166,7 +166,7 @@ class _MailMessageViewState extends State<MailMessageView> {
       }
     } on Object {
       if (_current(controller, revision, action)) {
-        setState(() => _notice = 'The host could not open this link.');
+        setState(() => _notice = controller.labels.linkOpenFailed);
       }
     }
   }
@@ -1172,7 +1172,7 @@ class _MailMessageViewState extends State<MailMessageView> {
                                   unawaited(_openLink(links[index])),
                               icon: const Icon(Icons.open_in_new),
                               label: Text(
-                                'Open link: ${links[index]}',
+                                labels.openLink(links[index].toString()),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -13,6 +14,70 @@ import 'package:quds_office_studio/studio_mail_message_view.dart';
 import 'package:quds_office_studio/studio_mail_received_attachment_files.dart';
 
 void main() {
+  for (final html in [false, true]) {
+    testWidgets('click opens a safe ${html ? 'HTML' : 'plain text'} email link', (
+      tester,
+    ) async {
+      const url = 'https://example.invalid/path?q=one';
+      const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+      final launched = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(launcher, (call) async {
+        expect(call.method, 'launch');
+        launched.add((call.arguments as Map)['url'] as String);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+      final controller = MailReaderController(
+        result: MailParseResult(
+          status: MailParseStatus.complete,
+          message: MailMessage(
+            raw: MailBytes(utf8.encode('synthetic mail')),
+            envelope: MailEnvelope(subject: 'Link fixture'),
+            body: html
+                ? const MailBody(
+                    html:
+                        '<a href="$url">Open website</a> <a href="file:///private/tmp/file">Local file</a>',
+                  )
+                : const MailBody(plainText: '$url.'),
+          ),
+        ),
+        preferHtml: html,
+        includeHeaders: false,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: StudioMailMessageView(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(launched, isEmpty);
+      if (html) {
+        final rich = find.byWidgetPredicate(
+          (widget) =>
+              widget is RichText &&
+              widget.text.toPlainText().contains('Open website'),
+        );
+        final top = tester.getTopLeft(rich.first);
+        await tester.tapAt(top + const Offset(15, 8));
+      } else {
+        expect(controller.decodedText, '$url.');
+        final surface = find.byType(MailSelectionSurface);
+        final rect = tester.getRect(surface);
+        await tester.tapAt(rect.topRight + const Offset(-6, 8));
+        await tester.pumpAndSettle();
+        expect(launched, isEmpty);
+        await tester.tapAt(rect.topLeft + const Offset(15, 8));
+      }
+      await tester.pumpAndSettle();
+      expect(launched, [url]);
+      if (html) {
+        expect(controller.presentation.safeHtml, isNot(contains('file:///')));
+      }
+    });
+  }
+
   testWidgets('received PDF loads into a read-only viewer from MIME bytes', (
     tester,
   ) async {

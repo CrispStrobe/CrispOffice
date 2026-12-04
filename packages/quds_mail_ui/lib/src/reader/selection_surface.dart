@@ -301,8 +301,13 @@ class RenderMailSelectionSurface extends RenderBox {
     }
     _controller.select(TextSelection.collapsed(offset: position));
     for (final run in _controller.presentation.runs) {
-      if (position >= run.start && position < run.end && run.link != null) {
-        onLink?.call(run.link!);
+      final link = run.link;
+      if (link == null || position < run.start || position > run.end) continue;
+      final boxes = _painter.getBoxesForSelection(
+        TextSelection(baseOffset: run.start, extentOffset: run.end),
+      );
+      if (boxes.any((box) => box.toRect().contains(details.localPosition))) {
+        onLink?.call(link);
         break;
       }
     }

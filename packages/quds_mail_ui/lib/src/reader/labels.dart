@@ -77,6 +77,10 @@ class MailReaderLabels {
   String get someExternalImagesUnavailable =>
       'Some external images could not be displayed.';
 
+  String get linkDenied => 'The host did not approve this link.';
+  String get linkOpenFailed => 'The host could not open this link.';
+  String openLink(String target) => 'Open link: $target';
+
   String get displayUnavailable => 'Message display unavailable';
   String get selectAll => 'Select all';
   String get copySelection => 'Copy selection';
