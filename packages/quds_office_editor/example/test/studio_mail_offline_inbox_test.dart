@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -10,13 +11,73 @@ import 'package:quds_office_studio/studio_mail_draft_store.dart';
 import 'package:quds_office_studio/studio_mail_draft_store_native.dart';
 import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
 import 'package:quds_office_studio/studio_mail_native.dart';
+import 'package:quds_office_studio/studio_mail_offline_inbox.dart';
 import 'package:quds_office_studio/studio_strings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/mail_credential_store.dart';
 import 'support/mail_local_accounts.dart';
 
+final class _OfflineMailbox extends Fake implements StudioMailMailboxStore {
+  _OfflineMailbox(this.account);
+  @override
+  final MailAccountId account;
+}
+
+final class _OfflineOwner extends Fake
+    implements StudioMailDraftStore, StudioMailMailboxStoreOwner {
+  _OfflineOwner(this.mailboxStore);
+  @override
+  final StudioMailMailboxStore mailboxStore;
+  int closes = 0;
+  @override
+  Future<void> close() async => closes++;
+}
+
 void main() {
+  test(
+    'an offline read is discarded if its local account was forgotten',
+    () async {
+      final account = StudioMailDraftAccount(
+        provider: 'imap',
+        endpoint: 'imaps://mail.example.test:993',
+        login: 'offline@example.test',
+        sender: 'offline@example.test',
+      );
+      final directory = MemoryMailLocalAccounts()..seed(account);
+      final record = (await directory.load()).single;
+      final cache = StudioMailOfflineInboxCache();
+      final owner = _OfflineOwner(_OfflineMailbox(account.account));
+      final reading = Completer<void>();
+      final allowResult = Completer<void>();
+      final result = cache.read(
+        record,
+        directory: directory,
+        openStore: (_) async => owner,
+        action: (_) async {
+          reading.complete();
+          await allowResult.future;
+          return 'stale result';
+        },
+      );
+      final rejected = expectLater(
+        result,
+        throwsA(
+          isA<StudioMailDraftStoreException>().having(
+            (error) => error.code,
+            'code',
+            MailProblemCode.conflict,
+          ),
+        ),
+      );
+      await reading.future;
+      await directory.forget(record);
+      allowResult.complete();
+      await rejected;
+      expect(owner.closes, 1);
+    },
+  );
+
   testWidgets('reads a disconnected Exchange Inbox and releases its cache', (
     tester,
   ) async {
