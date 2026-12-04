@@ -261,7 +261,9 @@ class ChartDisplay {
     this.dataLabelFamily,
     this.spreadsheetPieLayout = false,
     this.categoryTitle = '',
+    this.categoryTitleOverlay = false,
     this.valueTitle = '',
+    this.valueTitleOverlay = false,
     this.gapWidth = 120,
     this.firstSliceAng = 0,
     this.holeSize = 50,
@@ -320,8 +322,14 @@ class ChartDisplay {
   /// categoryTitle API.
   String categoryTitle;
 
+  /// Authored category axis title overlay. Null uses the spreadsheet default.
+  bool? categoryTitleOverlay;
+
   /// valueTitle API.
   String valueTitle;
+
+  /// Authored value axis title overlay. Null uses the spreadsheet default.
+  bool? valueTitleOverlay;
 
   /// gapWidth API.
   int gapWidth;
@@ -357,7 +365,9 @@ class ChartDisplay {
     dataLabelFamily: dataLabelFamily,
     spreadsheetPieLayout: spreadsheetPieLayout,
     categoryTitle: categoryTitle,
+    categoryTitleOverlay: categoryTitleOverlay,
     valueTitle: valueTitle,
+    valueTitleOverlay: valueTitleOverlay,
     gapWidth: gapWidth,
     firstSliceAng: firstSliceAng,
     holeSize: holeSize,
@@ -1070,14 +1080,26 @@ class OfficeLineChart {
   }) {
     if (!usesWorksheetLayout(display)) return null;
     final labels = axisLabelSize!;
+    final labelsOnZeroLine = labelsAtZero && signed;
+    final valueTitleReservesSpace =
+        display.valueTitle.isNotEmpty && display.valueTitleOverlay == false;
+    final categoryInset = display.categoryTitle.isEmpty
+        ? 2.3
+        : display.categoryTitleOverlay == false
+        ? 3.73
+        // When category labels cross at zero, Excel leaves more space for
+        // the overlaid axis title below the plot.
+        : labelsOnZeroLine
+        ? 3.0575
+        : 1.6095;
     return (
-      left: widestAxisLabel + labels * (display.valueTitle.isEmpty ? 1.6 : 3.7),
-      top: titleHeight + labels * 2.4,
+      left: widestAxisLabel + labels * (valueTitleReservesSpace ? 3.7 : 1.6),
+      top: titleHeight > 0 && display.titleOverlay != false
+          ? labels * 1.11025
+          : titleHeight + labels * 2.4,
       right: labels * 1.1,
       bottom:
-          legendHeight +
-          labels * (display.categoryTitle.isEmpty ? 2.3 : 3.73) +
-          (labelsAtZero && signed ? 0 : labels * 2),
+          legendHeight + labels * (categoryInset + (labelsOnZeroLine ? 0 : 2)),
     );
   }
 

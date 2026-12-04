@@ -315,6 +315,66 @@ void main() {
     expect(content, contains('75%'));
   });
 
+  test('XLSX line plots honor chart and axis title overlays', () {
+    String title(String text, String overlay) =>
+        '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>'
+        '<a:r><a:rPr sz="1800"/><a:t>$text</a:t></a:r>'
+        '</a:p></c:rich></c:tx>$overlay</c:title>';
+    const off = '<c:overlay val="0"/>';
+    const on = '<c:overlay val="1"/>';
+    final workbook = _openChart(
+      '',
+      cat: '',
+      chartXml:
+          '''
+<c:chartSpace xmlns:c="${OfficeNamespaces.c}" xmlns:a="${OfficeNamespaces.a}">
+<c:chart>${title('Chart title', '')}
+<c:plotArea><c:lineChart><c:grouping val="standard"/><c:ser>
+<c:cat><c:strLit><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="1"><c:v>South</c:v></c:pt></c:strLit></c:cat>
+<c:val><c:numLit><c:pt idx="0"><c:v>25</c:v></c:pt><c:pt idx="1"><c:v>75</c:v></c:pt></c:numLit></c:val>
+</c:ser></c:lineChart>
+<c:catAx>${title('Region', on)}<c:tickLblPos val="nextTo"/></c:catAx>
+<c:valAx>${title('Amount', off)}
+<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1000"/></a:pPr></a:p></c:txPr>
+<c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>
+</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>''',
+    );
+    final visual = workbook.firstSheet.drawings.single.visual;
+    final line = visual.importedLineChart!;
+    final display = visual.chart;
+    expect(display.titleOverlay, isNull);
+    expect(display.categoryTitleOverlay, isTrue);
+    expect(display.valueTitleOverlay, isFalse);
+    final insets = line.worksheetInsets(
+      display,
+      titleHeight: 18,
+      legendHeight: 18,
+      widestAxisLabel: 40,
+      signed: false,
+    )!;
+    expect(insets.top, closeTo(11.1026, .001));
+    expect(insets.left, closeTo(77, .001));
+    expect(insets.bottom, closeTo(54.095, .001));
+    final signedInsets = line.worksheetInsets(
+      display,
+      titleHeight: 18,
+      legendHeight: 18,
+      widestAxisLabel: 40,
+      signed: true,
+    )!;
+    expect(signedInsets.bottom, closeTo(48.575, .001));
+
+    visual.title = 'Updated line chart';
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(workbook),
+    );
+    final updated = reopened.firstSheet.drawings.single.visual;
+    expect(updated.title, 'Updated line chart');
+    expect(updated.chart.titleOverlay, isNull);
+    expect(updated.chart.categoryTitleOverlay, isTrue);
+    expect(updated.chart.valueTitleOverlay, isFalse);
+  });
+
   test('XLSX pie titles preserve the overlay and automatic plot layout', () {
     for (final (overlay, titleSetting) in [
       (null, ''),

@@ -731,7 +731,15 @@ abstract final class SheetDrawingIo {
     return (drawings: drawings, pictures: pictures);
   }
 
+  static bool? _titleOverlay(XmlElement? title) {
+    if (title == null) return false;
+    final overlay = title.firstChild('overlay');
+    final value = overlay?.getAttribute('val');
+    return overlay == null ? null : value != '0' && value != 'false';
+  }
+
   static void _applyTitleStyle(XmlElement? node, ChartDisplay display) {
+    display.titleOverlay = _titleOverlay(node);
     final rich = node?.firstChild('tx')?.firstChild('rich');
     final paragraph = rich?.firstChild('p');
     final run = paragraph?.firstChild('r')?.firstChild('rPr');
@@ -774,15 +782,7 @@ abstract final class SheetDrawingIo {
     final pie = chart?.firstChild('plotArea')?.firstChild('pieChart');
     final series = pie?.firstChild('ser');
     if (series == null) return;
-    final title = chart?.firstChild('title');
-    _applyTitleStyle(title, visual.chart);
-    if (title != null) {
-      final overlay = title.firstChild('overlay');
-      final value = overlay?.getAttribute('val');
-      visual.chart.titleOverlay = overlay == null
-          ? null
-          : value != '0' && value != 'false';
-    }
+    _applyTitleStyle(chart?.firstChild('title'), visual.chart);
     _applyLegendStyle(chart, visual.chart);
     final labels = series.firstChild('dLbls') ?? pie?.firstChild('dLbls');
     final labelStyle = labels
@@ -1043,8 +1043,10 @@ abstract final class SheetDrawingIo {
     visual.title = title.isEmpty ? name : title;
     visual.chart
       ..showTitle = chart.firstChild('title') != null
-      ..categoryTitle = titleText(plot.firstChild('catAx')?.firstChild('title'))
-      ..valueTitle = titleText(plot.firstChild('valAx')?.firstChild('title'));
+      ..categoryTitle = titleText(categoryAxis?.firstChild('title'))
+      ..categoryTitleOverlay = _titleOverlay(categoryAxis?.firstChild('title'))
+      ..valueTitle = titleText(axis?.firstChild('title'))
+      ..valueTitleOverlay = _titleOverlay(axis?.firstChild('title'));
     if (series.isNotEmpty) {
       visual.importedLineChart = OfficeLineChart(
         categories: [
