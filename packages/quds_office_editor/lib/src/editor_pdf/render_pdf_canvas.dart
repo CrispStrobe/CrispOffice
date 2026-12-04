@@ -221,7 +221,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     this.pageAnnotations,
     this.editing = false,
     this.enableSwipe = true,
-    bool swipeHorizontal = false,
+    this._swipeHorizontal = false,
     this.pageFling = true,
     this.pageSnap = false,
     this.showScrollIndicators = true,
@@ -237,7 +237,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     this.onPageError,
     this.onDraw,
     this.onGestureSettled,
-  }) : _swipeHorizontal = swipeHorizontal;
+  });
 
   List<PdfDisplayList> _lists;
   VirtualViewport _viewport;
@@ -960,8 +960,11 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         focus - distance,
         if (distance != 0) focus + distance,
       ]) {
-        if (index < first || index > last || result.length == _maxRetainedPages)
+        if (index < first ||
+            index > last ||
+            result.length == _maxRetainedPages) {
           continue;
+        }
         final list = _lists[index];
         final page = list.page;
         if (page.width <= 0 ||

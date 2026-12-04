@@ -1060,8 +1060,9 @@ final class SqliteStudioMailMailboxStore
     bool? attachmentOcr,
   }) {
     _checkOfflineFolder(mailbox);
-    if (!accountPolicy.retainBodies || attachmentOcr != null)
+    if (!accountPolicy.retainBodies || attachmentOcr != null) {
       cancelAttachmentOcr();
+    }
     return _serialize(() async {
       _value(
         await _repository.saveCachePolicy(

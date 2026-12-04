@@ -240,8 +240,9 @@ final class NativeEwsCalendarReader implements EwsCalendarCategoryWriter {
     }
     if (!_validAppointment(calendar, observed) ||
         observed.isMeeting ||
-        observed.isRecurring)
+        observed.isRecurring) {
       return _invalidTask();
+    }
     return _taskResult(
       await connection._run(lease, (client, operation) async {
         final current = await _open(client, operation, calendar, observed);

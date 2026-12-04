@@ -72,17 +72,15 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   StudioMailUnifiedInboxSource();
 
   StudioMailUnifiedInboxSource.offline({
-    required MailAccountId account,
-    required String label,
+    required MailAccountId this._account,
+    required String this._label,
     required Future<MailSavedFolderHeaderPage> Function(
       MailSavedFolderHeaderCursor?,
       int,
     )
     loadPage,
     required Future<MailMessage?> Function(MailHeaderRecord) readMessage,
-  }) : _account = account,
-       _label = label,
-       _connection = Object(),
+  }) : _connection = Object(),
        _offlinePage = loadPage,
        _offlineMessage = readMessage;
 
@@ -681,8 +679,9 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
     if (_refreshing ||
         _loadingSaved ||
         _loadingOfflineAccounts ||
-        _applyingFlag)
+        _applyingFlag) {
       return;
+    }
     final sources = [
       for (final source in _sources)
         if (source._refresh != null)
@@ -714,11 +713,11 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
     if (_loadingSaved ||
         _refreshing ||
         _loadingOfflineAccounts ||
-        _applyingFlag)
+        _applyingFlag) {
       return;
+    }
     final connections = {
-      for (final source in _sources)
-        if (source._connection case final connection?) source: connection,
+      for (final source in _sources) source: ?source._connection,
     };
     final reads = <StudioMailUnifiedInboxSource, int>{};
     bool current() =>

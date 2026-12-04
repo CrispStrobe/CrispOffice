@@ -129,8 +129,9 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
       await setStudioOrganizerDefault(service, next);
       if (mounted) setState(() => _defaults[service] = next);
     } on Object {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'The default account could not be saved.');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

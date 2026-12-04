@@ -248,7 +248,7 @@ void main() {
       ],
       fillColor: 'EEEEEE',
       borderRight: border == null ? null : border.style != 'nil',
-      borders: {if (border != null) WmlCellEdge.right: border},
+      borders: {WmlCellEdge.right: ?border},
     );
     final table = WmlTable(
       grid: [40, 35, 35, 110],

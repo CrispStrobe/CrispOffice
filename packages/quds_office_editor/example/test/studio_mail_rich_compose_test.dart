@@ -696,7 +696,7 @@ void main() {
       await tester.pump(const Duration(seconds: 20));
       expect(saved.last.richBody!.html, rich.html);
       expect(saved.last.to, template.to);
-      expect(saved.last.cc, isEmpty);
+      expect(saved.last.cc ?? '', isEmpty);
       expect(saved.last.bcc, template.bcc);
       expect(saved.last.thread.inReplyTo, isNull);
       expect(saved.last.thread.references, isNull);
@@ -706,6 +706,8 @@ void main() {
       expect(sent!.richBody!.html, rich.html);
       expect(sent!.body, rich.plainText);
       expect(sent!.subject, template.subject);
+      expect(sent!.cc ?? '', isEmpty);
+      expect(sent!.bcc, template.bcc);
       expect(tester.takeException(), isNull);
     },
   );

@@ -288,7 +288,11 @@ void main() {
             bindings['review.spelling']!.activator.trigger,
             LogicalKeyboardKey.f7,
           );
-          expect(bindings.containsKey('format.subscript'), isFalse);
+          final subscript = bindings['format.subscript']!.activator;
+          expect(subscript.trigger, LogicalKeyboardKey.minus);
+          expect(subscript.shift, isTrue);
+          expect(subscript.meta, mac);
+          expect(subscript.control, !mac);
           for (final binding in bindings.values) {
             expect(() => binding.activator, returnsNormally);
           }

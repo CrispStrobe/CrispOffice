@@ -7,7 +7,7 @@ Future<Map<String, String>?> showStudioPdfForms(
   BuildContext context, {
   required List<PdfFormField> fields,
   required bool canEdit,
-  required _Translate t,
+  required String Function(String, String, String) t,
 }) => showDialog<Map<String, String>>(
   context: context,
   builder: (_) => _PdfFormsDialog(fields: fields, canEdit: canEdit, t: t),

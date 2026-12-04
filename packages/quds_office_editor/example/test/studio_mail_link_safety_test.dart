@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:crisp_link_safety_flutter/crisp_link_safety_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';

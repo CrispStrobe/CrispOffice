@@ -661,8 +661,9 @@ class _PdfPageOrganizerDialogState extends State<PdfPageOrganizerDialog> {
       future: _imports!.preview(page.sourceIndex, page.pageIndex),
       builder: (context, snapshot) {
         final preview = snapshot.data;
-        if (preview != null)
+        if (preview != null) {
           return _preview(slot, preview.list, preview.annots);
+        }
         return Center(
           child: Icon(
             Icons.description_outlined,

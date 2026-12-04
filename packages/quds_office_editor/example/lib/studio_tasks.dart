@@ -248,8 +248,9 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     );
     if (!mounted ||
         !identical(vault, _vault) ||
-        _vaultRevision != _credentialStorage.revision)
+        _vaultRevision != _credentialStorage.revision) {
       return;
+    }
     _mailExchange = exchange;
     _records
       ..clear()
@@ -865,8 +866,9 @@ final class _StudioTasksPageState extends State<StudioTasksPage>
     final vault = _vault;
     if (lease == null ||
         vault == null ||
-        _mailExchange.containsKey(lease.account))
+        _mailExchange.containsKey(lease.account)) {
       return;
+    }
     final updated = {..._records}..remove(lease.account);
     final next = _taskAccounts
         .where((account) => account != lease.account)

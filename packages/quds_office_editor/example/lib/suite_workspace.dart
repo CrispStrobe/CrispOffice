@@ -1326,8 +1326,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       if (!mounted ||
           target == null ||
           _app != targetApp ||
-          !identical(file, _pdf.file))
+          !identical(file, _pdf.file)) {
         return;
+      }
       if (target.destination case final destination?) {
         _pdf.goToDestination(destination);
       } else {
@@ -4143,8 +4144,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   Future<void> _exportPdfArchive() async {
     final controller = _pdf;
     final source = controller.file;
-    if (!_fileActionsAvailable || source == null || source.pageCount == 0)
+    if (!_fileActionsAvailable || source == null || source.pageCount == 0) {
       return;
+    }
     if (source.encrypted || source.permissions?.canPrint == false) {
       _toast(
         _t(
@@ -4226,8 +4228,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                   language: edit.language,
                 ),
               );
-              if (!applied)
+              if (!applied) {
                 throw StateError('PDF properties change was rejected');
+              }
             }
           : null,
     );
@@ -4698,14 +4701,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   Future<void> _openPdfLayers() async {
-    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable)
+    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable) {
       return;
+    }
     await showStudioPdfLayers(_themedContext, controller: _pdf, t: _t);
   }
 
   Future<void> _openPdfForms() async {
-    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable)
+    if (_app != SuiteApp.pdf || !_hasActiveFile || !_fileActionsAvailable) {
       return;
+    }
     final file = _pdf.file;
     if (file == null || file.form.fields.isEmpty) return;
     final revision = _pdf.contentRevision;
@@ -4719,8 +4724,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         values == null ||
         _app != SuiteApp.pdf ||
         !identical(file, _pdf.file) ||
-        _pdf.contentRevision != revision)
+        _pdf.contentRevision != revision) {
       return;
+    }
     _pdf.setFieldValues(values);
   }
 
@@ -4991,8 +4997,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (!mounted ||
         result == null ||
         !_canEditPdfNavigation ||
-        !identical(file, _pdf.file))
+        !identical(file, _pdf.file)) {
       return;
+    }
     final capture =
         result.captureCurrentView && (page == null || page == editor.pageIndex);
     final saved = node == null
@@ -5049,8 +5056,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     if (!mounted ||
         result == null ||
         !_canEditPdfNavigation ||
-        !identical(file, _pdf.file))
+        !identical(file, _pdf.file)) {
       return;
+    }
     final style = result.style.engineStyle;
     if (style == null) {
       _pdf.resetPageLabels(

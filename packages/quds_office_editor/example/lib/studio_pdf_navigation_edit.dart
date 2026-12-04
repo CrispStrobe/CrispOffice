@@ -18,7 +18,7 @@ Future<StudioPdfBookmarkEdit?> showStudioPdfBookmarkEditor(
   BuildContext context, {
   required int pageCount,
   required int currentPage,
-  required _Translate t,
+  required String Function(String, String, String) t,
   String? initialTitle,
   int? initialPage,
   bool initialOpen = true,
@@ -249,7 +249,7 @@ Future<StudioPdfPageLabelsEdit?> showStudioPdfPageLabelsEditor(
   BuildContext context, {
   required int pageCount,
   required int currentPage,
-  required _Translate t,
+  required String Function(String, String, String) t,
   StudioPdfPageLabelsEdit? initialRange,
   String? initialLabel,
 }) {

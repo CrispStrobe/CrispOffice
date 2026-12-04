@@ -89,8 +89,9 @@ Future<Uint8List?> studioBuildPdfArchive({
       await StudioFiles.installBundledAssets();
       if (!shouldContinue()) return null;
       final font = StudioFiles.bundledFont('LiberationSans-Regular.ttf');
-      if (font == null)
+      if (font == null) {
         throw StateError('The archive text font is unavailable');
+      }
       archive = await compute(_writeSearchableArchive, (
         input: input,
         text: text,
@@ -105,8 +106,9 @@ Future<Uint8List?> studioBuildPdfArchive({
 
 List<PdfOcrLine> _decodeArchiveText(Object? payload) {
   if (payload == null) return const [];
-  if (payload is! List)
+  if (payload is! List) {
     throw const FormatException('Unexpected archive text result');
+  }
   return [
     for (final item in payload)
       switch (item) {
@@ -353,8 +355,9 @@ Future<Uint8List> _readImage(PlatformFile file) async {
         ? await file.xFile.readAsBytes()
         : null;
   }
-  if (bytes == null || bytes.isEmpty)
+  if (bytes == null || bytes.isEmpty) {
     throw const FormatException('Empty image');
+  }
   return bytes;
 }
 

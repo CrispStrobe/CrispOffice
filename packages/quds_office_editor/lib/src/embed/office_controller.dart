@@ -3934,12 +3934,14 @@ class WordEditorController extends OfficeController {
                 final local = column - WordTable.omittedBefore(candidateRow);
                 final col = WordTable.cellIndexAtGrid(candidateRow, local);
                 if (col == null ||
-                    WordTable.gridStart(candidateRow, col) != local)
+                    WordTable.gridStart(candidateRow, col) != local) {
                   break;
+                }
                 final candidate = candidateRow.cells[col];
                 if (candidate.vMerge != WmlVMerge.cont ||
-                    candidate.gridSpan != cell.gridSpan)
+                    candidate.gridSpan != cell.gridSpan) {
                   break;
+                }
                 if (candidate.bottomBorderSections.isEmpty) continue;
                 final borders = Map.of(candidate.borders)..remove(bottom);
                 if (cell.borders[bottom] case final ink?) borders[bottom] = ink;
@@ -4173,7 +4175,7 @@ class WordEditorController extends OfficeController {
       source.section.blocks,
       source.at,
       source.paragraphs,
-      [if (prefix != null) prefix, table, if (suffix != null) suffix],
+      [?prefix, table, ?suffix],
       table.rows.first.cells.first.blocks.first as WmlParagraph,
     );
     return true;
@@ -10033,14 +10035,16 @@ class WordEditorController extends OfficeController {
     String instruction,
   ) {
     if (!canSetTableFormula(table, row, column) ||
-        _parentBlocksOfBlock(table) == null)
+        _parentBlocksOfBlock(table) == null) {
       return false;
+    }
     final cell = table.rows[row].cells[column];
     final paragraph = cell.blocks.single as WmlParagraph;
     if (document.revisions.any(
       (revision) => identical(revision.targetParagraph, paragraph),
-    ))
+    )) {
       return false;
+    }
     final result = WordTableFormulas.preview(
       table,
       row,

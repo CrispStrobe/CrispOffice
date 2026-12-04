@@ -175,8 +175,9 @@ class _StudioMailIndexedSearchDialogState
         );
       });
     } on Object {
-      if (current())
+      if (current()) {
         setState(() => _error = widget.strings.mailCachedSearchFailed);
+      }
     } finally {
       if (current()) setState(() => _reading = false);
     }

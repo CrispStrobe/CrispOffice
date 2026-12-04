@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -58,8 +57,9 @@ final class ViewportScrollMotion {
   void beginTrackpad(Duration timeStamp) {
     stop();
     if (defaultTargetPlatform != TargetPlatform.macOS ||
-        SemanticsBinding.instance.disableAnimations)
+        SemanticsBinding.instance.disableAnimations) {
       return;
+    }
     _trackpadPosition = Offset.zero;
     _lastTrackpadMove = timeStamp;
     _trackpadVelocity = VelocityTracker.withKind(PointerDeviceKind.trackpad)
