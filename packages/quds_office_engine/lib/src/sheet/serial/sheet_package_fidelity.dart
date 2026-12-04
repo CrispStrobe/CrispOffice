@@ -1,5 +1,125 @@
 part of 'sheet_serial.dart';
 
+// Keep text headers and their table column names consistent at export.
+// Leave an existing column identity intact if a formula refers to it.
+void _syncTableHeaders(SmlWorkbook book, OpcPackage package) {
+  List<String>? structuredFormulas;
+  for (final sheet in book.sheets) {
+    final uri = sheet.sourcePartUri;
+    if (uri == null) continue;
+    final relationships = package.relationshipsFor(uri);
+    for (final relationship in relationships.byType(
+      '${OfficeNamespaces.r}/table',
+    )) {
+      if (relationship.targetMode != RelationshipTargetMode.internal) continue;
+      final part = package.getPart(relationships.resolve(relationship));
+      if (part == null) continue;
+      final document = XmlDocument.parse(part.readText());
+      final table = document.root;
+      final ref = table?.getAttribute('ref');
+      final columns = table
+          ?.firstChild('tableColumns')
+          ?.childrenNamed('tableColumn')
+          .toList();
+      if (ref == null ||
+          columns == null ||
+          table?.localName != 'table' ||
+          table?.getAttribute('headerRowCount') == '0') {
+        continue;
+      }
+      final SmlRange range;
+      try {
+        range = SmlRange.parse(ref);
+      } on FormatException {
+        continue;
+      }
+      if (range.minRow < 0 ||
+          range.maxRow >= SmlWorksheet.excelRowCount ||
+          range.maxCol >= SmlWorksheet.excelColumnCount ||
+          range.maxCol - range.minCol + 1 != columns.length) {
+        continue;
+      }
+
+      final currentNames = [
+        for (final column in columns)
+          decodeSpreadsheetString(column.getAttribute('name') ?? ''),
+      ];
+      final names = <String>[];
+      for (var index = 0; index < columns.length; index++) {
+        final cell = sheet.cellOrNull(
+          SmlCellRef(range.minCol + index, range.minRow),
+        );
+        final value = cell?.value;
+        names.add(
+          cell?.formula == null && value is String && value.trim().isNotEmpty
+              ? value
+              : currentNames[index],
+        );
+      }
+      if (names.map((name) => name.toLowerCase()).toSet().length !=
+          names.length) {
+        continue;
+      }
+
+      var modified = false;
+      final activeNames = currentNames
+          .map((name) => name.toLowerCase())
+          .toList();
+      for (final (index, column) in columns.indexed) {
+        final existing = currentNames[index];
+        final name = names[index];
+        if (existing == name || existing.isEmpty) continue;
+        final folded = activeNames[index];
+        final updated = name.toLowerCase();
+        if (updated != folded && activeNames.contains(updated)) continue;
+        final escaped = folded.replaceAllMapped(
+          RegExp(r"[\[\]#@']"),
+          (match) => "'${match[0]}",
+        );
+        structuredFormulas ??= _tableHeaderFormulaTexts(package).toList();
+        if (structuredFormulas.any(
+          (formula) => formula.contains(folded) || formula.contains(escaped),
+        )) {
+          continue;
+        }
+        activeNames[index] = updated;
+        column.setAttribute('name', encodeSpreadsheetString(name));
+        modified = true;
+      }
+      if (modified) part.writeText(document.toXmlString());
+    }
+  }
+}
+
+Iterable<String> _tableHeaderFormulaTexts(OpcPackage package) sync* {
+  const elements = {
+    'f',
+    'formula',
+    'formula1',
+    'formula2',
+    'definedName',
+    'calculatedColumnFormula',
+    'totalsRowFormula',
+  };
+  for (final part in package.parts) {
+    if (!part.contentType.endsWith('+xml') ||
+        !_isStrictOfficeXml(part.contentType)) {
+      continue;
+    }
+    final xml = package.getPart(part.uri)!.readText();
+    if (!xml.contains('[')) continue;
+    final reader = XmlPullReader(xml);
+    while (reader.next()) {
+      if (reader.eventType != XmlEventType.startElement ||
+          !elements.contains(reader.localName)) {
+        continue;
+      }
+      final text = SheetDeserializer._readText(reader);
+      if (text.contains('[')) yield text.toLowerCase();
+    }
+  }
+}
+
 const _worksheetOrder = [
   'sheetPr',
   'dimension',
@@ -63,6 +183,95 @@ const _workbookOrder = [
 ];
 const _pivotType = '${OfficeNamespaces.r}/pivotTable';
 const _cacheType = '${OfficeNamespaces.r}/pivotCacheDefinition';
+
+void _retargetExternalWorkbooks(OpcPackage? package, Map<int, String> files) {
+  const workbookUri = '/xl/workbook.xml';
+  const spreadsheet = OfficeNamespaces.x;
+  const officeRelationships = OfficeNamespaces.r;
+  const alternateNamespace =
+      'http://schemas.microsoft.com/office/spreadsheetml/2021/extlinks2021';
+  final part = package?.getPart(workbookUri);
+  final references = part == null
+      ? null
+      : XmlDocument.parse(part.readText()).root
+            ?.firstChild('externalReferences', namespaceUri: spreadsheet)
+            ?.childrenNamed('externalReference', namespaceUri: spreadsheet);
+  if (references == null) {
+    throw StateError('The workbook has no external workbook references');
+  }
+  final workbookRelationships = package!.relationshipsFor(workbookUri);
+  final validFilename = RegExp(
+    r'^[a-z0-9][a-z0-9 ._-]*\.xlsx$',
+    caseSensitive: false,
+  );
+  final updates = <void Function()>[];
+  for (final MapEntry(key: index, value: filename) in files.entries) {
+    if (index < 1 || index > references.length) {
+      throw ArgumentError.value(index, 'external workbook index');
+    }
+    if (!validFilename.hasMatch(filename) || filename.trim() != filename) {
+      throw ArgumentError.value(filename, 'linked XLSX filename');
+    }
+    final reference = references[index - 1];
+    final id = reference.getAttribute('id', namespaceUri: officeRelationships);
+    final link = id == null ? null : workbookRelationships.byId(id);
+    final linkPart =
+        link?.type == '$officeRelationships/externalLink' &&
+            link?.targetMode == RelationshipTargetMode.internal
+        ? package.getPart(workbookRelationships.resolve(link!))
+        : null;
+    final document = linkPart == null
+        ? null
+        : XmlDocument.parse(linkPart.readText());
+    final externalBook = document?.root?.firstChild(
+      'externalBook',
+      namespaceUri: spreadsheet,
+    );
+    final targetId = externalBook?.getAttribute(
+      'id',
+      namespaceUri: officeRelationships,
+    );
+    final targets = linkPart == null
+        ? null
+        : package.relationshipsFor(linkPart.uri);
+    final primary = targetId == null ? null : targets?.byId(targetId);
+    if (primary?.type != '$officeRelationships/externalLinkPath' ||
+        primary?.targetMode != RelationshipTargetMode.external) {
+      throw StateError('External workbook $index has no file target');
+    }
+    final alternate = externalBook!.firstChild(
+      'alternateUrls',
+      namespaceUri: alternateNamespace,
+    );
+    updates.add(() {
+      if (alternate != null) {
+        for (final child in alternate.childElements) {
+          final id = child.getAttribute(
+            'id',
+            namespaceUri: officeRelationships,
+          );
+          if (id != null &&
+              id != targetId &&
+              targets!.byId(id)?.type == primary!.type) {
+            targets.removeById(id);
+          }
+        }
+        externalBook.children.remove(alternate);
+        linkPart!.writeText(document!.toXmlString());
+      }
+      targets!.removeById(primary!.id);
+      targets.add(
+        type: primary.type,
+        target: Uri.encodeComponent(filename),
+        id: primary.id,
+        targetMode: RelationshipTargetMode.external,
+      );
+    });
+  }
+  for (final update in updates) {
+    update();
+  }
+}
 
 void _readExternalCellValues(
   XmlElement? workbook,

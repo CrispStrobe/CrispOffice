@@ -380,11 +380,17 @@ class ChartDisplay {
     this.legendPos = ChartLegendPos.bottom,
     this.titleSize,
     this.titleBold = true,
+    this.titleOverlay = false,
     this.titleFamily,
     this.legendSize,
     this.legendFamily,
+    this.dataLabelSize,
+    this.dataLabelFamily,
+    this.spreadsheetPieLayout = false,
     this.categoryTitle = '',
+    this.categoryTitleOverlay = false,
     this.valueTitle = '',
+    this.valueTitleOverlay = false,
     this.gapWidth = 120,
     this.firstSliceAng = 0,
     this.holeSize = 50,
@@ -419,6 +425,9 @@ class ChartDisplay {
   /// Weight specified by the native chart title.
   bool titleBold;
 
+  /// Authored title overlay. Null uses the spreadsheet default.
+  bool? titleOverlay;
+
   /// Font specified by the native chart title.
   String? titleFamily;
 
@@ -428,11 +437,26 @@ class ChartDisplay {
   /// Typeface of native legend text.
   String? legendFamily;
 
+  /// Point size of authored chart data labels.
+  double? dataLabelSize;
+
+  /// Typeface of authored chart data labels.
+  String? dataLabelFamily;
+
+  /// Whether this pie uses the spreadsheet's automatic bottom legend layout.
+  bool spreadsheetPieLayout;
+
   /// categoryTitle API.
   String categoryTitle;
 
+  /// Authored category axis title overlay. Null uses the spreadsheet default.
+  bool? categoryTitleOverlay;
+
   /// valueTitle API.
   String valueTitle;
+
+  /// Authored value axis title overlay. Null uses the spreadsheet default.
+  bool? valueTitleOverlay;
 
   /// gapWidth API.
   int gapWidth;
@@ -460,11 +484,17 @@ class ChartDisplay {
     legendPos: legendPos,
     titleSize: titleSize,
     titleBold: titleBold,
+    titleOverlay: titleOverlay,
     titleFamily: titleFamily,
     legendSize: legendSize,
     legendFamily: legendFamily,
+    dataLabelSize: dataLabelSize,
+    dataLabelFamily: dataLabelFamily,
+    spreadsheetPieLayout: spreadsheetPieLayout,
     categoryTitle: categoryTitle,
+    categoryTitleOverlay: categoryTitleOverlay,
     valueTitle: valueTitle,
+    valueTitleOverlay: valueTitleOverlay,
     gapWidth: gapWidth,
     firstSliceAng: firstSliceAng,
     holeSize: holeSize,
@@ -528,6 +558,8 @@ class OfficeChartLegend {
     ChartTextMeasure? measure,
     bool vertical = false,
     double keyWidth = 14,
+    bool spreadsheetBottom = false,
+    double singleRowGap = 0,
   }) {
     fontSize = size;
     if (labels.isEmpty || width <= keyWidth || maxHeight <= 0) return;
@@ -540,7 +572,16 @@ class OfficeChartLegend {
     var columns = vertical
         ? 1
         : math.min(labels.length, (width / keyWidth).floor());
+    final wrappedSpreadsheetLegend =
+        spreadsheetBottom &&
+        natural.fold(0.0, (sum, advance) => sum + advance) > width;
+    final widest = wrappedSpreadsheetLegend ? natural.reduce(math.max) : 0.0;
+    if (wrappedSpreadsheetLegend) {
+      columns = (width / widest).floor().clamp(1, columns);
+    }
     List<double> columnWidths(int count) {
+      // A wrapped spreadsheet legend aligns its keys in equal columns.
+      if (wrappedSpreadsheetLegend) return List.filled(count, widest);
       final widths = List.filled(count, 0.0);
       for (final (index, measured) in natural.indexed) {
         final col = index % count;
@@ -556,11 +597,18 @@ class OfficeChartLegend {
       widths = columnWidths(columns);
     }
     final rows = (labels.length / columns).ceil();
-    rowHeight = math.min(size + 3, maxHeight / rows);
+    final preferredRowHeight = spreadsheetBottom ? size * 1.8083 : size + 3;
+    rowHeight = math.min(preferredRowHeight, maxHeight / rows);
     fontSize = math.min(size, math.max(1, rowHeight - 2));
-    final offsets = <double>[vertical ? 0 : math.max(0, (width - total()) / 2)];
+    final totalGap = singleRowGap * (columns - 1);
+    final gap = !vertical && rows == 1 && total() + totalGap <= width
+        ? singleRowGap
+        : 0.0;
+    final offsets = <double>[
+      vertical ? 0 : math.max(0, (width - total() - gap * (columns - 1)) / 2),
+    ];
     for (final slot in widths) {
-      offsets.add(offsets.last + slot);
+      offsets.add(offsets.last + slot + gap);
     }
     for (var i = 0; i < labels.length; i++) {
       final col = i % columns;
@@ -597,6 +645,10 @@ class OfficePieLayout {
     ChartTextMeasure? measure,
   }) {
     final chart = visual.chart;
+    final nativeBottom =
+        chart.spreadsheetPieLayout &&
+        chart.showLegend &&
+        chart.legendPos == ChartLegendPos.bottom;
     final points = visual.points
         .where((point) => point.value.isFinite && point.value >= 0)
         .toList();
@@ -606,6 +658,8 @@ class OfficePieLayout {
     var right = width - 8;
     var top = titleLines.isEmpty ? 6.0 : titleSize * titleLines.length + 10;
     var bottom = height - 6;
+    var plotFill = .4;
+    var plotPadding = 3.0;
     if (chart.showLegend && points.isNotEmpty && right > left) {
       final side =
           chart.legendPos == ChartLegendPos.left ||
@@ -614,19 +668,49 @@ class OfficePieLayout {
       final available = right - left;
       final grid = OfficeChartLegend(
         points.map((point) => point.label).toList(),
-        width: side ? available * .35 : available,
-        maxHeight: (bottom - top) * (side ? 1 : .45),
+        width: side
+            ? available * .35
+            : nativeBottom
+            ? width * .90
+            : available,
+        maxHeight:
+            (bottom - top) *
+            (side
+                ? 1
+                : nativeBottom
+                ? .8
+                : .45),
         size: chart.legendSize ?? 8,
         family: chart.legendFamily,
         measure: measure,
         vertical: side,
+        keyWidth: nativeBottom ? 13 : 14,
+        spreadsheetBottom: nativeBottom,
       );
       legendSize = grid.fontSize;
       legendRowHeight = grid.rowHeight;
       final above = chart.legendPos == ChartLegendPos.top;
       final onLeft = chart.legendPos == ChartLegendPos.left;
-      final legendX = side && !onLeft ? right - available * .35 : left;
-      final legendY = above || side ? top : bottom - grid.height;
+      final singleRow = grid.height == grid.rowHeight;
+      final legendX = side && !onLeft
+          ? right - available * .35
+          : nativeBottom
+          ? width * .05 + .35 * legendSize
+          : left;
+      final legendY = above || side
+          ? top
+          : bottom - grid.height - (nativeBottom && singleRow ? 1.5 : 0);
+      if (nativeBottom) {
+        legendKeySize = legendSize * .55;
+        legendKeyX = 0;
+        legendKeyY = (grid.rowHeight - legendKeySize) / 2 + legendSize * .15;
+        legendTextX = legendSize * .786;
+        legendBaseline = grid.rowHeight / 2 + legendSize * .48;
+      } else {
+        legendKeySize = math.min(6.0, legendSize * .7);
+        legendKeyY = (grid.rowHeight - legendKeySize) / 2;
+        legendBaseline = legendSize + 1;
+      }
       for (final entry in grid.entries) {
         legend.add((
           point: points[entry.index],
@@ -641,6 +725,17 @@ class OfficePieLayout {
         } else {
           right -= available * .35 + 6;
         }
+      } else if (nativeBottom) {
+        // The pie fits within its plot after the title, legend and room for
+        // outside data labels have been reserved.
+        // A title that overlays the plot does not consume title height.
+        // Excel still leaves a top margin proportional to the legend font.
+        top = chart.titleOverlay != false && titleLines.isNotEmpty
+            ? legendSize * 1.2571
+            : titleSize * titleLines.length + legendSize * 2.5545;
+        bottom = legendY - legendSize * 1.107;
+        plotFill = .4375;
+        plotPadding = 0;
       } else if (above) {
         top += grid.height;
       } else {
@@ -649,7 +744,10 @@ class OfficePieLayout {
     }
     cx = (left + right) / 2;
     cy = (top + bottom) / 2;
-    radius = math.max(0, math.min(right - left, bottom - top) * .4 - 3);
+    radius = math.max(
+      0,
+      math.min(right - left, bottom - top) * plotFill - plotPadding,
+    );
     if (points.isEmpty || radius == 0) return;
     final largest = points.fold(
       0.0,
@@ -676,6 +774,212 @@ class OfficePieLayout {
       }
       start += sweep;
     }
+    _placeDataLabels(chart, width, height, measure, bestFit: nativeBottom);
+  }
+
+  void _placeDataLabels(
+    ChartDisplay chart,
+    double width,
+    double height,
+    ChartTextMeasure? measure, {
+    required bool bestFit,
+  }) {
+    final size = chart.dataLabelSize ?? 9;
+    // The labels on evenly divided pies sit closer to the outer arc
+    // because their wedges leave enough space for the full text there.
+    final innerRadius =
+        radius *
+        (slices.every((slice) => slice.sweep >= math.pi / 2) ? .83 : .79);
+    // On overlaid plots, Excel keeps inside labels a font-relative distance
+    // from the arc as the plot grows. Keep the usual fit test for narrow slices.
+    final insideDistance = chart.titleOverlay != false && titleLines.isNotEmpty
+        ? math.max(innerRadius, radius - size * 1.35)
+        : innerRadius;
+    final exterior = <(int, double)>[];
+    final occupied = <({String text, double x, double y, double width})>[];
+    for (final slice in slices) {
+      if (slice.label.isEmpty) continue;
+      final angle = slice.start + slice.sweep / 2;
+      final advance =
+          bestFit ||
+              chart.dataLabelSize != null ||
+              chart.dataLabelFamily != null
+          ? measure?.call(slice.label, size, false, chart.dataLabelFamily) ??
+                slice.label.length * size * .5
+          : slice.label.length * 4.0;
+      final outside = bestFit
+          ? slice.sweep * innerRadius < advance + size * .35
+          : slice.sweep < .22;
+      final distance = bestFit
+          ? outside
+                ? radius + size
+                : insideDistance
+          : radius * (outside ? 1.10 : .73);
+      final label = (
+        text: slice.label,
+        x: cx + distance * math.cos(angle),
+        y: cy + distance * math.sin(angle),
+        width: advance,
+      );
+      if (bestFit && outside) {
+        exterior.add((dataLabels.length, angle));
+      } else if (bestFit) {
+        occupied.add(label);
+      }
+      dataLabels.add(label);
+    }
+    // Dense charts keep their radial anchors. Searching for empty positions
+    // is useful only when the frame can accommodate the labels.
+    if (exterior.isEmpty || dataLabels.length > 32) return;
+    final top = titleSize * titleLines.length + 8;
+    final bottom = legend.firstOrNull?.y ?? height - 6;
+    final middle = (exterior.length - 1) / 2;
+    final order = List<int>.generate(exterior.length, (index) => index)
+      ..sort((a, b) {
+        final centerFirst = (a - middle).abs().compareTo((b - middle).abs());
+        return centerFirst == 0 ? a.compareTo(b) : centerFirst;
+      });
+    bool overlaps(
+      double x,
+      double y,
+      double span,
+      double bx,
+      double by,
+      double bSpan,
+    ) =>
+        (bx - x).abs() < (span + bSpan) / 2 + size * .4 &&
+        (by - y).abs() < size * 1.3;
+    final centralAngle = exterior[order.first].$2;
+    final centralCos = math.cos(centralAngle);
+    final sideCluster = centralCos.abs() > math.sin(centralAngle).abs();
+    final preferred = [for (final (index, _) in exterior) dataLabels[index]];
+    final neighbors = [
+      for (var i = 0; i < preferred.length; i++)
+        if (sideCluster)
+          [
+            for (var j = 0; j < preferred.length; j++)
+              if (j != i &&
+                  overlaps(
+                    preferred[i].x,
+                    preferred[i].y,
+                    preferred[i].width,
+                    preferred[j].x,
+                    preferred[j].y,
+                    preferred[j].width,
+                  ))
+                j,
+          ]
+        else
+          const <int>[],
+    ];
+    if (sideCluster) {
+      // A cluster at the side of the pie can leave both ends near their
+      // slices by placing the most crowded labels after their neighbors.
+      order.sort((a, b) {
+        final byDegree = neighbors[a].length.compareTo(neighbors[b].length);
+        if (byDegree != 0) return byDegree;
+        final byVertical = math
+            .sin(exterior[b].$2)
+            .abs()
+            .compareTo(math.sin(exterior[a].$2).abs());
+        return byVertical == 0 ? a.compareTo(b) : byVertical;
+      });
+    }
+    final placed = <int>[];
+    for (final i in order) {
+      final (index, angle) = exterior[i];
+      final label = dataLabels[index];
+      var best = label;
+      var cost = double.infinity;
+      final sin = math.sin(angle);
+      final cos = math.cos(angle);
+      double? neighborX;
+      var neighborSin = 0.0;
+      var neighborWidth = 0.0;
+      var nearest = double.infinity;
+      for (final j in placed) {
+        final (otherIndex, otherAngle) = exterior[j];
+        final other = dataLabels[otherIndex];
+        final dx = label.x - other.x;
+        final dy = label.y - other.y;
+        final distance = dx * dx + dy * dy;
+        if (distance < nearest &&
+            overlaps(
+              label.x,
+              label.y,
+              label.width,
+              other.x,
+              other.y,
+              other.width,
+            )) {
+          nearest = distance;
+          neighborX = other.x;
+          neighborSin = math.sin(otherAngle);
+          neighborWidth = other.width;
+        }
+      }
+      // Reserve an outer column for labels squeezed by two neighbors.
+      // The edge label also leaves room for its unplaced neighbor.
+      final direction = cos.sign;
+      double? outwardLimit;
+      final adjacent = neighbors[i];
+      if (adjacent.length > 1) {
+        for (final j in placed.where(adjacent.contains)) {
+          final edge = dataLabels[exterior[j].$1].x + direction * size * 1.2;
+          if (outwardLimit == null ||
+              direction * edge > direction * outwardLimit) {
+            outwardLimit = edge;
+          }
+        }
+      } else if (neighborX == null &&
+          adjacent.any((j) => direction * (label.x - preferred[j].x) > 0)) {
+        outwardLimit = label.x + direction * size * 1.2;
+      }
+      for (var radial = 0; radial <= 10; radial++) {
+        for (var tangent = -8; tangent <= 8; tangent++) {
+          var score = radial * radial + 1.45 * tangent * tangent;
+          if (score >= cost) continue;
+          final step = size * .3;
+          final x = label.x + step * (radial * cos - tangent * sin);
+          final y = label.y + step * (radial * sin + tangent * cos);
+          if (neighborX != null) {
+            // Leave room outside the nearby label, or on the other side
+            // of the axis for a slice pointing almost straight up or down.
+            final penalty = cos.abs() < .25
+                ? math.max(
+                    centralCos.sign * (x - neighborX) +
+                        (label.width + neighborWidth) / 2 +
+                        size * .4,
+                    centralCos.sign * (x - cx) + label.width / 2 + size * .25,
+                  )
+                : sin.abs() > neighborSin.abs()
+                ? cos.sign * (neighborX - x) + size * .45
+                : 0.0;
+            if (penalty > 0) score += .4 * penalty * penalty;
+          }
+          if (outwardLimit != null) {
+            final penalty = direction * (outwardLimit - x);
+            if (penalty > 0) score += .4 * penalty * penalty;
+          }
+          if (score >= cost) continue;
+          if (x - label.width / 2 < 4 ||
+              x + label.width / 2 > width - 4 ||
+              y - size / 2 < top ||
+              y + size / 2 > bottom ||
+              occupied.any(
+                (other) =>
+                    overlaps(x, y, label.width, other.x, other.y, other.width),
+              )) {
+            continue;
+          }
+          best = (text: label.text, x: x, y: y, width: label.width);
+          cost = score;
+        }
+      }
+      dataLabels[index] = best;
+      occupied.add(best);
+      placed.add(i);
+    }
   }
 
   static List<int> _wholePercentages(List<double> shares) {
@@ -701,6 +1005,9 @@ class OfficePieLayout {
   final slices =
       <({ChartPoint point, double start, double sweep, String label})>[];
 
+  /// Label centers and measured advances in chart coordinates, in slice order.
+  final dataLabels = <({String text, double x, double y, double width})>[];
+
   /// Legend entries with local bounds.
   final legend = <({ChartPoint point, double x, double y, double width})>[];
 
@@ -709,6 +1016,12 @@ class OfficePieLayout {
 
   /// Legend row height used by both renderers.
   double legendRowHeight = 12;
+
+  double legendKeySize = 0;
+  double legendKeyX = 2;
+  double legendKeyY = 0;
+  double legendTextX = 10;
+  double legendBaseline = 9;
 
   /// Chart title size in points.
   late final double titleSize;
@@ -726,6 +1039,71 @@ class OfficePieLayout {
   late final double radius;
 }
 
+/// Bottom legend shared by the worksheet preview and PDF line chart.
+class OfficeLineLegendLayout {
+  OfficeLineLegendLayout(
+    OfficeLineChart chart,
+    ChartDisplay display, {
+    required double width,
+    required double height,
+    ChartTextMeasure? measure,
+  }) : worksheet = chart.usesWorksheetLayout(display),
+       size = display.legendSize ?? 8 {
+    grid = OfficeChartLegend(
+      display.showLegend
+          ? chart.series.map((series) => series.name).toList()
+          : [],
+      width: width - 24,
+      maxHeight: height * .28,
+      size: size,
+      family: display.legendFamily,
+      measure: measure,
+      keyWidth: worksheet ? size * 3.76 : 22,
+      singleRowGap: worksheet ? size * .933 : 0,
+    );
+    // The title above a bottom legend stays with that legend as category
+    // labels move between the bottom of the plot and the zero crossing.
+    categoryTitleBaselineFromBottom =
+        worksheet &&
+            display.categoryTitle.isNotEmpty &&
+            display.categoryTitleOverlay != false &&
+            grid.entries.isNotEmpty
+        ? -grid.height - bottomInset - 1.6 * grid.fontSize
+        : null;
+  }
+
+  final bool worksheet;
+  final double size;
+  late final OfficeChartLegend grid;
+
+  /// Baseline relative to the chart bottom for an overlaid category title.
+  late final double? categoryTitleBaselineFromBottom;
+
+  double get leftInset => worksheet ? size * 2.215 : 12;
+  double get bottomInset => worksheet ? size : 5;
+  double get keyStart => worksheet ? 0 : 2;
+  double get keyEnd => worksheet ? size * 1.92 : 15;
+  double get keyCenter => worksheet ? size * .94 : 8;
+  double get keyY => grid.rowHeight / 2 + (worksheet ? size * .15 : 0);
+  double get keyWidth => worksheet ? size * .2 : 1.2;
+  double get markerRadius => worksheet ? size * .3 : 2;
+  double get textInset => worksheet ? size * 2.12 : 17;
+}
+
+/// DrawingML text properties for the value labels of a line chart series.
+typedef LinePointLabelStyle = ({
+  double size,
+  String? family,
+  String color,
+  bool bold,
+});
+
+/// A label formatted by its source cell, including a number format color.
+typedef LinkedLinePointLabel = ({String text, String? color});
+
+/// Placement of a value label relative to a line chart point.
+enum LineLabelPosition { above, below, left, right, center }
+
 /// Read-only line-chart data projected from an imported DrawingML cache.
 class OfficeLineChart {
   /// Creates a chart whose point X values are zero-based category indices.
@@ -734,12 +1112,36 @@ class OfficeLineChart {
     required List<ChartSeries> series,
     required this.connectGaps,
     List<String?> labelFormats = const [],
+    List<LinePointLabelStyle> labelStyles = const [],
+    List<LineLabelPosition> labelPositions = const [],
     this.locale = 'en_US',
     this.betweenCategories = false,
     this.labelsAtZero = false,
+    this.spreadsheetAxis = false,
+    this.minimum,
+    this.maximum,
+    this.majorUnit,
+    this.axisFormat,
+    this.axisLocale,
+    this.axisLabelSize,
+    this.axisLabelFamily,
+    List<double?> lineWidths = const [],
+    List<double?> markerSizes = const [],
+    List<bool> smoothSeries = const [],
+    List<int> nativeSeriesIndices = const [],
+    List<Map<int, LinkedLinePointLabel>> linkedPointLabels = const [],
   }) : categories = List.unmodifiable(categories),
        series = List.unmodifiable(series),
-       labelFormats = List.unmodifiable(labelFormats);
+       labelFormats = List.unmodifiable(labelFormats),
+       labelStyles = List.unmodifiable(labelStyles),
+       labelPositions = List.unmodifiable(labelPositions),
+       lineWidths = List.unmodifiable(lineWidths),
+       markerSizes = List.unmodifiable(markerSizes),
+       smoothSeries = List.unmodifiable(smoothSeries),
+       nativeSeriesIndices = List.unmodifiable(nativeSeriesIndices),
+       _linkedPointLabels = List.unmodifiable(
+         linkedPointLabels.map(Map<int, LinkedLinePointLabel>.unmodifiable),
+       );
 
   /// Shared category axis, including slots with missing values.
   final List<String> categories;
@@ -753,6 +1155,47 @@ class OfficeLineChart {
   /// Source format for each enabled series' point labels.
   final List<String?> labelFormats;
 
+  /// Text styles parallel to [series], with default values for omitted properties.
+  final List<LinePointLabelStyle> labelStyles;
+
+  /// Authored positions parallel to [series].
+  final List<LineLabelPosition> labelPositions;
+
+  /// Value-label placement for a series.
+  LineLabelPosition pointLabelPosition(int seriesIndex) =>
+      labelPositions.elementAtOrNull(seriesIndex) ?? LineLabelPosition.above;
+
+  /// Horizontal offset of the label's leading edge from the point.
+  double pointLabelLeft(
+    int seriesIndex,
+    double width, {
+    required bool worksheet,
+  }) {
+    final gap = worksheet ? markerSize(seriesIndex) / 2 + 5 : 4.0;
+    return switch (pointLabelPosition(seriesIndex)) {
+      LineLabelPosition.left => -width - gap,
+      LineLabelPosition.right => gap,
+      _ => -width / 2,
+    };
+  }
+
+  LinePointLabelStyle pointLabelStyle(int seriesIndex, {int? categoryIndex}) {
+    final style =
+        labelStyles.elementAtOrNull(seriesIndex) ??
+        (size: 7.0, family: null, color: '222222', bold: false);
+    final color = _linkedPointLabels
+        .elementAtOrNull(seriesIndex)?[categoryIndex]
+        ?.color;
+    return color == null
+        ? style
+        : (
+            size: style.size,
+            family: style.family,
+            color: color,
+            bold: style.bold,
+          );
+  }
+
   /// Language used by the native chart's labels.
   final String locale;
 
@@ -762,20 +1205,181 @@ class OfficeLineChart {
   /// Display categories beside the horizontal zero axis.
   final bool labelsAtZero;
 
-  /// A formatted label, or an empty string when its series has labels disabled.
-  String pointLabel(int seriesIndex, double value) {
-    if (seriesIndex >= labelFormats.length) return '';
-    final format = labelFormats[seriesIndex];
-    return format == null ? '' : _format(value, format);
+  /// Use the automatic scale for a native spreadsheet value axis.
+  final bool spreadsheetAxis;
+
+  /// Explicit value-axis settings, when present.
+  final double? minimum;
+  final double? maximum;
+  final double? majorUnit;
+  final String? axisFormat;
+  final String? axisLocale;
+  final double? axisLabelSize;
+  final String? axisLabelFamily;
+
+  /// Authored stroke widths and marker diameters in worksheet points.
+  final List<double?> lineWidths;
+  final List<double?> markerSizes;
+
+  /// Whether each imported series draws smoothed segments.
+  final List<bool> smoothSeries;
+
+  /// Indices of the projected series in the preserved native chart part.
+  final List<int> nativeSeriesIndices;
+  final List<Map<int, LinkedLinePointLabel>> _linkedPointLabels;
+
+  double lineWidth(int seriesIndex, double fallback) =>
+      lineWidths.elementAtOrNull(seriesIndex) ?? fallback;
+
+  double markerSize(int seriesIndex) =>
+      markerSizes.elementAtOrNull(seriesIndex) ?? 4;
+
+  /// Refresh source values independently of the chart's display settings.
+  OfficeLineChart withSeries(
+    List<ChartSeries> series, {
+    List<Map<int, LinkedLinePointLabel>>? linkedPointLabels,
+    String? axisLocale,
+  }) => OfficeLineChart(
+    categories: categories,
+    series: series,
+    connectGaps: connectGaps,
+    labelFormats: labelFormats,
+    labelStyles: labelStyles,
+    labelPositions: labelPositions,
+    locale: locale,
+    betweenCategories: betweenCategories,
+    labelsAtZero: labelsAtZero,
+    spreadsheetAxis: spreadsheetAxis,
+    minimum: minimum,
+    maximum: maximum,
+    majorUnit: majorUnit,
+    axisFormat: axisFormat,
+    axisLocale: axisLocale ?? this.axisLocale,
+    axisLabelSize: axisLabelSize,
+    axisLabelFamily: axisLabelFamily,
+    lineWidths: lineWidths,
+    markerSizes: markerSizes,
+    smoothSeries: smoothSeries,
+    nativeSeriesIndices: nativeSeriesIndices,
+    linkedPointLabels: linkedPointLabels ?? _linkedPointLabels,
+  );
+
+  /// Trace a line in display coordinates with gaps and authored smoothing.
+  void traceSeries(
+    int seriesIndex, {
+    required double Function(int) category,
+    required double Function(double) ordinate,
+    required void Function(double, double) moveTo,
+    required void Function(double, double) lineTo,
+    required void Function(double, double, double, double, double, double)
+    curveTo,
+  }) {
+    final points = series[seriesIndex].points;
+    final smooth = smoothSeries.elementAtOrNull(seriesIndex) ?? false;
+    bool joins(ChartPoint a, ChartPoint b) => connectGaps || a.x! + 1 == b.x;
+    var startX = 0.0;
+    var startY = 0.0;
+    for (final (index, point) in points.indexed) {
+      final endX = category(point.x!.toInt());
+      final endY = ordinate(point.value);
+      if (index == 0 || !joins(points[index - 1], point)) {
+        moveTo(endX, endY);
+      } else if (smooth && endX != startX) {
+        final previous = points[index - 1];
+        final before = index >= 2 ? points[index - 2] : null;
+        final after = points.elementAtOrNull(index + 1);
+        final span = endX - startX;
+        final rise = endY - startY;
+        final beforeX = before != null && joins(before, previous)
+            ? category(before.x!.toInt())
+            : startX;
+        final afterX = after != null && joins(point, after)
+            ? category(after.x!.toInt())
+            : endX;
+        // Match Excel's cubic segments with a centered tangent at interior
+        // samples and a one-sided tangent at the edges of contiguous runs.
+        final startRise = beforeX != startX
+            ? (endY - ordinate(before!.value)) * span / (endX - beforeX)
+            : rise;
+        final endRise = afterX != endX
+            ? (ordinate(after!.value) - startY) * span / (afterX - startX)
+            : rise;
+        curveTo(
+          startX + span / 3,
+          startY + startRise / 3,
+          endX - span / 3,
+          endY - endRise / 3,
+          endX,
+          endY,
+        );
+      } else {
+        lineTo(endX, endY);
+      }
+      startX = endX;
+      startY = endY;
+    }
   }
 
-  /// Numeric axis labels follow the chart locale.
-  String axisLabel(double value) =>
-      _format(value, value.abs() >= 1 || value == 0 ? '#,##0' : '0.###');
+  /// A formatted label, or an empty string when its series has labels disabled.
+  String pointLabel(int seriesIndex, double value, {int? categoryIndex}) {
+    final format = labelFormats.elementAtOrNull(seriesIndex);
+    if (format == null) return '';
+    return _linkedPointLabels
+            .elementAtOrNull(seriesIndex)?[categoryIndex]
+            ?.text ??
+        _format(value, format);
+  }
 
-  String _format(double value, String code) {
+  /// Numeric axis labels follow the workbook locale when available.
+  String axisLabel(double value, {String? locale}) => _format(
+    value,
+    axisFormat ?? (value.abs() >= 1 || value == 0 ? '#,##0' : '0.###'),
+    localeOverride: locale ?? axisLocale,
+  );
+
+  /// Standard spreadsheet arrangements with a bottom legend and centered slots.
+  bool usesWorksheetLayout(ChartDisplay display) =>
+      spreadsheetAxis &&
+      betweenCategories &&
+      display.showAxes &&
+      display.legendPos == ChartLegendPos.bottom &&
+      axisLabelSize != null;
+
+  /// Plot insets used by standard worksheets with centered category slots.
+  ({double left, double top, double right, double bottom})? worksheetInsets(
+    ChartDisplay display, {
+    required double titleHeight,
+    required double legendHeight,
+    required double widestAxisLabel,
+    required bool signed,
+  }) {
+    if (!usesWorksheetLayout(display)) return null;
+    final labels = axisLabelSize!;
+    final labelsOnZeroLine = labelsAtZero && signed;
+    final valueTitleReservesSpace =
+        display.valueTitle.isNotEmpty && display.valueTitleOverlay == false;
+    final categoryInset = display.categoryTitle.isEmpty
+        ? 2.3
+        : display.categoryTitleOverlay == false
+        ? 3.73
+        // Category labels drawn at zero need less space below the plot.
+        : labelsOnZeroLine
+        ? 2.2185
+        : 1.6134;
+    return (
+      left: widestAxisLabel + labels * (valueTitleReservesSpace ? 3.7 : 1.6),
+      top: titleHeight > 0 && display.titleOverlay != false
+          ? labels * 1.11025
+          : titleHeight + labels * 2.4,
+      right: labels * 1.1,
+      bottom:
+          legendHeight + labels * (categoryInset + (labelsOnZeroLine ? 0 : 2)),
+    );
+  }
+
+  String _format(double value, String code, {String? localeOverride}) {
     final verified = Intl.verifiedLocale(
-      locale,
+      localeOverride ?? locale,
       NumberFormat.localeExists,
       onFailure: (_) => 'en_US',
     );
@@ -799,13 +1403,41 @@ class OfficeLineChart {
           .toDouble();
       final scale = target / power;
       const steps = [1.0, 2.0, 2.5, 5.0, 10.0];
-      final nearest = steps.reduce(
-        (a, b) => (a - scale).abs() <= (b - scale).abs() ? a : b,
-      );
-      final step = nearest * power;
-      final first = (range.min / step).floor();
-      final last = (range.max / step).ceil();
-      return [for (var i = first; i <= last; i++) i * step];
+      final interval = spreadsheetAxis
+          ? const [
+              1.0,
+              2.0,
+              5.0,
+            ].lastWhere((step) => step <= scale, orElse: () => 1.0)
+          : steps.reduce(
+              (a, b) => (a - scale).abs() <= (b - scale).abs() ? a : b,
+            );
+      final automaticStep = interval * power;
+      final fixedStep = majorUnit;
+      final step =
+          fixedStep != null &&
+              fixedStep.isFinite &&
+              fixedStep > 0 &&
+              span / fixedStep <= 500
+          ? fixedStep
+          : automaticStep;
+      final padding = spreadsheetAxis ? span * .05 : 0;
+      final first =
+          minimum ??
+          ((range.min < 0 ? range.min - padding : range.min) / step).floor() *
+              step;
+      final last =
+          maximum ??
+          ((range.max > 0 ? range.max + padding : range.max) / step).ceil() *
+              step;
+      final intervals = (last - first) / step;
+      if (intervals.isFinite && intervals > 0 && intervals <= 512) {
+        final count = (intervals + 1e-8).floor();
+        return [
+          for (var i = 0; i <= count; i++) first + i * step,
+          if (intervals - count > 1e-8) last,
+        ];
+      }
     }
     return [
       for (var i = 0; i <= 4; i++) range.min * (1 - i / 4) + range.max * i / 4,
@@ -822,7 +1454,9 @@ class OfficeLineChart {
         max = math.max(max, point.value);
       }
     }
-    return (min: min, max: min == max ? 1 : max);
+    final first = minimum ?? min;
+    final last = maximum ?? (min == max ? 1 : max);
+    return first < last ? (min: first, max: last) : (min: min, max: max);
   }
 
   /// Fraction of the shared category axis occupied by a point.
@@ -899,6 +1533,18 @@ class OfficeVisual {
 
   /// Native line-chart display data, independent of the editable point list.
   OfficeLineChart? importedLineChart;
+
+  /// Offset of a title line from the top of the chart frame.
+  double chartTitleLineTop(int index, double size) {
+    final worksheetOverlay =
+        chart.titleOverlay != false &&
+        (chart.spreadsheetPieLayout ||
+            importedLineChart?.usesWorksheetLayout(chart) == true);
+    // The standard 18-point worksheet title has more clearance above the
+    // first baseline and between lines than the compact title treatment.
+    if (worksheetOverlay && size == 18) return 6.0 + index * 22;
+    return 3 + index * size;
+  }
 
   /// Wraps an authored chart title within its frame.
   List<String> chartTitleLines(
@@ -1180,6 +1826,7 @@ class SmlDrawing {
     this.sourceChartState,
     this.importedEndMarker,
     this.twoCellEditAs,
+    this.importedOneCellPicture = false,
   }) : _importedGeometry = importedEndMarker == null
            ? null
            : (col, row, offsetX, offsetY, visual.width, visual.height);
@@ -1197,6 +1844,9 @@ class SmlDrawing {
 
   /// How Excel moves or sizes the drawing when the underlying grid changes.
   final String? twoCellEditAs;
+
+  /// The picture was authored with a native one-cell marker and extent.
+  final bool importedOneCellPicture;
 
   /// visual API.
   OfficeVisual visual;

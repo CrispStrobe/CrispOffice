@@ -386,16 +386,20 @@ abstract final class StudioFiles {
     final fallback = exportFontSetCovering(texts());
     final families = <String>{
       ...?workbook.styles?.fontFamilies,
+      ...OfficePrint.workbookDrawingFontFamilies(workbook),
       for (final sheet in workbook.sheets)
         for (final cell in sheet.allCells)
           for (final run in cell.richString?.runs ?? const <SmlRichStringRun>[])
             if (run.family case final family? when family.isNotEmpty) family,
     };
+    final substitutions = families
+        .expand(OfficeFontSet.worksheetPrintFallbackFamilies)
+        .toSet();
     return OfficeFontSet(
       primary: fallback.primary,
       fallbacks: fallback.fallbacks,
       faces: [
-        for (final family in families)
+        for (final family in {...families, ...substitutions})
           ...OfficeHostFonts.pdfFacesForFamily(family),
       ],
     );

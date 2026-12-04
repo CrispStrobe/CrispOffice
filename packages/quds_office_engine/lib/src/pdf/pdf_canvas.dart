@@ -169,6 +169,9 @@ class PdfCanvas {
   /// setLineWidth API.
   void setLineWidth(double w) => _buf.writeln('${_n(w)} w');
 
+  /// Line cap style: 0 butt, 1 round, 2 projecting square.
+  void setLineCap(int style) => _buf.writeln('$style J');
+
   /// Line join style: 0 miter, 1 round, 2 bevel.
   void setLineJoin(int style) => _buf.writeln('$style j');
 
@@ -339,6 +342,18 @@ class PdfCanvas {
       '${_n(horizontalScale, precision: 8)} 0 0 -1 ${_n(x)} ${_n(y)} Tm',
     );
     _buf.writeln('(${_pdfEscape(text)}) Tj');
+  }
+
+  /// Gives an ActualText span a text position when its visible ink is an
+  /// image. PDF text extractors generally skip spans with image operators only.
+  void anchorActualText(double x, double y, double fontSize) {
+    beginText();
+    _setFont('F2', fontSize);
+    _buf.writeln('3 Tr');
+    _buf.writeln('1 0 0 -1 ${_n(x)} ${_n(y)} Tm');
+    _buf.writeln('(x) Tj');
+    _buf.writeln('0 Tr');
+    endText();
   }
 
   /// One text showing under the current CTM, not one operator per letter.

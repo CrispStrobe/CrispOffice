@@ -39,10 +39,11 @@ class SmlConditionalResolver {
          workbook ?? SmlWorkbook(sheets: [sheet]),
          cacheLimit,
        ) {
-    final priorities = effectivePriorities(sheet.conditionalFormats);
+    final rules = sheet.paintedConditionalFormats.toList();
+    final priorities = effectivePriorities(rules);
     final order = List<int>.generate(priorities.length, (index) => index)
       ..sort((left, right) => priorities[left].compareTo(priorities[right]));
-    _rules = [for (final index in order) sheet.conditionalFormats[index]];
+    _rules = [for (final index in order) rules[index]];
   }
 
   final SmlWorksheet sheet;
@@ -102,7 +103,7 @@ class SmlConditionalResolver {
       String? iconSetType;
       SmlCell? candidate;
       for (final rule in _rules) {
-        if (!rule.range.containsRef(ref)) continue;
+        if (!rule.appliesTo(ref)) continue;
         final cell = candidate ??= sheet.cellOrNull(ref) ?? SmlCell(ref: ref);
         if (rule.kind == SmlConditionalKind.dataBar) {
           final fraction = _dataBarFraction(rule, cell);
@@ -223,15 +224,27 @@ class SmlConditionalResolver {
   }
 
   bool matches(SmlConditionalRule rule, SmlCell cell) {
-    Object? formula(String source) => _formulas.evaluate(
-      source,
-      sheet,
-      cell.ref,
-      rows: cell.ref.row - rule.range.minRow,
-      columns: cell.ref.col - rule.range.minCol,
-    );
-    if (rule.kind == SmlConditionalKind.expression) {
-      final value = formula(rule.formula);
+    Object? formula(String source) {
+      final anchor = rule.formulaAnchor;
+      return _formulas.evaluate(
+        source,
+        sheet,
+        cell.ref,
+        rows: cell.ref.row - anchor.row,
+        columns: cell.ref.col - anchor.col,
+      );
+    }
+
+    if (rule.kind == SmlConditionalKind.expression || rule.isBlankTest) {
+      final value = formula(
+        rule.isBlankTest ? rule.blankTestFormula : rule.formula,
+      );
+      if (value is FormulaErrorValue) {
+        // Excel considers a native error to be nonblank. Unsupported
+        // formulas still provide no style.
+        return rule.kind == SmlConditionalKind.notContainsBlanks &&
+            !value.isUnsupported;
+      }
       return value is bool
           ? value
           : value is num && value.isFinite && value != 0;
@@ -242,6 +255,8 @@ class SmlConditionalResolver {
     final number = _number(value);
     switch (rule.kind) {
       case SmlConditionalKind.expression:
+      case SmlConditionalKind.containsBlanks:
+      case SmlConditionalKind.notContainsBlanks:
       case SmlConditionalKind.colorScale:
       case SmlConditionalKind.dataBar:
       case SmlConditionalKind.iconSet:
@@ -250,13 +265,14 @@ class SmlConditionalResolver {
       case SmlConditionalKind.greaterOrEqual:
       case SmlConditionalKind.lessThan:
       case SmlConditionalKind.lessOrEqual:
-        final bound = _number(formula(rule.formula));
-        if (number == null || bound == null) return false;
+        final bound = formula(rule.formula);
+        final order = _compareOrderedCellValues(value, bound);
+        if (order == null) return false;
         return switch (rule.kind) {
-          SmlConditionalKind.greaterThan => number > bound,
-          SmlConditionalKind.greaterOrEqual => number >= bound,
-          SmlConditionalKind.lessThan => number < bound,
-          _ => number <= bound,
+          SmlConditionalKind.greaterThan => order > 0,
+          SmlConditionalKind.greaterOrEqual => order >= 0,
+          SmlConditionalKind.lessThan => order < 0,
+          _ => order <= 0,
         };
       case SmlConditionalKind.equal:
       case SmlConditionalKind.notEqual:
@@ -293,7 +309,8 @@ class SmlConditionalResolver {
       case SmlConditionalKind.endsWith:
         return text.toLowerCase().endsWith(rule.formula.toLowerCase());
       case SmlConditionalKind.duplicate:
-        return text.isNotEmpty && (_aggregate(rule).counts[text] ?? 0) > 1;
+        return text.isNotEmpty &&
+            (_aggregate(rule).counts[text.toLowerCase()] ?? 0) > 1;
       case SmlConditionalKind.timePeriod:
         return number == null ? false : _matchesTimePeriod(rule, number);
       case SmlConditionalKind.top:
@@ -330,11 +347,11 @@ class SmlConditionalResolver {
         final counts = <String, int>{};
         final numbers = <double>[];
         final compareDuplicates = rule.kind == SmlConditionalKind.duplicate;
-        for (final cell in _populatedCellsIn(rule.range)) {
+        for (final cell in _populatedCellsFor(rule)) {
           final value = _formulas.cellValue(sheet, cell);
           if (value is FormulaErrorValue) continue;
           if (compareDuplicates) {
-            final text = value?.toString() ?? '';
+            final text = value?.toString().toLowerCase() ?? '';
             if (text.isNotEmpty) counts[text] = (counts[text] ?? 0) + 1;
           } else {
             final number = _number(value);
@@ -344,6 +361,19 @@ class SmlConditionalResolver {
         numbers.sort();
         return _ConditionalAggregate(counts, numbers);
       });
+
+  Iterable<SmlCell> _populatedCellsFor(SmlConditionalRule rule) sync* {
+    if (rule.additionalRanges.isEmpty) {
+      yield* _populatedCellsIn(rule.range);
+      return;
+    }
+    final seen = Set<SmlCell>.identity();
+    for (final area in rule.ranges) {
+      for (final cell in _populatedCellsIn(area)) {
+        if (seen.add(cell)) yield cell;
+      }
+    }
+  }
 
   Iterable<SmlCell> _populatedCellsIn(SmlRange range) sync* {
     final rows = sheet.rows;
@@ -378,6 +408,17 @@ class SmlConditionalResolver {
         }
       }
     }
+  }
+
+  static int? _compareOrderedCellValues(Object? left, Object? right) {
+    // Excel's Cell Value rules sort text after numbers, including a string
+    // whose contents look numeric. Treating text as a number loses this order.
+    if (left is String && right is num && right.isFinite) return 1;
+    if (right is String && left is num && left.isFinite) return -1;
+    final a = _number(left);
+    final b = _number(right);
+    if (a == null || b == null) return null;
+    return a == b ? 0 : a.compareTo(b);
   }
 
   static double? _number(Object? value) {

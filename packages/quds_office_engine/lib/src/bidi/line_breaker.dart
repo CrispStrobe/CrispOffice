@@ -194,8 +194,19 @@ abstract final class LineBreaker {
     /// Optional width for the first line. When supplied, wrapping is greedy.
     double? firstLineWidth,
 
+    /// Count trailing spaces when selecting a soft break in greedy layout.
+    /// The spaces still disappear from the painted line.
+    bool fitTrailingSpaces = false,
+
+    /// Extra width allowed at a soft break immediately after a visible
+    /// ASCII hyphen. The hyphen retains its normal painted advance.
+    double hardHyphenOverhang = 0,
+
     /// Keep the empty line introduced by a final hard break.
     bool preserveFinalEmptyLine = false,
+
+    /// Some imported layout formats keep a visible U+2010 within its word.
+    bool keepUnicodeHyphens = false,
   }) {
     if (text.isEmpty) {
       return <BrokenLine>[
@@ -229,7 +240,11 @@ abstract final class LineBreaker {
       widthAt ?? (cp, _) => widthOf(cp),
       glyphIdAt ?? (cp, _) => glyphIdOf(cp),
     );
-    final controls = _BreakControls.fromText(text, logical);
+    final controls = _BreakControls.fromText(
+      text,
+      logical,
+      keepUnicodeHyphens: keepUnicodeHyphens,
+    );
 
     // Hard breaks on LF/CR (Flutter / package:pdf Text parity).
     final List<BrokenLine> lines = <BrokenLine>[];
@@ -260,6 +275,8 @@ abstract final class LineBreaker {
             breakLongWords: breakLongWords,
             balanceLines: balanceLines,
             measureLine: measureLine,
+            fitTrailingSpaces: fitTrailingSpaces,
+            hardHyphenOverhang: hardHyphenOverhang,
           ),
         );
       } else if (hard || (atEnd && (lines.isEmpty || preserveFinalEmptyLine))) {
@@ -303,6 +320,8 @@ abstract final class LineBreaker {
     // retains balanced paragraph breaking for PDF/report consumers.
     bool balanceLines = true,
     List<ShapedGlyph> Function(List<ShapedGlyph> glyphs)? measureLine,
+    bool fitTrailingSpaces = false,
+    double hardHyphenOverhang = 0,
   }) {
     final measurements = _LineMeasurements(
       logical,
@@ -311,7 +330,11 @@ abstract final class LineBreaker {
       markAttachOf,
       measureLine,
     );
-    final List<int> planned = balanceLines && firstLineWidth == null
+    final List<int> planned =
+        balanceLines &&
+            firstLineWidth == null &&
+            !fitTrailingSpaces &&
+            hardHyphenOverhang == 0
         ? _knuthPlass(
             logical,
             maxWidth,
@@ -329,6 +352,9 @@ abstract final class LineBreaker {
             controls,
             measurements.widthAt,
             firstLineWidth: firstLineWidth,
+            breakLongWords: breakLongWords,
+            fitTrailingSpaces: fitTrailingSpaces,
+            hardHyphenOverhang: hardHyphenOverhang,
           );
     var breaks = !breakLongWords
         ? planned
@@ -340,6 +366,7 @@ abstract final class LineBreaker {
             hyphens,
             controls,
             firstLineWidth: firstLineWidth,
+            hardHyphenOverhang: hardHyphenOverhang,
           );
     if (measureLine != null) {
       breaks = _refineBreaks(
@@ -352,6 +379,7 @@ abstract final class LineBreaker {
         measurements.at,
         breakLongWords: breakLongWords,
         firstLineWidth: firstLineWidth,
+        hardHyphenOverhang: hardHyphenOverhang,
       );
     }
     final List<BrokenLine> lines = <BrokenLine>[];
@@ -417,6 +445,7 @@ abstract final class LineBreaker {
     Map<int, ShapedGlyph> hyphens,
     _BreakControls controls, {
     double? firstLineWidth,
+    double hardHyphenOverhang = 0,
   }) {
     final boundaries = <int>[
       0,
@@ -452,7 +481,10 @@ abstract final class LineBreaker {
               widths[math.max(from, paintedEnd[to])] -
               widths[from] +
               (_hyphenForBreak(logical, to, hyphens)?.advance ?? 0);
-          if (width > limit + 0.000001) {
+          final overhang = to == plannedEnd
+              ? _hardHyphenAllowance(logical, to, hardHyphenOverhang)
+              : 0.0;
+          if (width > limit + overhang + 0.000001) {
             // An indivisible glyph/cluster may itself be wider than the box.
             // Keep it whole and always make progress.
             if (fitting == start) fitting = next;
@@ -510,6 +542,7 @@ abstract final class LineBreaker {
     _MeasuredLine Function(int from, int to) measure, {
     required bool breakLongWords,
     double? firstLineWidth,
+    double hardHyphenOverhang = 0,
   }) {
     final boundaries = <int>[
       for (var at = 1; at <= logical.length; at++)
@@ -543,7 +576,12 @@ abstract final class LineBreaker {
         plannedIndex++;
       }
       final end = planned[plannedIndex];
-      if (measure(start, end).width <= width + 0.000001) {
+      bool fits(int cut) =>
+          measure(start, cut).width <=
+          width +
+              _hardHyphenAllowance(logical, cut, hardHyphenOverhang) +
+              0.000001;
+      if (fits(end)) {
         result.add(end);
         start = end;
         continue;
@@ -559,7 +597,7 @@ abstract final class LineBreaker {
           if (tested == limit - 1 && at > first) at = first;
           final cut = candidates[at];
           tested++;
-          if (measure(start, cut).width <= width + 0.000001) return cut;
+          if (fits(cut)) return cut;
           if (tested >= limit) break;
         }
         return null;
@@ -811,6 +849,9 @@ abstract final class LineBreaker {
     _BreakControls controls,
     double Function(int, int) measureWidth, {
     double? firstLineWidth,
+    bool breakLongWords = false,
+    bool fitTrailingSpaces = false,
+    double hardHyphenOverhang = 0,
   }) {
     final n = glyphs.length;
     final widths = List<double>.filled(n + 1, 0);
@@ -830,19 +871,37 @@ abstract final class LineBreaker {
       while (legal[first] <= start) {
         first++;
       }
-      double baseWidth(int to) {
+      int paintedEnd(int to) {
         var end = to;
         while (end > start && _isSoftTrailingSpace(glyphs[end - 1])) {
           end--;
         }
-        return widths[end] - widths[start];
+        return end;
+      }
+
+      double baseWidth(int to) => widths[paintedEnd(to)] - widths[start];
+      double trailingWidth(int to) =>
+          fitTrailingSpaces && to < n ? widths[to] - widths[paintedEnd(to)] : 0;
+      double fittingWidth(int to) =>
+          measureWidth(start, to) + trailingWidth(to);
+      bool fits(int to) =>
+          fittingWidth(to) <=
+          limit +
+              _hardHyphenAllowance(glyphs, to, hardHyphenOverhang) +
+              .000001;
+      if (fitTrailingSpaces &&
+          baseWidth(n) <= limit + .000001 &&
+          fittingWidth(n) <= limit + .000001) {
+        points.add(n);
+        break;
       }
 
       var low = first;
       var high = legal.length;
       while (low < high) {
         final mid = (low + high) ~/ 2;
-        if (baseWidth(legal[mid]) <= limit + .000001) {
+        if (baseWidth(legal[mid]) + trailingWidth(legal[mid]) <=
+            limit + hardHyphenOverhang + .000001) {
           low = mid + 1;
         } else {
           high = mid;
@@ -855,7 +914,7 @@ abstract final class LineBreaker {
         at >= first && tested < 32;
         at--, tested++
       ) {
-        if (measureWidth(start, legal[at]) <= limit + .000001) {
+        if (fits(legal[at])) {
           chosen = legal[at];
           chosenIndex = at;
           break;
@@ -868,10 +927,12 @@ abstract final class LineBreaker {
         at < legal.length && tested < 32;
         at++, tested++
       ) {
-        if (measureWidth(start, legal[at]) <= limit + .000001) {
+        if (fits(legal[at])) {
           chosen = legal[at];
           chosenIndex = at;
-        } else if (_hyphenForBreak(glyphs, legal[at], hyphens) == null) {
+        } else if (_hyphenForBreak(glyphs, legal[at], hyphens) == null &&
+            (hardHyphenOverhang == 0 ||
+                baseWidth(legal[at]) > limit + hardHyphenOverhang + .000001)) {
           break;
         }
       }
@@ -880,13 +941,35 @@ abstract final class LineBreaker {
         while (_hyphenForBreak(glyphs, legal[at], hyphens) != null) {
           at++;
         }
-        chosen = legal[at]; // Retain a whole oversized word for the caller.
+        chosen = legal[at];
+        if (breakLongWords) {
+          // Split before planning the next line so the remainder of the
+          // oversized word can share a line with the following words.
+          var fitting = start;
+          for (var cut = start + 1; cut < chosen; cut++) {
+            if (!_isClusterBoundary(glyphs, cut, clusterStarts, controls)) {
+              continue;
+            }
+            final width = baseWidth(cut);
+            if (fitting == start || width <= limit + .000001) fitting = cut;
+            if (width > limit + .000001) break;
+          }
+          if (fitting > start) chosen = fitting;
+        }
       }
       points.add(chosen);
       start = chosen;
     }
     return points;
   }
+
+  static double _hardHyphenAllowance(
+    List<ShapedGlyph> glyphs,
+    int end,
+    double allowance,
+  ) => allowance > 0 && end < glyphs.length && glyphs[end - 1].codePoint == 0x2d
+      ? allowance
+      : 0;
 
   static List<int> _knuthPlass(
     List<ShapedGlyph> glyphs,
@@ -1126,8 +1209,13 @@ class _BreakControls {
   bool prohibits(int offset) =>
       _prohibited.contains(offset) && !opportunities.contains(offset);
 
-  static _BreakControls fromText(String text, List<ShapedGlyph> logical) {
-    if (!text.contains('\u200b') &&
+  static _BreakControls fromText(
+    String text,
+    List<ShapedGlyph> logical, {
+    bool keepUnicodeHyphens = false,
+  }) {
+    if ((!keepUnicodeHyphens || !text.contains('\u2010')) &&
+        !text.contains('\u200b') &&
         !text.contains('\u2060') &&
         !text.contains('\ufeff')) {
       return empty;
@@ -1140,6 +1228,9 @@ class _BreakControls {
     for (var at = text.length - 1; at >= 0; at--) {
       final unit = text.codeUnitAt(at);
       if (sources.contains(at)) {
+        if (unit == 0x2010 && keepUnicodeHyphens && nextGlyph != null) {
+          prohibited.add(nextGlyph);
+        }
         nextGlyph = at;
         if (unit != 0x20) afterSpaces = at;
       } else if (unit == 0x200b) {
@@ -1389,6 +1480,7 @@ class PreparedLineBreaker {
               _clusterStarts,
               _controls,
               (a, b) => _measurements.widthAt(from + a, from + b),
+              breakLongWords: _breakLongWords,
             );
       if (_breakLongWords) {
         points = LineBreaker._constrainBreaks(

@@ -18944,6 +18944,7 @@ class _SheetGridSnap {
     required this.cells,
     required this.widths,
     required this.heights,
+    required this.authoredHeights,
     required this.merges,
   });
 
@@ -18985,6 +18986,7 @@ class _SheetGridSnap {
         for (final row in sheet.rowHeights.keys)
           row: sheet.captureRowHeight(row),
       },
+      authoredHeights: sheet.captureAuthoredRowHeights(),
       merges: <SmlMerge>[
         for (final SmlMerge merge in sheet.merges) merge.copy(),
       ],
@@ -19003,6 +19005,7 @@ class _SheetGridSnap {
 
   /// heights API.
   final Map<int, SmlRowHeightSnapshot> heights;
+  final Map<int, String> authoredHeights;
 
   /// merges API.
   final List<SmlMerge> merges;
@@ -19038,7 +19041,7 @@ class _SheetGridSnap {
       sheet.row(cell.ref.row).cells[cell.ref.col] = target;
     }
     sheet.restoreColumns(widths);
-    sheet.restoreRowHeights(heights);
+    sheet.restoreRowHeights(heights, authoredAttributes: authoredHeights);
     sheet.merges
       ..clear()
       ..addAll(merges.map((SmlMerge merge) => merge.copy()));

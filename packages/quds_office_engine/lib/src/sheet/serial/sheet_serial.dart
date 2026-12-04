@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../office/office_document_properties.dart';
@@ -24,6 +25,7 @@ import '../styles/sml_styles.dart';
 import 'sheet_drawing_io.dart';
 
 part 'sheet_package_fidelity.dart';
+part 'sheet_strict_import.dart';
 
 // Native files store automatic heights as high as 409.6 points. A
 // points/pixels round trip can move that value by a few floating-point units.
@@ -124,6 +126,13 @@ class SheetDeserializer {
   /// read API.
   SmlWorkbook read(OpcPackage package) {
     package.assertUnsignedForEditing();
+    final workbook = package.getPart('/xl/workbook.xml');
+    var workbookXml = workbook?.readText();
+    if (workbook != null &&
+        workbookXml != null &&
+        _convertStrictSpreadsheet(package, workbook, workbookXml)) {
+      workbookXml = workbook.readText();
+    }
     final SharedStringTable sst =
         package.getPart('/xl/sharedStrings.xml') == null
         ? SharedStringTable()
@@ -152,14 +161,12 @@ class SheetDeserializer {
       styles: styles,
       properties: OfficeDocumentProperties.fromPackage(package),
     );
-    final PackagePart? wb = package.getPart('/xl/workbook.xml');
-    if (wb == null) {
+    if (workbookXml == null) {
       return book;
     }
     final RelationshipCollection rels = package.relationshipsFor(
       '/xl/workbook.xml',
     );
-    final workbookXml = wb.readText();
     final XmlPullReader reader = XmlPullReader(workbookXml);
     var foundWorkbookView = false;
     while (reader.next()) {
@@ -175,6 +182,7 @@ class SheetDeserializer {
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'workbookPr' &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.depth == 2) {
         final setting = reader.getAttribute('date1904');
         book.uses1904Dates = setting == '1' || setting == 'true';
@@ -201,7 +209,15 @@ class SheetDeserializer {
           sheet.sourcePartUri = uri;
           final PackagePart? part = package.getPart(uri);
           if (part != null) {
-            _readSheet(part.readText(), sheet, sst, package, uri, styles);
+            _readSheet(
+              part.readText(),
+              sheet,
+              sst,
+              package,
+              uri,
+              styles,
+              uses1904Dates: book.uses1904Dates,
+            );
           }
         }
       }
@@ -481,25 +497,29 @@ class SheetDeserializer {
     SharedStringTable sst,
     OpcPackage package,
     String sheetUri,
-    SmlStyleSheet? styles,
-  ) {
+    SmlStyleSheet? styles, {
+    required bool uses1904Dates,
+  }) {
     final XmlPullReader reader = XmlPullReader(
       xml,
       preserveTextCarriageReturns: true,
     );
     SmlCell? current;
     String? valueType;
+    int? cellMetadataIndex;
     // `t="shared"` masters by `si`: formula text and the cell it is written for.
     final Map<String, ({String formula, SmlCellRef anchor})> shared =
         <String, ({String formula, SmlCellRef anchor})>{};
     SmlPageSetup? pageSetup;
     var foundPageSetup = false;
+    ({int start, double width})? trailingColumnDefault;
     SmlPageSetup ensurePageSetup() => pageSetup ??= SmlPageSetup();
-    SmlRange? conditionalRange;
+    var conditionalRanges = const <SmlRange>[];
     SmlConditionalRule? conditionalRule;
     var conditionalColorIndex = 0;
     var readingView = false;
     var foundView = false;
+    String? drawingRelationshipId;
     SmlCellRef? viewCell(String? address) {
       if (address == null || address.length > 16) return null;
       try {
@@ -516,6 +536,15 @@ class SheetDeserializer {
     }
 
     while (reader.next()) {
+      if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
+          reader.localName == 'drawing') {
+        drawingRelationshipId = reader.getAttribute(
+          'id',
+          namespaceUri: OfficeNamespaces.r,
+        );
+      }
       if (readingView && reader.depth < 3) {
         readingView = false;
       }
@@ -524,6 +553,7 @@ class SheetDeserializer {
           reader.depth == 3 &&
           reader.localName == 'sheetView') {
         foundView = readingView = true;
+        sheet.hasImportedWorksheetView = true;
         final String? rtl = reader.getAttribute('rightToLeft');
         sheet.rightToLeft = rtl == '1' || rtl?.toLowerCase() == 'true';
         sheet.viewZoomPercent = _readViewZoom(reader.getAttribute('zoomScale'));
@@ -697,15 +727,28 @@ class SheetDeserializer {
         conditionalRule = null;
       }
       if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 4 &&
+          reader.namespaceUri == OfficeNamespaces.x14 &&
+          reader.localName == 'conditionalFormattings') {
+        sheet.importedExtendedConditionalFormats.addAll(
+          _readExtendedConditionalFormats(
+            XmlDocument.readElement(reader),
+            styles,
+          ),
+        );
+        continue;
+      }
+      if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'conditionalFormatting') {
-        final String? sqref = reader.getAttribute('sqref');
-        conditionalRange = sqref == null || sqref.isEmpty
-            ? null
-            : SmlRange.parse(sqref.split(' ').first);
+        conditionalRanges = _conditionalRanges(reader.getAttribute('sqref'));
+      }
+      if (reader.eventType == XmlEventType.endElement &&
+          reader.localName == 'conditionalFormatting') {
+        conditionalRanges = const [];
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'cfRule' &&
-          conditionalRange != null) {
+          conditionalRanges.isNotEmpty) {
         final type = reader.getAttribute('type') ?? '';
         final operator = reader.getAttribute('operator') ?? '';
         SmlConditionalKind? kind;
@@ -725,6 +768,10 @@ class SheetDeserializer {
             };
           case 'containsText':
             kind = SmlConditionalKind.contains;
+          case 'containsBlanks':
+            kind = SmlConditionalKind.containsBlanks;
+          case 'notContainsBlanks':
+            kind = SmlConditionalKind.notContainsBlanks;
           case 'expression':
             kind = SmlConditionalKind.expression;
           case 'colorScale':
@@ -777,7 +824,8 @@ class SheetDeserializer {
             ? styles.dxfFonts[dxfId]
             : '';
         conditionalRule = SmlConditionalRule(
-          range: conditionalRange,
+          range: conditionalRanges.first,
+          additionalRanges: conditionalRanges.sublist(1),
           kind: kind,
           formula: type == 'timePeriod'
               ? (reader.getAttribute('timePeriod') ?? '')
@@ -937,9 +985,31 @@ class SheetDeserializer {
             ? SmlPageOrientation.landscape
             : SmlPageOrientation.portrait;
         final paperSize = reader.getAttribute('paperSize');
-        // CT_PageSetup defaults an omitted paperSize attribute to US Letter.
-        final paperCode = paperSize == null ? 1 : int.tryParse(paperSize);
-        if (paperCode != null) setup.setExcelPaperSize(paperCode);
+        final printerDefaults = reader.getAttribute('usePrinterDefaults');
+        final implicitPaperSize =
+            paperSize == null &&
+            setup.importedPrinterSettingsRelationshipId == null &&
+            reader.getAttribute('paperWidth') == null &&
+            reader.getAttribute('paperHeight') == null &&
+            (printerDefaults == 'false' || printerDefaults == '0');
+        // An unconfigured printer-specific setup uses the workbook's
+        // default paper. Other omitted sizes have the OOXML Letter default.
+        final paperCode = paperSize == null
+            ? (implicitPaperSize ? setup.paperSize : 1)
+            : int.tryParse(paperSize);
+        if (paperCode != null) {
+          // Excel also uses Letter for an explicit zero when the XLSX does
+          // not supply a custom size or native printer settings. Retain the
+          // authored code so saving does not replace it with explicit Letter.
+          final unresolvedCustomSize =
+              paperCode == 0 &&
+              setup.importedPrinterSettingsRelationshipId == null &&
+              reader.getAttribute('paperWidth') == null &&
+              reader.getAttribute('paperHeight') == null;
+          setup.setExcelPaperSize(unresolvedCustomSize ? 1 : paperCode);
+          setup.paperSize = paperCode;
+          setup.importedWithoutPaperSize = implicitPaperSize;
+        }
         setup.printAcrossThenDown =
             reader.getAttribute('pageOrder') == 'overThenDown';
         setup.scale =
@@ -1017,18 +1087,65 @@ class SheetDeserializer {
         }
         final int from = (min - 1).clamp(0, SmlWorksheet.excelColumnCount - 1);
         final int to = (max - 1).clamp(0, SmlWorksheet.excelColumnCount - 1);
-        for (int c = from; c <= to; c++) {
-          if (width != null) sheet.importColumnWidth(c, width);
-          if (properties.isNotEmpty) {
-            sheet.columnProperties[c] = Map<String, String>.from(properties);
+        final automaticWidth =
+            width != null &&
+            width.isFinite &&
+            width > 0 &&
+            !_readBoolean(properties['customWidth']) &&
+            !_readBoolean(properties['bestFit']) &&
+            !_readBoolean(properties['hidden']);
+        final trailing = trailingColumnDefault;
+        double? fallbackWidth;
+        if (automaticWidth &&
+            trailing != null &&
+            from < trailing.start &&
+            width == trailing.width) {
+          // A terminal default does not resize earlier columns that Excel
+          // has not seen yet. A matching automatic width later in the file
+          // is redundant. Keep those columns at their original default.
+          final normal = styles?.normalFont;
+          fallbackWidth = sheet.nativeDefaultColumnWidth;
+          if (fallbackWidth == null &&
+              normal?.family.trim().toLowerCase() == 'aptos narrow') {
+            final digit = math.max(1, (normal!.sizePoints * .507).round());
+            final base = sheet.nativeBaseColumnWidth ?? 8;
+            fallbackWidth = SmlWorksheet.columnWidthToExcel(
+              (base * digit + 5).toDouble(),
+              maximumDigitWidth: digit,
+            );
           }
+        }
+        for (int c = from; c <= to; c++) {
+          final inherited = fallbackWidth != null && c < trailing!.start;
+          final materializeWidth =
+              inherited && !sheet.columnWidths.containsKey(c);
+          if (materializeWidth) {
+            sheet.importColumnWidth(c, fallbackWidth);
+          } else if (width != null && !inherited) {
+            sheet.importColumnWidth(c, width);
+          }
+          if (properties.isNotEmpty || materializeWidth) {
+            final customWidth = materializeWidth
+                ? '1'
+                : inherited
+                ? (sheet.columnProperties[c]?['customWidth'])
+                : null;
+            sheet.columnProperties[c] = {
+              ...properties,
+              'customWidth': ?customWidth,
+            };
+          }
+        }
+        if (automaticWidth && max == SmlWorksheet.excelColumnCount) {
+          trailingColumnDefault = (start: from, width: width);
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'row') {
         final int r = (int.tryParse(reader.getAttribute('r') ?? '1') ?? 1) - 1;
         if (r >= 0 && r < SmlWorksheet.excelRowCount) {
-          final ht = double.tryParse(reader.getAttribute('ht') ?? '');
+          final authoredHeight = reader.getAttribute('ht');
+          final ht = double.tryParse(authoredHeight ?? '');
           if (ht != null &&
               ht.isFinite &&
               ht >= 0 &&
@@ -1037,6 +1154,7 @@ class SheetDeserializer {
               r,
               SmlWorksheet.rowHeightFromExcel(ht),
               automatic: !_readBoolean(reader.getAttribute('customHeight')),
+              authoredAttribute: authoredHeight,
             );
           }
           if (_readBoolean(reader.getAttribute('hidden'))) {
@@ -1087,6 +1205,7 @@ class SheetDeserializer {
         final String? nativeStyle = reader.getAttribute('s');
         final int s = int.parse(nativeStyle ?? '0');
         current = sheet.cellA1(ref);
+        cellMetadataIndex = int.tryParse(reader.getAttribute('cm') ?? '');
         current.styleIndex = s;
         current.hasExplicitStyleIndex = nativeStyle != null;
         current.horizontalAlign = styles?.alignAt(s) ?? SmlHAlign.general;
@@ -1136,6 +1255,15 @@ class SheetDeserializer {
         final sharedRange = formulaKind == 'shared'
             ? reader.getAttribute('ref')
             : null;
+        final arrayRange = formulaKind == 'array'
+            ? reader.getAttribute('ref')
+            : null;
+        final arrayCalculation = arrayRange == null
+            ? null
+            : reader.getAttribute('aca');
+        final calculation = arrayRange == null
+            ? null
+            : reader.getAttribute('ca');
         final String text = _readText(reader);
         if (name == 'f') {
           String? formula = text;
@@ -1148,7 +1276,7 @@ class SheetDeserializer {
               if (groupIndex != null &&
                   groupIndex >= 0 &&
                   groupIndex <= 0xffffffff) {
-                final range = _sharedFormulaRange(sharedRange, current.ref);
+                final range = _nativeFormulaRange(sharedRange, current.ref);
                 if (master == null &&
                     range != null &&
                     !sheet.importedSharedFormulas.containsKey(groupIndex)) {
@@ -1175,6 +1303,29 @@ class SheetDeserializer {
             }
           }
           if (formula != null && formula.isNotEmpty) {
+            if (arrayRange != null &&
+                _nativeFormulaRange(
+                      arrayRange,
+                      current.ref,
+                      singleCell: true,
+                    ) !=
+                    null) {
+              final index = cellMetadataIndex;
+              current.importedSingleCellArray = (
+                formula: formula,
+                address: current.ref.a1,
+                range: arrayRange,
+                metadataIndex: index != null && index > 0 && index <= 0xffffffff
+                    ? index
+                    : null,
+                alwaysCalculateArray: arrayCalculation == null
+                    ? null
+                    : _readBoolean(arrayCalculation),
+                calculate: calculation == null
+                    ? null
+                    : _readBoolean(calculation),
+              );
+            }
             current.formula = formula;
             current.type = valueType == 'e'
                 ? SmlCellType.error
@@ -1189,10 +1340,16 @@ class SheetDeserializer {
             ..sourceRichString = sst.richAt(index);
         } else if (valueType == 'b') {
           current.value = text == '1' || text.toLowerCase() == 'true';
+        } else if (valueType == 'd') {
+          final serial = _isoDateSerial(text, uses1904Dates);
+          current.value = serial ?? text;
+          if (serial == null) current.type = SmlCellType.string;
         } else if (valueType == 'str' ||
             valueType == 'inlineStr' ||
             valueType == 'e') {
-          current.value = text;
+          current.value = valueType == 'str'
+              ? decodeSpreadsheetString(text)
+              : text;
         } else {
           current.value = double.tryParse(text) ?? text;
         }
@@ -1201,7 +1358,12 @@ class SheetDeserializer {
           reader.localName == 'mergeCell') {
         final String? ref = reader.getAttribute('ref');
         if (ref != null && ref.isNotEmpty) {
-          sheet.merges.add(SmlMerge.parse(ref));
+          final merge = SmlMerge.parse(ref);
+          // Keep the first authored merge when ranges overlap. Excel rejects
+          // an overlapping merged region even when its anchor has no value.
+          if (!sheet.merges.any(merge.overlaps)) {
+            sheet.merges.add(merge);
+          }
         }
       }
       if (reader.eventType == XmlEventType.startElement &&
@@ -1231,11 +1393,81 @@ class SheetDeserializer {
       sheet,
       package,
       sheetUri,
+      relationshipId: drawingRelationshipId,
       themeColors: styles?.themeColors ?? const [],
     );
     _readSheetExtras(sheet, package, sheetUri);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
+  }
+
+  static Iterable<SmlConditionalRule> _readExtendedConditionalFormats(
+    XmlElement extension,
+    SmlStyleSheet? styles,
+  ) sync* {
+    XmlElement? mainChild(XmlElement? parent, String name) =>
+        parent?.firstChild(name, namespaceUri: OfficeNamespaces.x);
+    String color(XmlElement? element) => SmlStyleSheet.resolveColor(
+      rgb: element?.getAttribute('rgb'),
+      theme: element?.getAttribute('theme'),
+      indexed: element?.getAttribute('indexed'),
+      tint: element?.getAttribute('tint'),
+      themeColors: styles?.themeColors ?? const [],
+      indexedColors: styles?.indexedColors ?? const [],
+    );
+    for (final group in extension.childrenNamed(
+      'conditionalFormatting',
+      namespaceUri: OfficeNamespaces.x14,
+    )) {
+      final ranges = _conditionalRanges(
+        group.firstChild('sqref', namespaceUri: OfficeNamespaces.xm)?.text,
+      );
+      if (ranges.isEmpty) continue;
+      for (final rule in group.childrenNamed(
+        'cfRule',
+        namespaceUri: OfficeNamespaces.x14,
+      )) {
+        final kind = switch (rule.getAttribute('type')) {
+          'containsBlanks' => SmlConditionalKind.containsBlanks,
+          'notContainsBlanks' => SmlConditionalKind.notContainsBlanks,
+          'expression' ||
+          'containsText' ||
+          'notContainsText' ||
+          'beginsWith' ||
+          'endsWith' => SmlConditionalKind.expression,
+          _ => null,
+        };
+        final priority = int.tryParse(rule.getAttribute('priority') ?? '');
+        final formula = rule
+            .firstChild('f', namespaceUri: OfficeNamespaces.xm)
+            ?.text;
+        if (kind == null ||
+            priority == null ||
+            priority <= 0 ||
+            formula == null ||
+            formula.trim().isEmpty) {
+          continue;
+        }
+        // Standalone formula rules use an inline differential style.
+        // Leave the entire extension in its source part for XLSX saves.
+        final dxf = rule.firstChild('dxf', namespaceUri: OfficeNamespaces.x14);
+        final fill = mainChild(mainChild(dxf, 'fill'), 'patternFill');
+        final foreground = color(mainChild(fill, 'fgColor'));
+        yield SmlConditionalRule(
+          range: ranges.first,
+          additionalRanges: ranges.sublist(1),
+          kind: kind,
+          formula: formula,
+          useCombinedFormulaAnchor: true,
+          fillRgb: foreground.isNotEmpty
+              ? foreground
+              : color(mainChild(fill, 'bgColor')),
+          fontRgb: color(mainChild(mainChild(dxf, 'font'), 'color')),
+          priority: priority,
+          stopIfTrue: _readBoolean(rule.getAttribute('stopIfTrue')),
+        );
+      }
+    }
   }
 
   static int _paneSplit(String? raw) {
@@ -1245,7 +1477,30 @@ class SheetDeserializer {
         : 0;
   }
 
-  static SmlRange? _sharedFormulaRange(String? address, SmlCellRef master) {
+  static final _sqrefWhitespace = RegExp(r'\s+');
+  static const _sqrefCell = r'\$?[A-Za-z]{1,3}\$?\d{1,7}';
+  static final _sqrefAddress = RegExp('^$_sqrefCell(?::$_sqrefCell)?\$');
+
+  static List<SmlRange> _conditionalRanges(String? sqref) {
+    if (sqref == null || sqref.isEmpty) return const [];
+    final ranges = <SmlRange>[];
+    for (final address in sqref.split(_sqrefWhitespace)) {
+      if (!_sqrefAddress.hasMatch(address)) continue;
+      final range = SmlRange.parse(address);
+      if (range.minRow >= 0 &&
+          range.maxRow < SmlWorksheet.excelRowCount &&
+          range.maxCol < SmlWorksheet.excelColumnCount) {
+        ranges.add(range);
+      }
+    }
+    return ranges;
+  }
+
+  static SmlRange? _nativeFormulaRange(
+    String? address,
+    SmlCellRef master, {
+    bool singleCell = false,
+  }) {
     if (address == null || address.length > 32) return null;
     try {
       final range = SmlRange.parse(address);
@@ -1255,7 +1510,7 @@ class SheetDeserializer {
               range.minRow == master.row &&
               range.maxCol < SmlWorksheet.excelColumnCount &&
               range.maxRow < SmlWorksheet.excelRowCount &&
-              !range.isSingleCell
+              range.isSingleCell == singleCell
           ? range
           : null;
     } on FormatException {
@@ -1278,36 +1533,51 @@ class SheetDeserializer {
     }
   }
 
-  static void _readSheetExtras(
-    SmlWorksheet sheet,
-    OpcPackage package,
-    String sheetUri,
+  static ({List<SmlComment> notes, bool isNative}) _readComments(
+    PackagePart part,
   ) {
-    final PackagePart? comments = _sheetCommentsPart(sheet, package, sheetUri);
-    if (comments != null) {
-      final XmlPullReader reader = XmlPullReader(comments.readText());
-      final List<String> authors = <String>[];
-      String? ref;
-      String author = '';
-      while (reader.next()) {
-        if (reader.eventType == XmlEventType.startElement &&
-            reader.localName == 'author') {
+    final reader = XmlPullReader(part.readText());
+    final authors = <String>[];
+    final notes = <SmlComment>[];
+    var isNative = true;
+    var hasAuthors = false;
+    var hasList = false;
+    String? ref;
+    var author = '';
+    while (reader.next()) {
+      if (reader.eventType != XmlEventType.startElement) continue;
+      final nativeNamespace = reader.namespaceUri == OfficeNamespaces.x;
+      switch (reader.localName) {
+        case 'comments':
+          isNative = isNative && nativeNamespace && reader.depth == 1;
+        case 'authors':
+          hasAuthors = nativeNamespace && reader.depth == 2;
+        case 'commentList':
+          hasList = hasAuthors && nativeNamespace && reader.depth == 2;
+        case 'author':
+          isNative =
+              isNative && nativeNamespace && hasAuthors && reader.depth == 3;
           authors.add(_readText(reader));
-        } else if (reader.eventType == XmlEventType.startElement &&
-            reader.localName == 'comment') {
+        case 'comment':
+          isNative = isNative && ref == null;
           ref = reader.getAttribute('ref');
-          // OOXML stores an index into <authors>; older generators wrote the
-          // name directly, so accept both shapes on import.
-          final String? authorId = reader.getAttribute('authorId');
-          final int? index = int.tryParse(authorId ?? '');
-          final String? name = reader.getAttribute('author');
-          author = index != null && index >= 0 && index < authors.length
-              ? authors[index]
-              : (name ?? '');
-        } else if (reader.eventType == XmlEventType.startElement &&
-            reader.localName == 'text' &&
-            ref != null) {
-          sheet.comments.add(
+          // Older generators wrote the author directly on the comment.
+          final index = int.tryParse(reader.getAttribute('authorId') ?? '');
+          final name = reader.getAttribute('author');
+          final indexedAuthor =
+              index != null && index >= 0 && index < authors.length;
+          author = indexedAuthor ? authors[index] : (name ?? '');
+          isNative =
+              isNative &&
+              nativeNamespace &&
+              hasList &&
+              reader.depth == 3 &&
+              ref != null &&
+              indexedAuthor &&
+              name == null;
+        case 'text' when ref != null:
+          isNative = isNative && nativeNamespace && reader.depth == 4;
+          notes.add(
             SmlComment(
               ref: SmlCellRef.parse(ref),
               text: _readText(reader),
@@ -1315,9 +1585,21 @@ class SheetDeserializer {
             ),
           );
           ref = null;
-        }
       }
     }
+    return (
+      notes: notes,
+      isNative: isNative && hasAuthors && hasList && ref == null,
+    );
+  }
+
+  static void _readSheetExtras(
+    SmlWorksheet sheet,
+    OpcPackage package,
+    String sheetUri,
+  ) {
+    final comments = _sheetCommentsPart(sheet, package, sheetUri);
+    if (comments != null) sheet.comments.addAll(_readComments(comments).notes);
     final PackagePart? tables = package.getPart(
       '/xl/tables${sheet.sheetId}.xml',
     );
@@ -1397,14 +1679,29 @@ class SheetSerializer {
     SmlWorkbook book, {
     bool recalculate = true,
     String? password,
+    Map<int, String> externalWorkbookFiles = const {},
   }) {
-    return write(book, recalculate: recalculate).save(password: password);
+    return write(
+      book,
+      recalculate: recalculate,
+      externalWorkbookFiles: externalWorkbookFiles,
+    ).save(password: password);
   }
 
-  /// write API.
-  OpcPackage write(SmlWorkbook book, {bool recalculate = true}) {
+  /// Writes the workbook. [externalWorkbookFiles] explicitly replaces native
+  /// external link targets with XLSX filenames next to the saved workbook.
+  /// The one-based indices are the indices used in formulas. Link caches and
+  /// formulas are retained. Saving never opens or refreshes the linked files.
+  OpcPackage write(
+    SmlWorkbook book, {
+    bool recalculate = true,
+    Map<int, String> externalWorkbookFiles = const {},
+  }) {
     book.package?.assertUnsignedForEditing();
     final sourcePackage = book.package;
+    if (externalWorkbookFiles.isNotEmpty) {
+      _retargetExternalWorkbooks(sourcePackage, externalWorkbookFiles);
+    }
     final sourceComments = <SmlWorksheet, PackagePart?>{};
     if (sourcePackage != null) {
       // Capture only existing source-sheet ownership before any parts change.
@@ -1535,12 +1832,13 @@ class SheetSerializer {
     package
         .getPart('/xl/workbook.xml')!
         .writeText(_workbookXml(book, package, sheetIds));
+    _syncTableHeaders(book, package);
     book.package = package;
     book.sharedStrings = sst.values;
     return package;
   }
 
-  static void _writeSheetExtras(
+  static void _writeSheetComments(
     SmlWorksheet sheet,
     OpcPackage package, {
     required PackagePart? commentsPart,
@@ -1548,6 +1846,14 @@ class SheetSerializer {
     final sheetUri = sheet.sourcePartUri!;
     final relationships = package.relationshipsFor(sheetUri);
     final commentsLink = relationships.firstByType(RelationshipTypes.comments);
+    if (commentsPart != null &&
+        commentsLink != null &&
+        relationships.resolve(commentsLink) == commentsPart.uri) {
+      final (:notes, :isNative) = SheetDeserializer._readComments(commentsPart);
+      // Reusing an unchanged part keeps native rich runs and identifiers.
+      // An edit falls through to the writer, which splits shared ownership.
+      if (isNative && _sameComments(notes, sheet.comments)) return;
+    }
     final legacyPart = package.getPart('/xl/comments${sheet.sheetId}.xml');
     // A new sheet or removal of an authored link can expose an unrelated
     // legacy-named part as the fallback on the next import. Keep a distinct
@@ -1636,6 +1942,29 @@ class SheetSerializer {
         package.deletePart(commentsPart.uri);
       }
     }
+  }
+
+  static bool _sameComments(List<SmlComment> saved, List<SmlComment> current) {
+    if (saved.length != current.length) return false;
+    for (var index = 0; index < saved.length; index++) {
+      final before = saved[index];
+      final after = current[index];
+      if (before.ref.col != after.ref.col ||
+          before.ref.row != after.ref.row ||
+          before.text != after.text ||
+          before.author != after.author) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static void _writeSheetExtras(
+    SmlWorksheet sheet,
+    OpcPackage package, {
+    required PackagePart? commentsPart,
+  }) {
+    _writeSheetComments(sheet, package, commentsPart: commentsPart);
     if (sheet.tables.isNotEmpty) {
       final XmlWriter w = XmlWriter();
       w.writeStartDocument();
@@ -1813,6 +2142,7 @@ class SheetSerializer {
       indexed: node?.getAttribute('indexed', namespaceUri: ''),
       tint: node?.getAttribute('tint', namespaceUri: ''),
       themeColors: styles.themeColors,
+      indexedColors: styles.indexedColors,
     );
     String fill(XmlElement node) {
       final pattern = node
@@ -1995,16 +2325,16 @@ class SheetSerializer {
       pattern = _nativeStyleElement('patternFill', fill);
       fill.addChild(pattern);
     }
-    _setPlainStyleAttribute(pattern, 'patternType', 'solid');
-    var foreground = pattern.firstChild('fgColor', namespaceUri: namespace);
-    if (foreground == null) {
-      foreground = _nativeStyleElement('fgColor', pattern);
-      _insertOrderedStyleChild(pattern, foreground, const [
-        'fgColor',
-        'bgColor',
-      ]);
+    // Keep an imported color slot, including any native pattern. A new
+    // differential fill uses Excel's background-color-only representation.
+    var color =
+        pattern.firstChild('fgColor', namespaceUri: namespace) ??
+        pattern.firstChild('bgColor', namespaceUri: namespace);
+    if (color == null) {
+      color = _nativeStyleElement('bgColor', pattern);
+      pattern.addChild(color);
     }
-    _setDxfColor(foreground, rgb);
+    _setDxfColor(color, rgb);
   }
 
   static void _editDxfFont(XmlElement dxf, String rgb) {
@@ -2152,9 +2482,6 @@ class SheetSerializer {
     );
   }
 
-  static List<int> _conditionalPriorities(List<SmlConditionalRule> rules) =>
-      SmlConditionalResolver.effectivePriorities(rules);
-
   String _sheetXml(
     SmlWorksheet sheet,
     SharedStringTable sst,
@@ -2162,6 +2489,13 @@ class SheetSerializer {
     String sheetUri,
   ) {
     final sourceXml = package.getPart(sheetUri)?.readText();
+    final drawingId = SheetDrawingIo.drawingRelationshipId(
+      sheet,
+      package,
+      sheetUri,
+    );
+    final preserveOpaqueDrawing =
+        sourceXml != null && drawingId != null && sheet.drawings.isEmpty;
     final filter = sheet.autoFilter;
     final preserveFilter =
         sourceXml != null && filter?.retainsNativeSettings == true;
@@ -2239,7 +2573,11 @@ class SheetSerializer {
       }
       final double? ht = sheet.rowHeights[r];
       if (ht != null) {
-        w.writeAttribute('ht', '${SmlWorksheet.rowHeightToExcel(ht)}');
+        w.writeAttribute(
+          'ht',
+          sheet.authoredRowHeightAttribute(r) ??
+              '${SmlWorksheet.rowHeightToExcel(ht)}',
+        );
         if (!sheet.hasImportedAutomaticRowHeight(r)) {
           w.writeAttribute('customHeight', '1');
         }
@@ -2262,6 +2600,17 @@ class SheetSerializer {
             w.writeAttribute('t', cell.type == SmlCellType.error ? 'e' : 'str');
           }
           final shared = sharedFormulas[(c, r)];
+          final formula = cell.formula!;
+          final sourceArray = cell.importedSingleCellArray;
+          final array =
+              shared == null &&
+                  sourceArray?.formula == formula &&
+                  sourceArray?.address == cell.ref.a1
+              ? sourceArray
+              : null;
+          if (array?.metadataIndex case final index?) {
+            w.writeAttribute('cm', '$index');
+          }
           if (shared != null && shared.range == null) {
             w.writeEmptyElement(
               'f',
@@ -2273,8 +2622,16 @@ class SheetSerializer {
               w.writeAttribute('t', 'shared');
               w.writeAttribute('si', '${shared.index}');
               w.writeAttribute('ref', shared.range!);
+            } else if (array != null) {
+              w.writeAttribute('t', 'array');
+              w.writeAttribute('ref', array.range);
+              if (array.alwaysCalculateArray case final flag?) {
+                w.writeAttribute('aca', flag ? '1' : '0');
+              }
+              if (array.calculate case final flag?) {
+                w.writeAttribute('ca', flag ? '1' : '0');
+              }
             }
-            final formula = cell.formula!;
             w.writeText(
               formula.startsWith('=') ? formula.substring(1) : formula,
             );
@@ -2286,7 +2643,12 @@ class SheetSerializer {
             if (value is String && value.trim() != value) {
               w.writeAttribute('xml:space', 'preserve');
             }
-            w.writeText(value is bool ? (value ? '1' : '0') : cell.asString);
+            w.writeText(switch (value) {
+              bool() => value ? '1' : '0',
+              String() when cell.type != SmlCellType.error =>
+                encodeSpreadsheetString(value),
+              _ => cell.asString,
+            });
             w.writeEndElement();
           }
         } else if (cell.type == SmlCellType.error) {
@@ -2415,13 +2777,19 @@ class SheetSerializer {
       w.writeEndElement();
     }
     if (!preserveConditional && sheet.conditionalFormats.isNotEmpty) {
-      final priorities = _conditionalPriorities(sheet.conditionalFormats);
+      // Extended priorities belong to the preserved XML. Reserve them before
+      // assigning priorities to editable rules that will be written here.
+      final priorities = SmlConditionalResolver.effectivePriorities(
+        sheet.paintedConditionalFormats.toList(),
+      ).skip(sheet.importedExtendedConditionalFormats.length).toList();
       for (var i = 0; i < sheet.conditionalFormats.length; i++) {
         final rule = sheet.conditionalFormats[i];
         w.writeStartElement('conditionalFormatting');
         w.writeAttribute(
           'sqref',
-          '${rule.range.start.a1}:${rule.range.end.a1}',
+          rule.ranges
+              .map((area) => '${area.start.a1}:${area.end.a1}')
+              .join(' '),
         );
         w.writeStartElement('cfRule');
         w.writeAttribute('priority', '${priorities[i]}');
@@ -2447,6 +2815,9 @@ class SheetSerializer {
                   : 'endsWith',
             );
             w.writeAttribute('text', rule.formula);
+          case SmlConditionalKind.containsBlanks:
+          case SmlConditionalKind.notContainsBlanks:
+            w.writeAttribute('type', rule.kind.name);
           case SmlConditionalKind.expression:
             w.writeAttribute('type', 'expression');
           case SmlConditionalKind.colorScale:
@@ -2494,6 +2865,8 @@ class SheetSerializer {
               SmlConditionalKind.contains ||
               SmlConditionalKind.beginsWith ||
               SmlConditionalKind.endsWith ||
+              SmlConditionalKind.containsBlanks ||
+              SmlConditionalKind.notContainsBlanks ||
               SmlConditionalKind.expression ||
               SmlConditionalKind.duplicate ||
               SmlConditionalKind.top ||
@@ -2568,9 +2941,12 @@ class SheetSerializer {
             rule.kind != SmlConditionalKind.dataBar &&
             rule.kind != SmlConditionalKind.iconSet &&
             rule.kind != SmlConditionalKind.timePeriod) {
-          if (rule.formula.isNotEmpty) {
+          final formula = rule.isBlankTest
+              ? rule.blankTestFormula
+              : rule.formula;
+          if (formula.isNotEmpty) {
             w.writeStartElement('formula');
-            w.writeText(rule.formula);
+            w.writeText(formula);
             w.writeEndElement();
           }
           if (rule.formula2.isNotEmpty) {
@@ -2612,28 +2988,18 @@ class SheetSerializer {
         if (hf.footerRight.isNotEmpty) '&R${hf.footerRight}',
       ].join();
       if (oddHeader.isNotEmpty) {
-        w.writeStartElement('oddHeader');
-        w.writeText(oddHeader);
-        w.writeEndElement();
+        _writeHeaderFooterText(w, 'oddHeader', oddHeader);
       }
       if (oddFooter.isNotEmpty) {
-        w.writeStartElement('oddFooter');
-        w.writeText(oddFooter);
-        w.writeEndElement();
+        _writeHeaderFooterText(w, 'oddFooter', oddFooter);
       }
       w.writeEndElement();
     }
-    if (sheet.drawings.isNotEmpty) {
-      final String? rid = SheetDrawingIo.drawingRelationshipId(
-        package,
-        sheetUri,
+    if (drawingId != null && !preserveOpaqueDrawing) {
+      w.writeEmptyElement(
+        'drawing',
+        attributes: <String, String>{'r:id': drawingId},
       );
-      if (rid != null) {
-        w.writeEmptyElement(
-          'drawing',
-          attributes: <String, String>{'r:id': rid},
-        );
-      }
     }
     w.writeEndElement();
     final hasHyperlinks =
@@ -2655,7 +3021,7 @@ class SheetSerializer {
         if (sheet.pageSetup != null) 'pageMargins',
         if (sheet.pageSetup != null) 'pageSetup',
         'headerFooter',
-        'drawing',
+        if (!preserveOpaqueDrawing) 'drawing',
       },
       _worksheetOrder,
       update: hasHyperlinks
@@ -2666,6 +3032,15 @@ class SheetSerializer {
             )
           : null,
     );
+  }
+
+  static void _writeHeaderFooterText(XmlWriter w, String name, String text) {
+    w.writeStartElement(name);
+    // Excel otherwise removes trailing blank lines, moving the footer up or
+    // down relative to the bottom margin.
+    if (text.trim() != text) w.writeAttribute('xml:space', 'preserve');
+    w.writeText(text);
+    w.writeEndElement();
   }
 
   static void _writePageSetup(
@@ -2731,7 +3106,8 @@ class SheetSerializer {
     w.writeEmptyElement(
       'pageSetup',
       attributes: <String, String>{
-        'paperSize': '${setup.paperSize}',
+        if (!setup.importedWithoutPaperSize || setup.paperSize != 9)
+          'paperSize': '${setup.paperSize}',
         'orientation': setup.orientation == SmlPageOrientation.landscape
             ? 'landscape'
             : 'portrait',
@@ -2811,7 +3187,8 @@ class SheetSerializer {
   }
 
   static void _writeSheetViews(XmlWriter w, SmlWorksheet sheet) {
-    if (!sheet.rightToLeft &&
+    if (!sheet.hasImportedWorksheetView &&
+        !sheet.rightToLeft &&
         sheet.freezeRows <= 0 &&
         sheet.freezeCols <= 0 &&
         sheet.viewZoomPercent == null &&

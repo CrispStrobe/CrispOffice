@@ -127,6 +127,18 @@ void main() {
     expect(SmlStyleSheet.applyTint('4F81BD', -0.25), isNot(equals('4F81BD')));
   });
 
+  test('theme tints match Excel integer HLS colours', () {
+    const lighter80 = 0.79998168889431442;
+    const lighter60 = 0.59999389629810485;
+    expect(SmlStyleSheet.applyTint('196B24', lighter80), 'C1F0C8');
+    expect(SmlStyleSheet.applyTint('A02B93', lighter80), 'F2CEEF');
+    expect(SmlStyleSheet.applyTint('196B24', lighter60), '83E28E');
+    expect(SmlStyleSheet.applyTint('A02B93', lighter60), 'E49EDD');
+    expect(SmlStyleSheet.applyTint('808080', -0.25), '606060');
+    expect(SmlStyleSheet.applyTint('196B24', -1), '000000');
+    expect(SmlStyleSheet.applyTint('196B24', 1), 'FFFFFF');
+  });
+
   test('round-trips merged cells and center alignment', () {
     final SmlWorkbook book = SmlWorkbook();
     book.firstSheet.cellA1('B2').value = 'Banner';

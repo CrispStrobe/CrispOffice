@@ -1299,7 +1299,7 @@ class RenderSheetGrid extends RenderBox
   }
 
   SmlConditionalResolver? _conditionalFormatsForPaint() {
-    if (sheet.conditionalFormats.isEmpty) return null;
+    if (sheet.paintedConditionalFormats.isEmpty) return null;
     final now = DateTime.now();
     final day = (now.year, now.month, now.day);
     if (_conditionalDay != day) {

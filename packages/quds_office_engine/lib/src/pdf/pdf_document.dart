@@ -11,6 +11,7 @@ import '../word/model/wml_document.dart';
 import 'file/io/pdf_appearance.dart';
 import 'office_pdf_export.dart';
 import 'pdf_font.dart';
+import 'pdf_image.dart';
 import 'pdf_save_options.dart';
 import 'pdf_srgb_profile.dart';
 import 'pdf_stream.dart';
@@ -264,15 +265,27 @@ class PdfDocument {
     if (taggedOutlines.isNotEmpty) {
       structTreeId = alloc();
     }
+    final sharedImageIds = Map<PdfEmbeddedImage, int>.identity();
+    final sharedMaskIds = Map<PdfEmbeddedImage, int>.identity();
     final List<List<int>> pageImageIds = <List<int>>[
       for (final PdfPage page in pages)
-        <int>[for (final PdfEmbeddedImage _ in page.images) alloc()],
+        <int>[
+          for (final PdfEmbeddedImage image in page.images)
+            image.reuseAcrossPages
+                ? sharedImageIds.putIfAbsent(image, alloc)
+                : alloc(),
+        ],
     ];
     final List<List<int?>> pageMaskIds = <List<int?>>[
       for (final PdfPage page in pages)
         <int?>[
           for (final PdfEmbeddedImage img in page.images)
-            img.maskBytes == null ? null : alloc(),
+            if (img.maskBytes == null)
+              null
+            else
+              img.reuseAcrossPages
+                  ? sharedMaskIds.putIfAbsent(img, alloc)
+                  : alloc(),
         ],
     ];
     final List<List<int>> pageAnnotIds = <List<int>>[
@@ -366,12 +379,16 @@ class PdfDocument {
         );
       }
     }
+    final profileIds = Map<Uint8List, int>.identity();
+    final writtenSharedImages = <int>{};
     for (int i = 0; i < pages.length; i++) {
       final PdfPage page = pages[i];
       for (int j = 0; j < page.images.length; j++) {
         final PdfEmbeddedImage img = page.images[j];
         final int id = pageImageIds[i][j];
+        if (img.reuseAcrossPages && !writtenSharedImages.add(id)) continue;
         final int? maskId = pageMaskIds[i][j];
+        final interpolation = img.interpolate ? '/Interpolate true' : '';
         if (maskId != null && img.maskBytes != null) {
           objects.add(
             _PdfObj.stream(
@@ -380,24 +397,61 @@ class PdfDocument {
               extra:
                   '/Type /XObject/Subtype /Image/Width ${img.width}'
                   '/Height ${img.height}/ColorSpace /DeviceGray'
-                  '/BitsPerComponent 8',
+                  '/BitsPerComponent 8$interpolation',
             ),
           );
         }
         final String smask = maskId == null ? '' : '/SMask $maskId 0 R';
-        final extra = '/Type /XObject/Subtype /Image/Width ${img.width}'
-            '/Height ${img.height}/ColorSpace /DeviceRGB'
-            '/BitsPerComponent 8$smask';
-        final filter = img.jpeg
-            ? '/Filter /DCTDecode'
-            : img._flateEncoded
-            ? '/Filter /FlateDecode'
-            : '';
-        objects.add(
-          filter.isEmpty
-              ? _PdfObj.stream(id, img.bytes, extra: extra)
-              : _PdfObj.rawStream(id, img.bytes, extra: '$extra$filter'),
-        );
+        if (img.jpeg) {
+          final frame = PdfImageCodec.jpegFrame(img.bytes);
+          final colorSpace = switch (frame?.components) {
+            1 => 'DeviceGray',
+            4 => 'DeviceCMYK',
+            _ => 'DeviceRGB',
+          };
+          var space = '/$colorSpace';
+          final profile = img.colorProfile;
+          if (profile != null &&
+              frame != null &&
+              PdfImageCodec.iccComponents(profile) == frame.components) {
+            final profileId = profileIds.putIfAbsent(profile, () {
+              final id = alloc();
+              objects.add(
+                _PdfObj.stream(
+                  id,
+                  profile,
+                  extra: '/N ${frame.components}/Alternate /$colorSpace',
+                ),
+              );
+              return id;
+            });
+            space = '[/ICCBased $profileId 0 R]';
+          }
+          // Adobe stores the four inks with reversed polarity, including
+          // JPEGs encoded as YCCK. Declare that mapping in the image stream.
+          final decode = frame?.components == 4 && frame?.adobe == true
+              ? '/Decode [1 0 1 0 1 0 1 0]'
+              : '';
+          objects.add(
+            _PdfObj.rawStream(
+              id,
+              img.bytes,
+              extra:
+                  '/Type /XObject/Subtype /Image/Width ${img.width}'
+                  '/Height ${img.height}/ColorSpace $space'
+                  '/BitsPerComponent 8/Filter /DCTDecode$smask$interpolation$decode',
+            ),
+          );
+        } else {
+          final extra = '/Type /XObject/Subtype /Image/Width ${img.width}'
+              '/Height ${img.height}/ColorSpace /DeviceRGB'
+              '/BitsPerComponent 8$smask$interpolation';
+          objects.add(
+            img._flateEncoded
+                ? _PdfObj.rawStream(id, img.bytes, extra: '$extra/Filter /FlateDecode')
+                : _PdfObj.stream(id, img.bytes, extra: extra),
+          );
+        }
       }
     }
 
@@ -858,6 +912,9 @@ class PdfEmbeddedImage {
     required this.bytes,
     this.jpeg = false,
     this.maskBytes,
+    this.interpolate = false,
+    this.reuseAcrossPages = false,
+    this.colorProfile,
   }) : _flateEncoded = false;
 
   /// Stores a losslessly compressed opaque RGB image. Callers preparing pages
@@ -870,6 +927,9 @@ class PdfEmbeddedImage {
   }) : bytes = PdfFlate.compress(rgb),
        jpeg = false,
        maskBytes = null,
+       interpolate = false,
+       reuseAcrossPages = false,
+       colorProfile = null,
        _flateEncoded = true;
 
   /// name API.
@@ -891,6 +951,14 @@ class PdfEmbeddedImage {
   final Uint8List? maskBytes;
 
   final bool _flateEncoded;
+  /// Smoothly sample the image and its mask when scaling.
+  final bool interpolate;
+
+  /// Use one PDF object when the same image instance appears on many pages.
+  final bool reuseAcrossPages;
+
+  /// Source ICC profile for a JPEG image, if available.
+  final Uint8List? colorProfile;
 }
 
 /// Bookmark entry for the PDF document outline tree.
