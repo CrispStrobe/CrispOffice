@@ -10,4 +10,5 @@ executables:
   crisp-link-check: crisp_link_safety
 
 dev_dependencies:
+  lints: ^6.0.0
   test: ^1.25.0
