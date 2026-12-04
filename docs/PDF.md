@@ -1028,6 +1028,37 @@ occasional frames over 16.67 ms. Reusing entire recorded pages and suppressing
 painting of dense pages just outside the viewport were also tried. Neither
 improved the native result consistently enough to ship.
 
+#### Studio page crossings and wheel cadence
+
+The 4 December 2026 follow-up mounted the Studio workspace as well as the
+isolated canvas. The Studio viewport was 996 × 544 logical pixels at 2× and
+60 Hz on an Apple M1 with macOS 26.2 and Flutter 3.50.1. Each Studio run drove
+108 input frames across ten interior page crossings in the same vector PDF.
+Values are medians across three runs per revision, with the prebuilt apps
+rerun in alternating order after the first pair.
+
+| Studio measurement | `226f3d8e5` | `8125d5370` |
+| --- | ---: | ---: |
+| Input frame build p95 | 15.96 ms | 5.72 ms |
+| Input frame raster p95 | 10.98 ms | 10.42 ms |
+| Input frame total span p95 | 36.57 ms | 13.19 ms |
+| Input frames with total span above 16.67 ms | 25 | 2 |
+| Observed workspace widget updates | 19 | 0 |
+| Observed canvas widget updates | 19 | 0 |
+
+PDF uses the Documents approach of keeping page changes in the viewport,
+status and navigation consumers. The toolbar updates at the first and last
+page boundaries. The viewport also reuses a bounded recording of the paper
+backdrop. Embedded toolbars and status builders still receive page changes.
+
+In the 40-pixel wheel test, per-frame displacement p95 fell from 20.35 to
+12.23 logical pixels. The median time from the final input to the final painted
+movement fell from 127 to 93 ms. The precise trackpad test retained 17 logical
+pixels per moving frame at p95. Isolated dense-vector frame total-span p95
+fell from 2.71 to 2.12 ms. First-visit scan total-span p95 varied with
+scheduling across runs. These are native frame timings for injected input on
+one test machine. They do not measure physical input timing or display scanout.
+
 ---
 
 ## 11. Tests and fixtures
