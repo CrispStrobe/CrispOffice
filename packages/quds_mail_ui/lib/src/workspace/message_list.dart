@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
@@ -55,6 +55,24 @@ final class MailMessageListItem {
 
   /// Local account tag display names attached by the repository.
   final List<String> tags;
+
+  bool _sameObservation(MailMessageListItem other) =>
+      identical(this, other) ||
+      id == other.id &&
+          subject == other.subject &&
+          sender == other.sender &&
+          to == other.to &&
+          cc == other.cc &&
+          date == other.date &&
+          dateLabel == other.dateLabel &&
+          isRead == other.isRead &&
+          isFlagged == other.isFlagged &&
+          accountId == other.accountId &&
+          messageId == other.messageId &&
+          inReplyTo == other.inReplyTo &&
+          conversationId == other.conversationId &&
+          listEquals(references, other.references) &&
+          listEquals(tags, other.tags);
 }
 
 /// Local ordering of the loaded rows. Equal values retain provider order.
@@ -339,6 +357,7 @@ class MailMessageList extends StatefulWidget {
     }
   }
 
+  /// Replace changed rows or the list when publishing a mailbox observation.
   final List<MailMessageListItem> items;
   final MailMessageListStrings strings;
   final void Function(String id) onOpen;
@@ -430,8 +449,22 @@ class _MailMessageListState extends State<MailMessageList> {
   final _collapsedMembers = <(String?, String)>{};
   String? _activeId;
   double _itemExtent = 84;
+  _MessageListProjection? _cachedProjection;
+  bool? _groupable;
 
-  bool get _canGroupConversations => widget.items.any(
+  _MessageListProjection get _projection => _cachedProjection ??= _project();
+
+  bool _sameRows(List<MailMessageListItem> oldItems) {
+    final items = widget.items;
+    if (identical(oldItems, items)) return true;
+    if (oldItems.length != items.length) return false;
+    for (var index = 0; index < items.length; index++) {
+      if (!oldItems[index]._sameObservation(items[index])) return false;
+    }
+    return true;
+  }
+
+  bool get _canGroupConversations => _groupable ??= widget.items.any(
     (item) =>
         (item.accountId?.isNotEmpty ?? false) &&
         ((item.conversationId?.isNotEmpty ?? false) ||
@@ -460,22 +493,29 @@ class _MailMessageListState extends State<MailMessageList> {
   List<MailMessageListItem> get _matching {
     final query = _compiledQuery;
     if (query == null) return const [];
+    if (!_unread &&
+        !_flagged &&
+        query.isEmpty &&
+        _sort == MailMessageListSort.providerOrder) {
+      return widget.items;
+    }
     final rows = <({int index, MailMessageListItem item})>[];
     for (var index = 0; index < widget.items.length; index++) {
       final item = widget.items[index];
       if ((!_unread || item.isRead == false) &&
           (!_flagged || item.isFlagged == true) &&
-          query.matches(
-            MailHeaderSearchDocument(
-              subject: item.subject,
-              sender: item.sender,
-              to: item.to,
-              cc: item.cc,
-              date: item.date,
-              isRead: item.isRead,
-              isFlagged: item.isFlagged,
-            ),
-          )) {
+          (query.isEmpty ||
+              query.matches(
+                MailHeaderSearchDocument(
+                  subject: item.subject,
+                  sender: item.sender,
+                  to: item.to,
+                  cc: item.cc,
+                  date: item.date,
+                  isRead: item.isRead,
+                  isFlagged: item.isFlagged,
+                ),
+              ))) {
         rows.add((index: index, item: item));
       }
     }
@@ -533,11 +573,11 @@ class _MailMessageListState extends State<MailMessageList> {
     return _MessageListProjection(rows, conversations);
   }
 
-  List<MailMessageListItem> get _visible => _project().rows;
+  List<MailMessageListItem> get _visible => _projection.rows;
 
   _LoadedConversation? _conversationFor(String? id) {
     if (id == null) return null;
-    for (final conversation in _project().conversations.values) {
+    for (final conversation in _projection.conversations.values) {
       if (conversation.members.any((item) => item.id == id)) {
         return conversation;
       }
@@ -566,7 +606,7 @@ class _MailMessageListState extends State<MailMessageList> {
     int generation,
   ) {
     if (!mounted || widget.busy || generation != _interactionGeneration) return;
-    final conversation = _project().conversations[headId];
+    final conversation = _projection.conversations[headId];
     if (conversation == null || conversation.collapsed == collapsed) return;
     // Use full loaded membership for state retention, while presentation and
     // actions stay restricted to the filtered members shown by this view.
@@ -588,9 +628,9 @@ class _MailMessageListState extends State<MailMessageList> {
         _collapsedMembers.removeAll(keys);
       }
       _activeId = headId;
-      final visible = _visible;
-      _pruneSelection(visible);
-      _reconcileCursor(visible);
+      _cachedProjection = null;
+      _pruneSelection();
+      _reconcileCursor();
     });
     _listFocus.requestFocus();
     _revealCursor();
@@ -674,7 +714,13 @@ class _MailMessageListState extends State<MailMessageList> {
         !widget.bulkActionsEnabled) {
       _checkedIds.clear();
     }
-    if (oldWidget.scopeId != widget.scopeId) {
+    final scopeChanged = oldWidget.scopeId != widget.scopeId;
+    final rowsChanged = scopeChanged || !_sameRows(oldWidget.items);
+    if (rowsChanged) {
+      _cachedProjection = null;
+      _groupable = null;
+    }
+    if (scopeChanged) {
       _query.clear();
       _compileQuery();
       _unread = false;
@@ -686,11 +732,12 @@ class _MailMessageListState extends State<MailMessageList> {
       _listFocus.unfocus();
       _resetScroll(header: true);
     } else {
-      _reconcileCollapsedMembers();
-      final visible = _visible;
-      _pruneSelection(visible);
-      _reconcileCursor(visible);
-      if (_listFocus.hasFocus) _revealCursor();
+      if (rowsChanged) {
+        _reconcileCollapsedMembers();
+        _pruneSelection();
+      }
+      _reconcileCursor();
+      if (rowsChanged && _listFocus.hasFocus) _revealCursor();
     }
   }
 
@@ -704,16 +751,17 @@ class _MailMessageListState extends State<MailMessageList> {
     super.dispose();
   }
 
-  void _reconcileCursor(List<MailMessageListItem> visible) {
-    if (visible.any((item) => item.id == _activeId)) return;
+  void _reconcileCursor() {
+    final projection = _projection;
+    if (projection.indices.containsKey(_activeId)) return;
     final head = _conversationFor(_activeId)?.members.first.id;
-    if (head != null && visible.any((item) => item.id == head)) {
+    if (projection.indices.containsKey(head)) {
       _activeId = head;
       return;
     }
-    _activeId = visible.any((item) => item.id == widget.selectedId)
+    _activeId = projection.indices.containsKey(widget.selectedId)
         ? widget.selectedId
-        : visible.firstOrNull?.id;
+        : projection.rows.firstOrNull?.id;
   }
 
   void _resetScroll({bool header = false}) {
@@ -730,9 +778,9 @@ class _MailMessageListState extends State<MailMessageList> {
       _interactionGeneration++;
       _resetRangeSelection();
       update();
-      final visible = _visible;
-      _pruneSelection(visible);
-      _reconcileCursor(visible);
+      _cachedProjection = null;
+      _pruneSelection();
+      _reconcileCursor();
     });
     _resetScroll();
   }
@@ -760,9 +808,9 @@ class _MailMessageListState extends State<MailMessageList> {
       _interactionGeneration++;
       _resetRangeSelection();
       _sort = value;
-      final visible = _visible;
-      _pruneSelection(visible);
-      _reconcileCursor(visible);
+      _cachedProjection = null;
+      _pruneSelection();
+      _reconcileCursor();
     });
     if (_listFocus.hasFocus) {
       _revealCursor();
@@ -771,9 +819,10 @@ class _MailMessageListState extends State<MailMessageList> {
     }
   }
 
-  void _pruneSelection(List<MailMessageListItem> visible) {
-    final ids = visible.map((item) => item.id).toSet();
-    _checkedIds.removeWhere((id) => !ids.contains(id));
+  void _pruneSelection() {
+    if (_checkedIds.isEmpty) return;
+    final indices = _projection.indices;
+    _checkedIds.removeWhere((id) => !indices.containsKey(id));
   }
 
   bool _acceptBulkCallback(int generation) =>
@@ -793,16 +842,16 @@ class _MailMessageListState extends State<MailMessageList> {
   void _extendSelectionTo(String id, int generation) {
     if (!_acceptBulkCallback(generation)) return;
     final visible = _visible;
-    final target = visible.indexWhere((item) => item.id == id);
+    final target = _projection.indices[id] ?? -1;
     if (target < 0) return;
-    var anchor = visible.indexWhere((item) => item.id == _selectionAnchorId);
+    var anchor = _projection.indices[_selectionAnchorId] ?? -1;
     if (anchor < 0) {
-      anchor = visible.indexWhere((item) => item.id == _activeId);
+      anchor = _projection.indices[_activeId] ?? -1;
     }
     if (anchor < 0) anchor = target;
     final start = math.min(anchor, target);
     final end = math.max(anchor, target);
-    final visibleIds = visible.map((item) => item.id).toSet();
+    final visibleIds = _projection.indices.keys;
     setState(() {
       _interactionGeneration++;
       _selectionAnchorId = visible[anchor].id;
@@ -839,7 +888,7 @@ class _MailMessageListState extends State<MailMessageList> {
 
   void _checkRow(String id, bool checked, int generation) {
     if (!_acceptBulkCallback(generation) ||
-        !_visible.any((item) => item.id == id)) {
+        !_projection.indices.containsKey(id)) {
       return;
     }
     setState(() {
@@ -864,7 +913,7 @@ class _MailMessageListState extends State<MailMessageList> {
       _checkedIds
         ..clear()
         ..addAll(visible.map((item) => item.id));
-      _reconcileCursor(visible);
+      _reconcileCursor();
     });
     _listFocus.requestFocus();
   }
@@ -965,7 +1014,7 @@ class _MailMessageListState extends State<MailMessageList> {
   void _revealCursor() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final index = _visible.indexWhere((item) => item.id == _activeId);
+      final index = _projection.indices[_activeId] ?? -1;
       if (index < 0) return;
       final position = _scroll.position;
       final top = index * _itemExtent;
@@ -988,7 +1037,7 @@ class _MailMessageListState extends State<MailMessageList> {
         interactionGeneration != null &&
             interactionGeneration != _interactionGeneration ||
         widget.busy ||
-        !_visible.any((item) => item.id == id)) {
+        !_projection.indices.containsKey(id)) {
       return;
     }
     setState(() {
@@ -1086,7 +1135,7 @@ class _MailMessageListState extends State<MailMessageList> {
   void _moveCursor(LogicalKeyboardKey key, {bool extend = false}) {
     final visible = _visible;
     if (visible.isEmpty) return;
-    final current = visible.indexWhere((item) => item.id == _activeId);
+    final current = _projection.indices[_activeId] ?? -1;
     final index = switch (key) {
       LogicalKeyboardKey.home => 0,
       LogicalKeyboardKey.end => visible.length - 1,
@@ -1107,7 +1156,7 @@ class _MailMessageListState extends State<MailMessageList> {
 
   @override
   Widget build(BuildContext context) {
-    final projection = _project();
+    final projection = _projection;
     final visible = projection.rows;
     final notAllLoaded = widget.hasMore || widget.limitNotice != null;
     final strings = widget.strings;
@@ -1523,7 +1572,7 @@ class _MailMessageListState extends State<MailMessageList> {
                     onFocusChange: (focused) {
                       if (!mounted) return;
                       setState(() {
-                        if (focused) _reconcileCursor(_visible);
+                        if (focused) _reconcileCursor();
                       });
                       if (focused) _revealCursor();
                     },
@@ -1557,6 +1606,10 @@ class _MailMessageListState extends State<MailMessageList> {
                             controller: _scroll,
                             itemExtent: _itemExtent,
                             itemCount: visible.length,
+                            findChildIndexCallback: (key) =>
+                                key is ValueKey<String>
+                                ? projection.indices[key.value]
+                                : null,
                             itemBuilder: (context, index) => _row(
                               visible[index],
                               conversation:
@@ -1930,9 +1983,12 @@ class _MailMessageListState extends State<MailMessageList> {
 }
 
 final class _MessageListProjection {
-  const _MessageListProjection(this.rows, this.conversations);
+  _MessageListProjection(this.rows, this.conversations);
 
   final List<MailMessageListItem> rows;
+  late final indices = {
+    for (var index = 0; index < rows.length; index++) rows[index].id: index,
+  };
   final Map<String, _LoadedConversation> conversations;
 }
 

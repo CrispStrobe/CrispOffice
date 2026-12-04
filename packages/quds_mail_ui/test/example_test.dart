@@ -25,7 +25,11 @@ void main() {
       );
       expect(attachment.content.bytes, [0, 1, 0, 255]);
       controller.search('original.bin');
-      expect(controller.searchMatches, hasLength(1));
+      expect(controller.searchMatchCount, 1);
+      expect(
+        result.message!.attachments[controller.attachmentSearchMatches.single],
+        same(attachment),
+      );
       controller.dispose();
     },
   );

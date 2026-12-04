@@ -48,14 +48,20 @@ void main() {
     );
     expect(text, contains('Date: $expected'));
     expect(text, isNot(contains('T09:42:00')));
-    expect(text, contains('report.pdf · application/pdf · 3 KB'));
+    expect(text, isNot(contains('report.pdf')));
+    expect(
+      controller.result.message!.attachments.single.displayName,
+      'report.pdf',
+    );
     expect(const MailReaderLabels().formatSize(1), '1 byte');
     expect(const MailReaderLabels().formatSize(500), '500 bytes');
     expect(const MailReaderLabels().formatSize(3 * 1024 * 1024), '3.0 MB');
     controller.dispose();
   });
 
-  test('host labels replace every header label', () {
+  testWidgets('host labels reach the header and attachment tooltip', (
+    tester,
+  ) async {
     final controller = MailReaderController.fromBytes(
       _message(),
       codec: const QudsMimeCodec(),
@@ -64,10 +70,17 @@ void main() {
     final text = controller.decodedText;
     expect(text, contains('Von: '));
     expect(text, contains('Datum: Donnerstag'));
-    expect(text, contains('Anhänge:'));
+    expect(text, isNot(contains('Anhänge:')));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MailMessageView(controller: controller)),
+      ),
+    );
+    expect(find.byTooltip('Anhänge (1)'), findsOneWidget);
     expect(text, isNot(contains('From:')));
     controller.setPreferHtml(false);
     expect(controller.decodedText, contains('Datum: Donnerstag'));
+    await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });
 
@@ -87,6 +100,12 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('mail-reader-status')), findsNothing);
     expect(find.textContaining('reader'), findsNothing);
+    expect(find.text('report.pdf'), findsOneWidget);
+    expect(find.text('3 KB'), findsOneWidget);
+    expect(
+      find.byTooltip('report.pdf\napplication/pdf · 3 KB'),
+      findsOneWidget,
+    );
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });
