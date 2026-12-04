@@ -995,6 +995,7 @@ class OfficeLineChart {
     this.maximum,
     this.majorUnit,
     this.axisFormat,
+    this.axisLocale,
     this.axisLabelSize,
     this.axisLabelFamily,
     List<double?> lineWidths = const [],
@@ -1085,6 +1086,7 @@ class OfficeLineChart {
   final double? maximum;
   final double? majorUnit;
   final String? axisFormat;
+  final String? axisLocale;
   final double? axisLabelSize;
   final String? axisLabelFamily;
 
@@ -1109,6 +1111,7 @@ class OfficeLineChart {
   OfficeLineChart withSeries(
     List<ChartSeries> series, {
     List<Map<int, LinkedLinePointLabel>>? linkedPointLabels,
+    String? axisLocale,
   }) => OfficeLineChart(
     categories: categories,
     series: series,
@@ -1124,6 +1127,7 @@ class OfficeLineChart {
     maximum: maximum,
     majorUnit: majorUnit,
     axisFormat: axisFormat,
+    axisLocale: axisLocale ?? this.axisLocale,
     axisLabelSize: axisLabelSize,
     axisLabelFamily: axisLabelFamily,
     lineWidths: lineWidths,
@@ -1199,10 +1203,11 @@ class OfficeLineChart {
         _format(value, format);
   }
 
-  /// Numeric axis labels follow the chart locale.
-  String axisLabel(double value) => _format(
+  /// Numeric axis labels follow the workbook locale when available.
+  String axisLabel(double value, {String? locale}) => _format(
     value,
     axisFormat ?? (value.abs() >= 1 || value == 0 ? '#,##0' : '0.###'),
+    localeOverride: locale ?? axisLocale,
   );
 
   /// Standard spreadsheet arrangements with a bottom legend and centered slots.
@@ -1245,9 +1250,9 @@ class OfficeLineChart {
     );
   }
 
-  String _format(double value, String code) {
+  String _format(double value, String code, {String? localeOverride}) {
     final verified = Intl.verifiedLocale(
-      locale,
+      localeOverride ?? locale,
       NumberFormat.localeExists,
       onFailure: (_) => 'en_US',
     );

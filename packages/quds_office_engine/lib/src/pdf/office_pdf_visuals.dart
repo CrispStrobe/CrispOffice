@@ -41,6 +41,7 @@ abstract final class OfficePdfVisuals {
     String Function()? nextImageName,
     ChartTextMeasure? measureChartText,
     PdfChartText? drawChartText,
+    String? axisLocale,
   }) {
     switch (visual.kind) {
       case OfficeVisualKind.picture:
@@ -84,6 +85,7 @@ abstract final class OfficePdfVisuals {
           drawChartText,
           images,
           nextImageName,
+          axisLocale,
         );
       case OfficeVisualKind.diagramProcess:
         _process(canvas, x, y, width, height, visual, drawText);
@@ -415,6 +417,7 @@ abstract final class OfficePdfVisuals {
     PdfChartText? styled,
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
+    String? axisLocale,
   ) {
     final imported = visual.importedLineChart;
     if (imported != null && w >= 90 && h >= 70) {
@@ -431,6 +434,7 @@ abstract final class OfficePdfVisuals {
         styled,
         images,
         nextImageName,
+        axisLocale,
       );
       return;
     }
@@ -473,6 +477,7 @@ abstract final class OfficePdfVisuals {
     PdfChartText? styled,
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
+    String? axisLocale,
   ) {
     canvas.fillRect(x, y, w, h, 'FFFFFF');
     _chartBorder(
@@ -533,7 +538,7 @@ abstract final class OfficePdfVisuals {
       titleHeight: titleSize * titleLines.length,
       legendHeight: legend.height,
       widestAxisLabel: ticks
-          .map((value) => axisWidth(chart.axisLabel(value)))
+          .map((value) => axisWidth(chart.axisLabel(value, locale: axisLocale)))
           .reduce(math.max),
       signed: signed,
     );
@@ -571,7 +576,7 @@ abstract final class OfficePdfVisuals {
         canvas.stroke();
       }
       if (visual.chart.showAxes) {
-        final label = chart.axisLabel(value);
+        final label = chart.axisLabel(value, locale: axisLocale);
         chartText(
           label,
           left -

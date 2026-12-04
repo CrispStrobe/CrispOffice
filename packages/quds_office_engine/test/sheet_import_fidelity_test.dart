@@ -286,9 +286,20 @@ void main() {
           '<c:chart><c:plotArea><c:lineChart><c:grouping val="standard"/>'
           '${series(0, 'B', '')}'
           '${series(1, 'C', '<c:numFmt formatCode="0.0" sourceLinked="0"/>')}'
-          '</c:lineChart></c:plotArea></c:chart></c:chartSpace>',
+          '</c:lineChart><c:valAx><c:scaling><c:min val="0"/><c:max val="2000"/>'
+          '</c:scaling><c:numFmt formatCode="#,##0.0" sourceLinked="0"/>'
+          '<c:majorUnit val="1000"/></c:valAx></c:plotArea></c:chart>'
+          '</c:chartSpace>',
     );
     book.formulaLocale = 'de_DE';
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    final content = [
+      for (var i = 0; i < pdf.pageCount; i++)
+        String.fromCharCodes(
+          pdf.store.streamBytes(pdf.pageDict(i)['Contents'])!,
+        ),
+    ].join();
+    expect(content, contains('1.000,0'));
     book.styles = SmlStyleSheet.parse(
       '<styleSheet xmlns="$_x">'
       '<numFmts count="1"><numFmt numFmtId="164" '
@@ -306,6 +317,7 @@ void main() {
     expect(chart().pointLabel(0, 1234.5, categoryIndex: 0), '1.234,50');
     expect(chart().pointLabel(0, .25, categoryIndex: 1), '25%');
     expect(chart().pointLabel(1, 1234.5, categoryIndex: 0), '1234.5');
+    expect(chart().axisLabel(1234.5), '1.234,5');
 
     sheet.cellA1('B1')
       ..styleIndex = 2
@@ -322,6 +334,10 @@ void main() {
     expect(chart().pointLabelStyle(0, categoryIndex: 0).color, '222222');
     expect(chart().pointLabelStyle(0, categoryIndex: 1).color, 'FF0000');
     expect(chart().pointLabelStyle(1, categoryIndex: 1).color, '222222');
+
+    book.formulaLocale = null;
+    SheetChartData.refreshWorkbook(book);
+    expect(chart().axisLabel(1234.5), '1,234.5');
   });
 
   test('line smoothing joins points with Excel tangents and respects gaps', () {

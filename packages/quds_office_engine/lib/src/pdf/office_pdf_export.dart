@@ -299,6 +299,12 @@ abstract final class OfficePdfExport {
       for (final SmlDrawing drawing in sheet.drawings) {
         _collectShaped(drawing.visual.title, cps);
         if (drawing.visual.importedLineChart case final chart?) {
+          for (final value in chart.axisTicks) {
+            _collectShaped(
+              chart.axisLabel(value, locale: book.formulaLocale),
+              cps,
+            );
+          }
           for (final index in chart.labelIndices) {
             _collectShaped(chart.categories[index], cps);
           }
@@ -7368,6 +7374,7 @@ abstract final class OfficePdfExport {
               measureChartText: sink.measureChartText,
               drawChartText: sink.drawChartText,
               nextImageName: sink.nextImageName,
+              axisLocale: book.formulaLocale,
             );
             sink.canvas.restore();
             continue;
@@ -7404,6 +7411,7 @@ abstract final class OfficePdfExport {
             measureChartText: sink.measureChartText,
             drawChartText: sink.drawChartText,
             nextImageName: sink.nextImageName,
+            axisLocale: book.formulaLocale,
           );
           sink.canvas.restore();
         }

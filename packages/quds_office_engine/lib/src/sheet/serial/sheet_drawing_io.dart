@@ -467,6 +467,7 @@ abstract final class SheetDrawingIo {
     drawing.visual.importedLineChart = chart.withSeries(
       refreshed,
       linkedPointLabels: labels,
+      axisLocale: workbook.formulaLocale ?? chart.locale,
     );
   }
 
