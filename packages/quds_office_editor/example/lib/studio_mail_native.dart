@@ -4254,7 +4254,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         context: context,
         builder: (_) => StudioMailIndexedSearchDialog(
           strings: widget.strings,
-          store: store as StudioMailIndexedSearchStore,
+          store: store,
           currentMailbox: MailMailboxId(path, account: store.account),
           isCurrent: current,
           initialQuery: initialQuery,

@@ -712,7 +712,7 @@ class _StudioMailCachedMailDialogState
       context: context,
       builder: (_) => StudioMailIndexedSearchDialog(
         strings: widget.strings,
-        store: store as StudioMailIndexedSearchStore,
+        store: store,
         currentMailbox: mailbox,
         isCurrent: () =>
             _current && identical(store, _store) && mailbox == _selectedMailbox,
@@ -882,7 +882,7 @@ class _StudioMailCachedMailDialogState
             'ews',
             'gmail',
             'graph',
-          }.contains(widget.identity.provider),
+          }.contains(widget.identity.provider.name),
           strings: widget.strings,
           mailboxStore: store,
           syncStore: store as StudioMailSyncStore,

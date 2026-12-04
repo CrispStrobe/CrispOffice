@@ -11374,7 +11374,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       // Imported external relationships may store a web URL in the file field.
       if (parsed != null &&
           (parsed.isScheme('https') || parsed.isScheme('http'))) {
-        return _openDocumentUri(file, displayedText: _wordLinkLabel(link));
+        await _openDocumentUri(file, displayedText: _wordLinkLabel(link));
+        return;
       }
       final local = parsed != null && parsed.isScheme('file')
           ? parsed

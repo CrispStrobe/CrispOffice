@@ -196,7 +196,7 @@ abstract final class PdfOcrTextLayer {
       'Size': PdfCosInt(next),
       'Prev': PdfCosInt(previous),
       for (final key in ['Root', 'Info', 'ID'])
-        if (trailer[key] case final value?) key: value,
+        key: ?trailer[key],
     });
     body
       ..add(ascii.encode('${xref}trailer\n'))

@@ -5317,10 +5317,12 @@ class WordDeserializer {
           props.styleCellSpacingTwips ??
           (style.cellSpacingTwips == null ? null : 0)
       ..styleCellSpacingTwips = null;
-    if (!hasDirect('tblStyleRowBandSize'))
+    if (!hasDirect('tblStyleRowBandSize')) {
       props.styleRowBandSize = style.rowBandSize;
-    if (!hasDirect('tblStyleColBandSize'))
+    }
+    if (!hasDirect('tblStyleColBandSize')) {
       props.styleColumnBandSize = style.columnBandSize;
+    }
     WordTable.refreshCellStyleFills(table);
   }
 

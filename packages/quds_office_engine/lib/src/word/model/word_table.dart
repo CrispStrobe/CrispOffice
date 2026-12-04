@@ -977,8 +977,9 @@ abstract final class WordTable {
   }) {
     _assertNoRowOmissions(table);
     final columns = columnCount(table);
-    if (columns == 0 || contentWidth <= 0 || contentWidth.isNaN)
+    if (columns == 0 || contentWidth <= 0 || contentWidth.isNaN) {
       return const [];
+    }
     final minimum = List<double>.filled(columns, 36);
     final preferred = List<double>.filled(columns, 36);
     final spans =

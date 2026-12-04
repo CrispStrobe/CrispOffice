@@ -370,8 +370,9 @@ class _FormulaExpression {
         return calculation.referenceValue(coordinate)?.isFinite == true ? 1 : 0;
       }
       if (WordTableFormulas._address.hasMatch(name) ||
-          WordTableFormulas._rowColumn.hasMatch(name))
+          WordTableFormulas._rowColumn.hasMatch(name)) {
         return 0;
+      }
       return calculation.bookmarkValue(name) != null ? 1 : 0;
     }
     final value = _comparison();

@@ -53,12 +53,12 @@ Future<Uint8List?> studioBuildPdfArchive({
           await _encodePage(
             png,
             pageSize: (width: width.toDouble(), height: height.toDouble()),
-            label: page?['label'] as String?,
-            links: keepLinks ? _decodeArchiveLinks(page?['links']) : const [],
+            label: page['label'] as String?,
+            links: keepLinks ? _decodeArchiveLinks(page['links']) : const [],
           ),
         );
         if (keepText) {
-          final lines = _decodeArchiveText(page?['textLines']);
+          final lines = _decodeArchiveText(page['textLines']);
           if (lines.isNotEmpty) text[index] = lines;
         }
       } else {
@@ -125,7 +125,7 @@ List<PdfOcrLine> _decodeArchiveText(Object? payload) {
             dx: dx.toDouble(),
             dy: dy.toDouble(),
             height: height.toDouble(),
-            words: _decodeArchiveWordPositions((item as Map)['words']),
+            words: _decodeArchiveWordPositions((item)['words']),
           ),
         _ => throw const FormatException('Unexpected archive text position'),
       },

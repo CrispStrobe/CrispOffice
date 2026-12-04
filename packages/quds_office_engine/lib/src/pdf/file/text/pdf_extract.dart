@@ -298,8 +298,9 @@ final class _PageText {
         var mark = branch;
         for (var depth = 0; mark != null && depth < 64; depth++) {
           final current = mark;
-          if (current.stream case final stream?)
+          if (current.stream case final stream?) {
             keys.add((current.mcid, stream));
+          }
           if (current.inPageContent) keys.add((current.mcid, null));
           mark = current.parent;
         }
@@ -314,8 +315,9 @@ final class _PageText {
   Map<PdfCosRef, List<PdfReadingSpan>> _indexAnnotations() {
     final annotations = <PdfCosRef, List<PdfReadingSpan>>{};
     for (final span in spans) {
-      if (span.run.annotation case final ref?)
+      if (span.run.annotation case final ref?) {
         (annotations[ref] ??= []).add(span);
+      }
     }
     return annotations;
   }
@@ -546,8 +548,9 @@ final class _TaggedReading {
   void _appendLeaf(PdfStructNode node, PdfStructNode group) {
     final page = node.pageIndex;
     if (node.hasUnresolvedPage ||
-        (requestedPage != null && page != requestedPage))
+        (requestedPage != null && page != requestedPage)) {
       return;
+    }
     final matches = _matches(node);
     final spans = [...matches.where(_available)];
     final role = identical(node, group) ? node.role : group.role;

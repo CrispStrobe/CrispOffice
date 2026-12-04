@@ -94,7 +94,7 @@ abstract final class WordPictureOutline {
   ) {
     final width = source.width;
     final height = source.height;
-    if (crop == (left: 0, top: 0, right: 0, bottom: 0)) {
+    if (crop == (left: 0.0, top: 0.0, right: 0.0, bottom: 0.0)) {
       return _traceMask(source, source.visibleAt);
     }
     final left = crop.left.clamp(0, .99);

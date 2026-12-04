@@ -556,8 +556,8 @@ class _Assembler {
       PdfCosDict(<String, PdfCos>{
         'Type': const PdfCosName('Catalog'),
         'Pages': const PdfCosRef(_pagesId),
-        if (form != null) 'AcroForm': form,
-        if (layers != null) 'OCProperties': layers,
+        'AcroForm': ?form,
+        'OCProperties': ?layers,
       }),
     );
     final List<int> ids = _bodies.keys.toList()..sort();

@@ -123,9 +123,7 @@ abstract final class PdfPageOrganizer {
     final bookmarks = [
       for (final entry in sources.entries)
         for (final node in entry.key.outline?.children ?? <PdfOutlineNode>[])
-          if (_bookmarkInCopy(entry.key, node, entry.value)
-              case final bookmark?)
-            bookmark,
+          ?_bookmarkInCopy(entry.key, node, entry.value),
     ];
     final info = propertySource?.info;
     final hasProperties =
@@ -205,8 +203,7 @@ abstract final class PdfPageOrganizer {
   ) {
     final children = [
       for (final child in node.children)
-        if (_bookmarkInCopy(source, child, indices) case final bookmark?)
-          bookmark,
+        ?_bookmarkInCopy(source, child, indices),
     ];
     final index = indices[node.pageIndex];
     if (index == null && node.uri == null && children.isEmpty) return null;

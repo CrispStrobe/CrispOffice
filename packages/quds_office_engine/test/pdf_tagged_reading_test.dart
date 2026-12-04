@@ -71,8 +71,9 @@ void main() {
       );
 
       final destination = Platform.environment['CRISP_PDF_TAGGED_OUTPUT'];
-      if (destination != null)
+      if (destination != null) {
         File('$destination/tagged-order.pdf').writeAsBytesSync(bytes);
+      }
     },
   );
 

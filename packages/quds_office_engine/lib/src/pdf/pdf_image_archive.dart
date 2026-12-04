@@ -135,7 +135,7 @@ abstract final class PdfImageArchive {
                 images: page.images,
                 links: [
                   for (final link in page.links)
-                    if (_archiveLink(link, page, source) case final safe?) safe,
+                    ?_archiveLink(link, page, source),
                 ],
               ),
       );
@@ -149,8 +149,9 @@ abstract final class PdfImageArchive {
     final out = StringBuffer();
     for (final rune
         in value.replaceAll('\r\n', '\n').replaceAll('\r', '\n').runes) {
-      if (out.length + (rune > 0xffff ? 2 : 1) > PdfDocInfo.maxTextLength)
+      if (out.length + (rune > 0xffff ? 2 : 1) > PdfDocInfo.maxTextLength) {
         break;
+      }
       if ((rune < 32 && rune != 9 && rune != 10) ||
           (rune >= 0xd800 && rune <= 0xdfff) ||
           rune == 0xfffe ||

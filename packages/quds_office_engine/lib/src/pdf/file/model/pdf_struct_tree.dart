@@ -165,8 +165,8 @@ class _PdfStructTreeReader {
       );
     }
     final page = switch (raw) {
-      PdfCosRef ref => _pageByRef[ref],
-      PdfCosDict dict => _pageByDictionary[dict],
+      final PdfCosRef ref => _pageByRef[ref],
+      final PdfCosDict dict => _pageByDictionary[dict],
       _ => null,
     };
     return (page: page, missingPage: page == null, language: language);

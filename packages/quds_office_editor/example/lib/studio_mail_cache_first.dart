@@ -111,7 +111,7 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
       context: context,
       builder: (_) => StudioMailIndexedSearchDialog(
         strings: widget.strings,
-        store: store as StudioMailIndexedSearchStore,
+        store: store,
         currentMailbox: mailbox,
         isCurrent: () =>
             mounted &&

@@ -172,8 +172,9 @@ class _StyleCascade {
       if (color != null) colors[role] = color;
     }
     for (final entry in nativeNames.entries) {
-      if (entry.key == 'hyperlink' || entry.key == 'followedHyperlink')
+      if (entry.key == 'hyperlink' || entry.key == 'followedHyperlink') {
         continue;
+      }
       if (palette[entry.value] case final color?) colors[entry.key] = color;
     }
   }
