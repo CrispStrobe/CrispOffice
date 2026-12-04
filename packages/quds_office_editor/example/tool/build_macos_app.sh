@@ -292,7 +292,7 @@ python3 "$PACKAGES/quds_language_id/tool/build.py" --native --jobs "$JOBS" \
 LIBRARIES=(libquds_proofing_hunspell.dylib libquds_arabic_morph.dylib libquds_language_id.dylib)
 OCR_LIBRARIES=()
 if [[ "$(uname -m)" == arm64 ]] &&
-   lipo -verify_arch arm64 "$APP/Contents/MacOS/CrispOffice"; then
+   lipo "$APP/Contents/MacOS/CrispOffice" -verify_arch arm64; then
   bash "$EXAMPLE/tool/install_macos_ocr_runtime.sh" "$APP" "$EXAMPLE/build/crispembed-ocr"
   OCR_LIBRARIES=(libcrispembed.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-blas.dylib libggml-metal.dylib)
   LIBRARIES+=("${OCR_LIBRARIES[@]}")
