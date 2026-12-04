@@ -1120,10 +1120,9 @@ class OfficeLineChart {
         ? 2.3
         : display.categoryTitleOverlay == false
         ? 3.73
-        // When category labels cross at zero, Excel leaves more space for
-        // the overlaid axis title below the plot.
+        // Category labels drawn at zero need less space below the plot.
         : labelsOnZeroLine
-        ? 3.0575
+        ? 2.2146
         : 1.6095;
     return (
       left: widestAxisLabel + labels * (valueTitleReservesSpace ? 3.7 : 1.6),

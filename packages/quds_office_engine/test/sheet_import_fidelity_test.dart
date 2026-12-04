@@ -465,7 +465,7 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
       widestAxisLabel: 40,
       signed: true,
     )!;
-    expect(signedInsets.bottom, closeTo(48.575, .001));
+    expect(signedInsets.bottom, closeTo(40.146, .001));
 
     visual.title = 'Updated line chart';
     final reopened = SheetDeserializer().readBytes(
