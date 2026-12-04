@@ -92,6 +92,7 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
   var _appliedInitialFit = false;
   var _notifiedCreated = false;
   var _notifiedLoad = false;
+  var _reportingCanvasPage = false;
 
   @override
   void initState() {
@@ -298,10 +299,26 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
     }
   }
 
+  void _reportCanvasPage() {
+    _reportingCanvasPage = true;
+    try {
+      widget.controller.viewportChanged();
+    } finally {
+      _reportingCanvasPage = false;
+    }
+  }
+
   void _tick() {
+    final canvasHasPainted = _reportingCanvasPage;
+    _reportingCanvasPage = false;
     _maybeLoadComplete();
     _emitPageChanged();
-    if (mounted) {
+    // The canvas already painted this scroll. A page callback can initiate
+    // another controller change, which then follows the usual rebuild path.
+    if (mounted &&
+        (!canvasHasPainted ||
+            widget.toolbarBuilder != null ||
+            widget.statusBarBuilder != null)) {
       setState(() {});
     }
   }
@@ -398,7 +415,7 @@ class _QudsPdfViewerState extends State<QudsPdfViewer> {
               showScrollIndicators: opts.showScrollIndicators,
               nightMode: opts.nightMode,
               backgroundColor: opts.backgroundColor,
-              onChanged: c.viewportChanged,
+              onChanged: _reportCanvasPage,
               onZoomBy: (double factor, Offset focal, {bool animate = true}) {
                 c.zoomBy(factor, focal: focal, animate: animate);
               },

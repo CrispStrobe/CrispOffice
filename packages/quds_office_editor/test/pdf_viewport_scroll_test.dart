@@ -202,6 +202,81 @@ void main() {
     },
   );
 
+  testWidgets(
+    'PDF wheel detents limit the first jump and settle within 100 ms',
+    (tester) async {
+      final viewport = VirtualViewport();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: PdfCanvasView(
+            lists: _pages(4),
+            viewport: viewport,
+            scale: 1,
+            config: const OfficeSurfaceConfig(),
+          ),
+        ),
+      );
+
+      await _scroll(tester, const Offset(0, 40));
+      var last = viewport.origin.dy;
+      expect(last, inExclusiveRange(0, 14));
+      for (var frame = 0; frame < 6; frame++) {
+        await tester.pump(const Duration(microseconds: 16667));
+        final next = viewport.origin.dy;
+        expect(next - last, inInclusiveRange(0, 14));
+        last = next;
+      }
+      expect(last, closeTo(40, 0.001));
+      await _scroll(
+        tester,
+        const Offset(0, 1.25),
+        kind: PointerDeviceKind.trackpad,
+      );
+      expect(viewport.origin.dy, closeTo(41.25, 0.001));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('PDF viewer publishes a wheel page change to embed chrome', (
+    tester,
+  ) async {
+    final lists = _pages(4);
+    final controller = PdfViewerController(lists: lists);
+    addTearDown(controller.dispose);
+    final changed = <(int, int)>[];
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: QudsPdfViewer(
+          controller: controller,
+          options: const PdfViewerOptions(fitPolicy: PdfFitPolicy.none),
+          toolbarBuilder: (_, viewer) => Text('Toolbar ${viewer.pageIndex}'),
+          statusBarBuilder: (_, viewer) => Text('Status ${viewer.pageIndex}'),
+          onPageChanged: (page, count) => changed.add((page, count)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Toolbar 0'), findsOneWidget);
+    expect(find.text('Status 0'), findsOneWidget);
+    expect(changed, [(0, 4)]);
+    await _scroll(
+      tester,
+      Offset(
+        0,
+        PdfPageLayout.stackTop(lists, 1, 1) - controller.viewport.origin.dy,
+      ),
+      kind: PointerDeviceKind.trackpad,
+    );
+    await tester.pump();
+
+    expect(changed, [(0, 4), (1, 4)]);
+    expect(find.text('Toolbar 1'), findsOneWidget);
+    expect(find.text('Status 1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a burst of precise scroll events publishes one change', (
     tester,
   ) async {

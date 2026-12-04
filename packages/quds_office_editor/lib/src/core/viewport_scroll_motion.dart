@@ -9,8 +9,14 @@ import 'package:flutter/semantics.dart';
 
 /// Frame-driven coarse wheel scrolling and momentum for macOS trackpad pans.
 final class ViewportScrollMotion {
-  ViewportScrollMotion(this._pan, this._currentOrigin);
+  ViewportScrollMotion(
+    this._pan,
+    this._currentOrigin, {
+    Duration? wheelDuration,
+  }) : _wheelDurationUs = wheelDuration?.inMicroseconds ?? 0;
 
+  final int _wheelDurationUs;
+  int _wheelRemainingUs = 0;
   final Offset Function(Offset delta) _pan;
   final Offset Function() _currentOrigin;
   static const double _coarseStep = 20;
@@ -43,6 +49,7 @@ final class ViewportScrollMotion {
       accumulate(_pending.dx, delta.dx),
       accumulate(_pending.dy, delta.dy),
     );
+    _wheelRemainingUs = _wheelDurationUs;
     if (!active) {
       _start();
     }
@@ -121,7 +128,7 @@ final class ViewportScrollMotion {
     }
     final micros = (elapsed - _elapsed).inMicroseconds.clamp(8000, 32000);
     _elapsed = elapsed;
-    final fraction = 1 - math.exp(-micros / 24000);
+    final fraction = _wheelFraction(micros);
     double step(double pending) =>
         pending.abs() <= 0.35 ? pending : pending * fraction;
     final delta = Offset(step(_pending.dx), step(_pending.dy));
@@ -135,6 +142,17 @@ final class ViewportScrollMotion {
     if (_pending == Offset.zero) stop();
   }
 
+  double _wheelFraction(int micros) {
+    if (_wheelDurationUs <= 0) return 1 - math.exp(-micros / 24000);
+    final remaining = _wheelRemainingUs;
+    if (micros >= remaining) return 1;
+    _wheelRemainingUs -= micros;
+    // Evaluate the remaining quadratic ease-out relative to the pixels
+    // still queued. A new input retargets from the current origin.
+    final tail = _wheelRemainingUs / remaining;
+    return 1 - tail * tail;
+  }
+
   bool _blocked(double requested, double moved) =>
       (requested - moved).abs() >= 0.0001;
 
@@ -142,6 +160,7 @@ final class ViewportScrollMotion {
     _trackpadVelocity = null;
     _glide = null;
     _pending = Offset.zero;
+    _wheelRemainingUs = 0;
     _ticker?.stop();
   }
 

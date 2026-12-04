@@ -9,6 +9,13 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:quds_office_studio/main.dart';
+import 'package:quds_office_studio/studio_chrome.dart';
+import 'package:quds_office_studio/studio_pdf_surface.dart';
+import 'package:quds_office_studio/studio_recent_files.dart';
+import 'package:quds_office_studio/studio_ribbon_preferences.dart';
+import 'package:quds_office_studio/studio_settings.dart';
+import 'package:quds_office_studio/suite_workspace.dart';
 
 const _surface = Size(760, 540);
 const _scale = 0.75;
@@ -48,7 +55,7 @@ List<PdfDisplayList> _scans() {
   });
 }
 
-List<PdfDisplayList> _vectors() {
+Uint8List _vectorDocument() {
   final document = PdfDocument();
   final canvas = PdfCanvas(612, 792);
   for (var row = 0; row < 100; row++) {
@@ -66,7 +73,7 @@ List<PdfDisplayList> _vectors() {
   for (var page = 0; page < 29; page++) {
     document.addPage(PdfPage(width: 612, height: 792, content: stream));
   }
-  return PdfFile.open(document.save()).displayLists();
+  return document.save();
 }
 
 Map<String, int> _distribution(Iterable<int> measurements) {
@@ -126,8 +133,9 @@ void main() {
     Future<void> run(
       String label,
       List<double> deltas,
-      VirtualViewport viewport,
-    ) async {
+      VirtualViewport viewport, {
+      VoidCallback? afterFrame,
+    }) async {
       final point = tester.getCenter(canvas);
       await Future<void>.delayed(settle);
       receiveTimings.clear();
@@ -146,6 +154,7 @@ void main() {
           source: TestBindingEventSource.test,
         );
         await scheduler.endOfFrame;
+        afterFrame?.call();
         inputFrameNumbers.add(
           ui.PlatformDispatcher.instance.frameData.frameNumber,
         );
@@ -184,12 +193,194 @@ void main() {
       List.generate(120, (i) => i.isEven ? 3.25 : -3.25),
       scanViewport,
     );
-    await _mount(tester, _vectors());
+    final vectorDocument = _vectorDocument();
+    await _mount(tester, PdfFile.open(vectorDocument).displayLists());
     final vectorViewport = tester.widget<PdfCanvasView>(canvas).viewport;
     await run('denseVectors', List.filled(108, 120), vectorViewport);
+
+    Future<void> runMotion({
+      required String label,
+      required int eventCount,
+      required Duration cadence,
+      required double distance,
+      required Future<void> Function(int index, Duration timestamp) send,
+      Future<void> Function(Duration timestamp)? finish,
+    }) async {
+      await Future<void>.delayed(settle);
+      receiveTimings.clear();
+      final initial = vectorViewport.origin.dy;
+      final clock = Stopwatch()..start();
+      final painted = <({int frame, int time, double y})>[];
+      var sampling = true;
+      void sample(Duration _) {
+        if (!sampling) return;
+        painted.add((
+          frame: ui.PlatformDispatcher.instance.frameData.frameNumber,
+          time: clock.elapsedMicroseconds,
+          y: vectorViewport.origin.dy,
+        ));
+        scheduler.addPostFrameCallback(sample);
+      }
+
+      scheduler.addPostFrameCallback(sample);
+      final input = <int>[];
+      try {
+        for (var index = 0; index < eventCount; index++) {
+          final wait = cadence * index - clock.elapsed;
+          if (wait > Duration.zero) await Future<void>.delayed(wait);
+          input.add(clock.elapsedMicroseconds);
+          await send(index, clock.elapsed);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await finish?.call(clock.elapsed);
+        await Future<void>.delayed(settle);
+      } finally {
+        sampling = false;
+      }
+      expect(vectorViewport.origin.dy, closeTo(initial + distance, 0.01));
+      var previous = initial;
+      final movement = <({int frame, int time, int deltaMilliPx})>[];
+      for (final sample in painted) {
+        final delta = sample.y - previous;
+        if (delta.abs() < .001) continue;
+        movement.add((
+          frame: sample.frame,
+          time: sample.time,
+          deltaMilliPx: (delta.abs() * 1000).round(),
+        ));
+        previous = sample.y;
+      }
+      expect(movement.length, greaterThan(1));
+      final frameNumbers = movement.map((sample) => sample.frame).toSet();
+      final movingFrames = receiveTimings
+          .where((frame) => frameNumbers.contains(frame.frameNumber))
+          .toList();
+      expect(movingFrames, isNotEmpty);
+      reports[label] = {
+        'inputEvents': input.length,
+        'movingFrames': _frameSummary(movingFrames, budget),
+        'movementPerFrameMilliPx': _distribution(
+          movement.map((sample) => sample.deltaMilliPx),
+        ),
+        'movementGapUs': _distribution([
+          for (var index = 1; index < movement.length; index++)
+            movement[index].time - movement[index - 1].time,
+        ]),
+        'inputGapUs': _distribution([
+          for (var index = 1; index < input.length; index++)
+            input[index] - input[index - 1],
+        ]),
+        'firstMotionUs': movement.first.time - input.first,
+        'lastMotionAfterInputUs': movement.last.time - input.last,
+      };
+    }
+
+    // Flutter's macOS embedder maps a coarse wheel line to 40 logical pixels.
+    // Send it by wall clock, independently of the application's frame rate.
+    final point = tester.getCenter(canvas);
+    HardwareKeyboard.instance.clearState();
+    await runMotion(
+      label: 'nativeMouseWheel',
+      eventCount: 24,
+      cadence: const Duration(milliseconds: 96),
+      distance: -960,
+      send: (_, timestamp) async {
+        binding.handlePointerEventForSource(
+          PointerScrollEvent(
+            timeStamp: timestamp,
+            position: point,
+            viewId: realView.viewId,
+            kind: PointerDeviceKind.mouse,
+            scrollDelta: const Offset(0, -40),
+          ),
+          source: TestBindingEventSource.test,
+        );
+      },
+    );
+
+    // Finger-driven macOS scroll arrives as pan/zoom, not trackpad wheel input.
+    final trackpad = await tester.createGesture(
+      kind: PointerDeviceKind.trackpad,
+    );
+    await runMotion(
+      label: 'nativeTrackpadPan',
+      eventCount: 120,
+      cadence: const Duration(microseconds: 8333),
+      distance: -1020,
+      send: (index, timestamp) async {
+        if (index == 0) {
+          await trackpad.panZoomStart(point, timeStamp: timestamp);
+        }
+        await trackpad.panZoomUpdate(
+          point,
+          pan: Offset(0, 8.5 * (index + 1)),
+          timeStamp: timestamp,
+        );
+      },
+      finish: (timestamp) => trackpad.panZoomEnd(timeStamp: timestamp),
+    );
+    final ribbon = StudioRibbonPreferences(persist: false);
+    await tester.pumpWidget(
+      QudsOfficeStudioApp(
+        home: SuiteWorkspace(
+          ribbonPreferences: ribbon,
+          settingsStore: StudioSettingsStore(
+            backend: MemoryStudioSettingsBackend(),
+          ),
+          recentFiles: StudioRecentFiles(MemoryStudioSettingsBackend()),
+        ),
+      ),
+    );
+    final pdfApp = find.byWidgetPredicate(
+      (widget) => widget is StudioAppSwitcher && widget.label == 'PDF',
+    );
+    await tester.ensureVisible(pdfApp);
+    await tester.tap(pdfApp);
+    await tester.pump();
+    final surface = find.byType(StudioPdfSurface);
+    final controller = tester.widget<StudioPdfSurface>(surface).controller;
+    await controller.loadBytesAsync(vectorDocument);
+    controller.setScale(_scale, animate: false);
+    controller.goToPage(2, history: false);
+    await tester.pump();
+    await Future<void>.delayed(settle);
+    var lastSurface = tester.widget(surface);
+    var lastCanvas = tester.widget(canvas);
+    var lastPage = controller.pageIndex;
+    var workspaceChanges = 0;
+    var canvasChanges = 0;
+    var visiblePageChanges = 0;
+    await run(
+      'studioDenseVectors',
+      List.filled(108, 75),
+      controller.viewport,
+      afterFrame: () {
+        final nextSurface = tester.widget(surface);
+        final nextCanvas = tester.widget(canvas);
+        final nextPage = controller.pageIndex;
+        if (!identical(nextSurface, lastSurface)) workspaceChanges++;
+        if (!identical(nextCanvas, lastCanvas)) canvasChanges++;
+        if (nextPage != lastPage) visiblePageChanges++;
+        lastSurface = nextSurface;
+        lastCanvas = nextCanvas;
+        lastPage = nextPage;
+      },
+    );
+    expect(visiblePageChanges, greaterThan(6));
+    (reports['studioDenseVectors']! as Map<String, Object>).addAll({
+      'observedPageChanges': visiblePageChanges,
+      'workspaceWidgetUpdates': workspaceChanges,
+      'canvasWidgetUpdates': canvasChanges,
+    });
+    final studioSize = tester.getSize(canvas);
+    await tester.pumpWidget(const SizedBox.shrink());
+    ribbon.dispose();
+
     binding.reportData = {
       'viewportWidth': _surface.width,
       'viewportHeight': _surface.height,
+      'studioViewportWidth': studioSize.width,
+      'studioViewportHeight': studioSize.height,
       'devicePixelRatio': realView.devicePixelRatio,
       'refreshRateHz': refreshHz,
       'budgetUs': budget,

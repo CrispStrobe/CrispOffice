@@ -1005,8 +1005,12 @@ The report at `build/pdf_scroll_profile.json` contains build, raster, and total
 frame times plus counts above the reported display budget. It covers first
 visits to scanned pages, small movements on a cached page, and fast scrolling
 through pages with 1,600 vector fills each. It verifies the final viewport
-offset for every sequence. Flutter records these timings in the native
-embedder. Physical trackpad delivery and display scanout are outside this test.
+offset for every sequence. A separate motion test injects mouse wheel steps
+at 96 ms intervals and trackpad pan updates at 120 Hz, independently of the
+paint cadence. It reports displacement per painted frame, time between moving
+frames, and the elapsed time before motion starts and finishes. Flutter records
+frame durations in the native embedder. Physical trackpad delivery and display
+scanout are outside this test.
 
 A 60 Hz native profile comparison measured the 95th percentile of frames
 associated with injected scroll input. Times below are in milliseconds.

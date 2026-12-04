@@ -247,6 +247,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   late final _scrollMotion = ViewportScrollMotion(
     _panViewport,
     () => _viewport.origin,
+    wheelDuration: const Duration(milliseconds: 100),
   );
   bool _scrollCallbackPending = false;
   late final VoidCallback _fontReadyListener = _onFontReady;
@@ -378,6 +379,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
   final _pageImages = <int, List<PdfDrawImage>>{};
   int _decodedPixels = 0;
   var _imageEpoch = 0;
+  final _pageBackdrops = <(Size, Color, Color), ui.Picture>{};
   final _tiles = <int, _PageTile>{};
   final _failedRasters = <int, double>{};
   Set<int> _rasterWanted = const {};
@@ -1142,6 +1144,46 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     painter.paint(canvas, Offset(offset.dx + tipX + 8, offset.dy + tipY + 5));
   }
 
+  void _drawPageBackdrop(Canvas canvas, Rect paper, Color fill, Color border) {
+    canvas.drawShadow(
+      Path()..addRect(paper.inflate(1)),
+      const Color(0x44000000),
+      8,
+      false,
+    );
+    canvas.drawRect(paper, Paint()..color = fill);
+    canvas.drawRect(
+      paper,
+      Paint()
+        ..color = border
+        ..style = PaintingStyle.stroke,
+    );
+  }
+
+  void _paintPageBackdrop(Canvas canvas, Size dimensions) {
+    final fill = nightMode
+        ? const Color(0xFF1E1E1E)
+        : _config.theme.pageBackground;
+    final border = _config.theme.pageBorder;
+    if (_previewZoom) {
+      // Continuous zoom changes page size every frame.
+      _drawPageBackdrop(canvas, Offset.zero & dimensions, fill, border);
+      return;
+    }
+    final key = (dimensions, fill, border);
+    var picture = _pageBackdrops.remove(key);
+    if (picture == null) {
+      final recorder = ui.PictureRecorder();
+      _drawPageBackdrop(Canvas(recorder), Offset.zero & key.$1, fill, border);
+      picture = recorder.endRecording();
+      if (_pageBackdrops.length >= _maxRetainedPages) {
+        _pageBackdrops.remove(_pageBackdrops.keys.first)!.dispose();
+      }
+    }
+    _pageBackdrops[key] = picture;
+    canvas.drawPicture(picture);
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     final Canvas canvas = context.canvas;
@@ -1193,27 +1235,9 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
         images = _warmImages(i, list);
         _warmFonts(list);
       }
-      canvas.drawShadow(
-        Path()..addRect(paper.inflate(1)),
-        const Color(0x44000000),
-        8,
-        false,
-      );
-      canvas.drawRect(
-        paper,
-        Paint()
-          ..color = nightMode
-              ? const Color(0xFF1E1E1E)
-              : _config.theme.pageBackground,
-      );
-      canvas.drawRect(
-        paper,
-        Paint()
-          ..color = _config.theme.pageBorder
-          ..style = PaintingStyle.stroke,
-      );
       canvas.save();
       canvas.translate(left, top);
+      _paintPageBackdrop(canvas, Size(w, h));
       canvas.scale(scale);
       canvas.clipRect(Rect.fromLTWH(0, 0, list.page.width, list.page.height));
       final ui.Image? cached = tile?.image;
@@ -2014,6 +2038,10 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
       tile.image.dispose();
     }
     _tiles.clear();
+    for (final picture in _pageBackdrops.values) {
+      picture.dispose();
+    }
+    _pageBackdrops.clear();
     _clearImages();
     super.dispose();
   }

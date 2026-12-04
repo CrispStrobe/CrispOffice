@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_office_studio/main.dart';
 import 'package:quds_office_studio/studio_chrome.dart';
 import 'package:quds_office_studio/studio_pdf_surface.dart';
+import 'package:quds_office_studio/studio_pdf_thumbnails.dart';
 
 Future<void> settle(WidgetTester tester) async {
   await tester.pump();
@@ -107,6 +109,46 @@ void main() {
       expect(controller.viewport.scale, greaterThan(1.5));
       expect(controller.canGoBack, isTrue);
       expect(controller.canGoForward, isFalse);
+
+      Future<void> wheelToPage(int page) async {
+        final target = PdfPageLayout.stackTop(
+          controller.lists,
+          page,
+          controller.viewport.scale,
+        );
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            kind: PointerDeviceKind.trackpad,
+            position: tester.getCenter(canvas),
+            scrollDelta: Offset(0, target - controller.viewport.origin.dy),
+          ),
+        );
+        await settle(tester);
+        await settle(tester);
+        expect(controller.pageIndex, page);
+      }
+
+      final surface = find.byType(StudioPdfSurface);
+      final nextPage = find.byWidgetPredicate(
+        (widget) => widget is StudioCmd && widget.label == 'Next page',
+      );
+      final canvasBeforeCrossing = tester.widget(canvas);
+      final surfaceBeforeCrossing = tester.widget(surface);
+      final chromeBeforeCrossing = tester.widget(nextPage);
+      await wheelToPage(2);
+      expect(tester.widget(canvas), same(canvasBeforeCrossing));
+      expect(tester.widget(surface), same(surfaceBeforeCrossing));
+      expect(tester.widget(nextPage), same(chromeBeforeCrossing));
+      expect(
+        tester
+            .widget<StudioPdfThumbnails>(find.byType(StudioPdfThumbnails))
+            .currentPage,
+        2,
+      );
+      expect(find.textContaining('Page 3/4 (Section-1)'), findsOneWidget);
+
+      await wheelToPage(3);
+      expect(tester.widget<StudioCmd>(nextPage).onPressed, isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await settle(tester);

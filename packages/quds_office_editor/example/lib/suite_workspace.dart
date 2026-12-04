@@ -219,6 +219,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   SlideEditorController? _slidesController;
   PdfEditorController? _pdfController;
   Object? _lastPdfChromeKey;
+  final _pdfViewportPage = ValueNotifier<int>(0);
+  final _pdfStatusRevision = ValueNotifier<int>(0);
 
   SheetEditorController get _sheet => _sheetController ??= _createSheet();
   SlideEditorController get _slides => _slidesController ??= _createSlides();
@@ -308,13 +310,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     });
     _pdfEvents = StudioPdfViewerEvents(
       onChanged: () {
-        if (!mounted) {
-          return;
-        }
         scheduleMicrotask(() {
-          if (mounted) {
-            setState(() {});
-          }
+          if (mounted) _pdfStatusRevision.value++;
         });
       },
     );
@@ -541,9 +538,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   void _rebuildPdfChrome() {
     final pdf = _pdfController;
     if (pdf == null || _app != SuiteApp.pdf) return;
+    final page = pdf.pageIndex;
+    if (_pdfViewportPage.value != page) {
+      // A controller can notify while the viewer is processing new options.
+      // Keep sidebar rebuilds out of that widget update.
+      scheduleMicrotask(() {
+        if (mounted && identical(_pdfController, pdf)) {
+          _pdfViewportPage.value = pdf.pageIndex;
+        }
+      });
+    }
     final chrome = (
       pdf.file,
-      pdf.pageIndex,
+      page > 0,
+      page < pdf.pageCount - 1,
       (pdf.viewport.scale * 100).round(),
       pdf.contentRevision,
       pdf.isDirty,
@@ -554,8 +562,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       pdf.findIndex,
       pdf.findMarks.length,
     );
-    // The viewer already listens to the controller for paint and selection.
-    // A position-only move inside the same page leaves Studio chrome valid.
+    // Only the first and last pages affect the navigation commands.
+    // The sidebar and footer track the actual page independently.
     if (chrome == _lastPdfChromeKey) return;
     _lastPdfChromeKey = chrome;
     _rebuild();
@@ -733,6 +741,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   void dispose() {
     _pasteOptionsTimer?.cancel();
     _wordViewportPage.dispose();
+    _pdfViewportPage.dispose();
+    _pdfStatusRevision.dispose();
     for (final access in _recentAccess.values) {
       unawaited(access.close());
     }
@@ -14667,23 +14677,27 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           accent: _accent,
         ),
         Expanded(
-          child: StudioPdfThumbnails(
-            lists: _pdf.lists,
-            currentPage: _pdf.pageIndex,
-            accent: _accent,
-            textColor: _officeTheme.chromeText.withValues(alpha: 0.7),
-            label: (index, selected) =>
-                '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${index + 1}'
-                '${_pdfPageLabelSuffix(index)}'
-                '${selected ? _t('  ·  current', StudioStrings.de('  ·  current'), '  ·  الحالية') : ''}',
-            annotations: (index) => _pdf.file?.annotsOn(index) ?? const [],
-            onGoTo: _pdf.goToPage,
-            onContextMenu: (context, position, index) => _showPdfNavigationMenu(
-              context,
-              position,
-              page: index,
-              onGoTo: () => _pdf.goToPage(index),
-              editActions: _pdfThumbnailEditActions(index),
+          child: ValueListenableBuilder<int>(
+            valueListenable: _pdfViewportPage,
+            builder: (context, _, _) => StudioPdfThumbnails(
+              lists: _pdf.lists,
+              currentPage: _pdf.pageIndex,
+              accent: _accent,
+              textColor: _officeTheme.chromeText.withValues(alpha: 0.7),
+              label: (index, selected) =>
+                  '${_t('Page', StudioStrings.de('Page'), 'صفحة')} ${index + 1}'
+                  '${_pdfPageLabelSuffix(index)}'
+                  '${selected ? _t('  ·  current', StudioStrings.de('  ·  current'), '  ·  الحالية') : ''}',
+              annotations: (index) => _pdf.file?.annotsOn(index) ?? const [],
+              onGoTo: _pdf.goToPage,
+              onContextMenu: (context, position, index) =>
+                  _showPdfNavigationMenu(
+                    context,
+                    position,
+                    page: index,
+                    onGoTo: () => _pdf.goToPage(index),
+                    editActions: _pdfThumbnailEditActions(index),
+                  ),
             ),
           ),
         ),
@@ -14952,7 +14966,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final filtering = _pdfOutline.filtering;
     final open = filtering || _pdfOutline.isOpen(node);
     final page = node.destination?.pageIndex ?? node.pageIndex;
-    final selected = page != null && page == _pdf.pageIndex;
     final title = node.title.trim().isEmpty
         ? _t('(Untitled)', StudioStrings.de('(Untitled)'), '(بدون عنوان)')
         : node.title.trim();
@@ -14973,10 +14986,16 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       editActions: _pdfBookmarkEditActions(node),
     );
 
-    return Material(
+    return ValueListenableBuilder<int>(
       key: ObjectKey(node),
-      color: selected ? _accent.withValues(alpha: 0.12) : Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
+      valueListenable: _pdfViewportPage,
+      builder: (context, _, child) => Material(
+        color: page != null && page == _pdf.pageIndex
+            ? _accent.withValues(alpha: 0.12)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: child,
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: goTo ?? (hasChildren && !filtering ? toggle : null),
@@ -15418,10 +15437,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                       // The detail text gets the larger share: loose Flexible
                       // siblings never return their unused space to it.
                       flex: 5,
-                      // Caret paragraph and page change while typing without
-                      // a workspace rebuild (see _rebuildWord).
                       child: _ThrottledStatusText(
-                        listenable: _wordStatusChanges,
+                        listenable: _app == SuiteApp.pdf
+                            ? _pdfStatusRevision
+                            : _wordStatusChanges,
                         label: () => _opening
                             ? _openStatusLabel
                             : (_isSaving
