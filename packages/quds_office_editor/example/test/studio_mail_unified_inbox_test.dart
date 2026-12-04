@@ -521,6 +521,75 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('keeps an uncertain flag change unconfirmed in Unified Inbox', (
+    tester,
+  ) async {
+    final inbox = _inbox('work');
+    final source = StudioMailUnifiedInboxSource();
+    addTearDown(source.dispose);
+    final header = _header(
+      inbox,
+      'Unconfirmed flag test',
+      3,
+    ).copyWith(flags: const MailMessageFlags(isFlagged: false, isRead: true));
+    final plan = MailBulkFlagPlan(
+      id: 'uncertain-unified-flag',
+      mailbox: inbox,
+      messages: [header.remote],
+      action: MailBulkFlagAction.flag,
+    );
+    source.attach(
+      inbox,
+      label: 'Work account',
+      store: null,
+      refresh: () async {},
+      flagCommand: (identity, action) async {
+        expect(identity, header.remote);
+        expect(action, MailBulkFlagAction.flag);
+        return MailBulkFlagReport.restore(
+          plan: plan,
+          stopReason: MailBulkFlagStopReason.uncertain,
+          results: [
+            MailBulkFlagItemResult(
+              operation: plan.operationAt(0),
+              outcome: MailBulkFlagOutcome.uncertain,
+              problem: const MailProblem(MailProblemCode.providerFailure),
+            ),
+          ],
+        );
+      },
+    );
+    source.update(inbox, [header], hasOlder: false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StudioMailUnifiedInbox(
+            strings: const StudioStrings(StudioLanguage.en),
+            active: true,
+            accounts: [(source: source, fallback: 'Work', openAccount: () {})],
+            accountMenu: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Unconfirmed flag test'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Message actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Flag'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Refresh the account Inbox to confirm the change.'),
+      findsOneWidget,
+    );
+    final flags = StudioMailUnifiedInboxSource.merge([
+      source,
+    ]).single.header.flags!;
+    expect(flags.isFlagged, isFalse);
+    expect(flags.isRead, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('merges scoped Inbox rows and reads from their own caches', (
     tester,
   ) async {

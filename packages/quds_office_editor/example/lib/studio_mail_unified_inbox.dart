@@ -102,6 +102,8 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   Object? _connection;
   List<MailHeaderRecord> _headers = const [];
   final _liveIds = <MailRemoteIdentity>{};
+  final _confirmedFlags = <MailRemoteIdentity, ({bool? read, bool? flagged})>{};
+
   final _pendingSaved = ListQueue<MailHeaderRecord>();
   final _savedHeaders = <MailRemoteIdentity, MailHeaderRecord>{};
   MailSavedFolderHeaderCursor? _savedCursor;
@@ -156,6 +158,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _flagCommand = flagCommand;
     _headers = const [];
     _liveIds.clear();
+    _confirmedFlags.clear();
     _resetSaved();
     _checkedAt = null;
     _hasOlder = _failed = _deferred = false;
@@ -177,6 +180,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _flagCommand = null;
     _headers = const [];
     _liveIds.clear();
+    _confirmedFlags.clear();
     _resetSaved();
     _checkedAt = null;
     _hasOlder = _failed = _deferred = false;
@@ -202,6 +206,12 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _liveIds
       ..clear()
       ..addAll(verified.keys);
+    _confirmedFlags.removeWhere(
+      (identity, _) =>
+          verified[identity]?.flags != null ||
+          !verified.containsKey(identity) &&
+              !_savedHeaders.containsKey(identity),
+    );
     _hasOlder = hasOlder;
     _checkedAt = DateTime.now();
     _failed = _deferred = false;
@@ -322,34 +332,19 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
         report?.plan.messages.singleOrNull == remote &&
         report?.plan.action == action &&
         report?.confirmedCount == 1) {
-      MailHeaderRecord withConfirmedFlag(MailHeaderRecord header) {
-        final flags = header.flags;
-        return header.copyWith(
-          flags: MailMessageFlags(
-            isRead: switch (action) {
-              MailBulkFlagAction.markRead => true,
-              MailBulkFlagAction.markUnread => false,
-              _ => flags?.isRead,
-            },
-            isFlagged: switch (action) {
-              MailBulkFlagAction.flag => true,
-              MailBulkFlagAction.unflag => false,
-              _ => flags?.isFlagged,
-            },
-            isAnswered: flags?.isAnswered,
-            isDraft: flags?.isDraft,
-            isDeleted: flags?.isDeleted,
-          ),
-        );
-      }
-
-      _headers = [
-        for (final header in _headers)
-          header.remote == remote ? withConfirmedFlag(header) : header,
-      ];
-      if (_savedHeaders[remote] case final saved?) {
-        _savedHeaders[remote] = withConfirmedFlag(saved);
-      }
+      final previous = _confirmedFlags[remote];
+      _confirmedFlags[remote] = (
+        read: switch (action) {
+          MailBulkFlagAction.markRead => true,
+          MailBulkFlagAction.markUnread => false,
+          _ => previous?.read,
+        },
+        flagged: switch (action) {
+          MailBulkFlagAction.flag => true,
+          MailBulkFlagAction.unflag => false,
+          _ => previous?.flagged,
+        },
+      );
       notifyListeners();
     }
     return report;
@@ -1079,8 +1074,9 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
 
   Widget _flagActions(StudioMailUnifiedInboxRow row) {
     final flags = row.header.flags;
-    final read = flags?.isRead == true;
-    final flagged = flags?.isFlagged == true;
+    final confirmed = row.source._confirmedFlags[row.header.remote];
+    final read = (confirmed?.read ?? flags?.isRead) == true;
+    final flagged = (confirmed?.flagged ?? flags?.isFlagged) == true;
     return PopupMenuButton<MailBulkFlagAction>(
       key: const ValueKey('studio-mail-unified-flag-actions'),
       tooltip: t('Message actions', 'Nachrichtenaktionen', 'إجراءات الرسالة'),
