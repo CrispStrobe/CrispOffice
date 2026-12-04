@@ -6633,11 +6633,20 @@ abstract final class OfficePdfExport {
                       family == 'calibri' &&
                       textVertical == SmlVAlign.bottom &&
                       refittedCalibriRows.contains(r);
+                  final inferredCalibriBottom =
+                      viewlessCalibriHeightCache &&
+                      !rtl &&
+                      wrap &&
+                      rich.isEmpty &&
+                      textVertical == SmlVAlign.bottom &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11;
                   // A thick bottom edge also moves the final wrapped
                   // baseline two points inward, including neighboring cells.
                   final calibriBottomInset =
                       sheet.rows[r]?.nativeLayout?.thickBottom == true ? 5 : 3;
-                  final authoredLineBottom = refittedCalibriBottom
+                  final authoredLineBottom =
+                      inferredCalibriBottom || refittedCalibriBottom
                       ? y + spanH - calibriBottomInset * scale
                       : fittedRichHeading || compactFittedHeading
                       ? y + spanH - 3 * scale
@@ -7091,6 +7100,7 @@ abstract final class OfficePdfExport {
                         : null,
                     authoredLineBottom: authoredLineBottom,
                     anchorWrappedBottom:
+                        inferredCalibriBottom ||
                         refittedCalibriBottom ||
                         scaledArialBottom ||
                         bandWrappedArial,

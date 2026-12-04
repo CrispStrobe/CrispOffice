@@ -8384,6 +8384,30 @@ void main() {
     }
   });
 
+  test('wrapped Calibri text uses the native bottom print baseline', () {
+    final workbook = SheetDeserializer().readBytes(
+      File(
+        'test/fixtures/fidelity/sheet-calibri-wrapped-bottom.xlsx',
+      ).readAsBytesSync(),
+    );
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Calibri')],
+    );
+    final content = _inflated(
+      OfficePrint.workbook(workbook, fonts: fonts),
+    ).first;
+    final baselines = RegExp(
+      r'1 0 0 -1 [\d.]+ ([\d.]+) Tm',
+    ).allMatches(content).map((match) => double.parse(match[1]!)).toSet();
+    expect(baselines, {75, 89, 122, 136, 169, 183});
+  });
+
   test('Medium 2 table closes only the header on an inferred Calibri grid', () {
     final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
       ..pageSetup = SmlPageSetup()
