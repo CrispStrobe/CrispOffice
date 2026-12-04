@@ -8547,6 +8547,55 @@ void main() {
     }
   });
 
+  test(
+    'wide wrapped Calibri merges print mathematical minus on the native grid',
+    () {
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Merged', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .75)
+        ..setColumnWidth(0, 360)
+        ..setColumnWidth(1, 360)
+        ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(30))
+        ..importManualPageBreak(1, rows: false)
+        ..merges.add(SmlMerge.parse('A1:B1'));
+      sheet.cellA1('A1')
+        ..value = List.filled(3, 'Change −100 EUR from last year').join(' ')
+        ..fontSize = 10
+        ..wrapText = true;
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+          fonts: OfficeFontSet(
+            primary: face,
+            faces: [OfficeFontFace(font: face, family: 'Calibri')],
+          ),
+        ),
+      );
+      expect(pdf.pageCount, 2);
+      for (var page = 0; page < pdf.pageCount; page++) {
+        final glyphs = pdf.displayList(page).ops.whereType<PdfDrawText>();
+        expect(glyphs.map((glyph) => glyph.text).join(), contains('−'));
+        expect(glyphs.map((glyph) => glyph.y).toSet(), {69.0});
+        for (final glyph in glyphs) {
+          expect(glyph.x, closeTo(glyph.x.round(), .001));
+        }
+      }
+    },
+  );
+
   test('wrapped Calibri text uses the native bottom print baseline', () {
     final workbook = SheetDeserializer().readBytes(
       File(

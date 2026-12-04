@@ -6578,6 +6578,25 @@ abstract final class OfficePdfExport {
                     stored,
                     shown.text,
                   );
+                  // Keep native Calibri advances for a minus sign in a
+                  // wrapped heading carried across horizontal print bands.
+                  final splitCalibriMathLabel =
+                      nativeClipPaperHeight != null &&
+                      !rtl &&
+                      splitMerge &&
+                      merge.r0 == merge.r1 &&
+                      wrap &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      textVertical == SmlVAlign.bottom &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'calibri' &&
+                      stored.fontSize == 10 &&
+                      shown.text.contains('−') &&
+                      _PageSink._winAnsiOnly(
+                        shown.text.replaceAll('−', '-'),
+                        allowTabs: true,
+                      );
                   final fixedArialBottom =
                       nativeClipPaperHeight != null &&
                       (calibri1495Grid || promotesCalibriScreenGrid) &&
@@ -6667,6 +6686,8 @@ abstract final class OfficePdfExport {
                   final authoredLineBottom =
                       inferredCalibriBottom || refittedCalibriBottom
                       ? y + spanH - calibriBottomInset * scale
+                      : splitCalibriMathLabel
+                      ? y + spanH - 5 * scale
                       : fittedRichHeading || compactFittedHeading
                       ? y + spanH - 3 * scale
                       : scaledArialBottom
@@ -6780,6 +6801,7 @@ abstract final class OfficePdfExport {
                       fittedGreekLabel ||
                       nativeUnicodeHyphenLabel ||
                       nativeArialProseLabel ||
+                      splitCalibriMathLabel ||
                       (fixedCalibriWrap &&
                           textVertical == SmlVAlign.top &&
                           shown.text.contains('−') &&
