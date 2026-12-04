@@ -1,0 +1,13 @@
+name: crisp_link_safety
+description: Offline, explainable web-link safety checks and a command-line client.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+
+executables:
+  crisp-link-check: crisp_link_safety
+
+dev_dependencies:
+  test: ^1.25.0
