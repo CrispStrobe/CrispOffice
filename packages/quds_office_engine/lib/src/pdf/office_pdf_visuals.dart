@@ -731,7 +731,10 @@ abstract final class OfficePdfVisuals {
           );
           if (label.isEmpty) continue;
           final px = category(categoryIndex);
-          final style = chart.pointLabelStyle(index);
+          final style = chart.pointLabelStyle(
+            index,
+            categoryIndex: categoryIndex,
+          );
           final advance =
               measure?.call(label, style.size, style.bold, style.family) ??
               label.runes.length * style.size * .515;

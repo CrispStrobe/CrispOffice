@@ -290,8 +290,11 @@ void main() {
     );
     book.formulaLocale = 'de_DE';
     book.styles = SmlStyleSheet.parse(
-      '<styleSheet xmlns="$_x"><cellXfs count="3">'
-      '<xf numFmtId="0"/><xf numFmtId="4"/><xf numFmtId="9"/>'
+      '<styleSheet xmlns="$_x">'
+      '<numFmts count="1"><numFmt numFmtId="164" '
+      'formatCode="#,##0.00;[Red](#,##0.00)"/></numFmts>'
+      '<cellXfs count="4">'
+      '<xf numFmtId="0"/><xf numFmtId="4"/><xf numFmtId="9"/><xf numFmtId="164"/>'
       '</cellXfs></styleSheet>',
     );
     final sheet = book.firstSheet;
@@ -310,6 +313,15 @@ void main() {
     SheetChartData.refreshWorkbook(book);
     expect(chart().series.first.points.first.value, .375);
     expect(chart().pointLabel(0, .375, categoryIndex: 0), '38%');
+
+    sheet.cellA1('B2')
+      ..styleIndex = 3
+      ..value = -4234.5;
+    SheetChartData.refreshWorkbook(book);
+    expect(chart().pointLabel(0, -4234.5, categoryIndex: 1), '(4.234,50)');
+    expect(chart().pointLabelStyle(0, categoryIndex: 0).color, '222222');
+    expect(chart().pointLabelStyle(0, categoryIndex: 1).color, 'FF0000');
+    expect(chart().pointLabelStyle(1, categoryIndex: 1).color, '222222');
   });
 
   test('line smoothing joins points with Excel tangents and respects gaps', () {

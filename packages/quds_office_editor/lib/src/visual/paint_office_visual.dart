@@ -879,7 +879,10 @@ abstract final class PaintOfficeVisual {
           );
           if (label.isEmpty) continue;
           final px = category(categoryIndex);
-          final style = chart.pointLabelStyle(index);
+          final style = chart.pointLabelStyle(
+            index,
+            categoryIndex: categoryIndex,
+          );
           final width = math.max(
             56.0,
             label.runes.length * style.size.toDouble(),

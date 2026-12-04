@@ -390,7 +390,10 @@ abstract final class SheetDrawingIo {
     final native = XmlDocument.parse(part.readText());
     final sources = _lineSources(workbook, owner, chart, native);
     final refreshed = chart.series.toList();
-    final labels = List.generate(refreshed.length, (_) => <int, String>{});
+    final labels = List.generate(
+      refreshed.length,
+      (_) => <int, LinkedLinePointLabel>{},
+    );
     final styles = workbook.styles;
     for (final source in sources) {
       final original = refreshed[source.index];
@@ -443,9 +446,11 @@ abstract final class SheetDrawingIo {
                   locale: workbook.formulaLocale ?? chart.locale,
                   uses1904Dates: workbook.uses1904Dates,
                 );
-                seriesLabels[index] = label.startsWith('RED:')
-                    ? label.substring(4)
-                    : label;
+                final red = value < 0 && label.startsWith('RED:');
+                seriesLabels[index] = (
+                  text: red ? label.substring(4) : label,
+                  color: red ? 'FF0000' : null,
+                );
               }
             }
             return first || value == point.value

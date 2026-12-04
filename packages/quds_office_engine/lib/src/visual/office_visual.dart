@@ -971,6 +971,9 @@ typedef LinePointLabelStyle = ({
   bool bold,
 });
 
+/// A label formatted by its source cell, including a number format color.
+typedef LinkedLinePointLabel = ({String text, String? color});
+
 /// Placement of a value label relative to a line chart point.
 enum LineLabelPosition { above, below, left, right, center }
 
@@ -998,7 +1001,7 @@ class OfficeLineChart {
     List<double?> markerSizes = const [],
     List<bool> smoothSeries = const [],
     List<int> nativeSeriesIndices = const [],
-    List<Map<int, String>> linkedPointLabels = const [],
+    List<Map<int, LinkedLinePointLabel>> linkedPointLabels = const [],
   }) : categories = List.unmodifiable(categories),
        series = List.unmodifiable(series),
        labelFormats = List.unmodifiable(labelFormats),
@@ -1009,7 +1012,7 @@ class OfficeLineChart {
        smoothSeries = List.unmodifiable(smoothSeries),
        nativeSeriesIndices = List.unmodifiable(nativeSeriesIndices),
        _linkedPointLabels = List.unmodifiable(
-         linkedPointLabels.map(Map<int, String>.unmodifiable),
+         linkedPointLabels.map(Map<int, LinkedLinePointLabel>.unmodifiable),
        );
 
   /// Shared category axis, including slots with missing values.
@@ -1048,9 +1051,22 @@ class OfficeLineChart {
     };
   }
 
-  LinePointLabelStyle pointLabelStyle(int seriesIndex) =>
-      labelStyles.elementAtOrNull(seriesIndex) ??
-      (size: 7, family: null, color: '222222', bold: false);
+  LinePointLabelStyle pointLabelStyle(int seriesIndex, {int? categoryIndex}) {
+    final style =
+        labelStyles.elementAtOrNull(seriesIndex) ??
+        (size: 7.0, family: null, color: '222222', bold: false);
+    final color = _linkedPointLabels
+        .elementAtOrNull(seriesIndex)?[categoryIndex]
+        ?.color;
+    return color == null
+        ? style
+        : (
+            size: style.size,
+            family: style.family,
+            color: color,
+            bold: style.bold,
+          );
+  }
 
   /// Language used by the native chart's labels.
   final String locale;
@@ -1081,7 +1097,7 @@ class OfficeLineChart {
 
   /// Indices of the projected series in the preserved native chart part.
   final List<int> nativeSeriesIndices;
-  final List<Map<int, String>> _linkedPointLabels;
+  final List<Map<int, LinkedLinePointLabel>> _linkedPointLabels;
 
   double lineWidth(int seriesIndex, double fallback) =>
       lineWidths.elementAtOrNull(seriesIndex) ?? fallback;
@@ -1092,7 +1108,7 @@ class OfficeLineChart {
   /// Refresh source values independently of the chart's display settings.
   OfficeLineChart withSeries(
     List<ChartSeries> series, {
-    List<Map<int, String>>? linkedPointLabels,
+    List<Map<int, LinkedLinePointLabel>>? linkedPointLabels,
   }) => OfficeLineChart(
     categories: categories,
     series: series,
@@ -1177,7 +1193,9 @@ class OfficeLineChart {
   String pointLabel(int seriesIndex, double value, {int? categoryIndex}) {
     final format = labelFormats.elementAtOrNull(seriesIndex);
     if (format == null) return '';
-    return _linkedPointLabels.elementAtOrNull(seriesIndex)?[categoryIndex] ??
+    return _linkedPointLabels
+            .elementAtOrNull(seriesIndex)?[categoryIndex]
+            ?.text ??
         _format(value, format);
   }
 
