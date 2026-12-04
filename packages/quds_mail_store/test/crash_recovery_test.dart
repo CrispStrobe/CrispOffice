@@ -4,14 +4,15 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
-import 'package:path/path.dart' as p;
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store_native.dart';
 import 'package:test/test.dart';
 
 import '../tool/transaction_crash_fixture.dart' as fixture;
+import 'support/native_crash_fixture.dart';
+
+final _crashFixture = NativeCrashFixture('transaction_crash_fixture');
 
 T _value<T>(MailResult<T> result) {
   expect(result, isA<MailSuccess<T>>());
@@ -97,20 +98,11 @@ Future<void> _killAtBarrier(
   fixture.TransactionCrashScenario scenario,
   MailBulkFlagAction action,
 ) async {
-  final library = await Isolate.resolvePackageUri(
-    Uri.parse('package:quds_mail_store/quds_mail_store_native.dart'),
-  );
-  final package = File.fromUri(library!).parent.parent;
-  // The test runner can be dartvm; invoke the adjacent official dart CLI so the
-  // child receives the same normal native-assets hook setup as other consumers.
-  final dart = p.join(p.dirname(Platform.resolvedExecutable), 'dart');
-  final process = await Process.start(dart, [
-    'run',
-    p.join(package.path, 'tool/transaction_crash_fixture.dart'),
+  final process = await _crashFixture.start([
     directory.path,
     scenario.name,
     action.name,
-  ], workingDirectory: package.path);
+  ]);
   final errors = StringBuffer();
   final output = <String>[];
   final ready = Completer<int>();
@@ -237,6 +229,7 @@ Future<void> _checkBaseline(
 }
 
 void main() {
+  tearDownAll(_crashFixture.close);
   for (final (scenario, action) in [
     for (final scenario in fixture.TransactionCrashScenario.values)
       for (final action
@@ -393,7 +386,7 @@ void main() {
           await directory.delete(recursive: true);
         }
       },
-      timeout: const Timeout(Duration(seconds: 45)),
+      timeout: nativeCrashTestTimeout,
       skip: Platform.isWindows
           ? 'These crash boundaries require POSIX SIGKILL.'
           : false,
