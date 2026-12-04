@@ -8793,6 +8793,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     return MailMessageList(
       key: _messageListKey,
       scopeId: '$_sessionGeneration:${_mailbox?.path}',
+      rememberFolderScroll: true,
       fetchStatus: _fetchActivity,
       idleFooter: _offlineStatus(),
       searchSavedLabel: widget.strings.mailIndexedSearch,
