@@ -26,6 +26,7 @@ class StudioMailCacheFirstView extends StatefulWidget {
     this.fetchStatus,
     required this.strings,
     required this.child,
+    this.messageListWidth = 350,
   });
 
   final StudioMailMailboxStore store;
@@ -34,6 +35,7 @@ class StudioMailCacheFirstView extends StatefulWidget {
   final ValueListenable<MailMessageFetchStatus?>? fetchStatus;
   final StudioStrings strings;
   final Widget child;
+  final double messageListWidth;
 
   @override
   State<StudioMailCacheFirstView> createState() =>
@@ -59,7 +61,18 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
   @override
   void didUpdateWidget(StudioMailCacheFirstView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.refreshing && widget.refreshing) unawaited(_readWindow());
+    final changed =
+        oldWidget.mailbox != widget.mailbox ||
+        !identical(oldWidget.store, widget.store);
+    if (changed) {
+      _windowEpoch++;
+      _headers = const [];
+      _total = null;
+      _closeReader();
+    }
+    if (widget.refreshing && (changed || !oldWidget.refreshing)) {
+      unawaited(_readWindow());
+    }
   }
 
   Future<void> _readWindow() async {
@@ -180,7 +193,22 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
   Widget build(BuildContext context) {
     final showCache =
         _opening || _reader != null || widget.refreshing && _headers.isNotEmpty;
-    if (!showCache) return widget.child;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: showCache,
+          child: TickerMode(
+            enabled: !showCache,
+            child: ExcludeFocus(excluding: showCache, child: widget.child),
+          ),
+        ),
+        if (showCache) _cachedContent(),
+      ],
+    );
+  }
+
+  Widget _cachedContent() {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 720;
@@ -251,7 +279,7 @@ class _StudioMailCacheFirstViewState extends State<StudioMailCacheFirstView> {
         if (compact) return _selected == null ? list : reader;
         return Row(
           children: [
-            SizedBox(width: 350, child: list),
+            SizedBox(width: widget.messageListWidth, child: list),
             const VerticalDivider(width: 1),
             Expanded(child: reader),
           ],

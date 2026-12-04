@@ -51,6 +51,7 @@ final class _Provider extends Fake
   final fetchedIdentities = <MailRemoteIdentity>[];
   final commands = <MailOperation>[];
   bool paginate = false;
+  bool includeArchive = false;
   bool supportsDelete = false;
   int disposals = 0;
   int bodyVersion = 1;
@@ -77,7 +78,11 @@ final class _Provider extends Fake
     id: MailMessageId('provider-$id'),
     remote: remote(id, folder: folder),
     envelope: MailEnvelope(
-      subject: id == 2 ? 'Message two' : 'Message one',
+      subject: switch (id) {
+        3 => 'Archive message',
+        2 => 'Message two',
+        _ => 'Message one',
+      },
       from: [const MailAddress('writer@example.test')],
     ),
     flags: id == 2 ? const MailMessageFlags(isRead: true) : null,
@@ -137,7 +142,11 @@ final class _Provider extends Fake
   @override
   Future<MailResult<List<MailMailbox>>> listMailboxes(
     MailOperationLease lease,
-  ) async => MailSuccess([MailMailbox(id: box('inbox'), displayName: 'Inbox')]);
+  ) async => MailSuccess([
+    MailMailbox(id: box('inbox'), displayName: 'Inbox'),
+    if (includeArchive)
+      MailMailbox(id: box('archive'), displayName: 'Archive fixture'),
+  ]);
 
   @override
   Future<MailResult<MailHeaderPage>> fetchHeaders(
@@ -149,6 +158,11 @@ final class _Provider extends Fake
     headerReads++;
     await headersGate?.future;
     lease.checkCurrent();
+    if (mailbox.value == 'Archive fixture' || mailbox.value == 'archive') {
+      return MailSuccess(
+        MailHeaderPage(messages: [header(3, folder: mailbox.value)]),
+      );
+    }
     return MailSuccess(
       MailHeaderPage(
         messages: [
@@ -218,9 +232,18 @@ final class _Client extends Fake implements mail.MailClient {
     pathSeparator: '/',
     uidValidity: 41,
   );
+  final archive = mail.Mailbox(
+    encodedName: 'Archive fixture',
+    encodedPath: 'Archive fixture',
+    flags: <mail.MailboxFlag>[],
+    pathSeparator: '/',
+    uidValidity: 41,
+  );
   int disconnects = 0;
+  bool includeArchive = false;
+  mail.Mailbox? _selected;
   @override
-  mail.Mailbox get selectedMailbox => inbox;
+  mail.Mailbox get selectedMailbox => _selected ?? inbox;
   @override
   Future<void> connect({
     Duration timeout = const Duration(seconds: 20),
@@ -230,13 +253,13 @@ final class _Client extends Fake implements mail.MailClient {
   @override
   Future<List<mail.Mailbox>> listMailboxes({
     List<mail.MailboxFlag>? order,
-  }) async => [inbox];
+  }) async => [inbox, if (includeArchive) archive];
   @override
   Future<mail.Mailbox> selectMailbox(
     mail.Mailbox mailbox, {
     bool enableCondStore = false,
     mail.QResyncParameters? qresync,
-  }) async => inbox;
+  }) async => _selected = mailbox;
 }
 
 /// Forward to the real file store and observe its completed close, without
@@ -571,6 +594,7 @@ final class _Harness {
   _Provider create(MailAccountId account) {
     if (provider?.account != account) {
       provider = _Provider(account, kind)
+        ..includeArchive = client.includeArchive
         ..paginate = paginate
         ..supportsDelete = supportsDelete;
       providerCreations++;
@@ -1017,6 +1041,79 @@ Future<void> _recoverUnsavedEditor(
 
 void main() {
   for (final kind in _providers) {
+    testWidgets(
+      '${kind.name} switches folders in place once the new rows are ready',
+      (tester) async {
+        final harness = await _fixture(tester, kind);
+        harness.client.includeArchive = true;
+        await _showHost(tester, harness);
+        await _tapMessage(tester, 'Message two');
+        await _until(tester, () => _listReady(tester));
+        final original = _readMessage(tester);
+        final folder = find.widgetWithText(ListTile, 'Archive fixture');
+        final sidebar = find
+            .ancestor(of: folder, matching: find.byType(Scrollable))
+            .first;
+        final sidebarState = tester.state(sidebar);
+        final list = find.byType(MailMessageList);
+        final listElement = tester.element(list);
+        final before = harness.provider!.headerReads;
+        final gate = harness.provider!.headersGate = Completer<void>();
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+
+        await tester.tap(folder);
+        await _until(tester, () => harness.provider!.headerReads > before);
+        expect(tester.state(sidebar), same(sidebarState));
+        expect(tester.element(list), same(listElement));
+        expect(tester.widget<MailMessageList>(list).busy, isTrue);
+        expect(_readMessage(tester), same(original));
+        expect(find.text('Message two'), findsWidgets);
+
+        gate.complete();
+        await _until(tester, () => _listReady(tester));
+        expect(tester.state(sidebar), same(sidebarState));
+        expect(tester.element(list), same(listElement));
+        expect(tester.widget<MailMessageList>(list).selectedId, isNull);
+        expect(find.text('Archive message'), findsOneWidget);
+        expect(find.byType(MailMessageView), findsNothing);
+        // On a return visit, the retained headers replace the message area
+        // while the request is held, with the same folder sidebar and live list.
+        final inbox = find.widgetWithText(ListTile, 'Inbox');
+        await tester.tap(inbox);
+        await _until(
+          tester,
+          () =>
+              _listReady(tester) &&
+              tester.element(list) == listElement &&
+              find.text('Message two').evaluate().isNotEmpty,
+        );
+        final secondGate = harness.provider!.headersGate = Completer<void>();
+        addTearDown(() {
+          if (!secondGate.isCompleted) secondGate.complete();
+        });
+        await tester.tap(folder);
+        await _until(
+          tester,
+          () => find.text('Archive message').evaluate().isNotEmpty,
+        );
+        expect(tester.state(sidebar), same(sidebarState));
+        expect(tester.widget<MailMessageList>(list).onBulkAction, isNull);
+        expect(listElement.mounted, isTrue);
+        expect(secondGate.isCompleted, isFalse);
+        secondGate.complete();
+        await _until(
+          tester,
+          () =>
+              list.evaluate().length == 1 &&
+              tester.element(list) == listElement &&
+              _listReady(tester),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets(
       '${kind.name} retains the list and open message while a refresh is blocked',
       (tester) async {

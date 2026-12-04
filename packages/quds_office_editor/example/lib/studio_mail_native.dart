@@ -445,6 +445,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   bool _submissionUncertain = false;
   bool _busy = false;
   bool _refreshingHeaders = false;
+  mail.Mailbox? _openingFolder;
   bool _dialogOpen = false;
   bool _manual = false;
   bool _connecting = false;
@@ -2179,7 +2180,6 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     final refreshing = refresh && previousMailbox?.path == mailbox.path;
     final checkingInbox = refreshing && mailbox.path == _pollInboxMailbox?.path;
     final replacing = !more && !refreshing;
-    final previous = replacing ? _reader : null;
     final cursor = more ? _nextHeaders : null;
     setState(() {
       if (!refresh) _outboxFolder = null;
@@ -2195,28 +2195,33 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     }
     if (!_currentSession(client, generation)) return;
     setState(() {
-      _busy = true;
       _error = null;
       _notice = null;
-      if (replacing) {
-        _mailboxGeneration++;
-        _bulkReport = null;
-        _bulkSubjects = const {};
-        _mailbox = mailbox;
-        _refreshingHeaders = !unreadOnly;
-        _unreadOnly = unreadOnly;
-        _messageMailbox = null;
-        _selected = null;
-        _messages = const <mail.MimeMessage>[];
-        _cachedTailBoundary = null;
-        _nextHeaders = null;
-        _usedHeaderCursors.clear();
-        _confirmedFlags.clear();
-        _reader = null;
-        _showCompactMessage = false;
-      }
+      _openingFolder = replacing && !unreadOnly ? mailbox : null;
     });
-    _retireReader(previous);
+
+    var replaced = false;
+    void replaceFolder() {
+      if (!replacing || replaced) return;
+      replaced = true;
+      final previous = _reader;
+      _mailboxGeneration++;
+      _bulkReport = null;
+      _bulkSubjects = const {};
+      _mailbox = mailbox;
+      _unreadOnly = unreadOnly;
+      _messageMailbox = null;
+      _selected = null;
+      _messages = const <mail.MimeMessage>[];
+      _cachedTailBoundary = null;
+      _nextHeaders = null;
+      _usedHeaderCursors.clear();
+      _confirmedFlags.clear();
+      _reader = null;
+      _showCompactMessage = false;
+      _retireReader(previous);
+    }
+
     var mailboxEpochChanged = false;
     try {
       final remaining = _maxHeaders - (more ? _verifiedHeaderCount : 0);
@@ -2271,6 +2276,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
           ? _membershipCapabilities
           : await _readMembershipCapabilities(loader);
       if (!_currentSession(client, generation)) return;
+      // Commit the new scope and its verified page in the same frame.
+      replaceFolder();
       _adoptHeaderPage(
         observedMailbox,
         page,
@@ -2294,14 +2301,17 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         setState(() {
           _busy = false;
           _refreshingHeaders = false;
+          _openingFolder = null;
         });
       }
     } on Object catch (error) {
       if (_currentSession(client, generation)) {
         if (checkingInbox) _inboxChecks.failed();
         setState(() {
+          replaceFolder();
           _busy = false;
           _refreshingHeaders = false;
+          _openingFolder = null;
           if (mailboxEpochChanged ||
               error is StudioMailMessageLoadException &&
                   error.code == MailProblemCode.conflict) {
@@ -5722,6 +5732,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _reader = null;
       _busy = false;
       _refreshingHeaders = false;
+      _openingFolder = null;
       _dialogOpen = false;
       _connecting = false;
       _account = null;
@@ -8148,15 +8159,16 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   Widget _cachedDuringRefresh(Widget child) {
     final store = _mailboxCapture?.store;
-    final path = _mailbox?.path;
+    final path = (_openingFolder ?? _mailbox)?.path;
     if (store == null || path == null || _outboxFolder != null) return child;
     return StudioMailCacheFirstView(
-      key: ValueKey((store, path)),
+      key: ValueKey(store),
       store: store,
       mailbox: MailMailboxId(path, account: store.account),
-      refreshing: _refreshingHeaders,
+      refreshing: _refreshingHeaders || _openingFolder != null,
       fetchStatus: _fetchActivity,
       strings: widget.strings,
+      messageListWidth: 360,
       child: child,
     );
   }
@@ -8164,7 +8176,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   Widget _inbox(BuildContext context, {required bool compact}) {
     return Column(
       children: <Widget>[
-        if (_busy) const LinearProgressIndicator(minHeight: 2),
+        SizedBox(
+          height: 2,
+          child: _busy ? const LinearProgressIndicator() : null,
+        ),
         if (_credentialError != null) _credentialFeedback(context),
         if (_localAccountWarning case final warning?)
           Material(
@@ -8221,47 +8236,61 @@ class _StudioMailDialogState extends State<StudioMailDialog>
             ),
           ),
         Expanded(
-          child: _cachedDuringRefresh(
-            compact
-                ? _outboxFolder ?? _compactInbox(context)
-                : Row(
-                    children: <Widget>[
-                      SizedBox(
-                        width: 220,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            if (_workspaceHeader case final header?)
-                              header(_account?.email ?? '')
-                            else
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Text(
-                                  _account?.email ?? '',
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                  overflow: TextOverflow.ellipsis,
+          child: compact
+              ? _outboxFolder ?? _compactInbox(context)
+              : Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: 220,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          if (_workspaceHeader case final header?)
+                            header(_account?.email ?? '')
+                          else
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(
+                                _account?.email ?? '',
+                                style: Theme.of(context).textTheme.titleSmall,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          const Divider(height: 1),
+                          Expanded(
+                            child: RepaintBoundary(child: _folderSidebar()),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const VerticalDivider(width: 1),
+                    if (_outboxFolder case final outbox?)
+                      Expanded(child: outbox)
+                    else
+                      Expanded(
+                        child: _cachedDuringRefresh(
+                          Row(
+                            children: [
+                              SizedBox(
+                                width: 360,
+                                child: RepaintBoundary(child: _messageList()),
+                              ),
+                              const VerticalDivider(width: 1),
+                              Expanded(
+                                child: RepaintBoundary(
+                                  child: _reader == null
+                                      ? Center(
+                                          child: Text(widget.strings.noMessage),
+                                        )
+                                      : _messageReader(),
                                 ),
                               ),
-                            const Divider(height: 1),
-                            Expanded(child: _folderSidebar()),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                      const VerticalDivider(width: 1),
-                      if (_outboxFolder case final outbox?)
-                        Expanded(child: outbox)
-                      else ...[
-                        SizedBox(width: 360, child: _messageList()),
-                        const VerticalDivider(width: 1),
-                        Expanded(
-                          child: _reader == null
-                              ? Center(child: Text(widget.strings.noMessage))
-                              : _messageReader(),
-                        ),
-                      ],
-                    ],
-                  ),
-          ),
+                  ],
+                ),
         ),
       ],
     );
@@ -8316,7 +8345,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               selected:
                   _outboxFolder == null &&
                   !_unreadOnly &&
-                  box.path == _mailbox?.path,
+                  box.path == (_openingFolder ?? _mailbox)?.path,
               leading: Icon(
                 box.isInbox
                     ? Icons.inbox_outlined
@@ -8912,7 +8941,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: DropdownButton<String>(
                 isExpanded: true,
-                value: _mailbox?.path,
+                value: (_openingFolder ?? _mailbox)?.path,
                 items: [
                   for (final row in studioMailFolderRows(_mailboxes))
                     if (!row.box.isNotSelectable)
@@ -8938,7 +8967,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                       },
               ),
             ),
-            Expanded(child: _messageList()),
+            Expanded(child: _cachedDuringRefresh(_messageList())),
           ],
         ),
       ),
