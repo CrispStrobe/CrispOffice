@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_mime/quds_mail_mime.dart';
@@ -584,6 +585,34 @@ void main() {
       await _pump(tester);
       expect(graph.provider!.headerLimits.length, scheduledGraph + 1);
       expect(find.text('Scheduled Gmail subject'), findsOneWidget);
+      await tap(find.text('Scheduled Gmail subject'));
+      final directActions = _field('studio-mail-unified-flag-actions');
+      await tap(directActions);
+      await tap(find.text('Mark as read'));
+      final scheduledRemote = gmail.provider!.identity('remote-message');
+      expect(
+        gmail.provider!.commands.single,
+        isA<MailSetRead>()
+            .having((action) => action.message, 'message', scheduledRemote)
+            .having((action) => action.read, 'read', true),
+      );
+      await tap(directActions);
+      expect(find.text('Mark as unread'), findsOneWidget);
+      await tap(find.text('Flag'));
+      expect(
+        gmail.provider!.commands.last,
+        isA<MailSetFlagged>()
+            .having((action) => action.message, 'message', scheduledRemote)
+            .having((action) => action.flagged, 'flagged', true),
+      );
+      expect(graph.provider!.commands, isEmpty);
+      expect(gmail.provider!.reads, 1);
+      expect(graph.provider!.reads, 1);
+      await tap(directActions);
+      expect(find.text('Mark as unread'), findsOneWidget);
+      expect(find.text('Remove flag'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _pump(tester);
       final gmailPageCount = gmail.provider!.headerLimits.length;
       final graphPageCount = graph.provider!.headerLimits.length;
       final refreshedRemote = gmail.provider!.identity('new-inbox-message');
@@ -624,6 +653,16 @@ void main() {
         findsOneWidget,
       );
       expect(gmail.provider!.reads, 1);
+      await tap(directActions);
+      await tap(find.text('Flag'));
+      expect(
+        find.text(
+          'The change could not be applied. Open the message in its account.',
+        ),
+        findsOneWidget,
+      );
+      expect(gmail.provider!.commands, hasLength(2));
+      expect(graph.provider!.commands, isEmpty);
       final original = gmail.provider!.message();
       gmail.provider!.messageGate = Completer<MailResult<MailMessage>>()
         ..complete(
@@ -656,11 +695,12 @@ void main() {
       gmail.provider!.messageGate = null;
       await tap(find.byTooltip(_strings.ewsFlag));
       expect(
-        gmail.provider!.commands.single,
+        gmail.provider!.commands.last,
         isA<MailSetFlagged>()
             .having((action) => action.message, 'message', refreshedRemote)
             .having((action) => action.flagged, 'flagged', true),
       );
+      expect(gmail.provider!.commands, hasLength(3));
       expect(graph.provider!.commands, isEmpty);
       graph.provider!.headerGate = null;
       await switchAccount(graph.authLease!.account);

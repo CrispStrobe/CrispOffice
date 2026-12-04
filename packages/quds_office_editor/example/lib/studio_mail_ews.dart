@@ -1364,6 +1364,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               if (_pollMinutes != 0) await _pollInbox(fromUnified: true);
             },
             openAccountMessage: _openUnifiedMessage,
+            flagCommand: _applyUnifiedFlag,
             store: _mailboxCapture?.store,
           );
           source.update(inbox.id, page.messages, hasOlder: page.next != null);
@@ -2792,6 +2793,37 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     );
   }
 
+  MailHeaderRecord? _unifiedObservedHeader(MailRemoteIdentity remote) {
+    final inbox = _pollInboxMailbox;
+    if (inbox == null ||
+        _mailbox?.id != inbox.id ||
+        _outboxFolder != null ||
+        _needsRefresh ||
+        remote.account != inbox.id.account) {
+      return null;
+    }
+    return _headers.where((header) => header.remote == remote).singleOrNull;
+  }
+
+  Future<MailBulkFlagReport?> _applyUnifiedFlag(
+    MailRemoteIdentity remote,
+    MailBulkFlagAction action,
+  ) async {
+    if (!action.isFlagAction || _blocked) return null;
+    final header = _unifiedObservedHeader(remote);
+    if (header == null) return null;
+    MailBulkFlagReport? report;
+    await _applyCommands(
+      action,
+      ['ews-message-${header.id.value}'],
+      mailboxGeneration: _mailboxGeneration,
+      singleMessage: true,
+      frozenSelection: [header],
+      onResult: (value) => report = value,
+    );
+    return report;
+  }
+
   Future<void> _openUnifiedMessage(
     MailRemoteIdentity remote,
     bool Function() current,
@@ -2806,16 +2838,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         remote.account != inbox.id.account) {
       return;
     }
-    MailHeaderRecord? matchingHeader() =>
-        _mailbox?.id == inbox.id && _outboxFolder == null && !_needsRefresh
-        ? _headers.where((header) => header.remote == remote).singleOrNull
-        : null;
-
-    var header = matchingHeader();
+    var header = _unifiedObservedHeader(remote);
     if (header == null) {
       await _loadHeaders(inbox);
       if (!current() || !identical(provider, _provider)) return;
-      header = matchingHeader();
+      header = _unifiedObservedHeader(remote);
     }
     if (header == null) {
       setState(() => _notice = widget.strings.mailUnifiedMessageOutsideInbox);
@@ -3229,6 +3256,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     List<MailHeaderRecord>? frozenSelection,
     MailMailboxId? destination,
     MailMailboxId? resolvedArchiveDestination,
+    ValueChanged<MailBulkFlagReport>? onResult,
   }) async {
     final provider = _provider;
     final session = _session;
@@ -3434,6 +3462,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         }
       });
       _retire(retiredReader);
+      onResult?.call(report);
       // These are per-command confirmations. Persisting a synthetic full snapshot
       // here would turn unknown flags into invented observations.
     } on _AccountOwnerReleaseFailure {

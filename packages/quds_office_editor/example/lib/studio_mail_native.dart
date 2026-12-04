@@ -2017,6 +2017,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               if (_pollMinutes != 0) await _pollInbox(fromUnified: true);
             },
             openAccountMessage: _openUnifiedMessage,
+            flagCommand: _applyUnifiedFlag,
             store: mailboxStore,
           );
           source.update(id, headers, hasOlder: page.next != null);
@@ -2380,6 +2381,59 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     _retireReader(retiredReader);
   }
 
+  mail.MimeMessage? _unifiedObservedHeader(MailRemoteIdentity remote) {
+    final inbox = _pollInboxMailbox;
+    final displayed = _messageMailbox;
+    final loader = _messageLoader;
+    if (inbox == null ||
+        displayed == null ||
+        loader is! NativeStudioMailMessageLoader ||
+        remote is! MailImapIdentity ||
+        remote.mailbox != MailMailboxId(inbox.path, account: loader.account) ||
+        displayed.path != inbox.path ||
+        _mailbox?.path != inbox.path ||
+        _outboxFolder != null ||
+        _needsRefresh ||
+        displayed.uidValidity != remote.uidValidity) {
+      return null;
+    }
+    for (final header in _messages.where(_isVerifiedHeader)) {
+      if (header.uid != remote.uid) continue;
+      try {
+        if (loader.observedHeader(displayed, header).remote == remote) {
+          return header;
+        }
+      } on StudioMailMessageLoadException {
+        // A cached row without a live observation cannot authorize a command.
+      }
+    }
+    return null;
+  }
+
+  Future<MailBulkFlagReport?> _applyUnifiedFlag(
+    MailRemoteIdentity remote,
+    MailBulkFlagAction action,
+  ) async {
+    if (!action.isFlagAction ||
+        _busy ||
+        _dialogOpen ||
+        _accountNavigationPending ||
+        _navigationReleaseRequired) {
+      return null;
+    }
+    final header = _unifiedObservedHeader(remote);
+    if (header == null) return null;
+    MailBulkFlagReport? report;
+    await _changeCommands(
+      action,
+      [_messageKey(header)],
+      mailboxGeneration: _mailboxGeneration,
+      expectedRemote: remote,
+      onResult: (value) => report = value,
+    );
+    return report;
+  }
+
   Future<void> _openUnifiedMessage(
     MailRemoteIdentity remote,
     bool Function() current,
@@ -2398,36 +2452,16 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         remote.mailbox != MailMailboxId(inbox.path, account: loader.account)) {
       return;
     }
-    bool showingInbox() =>
-        _messageMailbox?.path == inbox.path &&
-        _mailbox?.path == inbox.path &&
-        _outboxFolder == null &&
-        !_needsRefresh;
-    mail.MimeMessage? matchingHeader() {
-      final displayed = _messageMailbox;
-      if (!showingInbox() ||
-          displayed == null ||
-          displayed.uidValidity != remote.uidValidity) {
-        return null;
-      }
-      for (final header in _messages.where(_isVerifiedHeader)) {
-        if (header.uid != remote.uid) continue;
-        try {
-          if (loader.observedHeader(displayed, header).remote == remote) {
-            return header;
-          }
-        } on StudioMailMessageLoadException {
-          // A cached row without a live observation cannot authorize a command.
-        }
-      }
-      return null;
-    }
-
-    var header = matchingHeader();
+    var header = _unifiedObservedHeader(remote);
     if (header == null) {
-      await _selectMailbox(inbox, refresh: showingInbox());
+      final alreadyInInbox =
+          _messageMailbox?.path == inbox.path &&
+          _mailbox?.path == inbox.path &&
+          _outboxFolder == null &&
+          !_needsRefresh;
+      await _selectMailbox(inbox, refresh: alreadyInInbox);
       if (!current() || !identical(loader, _messageLoader)) return;
-      header = matchingHeader();
+      header = _unifiedObservedHeader(remote);
     }
     if (header == null) {
       setState(() => _notice = widget.strings.mailUnifiedMessageOutsideInbox);
@@ -3896,6 +3930,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     MailMailboxId? destination,
     bool membershipConfirmed = false,
     MailMailboxId? resolvedArchiveDestination,
+    MailRemoteIdentity? expectedRemote,
+    ValueChanged<MailBulkFlagReport>? onResult,
   }) => runStudioMailOperation(() async {
     final client = _client;
     final loader = _messageLoader;
@@ -3954,6 +3990,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         }
         targets.add(message);
         observed.add(header);
+      }
+      if (expectedRemote != null &&
+          observed.singleOrNull?.remote != expectedRemote) {
+        return;
       }
       plan = MailBulkFlagPlan(
         id: newStudioMailFlagOperationId(),
@@ -4175,6 +4215,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         }
       });
       if (retiredReader != null) _retireReader(retiredReader);
+      onResult?.call(report);
     } finally {
       session.dispose();
       settled.complete();

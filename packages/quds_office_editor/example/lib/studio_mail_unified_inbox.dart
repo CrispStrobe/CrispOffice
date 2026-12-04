@@ -62,6 +62,12 @@ class StudioMailUnifiedInboxScheduler {
   }
 }
 
+typedef StudioMailUnifiedFlagCommand =
+    Future<MailBulkFlagReport?> Function(
+      MailRemoteIdentity identity,
+      MailBulkFlagAction action,
+    );
+
 class StudioMailUnifiedInboxSource extends ChangeNotifier {
   StudioMailUnifiedInboxSource();
 
@@ -90,6 +96,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
   Future<void> Function()? _scheduledRefresh;
   Future<void> Function(MailRemoteIdentity, bool Function())?
   _openAccountMessage;
+  StudioMailUnifiedFlagCommand? _flagCommand;
 
   StudioMailMailboxStore? _store;
   Object? _connection;
@@ -136,6 +143,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     Future<void> Function(MailRemoteIdentity, bool Function())?
     openAccountMessage,
     required StudioMailMailboxStore? store,
+    StudioMailUnifiedFlagCommand? flagCommand,
   }) {
     _connection = Object();
     _inbox = inbox;
@@ -145,6 +153,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _scheduledRefresh = scheduledRefresh;
     _openAccountMessage = openAccountMessage;
     _store = store;
+    _flagCommand = flagCommand;
     _headers = const [];
     _liveIds.clear();
     _resetSaved();
@@ -165,6 +174,7 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     _scheduledRefresh = null;
     _openAccountMessage = null;
     _store = null;
+    _flagCommand = null;
     _headers = const [];
     _liveIds.clear();
     _resetSaved();
@@ -295,6 +305,56 @@ class StudioMailUnifiedInboxSource extends ChangeNotifier {
     if (open != null && current()) await open(row.header.remote, current);
   }
 
+  Future<MailBulkFlagReport?> _applyFlag(
+    StudioMailUnifiedInboxRow row,
+    MailBulkFlagAction action,
+  ) async {
+    final remote = row.header.remote;
+    if (!action.isFlagAction ||
+        !identical(row.source, this) ||
+        _connection != row.connection ||
+        _account != remote.account ||
+        (!_liveIds.contains(remote) && !_savedHeaders.containsKey(remote))) {
+      return null;
+    }
+    final report = await _flagCommand?.call(remote, action);
+    if (_connection == row.connection &&
+        report?.plan.messages.singleOrNull == remote &&
+        report?.plan.action == action &&
+        report?.confirmedCount == 1) {
+      MailHeaderRecord withConfirmedFlag(MailHeaderRecord header) {
+        final flags = header.flags;
+        return header.copyWith(
+          flags: MailMessageFlags(
+            isRead: switch (action) {
+              MailBulkFlagAction.markRead => true,
+              MailBulkFlagAction.markUnread => false,
+              _ => flags?.isRead,
+            },
+            isFlagged: switch (action) {
+              MailBulkFlagAction.flag => true,
+              MailBulkFlagAction.unflag => false,
+              _ => flags?.isFlagged,
+            },
+            isAnswered: flags?.isAnswered,
+            isDraft: flags?.isDraft,
+            isDeleted: flags?.isDeleted,
+          ),
+        );
+      }
+
+      _headers = [
+        for (final header in _headers)
+          header.remote == remote ? withConfirmedFlag(header) : header,
+      ];
+      if (_savedHeaders[remote] case final saved?) {
+        _savedHeaders[remote] = withConfirmedFlag(saved);
+      }
+      notifyListeners();
+    }
+    return report;
+  }
+
   Future<MailMessage?> _read(StudioMailUnifiedInboxRow row) async {
     if (_connection != row.connection) return null;
     final offline = _offlineMessage;
@@ -419,6 +479,8 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   bool _readFailed = false;
   bool _refreshing = false;
   bool _loadingSaved = false;
+  bool _applyingFlag = false;
+  String? _flagError;
   List<StudioMailUnifiedInboxEntry>? _offlineAccounts;
   bool _loadingOfflineAccounts = false;
   bool _offlineAccountsFailed = false;
@@ -519,6 +581,16 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
         _reading = false;
         _readRevision++;
         _retireReader();
+      } else {
+        _selected =
+            _rows
+                .where(
+                  (row) =>
+                      identical(row.source, selected.source) &&
+                      row.header.remote == selected.header.remote,
+                )
+                .firstOrNull ??
+            selected;
       }
     }
   }
@@ -578,6 +650,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
     final revision = ++_readRevision;
     setState(() {
       _selected = row;
+      _flagError = null;
       _retireReader();
       _reading = true;
       _readFailed = false;
@@ -610,7 +683,11 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   }
 
   Future<void> _refresh() async {
-    if (_refreshing || _loadingSaved || _loadingOfflineAccounts) return;
+    if (_refreshing ||
+        _loadingSaved ||
+        _loadingOfflineAccounts ||
+        _applyingFlag)
+      return;
     final sources = [
       for (final source in _sources)
         if (source._refresh != null)
@@ -639,7 +716,11 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
   }
 
   Future<void> _loadSaved() async {
-    if (_loadingSaved || _refreshing || _loadingOfflineAccounts) return;
+    if (_loadingSaved ||
+        _refreshing ||
+        _loadingOfflineAccounts ||
+        _applyingFlag)
+      return;
     final connections = {
       for (final source in _sources)
         if (source._connection case final connection?) source: connection,
@@ -945,6 +1026,93 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           },
         );
 
+  Future<void> _applyFlag(
+    StudioMailUnifiedInboxRow row,
+    MailBulkFlagAction action,
+  ) async {
+    if (_applyingFlag || _refreshing || _loadingSaved || !widget.active) return;
+    setState(() {
+      _applyingFlag = true;
+      _flagError = null;
+    });
+    String? error;
+    Future<void> run() async {
+      if (!mounted || !widget.active || !_sources.contains(row.source)) return;
+      final report = await row.source._applyFlag(row, action);
+      if (report?.requiresRefresh == true) {
+        error = t(
+          'Refresh the account Inbox to confirm the change.',
+          'Aktualisieren Sie den Posteingang des Kontos, um die Änderung zu bestätigen.',
+          'حدّث صندوق وارد الحساب لتأكيد التغيير.',
+        );
+      } else if (report?.confirmedCount != 1) {
+        error = t(
+          'The change could not be applied. Open the message in its account.',
+          'Die Änderung konnte nicht angewendet werden. Öffnen Sie die Nachricht im Konto.',
+          'تعذر تطبيق التغيير. افتح الرسالة في حسابها.',
+        );
+      }
+    }
+
+    try {
+      final scheduler = widget.scheduler;
+      if (scheduler == null) {
+        await run();
+      } else {
+        await scheduler.runManual(run);
+      }
+    } on Object {
+      error = t(
+        'Could not apply the change.',
+        'Die Änderung konnte nicht angewendet werden.',
+        'تعذر تطبيق التغيير.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _applyingFlag = false;
+          if (_selected?.header.remote == row.header.remote) _flagError = error;
+        });
+      }
+    }
+  }
+
+  Widget _flagActions(StudioMailUnifiedInboxRow row) {
+    final flags = row.header.flags;
+    final read = flags?.isRead == true;
+    final flagged = flags?.isFlagged == true;
+    return PopupMenuButton<MailBulkFlagAction>(
+      key: const ValueKey('studio-mail-unified-flag-actions'),
+      tooltip: t('Message actions', 'Nachrichtenaktionen', 'إجراءات الرسالة'),
+      enabled: !_applyingFlag && !_refreshing && !_loadingSaved,
+      onSelected: (action) => unawaited(_applyFlag(row, action)),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: read
+              ? MailBulkFlagAction.markUnread
+              : MailBulkFlagAction.markRead,
+          child: Text(
+            read
+                ? t(
+                    'Mark as unread',
+                    'Als ungelesen markieren',
+                    'تحديد كغير مقروءة',
+                  )
+                : t('Mark as read', 'Als gelesen markieren', 'تحديد كمقروءة'),
+          ),
+        ),
+        PopupMenuItem(
+          value: flagged ? MailBulkFlagAction.unflag : MailBulkFlagAction.flag,
+          child: Text(
+            flagged
+                ? t('Remove flag', 'Kennzeichnung entfernen', 'إزالة العلامة')
+                : t('Flag', 'Kennzeichnen', 'وضع علامة'),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _openSource(StudioMailUnifiedInboxRow row) {
     final openMessage = widget.openSourceMessage;
     if (openMessage != null && row.source._openAccountMessage != null) {
@@ -982,9 +1150,17 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(row.account),
-        trailing: _openSource(row),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (row.source._flagCommand != null) _flagActions(row),
+            _openSource(row),
+          ],
+        ),
       ),
       const Divider(height: 1),
+      if (_flagError case final error?)
+        Padding(padding: const EdgeInsets.all(8), child: Text(error)),
       Expanded(
         child: _reading
             ? const Center(child: CircularProgressIndicator())
@@ -1020,7 +1196,10 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
               child: SizedBox(width: 255, child: widget.accountMenu),
             ),
           ),
-          if (_refreshing || _loadingSaved || _loadingOfflineAccounts)
+          if (_refreshing ||
+              _loadingSaved ||
+              _loadingOfflineAccounts ||
+              _applyingFlag)
             const SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
@@ -1035,6 +1214,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
                 _refreshing ||
                     _loadingSaved ||
                     _loadingOfflineAccounts ||
+                    _applyingFlag ||
                     !_sources.any((source) => source._refresh != null)
                 ? null
                 : () => unawaited(_refresh()),
@@ -1050,6 +1230,7 @@ class _StudioMailUnifiedInboxState extends State<StudioMailUnifiedInbox> {
                 _loadingSaved ||
                     _refreshing ||
                     _loadingOfflineAccounts ||
+                    _applyingFlag ||
                     !_sources.any((source) => source._canLoadSaved)
                 ? null
                 : () => unawaited(_loadSaved()),

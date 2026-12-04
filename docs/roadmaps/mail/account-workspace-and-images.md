@@ -203,8 +203,11 @@ session.
   owning account and opens its verified Inbox row for normal message actions.
   It can refresh the newest Inbox page once when the row is outside the
   current window. Offline selections can open the account separately.
-  Continue with direct source-scoped commands in the aggregate and handoff
-  for older rows outside the source Inbox window.
+- Unified Inbox's message-actions menu changes read and flagged status on a
+  verified row in its connected source Inbox. It uses the account's existing
+  command journal and updates the aggregate on confirmation. Messages outside
+  the verified source window use **Open in account** for a foreground check.
+  Continue with older-window handoff and source-scoped move, archive and delete.
 - Follow with provider Drafts/Sent reconciliation, provider tags and rules,
   shared and delegated mailboxes, aliases, and scalable offline retention.
   Preserve local conflict and uncertain-send recovery and qualify capabilities
