@@ -4959,15 +4959,21 @@ void main() {
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
     const fixedHeights = [11.75, 15.85, 15.90, 20.25, 32.0, 55.5, 113.25];
-    for (final (hasView, hasPageSetup) in [
-      (false, true),
-      (true, true),
-      (false, false),
+    for (final (hasView, hasPageSetup, defaultHeight) in [
+      (false, true, 15.0),
+      (true, true, 15.0),
+      (false, false, 15.0),
+      (true, false, 14.949999809265137),
     ]) {
       final sheet = SmlWorksheet(name: 'Fixed sizes', sheetId: 1)
         ..pageSetup = SmlPageSetup(paperSize: 9)
-        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+          defaultHeight,
+        )
         ..hasImportedWorksheetView = hasView;
+      if (defaultHeight < 15) {
+        sheet.importDefaultColumnWidth(baseCharacters: 10);
+      }
       for (final (row, height) in fixedHeights.indexed) {
         sheet.cell(SmlCellRef(0, row)).value = 'X';
         sheet.setRowHeight(row, SmlWorksheet.rowHeightFromExcel(height));

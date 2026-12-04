@@ -1434,9 +1434,20 @@ abstract final class OfficePdfExport {
     final useGridOrigin = authoredRows && setup != null;
     final normalFont = book.styles?.normalFont;
     final normalFontFamily = normalFont?.family.trim().toLowerCase();
-    final gridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
+    final storedGridDefault = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
     final calibri11Grid =
         normalFontFamily == 'calibri' && normalFont?.sizePoints == 11;
+    // Excel opens this fractional Calibri cache as a 15-point print grid
+    // when the sheet has saved grid dimensions but no print settings.
+    final promotesCalibriScreenGrid =
+        useGridOrigin &&
+        setup.importedWithoutPageSetup &&
+        calibri11Grid &&
+        sheet.hasImportedWorksheetView &&
+        sheet.nativeBaseColumnWidth != null &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        (storedGridDefault - 14.95).abs() < 1e-6;
+    final gridDefault = promotesCalibriScreenGrid ? 15.0 : storedGridDefault;
     final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
@@ -3630,9 +3641,15 @@ abstract final class OfficePdfExport {
     }
 
     double printRowHeight(int row) {
-      final defaultPixels = sheet.effectiveDefaultRowHeightPx;
+      final worksheetDefaultPixels = sheet.effectiveDefaultRowHeightPx;
+      final defaultPixels = promotesCalibriScreenGrid
+          ? SmlWorksheet.rowHeightFromExcel(gridDefault)
+          : worksheetDefaultPixels;
       var pixels = sheet.rowHeightAt(row);
       final explicitHeight = sheet.rowHeights.containsKey(row);
+      if (!explicitHeight && pixels == worksheetDefaultPixels) {
+        pixels = defaultPixels;
+      }
       if (authoredRows &&
           !explicitHeight &&
           pixels > defaultPixels &&
@@ -3833,8 +3850,7 @@ abstract final class OfficePdfExport {
             automaticRowHeight(row, points);
       }
       if (projectCachedHeight) return points;
-      final usesSheetDefault =
-          (pixels - sheet.effectiveDefaultRowHeightPx).abs() < 1e-8;
+      final usesSheetDefault = (pixels - defaultPixels).abs() < 1e-8;
       // A worksheet-wide custom row height is an authored dimension.
       // Preserve it before print scaling, including explicit matching rows.
       if (!authoredRows ||
