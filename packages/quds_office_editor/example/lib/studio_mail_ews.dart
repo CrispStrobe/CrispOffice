@@ -379,6 +379,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   bool _connected = false;
   bool _busy = false;
   bool _refreshingHeaders = false;
+  MailMailbox? _openingFolder;
   bool _dialogOpen = false;
   bool _navigating = false;
   bool _routeRetired = false;
@@ -1626,6 +1627,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _connected = false;
       _busy = false;
       _refreshingHeaders = false;
+      _openingFolder = null;
       _dialogOpen = false;
       _navigating = forNavigation;
       _mailboxes = const [];
@@ -2401,7 +2403,6 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final checkingInbox = refreshing && mailbox.id == _pollInboxMailbox?.id;
     final replacing = !more && !refreshing;
     final lease = session.begin();
-    final old = replacing ? _reader : null;
     final cursor = more ? _next : null;
     setState(() {
       if (!keepOutbox) _outboxFolder = null;
@@ -2417,26 +2418,31 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
     if (!_current(provider, lease)) return;
     setState(() {
-      _busy = true;
       _error = null;
       _notice = null;
-      if (replacing) {
-        _mailboxGeneration++;
-        _bulkReport = null;
-        _bulkSubjects = const {};
-        _mailbox = mailbox;
-        _refreshingHeaders = true;
-        _selected = null;
-        _reader = null;
-        _headers = const [];
-        _confirmedRead.clear();
-        _confirmedFlagged.clear();
-        _next = null;
-        _usedHeaderCursors.clear();
-        _showMessage = false;
-      }
+      _openingFolder = replacing ? mailbox : null;
     });
-    _retire(old);
+
+    var replaced = false;
+    void replaceFolder() {
+      if (!replacing || replaced) return;
+      replaced = true;
+      final previous = _reader;
+      _mailboxGeneration++;
+      _bulkReport = null;
+      _bulkSubjects = const {};
+      _mailbox = mailbox;
+      _selected = null;
+      _reader = null;
+      _headers = const [];
+      _confirmedRead.clear();
+      _confirmedFlagged.clear();
+      _next = null;
+      _usedHeaderCursors.clear();
+      _showMessage = false;
+      _retire(previous);
+    }
+
     final remaining = _maxHeaders - (more ? _headers.length : 0);
     final limit = remaining < _pageSize ? remaining : _pageSize;
     try {
@@ -2462,7 +2468,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         mailbox.id,
         cursor: cursor,
         limit: limit,
-        continuing: !refreshing,
+        continuing: more,
       );
       final byId = <MailRemoteIdentity, MailHeaderRecord>{
         if (more)
@@ -2488,6 +2494,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
       if (checkingInbox) unawaited(_inboxChecks.succeeded());
       setState(() {
+        replaceFolder();
         if (cursor != null) _usedHeaderCursors.add(cursor.value);
         if (refreshing) {
           _mailboxGeneration++;
@@ -2530,6 +2537,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         setState(() {
           _busy = false;
           _refreshingHeaders = false;
+          _openingFolder = null;
         });
       }
     } on Object catch (error) {
@@ -2541,8 +2549,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         );
       }
       setState(() {
+        replaceFolder();
         _busy = false;
         _refreshingHeaders = false;
+        _openingFolder = null;
         if (error is _EwsUiFailure &&
             error.problem.code == MailProblemCode.conflict) {
           _needsRefresh = true;
@@ -5585,22 +5595,26 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   Widget _cachedDuringRefresh(Widget child) {
     final store = _mailboxCapture?.store;
-    final id = _mailbox?.id.value;
+    final id = (_openingFolder ?? _mailbox)?.id.value;
     if (store == null || id == null || _outboxFolder != null) return child;
     return StudioMailCacheFirstView(
-      key: ValueKey((store, id)),
+      key: ValueKey(store),
       store: store,
       mailbox: MailMailboxId(id, account: store.account),
-      refreshing: _refreshingHeaders,
+      refreshing: _refreshingHeaders || _openingFolder != null,
       fetchStatus: _fetchActivity,
       strings: widget.strings,
+      messageListWidth: 330,
       child: child,
     );
   }
 
   Widget _inbox() => Column(
     children: [
-      if (_busy) const LinearProgressIndicator(minHeight: 2),
+      SizedBox(
+        height: 2,
+        child: _busy ? const LinearProgressIndicator() : null,
+      ),
       if (_localAccountWarning case final warning?)
         Material(
           color: Theme.of(context).colorScheme.errorContainer,
@@ -5656,13 +5670,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           ),
         ),
       Expanded(
-        child: _cachedDuringRefresh(
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < 1000;
-              if (compact) {
-                if (_outboxFolder case final outbox?) return outbox;
-                return IndexedStack(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 1000;
+            if (compact) {
+              if (_outboxFolder case final outbox?) return outbox;
+              return _cachedDuringRefresh(
+                IndexedStack(
                   index: _reader != null && _showMessage ? 1 : 0,
                   children: [
                     ExcludeFocus(
@@ -5671,96 +5685,109 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                     ),
                     if (_reader != null) _messageReader(compact: true),
                   ],
-                );
-              }
-              return Row(
-                children: [
-                  if (!compact)
-                    SizedBox(
-                      width: 190,
-                      child: Column(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(start: 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child:
-                                      widget.workspaceAccountHeader?.call(
-                                        _sender,
-                                      ) ??
-                                      Text(
-                                        _sender,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                ),
+              );
+            }
+            return Row(
+              children: [
+                SizedBox(
+                  width: 190,
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child:
+                                  widget.workspaceAccountHeader?.call(
+                                    _sender,
+                                  ) ??
+                                  Text(
+                                    _sender,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                            ),
+                            _folderArchiveButton(),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: RepaintBoundary(
+                          child: ListView(
+                            children: [
+                              if (_draftStore is StudioMailOutboxStore)
+                                ListTile(
+                                  dense: true,
+                                  selected: _outboxFolder != null,
+                                  leading: const Icon(
+                                    Icons.outbox_outlined,
+                                    size: 18,
+                                  ),
+                                  title: Text(widget.strings.mailOutbox),
+                                  trailing: _outboxActivity(),
+                                  onTap: _blocked ? null : _openOutbox,
                                 ),
-                                _folderArchiveButton(),
-                              ],
+                              for (final box in _mailboxes)
+                                ListTile(
+                                  dense: true,
+                                  selected:
+                                      _outboxFolder == null &&
+                                      box.id ==
+                                          (_openingFolder ?? _mailbox)?.id,
+                                  leading: const Icon(
+                                    Icons.folder_outlined,
+                                    size: 18,
+                                  ),
+                                  title: Text(
+                                    box.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  trailing: _folderDetails(box),
+                                  onTap: _blocked
+                                      ? null
+                                      : () => _loadHeaders(box),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const VerticalDivider(width: 1),
+                if (_outboxFolder case final outbox?)
+                  Expanded(child: outbox)
+                else
+                  Expanded(
+                    child: _cachedDuringRefresh(
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 330,
+                            child: RepaintBoundary(
+                              child: _messageList(compact: false),
                             ),
                           ),
+                          const VerticalDivider(width: 1),
                           Expanded(
-                            child: ListView(
-                              children: [
-                                if (_draftStore is StudioMailOutboxStore)
-                                  ListTile(
-                                    dense: true,
-                                    selected: _outboxFolder != null,
-                                    leading: const Icon(
-                                      Icons.outbox_outlined,
-                                      size: 18,
-                                    ),
-                                    title: Text(widget.strings.mailOutbox),
-                                    trailing: _outboxActivity(),
-                                    onTap: _blocked ? null : _openOutbox,
-                                  ),
-                                for (final box in _mailboxes)
-                                  ListTile(
-                                    dense: true,
-                                    selected:
-                                        _outboxFolder == null &&
-                                        box.id == _mailbox?.id,
-                                    leading: const Icon(
-                                      Icons.folder_outlined,
-                                      size: 18,
-                                    ),
-                                    title: Text(
-                                      box.displayName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    trailing: _folderDetails(box),
-                                    onTap: _blocked
-                                        ? null
-                                        : () => _loadHeaders(box),
-                                  ),
-                              ],
+                            child: RepaintBoundary(
+                              child: _reader == null
+                                  ? Center(
+                                      child: Text(widget.strings.noMessage),
+                                    )
+                                  : _messageReader(compact: false),
                             ),
                           ),
                         ],
                       ),
                     ),
-                  if (!compact) const VerticalDivider(width: 1),
-                  if (_outboxFolder case final outbox?)
-                    Expanded(child: outbox)
-                  else ...[
-                    if (compact)
-                      Expanded(child: _messageList(compact: true))
-                    else
-                      SizedBox(width: 330, child: _messageList(compact: false)),
-                    if (!compact) ...[
-                      const VerticalDivider(width: 1),
-                      Expanded(
-                        child: _reader == null
-                            ? Center(child: Text(widget.strings.noMessage))
-                            : _messageReader(compact: false),
-                      ),
-                    ],
-                  ],
-                ],
-              );
-            },
-          ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     ],
