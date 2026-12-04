@@ -37,14 +37,49 @@ enum PictureWrapSide { bothSides, left, right, largest }
 
 typedef PictureWrapPoint = ({int x, int y});
 
+/// A bounded, one-bit sample of a picture before cropping.
+class PictureWrapMask {
+  PictureWrapMask._(this.width, this.height, Uint8List bits)
+    : bits = Uint8List.fromList(bits).asUnmodifiableView();
+
+  static const maxSide = 64;
+
+  static PictureWrapMask? fromBits(int width, int height, Uint8List bits) {
+    if (width < 1 ||
+        height < 1 ||
+        width > maxSide ||
+        height > maxSide ||
+        bits.length != (width * height + 7) ~/ 8) {
+      return null;
+    }
+    return PictureWrapMask._(width, height, bits);
+  }
+
+  final int width;
+  final int height;
+  final Uint8List bits;
+
+  bool visibleAt(int x, int y) {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    final index = y * width + x;
+    return (bits[index >> 3] & (1 << (index & 7))) != 0;
+  }
+}
+
 /// Word's outline coordinates use a 21600 × 21600 picture-relative grid.
 class PictureWrapOutline {
-  PictureWrapOutline(Iterable<PictureWrapPoint> points, {this.edited})
-    : points = List.unmodifiable(points);
+  PictureWrapOutline(
+    Iterable<PictureWrapPoint> points, {
+    this.edited,
+    this.sourceMask,
+  }) : points = List.unmodifiable(points);
 
   static const int extent = 21600;
   final List<PictureWrapPoint> points;
   final bool? edited;
+
+  /// Present for an outline CrispOffice traced from the original picture.
+  final PictureWrapMask? sourceMask;
 }
 
 /// Legend placement (`c:legendPos`).

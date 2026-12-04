@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
@@ -32,6 +33,50 @@ WmlDocument _importPicture(String wrapMarkup) {
 }
 
 void main() {
+  test(
+    'a wrap sample belongs to the saved polygon and has bounded dimensions',
+    () {
+      final document = _importPicture('<wp:wrapTight wrapText="bothSides"/>');
+      final mask = PictureWrapMask.fromBits(4, 2, Uint8List.fromList([0x33]))!;
+      document.visuals.single.visual.picture.wrapOutline = PictureWrapOutline(
+        _uShape,
+        edited: true,
+        sourceMask: mask,
+      );
+      final package = WordSerializer().write(document);
+      final part = package.getPart('/word/document.xml')!;
+      final original = part.readText();
+      expect(original, contains('mc:Ignorable="crispPic"'));
+      PictureWrapOutline imported() => WordDeserializer()
+          .read(package)
+          .visuals
+          .single
+          .visual
+          .picture
+          .wrapOutline!;
+      expect(imported().sourceMask?.bits, [0x33]);
+      expect(imported().sourceMask?.width, 4);
+      expect(imported().sourceMask?.height, 2);
+
+      part.writeText(original.replaceFirst('x="4320"', 'x="4500"'));
+      final editedElsewhere = imported();
+      expect(editedElsewhere.points[1].x, 4500);
+      expect(editedElsewhere.sourceMask, isNull);
+
+      for (final invalid in ['????', 'AAAA', 'x' * 700]) {
+        part.writeText(
+          original.replaceFirst(
+            RegExp(r'crispPic:wrapMask="[^"]+"'),
+            'crispPic:wrapMask="$invalid"',
+          ),
+        );
+        final damagedSample = imported();
+        expect(damagedSample.points, _uShape);
+        expect(damagedSample.sourceMask, isNull);
+      }
+    },
+  );
+
   test(
     'imported custom wrap coordinates and side survive repeated DOCX saves',
     () async {

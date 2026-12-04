@@ -162,6 +162,8 @@ void main() {
     expect(picture.visual.picture.wrapOutline?.points, _uOutline);
     controller.undo();
     expect(picture.visual.picture.wrapOutline, same(existing));
+    controller.mutateSelectedVisual((visual) => visual.picture.cropLeft = .2);
+    expect(picture.visual.picture.wrapOutline, same(existing));
   });
 
   test('cropped silhouette traces on a flipped and rotated image', () async {
@@ -198,16 +200,30 @@ void main() {
     controller.undo();
     expect(adjust.wrapOutline, same(initial));
     expect(adjust.cropLeft, .2);
-    final reopened = WordDeserializer()
-        .readBytes(await OfficeIsolateSave.word(document))
-        .visuals
-        .single
-        .visual
-        .picture;
+    final reopenedDocument = WordDeserializer().readBytes(
+      await OfficeIsolateSave.word(document),
+    );
+    final reopenedPicture = reopenedDocument.visuals.single;
+    final reopened = reopenedPicture.visual.picture;
     expect(reopened.cropLeft, .2);
     expect(reopened.flipH, isTrue);
     expect(reopened.rotationDeg, 90);
     expect(reopened.wrapOutline?.points, initial?.points);
+    expect(reopened.wrapOutline?.sourceMask?.bits, initial?.sourceMask?.bits);
+
+    final resumed = WordEditorController(document: reopenedDocument);
+    addTearDown(resumed.dispose);
+    resumed.selectVisual(reopenedPicture);
+    resumed.mutateSelectedVisual((visual) => visual.picture.cropLeft = 0);
+    final uncropped = reopenedPicture.visual.picture.wrapOutline;
+    expect(uncropped?.points.map((point) => point.x).toSet(), {4320, 12960});
+    resumed.undo();
+    expect(reopenedPicture.visual.picture.wrapOutline?.points, initial?.points);
+    resumed.redo();
+    expect(
+      reopenedPicture.visual.picture.wrapOutline?.points,
+      uncropped?.points,
+    );
   });
 
   test(

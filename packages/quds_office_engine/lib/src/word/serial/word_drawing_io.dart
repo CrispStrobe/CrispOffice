@@ -22,6 +22,10 @@ import '../properties/wml_properties.dart';
 
 /// Word inline pictures (`w:drawing` / `wp:inline` / `pic:pic`).
 abstract final class WordDrawingIo {
+  static const _outlineNamespace = 'urn:crispoffice:xmlns:word-picture:1.0';
+  static const _maskAttribute = 'wrapMask';
+  static const _outlineDigestAttribute = 'outlineDigest';
+
   /// emuPerPoint API.
   static const int emuPerPoint = 12700;
 
@@ -464,6 +468,20 @@ abstract final class WordDrawingIo {
     writer.writeStartElement('wrapPolygon', prefix: 'wp');
     final edited = outline?.edited;
     if (edited != null) writer.writeAttribute('edited', edited ? '1' : '0');
+    final mask = outline?.sourceMask;
+    if (mask != null) {
+      writer.writeNamespace('crispPic', _outlineNamespace);
+      writer.writeNamespace('mc', OfficeNamespaces.mc);
+      writer.writeAttribute('mc:Ignorable', 'crispPic');
+      writer.writeAttribute(
+        'crispPic:$_maskAttribute',
+        base64Encode([mask.width, mask.height, ...mask.bits]),
+      );
+      writer.writeAttribute(
+        'crispPic:$_outlineDigestAttribute',
+        _outlineDigest(points),
+      );
+    }
     for (var index = 0; index < points.length; index++) {
       final point = points[index];
       writer.writeEmptyElement(
@@ -501,7 +519,48 @@ abstract final class WordDrawingIo {
         '0' || 'false' || 'off' => false,
         _ => null,
       },
+      sourceMask: _readOutlineMask(element, points),
     );
+  }
+
+  static String _outlineDigest(List<PictureWrapPoint> points) => sha256
+      .convert(utf8.encode(points.map((p) => '${p.x},${p.y}').join(';')))
+      .toString();
+
+  static PictureWrapMask? _readOutlineMask(
+    XmlElement element,
+    List<PictureWrapPoint> points,
+  ) {
+    final encoded = element.getAttribute(
+      _maskAttribute,
+      namespaceUri: _outlineNamespace,
+    );
+    // Two dimension bytes, up to 512 sample bytes, and Base64 padding.
+    const maxLength =
+        ((2 + PictureWrapMask.maxSide * PictureWrapMask.maxSide ~/ 8 + 2) ~/
+            3) *
+        4;
+    if (encoded == null ||
+        encoded.length > maxLength ||
+        points.length > 256 ||
+        element.getAttribute(
+              _outlineDigestAttribute,
+              namespaceUri: _outlineNamespace,
+            ) !=
+            _outlineDigest(points)) {
+      return null;
+    }
+    try {
+      final decoded = base64Decode(encoded);
+      if (decoded.length < 3) return null;
+      return PictureWrapMask.fromBits(
+        decoded[0],
+        decoded[1],
+        Uint8List.sublistView(decoded, 2),
+      );
+    } on FormatException {
+      return null;
+    }
   }
 
   /// writeChart API.
