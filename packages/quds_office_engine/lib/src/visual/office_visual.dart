@@ -816,10 +816,26 @@ class OfficePieLayout {
                 ? radius + size
                 : insideDistance
           : radius * (outside ? 1.10 : .73);
+      final radialX = distance * math.cos(angle);
+      final radialY = distance * math.sin(angle);
+      // On an overlaid worksheet pie, wide slices pointing toward either
+      // side inset the label and move it away from the horizontal diameter.
+      final wideSideLabel =
+          bestFit &&
+          !outside &&
+          chart.titleOverlay != false &&
+          titleLines.isNotEmpty &&
+          slice.sweep >= math.pi * .8 &&
+          radialY.abs() <= size * 2.5;
       final label = (
         text: slice.label,
-        x: cx + distance * math.cos(angle),
-        y: cy + distance * math.sin(angle),
+        x: cx + radialX - (wideSideLabel ? size * .3 * radialX.sign : 0),
+        y:
+            cy +
+            radialY +
+            (wideSideLabel
+                ? math.min(size / 2, radialY.abs()) * radialY.sign
+                : 0),
         width: advance,
       );
       if (bestFit && outside) {

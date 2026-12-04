@@ -859,6 +859,34 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
     }
   });
 
+  test('wide side labels clear the horizontal diameter of an overlaid pie', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.chartPie,
+      title: 'Distribution',
+      chart: ChartDisplay(
+        spreadsheetPieLayout: true,
+        showPercent: true,
+        titleOverlay: true,
+        dataLabelSize: 10,
+      ),
+      points: [
+        ChartPoint(label: 'First', value: 45),
+        ChartPoint(label: 'Second', value: 55),
+      ],
+    );
+    final layout = OfficePieLayout(visual, 600, 320);
+    final first = layout.dataLabels.first;
+    final last = layout.dataLabels.last;
+    expect(first.text, '45%');
+    expect(last.text, '55%');
+    expect(first.x, greaterThan(layout.cx));
+    expect(last.x, lessThan(layout.cx));
+    expect(first.y, lessThan(layout.cy - 20));
+    expect(last.y, greaterThan(layout.cy + 20));
+    expect(first.x + last.x, closeTo(2 * layout.cx, .001));
+    expect(first.y + last.y, closeTo(2 * layout.cy, .001));
+  });
+
   test('automatic pie labels use measured advance to fit inside a slice', () {
     final visual = OfficeVisual(
       kind: OfficeVisualKind.chartPie,

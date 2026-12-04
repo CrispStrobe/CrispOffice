@@ -7360,7 +7360,12 @@ abstract final class OfficePdfExport {
             final height = native.bottom - native.y;
             final drawingLeft = printedLeft + originX;
             final clipLeft = math.max(x, drawingLeft - inset);
-            final clipTop = math.max(y, drawingTop - inset);
+            // A pie carried over from an earlier row band starts clipping
+            // at this band's row edge, even when its frame uses the inset.
+            final clipBandTop = nativePieOrigin && y < drawingTop - inset
+                ? drawingTop
+                : drawingTop - inset;
+            final clipTop = math.max(y, clipBandTop);
             final clipRight = math.min(x + width, drawingLeft + printedWidth);
             final clipBottom = math.min(
               y + height,
