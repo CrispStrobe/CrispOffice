@@ -1044,6 +1044,41 @@ void main() {
       );
     });
 
+    testWidgets('refresh inserts rows above the viewport without a jump', (
+      tester,
+    ) async {
+      Future<void> show(
+        List<MailMessageListItem> items, {
+        bool busy = false,
+      }) async {
+        await tester.pumpWidget(
+          _app(
+            _list(
+              scopeId: inbox,
+              items: items,
+              busy: busy,
+              rememberFolderScroll: true,
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await show(rows);
+      final controller = scroll(tester);
+      controller.jumpTo(rowHeight(tester) * 21.5);
+      await tester.pump();
+      final rowY = tester.getTopLeft(_row('item-21')).dy;
+      final refreshed = [
+        const MailMessageListItem(id: 'fresh', subject: 'New mail', sender: ''),
+        ...rows,
+      ];
+      await show(refreshed, busy: true);
+      expect(tester.getTopLeft(_row('item-21')).dy, closeTo(rowY, 0.01));
+      await show(refreshed);
+      expect(tester.getTopLeft(_row('item-21')).dy, closeTo(rowY, 0.01));
+    });
+
     testWidgets('waits for the folder rows and clamps a missing anchor', (
       tester,
     ) async {

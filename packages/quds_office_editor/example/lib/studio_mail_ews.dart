@@ -257,6 +257,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   static const _pageSize = 50;
   static const _maxHeaders = 1000;
+  static const _rememberedFolderLimit = 4;
   final _endpoint = TextEditingController();
   final _email = TextEditingController();
   final _login = TextEditingController();
@@ -352,6 +353,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   MailMailbox? _mailbox;
   List<MailHeaderRecord> _headers = const [];
+  final _recentFolderHeaders = <MailMailboxId, List<MailHeaderRecord>>{};
+  bool _showingUnverifiedFolder = false;
   MailCursor? _next;
   MailHeaderRecord? _selected;
   MailReaderController? _reader;
@@ -1316,6 +1319,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _sentFolder = boxes.where(_isSentFolder).firstOrNull;
         _mailbox = inbox;
         _headers = const [];
+        _recentFolderHeaders.clear();
+        _showingUnverifiedFolder = false;
         _next = null;
         _password.clear();
         _clientSecret.clear();
@@ -1634,6 +1639,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _sentFolder = null;
       _mailbox = null;
       _headers = const [];
+      _recentFolderHeaders.clear();
+      _showingUnverifiedFolder = false;
       _confirmedRead.clear();
       _confirmedFlagged.clear();
       _next = null;
@@ -2402,6 +2409,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         (_outboxFolder == null || keepOutbox);
     final checkingInbox = refreshing && mailbox.id == _pollInboxMailbox?.id;
     final replacing = !more && !refreshing;
+    final retained = replacing ? _recentFolderHeaders[mailbox.id] : null;
     final lease = session.begin();
     final cursor = more ? _next : null;
     setState(() {
@@ -2417,24 +2425,36 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       }
     }
     if (!_current(provider, lease)) return;
-    setState(() {
-      _error = null;
-      _notice = null;
-      _openingFolder = replacing ? mailbox : null;
-    });
-
     var replaced = false;
     void replaceFolder() {
       if (!replacing || replaced) return;
       replaced = true;
       final previous = _reader;
+      final previousMailbox = _mailbox?.id;
+      if (previousMailbox != null &&
+          previousMailbox != mailbox.id &&
+          !_needsRefresh &&
+          !_showingUnverifiedFolder &&
+          _headers.isNotEmpty) {
+        _recentFolderHeaders.remove(previousMailbox);
+        _recentFolderHeaders[previousMailbox] = List.unmodifiable(
+          _confirmedRead.isEmpty && _confirmedFlagged.isEmpty
+              ? _headers
+              : _headers.map(_capturedHeader),
+        );
+        if (_recentFolderHeaders.length > _rememberedFolderLimit) {
+          _recentFolderHeaders.remove(_recentFolderHeaders.keys.first);
+        }
+      }
       _mailboxGeneration++;
       _bulkReport = null;
       _bulkSubjects = const {};
       _mailbox = mailbox;
       _selected = null;
       _reader = null;
-      _headers = const [];
+      _headers = retained ?? const [];
+      _showingUnverifiedFolder = retained != null;
+      _needsRefresh = _showingUnverifiedFolder;
       _confirmedRead.clear();
       _confirmedFlagged.clear();
       _next = null;
@@ -2442,6 +2462,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _showMessage = false;
       _retire(previous);
     }
+
+    setState(() {
+      _error = null;
+      _notice = null;
+      _openingFolder = replacing ? mailbox : null;
+      if (retained != null) replaceFolder();
+    });
 
     final remaining = _maxHeaders - (more ? _headers.length : 0);
     final limit = remaining < _pageSize ? remaining : _pageSize;
@@ -2475,7 +2502,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           for (final header in _headers) header.remote: header,
         for (final header in page.messages) header.remote: header,
       };
-      if (refreshing && page.next != null) {
+      if ((refreshing || retained != null) && page.next != null) {
         // An overlapping first page establishes where already-loaded older
         // rows can follow it. An exhausted page is authoritative by itself.
         final lastMatch = _headers.lastIndexWhere(
@@ -2520,7 +2547,11 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _headers = byId.values.toList();
         if (_selected case final selected?) _selected = byId[selected.remote];
         _next = page.next;
-        if (!more) _needsRefresh = false;
+        if (!more) {
+          _recentFolderHeaders.remove(mailbox.id);
+          _showingUnverifiedFolder = false;
+          _needsRefresh = false;
+        }
         if (_headers.length >= _maxHeaders && _next != null) {
           _notice = widget.strings.mailWorkspaceLimit;
         }
@@ -2556,9 +2587,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         if (error is _EwsUiFailure &&
             error.problem.code == MailProblemCode.conflict) {
           _needsRefresh = true;
+          if (_showingUnverifiedFolder) {
+            _recentFolderHeaders.remove(mailbox.id);
+            _headers = const [];
+            _showingUnverifiedFolder = false;
+          }
           _error = widget.strings.mailWorkspaceRefreshRequired;
         } else {
-          final fallback = refreshing
+          final fallback = refreshing || retained != null
               ? widget.strings.mailMailboxRefreshFailed
               : widget.strings.mailMailboxFailed;
           _error = error is _EwsUiFailure
@@ -2870,7 +2906,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   }) async {
     final provider = _provider;
     final session = _session;
-    if (provider == null || session == null || _blocked) return;
+    if (provider == null ||
+        session == null ||
+        _blocked ||
+        _showingUnverifiedFolder) {
+      return;
+    }
     final lease = session.begin();
     setState(() {
       _busy = true;
@@ -5963,7 +6004,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
             selectedId: _selected == null
                 ? null
                 : 'ews-message-${_selected!.id.value}',
-            busy: _blocked,
+            busy: _blocked || _showingUnverifiedFolder,
             onBulkAction: (action, ids) => unawaited(
               _applyBulkAction(
                 action,
