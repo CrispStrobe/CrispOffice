@@ -12,6 +12,7 @@ class StudioPictureWrap extends StatelessWidget {
     this.side,
     this.onSideChanged,
     this.onTraceOutline,
+    this.onEditOutline,
   });
 
   final PictureWrap value;
@@ -20,6 +21,7 @@ class StudioPictureWrap extends StatelessWidget {
   final PictureWrapSide? side;
   final ValueChanged<PictureWrapSide>? onSideChanged;
   final VoidCallback? onTraceOutline;
+  final VoidCallback? onEditOutline;
 
   static const _floating = [
     PictureWrap.square,
@@ -142,10 +144,8 @@ class StudioPictureWrap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gallery = _buildGallery();
-    if (side == null ||
-        (value != PictureWrap.square &&
-            value != PictureWrap.tight &&
-            value != PictureWrap.through)) {
+    final contour = value == PictureWrap.tight || value == PictureWrap.through;
+    if (side == null || (!contour && value != PictureWrap.square)) {
       return gallery;
     }
     return Column(
@@ -156,8 +156,19 @@ class StudioPictureWrap extends StatelessWidget {
         Row(
           children: [
             Expanded(child: _sidePicker()),
-            if (onTraceOutline != null &&
-                (value == PictureWrap.tight || value == PictureWrap.through))
+            if (contour && onEditOutline != null)
+              IconButton(
+                key: const ValueKey('studio-picture-edit-outline'),
+                tooltip: _text(
+                  'Edit wrap outline',
+                  'Umbruchkontur bearbeiten',
+                  'تحرير حدود الالتفاف',
+                ),
+                onPressed: onEditOutline,
+                icon: const Icon(Icons.polyline_outlined),
+                visualDensity: VisualDensity.compact,
+              ),
+            if (contour && onTraceOutline != null)
               IconButton(
                 key: const ValueKey('studio-picture-trace-outline'),
                 tooltip: _text(

@@ -79,6 +79,7 @@ import 'studio_plural.dart';
 import 'studio_pdf_archive.dart';
 import 'studio_pdf_archive_dialog.dart';
 import 'studio_picture_wrap.dart';
+import 'studio_picture_outline_dialog.dart';
 import 'studio_print_dialog.dart';
 
 part 'suite_workspace_settings.dart';
@@ -13408,6 +13409,22 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
   }
 
+  Future<void> _editPictureOutline(OfficeVisual visual) async {
+    final revision = _word.contentRevision;
+    final points = await showStudioPictureOutlineDialog(
+      context,
+      visual,
+      _language,
+    );
+    if (points != null &&
+        mounted &&
+        _app == SuiteApp.word &&
+        identical(_word.selectedVisual?.visual, visual) &&
+        _word.contentRevision == revision) {
+      _word.setSelectedPictureOutline(points);
+    }
+  }
+
   void _deleteSelectedVisual() {
     switch (_app) {
       case SuiteApp.word:
@@ -13799,6 +13816,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                           _app == SuiteApp.word &&
                           _word.canTraceSelectedPictureOutline
                       ? () => unawaited(_tracePictureOutline(visual))
+                      : null,
+                  onEditOutline: _canMutate && _app == SuiteApp.word
+                      ? () => unawaited(_editPictureOutline(visual))
                       : null,
                 ),
               ),

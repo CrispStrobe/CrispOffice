@@ -10,6 +10,7 @@ void main() {
   ) async {
     final choices = <PictureWrapSide>[];
     var traces = 0;
+    var edits = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -23,6 +24,7 @@ void main() {
                 side: PictureWrapSide.bothSides,
                 onSideChanged: choices.add,
                 onTraceOutline: () => traces++,
+                onEditOutline: () => edits++,
               ),
             ),
           ),
@@ -41,6 +43,8 @@ void main() {
     expect(choices, [PictureWrapSide.right]);
     await tester.tap(find.byTooltip('Bildkontur erkennen'));
     expect(traces, 1);
+    await tester.tap(find.byTooltip('Umbruchkontur bearbeiten'));
+    expect(edits, 1);
     expect(tester.takeException(), isNull);
   });
 

@@ -9189,6 +9189,35 @@ class WordEditorController extends OfficeController {
     _setSelectedPictureWrap(wrap, null);
   }
 
+  /// Replace the selected drawing's wrapping contour in one undoable edit.
+  bool setSelectedPictureOutline(List<PictureWrapPoint> vertices) {
+    final visual = selectedVisual?.visual;
+    if (isDisposed ||
+        !config.allowsMutation ||
+        visual == null ||
+        !visual.isPicture) {
+      return false;
+    }
+    final wrap = visual.picture.wrap;
+    if (wrap != PictureWrap.tight && wrap != PictureWrap.through) return false;
+    final outline = PictureWrapOutline.manual(vertices);
+    if (outline == null) return false;
+    final prior = visual.picture.wrapOutline?.points;
+    if (listEquals(prior, outline.points) ||
+        (prior != null &&
+            prior.isNotEmpty &&
+            prior.first != prior.last &&
+            listEquals(
+              prior,
+              outline.points.sublist(0, outline.points.length - 1),
+            ))) {
+      return false;
+    }
+    _pictureWrapRequest++;
+    _setSelectedPictureWrap(wrap, outline);
+    return true;
+  }
+
   void _setSelectedPictureWrap(PictureWrap wrap, PictureWrapOutline? outline) {
     final picture = selectedVisual;
     if (picture == null ||

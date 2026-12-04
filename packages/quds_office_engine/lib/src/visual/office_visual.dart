@@ -75,6 +75,75 @@ class PictureWrapOutline {
   }) : points = List.unmodifiable(points);
 
   static const int extent = 21600;
+  static const int maxEditableVertices = 255;
+  static const int maxEditableCoordinate = extent * 16;
+
+  /// Builds a manually authored polygon. Imported polygons can be preserved
+  /// verbatim, but new edits need a simple, non-degenerate boundary.
+  static PictureWrapOutline? manual(List<PictureWrapPoint> vertices) {
+    final points = vertices.length > 1 && vertices.first == vertices.last
+        ? vertices.sublist(0, vertices.length - 1)
+        : vertices;
+    final count = points.length;
+    if (count < 3 ||
+        count > maxEditableVertices ||
+        points.toSet().length != count) {
+      return null;
+    }
+    if (points.any(
+      (p) =>
+          p.x < -maxEditableCoordinate ||
+          p.x > maxEditableCoordinate ||
+          p.y < -maxEditableCoordinate ||
+          p.y > maxEditableCoordinate,
+    )) {
+      return null;
+    }
+    var area = 0;
+    for (var i = 0; i < count; i++) {
+      final a = points[i];
+      final b = points[(i + 1) % count];
+      final c = points[(i + 2) % count];
+      area += a.x * b.y - a.y * b.x;
+      if (_turn(a, b, c) == 0 &&
+          (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y) < 0) {
+        return null;
+      }
+      for (var j = i + 2; j < count; j++) {
+        if (i == 0 && j == count - 1) continue;
+        if (_intersects(a, b, points[j], points[(j + 1) % count])) return null;
+      }
+    }
+    if (area == 0) return null;
+    return PictureWrapOutline([...points, points.first], edited: true);
+  }
+
+  static int _turn(
+    PictureWrapPoint a,
+    PictureWrapPoint b,
+    PictureWrapPoint c,
+  ) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+
+  static bool _intersects(
+    PictureWrapPoint a,
+    PictureWrapPoint b,
+    PictureWrapPoint c,
+    PictureWrapPoint d,
+  ) {
+    if (math.max(a.x, b.x) < math.min(c.x, d.x) ||
+        math.max(c.x, d.x) < math.min(a.x, b.x) ||
+        math.max(a.y, b.y) < math.min(c.y, d.y) ||
+        math.max(c.y, d.y) < math.min(a.y, b.y)) {
+      return false;
+    }
+    final abc = _turn(a, b, c);
+    final abd = _turn(a, b, d);
+    final cda = _turn(c, d, a);
+    final cdb = _turn(c, d, b);
+    return (abc.sign != abd.sign || abc == 0) &&
+        (cda.sign != cdb.sign || cda == 0);
+  }
+
   final List<PictureWrapPoint> points;
   final bool? edited;
 

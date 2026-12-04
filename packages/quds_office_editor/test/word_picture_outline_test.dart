@@ -48,6 +48,61 @@ void main() {
     expect(_trace(_uShape)?.points, _uOutline);
   });
 
+  test(
+    'manual editing replaces the automatic mask in one undoable edit',
+    () async {
+      final traced = _trace(_uShape)!;
+      final picture = _visual(_png(_uShape), existing: traced);
+      picture.visual.picture.wrap = PictureWrap.tight;
+      final doc = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              picture,
+              WmlParagraph(
+                inlines: [WmlRun(text: 'Words beside the picture.')],
+              ),
+            ],
+          ),
+        ],
+      );
+      final controller = WordEditorController(document: doc);
+      addTearDown(controller.dispose);
+      controller.selectVisual(picture);
+      double textStart() =>
+          controller.documentLaidOut.pages.first.lines.first.x;
+      final tracedTextStart = textStart();
+      expect(controller.setSelectedPictureOutline(traced.points), isFalse);
+      const triangle = <PictureWrapPoint>[
+        (x: 0, y: 0),
+        (x: 21600, y: 21600),
+        (x: 0, y: 21600),
+      ];
+      expect(controller.setSelectedPictureOutline(triangle), isTrue);
+      final manual = picture.visual.picture.wrapOutline!;
+      expect(manual.points, [...triangle, triangle.first]);
+      expect(manual.sourceMask, isNull);
+      expect(textStart(), lessThan(tracedTextStart));
+      expect(
+        controller.setSelectedPictureOutline(triangle.take(2).toList()),
+        isFalse,
+      );
+      controller.undo();
+      expect(picture.visual.picture.wrapOutline, same(traced));
+      expect(textStart(), closeTo(tracedTextStart, .1));
+      controller.redo();
+      expect(picture.visual.picture.wrapOutline, same(manual));
+
+      final saved = WordDeserializer().readBytes(
+        await OfficeIsolateSave.word(doc),
+      );
+      final outline = saved.visuals.single.visual.picture.wrapOutline!;
+      expect(outline.points, manual.points);
+      expect(outline.edited, isTrue);
+      expect(outline.sourceMask, isNull);
+    },
+  );
+
   test('large PNG decoding keeps the aspect ratio in the sample', () async {
     final png = PngBytes.rgba(
       width: 512,

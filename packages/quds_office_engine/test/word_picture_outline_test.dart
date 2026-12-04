@@ -33,6 +33,40 @@ WmlDocument _importPicture(String wrapMarkup) {
 }
 
 void main() {
+  test('manual outlines close valid contours and reject crossed edges', () {
+    const concave = <PictureWrapPoint>[
+      (x: 0, y: 0),
+      (x: 100, y: 60),
+      (x: 200, y: 0),
+      (x: 200, y: 200),
+      (x: 0, y: 200),
+    ];
+    expect(PictureWrapOutline.manual(concave)?.points, [
+      ...concave,
+      concave.first,
+    ]);
+    expect(
+      PictureWrapOutline.manual([
+        const (x: 0, y: 0),
+        const (x: 200, y: 200),
+        const (x: 0, y: 200),
+        const (x: 220, y: 0),
+      ]),
+      isNull,
+    );
+    expect(PictureWrapOutline.manual([...concave, concave[1]]), isNull);
+    expect(
+      PictureWrapOutline.manual([
+        const (x: 0, y: 0),
+        const (x: 200, y: 0),
+        const (x: 100, y: 0),
+        const (x: 100, y: 200),
+        const (x: 0, y: 200),
+      ]),
+      isNull,
+    );
+  });
+
   test(
     'a wrap sample belongs to the saved polygon and has bounded dimensions',
     () {
