@@ -22,6 +22,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   headers during refresh. Message actions wait for a verified update. The
   refreshed first page replaces the cached rows and retains an overlapping
   older tail when the server reports more results.
+- During a refresh of an already verified Exchange, Gmail or Microsoft 365
+  folder, selecting a message can open its cached body while the server is
+  still fetching headers. A cache miss waits for refresh and opens only a
+  message that still belongs to the displayed folder.
 - IMAP keeps a header preview for up to four visited folders during the
   connection. The preview holds display data and disappears as soon as the
   server reports a different UIDVALIDITY. Message actions use the newly

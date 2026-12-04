@@ -382,6 +382,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   bool _connected = false;
   bool _busy = false;
   bool _refreshingHeaders = false;
+  Completer<void>? _foregroundHeaderRefresh;
+  Object? _cacheOpenTicket;
   MailMailbox? _openingFolder;
   bool _dialogOpen = false;
   bool _navigating = false;
@@ -604,8 +606,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     }
   }
 
-  bool get _blocked =>
-      _busy ||
+  bool get _blocked => _busy || _workspaceBlocked;
+
+  bool get _workspaceBlocked =>
       _dialogOpen ||
       _navigating ||
       _routeRetired ||
@@ -613,6 +616,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _mailboxViewReleaseFailed ||
       _draftAdmission != null ||
       _unreleasedDraftStores.isNotEmpty;
+  bool get _canOpenCachedDuringRefresh =>
+      _foregroundHeaderRefresh != null &&
+      _mailboxCapture != null &&
+      !_needsRefresh &&
+      !_showingUnverifiedFolder &&
+      !_workspaceBlocked &&
+      _outboxFolder == null;
+
   bool get _canSend => _capabilities.supports(MailCapability.send);
 
   bool get _canArchive => widget.cloudService == MailCloudService.gmail
@@ -1632,6 +1643,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
       _connected = false;
       _busy = false;
       _refreshingHeaders = false;
+      _foregroundHeaderRefresh = null;
+      _cacheOpenTicket = null;
       _openingFolder = null;
       _dialogOpen = false;
       _navigating = forNavigation;
@@ -2412,6 +2425,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     final retained = replacing ? _recentFolderHeaders[mailbox.id] : null;
     final lease = session.begin();
     final cursor = more ? _next : null;
+    final foregroundRefresh = refreshing ? Completer<void>() : null;
+    _foregroundHeaderRefresh = foregroundRefresh;
+    _cacheOpenTicket = null;
     setState(() {
       if (!keepOutbox) _outboxFolder = null;
       _busy = true;
@@ -2602,6 +2618,13 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               : fallback;
         }
       });
+    } finally {
+      if (foregroundRefresh != null) {
+        if (identical(_foregroundHeaderRefresh, foregroundRefresh)) {
+          _foregroundHeaderRefresh = null;
+        }
+        foregroundRefresh.complete();
+      }
     }
   }
 
@@ -2899,6 +2922,72 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     await _openMessage(header, handoffIsCurrent: current);
   }
 
+  Future<void> _openCachedWhileRefreshing(MailHeaderRecord header) async {
+    final refresh = _foregroundHeaderRefresh;
+    final capture = _mailboxCapture;
+    if (refresh == null || capture == null || !_canOpenCachedDuringRefresh) {
+      return;
+    }
+    final session = _session;
+    final mailbox = _mailbox?.id;
+    final accountEpoch = _accountEpoch;
+    final ticket = _cacheOpenTicket = Object();
+    MailHeaderRecord? currentHeader() {
+      if (!mounted ||
+          !identical(_cacheOpenTicket, ticket) ||
+          !identical(_session, session) ||
+          !identical(_mailboxCapture, capture) ||
+          _accountEpoch != accountEpoch ||
+          _mailbox?.id != mailbox ||
+          _needsRefresh ||
+          _workspaceBlocked ||
+          _outboxFolder != null ||
+          (_busy && !identical(_foregroundHeaderRefresh, refresh))) {
+        return null;
+      }
+      return _headers
+          .where((row) => row.id == header.id && row.remote == header.remote)
+          .firstOrNull;
+    }
+
+    MailMessage? cached;
+    if (header.flags?.isDraft != true &&
+        (_mailbox?.isInbox == true || header.flags != null)) {
+      try {
+        cached = await capture.loadMessage(header);
+      } on Object {
+        // The ordinary read path can retry after the refresh finishes.
+      }
+    }
+    if (cached != null) {
+      final current = currentHeader();
+      if (current != null) _displayMessage(current, cached);
+      return;
+    }
+    await refresh.future;
+    final current = currentHeader();
+    if (current != null) await _openMessage(current, reload: true);
+  }
+
+  void _displayMessage(MailHeaderRecord header, MailMessage message) {
+    final next = MailReaderController(
+      result: MailParseResult(
+        status: MailParseStatus.complete,
+        message: message,
+      ),
+      preferHtml: false,
+      includeHeaders: false,
+      labels: StudioMailReaderLabels(widget.strings.language),
+    );
+    final old = _reader;
+    setState(() {
+      _reader = next;
+      _selected = header;
+      _showMessage = true;
+    });
+    _retire(old);
+  }
+
   Future<void> _openMessage(
     MailHeaderRecord header, {
     bool reload = false,
@@ -2912,6 +3001,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _showingUnverifiedFolder) {
       return;
     }
+    _cacheOpenTicket = null;
     final lease = session.begin();
     setState(() {
       _busy = true;
@@ -2954,22 +3044,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           message.localId != null && message.localId != header.id) {
         throw const _EwsUiFailure(MailProblem(MailProblemCode.conflict));
       }
-      final next = MailReaderController(
-        result: MailParseResult(
-          status: MailParseStatus.complete,
-          message: message,
-        ),
-        preferHtml: false,
-        includeHeaders: false,
-        labels: StudioMailReaderLabels(widget.strings.language),
-      );
-      final old = _reader;
-      setState(() {
-        _reader = next;
-        _selected = header;
-        _showMessage = true;
-      });
-      _retire(old);
+      _displayMessage(header, message);
       if (cached == null && capture != null) {
         try {
           await capture.cacheMessage(header, message);
@@ -6005,6 +6080,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
                 ? null
                 : 'ews-message-${_selected!.id.value}',
             busy: _blocked || _showingUnverifiedFolder,
+            allowOpenWhileBusy: _canOpenCachedDuringRefresh,
             onBulkAction: (action, ids) => unawaited(
               _applyBulkAction(
                 action,
@@ -6045,7 +6121,12 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               final header = _headers
                   .where((item) => 'ews-message-${item.id.value}' == id)
                   .firstOrNull;
-              if (header != null) unawaited(_openMessage(header));
+              if (header == null) return;
+              unawaited(
+                _canOpenCachedDuringRefresh
+                    ? _openCachedWhileRefreshing(header)
+                    : _openMessage(header),
+              );
             },
           ),
         ),
@@ -6095,7 +6176,10 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
           IconButton(
             tooltip: widget.strings.backToMessages,
             icon: const Icon(Icons.arrow_back),
-            onPressed: () => setState(() => _showMessage = false),
+            onPressed: () => setState(() {
+              _cacheOpenTicket = null;
+              _showMessage = false;
+            }),
           ),
 
         IconButton(

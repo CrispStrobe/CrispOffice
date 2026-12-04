@@ -311,6 +311,7 @@ class MailMessageList extends StatefulWidget {
     this.scopeId,
     this.rememberFolderScroll = false,
     this.busy = false,
+    this.allowOpenWhileBusy = false,
     this.hasMore = false,
     this.folderTotal,
     this.onLoadMore,
@@ -372,6 +373,10 @@ class MailMessageList extends StatefulWidget {
   /// Requires an account- and folder-specific [scopeId].
   final bool rememberFolderScroll;
   final bool busy;
+
+  /// Permits row activation while [busy] keeps bulk commands and paging
+  /// disabled. The host must limit the work performed by [onOpen].
+  final bool allowOpenWhileBusy;
   final bool hasMore;
 
   /// Last known provider total, independent of filters or loaded rows.
@@ -663,6 +668,8 @@ class _MailMessageListState extends State<MailMessageList> {
   }
 
   bool get _filtered => _unread || _flagged || _query.text.trim().isNotEmpty;
+  bool get _canOpen => !widget.busy || widget.allowOpenWhileBusy;
+
   bool get _canBulk =>
       widget.onBulkAction != null &&
       widget.supportedBulkActions.isNotEmpty &&
@@ -1136,7 +1143,7 @@ class _MailMessageListState extends State<MailMessageList> {
     if (!mounted ||
         interactionGeneration != null &&
             interactionGeneration != _interactionGeneration ||
-        widget.busy ||
+        !_canOpen ||
         !_projection.indices.containsKey(id)) {
       return;
     }
@@ -1898,7 +1905,7 @@ class _MailMessageListState extends State<MailMessageList> {
       button: true,
       selected: selected,
       focused: active,
-      enabled: !widget.busy,
+      enabled: _canOpen,
       child: Material(
         color: selected
             ? colors.secondaryContainer
@@ -1907,7 +1914,7 @@ class _MailMessageListState extends State<MailMessageList> {
             : Colors.transparent,
         child: InkWell(
           canRequestFocus: false,
-          onTap: widget.busy ? null : () => _activateRow(item.id, generation),
+          onTap: _canOpen ? () => _activateRow(item.id, generation) : null,
           child: DecoratedBox(
             decoration: BoxDecoration(
               border: Border.all(
