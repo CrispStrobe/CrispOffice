@@ -102,6 +102,14 @@ offline copies and their indexed attachment text while preserving authoritative
 headers and editor-pinned data. Drafts, Outbox and the durable archive have
 separate lifecycles.
 
+## Reading cached messages
+
+A retained message opens from the local cache when it is eligible for reuse.
+The connected reader's **Reload message from server** action fetches the
+selected message again. The open copy remains visible during the request.
+CrispOffice checks the returned identity before displaying or saving the new
+body. If saving fails, the previously stored copy remains available offline.
+
 ## Encrypted cache, OCR and CrispSorter
 
 1. Keep CrispOffice as the exclusive owner of each account database. Qualify

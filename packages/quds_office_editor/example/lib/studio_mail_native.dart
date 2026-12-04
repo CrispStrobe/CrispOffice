@@ -2472,6 +2472,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
 
   Future<void> _openMessage(
     mail.MimeMessage message, {
+    bool reload = false,
     bool Function()? handoffIsCurrent,
   }) => runStudioMailOperation(() async {
     final client = _client;
@@ -2498,7 +2499,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       };
       final header = records?.observedHeader(mailbox, message);
       MailMessage? cached;
-      if (capture != null && header != null) {
+      if (!reload && capture != null && header != null) {
         try {
           cached = await capture.loadMessage(header);
         } on StudioMailMailboxStoreException {
@@ -5976,8 +5977,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       if (!mounted) return;
       if (preferred == null &&
           (layout == null ||
-              (layout.primary.isEmpty && layout.additional.isEmpty)))
+              (layout.primary.isEmpty && layout.additional.isEmpty))) {
         return;
+      }
       final rows = await directory.load();
       if (!mounted) return;
       final local = StudioMailAccountNavigationTarget.targetsFromRecords(rows);
@@ -6142,8 +6144,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     bool additional = false,
   }) {
     if (!_inboxProviders.contains(provider) ||
-        (target != null && target.provider != provider))
+        (target != null && target.provider != provider)) {
       return;
+    }
     final primary = _providerInboxes[provider];
     final existing = target == null
         ? (additional ? null : primary)
@@ -6575,8 +6578,9 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                     }
                     final inbox = await (store as StudioMailSavedInboxStore)
                         .savedInbox();
-                    if (inbox == null)
+                    if (inbox == null) {
                       return const MailSavedFolderHeaderPage([], null);
+                    }
                     return (store as StudioMailSavedFolderHeaderStore)
                         .listSavedFolderHeaders(
                           inbox,
@@ -8648,7 +8652,15 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         tooltip: widget.strings.mailForwardWithAttachments,
         icon: const Icon(Icons.attach_email_outlined),
       ),
-      if (_tagsAction() case final tags?) tags,
+      IconButton(
+        key: const ValueKey('studio-mail-reload-message'),
+        tooltip: widget.strings.mailReloadMessage,
+        icon: const Icon(Icons.refresh),
+        onPressed: _busy || _dialogOpen || _needsRefresh || _selected == null
+            ? null
+            : () => unawaited(_openMessage(_selected!, reload: true)),
+      ),
+      ?_tagsAction(),
       StudioMailFollowUpButton(
         strings: widget.strings,
         subject: _busy || _dialogOpen || _selected == null

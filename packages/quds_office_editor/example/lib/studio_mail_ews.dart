@@ -870,8 +870,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     if (!mounted || !current()) throw StateError('Exchange setup changed.');
     if (storage.mode == StudioCredentialMode.encryptedVault &&
         !storage.vaultUnlocked) {
-      if (!allowUnlock)
+      if (!allowUnlock) {
         throw StateError('Exchange credential store is locked.');
+      }
       final unlocked = await unlockStudioCredentialVault(
         context,
         manager: storage,
@@ -2774,8 +2775,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
   Future<void> _openInboxPolling() async {
     final provider = _provider;
     final session = _session;
-    if (provider == null || session == null || _pollInboxMailbox == null)
+    if (provider == null || session == null || _pollInboxMailbox == null) {
       return;
+    }
     final lease = session.begin();
     await showStudioMailPolling(
       context,
@@ -2853,6 +2855,7 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
 
   Future<void> _openMessage(
     MailHeaderRecord header, {
+    bool reload = false,
     bool Function()? handoffIsCurrent,
   }) async {
     final provider = _provider;
@@ -2867,7 +2870,8 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     try {
       final capture = _mailboxCapture;
       MailMessage? cached;
-      if (capture != null &&
+      if (!reload &&
+          capture != null &&
           header.flags?.isDraft != true &&
           (_mailbox?.isInbox == true || header.flags != null)) {
         try {
@@ -6133,6 +6137,14 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
               ? null
               : () => _reply(forward: true, includeAttachments: true),
         ),
+        IconButton(
+          key: const ValueKey('studio-mail-reload-message'),
+          tooltip: widget.strings.mailReloadMessage,
+          icon: const Icon(Icons.refresh),
+          onPressed: canChange
+              ? () => unawaited(_openMessage(selected, reload: true))
+              : null,
+        ),
         StudioMailFollowUpButton(
           strings: widget.strings,
           subject: _blocked ? null : selected?.envelope.subject,
@@ -6150,8 +6162,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
     MailHeaderRecord selected,
     int generation,
   ) async {
-    if (!identical(selected, _selected) || generation != _mailboxGeneration)
+    if (!identical(selected, _selected) || generation != _mailboxGeneration) {
       return;
+    }
     final box = await showDialog<MailMailbox>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -6171,8 +6184,9 @@ class _StudioMailEwsDialogState extends State<StudioMailEwsDialog> {
         _blocked ||
         _needsRefresh ||
         generation != _mailboxGeneration ||
-        !identical(selected, _selected))
+        !identical(selected, _selected)) {
       return;
+    }
     await _apply(
       MailMove(
         id: 'move-${++_serial}',
