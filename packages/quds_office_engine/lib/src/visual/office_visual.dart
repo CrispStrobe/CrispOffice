@@ -829,22 +829,21 @@ class OfficePieLayout {
       final radialY = distance * math.sin(angle);
       // On an overlaid worksheet pie, wide slices pointing toward either
       // side inset the label and move it away from the horizontal diameter.
-      final wideSideLabel =
+      final sideLabelWeight =
           bestFit &&
-          !outside &&
-          chart.titleOverlay != false &&
-          titleLines.isNotEmpty &&
-          slice.sweep >= math.pi * .8 &&
-          radialY.abs() <= size * 2.5;
+              !outside &&
+              chart.titleOverlay != false &&
+              titleLines.isNotEmpty &&
+              slice.sweep >= math.pi * .8
+          ? ((size * 4 - radialY.abs()) / (size * 1.5)).clamp(0.0, 1.0)
+          : 0.0;
       final label = (
         text: slice.label,
-        x: cx + radialX - (wideSideLabel ? size * .3 * radialX.sign : 0),
+        x: cx + radialX - sideLabelWeight * size * .3 * radialX.sign,
         y:
             cy +
             radialY +
-            (wideSideLabel
-                ? math.min(size / 2, radialY.abs()) * radialY.sign
-                : 0),
+            sideLabelWeight * math.min(size / 2, radialY.abs()) * radialY.sign,
         width: advance,
       );
       if (bestFit && outside) {
@@ -878,6 +877,7 @@ class OfficePieLayout {
     final centralAngle = exterior[order.first].$2;
     final centralCos = math.cos(centralAngle);
     final sideCluster = centralCos.abs() > math.sin(centralAngle).abs();
+    final insideLabels = occupied.toList(growable: false);
     final preferred = [for (final (index, _) in exterior) dataLabels[index]];
     final neighbors = [
       for (var i = 0; i < preferred.length; i++)
@@ -914,11 +914,26 @@ class OfficePieLayout {
     final placed = <int>[];
     for (final i in order) {
       final (index, angle) = exterior[i];
-      final label = dataLabels[index];
-      var best = label;
-      var cost = double.infinity;
       final sin = math.sin(angle);
       final cos = math.cos(angle);
+      var label = dataLabels[index];
+      if (sin < -cos.abs()) {
+        // Align nearly vertical labels without pulling a label across
+        // its slice's natural radial position.
+        var dx = math.min(label.width / 2, size * .4);
+        var center = label.x;
+        for (final inside in insideLabels) {
+          final separation = (inside.x - label.x).abs();
+          final drop = inside.y - label.y;
+          if (separation < dx && drop >= size * 1.3 && drop <= size * 3.5) {
+            center = inside.x;
+            dx = separation;
+          }
+        }
+        label = (text: label.text, x: center, y: label.y, width: label.width);
+      }
+      var best = label;
+      var cost = double.infinity;
       double? neighborX;
       var neighborSin = 0.0;
       var neighborWidth = 0.0;

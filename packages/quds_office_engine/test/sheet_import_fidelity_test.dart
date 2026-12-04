@@ -866,6 +866,32 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
     }
   });
 
+  test(
+    'worksheet pie stacks a narrow top label above a nearby inside label',
+    () {
+      final visual = OfficeVisual(
+        kind: OfficeVisualKind.chartPie,
+        title: 'Distribution',
+        chart: ChartDisplay(
+          spreadsheetPieLayout: true,
+          showPercent: true,
+          titleOverlay: true,
+          legendSize: 10,
+          dataLabelSize: 10,
+        ),
+        points: [
+          for (final (index, value) in [73.5, 12.0, 1.9, 3.8, 1.3, 7.5].indexed)
+            ChartPoint(label: 'Category ${index + 1}', value: value),
+        ],
+      );
+      final labels = OfficePieLayout(visual, 750, 320).dataLabels;
+      final above = labels.singleWhere((label) => label.text == '1%');
+      final inside = labels.singleWhere((label) => label.text == '4%');
+      expect(above.x, closeTo(inside.x, .001));
+      expect(inside.y - above.y, greaterThan(20));
+    },
+  );
+
   test('wide side labels clear the horizontal diameter of an overlaid pie', () {
     final visual = OfficeVisual(
       kind: OfficeVisualKind.chartPie,
