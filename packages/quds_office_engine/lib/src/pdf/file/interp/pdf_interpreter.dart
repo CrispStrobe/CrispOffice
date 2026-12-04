@@ -791,18 +791,38 @@ class PdfInterpreter {
   }) {
     final double w = pdfCosNumber(store.deref(raw.dict['Width'])) ?? 1;
     final double h = pdfCosNumber(store.deref(raw.dict['Height'])) ?? 1;
-    final (double x, double y) = frame.map(0, 0);
-    final (double x1, double y1) = frame.map(1, 1);
+    // PDF starts its image unit square at the lower left. Bitmap rows start
+    // at the upper left, and the display list also uses top-left page space.
+    final (tx, ty) = frame.map(0, 1);
+    final matrix = frame.ctm;
+    final a = matrix.a;
+    final b = -matrix.b;
+    final c = -matrix.c;
+    final d = matrix.d;
+    final width = a.abs() + c.abs();
+    final height = b.abs() + d.abs();
+    final x = tx + math.min(0.0, a) + math.min(0.0, c);
+    final y = ty + math.min(0.0, b) + math.min(0.0, d);
+    if (!x.isFinite ||
+        !y.isFinite ||
+        !width.isFinite ||
+        !height.isFinite ||
+        a * d == b * c) {
+      return;
+    }
+    final PdfImageTransform? transform = b == 0 && c == 0 && a > 0 && d > 0
+        ? null
+        : (a: a, b: b, c: c, d: d, tx: tx, ty: ty);
     final int pw = w.isFinite && w <= 65535 ? w.round() : 0;
     final int ph = h.isFinite && h <= 65535 ? h.round() : 0;
     if (pw < 1 || ph < 1 || pw * ph > maxImagePixels) {
       frame.issues.add(PdfPageRenderIssue.contentLimit);
       frame.ops.add(
         PdfDrawImage(
-          x: math.min(x, x1),
-          y: math.min(y, y1),
-          width: (x1 - x).abs().clamp(1, 100000),
-          height: (y1 - y).abs().clamp(1, 100000),
+          x: x,
+          y: y,
+          width: width,
+          height: height,
           bytes: Uint8List(0),
           placeholder: true,
           blend: frame.blend,
@@ -818,14 +838,15 @@ class PdfInterpreter {
         final image = decodeLargePdfRgb(raw.raw, pw, ph);
         frame.ops.add(
           PdfDrawImage(
-            x: math.min(x, x1),
-            y: math.min(y, y1),
-            width: (x1 - x).abs().clamp(1, 100000),
-            height: (y1 - y).abs().clamp(1, 100000),
+            x: x,
+            y: y,
+            width: width,
+            height: height,
             bytes: image.rgb,
             pixelWidth: image.width,
             pixelHeight: image.height,
             blend: frame.blend,
+            transform: transform,
           ),
         );
         return;
@@ -911,10 +932,10 @@ class PdfInterpreter {
     final Uint8List? softMaskJpeg = jpeg ? _smaskJpegBytes(raw.dict) : null;
     frame.ops.add(
       PdfDrawImage(
-        x: math.min(x, x1),
-        y: math.min(y, y1),
-        width: (x1 - x).abs().clamp(1, 100000),
-        height: (y1 - y).abs().clamp(1, 100000),
+        x: x,
+        y: y,
+        width: width,
+        height: height,
         bytes: pixels,
         jpeg: jpeg,
         placeholder: decoded.bytes == null || invalidDctMask || w < 1 || h < 1,
@@ -923,6 +944,7 @@ class PdfInterpreter {
         hasAlpha: hasAlpha || softMaskJpeg != null,
         softMaskJpeg: softMaskJpeg,
         blend: frame.blend,
+        transform: transform,
       ),
     );
   }
@@ -1799,6 +1821,7 @@ class PdfInterpreter {
           hasAlpha: true,
           softMaskJpeg: op.softMaskJpeg,
           blend: op.blend,
+          transform: op.transform,
         );
       }
     }

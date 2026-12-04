@@ -154,6 +154,16 @@ final class PdfStrokePath extends PdfPaintOp {
   final PdfBlendMode blend;
 }
 
+/// Maps an image's unit square (origin at its top left) onto page space.
+typedef PdfImageTransform = ({
+  double a,
+  double b,
+  double c,
+  double d,
+  double tx,
+  double ty,
+});
+
 /// Class PdfDrawImage.
 final class PdfDrawImage extends PdfPaintOp {
   /// PdfDrawImage API.
@@ -170,6 +180,7 @@ final class PdfDrawImage extends PdfPaintOp {
     this.hasAlpha = false,
     this.blend = PdfBlendMode.normal,
     this.softMaskJpeg,
+    this.transform,
   });
 
   /// x API.
@@ -183,6 +194,10 @@ final class PdfDrawImage extends PdfPaintOp {
 
   /// height API.
   final double height;
+
+  /// Optional placement for rotated, reflected or skewed images.
+  /// [x], [y], [width] and [height] describe the enclosing page rectangle.
+  final PdfImageTransform? transform;
 
   /// bytes API.
   final Uint8List bytes;

@@ -990,6 +990,7 @@ class RenderPdfCanvas extends RenderBox implements MouseTrackerAnnotation {
     };
     if (image == null ||
         image.placeholder ||
+        image.transform != null ||
         image.x != 0 ||
         image.y != 0 ||
         image.width != list.page.width ||

@@ -13,6 +13,39 @@ import 'package:quds_office_engine/src/pdf/file/text/pdf_tounicode.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('image placement retains all four corners of a skewed XObject', () {
+    final doc = PdfDocument();
+    doc.pages.add(
+      PdfPage(
+        width: 100,
+        height: 100,
+        content: Uint8List.fromList(
+          ascii.encode(
+            'q 40 15 -40 20 60 17 cm /Im1 Do Q\n'
+            'q 25 0 0 18 2 3 cm /Im1 Do Q\n',
+          ),
+        ),
+        images: [
+          PdfEmbeddedImage(
+            name: 'Im1',
+            width: 1,
+            height: 1,
+            bytes: Uint8List.fromList([40, 100, 160]),
+          ),
+        ],
+      ),
+    );
+    final list = PdfFile.open(doc.save()).displayList(0);
+    final images = list.ops.whereType<PdfDrawImage>().toList();
+    expect(images, hasLength(2));
+    final skew = images.first;
+    expect((skew.x, skew.y, skew.width, skew.height), (20, 48, 80, 35));
+    expect(skew.transform, (a: 40, b: -15, c: 40, d: 20, tx: 20, ty: 63));
+    final axis = images.last;
+    expect((axis.x, axis.y, axis.width, axis.height), (2, 79, 25, 18));
+    expect(axis.transform, isNull);
+  });
+
   Uint8List writerPdf() {
     final PdfDocument doc = PdfDocument(title: 'PDF file test', author: 'Quds');
     final PdfCanvas canvas = PdfCanvas(595.28, 841.89)

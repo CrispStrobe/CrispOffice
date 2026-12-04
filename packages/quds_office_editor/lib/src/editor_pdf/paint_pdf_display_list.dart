@@ -165,12 +165,37 @@ abstract final class PaintPdfDisplayList {
           :final bool jpeg,
           :final bool placeholder,
           :final PdfBlendMode blend,
+          :final PdfImageTransform? transform,
         ):
           final Rect rect = Rect.fromLTWH(x, y, width, height);
           final ui.Image? image = placeholder
               ? null
               : resolveImage?.call(op) ?? decodeImage?.call(bytes, jpeg);
           if (image != null) {
+            if (transform != null) {
+              final (:a, :b, :c, :d, :tx, :ty) = transform;
+              canvas.save();
+              canvas.transform(
+                Float64List.fromList([
+                  a,
+                  b,
+                  0,
+                  0,
+                  c,
+                  d,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  tx,
+                  ty,
+                  0,
+                  1,
+                ]),
+              );
+            }
             canvas.drawImageRect(
               image,
               Rect.fromLTWH(
@@ -179,12 +204,13 @@ abstract final class PaintPdfDisplayList {
                 image.width.toDouble(),
                 image.height.toDouble(),
               ),
-              rect,
+              transform == null ? rect : const Rect.fromLTWH(0, 0, 1, 1),
               Paint()
                 ..filterQuality = FilterQuality.high
                 ..isAntiAlias = true
                 ..blendMode = _blend(blend),
             );
+            if (transform != null) canvas.restore();
           } else {
             canvas.drawRect(rect, Paint()..color = const Color(0xFFE0E4EA));
             canvas.drawRect(
