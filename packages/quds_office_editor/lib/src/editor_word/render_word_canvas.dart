@@ -2802,8 +2802,18 @@ class RenderWordCanvas extends RenderBox
     }
   }
 
-  /// Body paragraph at a drop position. Pictures are inserted after it.
-  WmlParagraph? bodyParagraphAt(Offset globalPosition) {
+  /// Preload the canvas cache from the pixels already decoded by image import.
+  void primeDroppedPicture(Uint8List bytes, ui.Image image) =>
+      _images.prime(bytes, image);
+
+  /// Body paragraph at the supplied window position.
+  WmlParagraph? bodyParagraphAt(Offset globalPosition) =>
+      pictureDropPosition(globalPosition)?.paragraph;
+
+  /// Character position under a file drop, scoped to the editable body.
+  ({WmlParagraph paragraph, int offset})? pictureDropPosition(
+    Offset globalPosition,
+  ) {
     final (pageIndex, local) = _hitPage(globalToLocal(globalPosition));
     if (pageIndex < 0 || pageIndex >= laidOut.pages.length) return null;
     final page = laidOut.pages[pageIndex];
@@ -2815,12 +2825,18 @@ class RenderWordCanvas extends RenderBox
         page.footerBand.contains(local.dx, local.dy)) {
       return null;
     }
-    final paragraph = _lineAt(page, local)?.sourceParagraph;
-    if (paragraph != null) return paragraph;
-    // Blank paragraphs occupy vertical space but have no painted line.
-    return document.sections[page.sectionIndex].blocks
+    _fitPageAt(pageIndex);
+    final line = _lineAt(page, local);
+    if (line?.sourceParagraph case final paragraph?) {
+      if (line!.paragraphIndex < 0) return null;
+      return (paragraph: paragraph, offset: _hitOffsetOnLine(line, local));
+    }
+    final paragraph = document.sections[page.sectionIndex].blocks
         .whereType<WmlParagraph>()
         .firstOrNull;
+    return paragraph == null
+        ? null
+        : (paragraph: paragraph, offset: paragraph.text.length);
   }
 
   LaidOutLine? _lineAt(LaidOutPage page, Offset local) {

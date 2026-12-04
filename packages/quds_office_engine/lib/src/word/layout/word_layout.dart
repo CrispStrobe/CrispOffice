@@ -3338,11 +3338,7 @@ class WordLayoutEngine {
     }
 
     final bool wrapsFrames =
-        allowBreak &&
-        flow != null &&
-        currentFrames.any(
-          (box) => box.frame != null && box.frame!.wrap != WmlFrameWrap.none,
-        );
+        allowBreak && flow != null && currentFrames.any(_excludesWordText);
     // Wrapping uses a separate breaker and does not replace the ordinary
     // paragraph cache. Discard an older entry: a dirty paragraph may change
     // its font or text while wrapping, then later move off the frame's page.
@@ -3540,11 +3536,18 @@ class WordLayoutEngine {
       };
     }
 
+    double inlinePictureHeight(OfficeVisual picture, double width) =>
+        picture.width > width
+        ? picture.height * width / picture.width
+        : picture.height;
+
     double pictureHeightOn(BrokenLine line) {
       var tallest = 0.0;
       for (final ShapedGlyph g in line.glyphs) {
         final OfficeVisual? picture = inlinePictures?[g.logicalIndex];
-        if (picture != null) tallest = math.max(tallest, picture.height);
+        if (picture != null) {
+          tallest = math.max(tallest, inlinePictureHeight(picture, maxWidth));
+        }
       }
       return tallest;
     }
@@ -3903,7 +3906,7 @@ class WordLayoutEngine {
               inlinePictures[placed.glyph.logicalIndex];
           if (picture == null) continue;
           final double width = math.min(picture.width, lineWidth);
-          final double height = picture.height;
+          final double height = inlinePictureHeight(picture, lineWidth);
           currentFrames.add(
             _visualBox(
               picture,
@@ -5456,6 +5459,7 @@ class WordLayoutEngine {
     final bool atTop = allowBreak && (y - section.margins.top).abs() < 0.5;
     var cursorY = atTop ? y : y + 8 + visual.offsetY;
     var idx = pageIndex;
+    final startColumn = flow?.columnIndex;
     var x0 = (originX ?? section.margins.left) + visual.offsetX;
     while (allowBreak &&
         cursorY + height > _bodyBottom(section, idx) &&
@@ -5486,6 +5490,15 @@ class WordLayoutEngine {
       }
     }
     currentFrames.add(_visualBox(visual, x0, cursorY, width, height));
+    if (flow != null && _wrapsPicture(visual)) {
+      // Text follows the drawing's anchor and uses the free band alongside it.
+      return (
+        y: idx == pageIndex && flow.columnIndex == startColumn
+            ? y
+            : flow.columnTop,
+        pageIndex: idx,
+      );
+    }
     return (y: cursorY + height + 10, pageIndex: idx);
   }
 

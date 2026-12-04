@@ -526,7 +526,13 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
           isExpanded: true,
           items: [
             for (final entry in choices.entries)
-              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+              DropdownMenuItem(
+                value: entry.key,
+                child: Tooltip(
+                  message: entry.value,
+                  child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                ),
+              ),
           ],
           onChanged: _submitting ? null : (next) => change(next as T),
         ),
@@ -546,12 +552,92 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
     onChanged: (_) => update(),
   );
 
+  ({String paper, String orientation, String margins, String scaling})?
+  _wordDefaults() {
+    final doc = widget.source.document;
+    if (doc is! WmlDocument || doc.sections.isEmpty) return null;
+    final original = _base?.file;
+    final sourcePage = original?.pageAt(_page.clamp(0, original.pageCount - 1));
+    final size = sourcePage == null
+        ? doc.sections.first.pageSize
+        : WmlPageSize(width: sourcePage.width, height: sourcePage.height);
+    if (!size.width.isFinite ||
+        !size.height.isFinite ||
+        size.width < 1 ||
+        size.height < 1) {
+      return null;
+    }
+    String mm(double points) => (points * 25.4 / 72).toStringAsFixed(1);
+    final portrait = size.portrait;
+    final name = switch (portrait) {
+      final size when size.matches(WmlPageSize.a4()) => 'A4',
+      final size when size.matches(WmlPageSize.a3()) => 'A3',
+      final size when size.matches(WmlPageSize.letter()) => 'US Letter',
+      final size when size.matches(WmlPageSize.legal()) => 'US Legal',
+      _ => null,
+    };
+    final dimensions = '${mm(size.width)} × ${mm(size.height)} mm';
+    final margins = <String>{
+      for (final section in doc.sections)
+        if (section.margins.top == section.margins.right &&
+            section.margins.top == section.margins.bottom &&
+            section.margins.top == section.margins.left)
+          _t(
+            '${mm(section.margins.top)} mm on each side',
+            '${mm(section.margins.top)} mm rundum',
+            '${mm(section.margins.top)} مم من كل جهة',
+          )
+        else
+          _t(
+            'T ${mm(section.margins.top)} · R ${mm(section.margins.right)} · B ${mm(section.margins.bottom)} · L ${mm(section.margins.left)} mm',
+            'O ${mm(section.margins.top)} · R ${mm(section.margins.right)} · U ${mm(section.margins.bottom)} · L ${mm(section.margins.left)} mm',
+            'أعلى ${mm(section.margins.top)} · يمين ${mm(section.margins.right)} · أسفل ${mm(section.margins.bottom)} · يسار ${mm(section.margins.left)} مم',
+          ),
+    };
+    // These are the defaults for the page shown in the preview. Orientation
+    // and scale overrides are applied to the already formatted source page.
+    final paper = _paper.points;
+    final w = paper?.width ?? size.width;
+    final h = paper?.height ?? size.height;
+    final landscape = _landscape ?? size.isLandscape;
+    final width = landscape ? math.max(w, h) : math.min(w, h);
+    final height = landscape ? math.min(w, h) : math.max(w, h);
+    final inset = (_margin ?? 0).clamp(0.0, math.min(width, height) / 2 - 0.5);
+    final scale = math.min(
+      1.0,
+      math.min(
+        (width - 2 * inset) / size.width,
+        (height - 2 * inset) / size.height,
+      ),
+    );
+    final percent = (scale * 100).round();
+    return (
+      paper: name == null ? dimensions : '$name · $dimensions',
+      orientation: size.isLandscape
+          ? _t('Landscape', 'Querformat', 'أفقي')
+          : _t('Portrait', 'Hochformat', 'عمودي'),
+      margins: margins.join(' / '),
+      scaling: percent == 100
+          ? _t(
+              'Actual size (100%)',
+              'Originalgröße (100 %)',
+              'الحجم الفعلي (100٪)',
+            )
+          : _t(
+              'Shrink to fit ($percent%)',
+              'Einpassen ($percent %)',
+              'ملاءمة ($percent٪)',
+            ),
+    );
+  }
+
   Widget _settings() {
     final original = _t(
       'Document settings',
       'Dokumenteinstellungen',
       'إعدادات المستند',
     );
+    final defaults = _wordDefaults();
     final locked = _lockedLayout;
     final restricted = _restrictedPrint;
     final allowed = _outputRestriction == null;
@@ -593,7 +679,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             const SizedBox(height: 12),
           ],
           _choice(_t('Paper size', 'Papierformat', 'حجم الورق'), _paper, {
-            _Paper.original: original,
+            _Paper.original: defaults?.paper ?? original,
             _Paper.a4: 'A4',
             _Paper.a3: 'A3',
             _Paper.letter: _t('US Letter', 'US Letter', 'أمريكي Letter'),
@@ -604,7 +690,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             _t('Orientation', 'Ausrichtung', 'الاتجاه'),
             (_landscape,),
             {
-              (null,): original,
+              (null,): defaults?.orientation ?? original,
               (false,): _t('Portrait', 'Hochformat', 'عمودي'),
               (true,): _t('Landscape', 'Querformat', 'أفقي'),
             },
@@ -615,7 +701,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             _t('Margins', 'Seitenränder', 'الهوامش'),
             (_margin,),
             {
-              (null,): original,
+              (null,): defaults?.margins ?? original,
               (0.0,): _t('None', 'Keine', 'بدون'),
               (18.0,): _t('Narrow (6 mm)', 'Schmal (6 mm)', 'ضيقة (6 مم)'),
               (36.0,): _t('Medium (13 mm)', 'Mittel (13 mm)', 'متوسطة (13 مم)'),
@@ -625,7 +711,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
           ),
           const SizedBox(height: 12),
           _choice(_t('Scaling', 'Skalierung', 'التحجيم'), _scale, {
-            _Scale.original: original,
+            _Scale.original: defaults?.scaling ?? original,
             _Scale.actual: _t(
               'Actual size (100%)',
               'Originalgröße (100 %)',

@@ -21,6 +21,30 @@ ui.Image _image() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('primed pictures skip decoding and respect the pixel budget', () {
+    var decodes = 0;
+    final cache = VisualImageCache(
+      decodedByteBudget: 4,
+      decodeImage: (_, ready) {
+        decodes++;
+        ready(_image());
+      },
+    );
+    final source = _image();
+    final first = Uint8List.fromList([1]);
+    final second = Uint8List.fromList([2]);
+    cache.prime(first, source);
+    cache.prime(second, source);
+    source.dispose();
+    final primed = cache.get(first)!;
+    expect(primed.debugDisposed, isFalse);
+    expect(cache.get(second), isNull);
+    cache.load(first, () {});
+    expect(decodes, 0);
+    cache.dispose();
+    expect(primed.debugDisposed, isTrue);
+  });
+
   test('the picture budget evicts older offscreen images first', () {
     final cache = VisualImageCache(
       decodedByteBudget: 8,

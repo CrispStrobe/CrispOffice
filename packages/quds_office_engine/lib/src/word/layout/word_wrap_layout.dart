@@ -3,7 +3,19 @@ part of 'word_layout.dart';
 /// One available horizontal interval at the requested line's page position.
 typedef _WrapBand = ({double left, double width, double y});
 
-/// Exclude already anchored frames from subsequent body flow on this page.
+bool _wrapsPicture(OfficeVisual? visual) =>
+    visual != null &&
+    visual.isPicture &&
+    switch (visual.picture.wrap) {
+      PictureWrap.square || PictureWrap.tight || PictureWrap.through => true,
+      _ => false,
+    };
+
+bool _excludesWordText(LaidOutBox box) =>
+    (box.frame != null && box.frame!.wrap != WmlFrameWrap.none) ||
+    _wrapsPicture(box.visual);
+
+/// Exclude already anchored frames and pictures from subsequent body flow.
 ///
 /// Square wrap uses the widest remaining interval (direction breaks ties).
 /// Top/bottom wrap excludes the whole intersected column. When no interval can
@@ -24,33 +36,36 @@ _WrapBand _frameWrapBand(
     var intervals = <({double left, double right})>[(left: left, right: right)];
     var nextBottom = double.infinity;
     for (final box in frames) {
-      final frame = box.frame;
-      if (frame == null ||
-          frame.wrap == WmlFrameWrap.none ||
-          box.width <= 0 ||
-          box.height <= 0 ||
-          box.y + box.height <= top + 0.001 ||
-          box.y >= top + height - 0.001 ||
-          box.x + box.width <= left ||
-          box.x >= right) {
+      if (!_excludesWordText(box) || box.width <= 0 || box.height <= 0) {
         continue;
       }
-      nextBottom = math.min(nextBottom, box.y + box.height);
-      if (frame.wrap == WmlFrameWrap.topBottom) {
+      final picture = box.frame == null ? box.visual?.picture : null;
+      final boxLeft = box.x - (picture?.wrapDistL ?? 0);
+      final boxRight = box.x + box.width + (picture?.wrapDistR ?? 0);
+      final boxTop = box.y - (picture?.wrapDistT ?? 0);
+      final boxBottom = box.y + box.height + (picture?.wrapDistB ?? 0);
+      if (boxBottom <= top + 0.001 ||
+          boxTop >= top + height - 0.001 ||
+          boxRight <= left ||
+          boxLeft >= right) {
+        continue;
+      }
+      nextBottom = math.min(nextBottom, boxBottom);
+      if (box.frame?.wrap == WmlFrameWrap.topBottom) {
         intervals.clear();
         continue;
       }
       final remaining = <({double left, double right})>[];
       for (final interval in intervals) {
-        if (box.x >= interval.right || box.x + box.width <= interval.left) {
+        if (boxLeft >= interval.right || boxRight <= interval.left) {
           remaining.add(interval);
           continue;
         }
-        if (box.x > interval.left) {
-          remaining.add((left: interval.left, right: box.x));
+        if (boxLeft > interval.left) {
+          remaining.add((left: interval.left, right: boxLeft));
         }
-        if (box.x + box.width < interval.right) {
-          remaining.add((left: box.x + box.width, right: interval.right));
+        if (boxRight < interval.right) {
+          remaining.add((left: boxRight, right: interval.right));
         }
       }
       intervals = remaining;

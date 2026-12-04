@@ -5677,6 +5677,7 @@ class WordEditorController extends OfficeController {
   bool insertImportedPictures(
     List<OfficeVisual> pictures, {
     WmlParagraph? after,
+    int? inlineOffset,
   }) {
     if (!canImportPictures ||
         pictures.isEmpty ||
@@ -5687,6 +5688,9 @@ class WordEditorController extends OfficeController {
     }
     final paragraph = after ?? _activeParagraph;
     if (!document.paragraphs.contains(paragraph)) return false;
+    if (inlineOffset != null) {
+      return _insertPicturesInLine(paragraph, inlineOffset, pictures);
+    }
     final slot = WordTree.flowHost(document, paragraph);
     if (slot == null) return false;
     final blocks = [for (final picture in pictures) WmlVisual(visual: picture)];
@@ -5708,6 +5712,86 @@ class WordEditorController extends OfficeController {
     relayout();
     notifyListeners();
     return true;
+  }
+
+  bool _insertPicturesInLine(
+    WmlParagraph paragraph,
+    int offset,
+    List<OfficeVisual> pictures,
+  ) {
+    final at = WmlRunEdit.normalizeRange(paragraph, offset, offset).start;
+    final props = WmlRunEdit.propsAt(paragraph, at);
+    final runs = [
+      for (final picture in pictures)
+        WmlRun(
+          text: '\uFFFC',
+          properties: props.copy(),
+          inlineVisual: WmlVisual(visual: picture),
+        ),
+    ];
+    // These runs are new and owned by this undo command. Retain the embedded
+    // image bytes so the canvas can reuse the pixels decoded during the drop.
+    final before = _cloneInlines(paragraph);
+    final previousText = paragraph.text;
+    final revisions = WordRevisions.capture(document);
+    final previous = selectedVisual;
+    final previousCaret = (caret.paragraphIndex, caret.logicalIndex);
+    var applied = false;
+    final selected = runs.first.inlineVisual!;
+    return _coalescingNotifications(() {
+      commands.commit(
+        _CallbackCommand(
+          executeFn: () {
+            if (!applied) {
+              WmlRunEdit.insertInlines(
+                paragraph,
+                at,
+                runs,
+                takeOwnership: true,
+              );
+              applied = true;
+            } else {
+              paragraph.inlines
+                ..clear()
+                ..addAll(_cloneInlinesFrom(before));
+              WmlRunEdit.insertInlines(
+                paragraph,
+                at,
+                runs,
+                takeOwnership: true,
+              );
+            }
+            WordRevisions.rebaseEdit(
+              document,
+              paragraph,
+              start: at,
+              end: at,
+              insertedLength: runs.length,
+              previousText: previousText,
+            );
+            selectedVisual = selected;
+            _pointCaretAtInlinePicture(selected);
+          },
+          undoFn: () {
+            if (runs.any(
+              (run) => identical(run.inlineVisual, selectedVisual),
+            )) {
+              selectedVisual = previous;
+            }
+            paragraph.inlines
+              ..clear()
+              ..addAll(_cloneInlinesFrom(before));
+            revisions.restore(document);
+            caret.paragraphIndex = previousCaret.$1;
+            caret.logicalIndex = previousCaret.$2;
+            caret.collapseSelection();
+          },
+        ),
+      );
+      relayout();
+      notifyListeners();
+      return true;
+    });
   }
 
   void _pasteWordVisual(OfficeVisual visual) {
@@ -7415,11 +7499,43 @@ class WordEditorController extends OfficeController {
       selectedFrame = null;
       editingFrame = false;
       selectedEquation = null;
+      _pointCaretAtInlinePicture(visual);
       caret.collapseSelection();
     } else {
       pictureCropMode = false;
     }
     notifyListeners();
+  }
+
+  ({WmlParagraph paragraph, WmlRun run, int offset, int index})?
+  _inlinePictureHost(WmlVisual picture) {
+    for (final (index, paragraph) in _paragraphs.indexed) {
+      var offset = 0;
+      for (final inline in paragraph.inlines) {
+        if (inline is WmlRun) {
+          if (identical(inline.inlineVisual, picture)) {
+            return (
+              paragraph: paragraph,
+              run: inline,
+              offset: offset,
+              index: index,
+            );
+          }
+          offset += inline.text.length;
+        } else if (inline is WmlBreak) {
+          offset++;
+        }
+      }
+    }
+    return null;
+  }
+
+  void _pointCaretAtInlinePicture(WmlVisual picture) {
+    final host = _inlinePictureHost(picture);
+    if (host == null) return;
+    caret.paragraphIndex = host.index;
+    caret.logicalIndex = host.offset;
+    caret.collapseSelection();
   }
 
   /// selectFrame API.
@@ -7481,6 +7597,7 @@ class WordEditorController extends OfficeController {
     if (visual == null || !config.allowsMutation) {
       return;
     }
+    if (visual.isPicture && visual.picture.wrap == PictureWrap.inline) return;
     visual.offsetX = (visual.offsetX + dx).clamp(-40, 720);
     visual.offsetY = (visual.offsetY + dy).clamp(-40, 900);
     relayout();
@@ -8994,6 +9111,98 @@ class WordEditorController extends OfficeController {
     );
     relayout();
     notifyListeners();
+  }
+
+  /// Applies Word picture wrapping, moving the picture between the paragraph
+  /// run and the floating drawing model when its anchor type changes.
+  void setSelectedPictureWrap(PictureWrap wrap) {
+    final picture = selectedVisual;
+    if (picture == null ||
+        !picture.visual.isPicture ||
+        !config.allowsMutation) {
+      return;
+    }
+    final previous = picture.visual.picture.wrap;
+    final slot = WordTree.locate(document, picture);
+    final inlineHost = slot == null ? _inlinePictureHost(picture) : null;
+    final previousCaret = (caret.paragraphIndex, caret.logicalIndex);
+    void Function()? changeAnchor;
+    void Function()? restoreAnchor;
+    if (wrap == PictureWrap.inline && slot != null) {
+      final paragraph = WmlParagraph(
+        inlines: [WmlRun(text: '\uFFFC', inlineVisual: picture)],
+      );
+      changeAnchor = () {
+        slot.parent[slot.index] = paragraph;
+        _pointCaretAtInlinePicture(picture);
+      };
+      restoreAnchor = () => slot.parent[slot.index] = picture;
+    } else if (wrap != PictureWrap.inline && inlineHost != null) {
+      final paragraph = inlineHost.paragraph;
+      final paragraphSlot = WordTree.locate(document, paragraph);
+      // Auxiliary stories need their own anchor representation.
+      if (paragraphSlot == null) return;
+      final index = paragraph.inlines.indexOf(inlineHost.run);
+      final revisions = WordRevisions.capture(document);
+      changeAnchor = () {
+        WordRevisions.rebaseEdit(
+          document,
+          paragraph,
+          start: inlineHost.offset,
+          end: inlineHost.offset + inlineHost.run.text.length,
+          insertedLength: 0,
+        );
+        paragraph.inlines.removeAt(index);
+        paragraphSlot.parent.insert(paragraphSlot.index + 1, picture);
+        caret.paragraphIndex = inlineHost.index;
+        caret.logicalIndex = inlineHost.offset;
+        caret.collapseSelection();
+      };
+      restoreAnchor = () {
+        paragraphSlot.parent.remove(picture);
+        paragraph.inlines.insert(index, inlineHost.run);
+        revisions.restore(document);
+      };
+    }
+    if (previous == wrap && changeAnchor == null) return;
+    final visual = picture.visual;
+    final previousOffset = (visual.offsetX, visual.offsetY);
+    final toPagePosition =
+        (wrap == PictureWrap.behind || wrap == PictureWrap.inFront) &&
+        previous != PictureWrap.behind &&
+        previous != PictureWrap.inFront;
+    final box = toPagePosition
+        ? documentLaidOut.pages
+              .expand((page) => page.frames)
+              .where((item) => identical(item.visual, visual))
+              .firstOrNull
+        : null;
+    final offset = box == null ? previousOffset : (box.x, box.y);
+    _coalescingNotifications(() {
+      commands.commit(
+        _CallbackCommand(
+          executeFn: () {
+            visual.picture.wrap = wrap;
+            visual.offsetX = offset.$1;
+            visual.offsetY = offset.$2;
+            changeAnchor?.call();
+            selectedVisual = picture;
+          },
+          undoFn: () {
+            visual.picture.wrap = previous;
+            visual.offsetX = previousOffset.$1;
+            visual.offsetY = previousOffset.$2;
+            restoreAnchor?.call();
+            caret.paragraphIndex = previousCaret.$1;
+            caret.logicalIndex = previousCaret.$2;
+            caret.collapseSelection();
+            selectedVisual = picture;
+          },
+        ),
+      );
+      relayout();
+      notifyListeners();
+    });
   }
 
   /// mutateSelectedVisual API.

@@ -78,6 +78,7 @@ import 'studio_zotero.dart';
 import 'studio_plural.dart';
 import 'studio_pdf_archive.dart';
 import 'studio_pdf_archive_dialog.dart';
+import 'studio_picture_wrap.dart';
 import 'studio_print_dialog.dart';
 
 part 'suite_workspace_settings.dart';
@@ -10005,7 +10006,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ),
       );
       if (output == null || !mounted) return;
-      if (printing) {
+      if (printing && app == SuiteApp.word && !kIsWeb && Platform.isMacOS) {
+        await const MethodChannel(
+          'com.crispoffice/document_print',
+        ).invokeMethod<bool>('printPdf', {'pdf': output.bytes, 'name': title});
+      } else if (printing) {
         await Printing.layoutPdf(
           onLayout: (_) => output.bytes,
           name: title,
@@ -12913,7 +12918,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 _wordCommentsPane(dark),
               if (_selectedOfficeVisual != null &&
                   !(_app == SuiteApp.powerpoint && _slides.isPresenting))
-                _visualPane(dark),
+                _visualPane(dark, math.min(260, constraints.maxWidth * 0.4)),
               if (_app == SuiteApp.powerpoint &&
                   _showAnimPane &&
                   !_slides.isPresenting)
@@ -13095,8 +13100,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     desktop.DropItemFile file,
     Future<Uint8List?> Function(String) read,
   ) async {
+    // Finder can grant immediate read access. Only resolve a bookmark if that
+    // grant is missing, avoiding a platform-channel round trip on direct drops.
+    final direct = await read(file.path);
+    if (direct != null) return direct;
     final bookmark = file.extraAppleBookmark;
-    if (bookmark == null || bookmark.isEmpty) return read(file.path);
+    if (bookmark == null || bookmark.isEmpty) return null;
     final drop = desktop.DesktopDrop.instance;
     var accessed = false;
     try {
@@ -13369,6 +13378,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     }
   }
 
+  void _setPictureWrap(PictureWrap wrap) {
+    if (_app == SuiteApp.word) {
+      _word.setSelectedPictureWrap(wrap);
+    } else {
+      _mutateVisual((visual) => visual.picture.wrap = wrap);
+    }
+  }
+
   void _deleteSelectedVisual() {
     switch (_app) {
       case SuiteApp.word:
@@ -13480,7 +13497,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               Icons.wrap_text,
               _t('Wrap', StudioStrings.de('Wrap'), 'التفاف'),
               _canMutate
-                  ? () => _mutateVisual((OfficeVisual v) => v.cycleWrap())
+                  ? () => _setPictureWrap(
+                      PictureWrap.values[(visual.picture.wrap.index + 1) %
+                          PictureWrap.values.length],
+                    )
                   : null,
             ),
             _cmd(
@@ -13696,7 +13716,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     });
   }
 
-  Widget _visualPane(bool dark) {
+  Widget _visualPane(bool dark, double width) {
     final OfficeVisual? visual = _selectedOfficeVisual;
     if (visual == null) {
       return const SizedBox.shrink();
@@ -13704,7 +13724,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     return Material(
       color: dark ? const Color(0xFF242424) : const Color(0xFFF3F3F3),
       child: SizedBox(
-        width: 260,
+        width: width,
         child: ListView(
           padding: const EdgeInsets.only(bottom: 12),
           children: <Widget>[
@@ -13734,6 +13754,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               ),
             ),
             if (visual.isPicture) ...<Widget>[
+              _visualFact(
+                _t('Alt text', StudioStrings.de('Alt text'), 'نص بديل'),
+                visual.picture.altDescription.isEmpty
+                    ? visual.title
+                    : visual.picture.altDescription,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: StudioPictureWrap(
+                  value: visual.picture.wrap,
+                  language: _language,
+                  onChanged: _canMutate ? _setPictureWrap : null,
+                ),
+              ),
               _visualSlider(
                 _t('Rotation', StudioStrings.de('Rotation'), 'دوران'),
                 visual.picture.rotationDeg,
@@ -13804,38 +13838,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                     vis.picture.borderColor = '2B579A';
                   }
                 }),
-              ),
-              _visualFact(
-                _t('Text wrap', StudioStrings.de('Text wrap'), 'التفاف النص'),
-                _wrapLabel(visual.picture.wrap),
-              ),
-              _visualFact(
-                _t('Alt text', StudioStrings.de('Alt text'), 'نص بديل'),
-                visual.picture.altDescription.isEmpty
-                    ? visual.title
-                    : visual.picture.altDescription,
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Wrap(
-                  spacing: 4,
-                  children: <Widget>[
-                    for (final PictureWrap wrap in PictureWrap.values)
-                      ChoiceChip(
-                        label: Text(
-                          _wrapLabel(wrap),
-                          style: const TextStyle(fontSize: 10),
-                        ),
-                        selected: visual.picture.wrap == wrap,
-                        onSelected: _canMutate
-                            ? (_) => _mutateVisual(
-                                (OfficeVisual v) => v.picture.wrap = wrap,
-                              )
-                            : null,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                  ],
-                ),
               ),
             ] else ...<Widget>[
               SwitchListTile(
@@ -14057,29 +14059,6 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ],
       ),
     );
-  }
-
-  String _wrapLabel(PictureWrap wrap) {
-    if (_arabic) {
-      return switch (wrap) {
-        PictureWrap.inline => 'ضمن السطر',
-        PictureWrap.square => 'مربع',
-        PictureWrap.tight => 'ضيق',
-        PictureWrap.through => 'خلال',
-        PictureWrap.topAndBottom => 'أعلى وأسفل',
-        PictureWrap.behind => 'خلف النص',
-        PictureWrap.inFront => 'أمام النص',
-      };
-    }
-    return switch (wrap) {
-      PictureWrap.inline => 'In line',
-      PictureWrap.square => 'Square',
-      PictureWrap.tight => 'Tight',
-      PictureWrap.through => 'Through',
-      PictureWrap.topAndBottom => 'Top and bottom',
-      PictureWrap.behind => 'Behind',
-      PictureWrap.inFront => 'In front',
-    };
   }
 
   Widget _animationPane(bool dark) {

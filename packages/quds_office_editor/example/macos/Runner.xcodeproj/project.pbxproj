@@ -32,6 +32,7 @@
 		7C1A0B2E2F00000100A1B2C4 /* MailOcrProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A0B2D2F00000100A1B2C4 /* MailOcrProcess.swift */; };
 		7C1A0B2E2F00000100A1B2C5 /* PdfArchiveRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A0B2D2F00000100A1B2C5 /* PdfArchiveRenderer.swift */; };
 		7C1A0B2E2F00000100A1B2E7 /* PdfSignatureVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A0B2D2F00000100A1B2E7 /* PdfSignatureVerifier.swift */; };
+		7C1A0B2E2F00000100A1B2E8 /* StudioDocumentPrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C1A0B2D2F00000100A1B2E8 /* StudioDocumentPrint.swift */; };
 		4BC9E946904EF2F80D93EAB8 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C29948AAC366B38C07CC3483 /* Pods_RunnerTests.framework */; };
 /* End PBXBuildFile section */
 
@@ -82,6 +83,7 @@
 		7C1A0B2D2F00000100A1B2C4 /* MailOcrProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailOcrProcess.swift; sourceTree = "<group>"; };
 		7C1A0B2D2F00000100A1B2C5 /* PdfArchiveRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfArchiveRenderer.swift; sourceTree = "<group>"; };
 		7C1A0B2D2F00000100A1B2E7 /* PdfSignatureVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfSignatureVerifier.swift; sourceTree = "<group>"; };
+		7C1A0B2D2F00000100A1B2E8 /* StudioDocumentPrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDocumentPrint.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
 		33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Flutter-Generated.xcconfig"; path = "ephemeral/Flutter-Generated.xcconfig"; sourceTree = "<group>"; };
@@ -189,6 +191,7 @@
 				7C1A0B2D2F00000100A1B2C4 /* MailOcrProcess.swift */,
 				7C1A0B2D2F00000100A1B2C5 /* PdfArchiveRenderer.swift */,
 				7C1A0B2D2F00000100A1B2E7 /* PdfSignatureVerifier.swift */,
+				7C1A0B2D2F00000100A1B2E8 /* StudioDocumentPrint.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -455,6 +458,7 @@
 				7C1A0B2E2F00000100A1B2C4 /* MailOcrProcess.swift in Sources */,
 				7C1A0B2E2F00000100A1B2C5 /* PdfArchiveRenderer.swift in Sources */,
 				7C1A0B2E2F00000100A1B2E7 /* PdfSignatureVerifier.swift in Sources */,
+				7C1A0B2E2F00000100A1B2E8 /* StudioDocumentPrint.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

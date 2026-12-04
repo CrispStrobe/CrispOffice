@@ -69,10 +69,107 @@ Future<void> _until(WidgetTester tester, bool Function() condition) async {
   expect(condition(), isTrue);
 }
 
-bool _printEnabled(WidgetTester tester) =>
-    tester.widget<FilledButton>(_action('Print')).onPressed != null;
+bool _printEnabled(WidgetTester tester) => tester
+    .widgetList<FilledButton>(_action('Print'))
+    .any((button) => button.onPressed != null);
 
 void main() {
+  testWidgets('Word print shows concrete document default values', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1240, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: WmlPageSize.letter().landscape,
+          margins: WmlPageMargins.narrow,
+          blocks: [
+            WmlParagraph(inlines: [WmlRun(text: 'Word print settings')]),
+          ],
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StudioPrintDialog(
+          source: StudioPrintSource(
+            document: document,
+            fonts: const OfficeFontSet(),
+            title: 'Word fixture',
+          ),
+          printing: true,
+          t: (en, _, _) => en,
+        ),
+      ),
+    );
+    await _until(tester, () => _printEnabled(tester));
+    expect(find.text('US Letter · 279.4 × 215.9 mm'), findsOneWidget);
+    expect(find.text('Landscape'), findsOneWidget);
+    expect(find.text('12.7 mm on each side'), findsOneWidget);
+    expect(find.text('Actual size (100%)'), findsOneWidget);
+    expect(find.text('Document settings'), findsNothing);
+  });
+
+  testWidgets('Word prints all pages even with the preview on page two', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1240, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            for (var index = 1; index <= 3; index++)
+              WmlParagraph(
+                inlines: [WmlRun(text: 'Word page $index')],
+                properties: WmlParagraphProps(pageBreakBefore: index > 1),
+              ),
+          ],
+        ),
+      ],
+    );
+    StudioPrintResult? delivered;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                delivered = await showDialog<StudioPrintResult>(
+                  context: context,
+                  builder: (_) => StudioPrintDialog(
+                    source: StudioPrintSource(
+                      document: document,
+                      fonts: const OfficeFontSet(),
+                      title: 'Three pages',
+                    ),
+                    printing: true,
+                    t: (en, _, _) => en,
+                  ),
+                );
+              },
+              child: const Text('Open Word print'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open Word print'));
+    await _until(tester, () => _printEnabled(tester));
+    expect(find.text('Page 1 of 3'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next page'));
+    await _until(tester, () => _printEnabled(tester));
+    expect(find.text('Page 2 of 3'), findsOneWidget);
+    await tester.tap(_action('Print'));
+    await _until(tester, () => delivered != null);
+    final output = PdfFile.open(delivered!.bytes);
+    expect(output.pageCount, 3);
+    for (var index = 1; index <= 3; index++) {
+      expect(PdfExtract.documentText(output), contains('Word page $index'));
+    }
+  });
+
   testWidgets(
     'restricted print validates the range, lets a job stop, and retries',
     (tester) async {

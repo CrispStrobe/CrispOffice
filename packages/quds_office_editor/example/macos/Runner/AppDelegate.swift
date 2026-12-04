@@ -15,6 +15,47 @@ class AppDelegate: FlutterAppDelegate {
   private var pdfSignatureChannel: FlutterMethodChannel?
   private let pdfSignatureQueue = DispatchQueue(label: "com.crispoffice.pdf-signatures", qos: .utility)
 
+  private var documentPrintChannel: FlutterMethodChannel?
+  private var activeDocumentPrint: NSPrintOperation?
+  private var documentPrintResult: FlutterResult?
+
+  func registerDocumentPrintChannel(binaryMessenger: FlutterBinaryMessenger, window: NSWindow) {
+    guard documentPrintChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/document_print", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self, weak window] call, result in
+      guard call.method == "printPdf" else { return result(FlutterMethodNotImplemented) }
+      guard let self, let window, self.activeDocumentPrint == nil,
+            let args = call.arguments as? [String: Any],
+            let bytes = (args["pdf"] as? FlutterStandardTypedData)?.data,
+            let operation = StudioDocumentPrint.operation(
+              pdf: bytes, name: args["name"] as? String ?? "CrispOffice"
+            ) else {
+        return result(FlutterError(code: "printUnavailable", message: nil, details: nil))
+      }
+      operation.printInfo.jobDisposition = .spool
+      operation.printInfo.dictionary().removeObject(forKey: NSPrintInfo.AttributeKey.jobSavingURL)
+      operation.showsPrintPanel = true
+      self.activeDocumentPrint = operation
+      self.documentPrintResult = result
+      operation.runModal(
+        for: window, delegate: self,
+        didRun: #selector(self.documentPrintFinished(_:success:contextInfo:)),
+        contextInfo: nil)
+    }
+    documentPrintChannel = channel
+  }
+
+  @objc private func documentPrintFinished(
+    _ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeRawPointer?
+  ) {
+    guard activeDocumentPrint === operation else { return }
+    let result = documentPrintResult
+    documentPrintResult = nil
+    activeDocumentPrint = nil
+    result?(success)
+  }
+
   func registerPdfSignatureChannel(binaryMessenger: FlutterBinaryMessenger) {
     guard pdfSignatureChannel == nil else { return }
     let channel = FlutterMethodChannel(

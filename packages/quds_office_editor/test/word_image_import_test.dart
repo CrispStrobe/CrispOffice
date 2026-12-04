@@ -174,7 +174,10 @@ void main() {
     await tester.runAsync(
       () => importFiles(center, [(read) => read(file.path)]),
     );
-    expect(controller.document.visuals, hasLength(1));
+    expect(controller.document.inlineVisuals, hasLength(1));
+    final imported = controller.document.inlineVisuals.single;
+    expect(controller.selectedVisual, same(imported));
+    expect(controller.document.paragraphs.single.text, '\uFFFC');
     controller.undo();
     expect(controller.document.visuals, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());

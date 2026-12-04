@@ -418,10 +418,9 @@ class _QudsWordEditorState extends State<QudsWordEditor>
     final document = controller.document;
     final revision = controller.contentRevision;
     final render = _canvasKey.currentContext?.findRenderObject();
-    final paragraph = render is RenderWordCanvas
-        ? render.bodyParagraphAt(position)
-        : null;
-    if (paragraph == null) return;
+    if (render is! RenderWordCanvas) return;
+    final target = render.pictureDropPosition(position);
+    if (target == null) return;
     bool current() =>
         mounted &&
         identical(controller, _c) &&
@@ -442,7 +441,19 @@ class _QudsWordEditorState extends State<QudsWordEditor>
           continue;
         }
         size += bytes.length;
-        final picture = await WordImageImport.normalize(bytes);
+        final picture = await WordImageImport.normalize(
+          bytes,
+          onDecoded: (encoded, image) {
+            if (encoded.length <= WordImageImport.maxBatchBytes - embedded &&
+                current() &&
+                identical(
+                  _canvasKey.currentContext?.findRenderObject(),
+                  render,
+                )) {
+              render.primeDroppedPicture(encoded, image);
+            }
+          },
+        );
         if (!current()) return;
         if (picture == null) continue;
         final outputSize = picture.imageBytes!.length;
@@ -451,7 +462,11 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         pictures.add(picture);
       }
       if (pictures.isEmpty ||
-          !controller.insertImportedPictures(pictures, after: paragraph)) {
+          !controller.insertImportedPictures(
+            pictures,
+            after: target.paragraph,
+            inlineOffset: target.offset,
+          )) {
         widget.onImageDropRejected?.call();
         return;
       }

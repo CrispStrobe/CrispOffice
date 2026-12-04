@@ -48,6 +48,22 @@ class VisualImageCache {
     return image;
   }
 
+  /// Keep an already decoded picture without initiating another codec job.
+  /// The original handle remains owned by the caller.
+  void prime(Uint8List bytes, ui.Image image) {
+    final decodedSize = _decodedSize(image);
+    final budget = decodedByteBudget;
+    if (_disposed ||
+        _ready.containsKey(bytes) ||
+        _loading.contains(bytes) ||
+        (budget != null && decodedSize > budget - _decodedBytes)) {
+      return;
+    }
+    _failed.remove(bytes);
+    _ready[bytes] = image.clone();
+    _decodedBytes += decodedSize;
+  }
+
   /// Release offscreen images after painting. All images drawn in the current
   /// frame stay resident even if a large page temporarily exceeds the budget.
   void endFrame() {
