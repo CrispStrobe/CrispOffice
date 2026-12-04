@@ -1457,9 +1457,22 @@ abstract final class OfficePdfExport {
         firstRowStyle != null &&
         book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
         book.styles?.sizeAt(firstRowStyle) == 14;
-    final lightTables = _lightTablePrintRanges(
-      book.package,
-      sheet.sourcePartUri,
+    final tables = _printTables(book.package, sheet.sourcePartUri);
+    final mediumTables = tables.where((table) => table.medium).toList();
+    final themeColors = book.styles?.themeColors ?? const <String>[];
+    final mediumAccent = SmlStyleSheet.resolveColor(
+      theme: '4',
+      themeColors: themeColors,
+    );
+    final mediumStripe = SmlStyleSheet.resolveColor(
+      theme: '4',
+      tint: '0.8',
+      themeColors: themeColors,
+    );
+    final mediumRule = SmlStyleSheet.resolveColor(
+      theme: '4',
+      tint: '0.4',
+      themeColors: themeColors,
     );
     final printCheckboxes = SheetPrintCheckbox.read(
       book.package,
@@ -1575,8 +1588,13 @@ abstract final class OfficePdfExport {
           ),
         );
       }
-      for (final (table, _) in lightTables) {
-        include(table.minCol, table.minRow, table.maxCol, table.maxRow);
+      for (final table in tables) {
+        include(
+          table.range.minCol,
+          table.range.minRow,
+          table.range.maxCol,
+          table.range.maxRow,
+        );
       }
       for (final merge in sheet.merges) {
         // A merge across an entire axis paints within the occupied extent.
@@ -2040,15 +2058,31 @@ abstract final class OfficePdfExport {
       return layout?.customFormat == true ? layout?.styleIndex : null;
     }
 
-    String baseCellFill(int row, SmlCell? cell) {
-      if (cell != null) return cell.fillRgb;
+    String baseCellFill(int col, int row, SmlCell? cell) {
       final style = inheritedRowStyle(sheet.rows[row]);
-      return style == null ? '' : book.styles?.fillAt(style) ?? '';
+      final explicit =
+          cell?.fillRgb ??
+          (style == null ? '' : book.styles?.fillAt(style) ?? '');
+      if (explicit.isNotEmpty) return explicit;
+      for (final table in mediumTables) {
+        final range = table.range;
+        if (row < range.minRow ||
+            row > range.maxRow ||
+            col < range.minCol ||
+            col > range.maxCol) {
+          continue;
+        }
+        final offset = row - range.minRow;
+        if (table.hasHeader && offset == 0) return mediumAccent;
+        final bodyOffset = offset - (table.hasHeader ? 1 : 0);
+        if (table.stripeRows && bodyOffset.isEven) return mediumStripe;
+      }
+      return '';
     }
 
     String cellFill(int col, int row, SmlCell? cell) =>
         conditionalFormats.resolve(SmlCellRef(col, row)).fillRgb ??
-        baseCellFill(row, cell);
+        baseCellFill(col, row, cell);
 
     bool blocksOverflow(int col, int row, String sourceFill) {
       final neighbor = sheet.rows[row]?.cells[col];
@@ -4645,8 +4679,8 @@ abstract final class OfficePdfExport {
         final anchor = sheet.cellOrNull(merge.origin);
         if (anchor != null && hasInk(anchor)) mark(merge.c1, merge.r1);
       }
-      for (final (table, _) in lightTables) {
-        mark(table.maxCol, table.maxRow);
+      for (final table in tables) {
+        mark(table.range.maxCol, table.range.maxRow);
       }
       for (final shape in printShapes) {
         mark(
@@ -5205,7 +5239,9 @@ abstract final class OfficePdfExport {
         final overflowBoundaries = <int, Set<int>>{};
 
         void paintTableRules(int firstRow, int lastRow, double originY) {
-          for (final (table, hasHeader) in lightTables) {
+          for (final style in tables) {
+            final table = style.range;
+            final hasHeader = style.hasHeader;
             final leftColumn = math.max(firstCol, table.minCol);
             final rightColumn = math.min(lastCol, table.maxCol);
             // A horizontal rule ending at the preceding band leaves one
@@ -5224,6 +5260,50 @@ abstract final class OfficePdfExport {
                     colX(edgeColumn) + colWAt(edgeColumn),
                   );
             if (x >= endX) continue;
+            if (style.medium) {
+              if (continuesRule) continue;
+              var y = originY;
+              double? firstEdge;
+              final bottomEdge = pageH - bottom;
+              for (
+                var row = firstRow;
+                row <= math.min(lastRow, table.maxRow);
+                row++
+              ) {
+                final height = rowHAt(row);
+                if (height <= 0) continue;
+                if (row >= table.minRow && y < bottomEdge) {
+                  firstEdge ??= y;
+                  sink.canvas.fillRect(x, y, endX - x, scale, mediumRule);
+                }
+                y += height;
+              }
+              if (firstEdge == null) continue;
+              final endY = math.min(y + scale, bottomEdge);
+              if (y < bottomEdge) {
+                sink.canvas.fillRect(x, y, endX - x, endY - y, mediumRule);
+              }
+              final nativeInset = useGridOrigin ? scale : 0.0;
+              if (leftColumn == table.minCol) {
+                sink.canvas.fillRect(
+                  rtl ? endX - scale + nativeInset : x - nativeInset,
+                  firstEdge,
+                  scale,
+                  endY - firstEdge,
+                  mediumRule,
+                );
+              }
+              if (rightColumn == table.maxCol) {
+                sink.canvas.fillRect(
+                  rtl ? x - nativeInset : endX - scale + nativeInset,
+                  firstEdge,
+                  scale,
+                  endY - firstEdge,
+                  mediumRule,
+                );
+              }
+              continue;
+            }
             for (final (row, below) in [
               (table.minRow, false),
               // The header closes with a rule on horizontal continuations.
@@ -5443,7 +5523,8 @@ abstract final class OfficePdfExport {
                   spanW,
                   spanH,
                   stored,
-                  conditional.fillRgb ?? baseCellFill(anchorRow, stored),
+                  conditional.fillRgb ??
+                      baseCellFill(anchor, anchorRow, stored),
                   hideGridLeft: coveredGridBoundaries.contains(anchor),
                   hideGridRight: coveredGridBoundaries.contains(
                     (merge?.c1 ?? c) + 1,
@@ -7877,13 +7958,12 @@ abstract final class OfficePdfExport {
 
   static final _invalidSheetUrlCharacter = RegExp(r'[\x00-\x20\x7f\\]');
 
-  static List<(SmlRange, bool)> _lightTablePrintRanges(
-    OpcPackage? package,
-    String? sheetUri,
-  ) {
+  static List<({SmlRange range, bool hasHeader, bool medium, bool stripeRows})>
+  _printTables(OpcPackage? package, String? sheetUri) {
     if (package == null || sheetUri == null) return const [];
     final relationships = package.relationshipsFor(sheetUri);
-    final ranges = <(SmlRange, bool)>[];
+    final ranges =
+        <({SmlRange range, bool hasHeader, bool medium, bool stripeRows})>[];
     for (final link in relationships.byType('${OfficeNamespaces.r}/table')) {
       if (link.targetMode != RelationshipTargetMode.internal) continue;
       final part = package.getPart(relationships.resolve(link));
@@ -7894,8 +7974,9 @@ abstract final class OfficePdfExport {
         namespaceUri: OfficeNamespaces.x,
       );
       final reference = table?.getAttribute('ref');
+      final name = style?.getAttribute('name');
       if (reference == null ||
-          style?.getAttribute('name') != 'TableStyleLight1') {
+          (name != 'TableStyleLight1' && name != 'TableStyleMedium2')) {
         continue;
       }
       try {
@@ -7904,7 +7985,13 @@ abstract final class OfficePdfExport {
             range.minRow >= 0 &&
             range.maxCol < SmlWorksheet.excelColumnCount &&
             range.maxRow < SmlWorksheet.excelRowCount) {
-          ranges.add((range, table?.getAttribute('headerRowCount') != '0'));
+          final stripes = style?.getAttribute('showRowStripes');
+          ranges.add((
+            range: range,
+            hasHeader: table?.getAttribute('headerRowCount') != '0',
+            medium: name == 'TableStyleMedium2',
+            stripeRows: stripes == '1' || stripes == 'true',
+          ));
         }
       } on FormatException {
         // Ignore the rule of an optional table with an invalid range.

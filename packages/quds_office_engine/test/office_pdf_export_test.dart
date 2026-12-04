@@ -8277,11 +8277,12 @@ void main() {
     );
   });
 
-  test('the native Light 1 table prints top and bottom rules', () {
-    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
-      ..pageSetup = SmlPageSetup();
-    sheet.cellA1('A1').value = 'Header';
-    sheet.cellA1('A2').value = 'Data';
+  SmlWorkbook workbookWithPrintTable(
+    SmlWorksheet sheet, {
+    required String range,
+    required String style,
+    bool stripeRows = false,
+  }) {
     final package = OpcPackage.openBytes(
       SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
     );
@@ -8291,9 +8292,9 @@ void main() {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml',
     );
     table.writeText('''
-<table xmlns="${OfficeNamespaces.x}" id="1" name="Table1" displayName="Table1" ref="A1:B2">
+<table xmlns="${OfficeNamespaces.x}" id="1" name="Table1" displayName="Table1" ref="$range">
   <tableColumns count="2"><tableColumn id="1" name="Header"/><tableColumn id="2" name="Other"/></tableColumns>
-  <tableStyleInfo name="TableStyleLight1"/>
+  <tableStyleInfo name="$style" showRowStripes="${stripeRows ? 1 : 0}"/>
 </table>''');
     final link = package
         .relationshipsFor(sheetUri)
@@ -8307,7 +8308,19 @@ void main() {
 <tableParts count="1"><tablePart xmlns:r="${OfficeNamespaces.r}" r:id="${link.id}"/></tableParts>
 </worksheet>'''),
     );
-    final book = SheetDeserializer().readBytes(package.save());
+    return SheetDeserializer().readBytes(package.save());
+  }
+
+  test('the native Light 1 table prints top and bottom rules', () {
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('A2').value = 'Data';
+    final book = workbookWithPrintTable(
+      sheet,
+      range: 'A1:B2',
+      style: 'TableStyleLight1',
+    );
     final commands = _inflated(OfficePrint.workbook(book)).join();
     final rules = RegExp(r'^[\d.]+ [\d.]+ [\d.]+ 1 re\nf$', multiLine: true);
     expect(rules.allMatches(commands), hasLength(2));
@@ -8318,6 +8331,36 @@ void main() {
     final oversized = _inflated(OfficePrint.workbook(book)).join();
     expect(oversized, matches(r'51 0 536 [\d.]+ re\nW n'));
     expect(oversized, matches(r'51 [\d.]+ 544\.274 1 re\nf'));
+  });
+
+  test('native Medium 2 table prints banding and honors cell shading', () {
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('B1').value = 'Other';
+    sheet.cellA1('A4')
+      ..value = 'Manual shade'
+      ..fillRgb = 'FFF2CC';
+    sheet.cellA1('B4').value = 'Data';
+
+    for (final stripes in [true, false]) {
+      final workbook = workbookWithPrintTable(
+        sheet,
+        range: 'A1:B4',
+        style: 'TableStyleMedium2',
+        stripeRows: stripes,
+      );
+      final fills = PdfFile.open(
+        OfficePrint.workbook(workbook),
+      ).displayList(0).ops.whereType<PdfFillPath>();
+      expect(fills.where((op) => op.color == 0xff4f81bd), hasLength(2));
+      expect(fills.where((op) => op.color == 0xff95b3d7), hasLength(7));
+      expect(
+        fills.where((op) => op.color == 0xffdce6f1),
+        hasLength(stripes ? 3 : 0),
+      );
+      expect(fills.where((op) => op.color == 0xfffff2cc), hasLength(1));
+    }
   });
 
   test(
