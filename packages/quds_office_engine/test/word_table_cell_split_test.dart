@@ -138,57 +138,67 @@ void main() {
     expect(WordTable.supportsGridAddressing(table), isTrue);
   });
 
-  test('splitting from a continuation creates parallel vertical merges', () {
-    final origin = _cell('Keep', 90, merge: WmlVMerge.restart)
-      ..fillColor = 'DDEEFF'
-      ..gridSpan = 2;
-    final stored = _cell('Stored continuation', 90, merge: WmlVMerge.cont)
-      ..gridSpan = 2;
-    final upper = _cell('Upper', 75);
-    final lower = _cell('Lower', 75);
-    final table = WmlTable(
-      grid: [30, 60, 75],
-      rows: [
-        WmlTableRow(cells: [origin, upper], height: 45, heightIsExact: true),
-        WmlTableRow(cells: [stored, lower], height: 45, heightIsExact: true),
-      ],
-    );
-    expect(WordTable.canConfigureCellSplit(table, 1, 0), isTrue);
-    WordTable.splitCell(table, 1, 0);
-    expect(table.grid, [30, 15, 45, 75]);
-    expect(table.rows.map((row) => row.cells.map((cell) => cell.gridSpan)), [
-      [2, 1, 1],
-      [2, 1, 1],
-    ]);
-    expect(table.rows.map((row) => row.cells.map((cell) => cell.vMerge)), [
-      [WmlVMerge.restart, WmlVMerge.restart, WmlVMerge.none],
-      [WmlVMerge.cont, WmlVMerge.cont, WmlVMerge.none],
-    ]);
-    expect(table.rows.first.cells.first, same(origin));
-    expect(table.rows.last.cells.first, same(stored));
-    expect(table.rows.first.cells.last, same(upper));
-    expect(table.rows.last.cells.last, same(lower));
-    expect(table.rows.first.cells[1].fillColor, 'DDEEFF');
-    final document = WmlDocument(
-      sections: [
-        WmlSection(blocks: [table]),
-      ],
-    );
-    final reopened = WordDeserializer().readBytes(
-      WordSerializer().writeBytes(document),
-    );
-    final result = reopened.sections.single.blocks.whereType<WmlTable>().single;
-    expect(WordTable.supportsGridAddressing(result), isTrue);
-    expect(
-      WordTree.paragraphs(result.rows.first.cells.first.blocks).single.text,
-      'Keep',
-    );
-    expect(
-      WordTree.paragraphs(result.rows.last.cells.first.blocks).single.text,
-      'Stored continuation',
-    );
-    expect(result.rows.last.cells[1].vMerge, WmlVMerge.cont);
-  });
+  test(
+    'splitting from a continuation creates parallel vertical merges',
+    () async {
+      final origin = _cell('Keep', 90, merge: WmlVMerge.restart)
+        ..fillColor = 'DDEEFF'
+        ..gridSpan = 2;
+      final stored = _cell('Stored continuation', 90, merge: WmlVMerge.cont)
+        ..gridSpan = 2;
+      final upper = _cell('Upper', 75);
+      final lower = _cell('Lower', 75);
+      final table = WmlTable(
+        grid: [30, 60, 75],
+        rows: [
+          WmlTableRow(cells: [origin, upper], height: 45, heightIsExact: true),
+          WmlTableRow(cells: [stored, lower], height: 45, heightIsExact: true),
+        ],
+      );
+      expect(WordTable.canConfigureCellSplit(table, 1, 0), isTrue);
+      WordTable.splitCell(table, 1, 0);
+      expect(table.grid, [30, 15, 45, 75]);
+      expect(table.rows.map((row) => row.cells.map((cell) => cell.gridSpan)), [
+        [2, 1, 1],
+        [2, 1, 1],
+      ]);
+      expect(table.rows.map((row) => row.cells.map((cell) => cell.vMerge)), [
+        [WmlVMerge.restart, WmlVMerge.restart, WmlVMerge.none],
+        [WmlVMerge.cont, WmlVMerge.cont, WmlVMerge.none],
+      ]);
+      expect(table.rows.first.cells.first, same(origin));
+      expect(table.rows.last.cells.first, same(stored));
+      expect(table.rows.first.cells.last, same(upper));
+      expect(table.rows.last.cells.last, same(lower));
+      expect(table.rows.first.cells[1].fillColor, 'DDEEFF');
+      final document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      final formats = [
+        WordDeserializer().readBytes(WordSerializer().writeBytes(document)),
+        await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        ),
+      ];
+      for (final reopened in formats) {
+        final result = reopened.sections.single.blocks
+            .whereType<WmlTable>()
+            .single;
+        expect(WordTable.supportsGridAddressing(result), isTrue);
+        expect(
+          WordTree.paragraphs(result.rows.first.cells.first.blocks).single.text,
+          'Keep',
+        );
+        expect(
+          WordTree.paragraphs(result.rows.last.cells.first.blocks).single.text,
+          'Stored continuation',
+        );
+        expect(result.rows.last.cells[1].vMerge, WmlVMerge.cont);
+      }
+    },
+  );
 
   test('a vertical-only split reuses rows and honors authored heights', () {
     final origin = _cell('Long', 90, merge: WmlVMerge.restart)
