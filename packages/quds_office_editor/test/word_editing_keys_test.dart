@@ -220,6 +220,56 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('the moved paragraph mark owns the end caret and typing', (
+    tester,
+  ) async {
+    final document = WmlDocument.empty(text: 'Before')
+      ..sourceSplitPageBreakAndParagraphMark = true;
+    document.paragraphs.single.inlines.add(WmlBreak(WmlBreakType.page));
+    final word = WordEditorController(document: document);
+    addTearDown(word.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QudsWordEditor(controller: word, enableLiveProofing: false),
+      ),
+    );
+    await tester.pump();
+    expect(word.documentLaidOut.pages, hasLength(2));
+    final canvas = tester.renderObject<RenderWordCanvas>(
+      find.byType(WordCanvas),
+    );
+    final mark = word.documentLaidOut.pages[1].lines.single;
+    final point = Offset(mark.x, mark.y + mark.height / 2);
+    word.caret.logicalIndex = 'Before'.length;
+    // With only page 1 visible, the anchor belongs to the offscreen mark
+    // and clamps to the bottom of the viewport.
+    final initial = canvas.contextHitForCaret()!;
+    expect(
+      canvas.globalToLocal(initial.globalPosition).dy,
+      canvas.size.height - 1,
+    );
+    canvas.viewport.pan(Offset(0, canvas.windowForPagePoint(1, point).dy - 80));
+    await tester.pump();
+    await tester.tapAt(
+      canvas.localToGlobal(canvas.windowForPagePoint(1, point)),
+    );
+    expect(word.caret.logicalIndex, 'Before'.length);
+    expect(word.caret.paragraphIndex, 0);
+    expect(word.caret.isOnLine(mark, lastOfParagraph: true), isTrue);
+    word.insertText('After');
+    await tester.pump();
+    expect(word.documentLaidOut.pages.map((page) => page.lines.single.text), [
+      'Before',
+      'After',
+    ]);
+    word.undo();
+    expect(
+      word.documentLaidOut.pages[1].lines.single.emptyCaretOffset,
+      'Before'.length,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('formatting marks paint empty paragraphs without editing', (
     tester,
   ) async {

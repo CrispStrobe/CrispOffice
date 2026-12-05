@@ -2380,23 +2380,24 @@ class RenderWordCanvas extends RenderBox
       return null;
     }
 
+    final bodyStory = story == null && !_editingHeaderFooter;
     LaidOutPage? caretPage;
     LaidOutLine? caretLine;
     Offset? anchor;
     var nearestDistance = double.infinity;
     for (final (:pageIndex, :line) in _contextLines(
       paragraphIndex,
-      useBodyLineIndex:
-          useBodyLineIndex && story == null && !_editingHeaderFooter,
+      useBodyLineIndex: useBodyLineIndex && bodyStory,
     )) {
       if (line.pageIndex != pageIndex ||
           line.paragraphIndex != paragraphIndex ||
           !identical(line.sourceParagraph, paragraph) ||
           !_caretIsOnLine(
             line,
-            lastOfParagraph:
-                line.glyphs.isEmpty ||
-                CaretEngine.logicalSpan(line).max == textLength,
+            lastOfParagraph: bodyStory
+                ? _isLastParagraphLine(laidOut.pages[pageIndex], line)
+                : line.glyphs.isEmpty ||
+                      CaretEngine.logicalSpan(line).max == textLength,
           )) {
         continue;
       }
@@ -3847,7 +3848,7 @@ class RenderWordCanvas extends RenderBox
     if (line.glyphs.isEmpty) {
       final String text = line.overlayText ?? '';
       if (text.isEmpty || line.width <= 0) {
-        return 0;
+        return line.emptyCaretOffset ?? 0;
       }
       final painter = _overlayPainter(line);
       final page = line.pageIndex >= 0 && line.pageIndex < laidOut.pages.length

@@ -1794,7 +1794,9 @@ class WordLayoutEngine {
         (!identical(previousState.owner, _incrementalOwner) ||
             !identical(previousState.document, document) ||
             previousState.noSpaceRaiseLower !=
-                document.sourceNoSpaceRaiseLower)) {
+                document.sourceNoSpaceRaiseLower ||
+            previousState.splitPageBreakAndParagraphMark !=
+                document.sourceSplitPageBreakAndParagraphMark)) {
       // Pages of another engine or another document cannot be reused.
       // A rejected incremental attempt must not keep earlier sections from a
       // different engine's font or measurement environment in its fallback.
@@ -2086,6 +2088,8 @@ class WordLayoutEngine {
         !identical(old.owner, _incrementalOwner) ||
         !identical(old.document, document) ||
         old.noSpaceRaiseLower != document.sourceNoSpaceRaiseLower ||
+        old.splitPageBreakAndParagraphMark !=
+            document.sourceSplitPageBreakAndParagraphMark ||
         old.sections.length != document.sections.length ||
         (document.footnotes.isNotEmpty || document.endnotes.isNotEmpty) !=
             (old.notes != null)) {
@@ -2601,8 +2605,16 @@ class WordLayoutEngine {
               (inline) =>
                   inline is WmlBreak && inline.type == WmlBreakType.page,
             )) {
-              flow.flushPage();
-              adjacentParagraph = null;
+              final mark = _layoutAfterTrailingPageBreak(
+                block,
+                flow,
+                paragraphIndex,
+              );
+              flow.y = mark.y;
+              flow.pageIndex = mark.pageIndex;
+              adjacentParagraph = flow.hasContent
+                  ? _afterParagraph(block.properties)
+                  : null;
               paragraphIndex++;
               break;
             }
@@ -2951,6 +2963,31 @@ class WordLayoutEngine {
     return grid;
   }
 
+  ({double y, int pageIndex}) _layoutAfterTrailingPageBreak(
+    WmlParagraph paragraph,
+    _Flow flow,
+    int paragraphIndex,
+  ) {
+    flow.flushPage();
+    if (_layoutDoc?.sourceSplitPageBreakAndParagraphMark != true) {
+      return (y: flow.y, pageIndex: flow.pageIndex);
+    }
+    return _layoutParagraph(
+      paragraph,
+      flow.section,
+      flow.pages,
+      flow.current,
+      flow.currentFrames,
+      flow.pageIndex,
+      flow.y,
+      paragraphIndex,
+      originX: flow.originX,
+      maxWidthOverride: flow.colWidth,
+      flow: flow,
+      movedParagraphMark: true,
+    );
+  }
+
   ({double y, int pageIndex}) _layoutParagraph(
     WmlParagraph paragraph,
     WmlSection section,
@@ -2971,22 +3008,28 @@ class WordLayoutEngine {
     bool measureBody = false,
     bool wrapText = true,
     bool fitText = false,
+    bool movedParagraphMark = false,
     void Function(double)? onIntrinsicWidth,
   }) {
     wrapText = wrapText && !fitText;
-    if (!measureBody && !_breakCacheReadable) {
+    if (!movedParagraphMark && !measureBody && !_breakCacheReadable) {
       // Dirty blocks and full layouts cannot retain breaks from an earlier
       // version of this paragraph. Clear before any empty or frame-wrapping
       // path, which may produce no replacement cache entry; otherwise a later
       // clean layout could resurrect those stale glyphs after the flow moves.
       _breakCache[paragraph] = null;
     }
-    final WmlRunProps runProps = paragraph.inlines.isEmpty
+    final paragraphText = paragraph.text;
+    final WmlRunProps runProps = movedParagraphMark || paragraph.inlines.isEmpty
         ? paragraph.properties.importedParagraphMark ??
-              WmlRunEdit.propsAt(paragraph, 0)
+              WmlRunEdit.propsAt(
+                paragraph,
+                movedParagraphMark ? paragraphText.length : 0,
+              )
         : WmlRunEdit.propsAt(paragraph, 0);
     final double fontSize = runProps.fontSizePoints;
-    final String text = paragraph.text;
+    final text = movedParagraphMark ? '' : paragraphText;
+    final isContinuationMark = movedParagraphMark && paragraphText.isNotEmpty;
     final firstRune = text.runes.firstOrNull;
     final int firstCodePoint = firstRune == null || firstRune == 0x09
         ? 0x20
@@ -3005,7 +3048,9 @@ class WordLayoutEngine {
     final String? listLabel = paragraph.properties.listLabel;
     final double hanging = paragraph.properties.indent.hanging;
     final double indentLeft = paragraph.properties.indent.left;
-    final double firstLineShift = hanging > 0
+    final double firstLineShift = isContinuationMark
+        ? 0
+        : hanging > 0
         ? (listLabel == null && paragraph.properties.bidiBaseLevel != 1
               ? -hanging
               : 0)
@@ -3033,16 +3078,20 @@ class WordLayoutEngine {
       section.pageSize.width,
     );
     // Empty paragraphs are a full blank line in Word. A tab is content.
-    if (text.isEmpty &&
-        listLabel == null &&
-        !paragraph.properties.pageNumberField &&
-        paragraph.properties.noteId == null) {
+    if (movedParagraphMark ||
+        (text.isEmpty &&
+            listLabel == null &&
+            !paragraph.properties.pageNumberField &&
+            paragraph.properties.noteId == null)) {
       if (onIntrinsicWidth != null) {
         onIntrinsicWidth(0);
         return (y: y, pageIndex: pageIndex);
       }
-      if (!measureBody) _breakCache[paragraph] = null;
-      final lineExtent = paragraph.properties.spacingBefore + lineHeight;
+      if (!movedParagraphMark && !measureBody) _breakCache[paragraph] = null;
+      final spacingBefore = isContinuationMark
+          ? 0.0
+          : paragraph.properties.spacingBefore;
+      final lineExtent = spacingBefore + lineHeight;
       final gap = lineExtent + paragraph.properties.spacingAfter;
       // A blank paragraph owns a caret line and can itself cross a page.
       var top = y;
@@ -3068,16 +3117,16 @@ class WordLayoutEngine {
         LaidOutLine(
           glyphs: const [],
           x: x,
-          y: top + paragraph.properties.spacingBefore,
+          y: top + spacingBefore,
           width: 0,
           height: lineHeight,
           pageIndex: page,
           justification: paragraph.properties.justification,
           paragraphIndex: paragraphIndex,
-          isParagraphStart: true,
-          sourceText: text,
+          isParagraphStart: !isContinuationMark,
+          sourceText: paragraphText,
           sourceParagraph: paragraph,
-          emptyCaretOffset: 0,
+          emptyCaretOffset: movedParagraphMark ? paragraphText.length : 0,
           boxX: start,
           boxWidth: firstLineWidth,
         ),
@@ -3129,6 +3178,10 @@ class WordLayoutEngine {
       }
     }
     final pageBreaks = inlinePageBreaks ?? const <int>[];
+    final trailingPageBreak = pageBreaks.lastOrNull == text.length;
+    final movesMark =
+        trailingPageBreak &&
+        _layoutDoc?.sourceSplitPageBreakAndParagraphMark == true;
     var nextPageBreak = 0;
     if (pageBreaks.firstOrNull == 0) {
       flow!.flushPage();
@@ -3515,6 +3568,9 @@ class WordLayoutEngine {
     final faceMetrics = <(WmlRunProps, int), FontMetrics?>{};
     final lineMetrics = <BrokenLine, ({double ascent, double height})>{};
     final lastTextOffset = text.trimRight().length;
+    final marker = movesMark
+        ? null
+        : paragraph.properties.importedParagraphMark;
     ({double ascent, double height}) metricsOn(BrokenLine line) =>
         lineMetrics.putIfAbsent(line, () {
           var ascent = 0.0;
@@ -3567,7 +3623,6 @@ class WordLayoutEngine {
           }
           // The paragraph mark is an unpainted final-line participant. Its
           // effective font comes from defaults/styles/direct mark properties.
-          final marker = paragraph.properties.importedParagraphMark;
           if (marker != null && line.logicalEnd >= lastTextOffset) {
             include(marker, firstCodePoint);
           }
@@ -4047,9 +4102,8 @@ class WordLayoutEngine {
       wrappedOffset = nextOffset;
     }
     finishFragment();
-    if (pageBreaks.lastOrNull == text.length) {
-      flow!.flushPage();
-      return (y: flow.y, pageIndex: flow.pageIndex);
+    if (trailingPageBreak) {
+      return _layoutAfterTrailingPageBreak(paragraph, flow!, paragraphIndex);
     }
     return (y: cursorY + paragraph.properties.spacingAfter, pageIndex: idx);
   }

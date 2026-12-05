@@ -5421,6 +5421,8 @@ class WordDeserializer {
       ..defaultTabStop = settings.defaultTabStop
       ..fieldNumberSeparators = settings.fieldNumberSeparators
       ..sourceNoSpaceRaiseLower = settings.noSpaceRaiseLower
+      ..sourceSplitPageBreakAndParagraphMark =
+          settings.splitPageBreakAndParagraphMark
       ..trackRevisions = settings.tracking
       ..restrictEditing = settings.protection
       ..restrictMode = settings.restrictMode
