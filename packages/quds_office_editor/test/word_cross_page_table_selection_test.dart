@@ -136,7 +136,7 @@ Future<List<int>> _samples(
 }
 
 void main() {
-  testWidgets('a click in the next column edits the continued table', (
+  testWidgets('an imported ODT table stays editable in the next column', (
     tester,
   ) async {
     final controller = _invoice(rows: 5);
@@ -145,7 +145,9 @@ void main() {
       ..columnCount = 2
       ..columnSpace = 24
       ..pageSize = const WmlPageSize(width: 472, height: 176);
-    controller.relayout();
+    final odt = OdtDocumentWriter.writeBytes(controller.document);
+    await tester.runAsync(() => controller.loadBytesAsync(odt));
+    expect(controller.document.sections.single.columnCount, 2);
     final canvas = await _mount(tester, controller, GlobalKey());
     final page = canvas.laidOut.pages.single;
     final target = page.lines.singleWhere((line) => line.text == 'A4');
@@ -163,7 +165,11 @@ void main() {
         _table(controller).rows[4].cells.first.blocks.single as WmlParagraph;
     final offset = controller.caret.logicalIndex;
     controller.insertText('!');
-    expect(paragraph.text, 'A4'.replaceRange(offset, offset, '!'));
+    final edited = 'A4'.replaceRange(offset, offset, '!');
+    expect(paragraph.text, edited);
+    final reopened = WordDeserializer().readBytes(controller.saveBytes());
+    expect(reopened.sections.single.columnCount, 2);
+    expect(reopened.paragraphs.elementAt(12).text, edited);
     controller.undo();
     expect(
       _table(

@@ -34,6 +34,49 @@ final class OdtReaderNoteConfiguration {
       : WordNoteNumbering.formatLabel(start + ordinal - 1, nativeFormat);
 }
 
+typedef _OdtExplicitColumn = ({int width, double start, double end});
+
+/// Equal-width columns in an ODT text section.
+final class OdtSectionColumns {
+  OdtSectionColumns._(this.count, this._gap, this._explicit);
+
+  final int count;
+  final double _gap;
+  final List<_OdtExplicitColumn> _explicit;
+
+  double gapFor(double width) {
+    var gap = _gap;
+    if (_explicit.isNotEmpty) {
+      // LibreOffice stores integer relative widths and rounds the absolute
+      // indents on export. Check the physical widths at the actual page size.
+      const tolerance = 0.1;
+      final total = _explicit.fold(0, (sum, column) => sum + column.width);
+      var gaps = 0.0;
+      for (var index = 1; index < count; index++) {
+        gaps += _explicit[index - 1].end + _explicit[index].start;
+      }
+      gap = gaps / (count - 1);
+      final usable = (width - gap * (count - 1)) / count;
+      if (_explicit.first.start > tolerance || _explicit.last.end > tolerance) {
+        throw UnsupportedError('ODT columns have outer indents.');
+      }
+      for (final (index, column) in _explicit.indexed) {
+        final actual = width * column.width / total - column.start - column.end;
+        if ((actual - usable).abs() > tolerance ||
+            (index > 0 &&
+                (_explicit[index - 1].end + column.start - gap).abs() >
+                    tolerance)) {
+          throw UnsupportedError('Unequal ODT section columns.');
+        }
+      }
+    }
+    if ((width - gap * (count - 1)) / count < 12) {
+      throw const FormatException('ODT section columns are too narrow.');
+    }
+    return gap;
+  }
+}
+
 /// Resolves the bounded style subset supported by the rich ODT reader.
 ///
 /// Formatting is flattened into model properties, without creating dangling
@@ -865,15 +908,12 @@ final class OdtReaderStyles {
     }
   }
 
-  /// Qualifies a native bibliography's section wrapper before flattening it.
-  ///
-  /// LibreOffice assigns even an ordinary Zotero TextSection an automatic
-  /// section style. Only effective properties with no nested-region layout or
-  /// protection effect are admitted. Page geometry is not a substitute for
-  /// section-local margins, columns, background or note configuration.
-  void validateBibliographySection(String? styleName) {
+  XmlElement? _sectionColumnsElement(
+    String? styleName, {
+    required bool bibliography,
+  }) {
     if (styleName != null && styleName.isEmpty) {
-      throw const FormatException('Empty ODT bibliography section style.');
+      throw const FormatException('Empty ODT section style.');
     }
     final values = <String, String>{};
     XmlElement? columns;
@@ -886,9 +926,7 @@ final class OdtReaderStyles {
       _mergeProperties(values, properties);
       for (final child in properties.childElements) {
         if (child.namespaceUri != _style || child.localName != 'columns') {
-          throw UnsupportedError(
-            'Unsupported ODT bibliography section content.',
-          );
+          throw UnsupportedError('Unsupported ODT section content.');
         }
       }
       final ownColumns = _singleChild(properties, _style, 'columns');
@@ -900,26 +938,93 @@ final class OdtReaderStyles {
       if (value != null && _boolean(value)) {
         // ODF 1.3 20.265: editable means EditInReadonly, not IsProtected.
         // Neither an editing exception nor actual protection is represented.
-        throw UnsupportedError(
-          'Active ODT bibliography section setting: $name',
-        );
+        throw UnsupportedError('Active ODT section setting: $name');
       }
     }
     for (final name in ['margin-left', 'margin-right']) {
       final value = take(_fo, name);
       if (value != null && lengthPoints(value, allowNegative: true) != 0) {
-        throw UnsupportedError(
-          'ODT bibliography section margins are not supported.',
-        );
+        throw UnsupportedError('ODT section margins are not supported.');
       }
     }
     final background = take(_fo, 'background-color');
     if (background != null && background != 'transparent') {
-      throw UnsupportedError(
-        'ODT bibliography section backgrounds are not supported.',
-      );
+      throw UnsupportedError('ODT section backgrounds are not supported.');
     }
-    _requireEmpty(values, 'bibliography section');
+    if (!bibliography) {
+      // Layout may reflow the final column. Validate the ODF Boolean even
+      // though Word's continuous-section model does not carry the option.
+      final balance = take(odfTextNamespace, 'dont-balance-text-columns');
+      if (balance != null) _boolean(balance);
+      final writingMode = take(_style, 'writing-mode');
+      if (writingMode != null &&
+          !{'lr-tb', 'lr', 'page'}.contains(writingMode)) {
+        throw UnsupportedError('Unsupported ODT section column direction.');
+      }
+    }
+    _requireEmpty(values, 'section');
+    return columns;
+  }
+
+  /// Resolves column geometry for an ordinary, unprotected body section.
+  OdtSectionColumns sectionColumns(String? styleName) {
+    final columns = _sectionColumnsElement(styleName, bibliography: false);
+    if (columns == null) {
+      throw UnsupportedError('ODT text section has no column layout.');
+    }
+    _checkAttributes(columns, {
+      _fo: {'column-count', 'column-gap'},
+    });
+    final count = int.tryParse(_attr(columns, _fo, 'column-count') ?? '');
+    if (count == null || count < 2 || count > 16) {
+      throw UnsupportedError('ODT text sections require 2 to 16 columns.');
+    }
+    final rawGap = _attr(columns, _fo, 'column-gap');
+    final gap = rawGap == null ? 0.0 : lengthPoints(rawGap);
+    final explicit = <_OdtExplicitColumn>[];
+    for (final column in columns.childElements) {
+      if (explicit.length >= count) {
+        throw const FormatException('ODT section column count does not match.');
+      }
+      if (column.namespaceUri != _style ||
+          column.localName != 'column' ||
+          column.childElements.isNotEmpty ||
+          column.text.trim().isNotEmpty) {
+        throw UnsupportedError('Unsupported ODT section column content.');
+      }
+      _checkAttributes(column, {
+        _style: {'rel-width'},
+        _fo: {'start-indent', 'end-indent'},
+      });
+      final relative = _attr(column, _style, 'rel-width')?.trim() ?? '';
+      final match = RegExp(r'^([0-9]+)\*$').firstMatch(relative);
+      final width = match == null ? null : int.tryParse(match[1]!);
+      if (width == null || width < 1 || width > 1000000000) {
+        throw const FormatException('Invalid ODT relative column width.');
+      }
+      final start = _attr(column, _fo, 'start-indent');
+      final end = _attr(column, _fo, 'end-indent');
+      explicit.add((
+        width: width,
+        start: start == null ? 0 : lengthPoints(start),
+        end: end == null ? 0 : lengthPoints(end),
+      ));
+    }
+    if (explicit.isNotEmpty && explicit.length != count) {
+      throw const FormatException('ODT section column count does not match.');
+    }
+    return OdtSectionColumns._(count, gap, explicit);
+  }
+
+  /// Qualifies a native bibliography's section wrapper before flattening it.
+  ///
+  /// LibreOffice assigns even an ordinary Zotero TextSection an automatic
+  /// section style. Only effective properties with no nested-region layout or
+  /// protection effect are admitted. Page geometry is not a substitute for
+  /// section-local margins, columns, background or note configuration.
+  void validateBibliographySection(String? styleName) {
+    final columns = _sectionColumnsElement(styleName, bibliography: true);
+
     if (columns == null) return;
     _checkAttributes(columns, {
       _fo: {'column-count', 'column-gap'},

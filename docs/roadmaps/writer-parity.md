@@ -248,10 +248,33 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   and in LibreOffice Writer 26.8.2.2. Both engines split the DOCX control
   after line three. LibreOffice split the ODT control after line two.
   LibreOffice clipped overflow in the vertical-merge fixture in both formats.
-  CrispOffice's own ODT importer still rejects multi-column text sections.
+  The ODT and DOCX copies reopen in CrispOffice with all seven lines and
+  each merged-cell fragment in its intended column.
 - Set `CRISP_WRITER_COLUMN_ROW_FIXTURE` to an absolute output prefix for
   `test/word_table_remaining_page_split_test.dart`. Check the generated PDF
   positions with `tool/office-validation/test_writer_table_structure_live.py --column-row`.
+
+### D1 equal-width ODT section columns
+
+- Writer opens plain body sections with equal text columns and a uniform
+  gap. This includes LibreOffice's explicit relative widths and per-column
+  indents when they resolve to equal widths on the source page. Full-width
+  blocks before and after the region retain their order and use continuous
+  section transitions. Saving as DOCX and re-exporting ODT retain the
+  supported column geometry and paragraph column breaks.
+- Landscape exports declare their orientation. An empty background-image
+  reset from LibreOffice preserves the table cell's solid fill on import.
+  Protected, hidden, linked and nested column sections, unequal columns
+  and custom separator rules remain outside this import path. Native
+  column balancing is open and can change the split point between editors.
+  [ODF 1.3 column geometry](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column)
+- LibreOffice Writer 26.8.2.2 resaved the two-column invoice as ODT, and
+  CrispOffice reopened all seven lines on one page. To repeat, generate
+  the control above, resave it as ODT in a separate directory, and pass
+  the result as `CRISP_WRITER_COLUMNS_RESAVED` when running
+  `test/odt_section_column_import_test.dart`. The editor regression opens an
+  ODT through the normal loader, edits a cell in the second column, then
+  verifies undo and DOCX save and reopen.
 
 ### T2 cell selection across pages
 
