@@ -449,11 +449,14 @@ class FormulaParser {
           'FLOOR.MATH',
           'FLOOR.PRECISE',
           'GESTEP',
+          'GROWTH',
           'HEX2BIN',
           'HEX2OCT',
           'HLOOKUP',
           'INDEX',
           'IPMT',
+          'LINEST',
+          'LOGEST',
           'LOOKUP',
           'MATCH',
           'NETWORKDAYS.INTL',
@@ -479,6 +482,7 @@ class FormulaParser {
           'TEXTSPLIT',
           'TOCOL',
           'TOROW',
+          'TREND',
           'TRIMRANGE',
           'UNIQUE',
           'VALUETOTEXT',
@@ -492,6 +496,7 @@ class FormulaParser {
           'XLOOKUP',
           'XMATCH',
           'YEARFRAC',
+          'Z.TEST',
         }.contains(function);
     if (_cur.kind != FormulaTokenKind.rparen) {
       while (true) {

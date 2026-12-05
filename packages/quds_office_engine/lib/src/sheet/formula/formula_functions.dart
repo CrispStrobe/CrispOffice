@@ -28,6 +28,7 @@ part 'formula_batch_regression.dart';
 part 'formula_batch_statistics.dart';
 part 'formula_batch_trig.dart';
 part 'formula_batch_utility.dart';
+part 'formula_batch_models.dart';
 part 'formula_batch_modern.dart';
 
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
@@ -134,6 +135,9 @@ abstract final class FormulaFunctions {
     final binding = lambdaParameterName(n);
     if (ctx.lets[binding] case final _FormulaLambda lambda) {
       return invokeLambda(lambda, args, ctx);
+    }
+    if (_BatchModels.functions.contains(n)) {
+      return _BatchModels.call(n, args, ctx);
     }
     if (_BatchModern.functions.contains(n)) {
       return _BatchModern.call(n, args, ctx);
@@ -934,6 +938,7 @@ abstract final class FormulaFunctions {
       const {
             ..._BatchArrays.functions,
             ..._BatchMatrix.spillFunctions,
+            ..._BatchModels.spillFunctions,
             ..._BatchModern.spillFunctions,
             'ANCHORARRAY',
             'FILTER',
@@ -959,6 +964,10 @@ abstract final class FormulaFunctions {
         parameter is NamedRangeNode ||
         maySpill(parameter);
     if (function == 'T.TEST') return args.skip(2).any(isArray);
+    if (function == 'Z.TEST') return args.skip(1).any(isArray);
+    if (const {'F.DIST', 'F.DIST.RT', 'F.INV'}.contains(function)) {
+      return args.any(isArray);
+    }
     if (function != 'CHISQ.TEST' &&
         _BatchHypothesis.functions.contains(function)) {
       return args.any(isArray);
