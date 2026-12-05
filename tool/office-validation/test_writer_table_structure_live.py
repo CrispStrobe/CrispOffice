@@ -225,11 +225,52 @@ def verify_cell_clipboard(prefix, soffice):
         print(f"{extension}: LibreOffice kept the pasted rectangle and its neighboring cells.")
 
 
+def verify_html_table_clipboard(source, soffice):
+    source = source.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="crisp-writer-html-table-") as directory:
+        work = Path(directory)
+        subprocess.run(
+            [
+                soffice,
+                f"-env:UserInstallation={(work / 'profile').as_uri()}",
+                "--headless",
+                "--convert-to",
+                "odt:writer8",
+                "--outdir",
+                str(work),
+                str(source),
+            ],
+            check=True,
+            timeout=120,
+        )
+        with ZipFile(work / f"{source.stem}.odt") as package:
+            root = ET.fromstring(package.read("content.xml"))
+
+    table_ns = "{" + NS["table"] + "}"
+    style_ns = "{" + NS["style"] + "}"
+    fo_ns = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}"
+    table, = root.findall(".//table:table", NS)
+    rows = [row.findall("table:table-cell", NS) for row in table.findall("table:table-row", NS)]
+    values = [["".join(cell.itertext()).strip() for cell in row] for row in rows]
+    assert values == [["Owner <&>", "Across"], ["B2", "C2"], ["", "B3", "C3"]], values
+    owner, across = rows[0]
+    assert owner.get(table_ns + "number-rows-spanned") == "2"
+    assert across.get(table_ns + "number-columns-spanned") == "2"
+    cell_styles = {
+        style.get(style_ns + "name"): style.find("style:table-cell-properties", NS)
+        for style in root.findall(".//style:style", NS)
+    }
+    props = cell_styles[owner.get(table_ns + "style-name")]
+    assert props.get(fo_ns + "background-color") == "#228844"
+    assert props.get(fo_ns + "border-bottom") == "1pt solid #000000"
+    print("LibreOffice kept the HTML cell text, merged grid, fill and bottom border.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
     parser.add_argument(
-        "prefix", type=Path, help="CRISP_WRITER_TABLE_STRUCTURE_FIXTURE path"
+        "prefix", type=Path, help="fixture output prefix, or HTML path in HTML mode"
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -238,7 +279,13 @@ def main():
     mode.add_argument(
         "--cell-clipboard", action="store_true", help="validate the Cell Clipboard fixture"
     )
+    mode.add_argument(
+        "--html-table-clipboard", action="store_true", help="validate the clipboard HTML fixture"
+    )
     args = parser.parse_args()
+    if args.html_table_clipboard:
+        verify_html_table_clipboard(args.prefix, args.soffice)
+        return
     if args.cell_layout:
         verify_selected_cell_layout(args.prefix, args.soffice)
         return

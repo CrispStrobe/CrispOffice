@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Inserted and deleted rows and columns preserve omitted edges. Cell Layout formats rectangular selections. Copy, cut and paste use the logical cell grid. Extend rich table interchange with other apps. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Inserted and deleted rows and columns preserve omitted edges. Cell Layout formats rectangular selections. Copy, cut and paste use the logical cell grid. HTML clipboard interchange carries formatted cells across apps. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -192,9 +192,11 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 ### T1 rectangular cell clipboard
 
 - Copy takes a rectangle between cells or a selected row or column band.
-  Writer carries formatted cells, omits covered slots from the text values,
-  and exports quoted TSV to the macOS clipboard. Cut clears the copied cells
-  in one undo step and preserves their grid, merge spans and appearance.
+  Writer exports a formatted HTML table and quoted TSV to the system
+  clipboard. HTML carries merged cells, widths, fills, borders, alignment,
+  padding and formatted text. A copy pasted in the same running app retains
+  the original Writer cell model. Cut clears the copied cells in one undo
+  step and preserves their grid, merge spans and appearance.
 - Paste places values at the first cell or the upper corner of the current
   selection. Rich fragments retain cell formatting on a compatible grid.
   Text-only paste uses the destination styles. A fragment that would extend
@@ -203,6 +205,10 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   when running `test/word_table_clipboard_test.dart`. The same prefix can
   be checked in LibreOffice with
   `tool/office-validation/test_writer_table_structure_live.py --cell-clipboard`.
+- Set `CRISP_WRITER_HTML_TABLE_FIXTURE` to an absolute HTML output path
+  when running `test/word_html_table_clipboard_test.dart`. Check the resulting
+  file in LibreOffice with
+  `tool/office-validation/test_writer_table_structure_live.py --html-table-clipboard`.
 
 ### T1 splitting and joining tables
 

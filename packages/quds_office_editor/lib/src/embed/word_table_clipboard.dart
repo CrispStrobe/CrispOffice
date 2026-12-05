@@ -36,22 +36,8 @@ extension _WordTableClipboardEdits on WordEditorController {
     return first == last || _isEntireDocumentSelected() ? null : range;
   }
 
-  OfficeClipboardPayload _captureTableCells(WmlTable fragment) {
-    final rows = WordTableClipboard.textRows(fragment);
-    return OfficeClipboardPayload(
-      kind: OfficeClipboardKind.richText,
-      plain: rows.map((row) => row.map(_quoteTsvField).join('\t')).join('\n'),
-      cells: [
-        for (final row in rows)
-          [
-            for (final text in row)
-              OfficeClipboardCell(value: text, text: text),
-          ],
-      ],
-      wordBlocks: [fragment],
-      wordCellRange: true,
-    );
-  }
+  OfficeClipboardPayload _captureTableCells(WmlTable fragment) =>
+      OfficeClipboardPayload.fromWordTableRange(fragment);
 
   bool _canReplaceTableCellContents(Iterable<WmlTableCell> cells) {
     if (document.trackRevisions) return false;
@@ -148,8 +134,9 @@ extension _WordTableClipboardEdits on WordEditorController {
     final replacements = Map<WmlTableCell, WmlTableCell>.identity();
     final inlineChanges = Map<WmlTableCell, List<WmlBlock>>.identity();
     if (keepAppearance) {
-      if (_containsProtectedCellBlocks([source], allowBookmarks: true))
+      if (_containsProtectedCellBlocks([source], allowBookmarks: true)) {
         return true;
+      }
       final WmlTable clone;
       try {
         WordContentControls.assertCanInsert(document, [source]);
@@ -246,12 +233,6 @@ bool _containsProtectedCellBlocks(
   return false;
 }
 
-final _quotedTsvCharacters = RegExp('[\t\r\n"]');
-
-String _quoteTsvField(String text) => _quotedTsvCharacters.hasMatch(text)
-    ? '"${text.replaceAll('"', '""')}"'
-    : text;
-
 WmlTable? _tableFromClipboardText(
   OfficeClipboardPayload payload, {
   required int maxRows,
@@ -261,8 +242,9 @@ WmlTable? _tableFromClipboardText(
   final columnLimit = math.min(maxColumns, 64);
   if (payload.hasCells &&
       (payload.cells.length > maxRows ||
-          payload.cells.any((row) => row.length > columnLimit)))
+          payload.cells.any((row) => row.length > columnLimit))) {
     return null;
+  }
   final rows = payload.hasCells
       ? [
           for (final row in payload.cells)
@@ -274,8 +256,9 @@ WmlTable? _tableFromClipboardText(
             ],
         ]
       : _readWordTsv(payload.plain, maxRows: maxRows, maxColumns: columnLimit);
-  if (rows == null || rows.isEmpty || rows.any((row) => row.isEmpty))
+  if (rows == null || rows.isEmpty || rows.any((row) => row.isEmpty)) {
     return null;
+  }
   final width = rows.map((row) => row.length).reduce(math.max);
   return WmlTable(
     grid: List.filled(width, 96.0),
