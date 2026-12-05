@@ -155,6 +155,26 @@ void main() {
     expect(eval('VDB(1000,0,5,3.5,4.5)'), closeTo(115.2, 1e-12));
   });
 
+  test('VDB shifts the switch schedule by the fractional opening period', () {
+    expect(
+      eval('VDB(1000,100,8,4.2,7.15,1.3)'),
+      closeTo(287.8317046610514, 1e-12),
+    );
+    expect(
+      eval('VDB(1000,100,7.5,4.2,4.45,2)'),
+      closeTo(18.252044993141286, 1e-11),
+    );
+    expect(
+      eval('VDB(1000,100,7,6.2,6.45,2)'),
+      closeTo(6.305287034192496, 1e-12),
+    );
+    expect(eval('VDB(1000,502,.6,.24,.54,3)'), closeTo(249, 1e-12));
+    expect(eval('VDB(1000,0,1,.47,.59,1)'), closeTo(120, 1e-12));
+    expect(eval('VDB(1000,0,1,.77,1,1.99)'), closeTo(52.9, 1e-12));
+    expect(eval('VDB(1000,1200,2.5,.68,1.28,2)'), closeTo(-120, 1e-12));
+    expect(eval('VDB(1000,1200,2.5,.26,1.65,.5,TRUE)'), 0);
+  });
+
   test('AMORLINC prorates the first period and caps final depreciation', () {
     const firstPeriod = 'DATE(2025,7,1)';
     expect(eval('AMORLINC(1000,$settlement,$firstPeriod,100,1,0.1,3)'), 100);

@@ -201,39 +201,41 @@ abstract final class _BatchSecurities {
     }
     if (start == end || cost == salvage) return 0;
     if (salvage > cost) {
-      return (cost - salvage) * (math.min(end, 1) - math.min(start, 1));
+      if (noSwitch || start >= 1) return 0;
+      return (cost - salvage) * math.min(1.0, end - start);
     }
 
-    final rate = math.min(1.0, factor / life);
+    final rate = factor / life;
     if (rate == 0) {
       return noSwitch ? 0 : (cost - salvage) * ((end - start) / life);
     }
-    if (noSwitch) return _vdbDeclining(cost, salvage, start, end, rate);
+    if (noSwitch) {
+      return _vdbDeclining(cost, salvage, start, end, math.min(1.0, rate));
+    }
 
-    final duration = end - start;
-    final midpoint = life / 2;
-    final fromMidpoint =
-        factor > 1 &&
-        start >= midpoint &&
-        start != start.floorToDouble() &&
-        midpoint != midpoint.floorToDouble();
-    final openingPeriod = fromMidpoint ? midpoint : start;
+    // Excel applies a fractional opening period before the whole periods.
+    // The remaining schedule has both its book value and its origin shifted.
+    final whole = start.floorToDouble();
+    final fractional = start - whole;
+    final shortLife = life < 1;
     final openingDepreciation = _vdbWithSwitch(
       cost,
       salvage,
-      fromMidpoint ? life + 1 : life,
-      openingPeriod,
+      life,
+      0,
+      fractional,
       rate,
+      shortLife,
       ctx,
     );
-    // The straight-line switch is evaluated on the schedule starting at the
-    // requested interval, using the book value after first-period proration.
     return _vdbWithSwitch(
       cost - openingDepreciation,
       salvage,
-      life - openingPeriod,
-      duration,
+      life - fractional,
+      whole,
+      end - fractional,
       rate,
+      shortLife,
       ctx,
     );
   }
@@ -242,21 +244,30 @@ abstract final class _BatchSecurities {
     double remaining,
     double salvage,
     double life,
-    double duration,
+    double start,
+    double end,
     double rate,
+    bool shortLife,
     FormulaContext ctx,
   ) {
     var depreciation = 0.0;
-    for (var period = 0; period < duration && remaining > salvage; period++) {
+    for (var period = 0; period < end && remaining > salvage; period++) {
       ctx.budget?.spendEvaluation();
       final balance = remaining - salvage;
-      final declining = math.min(balance, remaining * rate);
-      final straightLine = balance / (life - period);
-      if (straightLine > declining) {
-        // Once the method changes, depreciation is constant through maturity.
-        return depreciation + straightLine * (duration - period);
+      final uncapped = remaining * rate;
+      final declining = math.min(balance, uncapped);
+      final lifeLeft = life - period;
+      final straightLine = balance / lifeLeft;
+      // A capped declining charge in the final partial period stays prorated.
+      // Assets with an original life shorter than one period can switch there.
+      final cappedFinalPeriod =
+          !shortLife && lifeLeft < 1 && uncapped > balance;
+      if (straightLine > declining && !cappedFinalPeriod) {
+        return depreciation + straightLine * (end - math.max(start, period));
       }
-      depreciation += declining * math.min(1.0, duration - period);
+      if (period >= start) {
+        depreciation += declining * math.min(1.0, end - period);
+      }
       remaining -= declining;
     }
     return depreciation;
