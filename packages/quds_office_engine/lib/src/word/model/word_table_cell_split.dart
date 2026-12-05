@@ -160,34 +160,7 @@ void _applyCellSplit(WmlTable table, _CellSplitPlan plan) {
   final origin = table.rows[first].cells[plan.firstColumn];
   final template = _blankSplitCell(origin);
   final startColumn = grid.targetEdges.first;
-  for (final row in table.rows) {
-    var start = 0;
-    for (final cell in row.cells) {
-      final end = start + WordTable.spanOf(cell);
-      final newStart = grid.formerEdges[start];
-      final top = cell.topBorderSections;
-      final bottom = cell.bottomBorderSections;
-      cell.gridSpan = grid.formerEdges[end] - newStart;
-      List<WordTableBorderSection> remap(
-        List<WordTableBorderSection> sections,
-      ) {
-        if (sections.isEmpty) return sections;
-        return [
-          for (final section in sections)
-            (
-              start: grid.formerEdges[start + section.start] - newStart,
-              end: grid.formerEdges[start + section.end] - newStart,
-              border: section.border,
-            ),
-        ];
-      }
-
-      cell
-        ..topBorderSections = remap(top)
-        ..bottomBorderSections = remap(bottom);
-      start = end;
-    }
-  }
+  _refineTableRows(table.rows, grid.formerEdges);
   table.grid
     ..clear()
     ..addAll(grid.widths);
