@@ -386,6 +386,8 @@ class ChartDisplay {
     this.legendFamily,
     this.dataLabelSize,
     this.dataLabelFamily,
+    this.dataLabelColor,
+    this.dataLabelBold = false,
     this.spreadsheetPieLayout = false,
     this.categoryTitle = '',
     this.categoryTitleOverlay = false,
@@ -443,6 +445,12 @@ class ChartDisplay {
   /// Typeface of authored chart data labels.
   String? dataLabelFamily;
 
+  /// Explicit RGB color of authored pie labels.
+  String? dataLabelColor;
+
+  /// Whether authored pie labels use bold text.
+  bool dataLabelBold;
+
   /// Whether this pie uses the spreadsheet's automatic bottom legend layout.
   bool spreadsheetPieLayout;
 
@@ -490,6 +498,8 @@ class ChartDisplay {
     legendFamily: legendFamily,
     dataLabelSize: dataLabelSize,
     dataLabelFamily: dataLabelFamily,
+    dataLabelColor: dataLabelColor,
+    dataLabelBold: dataLabelBold,
     spreadsheetPieLayout: spreadsheetPieLayout,
     categoryTitle: categoryTitle,
     categoryTitleOverlay: categoryTitleOverlay,
@@ -814,8 +824,14 @@ class OfficePieLayout {
       final advance =
           bestFit ||
               chart.dataLabelSize != null ||
-              chart.dataLabelFamily != null
-          ? measure?.call(slice.label, size, false, chart.dataLabelFamily) ??
+              chart.dataLabelFamily != null ||
+              chart.dataLabelBold
+          ? measure?.call(
+                  slice.label,
+                  size,
+                  chart.dataLabelBold,
+                  chart.dataLabelFamily,
+                ) ??
                 slice.label.length * size * .5
           : slice.label.length * 4.0;
       final outside = bestFit

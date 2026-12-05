@@ -531,7 +531,7 @@ void main() {
     ]);
   });
 
-  test('XLSX pie charts keep indexed fills, percentages and bottom legend', () {
+  test('XLSX pie charts keep native point and label styles', () {
     final book = _openChart(
       '',
       cat: '',
@@ -541,7 +541,7 @@ void main() {
 <c:chart><c:plotArea><c:pieChart><c:ser>
 <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="112233"/></a:solidFill></c:spPr></c:dPt>
 <c:dLbls><c:txPr><a:bodyPr/><a:lstStyle/><a:p>
-<a:pPr><a:defRPr sz="1000"><a:latin typeface="Calibri"/></a:defRPr></a:pPr>
+<a:pPr><a:defRPr sz="1000" b="1"><a:solidFill><a:srgbClr val="1246ae"/></a:solidFill><a:latin typeface="Calibri"/></a:defRPr></a:pPr>
 </a:p></c:txPr><c:dLblPos val="bestFit"/><c:showPercent val="1"/></c:dLbls>
 <c:cat><c:strLit><c:pt idx="0"><c:v>Retail</c:v></c:pt><c:pt idx="1"><c:v>Parts</c:v></c:pt></c:strLit></c:cat>
 <c:val><c:numLit><c:pt idx="0"><c:v>25</c:v></c:pt><c:pt idx="1"><c:v>75</c:v></c:pt></c:numLit></c:val>
@@ -554,6 +554,8 @@ void main() {
     final visual = reopened.firstSheet.drawings.single.visual;
     expect(visual.chart.dataLabelSize, 10);
     expect(visual.chart.dataLabelFamily, 'Calibri');
+    expect(visual.chart.dataLabelColor, '1246AE');
+    expect(visual.chart.dataLabelBold, isTrue);
     expect(visual.chart.spreadsheetPieLayout, isTrue);
     final layout = OfficePieLayout(visual, 300, 200);
     expect(layout.slices.map((slice) => slice.label), ['25%', '75%']);
@@ -577,6 +579,29 @@ void main() {
     ].join();
     expect(content, contains('25%'));
     expect(content, contains('75%'));
+    final labelText = [
+      for (var i = 0; i < pdf.pageCount; i++)
+        ...pdf
+            .displayList(i)
+            .ops
+            .whereType<PdfDrawText>()
+            .where((op) => op.color == 0xff1246ae),
+    ].map((op) => op.text).join();
+    expect(labelText, contains('25%'));
+    expect(labelText, contains('75%'));
+
+    // Editing the chart regenerates its DrawingML rather than copying the
+    // original chart part.
+    visual.title = 'Revised chart';
+    final rebuilt = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(reopened),
+    );
+    final rebuiltVisual = rebuilt.firstSheet.drawings.single.visual;
+    expect(rebuiltVisual.title, 'Revised chart');
+    expect(rebuiltVisual.chart.dataLabelSize, 10);
+    expect(rebuiltVisual.chart.dataLabelFamily, 'Calibri');
+    expect(rebuiltVisual.chart.dataLabelColor, '1246AE');
+    expect(rebuiltVisual.chart.dataLabelBold, isTrue);
   });
 
   test(

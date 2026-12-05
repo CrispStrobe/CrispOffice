@@ -469,8 +469,25 @@ abstract final class DrawingmlCharts {
                 (kind == ChartKind.pie || kind == ChartKind.donut))
         ? 1
         : 0;
+    final pieLabelSize = view.dataLabelSize;
+    final pieLabelFamily = view.dataLabelFamily;
+    final pieLabelColor = view.dataLabelColor;
+    final pieLabelProperties =
+        (kind == ChartKind.pie || kind == ChartKind.donut) &&
+            (pieLabelSize != null ||
+                pieLabelFamily != null ||
+                pieLabelColor != null ||
+                view.dataLabelBold)
+        ? '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr>'
+              '<a:defRPr'
+              '${pieLabelSize == null ? '' : ' sz="${(pieLabelSize * 100).round()}"'}'
+              '${view.dataLabelBold ? ' b="1"' : ''}>'
+              '${pieLabelColor == null ? '' : '<a:solidFill><a:srgbClr val="${OfficeMarkup.srgb(pieLabelColor)}"/></a:solidFill>'}'
+              '${pieLabelFamily == null ? '' : '<a:latin typeface="${OfficeMarkup.escape(pieLabelFamily)}"/>'}'
+              '</a:defRPr></a:pPr></a:p></c:txPr>'
+        : '';
     final String dLbls =
-        '<c:dLbls>${view.spreadsheetPieLayout ? '<c:dLblPos val="bestFit"/>' : ''}'
+        '<c:dLbls>$pieLabelProperties${view.spreadsheetPieLayout ? '<c:dLblPos val="bestFit"/>' : ''}'
         '<c:showLegendKey val="0"/><c:showVal val="$showVal"/>'
         '<c:showCatName val="0"/><c:showSerName val="0"/>'
         '<c:showPercent val="$showPct"/><c:showBubbleSize val="0"/>'

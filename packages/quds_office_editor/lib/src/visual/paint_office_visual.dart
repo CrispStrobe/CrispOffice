@@ -701,6 +701,11 @@ abstract final class PaintOfficeVisual {
         label.text,
         fontSize: visual.chart.dataLabelSize ?? 9,
         fontFamily: visual.chart.dataLabelFamily ?? fontFamily,
+        color: _hex(
+          visual.chart.dataLabelColor ??
+              (visual.chart.spreadsheetPieLayout ? '000000' : '222222'),
+        ),
+        bold: visual.chart.dataLabelBold,
       );
     }
     for (final entry in layout.legend) {

@@ -1148,6 +1148,16 @@ abstract final class SheetDrawingIo {
     visual.chart.dataLabelFamily = labelStyle
         ?.firstChild('latin')
         ?.getAttribute('typeface');
+    final labelColor = labelStyle
+        ?.firstChild('solidFill')
+        ?.firstChild('srgbClr')
+        ?.getAttribute('val');
+    if (labelColor != null &&
+        RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(labelColor)) {
+      visual.chart.dataLabelColor = labelColor.toUpperCase();
+    }
+    final labelBold = labelStyle?.getAttribute('b');
+    visual.chart.dataLabelBold = labelBold == '1' || labelBold == 'true';
     final legend = chart?.firstChild('legend');
     final overlay = legend?.firstChild('overlay')?.getAttribute('val');
     visual.chart.spreadsheetPieLayout =
