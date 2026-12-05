@@ -229,7 +229,13 @@ abstract final class _BatchCalendar {
       if (serial == 0) return (year: 1900, month: 1, day: 0, lastDay: false);
       if (serial == 60) return (year: 1900, month: 2, day: 29, lastDay: true);
     }
-    final date = FormulaFunctions._date(serial, use1904)!;
+    // A computed previous coupon can precede the workbook's epoch.
+    final epoch = use1904
+        ? FormulaFunctions._serialEpoch1904
+        : FormulaFunctions._serialEpoch;
+    final date = serial < 0
+        ? epoch.add(Duration(days: serial))
+        : FormulaFunctions._date(serial, use1904)!;
     final lastDay =
         DateTime.utc(date.year, date.month + 1, 0).day == date.day &&
         (use1904 || serial != 59);
