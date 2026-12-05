@@ -5942,16 +5942,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.table_rows,
             _t('Delete row', StudioStrings.de('Delete row'), 'حذف صف'),
-            canEditRows && table.rows.length > 1
-                ? () => _word.deleteTableRow()
-                : null,
+            canEditRows ? _word.deleteTableRow : null,
           ),
           _cmd(
             Icons.view_column,
             _t('Delete column', StudioStrings.de('Delete column'), 'حذف عمود'),
-            canEditColumns && WordTable.columnCount(table) > 1
-                ? () => _word.deleteTableColumn()
-                : null,
+            canEditColumns ? _word.deleteTableColumn : null,
           ),
           _cmd(
             Icons.call_merge,
