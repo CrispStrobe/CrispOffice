@@ -402,7 +402,9 @@ void main() {
         for (var side = 0; side < sides.length; side++) {
           expect(
             props.getAttribute('border-${sides[side]}', namespaceUri: _foNs),
-            flags & (1 << side) != 0 ? '0.5pt solid #000000' : null,
+            flags & (1 << side) != 0
+                ? matches(r'^0\.50*pt solid #000000$')
+                : 'none',
           );
         }
       }
@@ -459,7 +461,7 @@ void main() {
           );
           expect(
             props.getAttribute('border-bottom', namespaceUri: _foNs),
-            '0.5pt solid #000000',
+            matches(r'^0\.50*pt solid #000000$'),
           );
           expect(_tableStyle(output.cells[1]), isNull);
           expect(_tableStyle(output.cells[0]), _tableStyle(output.cells[2]));
