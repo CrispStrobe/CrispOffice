@@ -236,6 +236,7 @@ void main() {
       input('D1', '=FILTER({TRUE;FALSE;TRUE},{TRUE;FALSE;TRUE})');
       input('G1', '=TEXTBEFORE("Missing"," :",,,, "TEXTSPLIT(")');
       input('H1', '=TEXTJOIN("|",TRUE,D1#)');
+      input('H2', '=IFNA(NA(),0)');
       input('J1', '=FILTER({1;2},{FALSE;FALSE})');
       input('K4', 'occupied');
       input('J4', '=TEXTSPLIT("left,right",",")');
@@ -252,6 +253,7 @@ void main() {
       expect(worksheet, contains('_xlfn.TEXTBEFORE'));
       expect(worksheet, contains('_xlfn.ANCHORARRAY(D1)'));
       expect(worksheet, contains('_xlfn.TEXTJOIN'));
+      expect(worksheet, contains('_xlfn.IFNA(NA(),0)'));
       expect(worksheet, contains('t="array" ref="J1"'));
       expect(worksheet, isNot(contains('<v>#CALC!</v>')));
       expect(worksheet, isNot(contains('<v>#SPILL!</v>')));

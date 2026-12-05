@@ -340,6 +340,7 @@ String _storedFutureFormula(String formula) {
     'FLOOR.MATH': '_xlfn.',
     'FLOOR.PRECISE': '_xlfn.',
     'HSTACK': '_xlfn.',
+    'IFNA': '_xlfn.',
     'ISFORMULA': '_xlfn.',
     'ISOWEEKNUM': '_xlfn.',
     'PERCENTILE.EXC': '_xlfn.',
