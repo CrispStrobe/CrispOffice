@@ -542,6 +542,107 @@ void main() {
     },
   );
 
+  for (final (alignment, rtl, indent) in [
+    (WmlJustification.left, false, null),
+    (WmlJustification.center, false, null),
+    (WmlJustification.right, false, null),
+    (WmlJustification.left, true, null),
+    (WmlJustification.left, true, 15.0),
+    (WmlJustification.center, true, null),
+  ]) {
+    test(
+      'unequal total widths preserve row positions, $alignment RTL=$rtl indent=$indent',
+      () async {
+        final upper = _table(['Wide'], width: 180);
+        final lower = _table(['Narrow'], width: 100);
+        for (final table in [upper, lower]) {
+          table.properties
+            ..alignment = alignment
+            ..rightToLeft = rtl
+            ..leadingIndent = indent;
+        }
+        final document = WmlDocument(
+          sections: [
+            WmlSection(blocks: [upper, WmlParagraph(), lower]),
+          ],
+        );
+        final controller = WordEditorController(document: document);
+        addTearDown(controller.dispose);
+
+        List<(double, double)> positions(WmlDocument doc) => [
+          for (final page in WordLayoutEngine(font: null).layout(doc).pages)
+            for (final frame in page.frames)
+              if (frame.kind == LaidOutBoxKind.tableCell)
+                (frame.x, frame.width),
+        ];
+        final before = positions(document);
+        expect(controller.joinTable(lower, previous: true), isTrue);
+        final joined = _tables(document).single;
+        final narrow = joined.rows.last;
+        expect(narrow.cells, hasLength(1));
+        expect(narrow.cells.single.width, 100);
+        expect(narrow.gridBefore + narrow.gridAfter, greaterThan(0));
+        expect(_values(joined), ['Wide', 'Narrow']);
+        expect(positions(document), before);
+        final docx = controller.saveBytes();
+        final odt = OdtDocumentWriter.writeBytes(document);
+        for (final reopened in [
+          WordDeserializer().readBytes(docx),
+          await OdtDocumentReader.readBytes(odt),
+        ]) {
+          final saved = _tables(reopened).single.rows.last;
+          expect(saved.cells, hasLength(1));
+          expect(
+            (saved.gridBefore, saved.gridAfter),
+            (narrow.gridBefore, narrow.gridAfter),
+          );
+          final restored = positions(reopened);
+          expect(restored, hasLength(before.length));
+          for (final (index, (x, width)) in restored.indexed) {
+            expect(x, closeTo(before[index].$1, 0.05));
+            expect(width, closeTo(before[index].$2, 0.05));
+          }
+        }
+
+        if (Platform.environment['CRISP_WRITER_TABLE_STRUCTURE_FIXTURE']
+            case final path?
+            when alignment == WmlJustification.center && !rtl) {
+          File('$path-unequal-join.docx').writeAsBytesSync(docx);
+          File('$path-unequal-join.odt').writeAsBytesSync(odt);
+        }
+
+        expect(controller.splitTable(joined, 1), isTrue);
+        expect(positions(document), before);
+        final split = _tables(document);
+        expect(controller.joinTable(split.last, previous: true), isTrue);
+        expect(_values(_tables(document).single), ['Wide', 'Narrow']);
+        controller.undo();
+        controller.undo();
+        controller.undo();
+        expect(_tables(document), [upper, lower]);
+        expect(lower.rows.single.gridBefore, 0);
+        expect(lower.rows.single.gridAfter, 0);
+        expect(positions(document), before);
+      },
+    );
+  }
+
+  test('unequal join rejects when the larger grid would scale to the page', () {
+    final wide = _table(['Wide'], width: 550);
+    final narrow = _table(['Narrow'], width: 300);
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [wide, WmlParagraph(), narrow]),
+      ],
+    );
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    expect(WordTable.canJoin(wide, narrow), isTrue);
+    expect(controller.canJoinTable(wide, previous: false), isFalse);
+    expect(controller.joinTable(wide, previous: false), isFalse);
+    expect(_tables(document), [wide, narrow]);
+  });
+
   test('joining protects meaningful separators and incompatible tables', () {
     final upper = _table(['Upper']);
     final lower = _table(['Lower'], width: 149);

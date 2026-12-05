@@ -3480,7 +3480,9 @@ class WordEditorController extends OfficeController {
         properties: source.properties.copy(),
       );
 
-  ({List<WmlBlock> blocks, int index})? _bodyTablePosition(WmlTable table) {
+  ({WmlSection section, List<WmlBlock> blocks, int index})? _bodyTablePosition(
+    WmlTable table,
+  ) {
     if (isDisposed ||
         !config.allowsMutation ||
         document.trackRevisions ||
@@ -3490,7 +3492,9 @@ class WordEditorController extends OfficeController {
     }
     for (final section in document.sections) {
       final index = section.blocks.indexOf(table);
-      if (index >= 0) return (blocks: section.blocks, index: index);
+      if (index >= 0) {
+        return (section: section, blocks: section.blocks, index: index);
+      }
     }
     return null;
   }
@@ -3514,6 +3518,26 @@ class WordEditorController extends OfficeController {
         ? WordTable.joinPlan(other, table)
         : WordTable.joinPlan(table, other);
     if (plan == null) return null;
+    if (plan.hasUnequalWidths) {
+      final width = plan.grid.fold<double>(
+        0,
+        (total, column) => total + column,
+      );
+      if (width > position.section.contentWidth + 0.000001 ||
+          documentLaidOut.pages.any(
+            (page) => page.frames.any(
+              (frame) =>
+                  (identical(frame.table, table) ||
+                      identical(frame.table, other)) &&
+                  frame.tableAvailableWidth != null &&
+                  width > frame.tableAvailableWidth! + 0.000001,
+            ),
+          )) {
+        // Wider grids are scaled to the current text column. Combining one
+        // with a narrower grid would otherwise scale the narrow rows as well.
+        return null;
+      }
+    }
     return (
       blocks: blocks,
       start: math.min(neighbor, position.index),

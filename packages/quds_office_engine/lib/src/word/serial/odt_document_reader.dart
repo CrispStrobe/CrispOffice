@@ -863,6 +863,7 @@ final class _OdtReader {
             odtCellSpacingTwips,
             odtCollapseUnspacedRows,
             odtContentAutoFit,
+            odtLeadingIndent,
           },
         });
         _empty(props);
@@ -883,6 +884,10 @@ final class _OdtReader {
             case final fit?) {
           if (fit != 'true' && fit != 'false') _unsupported(props);
           table.properties.contentAutoFit = fit == 'true';
+        }
+        if (_attr(props, odtLeadingIndent, odtCrispTableNamespace)
+            case final indent?) {
+          table.properties.leadingIndent = _length(indent, allowNegative: true);
         }
         if (_attr(props, 'writing-mode', _style) case final mode?) {
           switch (mode) {
@@ -933,7 +938,15 @@ final class _OdtReader {
     table.properties.separateCellBorders =
         borderModel == 'separating' && !collapseUnspacedRows;
     final sourceRows =
-        <({XmlElement source, List<XmlElement> cells, bool header})>[];
+        <
+          ({
+            XmlElement source,
+            List<XmlElement> cells,
+            bool header,
+            int gridBefore,
+            int gridAfter,
+          })
+        >[];
     final columnCellStyles = <String?>[];
     void addRow(XmlElement row, {required bool header}) {
       if (_is(row, odfTextNamespace, 'soft-page-break')) {
@@ -948,13 +961,23 @@ final class _OdtReader {
       }
       _attributes(row, {
         odfTableNamespace: {'style-name', 'default-cell-style-name'},
+        odtCrispTableNamespace: {odtGridBefore, odtGridAfter},
       });
+      final before = _tableOmissionCount(row, odtGridBefore);
+      final after = _tableOmissionCount(row, odtGridAfter);
+      final children = row.childElements.toList();
+      final first = before > 0 ? 1 : 0;
+      final end = children.length - (after > 0 ? 1 : 0);
+      if (first >= end) _unsupported(row);
+      if (before > 0) _validateOmittedSlots(children.first, before);
+      if (after > 0) _validateOmittedSlots(children.last, after);
       final cells = <XmlElement>[];
-      for (final cell in row.childElements) {
+      for (var index = first; index < end; index++) {
+        final cell = children[index];
         final count = _is(cell, odfTableNamespace, 'covered-table-cell')
             ? _tableSpan(cell, 'number-columns-repeated', 32)
             : 1;
-        if (cells.length + count > 32) {
+        if (before + cells.length + after + count > 32) {
           throw const OdfZoteroLimitException('table cells');
         }
         for (var index = 0; index < count; index++) {
@@ -962,7 +985,13 @@ final class _OdtReader {
         }
       }
       if (cells.isEmpty) _unsupported(row);
-      sourceRows.add((source: row, cells: cells, header: header));
+      sourceRows.add((
+        source: row,
+        cells: cells,
+        header: header,
+        gridBefore: before,
+        gridAfter: after,
+      ));
     }
 
     for (final child in element.childElements) {
@@ -1042,7 +1071,8 @@ final class _OdtReader {
     }
     if (sourceRows.isEmpty) _unsupported(element);
     if (table.grid.isEmpty) {
-      final columns = sourceRows.first.cells.length;
+      final first = sourceRows.first;
+      final columns = first.gridBefore + first.cells.length + first.gridAfter;
       table.grid.addAll(List<double>.filled(columns, 120));
       explicitWidths.addAll(List<bool>.filled(columns, false));
       columnCellStyles.addAll(List<String?>.filled(columns, null));
@@ -1065,9 +1095,12 @@ final class _OdtReader {
         'default-cell-style-name',
         odfTableNamespace,
       );
-      if (sourceRow.cells.length != columns) _unsupported(sourceRow.source);
-      for (var column = 0; column < columns; column++) {
-        final sourceCell = sourceRow.cells[column];
+      final rowEnd = columns - sourceRow.gridAfter;
+      if (sourceRow.gridBefore + sourceRow.cells.length != rowEnd) {
+        _unsupported(sourceRow.source);
+      }
+      for (var column = sourceRow.gridBefore; column < rowEnd; column++) {
+        final sourceCell = sourceRow.cells[column - sourceRow.gridBefore];
         final styleName =
             _attr(sourceCell, 'style-name', odfTableNamespace) ??
             rowCellStyle ??
@@ -1155,6 +1188,11 @@ final class _OdtReader {
         );
         owners.add(cell);
         for (var row = rowIndex; row < rowIndex + rowSpan; row++) {
+          final coveredRow = sourceRows[row];
+          if (column < coveredRow.gridBefore ||
+              column + columnSpan > columns - coveredRow.gridAfter) {
+            _unsupported(sourceCell);
+          }
           for (var col = column; col < column + columnSpan; col++) {
             if (coverage[row][col] != null) _unsupported(sourceCell);
             coverage[row][col] = cell;
@@ -1316,14 +1354,17 @@ final class _OdtReader {
     final formulas = <(int, int)>[];
     for (var rowIndex = 0; rowIndex < sourceRows.length; rowIndex++) {
       final source = sourceRows[rowIndex];
-      final row = _tableRow(source.source)..repeatHeader = source.header;
-      var column = 0;
-      while (column < columns) {
+      final row = _tableRow(source.source)
+        ..repeatHeader = source.header
+        ..gridBefore = source.gridBefore
+        ..gridAfter = source.gridAfter;
+      var column = source.gridBefore;
+      while (column < columns - source.gridAfter) {
         final owner = coverage[rowIndex][column]!;
         final blocks = owner.row == rowIndex
             ? _blocks(owner.source, inNote: inNote, tableDepth: depth)
             : _coveredCellBlocks(
-                source.cells[column],
+                source.cells[column - source.gridBefore],
                 inNote: inNote,
                 tableDepth: depth,
               );
@@ -1443,6 +1484,44 @@ final class _OdtReader {
       _unsupported(element);
     }
     return table;
+  }
+
+  int _tableOmissionCount(XmlElement row, String name) {
+    final raw = _attr(row, name, odtCrispTableNamespace);
+    if (raw == null) return 0;
+    final value = int.tryParse(raw);
+    if (value == null || value < 1 || value >= 32 || '$value' != raw) {
+      _unsupported(row);
+    }
+    return value;
+  }
+
+  // The writer uses an empty cell solely to occupy omitted ODF grid slots.
+  // Validate the entire placeholder so an extension cannot hide real content.
+  void _validateOmittedSlots(XmlElement cell, int count) {
+    if (!_is(cell, odfTableNamespace, 'table-cell') ||
+        _tableSpan(cell, 'number-columns-repeated', 32) != count) {
+      _unsupported(cell);
+    }
+    _attributes(cell, {
+      odfTableNamespace: {'number-columns-repeated'},
+    });
+    final children = cell.childElements.toList();
+    if (children.length != 1 || !_is(children.single, odfTextNamespace, 'p')) {
+      _unsupported(cell);
+    }
+    final paragraph = children.single;
+    _attributes(paragraph, {});
+    if (paragraph.children.isNotEmpty ||
+        cell.children.any(
+          (node) =>
+              node != paragraph &&
+              (node is XmlText || node is XmlCdata) &&
+              !(node is XmlText ? node.text : (node as XmlCdata).text).codeUnits
+                  .every(_whitespace),
+        )) {
+      _unsupported(cell);
+    }
   }
 
   int? _tableCellSpacing(XmlElement props) {
