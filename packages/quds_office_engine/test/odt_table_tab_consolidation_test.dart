@@ -451,6 +451,7 @@ void main() {
                   borderBottom: true,
                   blocks: [_paragraph('same border')],
                 ),
+                WmlTableCell(blocks: [_paragraph('same plain cell')]),
               ],
             ),
           ], properties: WmlTableProps(borders: false));
@@ -463,12 +464,17 @@ void main() {
             props.getAttribute('border-bottom', namespaceUri: _foNs),
             matches(r'^0\.50*pt solid #000000$'),
           );
-          expect(_tableStyle(output.cells[1]), isNull);
+          expect(_tableStyle(output.cells[1]), _tableStyle(output.cells[3]));
+          expect(
+            _tableStyle(output.cells[0]),
+            isNot(_tableStyle(output.cells[1])),
+          );
           expect(_tableStyle(output.cells[0]), _tableStyle(output.cells[2]));
           expect(output.cells.map(_visibleText), [
             'border retained',
             'plain retained',
             'same border',
+            'same plain cell',
           ]);
           expect(withBorder.fillColor, fill);
           expect(withoutBorder.fillColor, fill);
