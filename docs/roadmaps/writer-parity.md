@@ -577,11 +577,16 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   left and right sides clear across all continuation rows. Partial side
   strokes move to smaller facing cells when their geometry and strokes allow
   it. LibreOffice rendered the horizontal gap at identical coordinates and
-  the side gap within two points of CrispOffice's PDF. Partial side
-  suppression between overlapping row spans or with incompatible facing
-  strokes remains open. Asymmetric double strokes stay on their original
-  side to preserve their orientation. Editable Zotero export retains the
-  authored cell properties.
+  the side gap within two points of CrispOffice's PDF. A shorter facing
+  row span can also carry a surviving stroke when every row of that span
+  needs the same ink. LibreOffice rendered the transferred stroke in a
+  live export. Other partial sides, including overlapping row spans and
+  competing strokes, use per-row covered-cell styles. CrispOffice retains
+  the gaps and competing strokes when reopening ODT or saving it as DOCX.
+  LibreOffice omitted both surviving segments in the covered-style fixture.
+  Cross-suite rendering of that representation remains open. Asymmetric
+  double strokes stay on their original side to preserve their orientation.
+  Editable Zotero export retains the authored cell properties.
   The ODT qualification tests distinguish inherited, disabled and
   absent sides and verify that invalid fills cannot introduce a border.
   In the live LibreOffice export, the suppressed edge disappeared and the

@@ -1381,8 +1381,12 @@ void main() {
           cell('', top: top, bottom: bottom, span: span)
             ..vMerge = WmlVMerge.cont;
 
-      WmlDocument rows(List<List<WmlTableCell>> cells, {bool rtl = false}) {
-        final doc = document(cells[0], cells[1], rtl: rtl);
+      WmlDocument rows(
+        List<List<WmlTableCell>> cells, {
+        bool rtl = false,
+        List<double> grid = const [70, 90, 110],
+      }) {
+        final doc = document(cells[0], cells[1], rtl: rtl, grid: grid);
         final table = _tables(doc).single;
         table.rows.addAll(
           cells.skip(2).map((cells) => WmlTableRow(cells: cells)),
@@ -1560,6 +1564,104 @@ void main() {
         );
 
         test(
+          'moves a surviving stroke to a shorter facing merge, RTL=$rtl',
+          () async {
+            final source = rows([
+              [
+                side(opening('Long', span: 2), trailing, red),
+                side(opening('Blocked'), leading, nil),
+              ],
+              [continuation(span: 2), continuation()],
+              [continuation(span: 2), opening('Recipient')],
+              [continuation(span: 2), continuation()],
+            ], rtl: rtl);
+            expect(verticalStrokes(source), [closeTo(64, 3)]);
+            final bytes = OdtDocumentWriter.writeBytes(source);
+            final reopened = await OdtDocumentReader.readBytes(bytes);
+            expect(verticalStrokes(reopened), [closeTo(64, 3)]);
+            final table = _tables(reopened).single;
+            expect(
+              table.rows.first.cells.first.borders[trailing]?.style,
+              'none',
+            );
+            final recipient = table.rows[2].cells.last;
+            final visible = rtl ? recipient.borderRight : recipient.borderLeft;
+            expect(visible, isTrue);
+            if (Platform.environment['CRISP_WRITER_PARTIAL_SIDE_DIR']
+                case final dir? when !rtl) {
+              File('$dir/shorter-recipient.odt').writeAsBytesSync(bytes);
+              File(
+                '$dir/crisp-shorter-recipient.pdf',
+              ).writeAsBytesSync(OfficePdfExport.word(source));
+            }
+          },
+        );
+
+        for (final targetFirst in [false, true]) {
+          test(
+            'clips overlapping side spans, RTL=$rtl, target first=$targetFirst',
+            () async {
+              final targetSide = targetFirst ? trailing : leading;
+              final facingSide = targetFirst ? leading : trailing;
+              List<WmlTableCell> pair(
+                WmlTableCell target,
+                WmlTableCell facing,
+              ) => targetFirst ? [target, facing] : [facing, target];
+              final source = rows([
+                pair(
+                  side(opening('Long', span: 2), targetSide, red),
+                  side(opening('Staggered'), facingSide, nil),
+                ),
+                pair(
+                  continuation(span: 2),
+                  side(continuation(), facingSide, off),
+                ),
+                pair(
+                  continuation(span: 2),
+                  side(continuation(), facingSide, nil),
+                ),
+                pair(
+                  side(continuation(span: 2), targetSide, blue),
+                  cell('End'),
+                ),
+              ], rtl: rtl);
+              final bytes = OdtDocumentWriter.writeBytes(source);
+              final reopened = await OdtDocumentReader.readBytes(bytes);
+              expect(verticalStrokes(source), [closeTo(32, 2), closeTo(32, 2)]);
+              for (final saved in [
+                reopened,
+                await OdtDocumentReader.readBytes(
+                  OdtDocumentWriter.writeBytes(reopened),
+                ),
+                _docx(reopened),
+              ]) {
+                expect(verticalStrokes(saved), [
+                  closeTo(32, 2),
+                  closeTo(32, 2),
+                ]);
+                final target = [
+                  for (final row in _tables(saved).single.rows)
+                    row.cells[targetFirst ? 0 : 1],
+                ];
+                expect(target.map((cell) => cell.borders[targetSide]?.color), [
+                  null,
+                  'FF0000',
+                  null,
+                  '0000FF',
+                ]);
+              }
+              if (Platform.environment['CRISP_WRITER_PARTIAL_SIDE_DIR']
+                  case final dir? when !rtl && targetFirst) {
+                File('$dir/covered-override.odt').writeAsBytesSync(bytes);
+                File(
+                  '$dir/crisp-covered-override.pdf',
+                ).writeAsBytesSync(OfficePdfExport.word(reopened));
+              }
+            },
+          );
+        }
+
+        test(
           'a side nil blocks the facing ordinary cell in that row, RTL=$rtl',
           () async {
             final source = rows([
@@ -1580,6 +1682,74 @@ void main() {
           },
         );
       }
+
+      test('retains the competing stroke on an unblocked row', () async {
+        const strong = WmlCellBorder(
+          style: 'single',
+          color: '0000FF',
+          width: 5,
+        );
+        final source = rows([
+          [
+            side(opening('Long', span: 2), WmlCellEdge.right, red),
+            side(cell('Blocked'), WmlCellEdge.left, nil),
+          ],
+          [
+            continuation(span: 2),
+            side(cell('Competing'), WmlCellEdge.left, strong),
+          ],
+          [continuation(span: 2), cell('End')],
+        ]);
+        final reopened = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(source),
+        );
+        List<String> colors(WmlDocument doc) => [
+          for (final page in WordLayoutEngine(font: null).layout(doc).pages)
+            for (final frame in page.frames)
+              if (frame.kind == LaidOutBoxKind.tableCell)
+                for (final stroke in frame.tableBorderSegments())
+                  if (stroke.x1 == stroke.x2) stroke.color,
+        ];
+        expect(colors(source), unorderedEquals(['0000FF', 'FF0000']));
+        expect(colors(reopened), unorderedEquals(colors(source)));
+      });
+
+      test(
+        'keeps a trailing override on the last slot of a repeated run',
+        () async {
+          final source = rows(
+            [
+              [
+                side(opening('Long', span: 4), WmlCellEdge.right, red),
+                side(opening('Neighbor'), WmlCellEdge.left, nil),
+              ],
+              [
+                continuation(span: 4),
+                side(continuation(), WmlCellEdge.left, off),
+              ],
+              [
+                withSections(
+                  continuation(span: 4),
+                  bottom: const [
+                    (start: 0, end: 1, border: blue),
+                    (start: 1, end: 4, border: off),
+                  ],
+                ),
+                side(continuation(), WmlCellEdge.left, off),
+              ],
+            ],
+            grid: const [37, 41, 43, 47, 51],
+          );
+          final reopened = await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(source),
+          );
+          final terminal = _tables(reopened).single.rows.last.cells.first;
+          expect(terminal.borders[WmlCellEdge.right]?.color, 'FF0000');
+          expect(terminal.bottomBorderSections.map((part) => part.end), [1, 4]);
+          expect(strokes(reopened), [('0000FF', 37)]);
+          expect(verticalStrokes(reopened), [closeTo(64, 3)]);
+        },
+      );
 
       test('clips just the overlapping part of a terminal foot', () async {
         final source = rows([
