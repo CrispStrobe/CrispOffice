@@ -1152,6 +1152,21 @@ class SmlWorksheet {
   /// autoFilter API.
   SmlAutoFilter? autoFilter;
 
+  bool _importedFilterMode = false;
+  SmlAutoFilter? _filterWithImportedMode;
+
+  /// Remembers the XLSX worksheet's saved filter state alongside its filter.
+  void rememberImportedFilterMode() {
+    _importedFilterMode = true;
+    _filterWithImportedMode = autoFilter;
+  }
+
+  /// The worksheet is still using its saved Excel filtering state.
+  bool get retainsImportedFilterMode =>
+      _importedFilterMode &&
+      identical(_filterWithImportedMode, autoFilter) &&
+      (autoFilter?.retainsNativeSettings ?? true);
+
   /// Saved filter visibility from native XLSX table parts.
   final List<SmlAutoFilter> importedTableFilters = <SmlAutoFilter>[];
 

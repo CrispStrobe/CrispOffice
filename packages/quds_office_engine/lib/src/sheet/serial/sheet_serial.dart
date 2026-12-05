@@ -533,6 +533,7 @@ class SheetDeserializer {
     var conditionalColorIndex = 0;
     var readingView = false;
     var foundView = false;
+    var filterMode = false;
     String? drawingRelationshipId;
     SmlCellRef? viewCell(String? address) {
       if (address == null || address.length > 16) return null;
@@ -616,6 +617,12 @@ class SheetDeserializer {
             activeRangeIndex: reader.getAttribute('activeCellId'),
           ),
         );
+      }
+      if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
+          reader.localName == 'sheetPr') {
+        filterMode = _readBoolean(reader.getAttribute('filterMode'));
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 2 &&
@@ -1445,6 +1452,7 @@ class SheetDeserializer {
       themeTextFamily: styles?.themeFontFamilies['minor'],
       themeColors: styles?.themeColors ?? const [],
     );
+    if (filterMode) sheet.rememberImportedFilterMode();
     _readSheetExtras(sheet, package, sheetUri);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
@@ -2684,8 +2692,10 @@ class SheetSerializer {
     }
     final writeFitToPage = sheet.pageSetup?.fitToPage == true;
     final tabColor = sheet.tabColorRgb;
-    if (tabColor != null || writeFitToPage) {
+    final filterMode = sheet.retainsImportedFilterMode;
+    if (tabColor != null || writeFitToPage || filterMode) {
       w.writeStartElement('sheetPr');
+      if (filterMode) w.writeAttribute('filterMode', '1');
       if (tabColor != null) {
         w.writeEmptyElement('tabColor', attributes: {'rgb': 'FF$tabColor'});
       }
@@ -3191,7 +3201,7 @@ class SheetSerializer {
       );
     }
     w.writeEndElement();
-    final hasHyperlinks =
+    final updateWorksheet =
         sourceXml != null ||
         sheet.allCells.any((cell) => cell.hyperlink?.isNotEmpty == true);
     return _preserveSheetParts(
@@ -3213,12 +3223,26 @@ class SheetSerializer {
         if (!preserveOpaqueDrawing) 'drawing',
       },
       _worksheetOrder,
-      update: hasHyperlinks
-          ? (root) => _updateWorksheetHyperlinks(
-              root,
-              sheet,
-              package.relationshipsFor(sheetUri),
-            )
+      update: updateWorksheet
+          ? (root) {
+              if (!filterMode) {
+                final properties = root.firstChild(
+                  'sheetPr',
+                  namespaceUri: OfficeNamespaces.x,
+                );
+                if (properties != null &&
+                    SheetDeserializer._readBoolean(
+                      properties.getAttribute('filterMode'),
+                    )) {
+                  properties.removeAttribute('filterMode');
+                }
+              }
+              _updateWorksheetHyperlinks(
+                root,
+                sheet,
+                package.relationshipsFor(sheetUri),
+              );
+            }
           : null,
     );
   }

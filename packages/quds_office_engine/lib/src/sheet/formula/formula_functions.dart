@@ -943,13 +943,16 @@ abstract final class FormulaFunctions {
           ? [range.start]
           : ctx.storedCellsInRowOrder(sheet, range);
       final filters = [?sheet.autoFilter, ...sheet.importedTableFilters];
+      // Excel treats saved hidden flags anywhere on a worksheet in filter mode
+      // as filtered, including rows outside the AutoFilter rectangle.
+      final excludeHiddenRows = ignoreHidden || sheet.retainsImportedFilterMode;
       int? lastRow;
       var skipRow = false;
       for (final ref in refs) {
         if (_containsSubtotal(sheet.cellOrNull(ref)?.formula)) continue;
         if (ref.row != lastRow) {
           lastRow = ref.row;
-          skipRow = ignoreHidden && sheet.isRowHidden(ref.row);
+          skipRow = excludeHiddenRows && sheet.isRowHidden(ref.row);
           if (!skipRow) {
             var unknownVisibility = false;
             for (final filter in filters) {

@@ -170,11 +170,15 @@ void main() {
         ..cellA1('B2').value = 2
         ..cellA1('B3').value = 5
         ..cellA1('B4').value = 11
+        ..cellA1('B5').value = 21
         ..cellA1('C1').formula = 'SUBTOTAL(9,B2:B4)'
         ..cellA1('C2').formula = 'SUBTOTAL(109,B2:B4)'
         ..cellA1('C1').value = 43
         ..cellA1('C2').value = 42
-        ..hiddenRows.addAll([2, 3]);
+        ..hiddenRows.addAll([2, 3, 4]);
+      final checks = SmlWorksheet(name: 'Totals', sheetId: 2);
+      checks.cellA1('A1').formula = 'SUBTOTAL(9,Sheet1!B2:B4,Sheet1!B5)';
+      book.sheets.add(checks);
       const sheetUri = '/xl/worksheets/sheet1.xml';
       const valueFilter =
           '<autoFilter ref="A1:B4"><filterColumn colId="0">'
@@ -183,14 +187,19 @@ void main() {
           '<autoFilter ref="A1:B4"><filterColumn colId="0">'
           '<customFilters><customFilter val="Show"/></customFilters>'
           '</filterColumn></autoFilter>';
-      SmlWorkbook reload(String filterXml) {
-        final package = SheetSerializer().write(book, recalculate: false);
+      final template = SheetSerializer().writeBytes(book, recalculate: false);
+      SmlWorkbook reload(String filterXml, {bool filterMode = false}) {
+        final package = OpcPackage.openBytes(template);
         final part = package.getPart(sheetUri)!;
+        var source = part.readText();
+        if (filterMode) {
+          source = source.replaceFirstMapped(
+            RegExp(r'<worksheet\b[^>]*>'),
+            (match) => '${match[0]}<sheetPr filterMode="1"/>',
+          );
+        }
         part.writeText(
-          part.readText().replaceFirst(
-            '</sheetData>',
-            '</sheetData>$filterXml',
-          ),
+          source.replaceFirst('</sheetData>', '</sheetData>$filterXml'),
         );
         final opened = SheetDeserializer().read(package);
         FormulaDepGraph(opened).recalculate();
@@ -200,6 +209,7 @@ void main() {
       final selected = reload(valueFilter);
       expect(selected.firstSheet.cellA1('C1').value, 13);
       expect(selected.firstSheet.cellA1('C2').value, 2);
+      expect(selected.sheets.last.cellA1('A1').value, 34);
       expect(
         SheetSerializer().write(selected).getPart(sheetUri)!.readText(),
         contains('<filter val="Show"'),
@@ -208,8 +218,29 @@ void main() {
       expect(opaque.firstSheet.cellA1('C1').value, 43);
       expect(opaque.firstSheet.cellA1('C2').value, 2);
 
+      final native = reload(valueFilter, filterMode: true);
+      expect(native.firstSheet.cellA1('C1').value, 2);
+      expect(native.firstSheet.cellA1('C2').value, 2);
+      expect(native.sheets.last.cellA1('A1').value, 2);
+      expect(
+        reload(opaqueFilter, filterMode: true).sheets.last.cellA1('A1').value,
+        2,
+      );
+      final savedNative = SheetSerializer().writeBytes(native);
+      final reopenedNative = SheetDeserializer().readBytes(savedNative);
+      FormulaDepGraph(reopenedNative).recalculate();
+      expect(reopenedNative.sheets.last.cellA1('A1').value, 2);
+      reopenedNative.firstSheet.autoFilter = null;
+      FormulaDepGraph(reopenedNative).recalculate();
+      expect(reopenedNative.sheets.last.cellA1('A1').value, 39);
+      expect(
+        SheetSerializer().write(reopenedNative).getPart(sheetUri)!.readText(),
+        isNot(contains('filterMode="1"')),
+      );
+      expect(reload('').sheets.last.cellA1('A1').value, 39);
+
       const tableUri = '/xl/tables/table1.xml';
-      final package = SheetSerializer().write(book, recalculate: false);
+      final package = OpcPackage.openBytes(template);
       final table = package.createPart(
         tableUri,
         'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml',
