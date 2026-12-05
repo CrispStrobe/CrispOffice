@@ -5734,14 +5734,18 @@ abstract final class OfficePdfExport {
               final leadingNumberFill =
                   authoredRows &&
                   !rtl &&
-                  cellWrap &&
                   stored.horizontalAlign == SmlHAlign.left &&
                   shown.number != null &&
-                  book.styles?.hasLeadingNumberSpaceFill(
-                        shown.number!,
-                        stored.styleIndex,
-                      ) ==
-                      true;
+                  (book.styles?.hasLeadingNumberSpaceFill(
+                            shown.number!,
+                            stored.styleIndex,
+                          ) ==
+                          true ||
+                      book.styles?.hasAccountingMinusSpaceFill(
+                            shown.number!,
+                            stored.styleIndex,
+                          ) ==
+                          true);
               final _TextAlign align = switch (stored.horizontalAlign) {
                 _ when leadingNumberFill => _TextAlign.right,
                 SmlHAlign.left => _TextAlign.left,
@@ -6010,14 +6014,14 @@ abstract final class OfficePdfExport {
                   var blankDigits = nativeNumeric && shown.number == 0
                       ? styles?.zeroDigitSpacingAt(stored.styleIndex)
                       : null;
-                  // This space-fill layout keeps the zero dash's question
-                  // marks in the surrounding run of fill spaces.
+                  // Wrapped accounting numbers fit their zero placeholders
+                  // using fill spaces. A single-line amount reserves digits.
                   final digitSpacing = blankDigits == null
                       ? 0.0
                       : blankDigits.count *
                             worksheetGlyphAdvance(
                               runs.single,
-                              leadingNumberFill ? 0x20 : 0x30,
+                              leadingNumberFill && cellWrap ? 0x20 : 0x30,
                               scale,
                             );
                   var width =

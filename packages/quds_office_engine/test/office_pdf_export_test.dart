@@ -10394,15 +10394,19 @@ void main() {
     );
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
-  <numFmts count="3">
+  <numFmts count="4">
     <numFmt numFmtId="164" formatCode="0;0;&quot;-&quot;??&quot; €&quot;"/>
     <numFmt numFmtId="165" formatCode="0;0;&quot;- €&quot;"/>
     <numFmt numFmtId="166" formatCode="0;0;&quot;-?? €&quot;"/>
+    <numFmt numFmtId="167" formatCode="0;0;* &quot;-&quot;??&quot; €&quot;"/>
   </numFmts>
-  <cellXfs count="3">
+  <cellXfs count="4">
     <xf numFmtId="164" applyNumberFormat="1"/>
     <xf numFmtId="165" applyNumberFormat="1"/>
     <xf numFmtId="166" applyNumberFormat="1"/>
+    <xf numFmtId="167" applyNumberFormat="1" applyAlignment="1">
+      <alignment horizontal="left"/>
+    </xf>
   </cellXfs>
 </styleSheet>''');
     expect(styles.zeroDigitSpacingAt(0), (offset: 1, count: 2));
@@ -10416,6 +10420,10 @@ void main() {
         ..value = 0
         ..styleIndex = row;
     }
+    sheet.cellA1('A3')
+      ..value = 0
+      ..horizontalAlign = SmlHAlign.left
+      ..styleIndex = 3;
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
         SmlWorkbook(sheets: [sheet], styles: styles),
@@ -10425,10 +10433,12 @@ void main() {
     final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
     final dashes = marks.where((mark) => mark.text == '-').toList();
     final euros = marks.where((mark) => mark.text == '€').toList();
-    expect(dashes, hasLength(2));
-    expect(euros, hasLength(2));
+    expect(dashes, hasLength(3));
+    expect(euros, hasLength(3));
     expect(dashes[1].x - dashes[0].x, closeTo(8.4, .01));
     expect(euros[0].x, closeTo(euros[1].x, .01));
+    expect(dashes[2].x, closeTo(dashes[0].x, .01));
+    expect(euros[2].x, closeTo(euros[0].x, .01));
   });
 
   test('accounting space fill separates the minus sign from the amount', () {
@@ -10443,9 +10453,12 @@ void main() {
     <numFmt numFmtId="164" formatCode="0;&#92;-* 0_x"/>
     <numFmt numFmtId="165" formatCode="0;&#92;-0_x"/>
   </numFmts>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf numFmtId="164" applyNumberFormat="1"/>
     <xf numFmtId="165" applyNumberFormat="1"/>
+    <xf numFmtId="164" applyNumberFormat="1" applyAlignment="1">
+      <alignment horizontal="left"/>
+    </xf>
   </cellXfs>
 </styleSheet>''');
     final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
@@ -10457,6 +10470,10 @@ void main() {
     sheet.cellA1('A2')
       ..value = -5
       ..styleIndex = 1;
+    sheet.cellA1('A3')
+      ..value = -5
+      ..horizontalAlign = SmlHAlign.left
+      ..styleIndex = 2;
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
         SmlWorkbook(sheets: [sheet], styles: styles),
@@ -10466,10 +10483,12 @@ void main() {
     final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
     final signs = marks.where((mark) => mark.text == '-').toList();
     final digits = marks.where((mark) => mark.text == '5').toList();
-    expect(signs, hasLength(2));
-    expect(digits, hasLength(2));
+    expect(signs, hasLength(3));
+    expect(digits, hasLength(3));
     expect(signs[0].x, lessThan(signs[1].x - 30));
     expect(digits[0].x, closeTo(digits[1].x, .001));
+    expect(signs[2].x, closeTo(signs[0].x, .001));
+    expect(digits[2].x, closeTo(digits[0].x, .001));
   });
 
   test('native indent uses three Normal font spaces per level', () {
@@ -10636,7 +10655,7 @@ void main() {
     <numFmt numFmtId="171" formatCode="#,##0.00_-"/>
     <numFmt numFmtId="172" formatCode="&quot;* &quot;#,##0.00"/>
   </numFmts>
-  <cellXfs count="4">
+  <cellXfs count="5">
     <xf numFmtId="170" applyAlignment="1">
       <alignment horizontal="left" vertical="top" wrapText="1"/>
     </xf>
@@ -10647,6 +10666,9 @@ void main() {
       <alignment horizontal="left" vertical="top" wrapText="1"/>
     </xf>
     <xf numFmtId="172"/>
+    <xf numFmtId="170" applyAlignment="1">
+      <alignment horizontal="left" vertical="top"/>
+    </xf>
   </cellXfs>
 </styleSheet>''');
     expect(styles.hasLeadingNumberSpaceFill(200, 0), isTrue);
@@ -10654,14 +10676,14 @@ void main() {
 
     final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
       ..pageSetup = SmlPageSetup()
-      ..printArea = SmlRange.parse('A1:A3')
+      ..printArea = SmlRange.parse('A1:A4')
       ..setColumnWidth(0, 130);
-    for (var row = 0; row < 3; row++) {
+    for (var row = 0; row < 4; row++) {
       sheet.cell(SmlCellRef(0, row))
         ..value = 200
-        ..styleIndex = row
+        ..styleIndex = row == 3 ? 4 : row
         ..horizontalAlign = row == 1 ? SmlHAlign.right : SmlHAlign.left
-        ..wrapText = row != 1;
+        ..wrapText = row == 0 || row == 2;
     }
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
@@ -10674,10 +10696,11 @@ void main() {
         .runs
         .where((run) => run.text.contains('200'))
         .toList();
-    expect(numbers, hasLength(3));
+    expect(numbers, hasLength(4));
     // The full first text run includes a spacer before the visible digits.
     expect(numbers[0].x, closeTo(numbers[1].x, 4));
     expect(numbers[0].x, greaterThan(numbers[2].x + 30));
+    expect(numbers[3].x, closeTo(numbers[0].x, .001));
   });
 
   test(
