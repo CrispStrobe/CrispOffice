@@ -16,6 +16,7 @@ part 'formula_batch_arrays.dart';
 part 'formula_batch_calendar.dart';
 part 'formula_batch_conversion.dart';
 part 'formula_batch_database.dart';
+part 'formula_batch_engineering.dart';
 part 'formula_batch_finance.dart';
 part 'formula_batch_hypothesis.dart';
 part 'formula_batch_math.dart';
@@ -139,6 +140,9 @@ abstract final class FormulaFunctions {
     }
     if (_BatchDatabase.functions.contains(n)) {
       return _BatchDatabase.call(n, args, ctx);
+    }
+    if (_BatchEngineering.functions.contains(n)) {
+      return _BatchEngineering.call(n, args, ctx);
     }
     if (_BatchHypothesis.functions.contains(n)) {
       return _BatchHypothesis.call(n, args, ctx);
@@ -950,6 +954,7 @@ abstract final class FormulaFunctions {
       return args.isNotEmpty && isArray(args.first);
     }
     if (function == 'STANDARDIZE' ||
+        _BatchEngineering.functions.contains(function) ||
         _BatchProbability.functions.contains(function)) {
       return args.any(isArray);
     }

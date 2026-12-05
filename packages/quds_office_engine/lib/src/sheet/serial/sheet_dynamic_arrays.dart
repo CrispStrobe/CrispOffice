@@ -266,6 +266,23 @@ int _ensureDynamicMetadata(OpcPackage package, RelationshipCollection rels) {
 /// XLSX stores future function names and spill references with Excel prefixes.
 String _storedFutureFormula(String formula) {
   const functions = {
+    'BITAND': '_xlfn.',
+    'BITLSHIFT': '_xlfn.',
+    'BITOR': '_xlfn.',
+    'BITRSHIFT': '_xlfn.',
+    'BITXOR': '_xlfn.',
+    'CHISQ.DIST': '_xlfn.',
+    'CHISQ.DIST.RT': '_xlfn.',
+    'CHISQ.INV': '_xlfn.',
+    'CHISQ.INV.RT': '_xlfn.',
+    'CHISQ.TEST': '_xlfn.',
+    'CONFIDENCE.T': '_xlfn.',
+    'T.DIST': '_xlfn.',
+    'T.DIST.2T': '_xlfn.',
+    'T.DIST.RT': '_xlfn.',
+    'T.INV': '_xlfn.',
+    'T.INV.2T': '_xlfn.',
+    'T.TEST': '_xlfn.',
     'ARRAYTOTEXT': '_xlfn.',
     'BYCOL': '_xlfn.',
     'BYROW': '_xlfn.',

@@ -166,8 +166,9 @@ abstract final class _BatchDatabase {
         if (term is FormulaErrorValue && term.isUnsupported) return term;
         if (term == null || term == '') continue;
         if (field == null) {
-          // A literal under a header absent from the database cannot match.
-          group.add((_) => false);
+          // An unmatched heading is used for a predicate column. A numeric
+          // literal there is a constant predicate, as in calculated criteria.
+          group.add((_) => term == true || term is num && term != 0);
           continue;
         }
 
