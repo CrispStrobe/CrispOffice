@@ -1813,7 +1813,7 @@ abstract final class OfficePdfExport {
     bool isFranklinGothicBook(String? family) =>
         family?.trim().toLowerCase() == 'franklin gothic book';
 
-    bool usesArialTopOnCalibriGrid(SmlCell cell, String? family) =>
+    bool usesArial10OnCalibriGrid(SmlCell cell, String? family) =>
         native15PointCalibriGrid && family == 'arial' && cell.fontSize == 10;
 
     bool usesFractionalPrintFace(String? family, bool bold, bool italic) =>
@@ -1852,7 +1852,7 @@ abstract final class OfficePdfExport {
           (native15PointCalibriGrid &&
               vertical == SmlVAlign.top &&
               (family == 'calibri' && cell.fontSize == 11 ||
-                  usesArialTopOnCalibriGrid(cell, family)) &&
+                  usesArial10OnCalibriGrid(cell, family)) &&
               cell.value is String &&
               (cell.horizontalAlign == SmlHAlign.general ||
                   cell.horizontalAlign == SmlHAlign.left)) ||
@@ -6339,7 +6339,7 @@ abstract final class OfficePdfExport {
                       switch (vertical) {
                         SmlVAlign.top =>
                           nativePlain &&
-                                  usesArialTopOnCalibriGrid(stored, family)
+                                  usesArial10OnCalibriGrid(stored, family)
                               ? 11 * scale
                               : largest,
                         SmlVAlign.center
@@ -6645,6 +6645,24 @@ abstract final class OfficePdfExport {
                         shown.text.replaceAll('−', '-'),
                         allowTabs: true,
                       );
+                  // A wrapped Arial note on this grid keeps the same
+                  // glyph positions as it continues onto the next page.
+                  final splitArialMathLabel =
+                      nativeClipPaperHeight != null &&
+                      !rtl &&
+                      splitMerge &&
+                      merge.r0 == merge.r1 &&
+                      wrap &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      textVertical == SmlVAlign.center &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      usesArial10OnCalibriGrid(stored, family) &&
+                      (shown.text.contains('Δ') || shown.text.contains('−')) &&
+                      _PageSink._winAnsiOnly(
+                        shown.text.replaceAll('Δ', '').replaceAll('−', ''),
+                        allowTabs: true,
+                      );
                   final fixedArialBottom =
                       nativeClipPaperHeight != null &&
                       (calibri1495Grid || promotesCalibriScreenGrid) &&
@@ -6856,6 +6874,7 @@ abstract final class OfficePdfExport {
                       nativeUnicodeHyphenLabel ||
                       nativeArialProseLabel ||
                       splitCalibriMathLabel ||
+                      splitArialMathLabel ||
                       (fixedCalibriWrap &&
                           _PageSink._winAnsiOnly(
                             shown.text.replaceAll('−', '').replaceAll('Δ', ''),

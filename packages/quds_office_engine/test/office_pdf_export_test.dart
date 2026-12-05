@@ -8797,6 +8797,60 @@ void main() {
     },
   );
 
+  test('wrapped Arial math labels keep native advances across a merge', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .75)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 360)
+      ..setColumnWidth(1, 360)
+      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(23.1))
+      ..importManualPageBreak(1, rows: false)
+      ..merges.add(SmlMerge.parse('A1:B1'));
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = List.filled(3, 'Δ amount = current − previous year').join(' ');
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    expect(pdf.pageCount, 2);
+    for (var page = 0; page < pdf.pageCount; page++) {
+      final glyphs = pdf.displayList(page).ops.whereType<PdfDrawText>();
+      expect(glyphs.map((glyph) => glyph.text).join(), contains('Δ'));
+      expect(glyphs.map((glyph) => glyph.text).join(), contains('−'));
+      for (final glyph in glyphs) {
+        expect(glyph.x, closeTo(glyph.x.round(), .001));
+      }
+    }
+  });
+
   test(
     'Calibri print wraps at the trailing inset and retains native math advances',
     () {
