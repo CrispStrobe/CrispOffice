@@ -178,6 +178,9 @@ void main() {
 
     final tables = word.document.sections.single.blocks.whereType<WmlTable>();
     await _tapLayoutCommand(tester, 'Split Table');
+    expect(find.text('No added heading'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Split'));
+    await _frames(tester);
     expect(tables.map((table) => table.rows.length), [1, 2]);
     expect(word.tableAtCaret?.table, same(tables.last));
     await _tapLayoutCommand(tester, 'Join with Previous Table');

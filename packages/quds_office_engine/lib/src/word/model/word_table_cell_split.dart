@@ -274,8 +274,9 @@ void _applyCellSplit(WmlTable table, _CellSplitPlan plan) {
       }
       if (part == 0) {
         row.height = height;
-        if (widths.length > 1)
+        if (widths.length > 1) {
           row.cells.replaceRange(0, original.length, cells);
+        }
         replacement.add(row);
       } else {
         replacement.add(
@@ -401,8 +402,10 @@ void _setSplitEdge(
   }
 }
 
-WmlTableCell _blankSplitCell(WmlTableCell source) {
-  final copy = WordTable.emptyCellLike(source);
+WmlTableCell _blankSplitCell(WmlTableCell source) =>
+    WordTable.emptyCellLike(source)..blocks = [_blankSplitParagraph(source)];
+
+WmlParagraph _blankSplitParagraph(WmlTableCell source) {
   final paragraph = source.blocks.whereType<WmlParagraph>().firstOrNull;
   final run = paragraph?.inlines
       .whereType<WmlRun>()
@@ -417,19 +420,16 @@ WmlTableCell _blankSplitCell(WmlTableCell source) {
   final props = paragraph?.properties;
   // Carry visual defaults without copying fields, bookmarks, revisions,
   // list numbering or other document identities into empty cells.
-  return copy
-    ..blocks = [
-      WmlParagraph(
-        properties: props == null
-            ? null
-            : WmlParagraphProps(
-                styleId: props.styleId,
-                justification: props.justification,
-                explicitJustification: props.explicitJustification,
-                rightToLeft: props.rightToLeft,
-                proofingLanguage: props.proofingLanguage,
-              ),
-        inlines: [WmlRun(properties: run)],
-      ),
-    ];
+  return WmlParagraph(
+    properties: props == null
+        ? null
+        : WmlParagraphProps(
+            styleId: props.styleId,
+            justification: props.justification,
+            explicitJustification: props.explicitJustification,
+            rightToLeft: props.rightToLeft,
+            proofingLanguage: props.proofingLanguage,
+          ),
+    inlines: [WmlRun(properties: run)],
+  );
 }

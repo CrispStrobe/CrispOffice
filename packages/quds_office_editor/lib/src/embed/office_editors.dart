@@ -1079,7 +1079,7 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         }
       case 'splitTable':
         if ((hit.table, hit.tableRow) case (final table?, final row?)) {
-          _c.splitTable(table, row);
+          unawaited(showWordSplitTableDialog(context, _c, table, row));
         }
       case 'sortTableRows':
         if (hit.table case final table?) {

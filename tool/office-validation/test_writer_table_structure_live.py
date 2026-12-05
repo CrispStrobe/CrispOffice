@@ -13,7 +13,7 @@ NS = {
 }
 
 
-def verify_tables(path, expected):
+def verify_tables(path, expected, expected_headers=None):
     with ZipFile(path) as package:
         root = ET.fromstring(package.read("content.xml"))
     tables = root.findall(".//table:table", NS)
@@ -27,11 +27,14 @@ def verify_tables(path, expected):
     if values != expected:
         raise AssertionError(f"{path.name} has incorrect table rows: {values!r}")
     headers = [table.find("table:table-header-rows", NS) for table in tables]
-    if headers[0] is None or any(header is not None for header in headers[1:]):
-        raise AssertionError(f"{path.name} has incorrect repeating headers")
-    if "".join(headers[0].itertext()) != "Stock":
-        raise AssertionError(f"{path.name} has incorrect header content")
-    print(f"{path.name}: {len(tables)} table(s), four rows and the original header.")
+    if expected_headers is None:
+        expected_headers = ["Stock"] + [None] * (len(expected) - 1)
+    actual_headers = [
+        None if header is None else "".join(header.itertext()) for header in headers
+    ]
+    if actual_headers != expected_headers:
+        raise AssertionError(f"{path.name} has incorrect repeating headers: {actual_headers!r}")
+    print(f"{path.name}: {len(tables)} table(s) with the expected rows and headers.")
 
 
 def verify_header_bands(pdf, expected):
@@ -65,7 +68,7 @@ def main():
     args = parser.parse_args()
     fixtures = [
         Path(f"{args.prefix}-{suffix}.docx").resolve(strict=True)
-        for suffix in ("split", "joined")
+        for suffix in ("split", "joined", "copied-heading")
     ]
     styled = [
         Path(f"{args.prefix}-styled-{suffix}.odt").resolve(strict=True)
@@ -92,6 +95,11 @@ def main():
         )
         verify_tables(
             work / f"{fixtures[1].stem}.odt", [["Stock", "Apples", "Pears", "Plums"]]
+        )
+        verify_tables(
+            work / f"{fixtures[2].stem}.odt",
+            [["Stock", "Apples"], ["Stock", "Pears", "Plums"]],
+            ["Stock", "Stock"],
         )
         subprocess.run(
             [

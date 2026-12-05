@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add joins across different grids and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -184,14 +184,21 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   and protect vertical merge chains, bookmarks, tracked text, and meaningful
   separators. Different effective style flags, spacing, width, indent, or
   accessibility text prevent a join that would discard those settings.
-- LibreOffice Writer provides several heading choices when splitting a table.
-  Adding a copy-heading option remains part of the follow-up work.
+- **Split Table** offers a copied heading, a blank heading with source cell
+  formatting, a plain blank heading, or no added heading. It uses the
+  contiguous repeating header rows when present, or the first source row.
+  Copied and styled headings preserve horizontal and vertical spans when the
+  source heading forms a complete group before the split. Copying is
+  unavailable when it would duplicate document-owned references, tracked
+  text, or live list numbering. The split preserves the original rows and
+  keeps the caret in the moved content.
   [LibreOffice Split Table](https://help.libreoffice.org/latest/en-US/text/swriter/01/05190000.html)
 - 29 engine tests, 16 editor tests, and the Studio Layout ribbon test passed.
   LibreOffice Writer 26.8.2.2 opened the split file as two tables and the
   joined file as one table. Both retained the four source rows in order and
   the repeating heading. LibreOffice also rendered two conditional heading
-  bands for the styled ODT split and one band after rejoining.
+  bands for the styled ODT split and one band after rejoining. The copied
+  heading fixture reopened with a repeating Stock row in each table.
 
 Run the following from the repository root to verify the saved fixtures in
 installed LibreOffice Writer.
