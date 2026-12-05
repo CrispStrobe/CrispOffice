@@ -2246,12 +2246,26 @@ final class _OdtTableBorderStyles {
 
         final topSections = sections(true);
         final bottomSections = sections(false);
-        if (projectSuppression && owner == null && placement.rows == 1) {
+        if (projectSuppression) {
           var mask = 0;
           for (final (index, edge) in OdtTableBorder.edges.indexed) {
-            if (sides[index] != _off) continue;
-            final border = styled[edge] ?? cell.borders[edge];
-            if (border?.style != 'none') mask |= 1 << index;
+            final direct = switch (edge) {
+              WmlCellEdge.top => cell.borderTop,
+              WmlCellEdge.right => cell.borderRight,
+              WmlCellEdge.bottom => cell.borderBottom,
+              WmlCellEdge.left => cell.borderLeft,
+            };
+            final enabled =
+                WordTableBorderCascade.visible(styled[edge]) ?? direct;
+            if (owner != null && (index == 0 || index == 2 && !terminal)) {
+              continue;
+            }
+            if (owner != null && enabled == null) {
+              mask |= (suppressed[owner.cell] ?? 0) & (1 << index);
+            } else if (enabled == false &&
+                (styled[edge] ?? cell.borders[edge])?.style != 'none') {
+              mask |= 1 << index;
+            }
           }
           for (final (side, sections) in [
             (0, topSections),
@@ -2410,40 +2424,64 @@ final class _OdtTableBorderStyles {
     bool blocks(WmlTableCell cell, int side) =>
         (suppressed[cell] ?? 0) & (1 << side) != 0;
 
-    void hideOpposing(
-      WmlTableCell first,
+    final sideNeighbors =
+        <
+          (_OdtTableCell, int),
+          List<({WmlTableCell fragment, WmlTableCell? recipient, bool blocked})>
+        >{};
+    void projectSide(
+      _OdtTableCell source,
       int side,
-      WmlTableCell second,
-      int opposing,
+      _OdtTableCell target,
+      int opposite,
     ) {
-      final sides = styles[second];
-      if (blocks(first, side) &&
-          sides != null &&
-          sides[opposing] != null &&
-          sides[opposing] != _off) {
-        styles[second] = List.of(sides)..[opposing] = _off;
+      final blocked = blocks(source.cell, side);
+      final anchor = target.owner ?? target;
+      if (anchor.rows == 1) {
+        final stroke = styles[target.cell]?[opposite];
+        if (blocked && stroke != null && stroke != _off) {
+          _setSide(target.cell, opposite, _off);
+        }
+      } else {
+        (sideNeighbors[(anchor, opposite)] ??= []).add((
+          fragment: target.cell,
+          recipient: source.owner == null && source.rows == 1
+              ? source.cell
+              : null,
+          blocked: blocked,
+        ));
       }
+    }
+
+    final changedTops = <_OdtTableCell>{};
+    final changedBottoms = <_OdtTableCell, _OdtTableCell>{};
+    void markChanged(_OdtTableCell placement, int side) {
+      if (side == 0 && placement.rows > 1) changedTops.add(placement);
+      final owner = placement.owner;
+      if (side == 2 && owner != null) changedBottoms[owner] = placement;
     }
 
     var previous = <_OdtRowBorderCell>[];
     for (final (rowIndex, row) in placements.rows.indexed) {
       final sourceRow = table.rows[rowIndex];
-      final next = <_OdtRowBorderCell>[];
+      final tops = <_OdtRowBorderCell>[];
+      final bottoms = <_OdtRowBorderCell>[];
       if (WordTable.cellSpacingTwips(table, row: sourceRow) == 0) {
         var column = BigInt.from(WordTable.omittedBefore(sourceRow));
-        WmlTableCell? preceding;
+        _OdtTableCell? preceding;
         for (final placement in row) {
-          final cell = placement.cell;
           final end = column + BigInt.from(placement.columns);
-          if (!placement.covered && placement.rows == 1) {
-            if (preceding != null) {
-              hideOpposing(preceding, trailing, cell, leading);
-              hideOpposing(cell, leading, preceding, trailing);
-            }
-            next.add((start: column, end: end, placement: placement));
-            preceding = cell;
-          } else {
-            preceding = null;
+          if (preceding != null) {
+            projectSide(preceding, trailing, placement, leading);
+            projectSide(placement, leading, preceding, trailing);
+          }
+          preceding = placement;
+          final interval = (start: column, end: end, placement: placement);
+          final owner = placement.owner;
+          if (owner == null) tops.add(interval);
+          final anchor = owner ?? placement;
+          if (rowIndex == anchor.row + anchor.rows - 1) {
+            bottoms.add(interval);
           }
           column = end;
         }
@@ -2480,6 +2518,7 @@ final class _OdtTableBorderStyles {
         }
 
         if (blocks(cell, sourceSide)) {
+          if (sourceSide == 2) markChanged(source.placement, sourceSide);
           cut(start, end);
           return;
         }
@@ -2492,6 +2531,7 @@ final class _OdtTableBorderStyles {
         while (index < segments.length && segments[index].start < localEnd) {
           final segment = segments[index];
           if (segment.end > localStart) {
+            if (sourceSide == 2) markChanged(source.placement, sourceSide);
             cut(
               source.start + BigInt.from(math.max(segment.start, localStart)),
               source.start + BigInt.from(math.min(segment.end, localEnd)),
@@ -2505,9 +2545,9 @@ final class _OdtTableBorderStyles {
 
       var upper = 0;
       var lower = 0;
-      while (upper < previous.length && lower < next.length) {
+      while (upper < previous.length && lower < tops.length) {
         final above = previous[upper];
-        final below = next[lower];
+        final below = tops[lower];
         final start = above.start > below.start ? above.start : below.start;
         final end = above.end < below.end ? above.end : below.end;
         if (start < end) {
@@ -2518,19 +2558,114 @@ final class _OdtTableBorderStyles {
         if (below.end <= above.end) lower++;
       }
       for (final MapEntry(key: (target, side), value: spans) in cuts.entries) {
-        final cell = target.placement.cell;
+        final placement = target.placement;
+        markChanged(placement, side);
         if (_moveRemainingStroke(
           target,
           side,
           spans,
           neighbors[(target, side)],
+          markChanged,
         )) {
           continue;
         }
-        _clipHorizontalBorder(cell, target.placement.columns, side, spans);
+        _clipHorizontalBorder(placement.cell, placement.columns, side, spans);
       }
-      previous = next;
+      previous = bottoms;
     }
+    // ODF readers take the outside edges from the spanning owner. Remove
+    // inherited interior top/bottom attributes before changing that base.
+    for (final MapEntry(key: owner, value: terminal)
+        in changedBottoms.entries) {
+      _setSide(owner.cell, 2, styles[terminal.cell]?[2]);
+    }
+    final hiddenSides = <_OdtTableCell, List<int>>{};
+    for (final MapEntry(key: (anchor, side), value: neighbors)
+        in sideNeighbors.entries) {
+      if (neighbors.length != anchor.rows ||
+          !neighbors.any((edge) => edge.blocked)) {
+        continue;
+      }
+      if (!neighbors.every((edge) => edge.blocked)) {
+        final stroke = styles[anchor.cell]?[side];
+        if (stroke == null || stroke == _off || !_canMoveStroke(stroke)) {
+          continue;
+        }
+        final opposite = side == leading ? trailing : leading;
+        final recipients = <WmlTableCell>[];
+        var compatible = true;
+        for (final edge in neighbors) {
+          if (edge.blocked) continue;
+          final recipient = edge.recipient;
+          final ink = styles[recipient]?[opposite];
+          final current =
+              coveredRuns[edge.fragment]?.last.sides[side] ??
+              coveredTail[edge.fragment]?.last[side] ??
+              styles[edge.fragment]?[side];
+          if (recipient == null ||
+              current != stroke ||
+              (ink != null && ink != _off && ink != stroke)) {
+            compatible = false;
+            break;
+          }
+          recipients.add(recipient);
+        }
+        if (!compatible) continue;
+        for (final recipient in recipients) {
+          _setSide(recipient, opposite, stroke);
+        }
+      }
+      _setSide(anchor.cell, side, _off);
+      (hiddenSides[anchor] ??= []).add(side);
+    }
+    if (changedTops.isEmpty && changedBottoms.isEmpty && hiddenSides.isEmpty) {
+      return;
+    }
+    for (final row in placements.rows) {
+      for (final placement in row) {
+        final owner = placement.owner;
+        if (owner == null) continue;
+        if (changedTops.contains(owner)) _setSide(placement.cell, 0, null);
+        final terminal = changedBottoms[owner];
+        if (terminal != null && !identical(placement, terminal)) {
+          _setSide(placement.cell, 2, null);
+        }
+        for (final side in hiddenSides[owner] ?? const <int>[]) {
+          _setSide(placement.cell, side, null);
+          // On multi-column continuations the trailing side can be stored
+          // on the last covered slot. The new owner now supplies the off state.
+          final cell = placement.cell;
+          if (coveredRuns[cell] case final runs?) {
+            final last = runs.last;
+            if (last.sides[side] != null) {
+              runs[runs.length - 1] = (
+                length: last.length,
+                sides: List.of(last.sides)..[side] = null,
+              );
+            }
+          }
+          if (coveredTail[cell] case final tail? when tail.last[side] != null) {
+            coveredTail[cell] = (
+              middle: tail.middle,
+              last: List.of(tail.last)..[side] = null,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  void _setSide(WmlTableCell cell, int side, _OdtBorderAttribute? stroke) {
+    final sides = styles[cell];
+    if (sides?[side] == stroke) return;
+    styles[cell] = List.of(sides ?? const [null, null, null, null])
+      ..[side] = stroke;
+  }
+
+  // Moving an asymmetric double to the opposing side reverses its appearance.
+  static bool _canMoveStroke(_OdtBorderAttribute stroke) {
+    final widths = stroke.lineWidths?.split(' ');
+    return widths == null || widths.first == widths.last;
   }
 
   // Some readers paint only the opening cell's stroke across a merged edge.
@@ -2541,12 +2676,14 @@ final class _OdtTableBorderStyles {
     int side,
     List<_OdtBorderInterval> cuts,
     List<_OdtRowBorderCell>? neighbors,
+    void Function(_OdtTableCell, int) markChanged,
   ) {
     final cell = target.placement.cell;
     final sides = styles[cell];
     final stroke = sides?[side];
     if (stroke == null ||
         stroke == _off ||
+        !_canMoveStroke(stroke) ||
         coveredRuns[cell]?.any((run) => run.sides[side] != null) == true ||
         neighbors == null ||
         neighbors.length < 2) {
@@ -2554,7 +2691,7 @@ final class _OdtTableBorderStyles {
     }
 
     final otherSide = side == 0 ? 2 : 0;
-    final recipients = <WmlTableCell>[];
+    final recipients = <_OdtTableCell>[];
     var column = target.start;
     var cut = 0;
     for (final neighbor in neighbors) {
@@ -2573,17 +2710,19 @@ final class _OdtTableBorderStyles {
       final ink = styles[other]?[otherSide];
       if ((ink != null && ink != _off && ink != stroke) ||
           coveredRuns[other]?.any((run) => run.sides[otherSide] != null) ==
-              true) {
+              true ||
+          coveredTail[other]?.last[otherSide] != null) {
         return false;
       }
-      recipients.add(other);
+      recipients.add(neighbor.placement);
     }
     if (column != target.end || recipients.isEmpty) return false;
-    styles[cell] = List.of(sides!)..[side] = _off;
+    _clipHorizontalBorder(cell, target.placement.columns, side, [
+      (start: 0, end: target.placement.columns),
+    ]);
     for (final recipient in recipients) {
-      styles[recipient] = List.of(
-        styles[recipient] ?? const [null, null, null, null],
-      )..[otherSide] = stroke;
+      markChanged(recipient, otherSide);
+      _setSide(recipient.cell, otherSide, stroke);
     }
     return true;
   }
@@ -2602,7 +2741,19 @@ final class _OdtTableBorderStyles {
       styles[cell] = List.of(sides)..[side] = opening;
     }
     if (columns == 1) return;
-    final existing = coveredRuns[cell];
+    final tail = coveredTail.remove(cell);
+    final existing =
+        coveredRuns[cell] ??
+        (tail == null
+            ? null
+            : [
+                if (columns > 2)
+                  (
+                    length: columns - 2,
+                    sides: tail.middle ?? const [null, null, null, null],
+                  ),
+                (length: 1, sides: tail.last),
+              ]);
     if (existing == null && (base == null || base == _off)) return;
     final runs = <_OdtCoveredBorderRun>[];
     var start = 1;

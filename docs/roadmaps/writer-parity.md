@@ -571,8 +571,17 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   reads back as split edges. LibreOffice can ignore those overrides.
   A live LibreOffice export and CrispOffice PDF had identical red extents
   for 70 pt and 110 pt segments on either side of a 90 pt gap.
-  Shared edges on row-spanning merges remain open. Editable Zotero export
-  retains the authored cell properties.
+  The same suppression applies at the opening top and terminal bottom of
+  row-spanning merges. The writer projects a changed terminal stroke onto the
+  spanning owner while retaining split covered-cell styles. Fully suppressed
+  left and right sides clear across all continuation rows. Partial side
+  strokes move to smaller facing cells when their geometry and strokes allow
+  it. LibreOffice rendered the horizontal gap at identical coordinates and
+  the side gap within two points of CrispOffice's PDF. Partial side
+  suppression between overlapping row spans or with incompatible facing
+  strokes remains open. Asymmetric double strokes stay on their original
+  side to preserve their orientation. Editable Zotero export retains the
+  authored cell properties.
   The ODT qualification tests distinguish inherited, disabled and
   absent sides and verify that invalid fills cannot introduce a border.
   In the live LibreOffice export, the suppressed edge disappeared and the

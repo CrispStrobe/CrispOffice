@@ -1363,6 +1363,275 @@ void main() {
       );
     });
 
+    group('row-spanning outside edges', () {
+      WmlTableCell opening(
+        String label, {
+        WmlCellBorder? top,
+        WmlCellBorder? bottom,
+        int span = 1,
+      }) =>
+          cell(label, top: top, bottom: bottom, span: span)
+            ..vMerge = WmlVMerge.restart;
+
+      WmlTableCell continuation({
+        WmlCellBorder? top,
+        WmlCellBorder? bottom,
+        int span = 1,
+      }) =>
+          cell('', top: top, bottom: bottom, span: span)
+            ..vMerge = WmlVMerge.cont;
+
+      WmlDocument rows(List<List<WmlTableCell>> cells, {bool rtl = false}) {
+        final doc = document(cells[0], cells[1], rtl: rtl);
+        final table = _tables(doc).single;
+        table.rows.addAll(
+          cells.skip(2).map((cells) => WmlTableRow(cells: cells)),
+        );
+        for (final row in table.rows) {
+          row.height = 32;
+        }
+        return doc;
+      }
+
+      Future<Uint8List> roundTrips(
+        WmlDocument source,
+        List<(String, int)> expected,
+      ) async {
+        expect(strokes(source), expected);
+        final bytes = OdtDocumentWriter.writeBytes(source);
+        final reopened = await OdtDocumentReader.readBytes(bytes);
+        expect(strokes(reopened), expected);
+        expect(
+          strokes(
+            await OdtDocumentReader.readBytes(
+              OdtDocumentWriter.writeBytes(reopened),
+            ),
+          ),
+          expected,
+        );
+        return bytes;
+      }
+
+      test(
+        'clips the opening top without introducing an interior edge',
+        () async {
+          final top = opening('Span', top: red, bottom: blue, span: 3);
+          final source = rows([
+            [cell('Above', bottom: nil, span: 3)],
+            [top],
+            [continuation(span: 3)],
+          ]);
+          await roundTrips(source, [('0000FF', 270)]);
+          expect(top.borders[WmlCellEdge.top], same(red));
+        },
+      );
+
+      for (final border in [nil, off]) {
+        test(
+          'terminal ${border.style} overrides an inherited visible foot',
+          () async {
+            final source = rows([
+              [opening('Span', bottom: red, span: 3)],
+              [continuation(bottom: border, span: 3)],
+              [cell('Below', top: red, span: 3)],
+            ]);
+            await roundTrips(source, border == off ? [('FF0000', 270)] : []);
+          },
+        );
+      }
+
+      for (final rtl in [false, true]) {
+        test('moves surviving segments of a terminal foot, RTL=$rtl', () async {
+          final bottom = continuation(bottom: red, span: 3);
+          final source = rows([
+            [opening('Span', bottom: blue, span: 3)],
+            [continuation(span: 3)],
+            [bottom],
+            [cell('First'), cell('Off', top: nil), cell('Last')],
+          ], rtl: rtl);
+          final expected = rtl
+              ? [('FF0000', 110), ('FF0000', 70)]
+              : [('FF0000', 70), ('FF0000', 110)];
+          final bytes = await roundTrips(source, expected);
+          final saved = _tables(
+            await OdtDocumentReader.readBytes(bytes),
+          ).single;
+          expect(saved.rows.first.cells.single.borderBottom, isFalse);
+          expect(bottom.borders[WmlCellEdge.bottom], same(red));
+          if (Platform.environment['CRISP_WRITER_ROW_SPAN_NIL_DIR']
+              case final dir? when !rtl) {
+            File('$dir/row-span-nil.odt').writeAsBytesSync(bytes);
+            File(
+              '$dir/crisp-row-span-nil.pdf',
+            ).writeAsBytesSync(OfficePdfExport.word(source));
+          }
+        });
+      }
+
+      WmlTableCell side(
+        WmlTableCell cell,
+        WmlCellEdge edge,
+        WmlCellBorder border,
+      ) {
+        final enabled = border != nil && border != off;
+        if (edge == WmlCellEdge.left) {
+          cell.borderLeft = enabled;
+        } else {
+          cell.borderRight = enabled;
+        }
+        return cell..borders = {...cell.borders, edge: border};
+      }
+
+      List<int> verticalStrokes(WmlDocument doc) => [
+        for (final page in WordLayoutEngine(font: null).layout(doc).pages)
+          for (final box in page.frames)
+            if (box.kind == LaidOutBoxKind.tableCell)
+              for (final edge in box.tableBorderSegments())
+                if (edge.x1 == edge.x2 &&
+                    (edge.color == red.color || edge.color == blue.color))
+                  (edge.y2 - edge.y1).round(),
+      ];
+
+      for (final rtl in [false, true]) {
+        final trailing = rtl ? WmlCellEdge.left : WmlCellEdge.right;
+        final leading = rtl ? WmlCellEdge.right : WmlCellEdge.left;
+        test(
+          'clears a whole side including covered-slot strokes, RTL=$rtl',
+          () async {
+            final source = rows([
+              [
+                side(opening('Span', span: 2), trailing, red),
+                side(cell('First'), leading, nil),
+              ],
+              [
+                side(continuation(span: 2), trailing, blue),
+                side(cell('Second'), leading, nil),
+              ],
+            ], rtl: rtl);
+            expect(verticalStrokes(source), isEmpty);
+            final bytes = OdtDocumentWriter.writeBytes(source);
+            final reopened = await OdtDocumentReader.readBytes(bytes);
+            expect(verticalStrokes(reopened), isEmpty);
+            final table = _tables(reopened).single;
+            expect(
+              table.rows.map((row) => row.cells.first.borders[trailing]?.style),
+              ['none', 'none'],
+            );
+            expect(
+              verticalStrokes(
+                await OdtDocumentReader.readBytes(
+                  OdtDocumentWriter.writeBytes(reopened),
+                ),
+              ),
+              isEmpty,
+            );
+            if (Platform.environment['CRISP_WRITER_ROW_SPAN_NIL_DIR']
+                case final dir? when !rtl) {
+              File('$dir/row-span-side-nil.odt').writeAsBytesSync(bytes);
+            }
+          },
+        );
+
+        test(
+          'moves a surviving side segment to a facing cell, RTL=$rtl',
+          () async {
+            final source = rows([
+              [side(opening('Span', span: 2), trailing, red), cell('First')],
+              [continuation(span: 2), side(cell('Off'), leading, nil)],
+              [continuation(span: 2), cell('Last')],
+            ], rtl: rtl);
+            expect(verticalStrokes(source), [closeTo(32, 2), closeTo(32, 2)]);
+            final bytes = OdtDocumentWriter.writeBytes(source);
+            final reopened = await OdtDocumentReader.readBytes(bytes);
+            expect(verticalStrokes(reopened), [closeTo(32, 2), closeTo(32, 2)]);
+            final table = _tables(reopened).single;
+            expect(
+              table.rows.first.cells.first.borders[trailing]?.style,
+              'none',
+            );
+            if (Platform.environment['CRISP_WRITER_ROW_SPAN_NIL_DIR']
+                case final dir? when !rtl) {
+              File('$dir/row-span-side-split.odt').writeAsBytesSync(bytes);
+              File(
+                '$dir/crisp-row-span-side-split.pdf',
+              ).writeAsBytesSync(OfficePdfExport.word(source));
+            }
+          },
+        );
+
+        test(
+          'a side nil blocks the facing ordinary cell in that row, RTL=$rtl',
+          () async {
+            final source = rows([
+              [
+                side(opening('Span', span: 2), trailing, nil),
+                side(cell('First'), leading, red),
+              ],
+              [
+                side(continuation(span: 2), trailing, off),
+                side(cell('Second'), leading, red),
+              ],
+            ], rtl: rtl);
+            final reopened = await OdtDocumentReader.readBytes(
+              OdtDocumentWriter.writeBytes(source),
+            );
+            expect(verticalStrokes(source), [closeTo(32, 2)]);
+            expect(verticalStrokes(reopened), [closeTo(32, 2)]);
+          },
+        );
+      }
+
+      test('clips just the overlapping part of a terminal foot', () async {
+        final source = rows([
+          [opening('Span', bottom: blue, span: 2), cell('First')],
+          [continuation(bottom: red, span: 2), cell('Second')],
+          [cell('Third'), cell('Off', top: nil, span: 2)],
+        ]);
+        await roundTrips(source, [('FF0000', 70)]);
+      });
+
+      test('clips just an authored nil segment of a compound merge', () async {
+        final source = rows([
+          [opening('Span', span: 3)],
+          [
+            withSections(
+              continuation(span: 3),
+              bottom: const [
+                (start: 0, end: 1, border: off),
+                (start: 1, end: 2, border: nil),
+                (start: 2, end: 3, border: off),
+              ],
+            ),
+          ],
+          [cell('Below', span: 3, top: red)],
+        ]);
+        await roundTrips(source, [('FF0000', 70), ('FF0000', 110)]);
+      });
+    });
+
+    test('keeps an asymmetric double on its original side', () async {
+      const asymmetric = WmlCellBorder(
+        style: 'thinThickMediumGap',
+        color: 'FF0000',
+        width: 4,
+      );
+      final source = document(
+        [cell('Span', bottom: asymmetric, span: 3)],
+        [cell('First'), cell('Off', top: nil), cell('Last')],
+      );
+      final saved = _tables(
+        await OdtDocumentReader.readBytes(OdtDocumentWriter.writeBytes(source)),
+      ).single;
+      final edge = saved.rows.first.cells.single.bottomBorderSections;
+      expect(edge.map((part) => part.border?.style), [
+        'thinThickMediumGap',
+        'none',
+        'thinThickMediumGap',
+      ]);
+      expect(saved.rows.last.cells.first.borderTop, isFalse);
+      expect(saved.rows.last.cells.last.borderTop, isFalse);
+    });
+
     test('a cut in a billion-column edge stays a compact run', () {
       const span = 1000000000;
       final doc = document(
