@@ -309,10 +309,7 @@ class _ClipboardBody {
     final defaultMargin = source.properties.cellMargin;
     // The portable fragment keeps resolved geometry as cell formatting.
     WmlCellPadding? portablePadding(int rowIndex, WmlTableCell cell) {
-      final padding = cell.resolveInsets(
-        rowPadding.at(rowIndex),
-        rightToLeft: rtl,
-      );
+      final padding = cell.resolveInsets(rowInsets[rowIndex], rightToLeft: rtl);
       final portable = (
         left: padding.left == defaultMargin ? null : padding.left,
         top: padding.top == defaultMargin ? null : padding.top,

@@ -125,10 +125,10 @@ abstract final class WordTablePropertyIo {
     }
 
     return {
-      if (side('start', 'left') case final start?) 'start': start,
-      if (side('top') case final top?) 'top': top,
-      if (side('end', 'right') case final end?) 'end': end,
-      if (side('bottom') case final bottom?) 'bottom': bottom,
+      'start': ?side('start', 'left'),
+      'top': ?side('top'),
+      'end': ?side('end', 'right'),
+      'bottom': ?side('bottom'),
     };
   }
 
