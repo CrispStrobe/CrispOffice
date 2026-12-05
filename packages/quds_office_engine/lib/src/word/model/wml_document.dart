@@ -454,12 +454,30 @@ class WmlHyperlink {
   }
 }
 
-/// Class WmlBreak.
-class WmlBreak extends WmlInline {
-  /// WmlBreak API.
-  WmlBreak(this.type);
+/// An inline manual line, page, or column break.
+sealed class WmlBreak extends WmlInline {
+  /// Line breaks use an editable newline. Page and column breaks have no
+  /// character offset.
+  factory WmlBreak(WmlBreakType type) =>
+      type == WmlBreakType.textWrapping ? _WmlTextBreak() : _WmlFlowBreak(type);
 
-  /// type API.
+  WmlBreak._();
+
+  /// The authored break type.
+  WmlBreakType get type;
+}
+
+final class _WmlTextBreak extends WmlRun implements WmlBreak {
+  _WmlTextBreak() : super(text: '\n');
+
+  @override
+  WmlBreakType get type => WmlBreakType.textWrapping;
+}
+
+final class _WmlFlowBreak extends WmlBreak {
+  _WmlFlowBreak(this.type) : super._();
+
+  @override
   final WmlBreakType type;
 }
 

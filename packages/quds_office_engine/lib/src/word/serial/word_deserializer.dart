@@ -967,20 +967,17 @@ class WordDeserializer {
               reader.localName == 'bookmarkEnd') &&
           reader.namespaceUri == OfficeNamespaces.w) {
         _readBookmark(reader, paragraph);
-      } else if (reader.localName == 'br') {
+      } else if (reader.namespaceUri == OfficeNamespaces.w &&
+          (reader.localName == 'br' || reader.localName == 'cr')) {
         final String? type = reader.getAttribute(
           'type',
           namespaceUri: OfficeNamespaces.w,
         );
-        paragraph.inlines.add(
-          WmlBreak(
-            type == 'page'
-                ? WmlBreakType.page
-                : type == 'column'
-                ? WmlBreakType.column
-                : WmlBreakType.textWrapping,
-          ),
-        );
+        paragraph.inlines.add(switch (type) {
+          'page' => WmlBreak(WmlBreakType.page),
+          'column' => WmlBreak(WmlBreakType.column),
+          _ => WmlRun(text: '\n', commentIds: _openCommentIds.toList()),
+        });
         if (type == 'column') {
           paragraph.properties.columnBreakBefore = true;
         }
