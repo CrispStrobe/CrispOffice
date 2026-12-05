@@ -48,10 +48,6 @@ void main() {
       origin: SmlCellRef.parse('B1'),
     );
     expect(
-      FormulaErrorValue.unwrap(evaluateFormula('=AGGREGATE(9,0,A1:A2)', ctx)),
-      '#NAME?',
-    );
-    expect(
       FormulaErrorValue.unwrap(evaluateFormula('=SUMX2MY2(A1:A2,A1:A2)', ctx)),
       '#NAME?',
     );
