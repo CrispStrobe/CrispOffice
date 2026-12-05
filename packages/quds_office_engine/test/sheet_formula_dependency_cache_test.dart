@@ -355,6 +355,80 @@ void main() {
     expect(reopened.sheets[1].cellA1('A10').value, 4);
   });
 
+  test('COUNTIFS aligns sparse criteria across sheets and shifted ranges', () {
+    final orders = SmlWorksheet(name: 'Orders', sheetId: 1);
+    final flags = SmlWorksheet(name: 'Flags', sheetId: 2);
+    final checks = SmlWorksheet(name: 'Checks', sheetId: 3);
+    final book = SmlWorkbook(sheets: [orders, flags, checks]);
+    orders
+      ..cellA1('A1').value = 'Oak'
+      ..cellA1('A2').value = 'OAK'
+      ..cellA1('A3').value = 'Elm'
+      ..cellA1('A4').value = '0'
+      ..cellA1('A5').value = 0
+      ..cellA1('A8').value = 'O*K'
+      ..cellA1('XFD8').value = 'oak';
+    _formula(orders, 'A6', '""', 999);
+    _formula(orders, 'A7', '1/0', 999);
+    _formula(orders, 'A1048576', '"oak"', 999);
+    _formula(flags, 'C6', '""', 999);
+    for (final address in [
+      'C2',
+      'C3',
+      'C4',
+      'C5',
+      'C8',
+      'C1048576',
+      'A17',
+      'XFD17',
+    ]) {
+      flags.cellA1(address).value = 'keep';
+    }
+
+    final examples = <String, (String, Object)>{
+      'A1': ('COUNTIFS(Orders!A:A,"oak",Flags!C:C,"keep")', 2),
+      'A2': ('COUNTIFS(Orders!A:A,"o~*k",Flags!C:C,"keep")', 1),
+      'A3': ('COUNTIFS(Orders!A:A,"",Flags!C:C,"")', 1048568),
+      'A4': ('COUNTIFS(Orders!A:A,"=",Flags!C:C,"=")', 1048567),
+      'A5': ('COUNTIFS(Orders!A:A,"<>0",Flags!C:C,"keep")', 5),
+      'A6': ('COUNTIFS(Orders!8:8,"o?k",Flags!17:17,"keep")', 2),
+      'A7': ('COUNTIFS(Orders!A:A,"oak",Flags!C1:C1048576,"keep")', 2),
+      'A8': ('COUNTIFS(Orders!A:A,"oak",Flags!C1:C10,"keep")', '#VALUE!'),
+      'A9': ('COUNTIFS(Orders!A:A,"#DIV/0!",Flags!C:C,"")', 1),
+      'A10': ('COUNTIFS(Orders!A:XFD,"=",Flags!A:XFD,"=")', 17179869165),
+      'A11': ('COUNTIFS(Orders!A:A,Orders!B1,Flags!C:C,"keep")', 2),
+      'A12': ('COUNTIFS(Orders!A:A,"oak",Missing!C:C,"keep")', '#REF!'),
+    };
+    for (final entry in examples.entries) {
+      _formula(checks, entry.key, entry.value.$1, 999);
+    }
+    final before = book.sheets.map((sheet) => sheet.allCells.length).toList();
+    FormulaDepGraph(
+      book,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 1500));
+    for (final entry in examples.entries) {
+      expect(
+        checks.cellA1(entry.key).value,
+        entry.value.$2,
+        reason: entry.value.$1,
+      );
+    }
+    expect(book.sheets.map((sheet) => sheet.allCells.length), before);
+
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    final result = reopened.sheets[2].cellA1('A7');
+    expect(result.value, 2);
+    reopened.sheets[1].cellA1('C1').value = 'keep';
+    FormulaDepGraph(reopened).recalculate();
+    expect(result.value, 3);
+    FormulaDepGraph(
+      reopened,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 2));
+    expect(result.value, 3);
+  });
+
   test('external cell caches recalculate without opening the source', () {
     const x = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const r =

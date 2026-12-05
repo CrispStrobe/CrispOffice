@@ -12,7 +12,7 @@ class FormulaDepGraph {
   /// Maximum cells one formula may add to the dependency graph.
   ///
   /// Larger dense ranges keep their imported cache. Whole-row and whole-column
-  /// SUM references use the budgeted sparse evaluator instead.
+  /// references supported by sparse aggregates use the runtime resolver instead.
   static const int maxDependencyCells = 1000000;
 
   /// workbook API.
@@ -223,8 +223,14 @@ class FormulaDepGraph {
             walk(args.last, local);
             break;
           }
-          for (final FormulaNode a in args) {
-            walk(a, bindings);
+          final sparseCountIfs =
+              function == 'COUNTIFS' &&
+              FormulaFunctions.countIfsUsesSparseRanges(args);
+          for (final (index, arg) in args.indexed) {
+            // An explicit range may match a whole column's shape. The same
+            // sparse resolver reads both, so skip dense dependency expansion.
+            if (sparseCountIfs && index.isEven && arg is RangeNode) continue;
+            walk(arg, bindings);
           }
         case LiteralNode():
           break;

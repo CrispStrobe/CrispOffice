@@ -220,6 +220,22 @@ class FormulaContext {
   /// LET bindings (uppercase name → value).
   final Map<String, Object?> lets = <String, Object?>{};
 
+  /// Visits stored values and formulas without creating missing cells.
+  Iterable<SmlCellRef> storedCellsIn(SmlWorksheet sheet, SmlRange range) sync* {
+    for (final row in sheet.rows.values) {
+      budget?.spendRange(1);
+      if (row.index < range.minRow || row.index > range.maxRow) continue;
+      for (final cell in row.cells.values) {
+        budget?.spendRange(1);
+        if (cell.ref.col >= range.minCol &&
+            cell.ref.col <= range.maxCol &&
+            (cell.value != null || cell.formula?.isNotEmpty == true)) {
+          yield cell.ref;
+        }
+      }
+    }
+  }
+
   /// valueOf API.
   Object? valueOf(SmlCellRef ref, {SmlWorksheet? onSheet}) {
     budget?.spendEvaluation();
@@ -460,28 +476,10 @@ class WholeAxisRangeNode extends FormulaNode {
   SmlWorksheet? target(SmlWorkbook book, SmlWorksheet current) =>
       sheetName == null ? current : book.sheetByName(sheetName!);
 
-  Iterable<SmlCellRef> storedCells(
-    SmlWorksheet sheet,
-    void Function() visit,
-  ) sync* {
-    for (final row in sheet.rows.values) {
-      visit();
-      if (row.index < range.minRow || row.index > range.maxRow) continue;
-      for (final cell in row.cells.values) {
-        visit();
-        if (cell.ref.col >= range.minCol &&
-            cell.ref.col <= range.maxCol &&
-            (cell.value != null || cell.formula?.isNotEmpty == true)) {
-          yield cell.ref;
-        }
-      }
-    }
-  }
-
   Object sparseValues(FormulaContext ctx, {required bool numericOnly}) {
     final sheet = target(ctx.workbook, ctx.sheet);
     if (sheet == null) return ctx.error('#REF!');
-    final refs = storedCells(sheet, () => ctx.budget?.spendRange(1)).toList()
+    final refs = ctx.storedCellsIn(sheet, range).toList()
       ..sort((a, b) {
         final rowOrder = a.row.compareTo(b.row);
         return rowOrder == 0 ? a.col.compareTo(b.col) : rowOrder;
