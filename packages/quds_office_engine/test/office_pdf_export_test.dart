@@ -4620,6 +4620,46 @@ void main() {
     expect(chartOrigin().groups([1, 2, 3]), origin.groups([1, 2, 3]));
   });
 
+  test(
+    'worksheet pie paths are outside the PDF title and label text objects',
+    () {
+      final sheet = SmlWorksheet(name: 'Drawing', sheetId: 1)
+        ..drawings.add(
+          SmlDrawing(
+            col: 0,
+            row: 0,
+            visual: OfficeVisual(
+              kind: OfficeVisualKind.chartPie,
+              title: 'Market share',
+              width: 240,
+              height: 160,
+              chart: ChartDisplay(
+                spreadsheetPieLayout: true,
+                showPercent: true,
+              ),
+              points: [
+                ChartPoint(label: 'A', value: 3, color: 'C0504D'),
+                ChartPoint(label: 'B', value: 1, color: '9BBB59'),
+              ],
+            ),
+          ),
+        );
+      final bytes = OfficePrint.workbook(SmlWorkbook(sheets: [sheet]));
+      final content = _inflated(bytes).single;
+      final textObjects = RegExp(r'^BT\n([\s\S]*?)^ET$', multiLine: true);
+      final curve = RegExp(r' c$', multiLine: true);
+      expect(textObjects.allMatches(content), hasLength(greaterThan(1)));
+      expect(curve.allMatches(content), isNotEmpty);
+      expect(
+        curve.allMatches(content.replaceAll(textObjects, '')),
+        hasLength(curve.allMatches(content).length),
+      );
+      final page = PdfFile.open(bytes).displayList(0);
+      expect(page.plainText, contains('Market share'));
+      expect(page.plainText, contains('75%'));
+    },
+  );
+
   test('11-point Carlito uses a 14-point automatic print row', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

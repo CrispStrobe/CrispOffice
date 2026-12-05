@@ -399,6 +399,8 @@ abstract final class OfficePdfVisuals {
     final cy = y + layout.cy;
     final radius = layout.radius;
     final worksheet = visual.chart.spreadsheetPieLayout;
+    // The title painter can leave a text object open. The slices are paths.
+    canvas.endText();
     for (final slice in layout.slices) {
       if (slice.sweep == 0) continue;
       canvas.setFillColor(slice.point.color);
