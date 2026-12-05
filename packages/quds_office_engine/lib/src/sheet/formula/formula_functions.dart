@@ -8,12 +8,14 @@ import '../styles/sml_styles.dart';
 import 'formula_ast.dart';
 import 'formula_date_input.dart';
 import 'formula_eval.dart';
+import 'formula_refs.dart';
 
 part 'formula_lookups.dart';
 part 'formula_array_text.dart';
 part 'formula_batch_arrays.dart';
 part 'formula_batch_calendar.dart';
 part 'formula_batch_conversion.dart';
+part 'formula_batch_database.dart';
 part 'formula_batch_finance.dart';
 part 'formula_batch_math.dart';
 part 'formula_batch_matrix.dart';
@@ -91,6 +93,9 @@ abstract final class FormulaFunctions {
     final String n = stripFutureFunctionPrefix(name.toUpperCase());
     if (_FormulaLookups.functions.contains(n)) {
       return _FormulaLookups.call(n, args, ctx);
+    }
+    if (_BatchDatabase.functions.contains(n)) {
+      return _BatchDatabase.call(n, args, ctx);
     }
     if (_BatchProbability.functions.contains(n)) {
       return _BatchProbability.call(n, args, ctx);

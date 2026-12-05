@@ -119,7 +119,7 @@ abstract final class _BatchDatabase {
 
     return switch (name) {
       'DCOUNT' || 'DCOUNTA' => totalMatches,
-      'DGET' => totalMatches == 0 ? _invalid : single ?? 0,
+      'DGET' => totalMatches == 0 ? _invalid : single ?? _invalid,
       'DSUM' => sum,
       'DAVERAGE' => totalNumbers == 0 ? _division : sum / totalNumbers,
       'DMAX' || 'DMIN' => extreme ?? 0,

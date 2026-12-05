@@ -148,7 +148,7 @@ void main() {
       expect(eval('DGET($database,3,$fruit)'), '#NUM!');
       expect(eval('DGET($database,3,$noMatch)'), '#VALUE!');
       data.cellA1('H2').formula = '"=Berry"';
-      expect(eval('DGET($database,"Label",$apricot)'), 0);
+      expect(eval('DGET($database,"Label",$apricot)'), '#VALUE!');
     },
   );
 

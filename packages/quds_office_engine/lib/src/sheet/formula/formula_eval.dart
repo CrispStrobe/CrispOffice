@@ -462,6 +462,8 @@ class FormulaParser {
               'CEILING.PRECISE',
               'DAYS360',
               'DB',
+              'DCOUNT',
+              'DCOUNTA',
               'DDB',
               'DEC2BIN',
               'DEC2HEX',
