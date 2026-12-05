@@ -12,23 +12,132 @@ const _dynamicArrayMetadata = 'XLDAPR';
 PackagePart? _sheetMetadataPart(
   OpcPackage package,
   RelationshipCollection rels,
+) => _formulaPart(
+  package,
+  rels,
+  _sheetMetadataRelationship,
+  _sheetMetadataContentType,
+);
+
+PackagePart? _formulaPart(
+  OpcPackage package,
+  RelationshipCollection rels,
+  String relationship,
+  String contentType,
 ) {
-  final rel = rels.firstByType(_sheetMetadataRelationship);
+  final rel = rels.firstByType(relationship);
   if (rel == null || rel.targetMode != RelationshipTargetMode.internal) {
     return null;
   }
   final part = package.getPart(rels.resolve(rel));
-  return part?.contentType == _sheetMetadataContentType ? part : null;
+  return part?.contentType.toLowerCase() == contentType.toLowerCase()
+      ? part
+      : null;
 }
 
-Set<int> _readDynamicMetadata(PackagePart part) {
+XmlElement? _readFormulaPart(PackagePart? part) {
+  if (part == null) return null;
   try {
-    return _dynamicMetadataIndexes(
-      XmlDocument.parse(part.readText()).root,
-    ).toSet();
+    return XmlDocument.parse(part.readText()).root;
   } on FormatException {
-    return const {};
+    return null;
   }
+}
+
+XmlElement _formulaElement(
+  XmlElement root,
+  String name, [
+  Map<String, String> attributes = const {},
+]) {
+  final node = XmlElement(
+    localName: name,
+    prefix: root.prefix,
+    namespaceUri: root.namespaceUri,
+  );
+  attributes.forEach(node.setAttribute);
+  return node;
+}
+
+XmlElement _metadataBlock(
+  XmlElement root,
+  String name,
+  Set<String> following, {
+  String? metadataName,
+}) {
+  final old = root
+      .childrenNamed(name)
+      .where(
+        (node) =>
+            metadataName == null || node.getAttribute('name') == metadataName,
+      )
+      .firstOrNull;
+  if (old != null) return old;
+  final node = _formulaElement(root, name, {'name': ?metadataName});
+  final before = root.children.indexWhere(
+    (child) => child is XmlElement && following.contains(child.localName),
+  );
+  root.children.insert(before < 0 ? root.children.length : before, node);
+  return node;
+}
+
+int _metadataType(XmlElement root, String name, {bool cellMetadata = false}) {
+  final types = _metadataBlock(root, 'metadataTypes', {
+    'futureMetadata',
+    'cellMetadata',
+    'valueMetadata',
+    'extLst',
+  });
+  final entries = types.childrenNamed('metadataType');
+  final index = entries.indexWhere((node) => node.getAttribute('name') == name);
+  if (index >= 0) return index + 1;
+  types.addChild(
+    _formulaElement(root, 'metadataType', {
+      'name': name,
+      'minSupportedVersion': '120000',
+      for (final attribute in [
+        'copy',
+        'pasteAll',
+        'pasteValues',
+        'merge',
+        'splitFirst',
+        'rowColShift',
+        'clearFormats',
+        'clearComments',
+        'assign',
+        'coerce',
+        if (cellMetadata) 'cellMeta',
+      ])
+        attribute: '1',
+    }),
+  );
+  final count = entries.length + 1;
+  types.setAttribute('count', '$count');
+  return count;
+}
+
+void _writeFormulaPart(
+  PackagePart? source,
+  XmlElement root,
+  OpcPackage package,
+  RelationshipCollection rels,
+  String name,
+  String relationship,
+  String contentType,
+) {
+  final xml = XmlDocument(root: root).toXmlString();
+  if (source != null) {
+    source.writeText(xml);
+    return;
+  }
+  var uri = '/xl/$name.xml';
+  for (var index = 2; package.getPart(uri) != null; index++) {
+    uri = '/xl/$name$index.xml';
+  }
+  package.createPart(uri, contentType, utf8.encode(xml));
+  rels.add(
+    type: relationship,
+    target: OpcUris.relativize('/xl/workbook.xml', uri),
+  );
 }
 
 final _intrinsicDynamicFormula = RegExp(
@@ -42,7 +151,7 @@ SmlRange? _dynamicRange(SmlCell cell) {
   if (formula == null || formula.isEmpty) return null;
   if (cell.spillRange case final range?) return range;
   if (_intrinsicDynamicFormula.hasMatch(formula) ||
-      (cell.type == SmlCellType.error && cell.value == '#SPILL!')) {
+      cell.blockedSpillSize != null) {
     return SmlRange(cell.ref, cell.ref);
   }
   return null;
@@ -102,68 +211,13 @@ int _ensureDynamicMetadata(OpcPackage package, RelationshipCollection rels) {
   final existing = _dynamicMetadataIndexes(root).firstOrNull;
   if (existing != null) return existing;
 
-  XmlElement element(String name, [Map<String, String> attributes = const {}]) {
-    final node = XmlElement(
-      localName: name,
-      prefix: root.prefix,
-      namespaceUri: OfficeNamespaces.x,
-    );
-    attributes.forEach(node.setAttribute);
-    return node;
-  }
+  XmlElement element(
+    String name, [
+    Map<String, String> attributes = const {},
+  ]) => _formulaElement(root, name, attributes);
 
-  XmlElement block(String name, Set<String> following, {String? metadataName}) {
-    final old = root
-        .childrenNamed(name)
-        .where(
-          (node) =>
-              metadataName == null || node.getAttribute('name') == metadataName,
-        )
-        .firstOrNull;
-    if (old != null) return old;
-    final node = element(name, {'name': ?metadataName});
-    final before = root.children.indexWhere(
-      (child) => child is XmlElement && following.contains(child.localName),
-    );
-    root.children.insert(before < 0 ? root.children.length : before, node);
-    return node;
-  }
-
-  final types = block('metadataTypes', {
-    'futureMetadata',
-    'cellMetadata',
-    'valueMetadata',
-    'extLst',
-  });
-  var typeIndex = types
-      .childrenNamed('metadataType')
-      .indexWhere((node) => node.getAttribute('name') == _dynamicArrayMetadata);
-  if (typeIndex < 0) {
-    typeIndex = types.childrenNamed('metadataType').length;
-    types.addChild(
-      element('metadataType', {
-        'name': _dynamicArrayMetadata,
-        'minSupportedVersion': '120000',
-        for (final attribute in [
-          'copy',
-          'pasteAll',
-          'pasteValues',
-          'merge',
-          'splitFirst',
-          'rowColShift',
-          'clearFormats',
-          'clearComments',
-          'assign',
-          'coerce',
-          'cellMeta',
-        ])
-          attribute: '1',
-      }),
-    );
-    types.setAttribute('count', '${typeIndex + 1}');
-  }
-
-  final future = block('futureMetadata', {
+  final type = _metadataType(root, _dynamicArrayMetadata, cellMetadata: true);
+  final future = _metadataBlock(root, 'futureMetadata', {
     'cellMetadata',
     'valueMetadata',
     'extLst',
@@ -186,27 +240,24 @@ int _ensureDynamicMetadata(OpcPackage package, RelationshipCollection rels) {
     future.setAttribute('count', '${futureIndex + 1}');
   }
 
-  final cells = block('cellMetadata', {'valueMetadata', 'extLst'});
+  final cells = _metadataBlock(root, 'cellMetadata', {
+    'valueMetadata',
+    'extLst',
+  });
   cells.addChild(
-    element('bk')
-      ..addChild(element('rc', {'t': '${typeIndex + 1}', 'v': '$futureIndex'})),
+    element('bk')..addChild(element('rc', {'t': '$type', 'v': '$futureIndex'})),
   );
   final index = cells.childrenNamed('bk').length;
   cells.setAttribute('count', '$index');
-  final xml = doc.toXmlString();
-  if (source == null) {
-    var uri = '/xl/metadata.xml';
-    for (var index = 2; package.getPart(uri) != null; index++) {
-      uri = '/xl/metadata$index.xml';
-    }
-    package.createPart(uri, _sheetMetadataContentType, utf8.encode(xml));
-    rels.add(
-      type: _sheetMetadataRelationship,
-      target: OpcUris.relativize('/xl/workbook.xml', uri),
-    );
-  } else {
-    source.writeText(xml);
-  }
+  _writeFormulaPart(
+    source,
+    root,
+    package,
+    rels,
+    'metadata',
+    _sheetMetadataRelationship,
+    _sheetMetadataContentType,
+  );
   return index;
 }
 

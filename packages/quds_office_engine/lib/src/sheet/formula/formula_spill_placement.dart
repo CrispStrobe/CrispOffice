@@ -7,6 +7,7 @@ class FormulaSpillPlacement {
   final SmlWorksheet sheet;
   final _staged = <(int, int), Object?>{};
   final _ranges = <(int, int), SmlRange?>{};
+  final _blockedSizes = <(int, int), ({int columns, int rows})>{};
 
   bool hasValue(SmlCellRef ref) => _staged.containsKey((ref.col, ref.row));
 
@@ -30,10 +31,14 @@ class FormulaSpillPlacement {
       origin.row + rows.length - 1,
     );
     final range = SmlRange(origin, end);
-    const blocked = FormulaErrorValue('#SPILL!');
+    FormulaErrorValue blocked() {
+      _blockedSizes[key] = (columns: rows.first.length, rows: rows.length);
+      return const FormulaErrorValue('#SPILL!');
+    }
+
     if (end.col >= SmlWorksheet.excelColumnCount ||
         end.row >= SmlWorksheet.excelRowCount) {
-      return blocked;
+      return blocked();
     }
     final rectangle = SmlMerge(
       c0: origin.col,
@@ -43,14 +48,16 @@ class FormulaSpillPlacement {
     );
     if (sheet.merges.any(rectangle.overlaps) ||
         sheet.tables.any((table) => table.range.containsRef(origin))) {
-      return blocked;
+      return blocked();
     }
     for (final ref in range.cells.skip(1)) {
       final target = sheet.cellOrNull(ref);
-      if (hasValue(ref) || target?.formula?.isNotEmpty == true) return blocked;
+      if (hasValue(ref) || target?.formula?.isNotEmpty == true) {
+        return blocked();
+      }
       if (target?.value != null && !_sameRef(target?.spillAnchor, origin)) {
         final formerOwner = target?.spillAnchor;
-        if (formerOwner == null || !evaluated(formerOwner)) return blocked;
+        if (formerOwner == null || !evaluated(formerOwner)) return blocked();
       }
     }
     _ranges[key] = range;
@@ -79,6 +86,7 @@ class FormulaSpillPlacement {
       }
     }
     anchor.spillRange = range;
+    anchor.blockedSpillSize = _blockedSizes[(origin.col, origin.row)];
     if (range == null) return;
     for (final ref in range.cells.skip(1)) {
       final target = sheet.cell(ref);

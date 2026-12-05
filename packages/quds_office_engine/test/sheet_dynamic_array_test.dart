@@ -181,7 +181,11 @@ void main() {
       input('A1', '=TEXTSPLIT("a;b,c",",",";")');
       input('D1', '=FILTER({TRUE;FALSE;TRUE},{TRUE;FALSE;TRUE})');
       input('G1', '=TEXTBEFORE("Missing"," :",,,, "TEXTSPLIT(")');
-      input('H1', '=SUM(D1#)');
+      input('H1', '=TEXTJOIN("|",TRUE,D1#)');
+      input('J1', '=FILTER({1;2},{FALSE;FALSE})');
+      input('K4', 'occupied');
+      input('J4', '=TEXTSPLIT("left,right",",")');
+
       final bytes = SheetSerializer().writeBytes(book);
       final package = OpcPackage.openBytes(bytes);
       final worksheet = package
@@ -193,6 +197,11 @@ void main() {
       expect(worksheet, contains('_xlfn._xlws.FILTER'));
       expect(worksheet, contains('_xlfn.TEXTBEFORE'));
       expect(worksheet, contains('_xlfn.ANCHORARRAY(D1)'));
+      expect(worksheet, contains('_xlfn.TEXTJOIN'));
+      expect(worksheet, contains('t="array" ref="J1"'));
+      expect(worksheet, isNot(contains('<v>#CALC!</v>')));
+      expect(worksheet, isNot(contains('<v>#SPILL!</v>')));
+      expect(worksheet, contains('vm="1"'));
       expect(worksheet, isNot(contains('_xlfn.TEXTSPLIT(&quot;)')));
       expect(
         package.getPart('/xl/metadata.xml')!.readText(),
@@ -201,6 +210,12 @@ void main() {
       final opened = SheetDeserializer().readBytes(bytes);
       final cells = opened.firstSheet;
       expect(cells.cellA1('D2').value, isTrue);
+      expect(cells.cellA1('J1').value, '#CALC!');
+      expect(cells.cellA1('J1').type, SmlCellType.error);
+      expect(cells.cellA1('J4').value, '#SPILL!');
+      expect(cells.cellA1('J4').type, SmlCellType.error);
+      expect(cells.cellA1('J4').blockedSpillSize, (columns: 2, rows: 1));
+      expect(cells.cellA1('K4').value, 'occupied');
       expect(cells.cellA1('D2').type, SmlCellType.boolean);
       expect(cells.cellA1('B1').type, SmlCellType.error);
       expect(cells.cellA1('B2').spillAnchor?.a1, 'A1');
@@ -208,6 +223,11 @@ void main() {
       expect(cells.cellA1('A1').value, 'a');
       expect(cells.cellA1('B2').value, 'c');
       expect(cells.cellA1('G1').value, 'TEXTSPLIT(');
+      final repeated = SheetSerializer().write(opened, recalculate: false);
+      expect(
+        repeated.getPart('/xl/metadata.xml')!.readText(),
+        contains('<valueMetadata count="2">'),
+      );
     },
   );
 }

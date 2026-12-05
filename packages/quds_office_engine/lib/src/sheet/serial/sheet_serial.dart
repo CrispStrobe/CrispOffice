@@ -26,6 +26,7 @@ import 'sheet_drawing_io.dart';
 
 part 'sheet_dynamic_arrays.dart';
 part 'sheet_package_fidelity.dart';
+part 'sheet_rich_array_errors.dart';
 part 'sheet_strict_import.dart';
 
 // Native files store automatic heights as high as 409.6 points. A
@@ -168,10 +169,12 @@ class SheetDeserializer {
     final RelationshipCollection rels = package.relationshipsFor(
       '/xl/workbook.xml',
     );
-    final metadataPart = _sheetMetadataPart(package, rels);
-    final dynamicMetadata = metadataPart == null
-        ? const <int>{}
-        : _readDynamicMetadata(metadataPart);
+    final metadata = _readFormulaPart(_sheetMetadataPart(package, rels));
+    final dynamicMetadata = _dynamicMetadataIndexes(metadata).toSet();
+    final richArrayErrors = _ArrayErrorMetadata(
+      package,
+      rels,
+    ).errorsByValueIndex(metadata);
     final XmlPullReader reader = XmlPullReader(workbookXml);
     var foundWorkbookView = false;
     while (reader.next()) {
@@ -223,6 +226,7 @@ class SheetDeserializer {
               styles,
               uses1904Dates: book.uses1904Dates,
               dynamicMetadata: dynamicMetadata,
+              richArrayErrors: richArrayErrors,
             );
           }
         }
@@ -506,6 +510,7 @@ class SheetDeserializer {
     SmlStyleSheet? styles, {
     required bool uses1904Dates,
     required Set<int> dynamicMetadata,
+    required Map<int, _RichArrayError> richArrayErrors,
   }) {
     final XmlPullReader reader = XmlPullReader(
       xml,
@@ -514,6 +519,7 @@ class SheetDeserializer {
     SmlCell? current;
     String? valueType;
     int? cellMetadataIndex;
+    _RichArrayError? richArrayError;
     final spillAnchors = <SmlCell>[];
     // `t="shared"` masters by `si`: formula text and the cell it is written for.
     final Map<String, ({String formula, SmlCellRef anchor})> shared =
@@ -1211,6 +1217,9 @@ class SheetDeserializer {
         final int s = int.parse(nativeStyle ?? '0');
         current = sheet.cellA1(ref);
         cellMetadataIndex = int.tryParse(reader.getAttribute('cm') ?? '');
+        richArrayError = t == 'e'
+            ? richArrayErrors[int.tryParse(reader.getAttribute('vm') ?? '')]
+            : null;
         current.styleIndex = s;
         current.hasExplicitStyleIndex = nativeStyle != null;
         current.horizontalAlign = styles?.alignAt(s) ?? SmlHAlign.general;
@@ -1367,7 +1376,14 @@ class SheetDeserializer {
             valueType == 'e') {
           current.value = valueType == 'str'
               ? decodeSpreadsheetString(text)
-              : text;
+              : richArrayError?.code ?? text;
+          if (richArrayError case (
+            code: '#SPILL!',
+            :final columns,
+            :final rows,
+          ) when dynamicMetadata.contains(cellMetadataIndex)) {
+            current.blockedSpillSize = (columns: columns, rows: rows);
+          }
         } else {
           current.value = double.tryParse(text) ?? text;
         }
@@ -1890,6 +1906,10 @@ class SheetSerializer {
     final dynamicMetadataIndex = hasSpills
         ? _ensureDynamicMetadata(package, rels)
         : null;
+    final richErrorIndexes = _ArrayErrorMetadata(
+      package,
+      rels,
+    ).write(package, rels, book.sheets.expand((sheet) => sheet.allCells));
     final List<String> sheetIds = [];
     final Set<String> used = {};
     for (int i = 0; i < book.sheets.length; i++) {
@@ -1931,7 +1951,14 @@ class SheetSerializer {
       package
           .getPart(uri)!
           .writeText(
-            _sheetXml(book.sheets[i], sst, package, uri, dynamicMetadataIndex),
+            _sheetXml(
+              book.sheets[i],
+              sst,
+              package,
+              uri,
+              dynamicMetadataIndex,
+              richErrorIndexes,
+            ),
           );
       // The native rule XML now represents this state, not the state originally
       // imported. Reverting a later color/formula edit must regenerate it
@@ -2618,6 +2645,7 @@ class SheetSerializer {
     OpcPackage package,
     String sheetUri,
     int? dynamicMetadataIndex,
+    Map<SmlCell, int> richErrorIndexes,
   ) {
     final sourceXml = package.getPart(sheetUri)?.readText();
     final drawingId = SheetDrawingIo.drawingRelationshipId(
@@ -2721,6 +2749,9 @@ class SheetSerializer {
         final SmlCell cell = row.cells[c]!;
         w.writeStartElement('c');
         w.writeAttribute('r', cell.ref.a1);
+        if (richErrorIndexes[cell] case final metadata?) {
+          w.writeAttribute('vm', '$metadata');
+        }
         if (cell.styleIndex != 0 || cell.hasExplicitStyleIndex) {
           w.writeAttribute('s', '${cell.styleIndex}');
         }
@@ -2768,10 +2799,14 @@ class SheetSerializer {
                     ? dynamicRange.start.a1
                     : '${dynamicRange.start.a1}:${dynamicRange.end.a1}',
               );
-              if (array?.alwaysCalculateArray case final flag?) {
+              final hasBlockedSpill = cell.blockedSpillSize != null;
+              if ((array?.alwaysCalculateArray ??
+                      (hasBlockedSpill ? true : null))
+                  case final flag?) {
                 w.writeAttribute('aca', flag ? '1' : '0');
               }
-              if (array?.calculate case final flag?) {
+              if ((array?.calculate ?? (hasBlockedSpill ? true : null))
+                  case final flag?) {
                 w.writeAttribute('ca', flag ? '1' : '0');
               }
             }

@@ -760,7 +760,7 @@ class FormulaEvaluator {
           : SmlCellType.formula;
       return;
     }
-    if (cell.spillRange != null) {
+    if (cell.spillRange != null || cell.blockedSpillSize != null) {
       final placement = FormulaSpillPlacement(sheet);
       placement.stage(cell.ref, null);
       placement.writeChildren(cell);

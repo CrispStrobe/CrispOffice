@@ -238,6 +238,9 @@ class SmlCell {
   /// Extent of the last successful spill anchored at this formula cell.
   SmlRange? spillRange;
 
+  /// Requested dimensions of the last spill blocked by the worksheet.
+  ({int columns, int rows})? blockedSpillSize;
+
   /// Imported run formatting for the original cell value.
   SmlRichString? sourceRichString;
 
