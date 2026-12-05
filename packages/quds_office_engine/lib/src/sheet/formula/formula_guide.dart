@@ -592,6 +592,36 @@ abstract final class FormulaFunctionGuide {
       example: '=TEXTJOIN(", ", TRUE, A1:A4)',
     ),
     FormulaFnDoc(
+      name: 'TEXTBEFORE',
+      syntax:
+          'TEXTBEFORE(text, delimiter, [instance_num], [match_mode], '
+          '[match_end], [if_not_found])',
+      category: FormulaFnCategory.text,
+      en: 'Returns the text before a delimiter.',
+      ar: 'يعيد النص قبل الفاصل.',
+      example: '=TEXTBEFORE(A1, "@")',
+    ),
+    FormulaFnDoc(
+      name: 'TEXTAFTER',
+      syntax:
+          'TEXTAFTER(text, delimiter, [instance_num], [match_mode], '
+          '[match_end], [if_not_found])',
+      category: FormulaFnCategory.text,
+      en: 'Returns the text after a delimiter.',
+      ar: 'يعيد النص بعد الفاصل.',
+      example: '=TEXTAFTER(A1, "@")',
+    ),
+    FormulaFnDoc(
+      name: 'TEXTSPLIT',
+      syntax:
+          'TEXTSPLIT(text, col_delimiter, [row_delimiter], [ignore_empty], '
+          '[match_mode], [pad_with])',
+      category: FormulaFnCategory.text,
+      en: 'Splits text into rows and columns using delimiters.',
+      ar: 'يقسم النص إلى صفوف وأعمدة باستخدام الفواصل.',
+      example: '=TEXTSPLIT(A1, ",", ";")',
+    ),
+    FormulaFnDoc(
       name: 'LEFT',
       syntax: 'LEFT(text, [num_chars])',
       category: FormulaFnCategory.text,
@@ -898,6 +928,30 @@ abstract final class FormulaFunctionGuide {
       en: 'Approximate lookup in a one-row or one-column range.',
       ar: 'بحث تقريبي في صف أو عمود واحد.',
       example: '=LOOKUP(8, A1:A5, B1:B5)',
+    ),
+    FormulaFnDoc(
+      name: 'FILTER',
+      syntax: 'FILTER(array, include, [if_empty])',
+      category: FormulaFnCategory.lookup,
+      en: 'Returns rows or columns that meet the supplied conditions.',
+      ar: 'يعيد الصفوف أو الأعمدة التي تحقق الشروط.',
+      example: '=FILTER(A2:C10, C2:C10="Open", "None")',
+    ),
+    FormulaFnDoc(
+      name: 'SORT',
+      syntax: 'SORT(array, [sort_index], [sort_order], [by_col])',
+      category: FormulaFnCategory.lookup,
+      en: 'Sorts an array by a row or column.',
+      ar: 'يرتب مصفوفة حسب صف أو عمود.',
+      example: '=SORT(A2:C10, 3, -1)',
+    ),
+    FormulaFnDoc(
+      name: 'UNIQUE',
+      syntax: 'UNIQUE(array, [by_col], [exactly_once])',
+      category: FormulaFnCategory.lookup,
+      en: 'Returns distinct rows or columns from an array.',
+      ar: 'يعيد الصفوف أو الأعمدة الفريدة من مصفوفة.',
+      example: '=UNIQUE(A2:A10)',
     ),
     FormulaFnDoc(
       name: 'ROW',
