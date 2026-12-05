@@ -168,7 +168,7 @@ abstract final class _BatchDatabase {
         if (field == null) {
           // An unmatched heading is used for a predicate column. A numeric
           // literal there is a constant predicate, as in calculated criteria.
-          group.add((_) => term == true || term is num && term != 0);
+          group.add((_) => _isTrue(term));
           continue;
         }
 
@@ -206,6 +206,9 @@ abstract final class _BatchDatabase {
     }
     return false;
   }
+
+  static bool _isTrue(Object? value) =>
+      value == true || value is num && value != 0;
 
   static final _wildcard = RegExp(r'[?*~]');
 
@@ -266,6 +269,6 @@ final class _DatabaseCells {
       ),
     );
     if (result is FormulaErrorValue && result.isUnsupported) return result;
-    return result == true;
+    return _BatchDatabase._isTrue(result);
   }
 }

@@ -158,6 +158,8 @@ void main() {
       data.cellA1('M1').value = 'Calculated filter';
       data.cellA1('M2').value = 1;
       expect(eval('DSUM($database,3,Data!M1:M2)'), 36);
+      data.cellA1('M2').formula = '1';
+      expect(eval('DSUM($database,3,Data!M1:M2)'), 36);
       data.cellA1('M2').formula = r'AND(C2>=7,$B2="Fruit")';
       expect(eval('DSUM($database,3,Data!M1:M2)'), 20);
 
