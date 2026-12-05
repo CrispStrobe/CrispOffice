@@ -77,6 +77,19 @@ class ShapedGlyph {
 
   /// Added to the baseline before painting (font space, positive is up).
   final double paintDy;
+
+  ShapedGlyph _shiftSource(int delta) => ShapedGlyph(
+    codePoint: codePoint,
+    glyphId: glyphId,
+    advance: advance,
+    logicalIndex: logicalIndex + delta,
+    level: level,
+    isSpace: isSpace,
+    paintDx: paintDx,
+    paintDy: paintDy,
+    isDiscretionaryHyphen: isDiscretionaryHyphen,
+    sourceLength: sourceLength,
+  );
 }
 
 /// Offset applied after the base advance so a combining mark sits on it.
@@ -125,22 +138,43 @@ abstract final class LineBreaker {
     /// to the original metrics. Overflow is repaired before visual reordering.
     List<ShapedGlyph> Function(List<ShapedGlyph> glyphs)? measureLine,
     Iterable<int> hyphenationOffsets = const [],
+
+    /// UTF-16 position of this fragment in its source paragraph. Per-glyph
+    /// callbacks, [PreparedLineBreaker.breakNext], and its result use source
+    /// offsets. Hyphenation offsets remain relative to [text].
+    int sourceOffset = 0,
   }) {
-    final logical = _logicalGlyphs(
-      text,
-      baseLevel,
-      widthAt ?? (cp, _) => widthOf(cp),
-      glyphIdAt ?? (cp, _) => glyphIdOf(cp),
-    );
-    final shaped = ligate == null ? logical : ligate(logical);
+    final localWidth = sourceOffset == 0
+        ? widthAt ?? (int cp, int _) => widthOf(cp)
+        : (int cp, int index) =>
+              widthAt?.call(cp, index + sourceOffset) ?? widthOf(cp);
+    final localGlyphId = sourceOffset == 0
+        ? glyphIdAt ?? (int cp, int _) => glyphIdOf(cp)
+        : (int cp, int index) =>
+              glyphIdAt?.call(cp, index + sourceOffset) ?? glyphIdOf(cp);
+    List<ShapedGlyph> Function(List<ShapedGlyph>)? localMeasure(
+      List<ShapedGlyph> Function(List<ShapedGlyph>)? callback,
+    ) {
+      if (sourceOffset == 0 || callback == null) return callback;
+      return (glyphs) => [
+        for (final glyph in callback([
+          for (final glyph in glyphs) glyph._shiftSource(sourceOffset),
+        ]))
+          glyph._shiftSource(-sourceOffset),
+      ];
+    }
+
+    final logical = _logicalGlyphs(text, baseLevel, localWidth, localGlyphId);
+    final shape = localMeasure(ligate);
+    final shaped = shape == null ? logical : shape(logical);
     final clusterStarts = GraphemeBoundaries(text);
     final hyphens = _hyphenGlyphs(
       text,
       shaped,
       hyphenationOffsets,
       clusterStarts,
-      widthAt ?? (cp, _) => widthOf(cp),
-      glyphIdAt ?? (cp, _) => glyphIdOf(cp),
+      localWidth,
+      localGlyphId,
     );
     return PreparedLineBreaker._(
       text,
@@ -148,13 +182,19 @@ abstract final class LineBreaker {
       spaceStretch,
       spaceShrink,
       justify,
-      markAttachOf,
+      sourceOffset == 0 || markAttachOf == null
+          ? markAttachOf
+          : (base, mark) => markAttachOf(
+              base._shiftSource(sourceOffset),
+              mark._shiftSource(sourceOffset),
+            ),
       hyphens,
       _BreakControls.fromText(text, shaped),
       clusterStarts,
-      measureLine,
+      localMeasure(measureLine),
       breakLongWords,
       balanceLines,
+      sourceOffset,
     );
   }
 
@@ -1383,9 +1423,11 @@ class PreparedLineBreaker {
     this._measureLine,
     this._breakLongWords,
     this._balanceLines,
+    this._sourceOffset,
   );
 
   final String _text;
+  final int _sourceOffset;
   final List<ShapedGlyph> _logical;
   final double _stretch;
   final double _shrink;
@@ -1415,7 +1457,13 @@ class PreparedLineBreaker {
     required int start,
     required double maxWidth,
   }) {
-    RangeError.checkValueInInterval(start, 0, _text.length, 'start');
+    RangeError.checkValueInInterval(
+      start,
+      _sourceOffset,
+      _sourceOffset + _text.length,
+      'start',
+    );
+    start -= _sourceOffset;
     if (!maxWidth.isFinite || maxWidth <= 0) {
       throw ArgumentError.value(maxWidth, 'maxWidth', 'Must be positive');
     }
@@ -1455,11 +1503,11 @@ class PreparedLineBreaker {
         line: BrokenLine(
           glyphs: const [],
           width: 0,
-          logicalStart: start,
-          logicalEnd: start,
+          logicalStart: start + _sourceOffset,
+          logicalEnd: start + _sourceOffset,
           justificationRatio: 0,
         ),
-        nextOffset: chunkEnd,
+        nextOffset: chunkEnd + _sourceOffset,
       );
     }
     final chunkLength = hard - from;
@@ -1543,15 +1591,19 @@ class PreparedLineBreaker {
     }
     return (
       line: BrokenLine(
-        glyphs: glyphs,
+        glyphs: _sourceOffset == 0
+            ? glyphs
+            : [for (final glyph in glyphs) glyph._shiftSource(_sourceOffset)],
         width: width,
-        logicalStart: painted == 0 ? start : logicalStart,
-        logicalEnd: logicalEnd,
+        logicalStart: (painted == 0 ? start : logicalStart) + _sourceOffset,
+        logicalEnd: logicalEnd + _sourceOffset,
         justificationRatio: ratio,
       ),
-      nextOffset: consumed < chunkLength
-          ? _logical[from + consumed].logicalIndex
-          : chunkEnd,
+      nextOffset:
+          (consumed < chunkLength
+              ? _logical[from + consumed].logicalIndex
+              : chunkEnd) +
+          _sourceOffset,
     );
   }
 }

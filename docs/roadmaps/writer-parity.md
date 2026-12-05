@@ -79,9 +79,19 @@ downgrades explicitly.
   LibreOffice Writer 26.8.2.2 and CrispOffice after DOCX save and reopen.
   The set included consecutive breaks, a trailing break, and a manual break
   combined with Page break before.
-- Manual page breaks between text runs within one paragraph still need to
-  split layout at the authored offset, with source formatting and caret
-  positions retained.
+- A manual DOCX page break within a body paragraph splits the layout at its
+  authored UTF-16 offset. The continuation retains the paragraph identity,
+  direction, run formatting, inline pictures, and footnote references.
+  Clicking the continuation reaches the correct insertion offset. The
+  widget test verifies typing there, DOCX save and reopen, and undo.
+- Nine inline-break fixtures matched LibreOffice Writer 26.8.2.2 for PDF
+  page count and text on each page. In the tenth fixture, a soft line break
+  follows the page break immediately. CrispOffice honors both breaks and
+  LibreOffice places both text runs on one page.
+- The DOCX compatibility setting that moves a trailing paragraph mark to
+  the page after the break remains open.
+  [WordprocessingML break behavior](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.break?view=openxml-3.0.1)
+  [Trailing paragraph mark compatibility](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.splitpagebreakandparagraphmark?view=openxml-3.0.1)
 
 ### T1 conversion
 

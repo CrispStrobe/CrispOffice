@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import '../../bidi/grapheme_clusters.dart';
 import '../../bidi/line_breaker.dart';
 import '../../bidi/office_hyphenator.dart';
+import '../../bidi/uax9_bidi.dart';
 import '../../fonts/font_metrics.dart';
 import '../../fonts/gpos_mark_to_base.dart';
 import '../../fonts/office_font_set.dart';
@@ -2587,7 +2588,6 @@ class WordLayoutEngine {
             adjacentParagraph = null;
           }
           if (_hasBreak(block, WmlBreakType.page)) {
-            adjacentParagraph = null;
             // A standalone manual break still ends the page when a
             // paragraph property has already moved it to an empty page.
             final content = block.inlines.where(
@@ -2597,12 +2597,15 @@ class WordLayoutEngine {
                       inline.text.isEmpty &&
                       !inline.isAtomic),
             );
-            if (content.singleOrNull is WmlBreak) {
+            if (content.every(
+              (inline) =>
+                  inline is WmlBreak && inline.type == WmlBreakType.page,
+            )) {
               flow.flushPage();
+              adjacentParagraph = null;
               paragraphIndex++;
               break;
             }
-            if (!pageBreakBefore && !columnBreakBefore) flow.breakPage();
           }
           if (block.properties.keepWithNext && bi > keepGroupEnd) {
             keepGroupEnd = bi;
@@ -2663,7 +2666,9 @@ class WordLayoutEngine {
           flow.y = para.y;
           flow.pageIndex = para.pageIndex;
           paragraphIndex++;
-          adjacentParagraph = _afterParagraph(block.properties);
+          adjacentParagraph = flow.hasContent
+              ? _afterParagraph(block.properties)
+              : null;
           if (flow.y > flow.bottom) {
             flow.nextColumn();
             adjacentParagraph = null;
@@ -3093,12 +3098,16 @@ class WordLayoutEngine {
     Map<int, OfficeVisual>? pictures;
     Map<int, ({String text, int end, double scale, bool note})>? labels;
     var hasCapitalizedRuns = false;
+    List<int>? inlinePageBreaks;
     {
       var offset = 0;
       for (final WmlInline inline in paragraph.inlines) {
-        if (inline is WmlBreak) {
-          offset++;
-          continue;
+        if (inline is WmlBreak &&
+            allowBreak &&
+            flow != null &&
+            inline.type == WmlBreakType.page &&
+            inlinePageBreaks?.lastOrNull != offset) {
+          (inlinePageBreaks ??= []).add(offset);
         }
         if (inline is! WmlRun) continue;
         final WmlVisual? picture = inline.inlineVisual;
@@ -3119,6 +3128,19 @@ class WordLayoutEngine {
         offset += inline.text.length;
       }
     }
+    final pageBreaks = inlinePageBreaks ?? const <int>[];
+    var nextPageBreak = 0;
+    if (pageBreaks.firstOrNull == 0) {
+      flow!.flushPage();
+      nextPageBreak++;
+      y = flow.y;
+      pageIndex = flow.pageIndex;
+      originX = flow.originX;
+    }
+    var fragmentEnd = nextPageBreak < pageBreaks.length
+        ? pageBreaks[nextPageBreak]
+        : text.length;
+    final splitsAcrossPages = fragmentEnd < text.length;
     final inlinePictures = pictures;
     List<int> notesOn(BrokenLine line) =>
         runIndex.footnoteIds(line.glyphs.map((glyph) => glyph.logicalIndex));
@@ -3306,7 +3328,7 @@ class WordLayoutEngine {
           : displayReplacements(source);
       if (measureRun == null) return measureTabs(presented);
       if (displayLabels == null) {
-        final index = fallbackGlyphs = List<ShapedGlyph?>.filled(
+        final index = fallbackGlyphs ??= List<ShapedGlyph?>.filled(
           text.length,
           null,
         );
@@ -3362,7 +3384,11 @@ class WordLayoutEngine {
     // layout (incremental layout, clean block) are reused when the width
     // environment is the same; shaping dominates layout cost.
     final _BreakCache? cachedBreaks =
-        measureBody || wrapsFrames || !wrapText || !_breakCacheReadable
+        measureBody ||
+            wrapsFrames ||
+            splitsAcrossPages ||
+            !wrapText ||
+            !_breakCacheReadable
         ? null
         : _breakCache[paragraph];
     final List<BrokenLine>? reusedBreaks =
@@ -3375,16 +3401,18 @@ class WordLayoutEngine {
         ? cachedBreaks.lines
         : null;
     if (reusedBreaks != null) WordIncrementalLayoutStats.breaksReused++;
-    final hyphenationOffsets = reusedBreaks != null || onIntrinsicWidth != null
+    List<int> hyphenationFor(String fragment, {int sourceOffset = 0}) =>
+        reusedBreaks != null ||
+            onIntrinsicWidth != null ||
+            _layoutDoc?.autoHyphenation != true ||
+            paragraph.properties.suppressAutoHyphens == true
         ? const <int>[]
-        : _layoutDoc?.autoHyphenation == true &&
-              paragraph.properties.suppressAutoHyphens != true
-        ? runIndex.hyphenationOffsets(
-            text,
+        : runIndex.hyphenationOffsets(
+            fragment,
             paragraph.properties.proofingLanguage ??
                 _layoutDoc?.proofingLanguage,
-          )
-        : const <int>[];
+            sourceOffset: sourceOffset,
+          );
     int sourceStyleOffset(ShapedGlyph glyph) =>
         glyph.isDiscretionaryHyphen && glyph.sourceLength == 0
         ? (glyph.logicalIndex - 1).clamp(0, text.length)
@@ -3393,34 +3421,44 @@ class WordLayoutEngine {
     final justify =
         paragraph.properties.justification == WmlJustification.justify ||
         paragraph.properties.justification == WmlJustification.distributed;
-    final PreparedLineBreaker? wrapBreaker = wrapsFrames
-        ? LineBreaker.prepare(
-            text: text,
-            balanceLines: false,
-            hyphenationOffsets: hyphenationOffsets,
-            widthOf: (cp) => widthAt(cp, 0),
-            widthAt: widthAt,
-            glyphIdAt: glyphIdAt,
-            markAttachOf: markAttach,
-            baseLevel: paragraph.properties.bidiBaseLevel,
-            justify: justify,
-            measureLine: measureRun == null && !hasMeasuredTabs
-                ? null
-                : measuredLine,
-            ligate:
-                displayLabels == null && measureRun == null && !hasMeasuredTabs
-                ? null
-                : measuredRuns,
-          )
+    late final fragmentBaseLevel =
+        paragraph.properties.bidiBaseLevel ??
+        (splitsAcrossPages ? Uax9Bidi.paragraphLevel(text) : null);
+    PreparedLineBreaker prepareFragment(int start, int end) {
+      final fragment = start == 0 && end == text.length
+          ? text
+          : text.substring(start, end);
+      return LineBreaker.prepare(
+        text: fragment,
+        sourceOffset: start,
+        balanceLines: false,
+        hyphenationOffsets: hyphenationFor(fragment, sourceOffset: start),
+        widthOf: (cp) => widthAt(cp, start),
+        widthAt: widthAt,
+        glyphIdAt: glyphIdAt,
+        markAttachOf: markAttach,
+        baseLevel: fragmentBaseLevel,
+        justify: justify,
+        measureLine: measureRun == null && !hasMeasuredTabs
+            ? null
+            : measuredLine,
+        ligate: displayLabels == null && measureRun == null && !hasMeasuredTabs
+            ? null
+            : measuredRuns,
+      );
+    }
+
+    var wrapBreaker = wrapsFrames || splitsAcrossPages
+        ? prepareFragment(0, fragmentEnd)
         : null;
-    final List<BrokenLine> broken = wrapsFrames
+    final List<BrokenLine> broken = wrapBreaker != null
         ? const []
         : reusedBreaks ??
               LineBreaker.breakLines(
                 text: text,
                 preserveFinalEmptyLine: true,
                 balanceLines: false,
-                hyphenationOffsets: hyphenationOffsets,
+                hyphenationOffsets: hyphenationFor(text),
                 maxWidth: wrapText ? maxWidth : 1e12,
                 firstLineWidth: !wrapText || firstLineWidth == maxWidth
                     ? null
@@ -3457,7 +3495,7 @@ class WordLayoutEngine {
     }
     if (_recorder != null &&
         !measureBody &&
-        !wrapsFrames &&
+        wrapBreaker == null &&
         reusedBreaks == null &&
         wrapText) {
       _breakCache[paragraph] = _BreakCache(
@@ -3608,8 +3646,53 @@ class WordLayoutEngine {
         lineOrigin = flow.originX;
       }
     }
-    final int lineStart = current.length;
-    final double paraTop = cursorY;
+    var lineStart = current.length;
+    var paraTop = cursorY;
+    var isFirstFragment = true;
+    final shade = paragraph.properties.shadingFill;
+    final border = paragraph.properties.borderColor;
+
+    void finishFragment() {
+      if (dropWidth > 0 && current.length > lineStart && isFirstFragment) {
+        final LaidOutLine first = current[lineStart];
+        first.x += dropWidth;
+        for (
+          int i = lineStart + 1;
+          i < current.length && i < lineStart + dropLines;
+          i++
+        ) {
+          current[i].x += dropWidth * 0.35;
+        }
+        currentFrames.add(
+          LaidOutBox(
+            x: lineOrigin,
+            y: first.y,
+            width: dropWidth,
+            height: lineHeight * dropLines,
+            fillColor: '',
+            strokeColor: '',
+            kind: LaidOutBoxKind.frame,
+            paragraphIndex: paragraphIndex,
+          ),
+        );
+      }
+      if ((shade != null && shade.isNotEmpty) ||
+          (border != null && border.isNotEmpty)) {
+        currentFrames.add(
+          LaidOutBox(
+            x: lineOrigin,
+            y: paraTop,
+            width: maxWidth,
+            height: math.max(lineHeight, cursorY - paraTop),
+            fillColor: shade,
+            strokeColor: border ?? '',
+            kind: LaidOutBoxKind.paragraphShade,
+            paragraphIndex: paragraphIndex,
+          ),
+        );
+      }
+    }
+
     var lineNumber = 0;
     var segmentStartLine = 0;
     var wrappedOffset = 0;
@@ -3619,7 +3702,23 @@ class WordLayoutEngine {
         : wrappedOffset < text.length ||
               lineNumber == 0 ||
               wrappedFinalEmptyLine) {
-      if (wrappedOffset == text.length) wrappedFinalEmptyLine = false;
+      if (wrappedOffset == text.length) {
+        wrappedFinalEmptyLine = false;
+      } else if (wrapBreaker != null && wrappedOffset == fragmentEnd) {
+        finishFragment();
+        flow!.flushPage();
+        idx = flow.pageIndex;
+        lineOrigin = flow.originX;
+        cursorY = paraTop = flow.y;
+        lineStart = current.length;
+        isFirstFragment = false;
+        segmentStartLine = lineNumber;
+        nextPageBreak++;
+        fragmentEnd = nextPageBreak < pageBreaks.length
+            ? pageBreaks[nextPageBreak]
+            : text.length;
+        wrapBreaker = prepareFragment(wrappedOffset, fragmentEnd);
+      }
       var line = wrapBreaker == null
           ? broken[lineNumber]
           : BrokenLine(
@@ -3633,19 +3732,23 @@ class WordLayoutEngine {
       var lineLeft = lineOrigin + textLeft;
       var lineWidth = lineNumber == 0 ? firstLineWidth : maxWidth;
       void rebreakForFrame() {
-        if (wrapBreaker == null) return;
+        final breaker = wrapBreaker;
+        if (breaker == null) return;
         final shift = lineNumber == 0 ? firstLineShift : 0.0;
         final available = lineNumber == 0 ? firstLineWidth : maxWidth;
         final rtl = paragraph.properties.bidiBaseLevel == 1;
-        var band = _frameWrapBand(
-          currentFrames,
-          left: lineOrigin + textLeft + shift,
-          width: available,
-          y: cursorY,
-          height: lineHeight,
-          rightToLeft: rtl,
-        );
-        var candidate = wrapBreaker.breakNext(
+        final left = lineOrigin + textLeft + shift;
+        var band = wrapsFrames
+            ? _frameWrapBand(
+                currentFrames,
+                left: left,
+                width: available,
+                y: cursorY,
+                height: lineHeight,
+                rightToLeft: rtl,
+              )
+            : (left: left, width: available, y: cursorY);
+        var candidate = breaker.breakNext(
           start: wrappedOffset,
           maxWidth: band.width,
         );
@@ -3662,7 +3765,7 @@ class WordLayoutEngine {
             rightToLeft: rtl,
             minimumWidth: candidate.line.width.clamp(12.0, available),
           );
-          candidate = wrapBreaker.breakNext(
+          candidate = breaker.breakNext(
             start: wrappedOffset,
             maxWidth: band.width,
           );
@@ -3739,6 +3842,9 @@ class WordLayoutEngine {
         // reserving its first line would overlap earlier column content.
         final bool noteBreak = _minimumNotes(noteIds, section, idx) > 0;
         if (flow != null) {
+          final decoratesSplitFragment =
+              splitsAcrossPages && current.length > lineStart;
+          if (decoratesSplitFragment) finishFragment();
           flow.y = cursorY;
           if (noteBreak) {
             flow.flushPage();
@@ -3748,6 +3854,11 @@ class WordLayoutEngine {
           cursorY = flow.y;
           idx = flow.pageIndex;
           lineOrigin = flow.originX;
+          if (splitsAcrossPages) {
+            lineStart = current.length;
+            paraTop = cursorY;
+            if (decoratesSplitFragment) isFirstFragment = false;
+          }
         } else {
           pages.add(
             _makePage(
@@ -3905,8 +4016,8 @@ class WordLayoutEngine {
                 ? lineNumber == broken.length - 1
                 : nextOffset >= text.length),
         justificationRatio: line.justificationRatio,
-        boxX: wrapBreaker == null ? lineOrigin : lineLeft,
-        boxWidth: wrapBreaker == null ? contentBox : lineWidth,
+        boxX: wrapsFrames ? lineLeft : lineOrigin,
+        boxWidth: wrapsFrames ? lineWidth : contentBox,
       );
       laid.applyJustification(targetWidth: lineWidth);
       if (wrapBreaker == null) {
@@ -3935,45 +4046,10 @@ class WordLayoutEngine {
       lineNumber++;
       wrappedOffset = nextOffset;
     }
-    if (dropWidth > 0 && current.length > lineStart) {
-      final LaidOutLine first = current[lineStart];
-      first.x += dropWidth;
-      for (
-        int i = lineStart + 1;
-        i < current.length && i < lineStart + dropLines;
-        i++
-      ) {
-        current[i].x += dropWidth * 0.35;
-      }
-      currentFrames.add(
-        LaidOutBox(
-          x: lineOrigin,
-          y: first.y,
-          width: dropWidth,
-          height: lineHeight * dropLines,
-          fillColor: '',
-          strokeColor: '',
-          kind: LaidOutBoxKind.frame,
-          paragraphIndex: paragraphIndex,
-        ),
-      );
-    }
-    final String? shade = paragraph.properties.shadingFill;
-    final String? border = paragraph.properties.borderColor;
-    if ((shade != null && shade.isNotEmpty) ||
-        (border != null && border.isNotEmpty)) {
-      currentFrames.add(
-        LaidOutBox(
-          x: lineOrigin,
-          y: paraTop,
-          width: maxWidth,
-          height: math.max(lineHeight, cursorY - paraTop),
-          fillColor: shade,
-          strokeColor: border ?? '',
-          kind: LaidOutBoxKind.paragraphShade,
-          paragraphIndex: paragraphIndex,
-        ),
-      );
+    finishFragment();
+    if (pageBreaks.lastOrNull == text.length) {
+      flow!.flushPage();
+      return (y: flow.y, pageIndex: flow.pageIndex);
     }
     return (y: cursorY + paragraph.properties.spacingAfter, pageIndex: idx);
   }

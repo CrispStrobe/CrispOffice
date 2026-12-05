@@ -253,6 +253,156 @@ void main() {
     });
   }
 
+  test('inline page breaks retain run offsets and the footnote page', () {
+    const prefix = 'First 🍀';
+    const middle = 'Second';
+    const suffix = 'Third';
+    final split = paragraph(prefix);
+    split
+      ..properties.shadingFill = 'F0F0F0'
+      ..inlines.addAll([
+        WmlBreak(WmlBreakType.page),
+        run(middle, 18)
+          ..properties.bold = true
+          ..properties.color = '225588',
+        WmlBreak(WmlBreakType.page),
+        run(suffix),
+        WmlRun(
+          text: '\uFFFC',
+          inlineVisual: WmlVisual(
+            visual: OfficeVisual(
+              kind: OfficeVisualKind.picture,
+              width: 20,
+              height: 12,
+              imageBytes: PngBytes.studioCard(width: 20, height: 12),
+            ),
+          ),
+        ),
+      ]);
+    var version = document([paragraph('Before'), split, paragraph('After')]);
+    WordNotes.insert(version, split, endnote: false, text: 'Suffix note');
+    version.sections.single.columnCount = 2;
+    for (var cycle = 0; cycle <= 3; cycle++) {
+      final source = version.paragraphs.elementAt(1);
+      final pages = engine().layout(version).pages;
+      expect(pages, hasLength(3));
+      expect(pages.first.lines.map((line) => line.text), ['Before', prefix]);
+      expect(pages[1].lines.single.text, middle);
+      expect(pages.last.lines.first.text, startsWith(suffix));
+      expect(pages.last.lines.last.text, 'After');
+
+      final fragments = [
+        pages.first.lines.last,
+        pages[1].lines.single,
+        pages.last.lines.first,
+      ];
+      expect(fragments.map((line) => line.paragraphIndex), [1, 1, 1]);
+      expect(
+        fragments.map((line) => line.sourceParagraph),
+        everyElement(same(source)),
+      );
+      expect(fragments.map((line) => line.isParagraphStart), [
+        true,
+        false,
+        false,
+      ]);
+      expect(fragments.map((line) => line.glyphs.first.glyph.logicalIndex), [
+        0,
+        prefix.length,
+        prefix.length + middle.length,
+      ]);
+      for (final fragment in fragments.skip(1)) {
+        expect(fragment.x, 72);
+        expect(fragment.y, 72);
+      }
+      final styled = fragments[1].glyphs.first;
+      expect(styled.bold, isTrue);
+      expect(styled.color, '225588');
+      expect(styled.fontSize, 18);
+      for (final page in pages) {
+        expect(
+          page.frames.where(
+            (frame) => frame.kind == LaidOutBoxKind.paragraphShade,
+          ),
+          hasLength(1),
+        );
+      }
+      final pictures = [
+        for (final page in pages)
+          for (final frame in page.frames)
+            if (frame.kind == LaidOutBoxKind.picture) (page, frame),
+      ];
+      final (picturePage, pictureFrame) = pictures.single;
+      expect(picturePage, same(pages.last));
+      final anchor = fragments.last.glyphs.singleWhere(
+        (glyph) =>
+            glyph.glyph.logicalIndex ==
+            prefix.length + middle.length + suffix.length,
+      );
+      expect(pictureFrame.x, closeTo(anchor.x, .001));
+      expect(pages.take(2).expand((page) => page.notes), isEmpty);
+      expect(
+        pages.last.notes.map((line) => line.text).join(' '),
+        contains('Suffix note'),
+      );
+      if (cycle < 3) {
+        version = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(version),
+        );
+      }
+    }
+  });
+
+  test(
+    'a line break after a manual page break advances within the new page',
+    () {
+      final split = paragraph('Before');
+      split.inlines.addAll([WmlBreak(WmlBreakType.page), run('\nAfter')]);
+      final pages = engine().layout(document([split])).pages;
+      expect(pages, hasLength(2));
+      expect(pages[0].lines.single.text, 'Before');
+      expect(pages[1].lines.first.emptyCaretOffset, 'Before'.length);
+      expect(pages[1].lines.last.text, 'After');
+      expect(
+        pages[1].lines.last.y,
+        closeTo(72 + pages[1].lines.first.height, .001),
+      );
+    },
+  );
+
+  test('a continuation keeps the inferred direction of its paragraph', () {
+    final split = paragraph('אבג');
+    split.inlines.addAll([WmlBreak(WmlBreakType.page), run('123!')]);
+    final pages = engine().layout(document([split])).pages;
+    final punctuation = pages[1].lines.single.glyphs.singleWhere(
+      (glyph) => glyph.glyph.codePoint == 0x21,
+    );
+    expect(punctuation.glyph.logicalIndex, 6);
+    expect(punctuation.glyph.level.isOdd, isTrue);
+  });
+
+  test('leading and trailing inline page breaks keep only authored pages', () {
+    final split = paragraph('Between');
+    split.inlines
+      ..insert(0, WmlBreak(WmlBreakType.page))
+      ..add(WmlBreak(WmlBreakType.page));
+    for (final followedByText in [false, true]) {
+      final version = document([split, if (followedByText) paragraph('After')]);
+      final reopened = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(version),
+      );
+      for (final source in [version, reopened]) {
+        final pages = engine().layout(source).pages;
+        expect(pages.map((page) => page.lines.map((line) => line.text)), [
+          <String>[],
+          ['Between'],
+          if (followedByText) ['After'],
+        ]);
+        if (followedByText) expect(pages.last.lines.single.y, 72);
+      }
+    }
+  });
+
   test(
     'hanging paragraphs start before the continuation indent and use their tabs',
     () {
