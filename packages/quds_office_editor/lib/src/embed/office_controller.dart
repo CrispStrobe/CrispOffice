@@ -5650,13 +5650,6 @@ class WordEditorController extends OfficeController {
         null) {
       return;
     }
-    // A pending restart is a serialization marker that label resolution
-    // consumes. Keep it so the package writer still emits its numbering
-    // instance, and let repeated resolution compute the same labels.
-    final Map<WmlParagraph, int> restarts = <WmlParagraph, int>{
-      for (final paragraph in document.paragraphs)
-        paragraph: ?paragraph.properties.listRestart,
-    };
     final Map<WmlParagraph, String?> labels = <WmlParagraph, String?>{
       for (final paragraph in document.paragraphs)
         paragraph: paragraph.properties.listLabel,
@@ -5666,9 +5659,6 @@ class WordEditorController extends OfficeController {
       if (entry.key.properties.listLabel != entry.value) {
         _listLabelDirty.add(entry.key);
       }
-    }
-    for (final MapEntry<WmlParagraph, int> entry in restarts.entries) {
-      entry.key.properties.listRestart = entry.value;
     }
   }
 
@@ -6636,7 +6626,6 @@ class WordEditorController extends OfficeController {
               // the merged paragraph: an end may not precede its start.
               mergedMarkerIndex = keepPara.inlines.length;
               keepPara.inlines.addAll(_cloneInlinesFrom(dropPara.inlines));
-              WmlRunEdit.coalesce(keepPara);
               mergeParent.remove(dropPara);
             }
           }
@@ -6647,6 +6636,7 @@ class WordEditorController extends OfficeController {
             atStart: anchorAtStart,
             index: mergedMarkerIndex,
           );
+          if (mergedMarkerIndex != null) WmlRunEdit.coalesce(keepPara);
           _ensureBodyHasParagraph();
           WordRevisions.markDetached(document);
           selectedTable = null;

@@ -4107,7 +4107,16 @@ class RenderWordCanvas extends RenderBox
         final searchOnPage = _searchMayPaintOn(page);
         final hasProofing =
             proofingLookup != null || proofingFindings.isNotEmpty;
-        if (hasProofing && zoteroRanges.isEmpty && !searchOnPage) {
+        // A tall table can span many screens on one page. Process its visible
+        // rows instead of recording proofing for the full page on a cold paint.
+        final preferVisibleRows =
+            visibleInk != null &&
+            page.frames.isNotEmpty &&
+            page.height > visibleInk.height * 3;
+        if (hasProofing &&
+            zoteroRanges.isEmpty &&
+            !searchOnPage &&
+            !preferVisibleRows) {
           _paintPageProofing(canvas, page);
         } else if (zoteroRanges.isNotEmpty || searchOnPage || hasProofing) {
           final lines = page.lines;

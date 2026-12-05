@@ -446,7 +446,12 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: QudsWordEditor(controller: controller)),
+          home: Scaffold(
+            body: QudsWordEditor(
+              controller: controller,
+              enableLiveProofing: false,
+            ),
+          ),
         ),
       );
       await _editorFrames(tester);
