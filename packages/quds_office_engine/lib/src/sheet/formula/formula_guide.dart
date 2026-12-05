@@ -551,6 +551,14 @@ abstract final class FormulaFunctionGuide {
       example: '=AVERAGEIF(A1:A10, ">0", B1:B10)',
     ),
     FormulaFnDoc(
+      name: 'AVERAGEIFS',
+      syntax: 'AVERAGEIFS(average_range, criteria_range1, criteria1, …)',
+      category: FormulaFnCategory.statistical,
+      en: 'Averages numeric cells that meet several conditions.',
+      ar: 'يحسب متوسط الخلايا الرقمية وفق شروط متعددة.',
+      example: '=AVERAGEIFS(C1:C10, A1:A10, "East", B1:B10, ">0")',
+    ),
+    FormulaFnDoc(
       name: 'SUMIFS',
       syntax: 'SUMIFS(sum_range, criteria_range1, criteria1, …)',
       category: FormulaFnCategory.statistical,
@@ -843,7 +851,9 @@ abstract final class FormulaFunctionGuide {
     ),
     FormulaFnDoc(
       name: 'XLOOKUP',
-      syntax: 'XLOOKUP(lookup_value, lookup_array, return_array)',
+      syntax:
+          'XLOOKUP(lookup_value, lookup_array, return_array, [if_not_found], '
+          '[match_mode], [search_mode])',
       category: FormulaFnCategory.lookup,
       en: 'Finds a match and returns a corresponding value.',
       ar: 'يجد تطابقاً ويعيد القيمة المقابلة.',
@@ -864,6 +874,14 @@ abstract final class FormulaFunctionGuide {
       en: 'Relative position of a match in a range.',
       ar: 'الموضع النسبي لتطابق في مدى.',
       example: '=MATCH("B", A1:A5, 0)',
+    ),
+    FormulaFnDoc(
+      name: 'XMATCH',
+      syntax: 'XMATCH(lookup_value, lookup_array, [match_mode], [search_mode])',
+      category: FormulaFnCategory.lookup,
+      en: 'Returns the position of a match in a row or column.',
+      ar: 'يعيد موضع التطابق في صف أو عمود.',
+      example: '=XMATCH("B", A1:A5, 0, -1)',
     ),
     FormulaFnDoc(
       name: 'CHOOSE',
