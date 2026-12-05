@@ -940,6 +940,7 @@ void main() {
     ]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
   testWidgets('cell menu inserts and deletes a row on an omitted grid', (
     tester,
   ) async {
@@ -973,7 +974,18 @@ void main() {
     expect(table.rows[1].gridAfter, greaterThan(0));
 
     await _openCell(tester, controller, table, 1);
-    await tester.tap(find.text('Delete row'));
+    final deleteRow = find.text('Delete row');
+    final menuCenter = tester.getCenter(
+      find.byKey(const Key('office-context-menu')),
+    );
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: menuCenter,
+        scrollDelta: Offset(0, tester.getCenter(deleteRow).dy - menuCenter.dy),
+      ),
+    );
+    await _frames(tester);
+    await tester.tap(deleteRow);
     await _frames(tester);
     expect(_values(table), ['Wide', 'Narrow']);
     await tester.pumpWidget(const SizedBox.shrink());
