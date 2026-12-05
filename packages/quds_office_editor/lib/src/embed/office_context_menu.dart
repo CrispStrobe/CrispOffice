@@ -289,7 +289,7 @@ abstract final class OfficeContextMenu {
             id: 'tableCellLayout',
             label: strings.tableCellLayout,
             icon: Icons.tune,
-            enabled: editable,
+            enabled: mutate,
           ),
         if ((hit.tableRow, hit.tableCol) case (final row?, final column?))
           OfficeContextAction(
