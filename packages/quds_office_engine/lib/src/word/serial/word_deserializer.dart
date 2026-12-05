@@ -3159,7 +3159,15 @@ class WordDeserializer {
       throw const FormatException('Word table nesting exceeds the safe limit');
     }
     final WmlTable table = WmlTable(
-      properties: WmlTableProps(borders: false)..sourcePropertiesXml = '',
+      properties: WmlTableProps(
+        borders: false,
+        keepTogether:
+            reader.getAttribute(
+              WordTablePropertyIo.keepTogetherAttribute,
+              namespaceUri: WordTablePropertyIo.contentAutoFitNamespace,
+            ) ==
+            '1',
+      )..sourcePropertiesXml = '',
     );
     if (reader.isEmptyElement) {
       return table;

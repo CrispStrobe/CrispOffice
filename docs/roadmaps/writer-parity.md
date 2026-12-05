@@ -38,7 +38,7 @@ implementation and its evidence land.
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
 | T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Inserted and deleted rows and columns preserve omitted edges. Cell Layout formats rectangular selections. Copy, cut and paste use the logical cell grid. HTML clipboard interchange carries formatted cells across apps. Keyboard navigation reaches nested cells and keeps row insertion in the active table. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
-| T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
+| T2 Table pagination | Leading header rows, ODT row keep-together exchange and whole-table keep-together are implemented. Extend row splitting and merged cell continuation, verify multi-cell selection across pages, and map whole-table keep-together onto native Word paragraph properties. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
 | L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
@@ -171,6 +171,23 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 (cd packages/quds_office_editor &&
   flutter test test/word_table_layout_dialog_test.dart)
 ```
+
+### T2 keeping a whole table together
+
+- **Table Layout → Keep table together** moves a table into the next
+  column or page when the whole table fits there. Oversized tables paginate
+  with their existing row break and header repeat settings. Footnotes use
+  the space below a kept table and can continue onto the next page.
+- ODT saves the native `style:may-break-between-rows` option. DOCX keeps
+  the setting as CrispOffice metadata, with native Word pagination still
+  pending. The setting is independent of each row's keep-together option.
+  [LibreOffice table text flow](https://help.libreoffice.org/latest/en-GB/text/swriter/01/05090300.html)
+- A LibreOffice PDF comparison confirmed that the kept ODT invoice moves all
+  three rows to page two, while the split version starts on page one and
+  repeats its header on page two. Set `CRISP_WRITER_KEEP_TABLE_FIXTURE` to an
+  absolute output prefix when running `test/word_table_keep_together_test.dart`.
+  Pass the same prefix to
+  `tool/office-validation/test_writer_table_structure_live.py --keep-table`.
 
 ### T1 formatting selected cells
 

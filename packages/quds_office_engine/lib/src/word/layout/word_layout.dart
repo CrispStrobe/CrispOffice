@@ -4258,6 +4258,12 @@ class WordLayoutEngine {
     }
   }
 
+  static Set<int> _containedFootnoteIds(Iterable<WmlBlock> blocks) => {
+    for (final paragraph in WordTree.paragraphs(blocks))
+      for (final run in paragraph.inlines.whereType<WmlRun>())
+        if (run.noteRefId != null && !run.noteRefEndnote) run.noteRefId!,
+  };
+
   ({double y, int pageIndex}) _layoutTableContents(
     WmlTable table,
     WmlSection section,
@@ -4314,7 +4320,7 @@ class WordLayoutEngine {
             indent.isFinite
         ? (rtl ? extraWidth - indent : indent)
         : alignmentOffset;
-    final tableX = (originX ?? section.margins.left) + offset;
+    var tableX = (originX ?? section.margins.left) + offset;
     final borderCascade = WordTableBorderCascade(table);
     final bool adaptPadding =
         table.properties.preferredWidthPercent != null ||
@@ -4379,9 +4385,12 @@ class WordLayoutEngine {
     List<LaidOutLine> headerLines = const [];
     List<LaidOutBox> headerFrames = const [];
 
+    final measuredRows = table.properties.keepTogether ? <int, double>{} : null;
     double rowHeight(int index, {bool firstBlockOnly = false}) {
+      final measure = firstBlockOnly ? null : measuredRows?[index];
+      if (measure != null) return measure;
       final row = table.rows[index];
-      return _measureTableRowHeightFrom(
+      final height = _measureTableRowHeightFrom(
         row,
         cols,
         section,
@@ -4393,6 +4402,63 @@ class WordLayoutEngine {
         hiddenCells: hiddenCellsIn(index),
         firstBlockOnly: firstBlockOnly,
       );
+      if (!firstBlockOnly) measuredRows?[index] = height;
+      return height;
+    }
+
+    if (allowBreak && table.properties.keepTogether && flow != null) {
+      final nextPage = idx + 1;
+      final nextPageTop = flow.headerBodyTop(nextPage, firstInSection: false);
+      final nextPageCapacity = _bodyBottom(section, nextPage) - nextPageTop;
+      final hasNextColumn = flow.columnIndex + 1 < section.resolvedColumnCount;
+      final nextColumnCapacity = hasNextColumn
+          ? flow.bottom - flow.columnTop
+          : 0.0;
+      final limit = math.max(
+        flow.bottom - cursorY,
+        math.max(nextPageCapacity, nextColumnCapacity),
+      );
+      var height = 0.0;
+      for (
+        var index = 0;
+        index < table.rows.length && height <= limit;
+        index++
+      ) {
+        height += rowHeight(index);
+      }
+      if (height <= limit) {
+        final notes = <int>{};
+        for (final (row, value) in table.rows.indexed) {
+          final hidden = hiddenCellsIn(row);
+          notes.addAll(
+            _containedFootnoteIds([
+              for (final (column, cell) in value.cells.indexed)
+                if (!hidden.contains(column)) ...cell.blocks,
+            ]),
+          );
+        }
+        final currentHeight = height + _minimumNotes(notes, section, idx);
+        if (cursorY + currentHeight > flow.bottom + .01 &&
+            (flow.hasContent || _noteReserve(idx) > 0)) {
+          if (hasNextColumn && currentHeight <= nextColumnCapacity + .01) {
+            flow.nextColumn();
+          } else if (height + _minimumNotes(notes, section, nextPage) <=
+              nextPageCapacity + .01) {
+            flow.flushPage();
+          }
+          idx = flow.pageIndex;
+          cursorY = flow.y;
+          tableX = flow.originX + offset;
+        }
+        final occupiedBottom = cursorY + height;
+        if (notes.isNotEmpty &&
+            occupiedBottom + _minimumNotes(notes, section, idx) <=
+                _bodyBottom(section, idx)) {
+          // A note referenced by an early row may use the space beneath the
+          // complete table, so its body does not push a later row off the page.
+          _reserveNotes(notes, section, idx, occupiedBottom);
+        }
+      }
     }
 
     if (hasBody) {
@@ -4551,14 +4617,9 @@ class WordLayoutEngine {
           break;
         }
 
-        final Set<int> rowNotes = <int>{
-          for (final blocks in rowBlocks)
-            for (final WmlBlock block in blocks)
-              for (final WmlParagraph p in WmlClone.paragraphsOf(block))
-                for (final WmlRun run in p.inlines.whereType<WmlRun>())
-                  if (run.noteRefId != null && !run.noteRefEndnote)
-                    run.noteRefId!,
-        };
+        final rowNotes = _containedFootnoteIds(
+          rowBlocks.expand((blocks) => blocks),
+        );
         if (allowBreak && _minimumNotes(rowNotes, section, idx) > 0) {
           final double rowHeight = _measureTableRowHeightFrom(
             row,

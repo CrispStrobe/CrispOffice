@@ -390,6 +390,7 @@ abstract final class WordTable {
         a.fillColor == b.fillColor &&
         a.fixedLayout == b.fixedLayout &&
         a.contentAutoFit == b.contentAutoFit &&
+        a.keepTogether == b.keepTogether &&
         a.leadingIndent == b.leadingIndent &&
         a.cellSpacingTwips == b.cellSpacingTwips &&
         a.title == b.title &&

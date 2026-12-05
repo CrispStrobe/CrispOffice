@@ -8,6 +8,7 @@ import 'word_property_io.dart';
 abstract final class WordTablePropertyIo {
   static const contentAutoFitNamespace = 'urn:crispoffice:xmlns:word-table:1.0';
   static const contentAutoFitAttribute = 'fit-contents';
+  static const keepTogetherAttribute = 'keep-together';
 
   static Map<String, String> values(
     WmlTableProps properties,

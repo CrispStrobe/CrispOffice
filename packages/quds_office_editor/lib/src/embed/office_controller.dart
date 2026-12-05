@@ -3910,6 +3910,7 @@ class WordEditorController extends OfficeController {
     bool replaceImportedCellMargins = false,
     double? width,
     int? headerRows,
+    bool? keepTogether,
     ({double? points})? leadingIndent,
     ({double? points})? cellSpacing,
     ({double? percent})? relativeWidth,
@@ -3958,6 +3959,7 @@ class WordEditorController extends OfficeController {
             ..writeCellMargins = true;
         }
         if (styleLook != null) table.properties.styleLook = styleLook;
+        if (keepTogether != null) table.properties.keepTogether = keepTogether;
         if (relativeWidth != null || width != null) {
           if (width == null && percent != null) {
             table.properties.contentAutoFit = false;
