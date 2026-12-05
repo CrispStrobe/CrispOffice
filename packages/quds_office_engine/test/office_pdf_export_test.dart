@@ -9888,6 +9888,7 @@ void main() {
         (false, 0, 11.0, 'Δ equals −100 EUR'),
         if (hasView) ...[
           (false, 1, 10.0, 'Estimated change from plan'),
+          (false, 1, 10.0, 'Notes for İpek'),
           (false, 1, 11.0, 'One last word'),
           (false, 1, 11.0, 'Change −100 EUR'),
         ],
@@ -9895,7 +9896,9 @@ void main() {
         (true, 0, 11.0, 'Δ equals −100 EUR'),
         (true, 0, 9.0, 'One last word'),
       ]) {
-        if (hasView && defaultHeight == 15 && !(merged && size == 9)) continue;
+        final retainedGridCase =
+            merged && size == 9 || !merged && styleIndex == 1 && size == 10;
+        if (hasView && defaultHeight == 15 && !retainedGridCase) continue;
         imported.cellA1('A1')
           ..styleIndex = styleIndex
           ..fontSize = size
@@ -9929,6 +9932,68 @@ void main() {
           }
         }
       }
+    }
+  });
+
+  test('merged Calibri notes fit whole lines inside fixed print rows', () {
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1">
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(paperSize: 9, marginTopIn: .75)
+        ..importedWithoutPageSetup = true)
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 140)
+      ..setColumnWidth(1, 140)
+      ..merges.add(SmlMerge.parse('A1:B2'));
+    for (var row = 0; row < 2; row++) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(28),
+        authoredAttribute: '28',
+        automatic: false,
+      );
+    }
+    sheet.cellA1('A1')
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = 'First\nSecond\nThird\nFourth\nFifth';
+
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      ),
+    );
+    final lines = <double, StringBuffer>{};
+    for (final run in pdf.displayList(0).runs) {
+      lines.putIfAbsent(run.y, StringBuffer.new).write(run.text);
+    }
+    expect(lines.values.map((line) => line.toString().trim()), [
+      'First',
+      'Second',
+      'Third',
+      'Fourth',
+    ]);
+    final baselines = lines.keys.toList();
+    for (var line = 1; line < baselines.length; line++) {
+      expect(baselines[line] - baselines[line - 1], closeTo(14, .001));
     }
   });
 

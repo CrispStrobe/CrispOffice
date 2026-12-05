@@ -6850,9 +6850,15 @@ abstract final class OfficePdfExport {
                       );
                   // Excel fits plain Calibri notes on the inferred print
                   // grid with one more point of trailing clearance.
+                  final canUseFixedCalibriNote =
+                      inferredCalibriGrid &&
+                      textVertical == SmlVAlign.top &&
+                      merge == null &&
+                      stored.fontSize == 10;
                   final fixedCalibriWrap =
                       (promotesCalibriScreenGrid ||
                           viewlessCalibriHeightCache ||
+                          canUseFixedCalibriNote ||
                           (inferredCalibriGrid &&
                               merge != null &&
                               stored.fontSize == 9)) &&
@@ -6863,6 +6869,7 @@ abstract final class OfficePdfExport {
                       rich.isEmpty &&
                       shown.number == null &&
                       (textVertical == SmlVAlign.bottom ||
+                          canUseFixedCalibriNote ||
                           textVertical == SmlVAlign.top &&
                               promotesCalibriScreenGrid &&
                               merge == null) &&
@@ -6874,6 +6881,25 @@ abstract final class OfficePdfExport {
                               stored.fontSize == 10)) &&
                       sheet.rowHeights.containsKey(r) &&
                       !sheet.hasImportedAutomaticRowHeight(r);
+                  final fixedCalibriMergedNote =
+                      inferredCalibriGrid &&
+                      scale == 1 &&
+                      wrap &&
+                      !rtl &&
+                      merge != null &&
+                      merge.r0 != merge.r1 &&
+                      vertical == null &&
+                      rich.isEmpty &&
+                      shown.number == null &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      family == 'calibri' &&
+                      stored.fontSize == 10 &&
+                      spanH >= 14 &&
+                      sheet.rowHeights.containsKey(merge.r0) &&
+                      sheet.rowHeights.containsKey(merge.r1) &&
+                      !sheet.hasImportedAutomaticRowHeight(merge.r0) &&
+                      !sheet.hasImportedAutomaticRowHeight(merge.r1) &&
+                      nativeWesternLabel(shown.text);
                   final topCalibriNote =
                       fixedCalibriWrap &&
                       textVertical == SmlVAlign.top &&
@@ -6883,6 +6909,18 @@ abstract final class OfficePdfExport {
                       fittedGreekLabel ||
                       nativeUnicodeHyphenLabel ||
                       nativeArialProseLabel ||
+                      fixedCalibriMergedNote ||
+                      // Extended Latin letters use the same print advances
+                      // as the surrounding text in these fixed-height cells.
+                      (topCalibriNote &&
+                          shown.text.runes.every(
+                            (cp) =>
+                                cp == 0x0a ||
+                                cp == 0x0d ||
+                                cp == 0x09 ||
+                                _PageSink._isWinAnsi(cp) ||
+                                cp >= 0x0100 && cp <= 0x024f,
+                          )) ||
                       splitCalibriMathLabel ||
                       splitArialMathLabel ||
                       (fixedCalibriWrap &&
@@ -7257,7 +7295,7 @@ abstract final class OfficePdfExport {
                     splitMergeLabel: splitMerge,
                     lineAdvance: inheritedLargeArialWrap
                         ? 16 * scale
-                        : topCalibriNote && native
+                        : topCalibriNote && native || fixedCalibriMergedNote
                         ? 14 * scale
                         : wrap
                         ? lineAdvance
@@ -7284,8 +7322,11 @@ abstract final class OfficePdfExport {
                             rich.any((run) => run.baselineOffset < 0)
                         ? proseAscent * scale
                         : null,
-                    authoredLineBottom: authoredLineBottom,
+                    authoredLineBottom: fixedCalibriMergedNote
+                        ? y + spanH - 3
+                        : authoredLineBottom,
                     anchorWrappedBottom:
+                        fixedCalibriMergedNote ||
                         inferredCalibriBottom ||
                         refittedCalibriBottom ||
                         scaledArialBottom ||
@@ -7293,8 +7334,12 @@ abstract final class OfficePdfExport {
                         fixedArialBottom,
                     // Excel clips the opening and closing glyphs at the
                     // row edges while keeping only the leading lines.
+                    // A bottom-aligned merge can fit its first line in
+                    // the partial space above the last complete line bands.
                     maxWrappedLines: fixedArialBottom
                         ? math.max(1, (spanH / lineAdvance).ceil())
+                        : fixedCalibriMergedNote
+                        ? (spanH / 14).ceil()
                         : null,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
                     topMixedWorksheetMetrics: topMixedArial,
@@ -7336,7 +7381,8 @@ abstract final class OfficePdfExport {
                         calibriLeadingBreak,
                     // A line ending at an authored hyphen can use the
                     // trailing inset before forcing an earlier break.
-                    hardHyphenOverhang: topCalibriWrap
+                    hardHyphenOverhang:
+                        topCalibriWrap || topCalibriNote && native
                         ? (trailingNativeInset + 1) * scale
                         : clippedFixedArialLink || styledArialHeading
                         ? trailingNativeInset * scale
