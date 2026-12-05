@@ -46,6 +46,60 @@ WordEditorController _controller() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('unequal ODT columns survive page edits, undo, and DOCX save', () async {
+    final original = WmlDocument(
+      sections: [
+        WmlSection(
+          columnCount: 2,
+          columnSpace: 20,
+          textColumns: const [
+            (relativeWidth: 3, startIndent: 0, endIndent: 10),
+            (relativeWidth: 2, startIndent: 10, endIndent: 0),
+          ],
+          blocks: [
+            WmlParagraph(inlines: [WmlRun(text: 'First column')]),
+            WmlParagraph(
+              inlines: [WmlRun(text: 'Second column')],
+              properties: WmlParagraphProps(columnBreakBefore: true),
+            ),
+          ],
+        ),
+      ],
+    );
+    final controller = _controller();
+    await controller.loadBytesAsync(OdtDocumentWriter.writeBytes(original));
+    final section = controller.document.sections.single;
+    final captured = controller.capturePageLayout();
+    expect(section.explicitColumns, hasLength(2));
+    expect(section.columnWidthAt(0), greaterThan(section.columnWidthAt(1)));
+    expect(
+      controller.applyPageLayout(
+        captured.settings.copyWith(margins: WmlPageMargins.narrow),
+        target: captured,
+      ),
+      isTrue,
+    );
+    expect(section.explicitColumns, hasLength(2));
+    final changedWidth = section.columnWidthAt(0);
+    final target = controller.capturePageLayout();
+    expect(
+      controller.applyPageLayout(
+        target.settings.copyWith(columnCount: 3),
+        target: target,
+      ),
+      isTrue,
+    );
+    expect(section.explicitColumns, isEmpty);
+    controller.undo();
+    expect(section.columnWidthAt(0), changedWidth);
+    final saved = WordDeserializer()
+        .readBytes(controller.saveBytes())
+        .sections
+        .single;
+    expect(saved.columnWidthAt(0), closeTo(changedWidth, .1));
+    expect(saved.columnGapBefore(1), closeTo(20, .1));
+  });
+
   test('page-style columns survive editing and DOCX save', () async {
     final original = WmlDocument(
       sections: [

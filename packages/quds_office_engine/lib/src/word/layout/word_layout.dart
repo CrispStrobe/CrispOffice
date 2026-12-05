@@ -1103,7 +1103,7 @@ class _Flow {
   double get originX => section.columnOriginX(columnIndex);
 
   /// colWidth API.
-  double get colWidth => section.columnWidth;
+  double get colWidth => section.columnWidthAt(columnIndex);
 
   /// bottom API.
   double get bottom =>
@@ -1179,7 +1179,7 @@ class _Flow {
           WmlColumnSeparatorAlignment.bottom => span - height,
         };
     for (int i = 1; i < section.resolvedColumnCount; i++) {
-      final center = section.columnOriginX(i) - section.columnSpace / 2;
+      final center = section.columnOriginX(i) - section.columnGapBefore(i) / 2;
       currentFrames.add(
         LaidOutBox(
           x: legacyPageRule ? center : center - style.width / 2,
@@ -3003,7 +3003,10 @@ class WordLayoutEngine {
     if (grid.length < columns) {
       final missing = columns - grid.length;
       final double rest = relative == null && grid.isNotEmpty
-          ? ((available - used) / missing).clamp(36, available)
+          ? ((available - used) / missing).clamp(
+              math.min(36, available),
+              available,
+            )
           : grid.isEmpty
           ? available / columns
           : used / grid.length;
@@ -3123,17 +3126,26 @@ class WordLayoutEngine {
         : (listLabel == null ? 0 : markerSlot);
     // [maxWidthOverride] is the content box (e.g. cell inner width). Indents
     // still consume that box ? otherwise wrapped text overflows the right edge.
-    final double contentBox = maxWidthOverride ?? section.contentWidth;
+    var contentBox = maxWidthOverride ?? section.contentWidth;
     final minimumWidth = fitText ? math.min(0.05, contentBox) : 12.0;
-    final double maxWidth =
-        (contentBox - textLeft - paragraph.properties.indent.right).clamp(
+    double usableWidth(double box) =>
+        (box - textLeft - paragraph.properties.indent.right).clamp(
           minimumWidth,
           section.pageSize.width,
         );
-    final double firstLineWidth = (maxWidth - firstLineShift).clamp(
-      minimumWidth,
-      section.pageSize.width,
-    );
+    var maxWidth = usableWidth(contentBox);
+    double firstWidth(double width) =>
+        (width - firstLineShift).clamp(minimumWidth, section.pageSize.width);
+    var firstLineWidth = firstWidth(maxWidth);
+    final followsColumnWidth =
+        allowBreak && flow != null && section.explicitColumns.isNotEmpty;
+    void updateColumnWidth() {
+      if (!followsColumnWidth) return;
+      contentBox = flow.colWidth;
+      maxWidth = usableWidth(contentBox);
+      firstLineWidth = firstWidth(maxWidth);
+    }
+
     // Empty paragraphs are a full blank line in Word. A tab is content.
     if (movedParagraphMark ||
         (text.isEmpty &&
@@ -3159,6 +3171,7 @@ class WordLayoutEngine {
           y + lineExtent > flow.bottom &&
           (y > flow.columnTop || flow.hasContent)) {
         flow.nextColumn();
+        updateColumnWidth();
         top = flow.y;
         page = flow.pageIndex;
         origin = flow.originX;
@@ -3242,6 +3255,7 @@ class WordLayoutEngine {
     var nextPageBreak = 0;
     if (pageBreaks.firstOrNull == 0) {
       flow!.flushPage();
+      updateColumnWidth();
       nextPageBreak++;
       y = flow.y;
       pageIndex = flow.pageIndex;
@@ -3487,7 +3501,7 @@ class WordLayoutEngine {
     // Wrapping uses a separate breaker and does not replace the ordinary
     // paragraph cache. Discard an older entry: a dirty paragraph may change
     // its font or text while wrapping, then later move off the frame's page.
-    if (wrapsFrames) {
+    if (wrapsFrames || followsColumnWidth) {
       _breakCache[paragraph] = null;
     }
     // Line breaks of a paragraph the caller proved unchanged since the last
@@ -3496,6 +3510,7 @@ class WordLayoutEngine {
     final _BreakCache? cachedBreaks =
         measureBody ||
             wrapsFrames ||
+            followsColumnWidth ||
             splitsAcrossPages ||
             !wrapText ||
             !_breakCacheReadable
@@ -3558,7 +3573,7 @@ class WordLayoutEngine {
       );
     }
 
-    var wrapBreaker = wrapsFrames || splitsAcrossPages
+    var wrapBreaker = wrapsFrames || followsColumnWidth || splitsAcrossPages
         ? prepareFragment(0, fragmentEnd)
         : null;
     final List<BrokenLine> broken = wrapBreaker != null
@@ -3730,13 +3745,14 @@ class WordLayoutEngine {
       return text + (picture - ascent);
     }
 
+    bool hasFootnotes() => paragraph.inlines.whereType<WmlRun>().any(
+      (run) => run.noteRefId != null && !run.noteRefEndnote,
+    );
     final canPlanBreaks =
         allowBreak &&
         wrapBreaker == null &&
         broken.length > 1 &&
-        !paragraph.inlines.whereType<WmlRun>().any(
-          (run) => run.noteRefId != null && !run.noteRefEndnote,
-        );
+        !hasFootnotes();
     double nextCapacity(_Flow currentFlow) =>
         currentFlow.columnIndex + 1 < section.resolvedColumnCount
         ? _bodyBottom(section, idx) - currentFlow.columnTop
@@ -3756,6 +3772,45 @@ class WordLayoutEngine {
         cursorY = flow.y;
         idx = flow.pageIndex;
         lineOrigin = flow.originX;
+      }
+    }
+    if (followsColumnWidth &&
+        wrapBreaker != null &&
+        !wrapsFrames &&
+        !splitsAcrossPages &&
+        paragraph.properties.keepTogether &&
+        y > flow.columnTop &&
+        (inlinePictures?.isEmpty ?? true) &&
+        !hasFootnotes()) {
+      final breaker = wrapBreaker;
+      double heightAt(double width, double capacity) {
+        var offset = 0;
+        var height = 0.0;
+        while (offset < text.length && height <= capacity) {
+          final next = breaker.breakNext(
+            start: offset,
+            maxWidth: offset == 0 ? firstWidth(width) : width,
+          );
+          height += heightOfLine(next.line);
+          if (next.nextOffset <= offset) break;
+          offset = next.nextOffset;
+        }
+        if (text.endsWith('\n') || text.endsWith('\r')) height += lineHeight;
+        return height;
+      }
+
+      final remaining = _bodyBottom(section, idx) - cursorY;
+      if (heightAt(maxWidth, remaining) > remaining) {
+        final nextIndex = (flow.columnIndex + 1) % section.resolvedColumnCount;
+        final capacity = nextCapacity(flow);
+        if (heightAt(usableWidth(section.columnWidthAt(nextIndex)), capacity) <=
+            capacity) {
+          flow.nextColumn();
+          updateColumnWidth();
+          cursorY = flow.y;
+          idx = flow.pageIndex;
+          lineOrigin = flow.originX;
+        }
       }
     }
     var lineStart = current.length;
@@ -3819,6 +3874,7 @@ class WordLayoutEngine {
       } else if (wrapBreaker != null && wrappedOffset == fragmentEnd) {
         finishFragment();
         flow!.flushPage();
+        updateColumnWidth();
         idx = flow.pageIndex;
         lineOrigin = flow.originX;
         cursorY = paraTop = flow.y;
@@ -3843,7 +3899,7 @@ class WordLayoutEngine {
       var nextOffset = wrappedOffset;
       var lineLeft = lineOrigin + textLeft;
       var lineWidth = lineNumber == 0 ? firstLineWidth : maxWidth;
-      void rebreakForFrame() {
+      void rebreakLine() {
         final breaker = wrapBreaker;
         if (breaker == null) return;
         final shift = lineNumber == 0 ? firstLineShift : 0.0;
@@ -3889,7 +3945,7 @@ class WordLayoutEngine {
         nextOffset = candidate.nextOffset;
       }
 
-      rebreakForFrame();
+      rebreakLine();
       var lineH = heightOfLine(line);
       if (flow != null &&
           canPlanBreaks &&
@@ -3944,8 +4000,9 @@ class WordLayoutEngine {
         // reserving its first line would overlap earlier column content.
         final bool noteBreak = _minimumNotes(noteIds, section, idx) > 0;
         if (flow != null) {
+          final trackColumnFragments = splitsAcrossPages || followsColumnWidth;
           final decoratesSplitFragment =
-              splitsAcrossPages && current.length > lineStart;
+              trackColumnFragments && current.length > lineStart;
           if (decoratesSplitFragment) finishFragment();
           flow.y = cursorY;
           if (noteBreak) {
@@ -3953,10 +4010,11 @@ class WordLayoutEngine {
           } else {
             flow.nextColumn();
           }
+          updateColumnWidth();
           cursorY = flow.y;
           idx = flow.pageIndex;
           lineOrigin = flow.originX;
-          if (splitsAcrossPages) {
+          if (trackColumnFragments) {
             lineStart = current.length;
             paraTop = cursorY;
             if (decoratesSplitFragment) isFirstFragment = false;
@@ -3978,7 +4036,7 @@ class WordLayoutEngine {
           cursorY = section.margins.top;
         }
         segmentStartLine = lineNumber;
-        rebreakForFrame();
+        rebreakLine();
         lineH = heightOfLine(line);
         noteIds = notesOn(line);
       }
@@ -4321,8 +4379,13 @@ class WordLayoutEngine {
     _Flow? flow,
     bool allowBreak = true,
   }) {
-    final List<double> cols = _columnWidths(table, section, maxWidthOverride);
-    final availableWidth = maxWidthOverride ?? section.contentWidth;
+    final storyWidth = maxWidthOverride ?? section.contentWidth;
+    // A row's lines and border grid can continue into a narrower column.
+    // Use a single grid that fits all columns before shaping the first row.
+    final availableWidth = flow != null && section.explicitColumns.isNotEmpty
+        ? section.narrowestColumnWidth
+        : storyWidth;
+    final List<double> cols = _columnWidths(table, section, availableWidth);
     // Word tables occupy their row boxes in the surrounding story flow.
     // Keep the editor's spacing for tables authored without a DOCX source.
     // The surrounding blocks own their spacing in DOCX. Keep the table
@@ -4343,24 +4406,20 @@ class WordLayoutEngine {
         'Laid-out table columns must have finite positive widths.',
       );
     }
-    final extraWidth = math.max(
-      0.0,
-      (maxWidthOverride ?? section.contentWidth) - tableWidth,
-    );
-    final alignmentOffset = switch (table.properties.alignment) {
-      WmlJustification.center => extraWidth / 2,
-      WmlJustification.right => extraWidth,
-      _ => 0.0,
-    };
-    final bool rtl = table.properties.rightToLeft;
+    final rtl = table.properties.rightToLeft;
     final indent = table.properties.leadingIndent;
-    final offset =
-        table.properties.alignment == WmlJustification.left &&
-            indent != null &&
-            indent.isFinite
-        ? (rtl ? extraWidth - indent : indent)
-        : alignmentOffset;
-    var tableX = (originX ?? section.margins.left) + offset;
+    double offsetFor(double storyWidth) {
+      final extraWidth = math.max(0.0, storyWidth - tableWidth);
+      return switch (table.properties.alignment) {
+        WmlJustification.center => extraWidth / 2,
+        WmlJustification.right => extraWidth,
+        WmlJustification.left when indent != null && indent.isFinite =>
+          rtl ? extraWidth - indent : indent,
+        _ => 0.0,
+      };
+    }
+
+    var tableX = (originX ?? section.margins.left) + offsetFor(storyWidth);
     final areaFrames = <Iterable<LaidOutBox>>[];
     var tableFrameStart = currentFrames.length;
     var area = 0;
@@ -4393,7 +4452,7 @@ class WordLayoutEngine {
         );
       }
       cursorY = flow.y;
-      tableX = flow.originX + offset;
+      tableX = flow.originX + offsetFor(flow.colWidth);
       area++;
       areaLineStart = current.length;
       areaFrameStart = currentFrames.length;

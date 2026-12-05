@@ -2071,7 +2071,8 @@ class RenderWordCanvas extends RenderBox
       frameInsetRight: frame?.insetRight ?? LaidOutLine.framePad,
       columnCount: section.resolvedColumnCount,
       columnIndex: columnIndex,
-      columnWidth: section.columnWidth,
+      columnWidth: section.columnWidthAt(columnIndex),
+      columnX: section.columnOriginX(columnIndex),
       columnSpace: section.columnSpace,
       preferFrame: selectedOnPage != null,
     );

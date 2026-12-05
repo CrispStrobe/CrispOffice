@@ -1177,6 +1177,13 @@ typedef WmlColumnSeparator = ({
   WmlColumnSeparatorStroke stroke,
 });
 
+/// A column's relative share of the text area, including its gutter insets.
+typedef WmlTextColumn = ({
+  int relativeWidth,
+  double startIndent,
+  double endIndent,
+});
+
 /// Class WmlSection.
 class WmlSection {
   /// WmlSection API.
@@ -1186,6 +1193,7 @@ class WmlSection {
     this.margins = const WmlPageMargins(),
     this.columnCount = 1,
     this.columnSpace = 36,
+    this.textColumns = const [],
     this.columnSep = false,
     this.columnSeparatorStyle,
     this.columnsFromPageStyle = false,
@@ -1235,6 +1243,14 @@ class WmlSection {
 
   /// columnSpace API.
   double columnSpace;
+
+  /// Authored column widths and insets. Empty uses the equal-width settings.
+  List<WmlTextColumn> textColumns;
+
+  List<WmlTextColumn> get explicitColumns =>
+      textColumns.length == resolvedColumnCount && resolvedColumnCount > 1
+      ? textColumns
+      : const [];
 
   /// columnSep API.
   bool columnSep;
@@ -1387,9 +1403,50 @@ class WmlSection {
     return ((contentWidth - columnSpace * (n - 1)) / n).clamp(12, contentWidth);
   }
 
+  double _relativeColumnUnit(List<WmlTextColumn> columns) =>
+      contentWidth /
+      columns.fold(0, (total, column) => total + column.relativeWidth);
+
+  double columnWidthAt(int index) {
+    final columns = explicitColumns;
+    if (columns.isEmpty) return columnWidth;
+    final column = columns[index];
+    return (_relativeColumnUnit(columns) * column.relativeWidth -
+            column.startIndent -
+            column.endIndent)
+        .clamp(12, contentWidth);
+  }
+
+  double get narrowestColumnWidth {
+    var width = columnWidthAt(0);
+    for (var index = 1; index < explicitColumns.length; index++) {
+      final next = columnWidthAt(index);
+      if (next < width) width = next;
+    }
+    return width;
+  }
+
+  double columnGapBefore(int index) {
+    final columns = explicitColumns;
+    return columns.isEmpty
+        ? columnSpace
+        : columns[index - 1].endIndent + columns[index].startIndent;
+  }
+
   /// columnOriginX API.
-  double columnOriginX(int index) =>
-      margins.left + index * (columnWidth + columnSpace);
+  double columnOriginX(int index) {
+    final columns = explicitColumns;
+    if (columns.isEmpty) {
+      return margins.left + index * (columnWidth + columnSpace);
+    }
+    var units = 0;
+    for (var previous = 0; previous < index; previous++) {
+      units += columns[previous].relativeWidth;
+    }
+    return margins.left +
+        units * _relativeColumnUnit(columns) +
+        columns[index].startIndent;
+  }
 }
 
 /// What a restricted document still allows.
