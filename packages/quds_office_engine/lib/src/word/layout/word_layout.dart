@@ -1153,10 +1153,14 @@ class _Flow {
         section.columnSeparatorStyle ?? WmlSection.defaultColumnSeparator;
     final legacyPageRule =
         section.columnSeparatorStyle == null &&
+        !section.columnsFromPageStyle &&
         !limitToContent &&
         section.breakKind != WmlSectionBreakKind.continuous;
     final start = legacyPageRule ? section.margins.top : columnTop;
-    final extent = limitToContent || section.columnSeparatorStyle != null
+    final extent =
+        limitToContent ||
+            section.columnSeparatorStyle != null &&
+                !section.columnsFromPageStyle
         ? math.min(
             bottom,
             WordLayoutEngine._occupiedBodyBottom(start, current, currentFrames),
