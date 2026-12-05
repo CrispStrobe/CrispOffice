@@ -265,7 +265,7 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 - Landscape exports declare their orientation. An empty background-image
   reset from LibreOffice preserves the table cell's solid fill on import.
   Protected, hidden, linked and nested column sections, unequal columns
-  and custom separator rules remain outside this import path. Native
+  and patterned separator rules remain outside this import path. Native
   column balancing is open and can change the split point between editors.
   [ODF 1.3 column geometry](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column)
 - LibreOffice Writer 26.8.2.2 resaved the two-column invoice as ODT, and
@@ -275,6 +275,24 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test/odt_section_column_import_test.dart`. The editor regression opens an
   ODT through the normal loader, edits a cell in the second column, then
   verifies undo and DOCX save and reopen.
+
+### L2 ODT column rules
+
+- A solid rule in an ODT text section retains its color, width, height
+  percentage and vertical alignment through ODT save and reopen. The editor
+  and PDF export use the same laid-out geometry. A continuous section's rule
+  stops above the following full-width content.
+- DOCX carries the standard separator switch. The ODT-specific styling
+  needs ODT to survive a round trip. Patterned rules, page-style column
+  separators, and column balancing remain open.
+  [ODF 1.3 column separator](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column-sep)
+- LibreOffice Writer 26.8.2.2 resaved a centered red rule and CrispOffice
+  recovered its geometry and color. The two PDF exports agreed within
+  0.5 pt for the visible rule bounds and all six paragraph positions.
+  Set `CRISP_WRITER_COLUMN_RULE_FIXTURE` to an absolute output prefix for
+  `test/odt_column_separator_test.dart`. Run
+  `tool/office-validation/test_writer_column_separator_live.py` with that prefix
+  to compare the exports.
 
 ### T2 cell selection across pages
 

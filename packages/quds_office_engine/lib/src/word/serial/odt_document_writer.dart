@@ -101,7 +101,14 @@ abstract final class OdtDocumentWriter {
         body.writeAttribute('text:name', 'Section$index');
         body.writeAttribute(
           'text:style-name',
-          layout.sectionColumnsStyle(columns, section.columnSpace),
+          layout.sectionColumnsStyle(
+            columns,
+            section.columnSpace,
+            section.columnSep
+                ? section.columnSeparatorStyle ??
+                      WmlSection.defaultColumnSeparator
+                : null,
+          ),
         );
       }
       _writeBlocks(body, section.blocks, layout, sectionStart: start);
@@ -3824,14 +3831,18 @@ class _OdtLayout {
     return _OdtListMarker.number(prefix, suffix, value);
   }
 
-  String sectionColumnsStyle(int columns, double gap) {
+  String sectionColumnsStyle(
+    int columns,
+    double gap,
+    WmlColumnSeparator? separator,
+  ) {
     // Keep invalid imported lengths out of ODF without changing the model.
     // Omission leaves the gap unspecified; zero, including negative zero,
     // remains an explicit zero-length gap. Cache the emitted representation.
     final normalizedGap = gap < 0
         ? null
         : _paragraphDecimal(gap == 0 ? 0 : gap);
-    final key = '$columns|$normalizedGap';
+    final key = '$columns|$normalizedGap|$separator';
     return _sectionColumnStyles.putIfAbsent(key, () {
       final name = 'Sect${_sectionColumnStyles.length + 1}';
       // ODF 1.3 sections 17.11 and 17.12 put column attributes on a
@@ -3844,7 +3855,27 @@ class _OdtLayout {
       if (normalizedGap != null) {
         buffer.write(' fo:column-gap="${normalizedGap}pt"');
       }
-      buffer.write('/></style:section-properties></style:style>');
+      if (separator == null) {
+        buffer.write('/>');
+      } else {
+        final width = _paragraphDecimal(separator.width);
+        final height = _paragraphDecimal(separator.heightPercent);
+        if (width == null ||
+            separator.width <= 0 ||
+            height == null ||
+            separator.heightPercent <= 0 ||
+            separator.heightPercent > 100 ||
+            !RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(separator.color)) {
+          throw const FormatException('Invalid ODT column separator.');
+        }
+        buffer.write(
+          '><style:column-sep style:width="${width}pt" '
+          'style:height="$height%" style:color="#${separator.color}" '
+          'style:style="solid" style:vertical-align="${separator.alignment.name}"/>'
+          '</style:columns>',
+        );
+      }
+      buffer.write('</style:section-properties></style:style>');
       _styleBuffers.add(buffer.toString());
       return name;
     });

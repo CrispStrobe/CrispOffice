@@ -1151,6 +1151,17 @@ final class WmlSectionSource {
   final Map<String, String> values;
 }
 
+/// Vertical alignment of a shortened text-column separator.
+enum WmlColumnSeparatorAlignment { top, middle, bottom }
+
+/// A solid column separator in points and percent of the column region.
+typedef WmlColumnSeparator = ({
+  double width,
+  String color,
+  double heightPercent,
+  WmlColumnSeparatorAlignment alignment,
+});
+
 /// Class WmlSection.
 class WmlSection {
   /// WmlSection API.
@@ -1161,6 +1172,7 @@ class WmlSection {
     this.columnCount = 1,
     this.columnSpace = 36,
     this.columnSep = false,
+    this.columnSeparatorStyle,
     this.breakKind = WmlSectionBreakKind.nextPage,
     this.differentFirstPage = false,
     this.differentOddEven = false,
@@ -1210,6 +1222,16 @@ class WmlSection {
 
   /// columnSep API.
   bool columnSep;
+
+  /// Appearance imported from formats with styled column separators.
+  WmlColumnSeparator? columnSeparatorStyle;
+
+  static const WmlColumnSeparator defaultColumnSeparator = (
+    width: 0.7,
+    color: 'B0B0B0',
+    heightPercent: 100,
+    alignment: WmlColumnSeparatorAlignment.top,
+  );
 
   /// breakKind API.
   WmlSectionBreakKind breakKind;
