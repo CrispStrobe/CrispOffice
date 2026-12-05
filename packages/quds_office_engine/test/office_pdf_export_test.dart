@@ -8668,23 +8668,25 @@ void main() {
     },
   );
 
-  test('Calibri print wraps a spaced hyphen after native math glyphs', () {
-    final face = SfntFont.parse(
-      File(
-        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-      ).readAsBytesSync(),
-    );
-    final fonts = OfficeFontSet(
-      primary: face,
-      faces: [OfficeFontFace(font: face, family: 'Calibri')],
-    );
-    final metrics = FontMetrics(font: face, fontSizePoints: 11);
-    const firstLine = 'Cable → power − reserve-';
-    const secondLine = 'spare lead';
-    final roundedWidth = firstLine.runes
-        .map((cp) => metrics.characterWidth(cp).round())
-        .reduce((a, b) => a + b);
-    final styles = SmlStyleSheet.parse('''
+  test(
+    'Calibri print wraps at the trailing inset and retains native math advances',
+    () {
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      final fonts = OfficeFontSet(
+        primary: face,
+        faces: [OfficeFontFace(font: face, family: 'Calibri')],
+      );
+      final metrics = FontMetrics(font: face, fontSizePoints: 11);
+      const firstLine = 'Cable → power − reserve-';
+      const secondLine = 'spare lead';
+      int roundedWidth(String text) => text.runes
+          .map((cp) => metrics.characterWidth(cp).round())
+          .reduce((a, b) => a + b);
+      final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
@@ -8695,29 +8697,36 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
-    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
-      ..pageSetup = SmlPageSetup()
-      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
-      ..setColumnWidth(0, (roundedWidth + 2) * 4 / 3)
-      ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(44));
-    sheet.cellA1('A1')
-      ..styleIndex = 1
-      ..fontSize = 11
-      ..wrapText = true
-      ..value = '$firstLine $secondLine';
-    final book = SmlWorkbook(sheets: [sheet], styles: styles);
-    final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
-    final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>();
-    final lines = <double, StringBuffer>{};
-    for (final glyph in glyphs) {
-      expect(glyph.x, closeTo(glyph.x.round(), .001));
-      lines.putIfAbsent(glyph.y, StringBuffer.new).write(glyph.text);
-    }
-    expect(lines.values.map((line) => line.toString().trimRight()), [
-      firstLine,
-      secondLine,
-    ]);
-  });
+      final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..setColumnWidth(0, (roundedWidth(firstLine) + 2) * 4 / 3)
+        ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(44));
+      final cell = sheet.cellA1('A1')
+        ..styleIndex = 1
+        ..fontSize = 11
+        ..wrapText = true
+        ..value = '$firstLine $secondLine';
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      Iterable<String> printLines() {
+        final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+        final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>();
+        final lines = <double, StringBuffer>{};
+        for (final glyph in glyphs) {
+          expect(glyph.x, closeTo(glyph.x.round(), .001));
+          lines.putIfAbsent(glyph.y, StringBuffer.new).write(glyph.text);
+        }
+        return lines.values.map((line) => line.toString().trimRight());
+      }
+
+      expect(printLines(), [firstLine, secondLine]);
+
+      const ordinary = 'Keep the last word';
+      sheet.setColumnWidth(0, (roundedWidth(ordinary) + 4) * 4 / 3);
+      cell.value = '$ordinary for now';
+      expect(printLines(), ['Keep the last', 'word for now']);
+    },
+  );
 
   test('wrapped Calibri text uses the native bottom print baseline', () {
     final workbook = SheetDeserializer().readBytes(

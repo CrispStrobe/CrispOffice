@@ -7127,6 +7127,17 @@ abstract final class OfficePdfExport {
                       stored.fontBold;
                   // The leading spacer in an accounting text section
                   // belongs to the opening line, not to continuation lines.
+                  final topCalibriWrap =
+                      native15PointCalibriGrid &&
+                      scale == 1 &&
+                      native &&
+                      wrap &&
+                      (align == _TextAlign.left || align == _TextAlign.auto) &&
+                      textVertical == SmlVAlign.top &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      rich.isEmpty &&
+                      merge == null;
                   final wrappedFormatInset =
                       bandWrappedArial &&
                           (align == _TextAlign.auto || align == _TextAlign.left)
@@ -7159,6 +7170,7 @@ abstract final class OfficePdfExport {
                             narrowArialHeading ||
                             compactCalibriCaption ||
                             unbrokenCalibriWrap ||
+                            topCalibriWrap ||
                             (fixedCalibriWrap && native)
                         ? math.max(
                             1.0,
@@ -7269,20 +7281,9 @@ abstract final class OfficePdfExport {
                         calibriLeadingBreak,
                     // A line ending at an authored hyphen can use the
                     // trailing inset before forcing an earlier break.
-                    hardHyphenOverhang:
-                        clippedFixedArialLink ||
-                            styledArialHeading ||
-                            (native15PointCalibriGrid &&
-                                scale == 1 &&
-                                native &&
-                                wrap &&
-                                (align == _TextAlign.left ||
-                                    align == _TextAlign.auto) &&
-                                textVertical == SmlVAlign.top &&
-                                family == 'calibri' &&
-                                stored.fontSize == 11 &&
-                                rich.isEmpty &&
-                                merge == null)
+                    hardHyphenOverhang: topCalibriWrap
+                        ? (trailingNativeInset + 1) * scale
+                        : clippedFixedArialLink || styledArialHeading
                         ? trailingNativeInset * scale
                         : scaledRichWrap
                         ? scale
