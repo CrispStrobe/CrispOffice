@@ -38,6 +38,34 @@ Future<void> _editorFrames(WidgetTester tester) async {
 void main() {
   setUpAll(OfficeHostFonts.ensureRegistered);
 
+  testWidgets('Table Layout keeps the table together and restores it on undo', (
+    tester,
+  ) async {
+    final controller = WordEditorController()
+      ..insertTable(rows: 3, columns: 2, focusFirstCell: true);
+    addTearDown(controller.dispose);
+    final table = _table(controller);
+    await _show(
+      tester,
+      (context) => showWordTableLayoutDialog(context, controller, table),
+    );
+    final setting = find.text('Keep table together');
+    await tester.ensureVisible(setting);
+    await tester.tap(setting);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(table.properties.keepTogether, isTrue);
+    expect(table.rows.map((row) => row.cantSplit), everyElement(isFalse));
+    controller.undo();
+    expect(table.properties.keepTogether, isFalse);
+    controller.redo();
+    expect(table.properties.keepTogether, isTrue);
+    final reopened = WordEditorController()..loadBytes(controller.saveBytes());
+    addTearDown(reopened.dispose);
+    expect(_table(reopened).properties.keepTogether, isTrue);
+  });
+
   testWidgets(
     'Cell Layout formats a reverse rectangle and preserves mixed properties',
     (tester) async {

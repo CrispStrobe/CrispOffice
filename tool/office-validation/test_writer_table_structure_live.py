@@ -286,6 +286,40 @@ def verify_nested_navigation(source, soffice):
     print("LibreOffice kept the outer table, three inner rows and the in-cell tab.")
 
 
+def verify_keep_table(prefix, soffice):
+    sources = [Path(f"{prefix}{suffix}.odt").resolve(strict=True) for suffix in ("", "-split")]
+    with tempfile.TemporaryDirectory(prefix="crisp-writer-keep-table-") as directory:
+        work = Path(directory)
+        subprocess.run(
+            [
+                soffice,
+                f"-env:UserInstallation={(work / 'profile').as_uri()}",
+                "--headless",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(work),
+                *map(str, sources),
+            ],
+            check=True,
+            timeout=120,
+        )
+        expected = [
+            [[], ["InvoiceRow0", "InvoiceRow1", "InvoiceRow2"]],
+            [["InvoiceRow0", "InvoiceRow1"], ["InvoiceRow0", "InvoiceRow2"]],
+        ]
+        for source, expected_rows in zip(sources, expected, strict=True):
+            text = subprocess.check_output(
+                ["pdftotext", "-layout", str(work / f"{source.stem}.pdf"), "-"],
+                text=True,
+            )
+            pages = [page.split() for page in text.split("\f") if page.strip()]
+            actual = [[word for word in page if word.startswith("InvoiceRow")] for page in pages]
+            assert actual == expected_rows, (source.name, actual)
+            assert "BeforeThree" in pages[0] and "AfterTable" in pages[1], source
+            print(f"{source.name}: checked invoice rows on each page.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -305,7 +339,13 @@ def main():
     mode.add_argument(
         "--nested-navigation", action="store_true", help="validate the nested table DOCX fixture"
     )
+    mode.add_argument(
+        "--keep-table", action="store_true", help="compare kept and split ODT table pagination"
+    )
     args = parser.parse_args()
+    if args.keep_table:
+        verify_keep_table(args.prefix, args.soffice)
+        return
     if args.nested_navigation:
         verify_nested_navigation(args.prefix, args.soffice)
         return

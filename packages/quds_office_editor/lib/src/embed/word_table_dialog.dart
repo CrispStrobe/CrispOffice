@@ -938,6 +938,7 @@ Future<void> showWordTableLayoutDialog(
   var title = properties.title;
   var description = properties.description;
   final initialHeaderRows = WordTable.headerRowCount(table);
+  var keepTogether = properties.keepTogether;
   int? headerRows;
   double? width;
   final accepted = await _showForm(
@@ -945,6 +946,15 @@ Future<void> showWordTableLayoutDialog(
     tr,
     title: controller.config.strings.tableLayout,
     fields: [
+      _check(
+        tr(
+          'Keep table together',
+          'Tabelle zusammenhalten',
+          'إبقاء الجدول معًا',
+        ),
+        keepTogether,
+        (value) => keepTogether = value,
+      ),
       _number(
         tr,
         tr(
@@ -1147,6 +1157,7 @@ Future<void> showWordTableLayoutDialog(
       rightToLeft: rtl,
       width: width,
       headerRows: headerRows,
+      keepTogether: keepTogether,
       leadingIndent: indent == properties.leadingIndent
           ? null
           : (points: indent),

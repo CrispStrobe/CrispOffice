@@ -1756,6 +1756,15 @@ class WordSerializer {
     Map<OfficeVisual, String> imageIds,
   ) {
     w.writeStartElement('tbl', prefix: 'w');
+    if (table.properties.keepTogether) {
+      w.writeNamespace('crisp', WordTablePropertyIo.contentAutoFitNamespace);
+      w.writeNamespace('mc', OfficeNamespaces.mc);
+      w.writeAttribute('mc:Ignorable', 'crisp');
+      w.writeAttribute(
+        'crisp:${WordTablePropertyIo.keepTogetherAttribute}',
+        '1',
+      );
+    }
     WordTablePropertyIo.write(w, table.properties);
     w.writeStartElement('tblGrid', prefix: 'w');
     for (final double col in table.grid) {

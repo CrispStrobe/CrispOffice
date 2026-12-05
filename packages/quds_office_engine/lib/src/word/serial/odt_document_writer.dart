@@ -1592,6 +1592,7 @@ abstract final class OdtDocumentWriter {
             ),
         collapseUnspacedRows: borders.collapseUnspacedRows,
         contentAutoFit: props.reflowsToContents,
+        keepTogether: props.keepTogether,
         rightToLeft: props.rightToLeft,
         leadingIndent: fixedGrid && WordTable.hasRowOmissions(table)
             ? props.leadingIndent
@@ -3608,6 +3609,7 @@ class _OdtLayout {
     int? cellSpacingTwips,
     bool collapseUnspacedRows = false,
     bool contentAutoFit = false,
+    bool keepTogether = false,
     bool rightToLeft = false,
     double? leadingIndent,
   }) {
@@ -3646,6 +3648,7 @@ class _OdtLayout {
         ),
       };
       buffer.write(' table:align="$align"');
+      if (keepTogether) buffer.write(' style:may-break-between-rows="false"');
       if (rightToLeft) buffer.write(' style:writing-mode="rl-tb"');
       if (leadingIndent != null && leadingIndent.abs() <= 4000) {
         if (_paragraphDecimal(leadingIndent) case final indent?) {

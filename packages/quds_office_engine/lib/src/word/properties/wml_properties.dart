@@ -1001,6 +1001,7 @@ class WmlTableProps {
     this.preferredWidthPercent,
     this.fixedLayout,
     this.contentAutoFit = false,
+    this.keepTogether = false,
     this.leadingIndent,
     this.title,
     this.description,
@@ -1079,6 +1080,9 @@ class WmlTableProps {
   /// Recompute the grid when this explicitly fitted table's content changes.
   bool contentAutoFit;
 
+  /// Start in the next column or page when the whole table fits there.
+  bool keepTogether;
+
   bool get reflowsToContents =>
       contentAutoFit && fixedLayout != true && preferredWidthPercent == null;
 
@@ -1110,6 +1114,7 @@ class WmlTableProps {
           preferredWidthPercent: preferredWidthPercent,
           fixedLayout: fixedLayout,
           contentAutoFit: contentAutoFit,
+          keepTogether: keepTogether,
           leadingIndent: leadingIndent,
           title: title,
           description: description,

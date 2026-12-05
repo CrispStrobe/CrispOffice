@@ -858,7 +858,12 @@ final class _OdtReader {
         _attributes(props, {
           odfTableNamespace: {'align', 'border-model'},
           _fo: {'margin-left', 'margin-right'},
-          _style: {'width', 'rel-width', 'writing-mode'},
+          _style: {
+            'width',
+            'rel-width',
+            'writing-mode',
+            'may-break-between-rows',
+          },
           odtCrispTableNamespace: {
             odtCellSpacingTwips,
             odtCollapseUnspacedRows,
@@ -872,6 +877,12 @@ final class _OdtReader {
           _unsupported(props);
         }
         borderModel = model ?? borderModel;
+        if (_attr(props, 'may-break-between-rows', _style) case final split?) {
+          if (!const {'true', 'false', '1', '0'}.contains(split)) {
+            _unsupported(props);
+          }
+          table.properties.keepTogether = split == 'false' || split == '0';
+        }
         if (_tableCellSpacing(props) case final spacing?) {
           table.properties.cellSpacingTwips = spacing;
         }
