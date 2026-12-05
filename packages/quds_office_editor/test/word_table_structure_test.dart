@@ -105,6 +105,154 @@ Future<void> _openCell(
 }
 
 void main() {
+  testWidgets('Tab enters a leading nested table and appends its own row', (
+    tester,
+  ) async {
+    final inner = _table(['Inner first', 'Inner last'], width: 100);
+    final outer = WmlTable(
+      grid: [140, 180, 130],
+      rows: [
+        WmlTableRow(
+          cells: [
+            _table(['Outer first']).rows.single.cells.single,
+            WmlTableCell(blocks: [inner, WmlParagraph()]),
+            _table(['Outer last']).rows.single.cells.single,
+          ],
+        ),
+      ],
+    );
+    final source = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [outer]),
+        ],
+      ),
+    );
+    final controller = WordEditorController()..loadBytes(source.saveBytes());
+    source.dispose();
+    final liveOuter = _tables(controller.document).single;
+    final liveInner = liveOuter.rows.single.cells[1].blocks
+        .whereType<WmlTable>()
+        .single;
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QudsWordEditor(
+            controller: controller,
+            focusNode: focus,
+            enableLiveProofing: false,
+          ),
+        ),
+      ),
+    );
+    focus.requestFocus();
+    await tester.pump();
+    Future<void> tab({bool backwards = false, bool option = false}) async {
+      final modifier = backwards
+          ? LogicalKeyboardKey.shiftLeft
+          : option
+          ? LogicalKeyboardKey.altLeft
+          : null;
+      if (modifier != null) await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      if (modifier != null) await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+    }
+
+    expect(controller.tableAtCaret?.table, same(liveOuter));
+    await tab();
+    expect(controller.tableAtCaret, (table: liveInner, row: 0, col: 0));
+    await tab(backwards: true);
+    expect(controller.tableAtCaret, (table: liveInner, row: 0, col: 0));
+    await tab();
+    expect(controller.tableAtCaret, (table: liveInner, row: 1, col: 0));
+    await tab(option: true);
+    expect(_cellParagraph(liveInner.rows[1].cells.single).text, '\tInner last');
+    await tab(backwards: true);
+    expect(controller.tableAtCaret, (table: liveInner, row: 0, col: 0));
+    await tab();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(controller.caret.logicalIndex, 1);
+    await tab();
+    expect(controller.tableAtCaret, (table: liveInner, row: 2, col: 0));
+    expect(liveInner.rows, hasLength(3));
+    expect(liveOuter.rows, hasLength(1));
+
+    controller.undo();
+    expect(liveInner.rows, hasLength(2));
+    expect(controller.tableAtCaret, (table: liveInner, row: 1, col: 0));
+    expect(controller.caret.logicalIndex, 1);
+    controller.redo();
+    expect(liveInner.rows, hasLength(3));
+    expect(controller.tableAtCaret, (table: liveInner, row: 2, col: 0));
+    final bytes = controller.saveBytes();
+    final savedOuter = _tables(WordDeserializer().readBytes(bytes)).single;
+    final savedInner = savedOuter.rows.single.cells[1].blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(_values(savedInner), ['Inner first', '\tInner last', '']);
+    expect(
+      _cellParagraph(savedOuter.rows.single.cells.last).text,
+      'Outer last',
+    );
+    if (Platform.environment['CRISP_WRITER_NESTED_NAVIGATION_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('table navigation skips empty physical rows and covered slots', () {
+    final table = WmlTable(
+      grid: [70, 70],
+      rows: [
+        WmlTableRow(
+          cells: [
+            _table(['Owner']).rows.single.cells.single
+              ..vMerge = WmlVMerge.restart,
+            _table(['Top peer']).rows.single.cells.single,
+          ],
+        ),
+        WmlTableRow(
+          cells: [
+            _table(['Covered']).rows.single.cells.single
+              ..vMerge = WmlVMerge.cont,
+            _table(['Bottom peer']).rows.single.cells.single,
+          ],
+        ),
+        WmlTableRow(cells: []),
+        WmlTableRow(
+          cells: [
+            _table(['Last']).rows.single.cells.single..gridSpan = 2,
+          ],
+        ),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    controller.setMode(OfficeInteractionMode.selecting);
+    for (final (row, col) in [(0, 1), (1, 1), (3, 0), (3, 0)]) {
+      expect(controller.moveTableCell(forward: true), isTrue);
+      expect(controller.tableAtCaret, (table: table, row: row, col: col));
+    }
+    for (final (row, col) in [(1, 1), (0, 1), (0, 0), (0, 0)]) {
+      expect(controller.moveTableCell(forward: false), isTrue);
+      expect(controller.tableAtCaret, (table: table, row: row, col: col));
+    }
+    expect(table.rows, hasLength(4));
+  });
+
   setUpAll(OfficeHostFonts.ensureRegistered);
 
   test('structural row and column edits update style and undo cleanly', () {

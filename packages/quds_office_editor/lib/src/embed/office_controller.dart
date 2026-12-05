@@ -3728,8 +3728,17 @@ class WordEditorController extends OfficeController {
     WmlTable table,
     int index, {
     bool copyFollowingRow = false,
+  }) => _insertTableRowAt(table, index, copyFollowingRow: copyFollowingRow);
+
+  void _insertTableRowAt(
+    WmlTable table,
+    int index, {
+    bool copyFollowingRow = false,
+    bool fromKeyboard = false,
   }) {
     if (!WordTable.canEditRows(table)) return;
+    final originalIndex = caret.paragraphIndex;
+    final originalOffset = caret.logicalIndex;
     _mutateWordTable(
       table,
       () =>
@@ -3737,6 +3746,10 @@ class WordEditorController extends OfficeController {
       (t) => _placeCaretAfterTableGridEdit(t, index, 0),
       changesStructure: true,
       allowsRowOmissions: true,
+      afterUndo: fromKeyboard
+          ? () => _positionTableCaret(originalIndex, offset: originalOffset)
+          : null,
+      revealCaret: fromKeyboard,
     );
   }
 
@@ -4891,6 +4904,8 @@ class WordEditorController extends OfficeController {
     bool allowsRowOmissions = false,
     WordTableStylePreset? stylePreset,
     bool reassignStyle = false,
+    VoidCallback? afterUndo,
+    bool revealCaret = false,
   }) {
     if (!config.allowsMutation ||
         (!allowsRowOmissions && WordTable.hasRowOmissions(table))) {
@@ -4964,42 +4979,51 @@ class WordEditorController extends OfficeController {
           // The table snapshot keeps paragraph identity, so the next execution
           // must reapply the paragraph edits alongside the table geometry.
           if (alignmentTargets.isNotEmpty) after = null;
+          afterUndo?.call();
         },
       ),
     );
     if (changesStructure) _refreshListLabels();
     fitPaintMetrics(themeFamily: config.theme.fontFamily);
     _syncImeSelection();
+    if (revealCaret) _keepBodyCaretInView();
     notifyListeners();
   }
 
-  /// Moves the caret to the next (`forward`) or previous table cell.
-  ///
-  /// Traverses left-to-right within a row, then the next row. At the last
-  /// cell, inserts a new row when mutation is allowed. Returns `false` when
-  /// the caret is not inside a table.
+  /// Moves in row order within the current (innermost) table. A destination
+  /// cell whose first text belongs to a nested table enters that table.
+  /// Forward movement from the last cell can append a row to the active table.
   bool moveTableCell({required bool forward}) {
-    final ({WmlTable table, int row, int col})? loc = tableAtCaret;
-    if (loc == null) {
-      return false;
-    }
-    final ({int row, int col})? next = _stepTableCell(
-      loc.table,
-      loc.row,
-      loc.col,
-      forward ? 1 : -1,
-    );
-    if (next == null) {
-      if (forward && config.allowsMutation) {
-        insertTableRowAt(loc.table, loc.table.rows.length);
-        return true;
+    if (isEditingComment || isEditingHeaderFooter) return false;
+    final paragraphs = document.paragraphs.toList();
+    final index = caret.paragraphIndex;
+    if (index < 0 || index >= paragraphs.length) return false;
+    final loc = WordTable.locationOfParagraph(document, paragraphs[index]);
+    if (loc == null) return false;
+
+    final direction = forward ? 1 : -1;
+    var next = _stepTableCell(loc.table, loc.row, loc.col, direction);
+    while (next != null) {
+      final cell = loc.table.rows[next.row].cells[next.col];
+      final paragraph = _firstTableCellParagraph(cell.blocks);
+      if (paragraph != null) {
+        final target = paragraphs.indexOf(paragraph);
+        if (target >= 0) {
+          _positionTableCaret(target);
+          selectedTable = null;
+          selectedTableBand = null;
+          _syncImeSelection(paragraph: paragraph);
+          _keepBodyCaretInView();
+          notifyListeners();
+          return true;
+        }
       }
-      return true;
+      next = _stepTableCell(loc.table, next.row, next.col, direction);
     }
-    _placeCaretInTable(loc.table, next.row, next.col);
-    selectedTable = null;
-    selectedTableBand = null;
-    notifyListeners();
+
+    if (forward && config.allowsMutation) {
+      _insertTableRowAt(loc.table, loc.table.rows.length, fromKeyboard: true);
+    }
     return true;
   }
 
@@ -5009,60 +5033,54 @@ class WordEditorController extends OfficeController {
     int col,
     int direction,
   ) {
-    var r = row;
-    var c = col;
-    while (true) {
-      c += direction;
-      if (r < 0 || r >= table.rows.length) {
-        return null;
-      }
-      if (c >= table.rows[r].cells.length) {
-        r++;
-        c = 0;
-        if (r >= table.rows.length) {
-          return null;
-        }
-      } else if (c < 0) {
-        r--;
-        if (r < 0) {
-          return null;
-        }
-        c = table.rows[r].cells.length - 1;
-      }
-      if (table.rows[r].cells[c].vMerge != WmlVMerge.cont) {
-        return (row: r, col: c);
+    for (var r = row; r >= 0 && r < table.rows.length; r += direction) {
+      final cells = table.rows[r].cells;
+      final start = r == row
+          ? col + direction
+          : direction > 0
+          ? 0
+          : cells.length - 1;
+      for (var c = start; c >= 0 && c < cells.length; c += direction) {
+        if (cells[c].vMerge != WmlVMerge.cont) return (row: r, col: c);
       }
     }
+    return null;
+  }
+
+  static WmlParagraph? _firstTableCellParagraph(List<WmlBlock> blocks) {
+    for (final block in WordTree.visibleBlocks(blocks)) {
+      if (block is WmlParagraph) return block;
+      if (block is WmlTable) {
+        for (final row in block.rows) {
+          for (final cell in row.cells) {
+            if (cell.vMerge == WmlVMerge.cont) continue;
+            final paragraph = _firstTableCellParagraph(cell.blocks);
+            if (paragraph != null) return paragraph;
+          }
+        }
+      }
+    }
+    return null;
   }
 
   void _placeCaretInTable(WmlTable table, int row, int col) {
-    if (table.rows.isEmpty) {
-      return;
-    }
-    final int r = row.clamp(0, table.rows.length - 1);
-    final List<WmlTableCell> cells = table.rows[r].cells;
-    if (cells.isEmpty) {
-      return;
-    }
-    final int c = col.clamp(0, cells.length - 1);
-    WmlParagraph? paragraph;
-    for (final WmlBlock block in cells[c].blocks) {
-      if (block is WmlParagraph) {
-        paragraph = block;
-        break;
-      }
-    }
-    if (paragraph == null) {
-      return;
-    }
-    final List<WmlParagraph> paras = document.paragraphs.toList();
-    final int index = paras.indexOf(paragraph);
-    if (index < 0) {
-      return;
-    }
+    if (table.rows.isEmpty) return;
+    final cells = table.rows[row.clamp(0, table.rows.length - 1)].cells;
+    if (cells.isEmpty) return;
+    final blocks = cells[col.clamp(0, cells.length - 1)].blocks;
+    final paragraph =
+        WordTree.visibleBlocks(blocks).whereType<WmlParagraph>().firstOrNull ??
+        _firstTableCellParagraph(blocks);
+    if (paragraph == null) return;
+    final index = document.paragraphs.toList().indexOf(paragraph);
+    if (index >= 0) _positionTableCaret(index);
+  }
+
+  void _positionTableCaret(int index, {int offset = 0}) {
     caret.paragraphIndex = index;
-    caret.logicalIndex = 0;
+    caret.logicalIndex = offset;
     caret.collapseSelection();
+    caret.resetBlink();
   }
 
   @override
