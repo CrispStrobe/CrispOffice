@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Extend structural editing on tables with omitted edges, and add rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Inserted and deleted rows preserve omitted edges. Extend column edits on omitted grids and add rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -186,8 +186,11 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   centered and right-to-left layouts. Original cells keep their vertical
   merges, border segments and paragraph identities. Undo restores both tables.
   Ordinary ODT retains omitted slots via validated row metadata. The joined
-  table can be split and rejoined. Other grid-addressed edits retain their
-  existing limits for tables with omitted cells. Refinement protects active
+  table can be split and rejoined. Row insertion uses the selected row's
+  footprint. Inserting across a vertical merge extends it, and deleting its
+  first row promotes the next surviving cell. Row-band deletion and Tab at
+  the final cell also work on omitted grids. Column edits still require a
+  rectangular grid. Refinement protects active
   AutoFit to Contents and table formulas. Absolute-width joins require both
   tables to fit the text column when their widths differ. Percentage-width
   tables share a proportional grid and use the larger percentage for the

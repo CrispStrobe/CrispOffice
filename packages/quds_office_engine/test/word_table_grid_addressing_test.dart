@@ -383,8 +383,6 @@ void main() {
         expect(_text(table.rows.single.cells.first), 'Still editable');
         final before = _state(doc);
         for (final mutate in <void Function()>[
-          () => WordTable.insertRow(table, 0),
-          () => WordTable.deleteRow(table, 0),
           () => WordTable.insertColumn(table, 0),
           () => WordTable.deleteColumn(table, 0),
           () => WordTable.autoFitContents(table),
@@ -426,6 +424,20 @@ void main() {
       }
     },
   );
+
+  test('automation inserts and deletes real rows in an omitted grid', () {
+    final doc = WordDeserializer().read(_package(_omittedTable));
+    final table = _table(doc);
+    final original = table.rows.single;
+    cli.applyStep(doc, {'op': 'tableRowInsert', 'table': 0, 'row': 1});
+    final inserted = table.rows.last;
+    expect((inserted.gridBefore, inserted.gridAfter), (1, 1));
+    expect(inserted.cells.map(_text), ['', '']);
+    expect(table.grid, hasLength(4));
+    cli.applyStep(doc, {'op': 'tableRowDelete', 'table': 0, 'row': 1});
+    expect(table.rows.single, same(original));
+    expect(original.cells.map(_text), ['First physical', 'Second physical']);
+  });
 
   test(
     'current row omissions do not come from nested prior row properties',

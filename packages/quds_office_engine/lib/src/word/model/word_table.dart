@@ -1071,15 +1071,63 @@ abstract final class WordTable {
     return total;
   }
 
-  /// insertRow API.
-  static void insertRow(WmlTable table, int index) {
-    _assertNoRowOmissions(table);
+  /// Row edits can retain a validated grid with omitted edge cells.
+  static bool canEditRows(WmlTable table) =>
+      !hasRowOmissions(table) ||
+      _supportsTableGrid(table, allowOmissions: true);
+
+  /// Insert a blank row, using the adjacent row's footprint on omitted grids.
+  static void insertRow(
+    WmlTable table,
+    int index, {
+    bool copyFollowingRow = false,
+  }) {
+    if (!canEditRows(table)) {
+      throw UnsupportedError('Cannot insert a row on an invalid table grid');
+    }
+    final at = index.clamp(0, table.rows.length);
+    if (hasRowOmissions(table)) {
+      final sourceIndex = (copyFollowingRow ? at : at - 1).clamp(
+        0,
+        table.rows.length - 1,
+      );
+      final source = table.rows[sourceIndex];
+      final continuing = <(int, int)>{
+        if (at < table.rows.length)
+          for (final (column, cell) in _cellsOnGrid(table.rows[at]))
+            if (cell.vMerge == WmlVMerge.cont) (column, cell.gridSpan),
+      };
+      table.rows.insert(
+        at,
+        WmlTableRow(
+          gridBefore: source.gridBefore,
+          gridAfter: source.gridAfter,
+          cantSplit: source.cantSplit,
+          cellSpacingTwips: source.cellSpacingTwips,
+          tableSpacingExceptionTwips: source.tableSpacingExceptionTwips,
+          tableMarginException: source.tableMarginException,
+          repeatHeader: at < headerRowCount(table),
+          cells: [
+            for (final (column, cell) in _cellsOnGrid(source))
+              WmlClone.cellOf(
+                  cell,
+                  blocks: [_blankSplitParagraph(cell)],
+                  copyControls: false,
+                )
+                ..vMerge = continuing.contains((column, cell.gridSpan))
+                    ? WmlVMerge.cont
+                    : WmlVMerge.none,
+          ],
+        ),
+      );
+      return;
+    }
+
     final int cols = columnCount(table);
     if (cols <= 0) {
       table.grid.add(120);
     }
     final int width = cols <= 0 ? 1 : cols;
-    final int at = index.clamp(0, table.rows.length);
     final int source = at > 0 ? at - 1 : 0;
     final WmlTableRow? like = table.rows.isEmpty
         ? null
@@ -1345,13 +1393,46 @@ abstract final class WordTable {
     }
   }
 
-  /// deleteRow API.
-  static void deleteRow(WmlTable table, int index) {
-    _assertNoRowOmissions(table);
-    if (table.rows.length <= 1 || index < 0 || index >= table.rows.length) {
+  /// Deletes a row while leaving at least one row in the table.
+  static void deleteRow(WmlTable table, int index) =>
+      deleteRows(table, index, 1);
+
+  /// Deletes contiguous rows and repairs the surviving merge continuations.
+  static void deleteRows(WmlTable table, int index, int count) {
+    if (!canEditRows(table)) {
+      throw UnsupportedError('Cannot delete rows on an invalid table grid');
+    }
+    if (table.rows.length <= 1 ||
+        index < 0 ||
+        index >= table.rows.length ||
+        count < 1) {
       return;
     }
-    table.rows.removeAt(index);
+    final available = table.rows.length - index;
+    final removed = count.clamp(1, index == 0 ? available - 1 : available);
+    final end = index + removed;
+    if (hasRowOmissions(table) && end < table.rows.length) {
+      final removedStarts = <(int, int)>{
+        for (var r = index; r < end; r++)
+          for (final (column, cell) in _cellsOnGrid(table.rows[r]))
+            if (cell.vMerge == WmlVMerge.restart) (column, cell.gridSpan),
+      };
+      for (final (column, cell) in _cellsOnGrid(table.rows[end])) {
+        if (cell.vMerge == WmlVMerge.cont &&
+            removedStarts.contains((column, cell.gridSpan))) {
+          cell.vMerge = WmlVMerge.restart;
+        }
+      }
+    }
+    table.rows.removeRange(index, end);
+  }
+
+  static Iterable<(int, WmlTableCell)> _cellsOnGrid(WmlTableRow row) sync* {
+    var position = row.gridBefore;
+    for (final cell in row.cells) {
+      yield (position, cell);
+      position += spanOf(cell);
+    }
   }
 
   /// deleteColumn API.

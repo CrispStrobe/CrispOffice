@@ -5908,6 +5908,11 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   List<StudioRibbonGroup> _wordTableTools() {
+    final table = _word.tableAtCaret?.table;
+    final canEditRows =
+        _canMutate && table != null && WordTable.canEditRows(table);
+    final canEditColumns =
+        _canMutate && table != null && !WordTable.hasRowOmissions(table);
     return <StudioRibbonGroup>[
       StudioRibbonGroup(
         id: 'table',
@@ -5917,32 +5922,36 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.keyboard_arrow_up,
             _t('Row above', StudioStrings.de('Row above'), 'صف أعلى'),
-            _canMutate ? () => _word.insertTableRow(after: false) : null,
+            canEditRows ? () => _word.insertTableRow(after: false) : null,
           ),
           _cmd(
             Icons.keyboard_arrow_down,
             _t('Row below', StudioStrings.de('Row below'), 'صف أسفل'),
-            _canMutate ? () => _word.insertTableRow(after: true) : null,
+            canEditRows ? () => _word.insertTableRow(after: true) : null,
           ),
           _cmd(
             Icons.keyboard_arrow_left,
             _t('Column left', StudioStrings.de('Column left'), 'عمود يسار'),
-            _canMutate ? () => _word.insertTableColumn(after: false) : null,
+            canEditColumns ? () => _word.insertTableColumn(after: false) : null,
           ),
           _cmd(
             Icons.keyboard_arrow_right,
             _t('Column right', StudioStrings.de('Column right'), 'عمود يمين'),
-            _canMutate ? () => _word.insertTableColumn(after: true) : null,
+            canEditColumns ? () => _word.insertTableColumn(after: true) : null,
           ),
           _cmd(
             Icons.table_rows,
             _t('Delete row', StudioStrings.de('Delete row'), 'حذف صف'),
-            _canMutate ? () => _word.deleteTableRow() : null,
+            canEditRows && table.rows.length > 1
+                ? () => _word.deleteTableRow()
+                : null,
           ),
           _cmd(
             Icons.view_column,
             _t('Delete column', StudioStrings.de('Delete column'), 'حذف عمود'),
-            _canMutate ? () => _word.deleteTableColumn() : null,
+            canEditColumns && WordTable.columnCount(table) > 1
+                ? () => _word.deleteTableColumn()
+                : null,
           ),
           _cmd(
             Icons.call_merge,

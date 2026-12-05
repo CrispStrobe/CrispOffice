@@ -20,6 +20,83 @@ WmlTable _gridTable(List<double> widths) => WmlTable(
 );
 
 void main() {
+  test(
+    'omitted-grid row edits maintain merges at different physical indexes',
+    () async {
+      final owner = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.restart;
+      WmlTableRow continuation() => WmlTableRow(
+        gridBefore: 1,
+        cantSplit: true,
+        cells: [
+          WordTable.emptyCell()
+            ..gridSpan = 2
+            ..vMerge = WmlVMerge.cont,
+          WordTable.emptyCell()..fillColor = 'F0E0D0',
+        ],
+      );
+      final leading = WmlTableRow(
+        cells: [WordTable.emptyCell(), owner, WordTable.emptyCell()],
+      );
+      final middle = continuation();
+      final trailing = continuation();
+      final table = WmlTable(
+        grid: [30, 40, 50, 60],
+        rows: [leading, middle, trailing],
+      );
+      expect(WordTable.canEditRows(table), isTrue);
+      WordTable.insertRow(table, 1, copyFollowingRow: true);
+      final inserted = table.rows[1];
+      expect((inserted.gridBefore, inserted.gridAfter), (1, 0));
+      expect(inserted.cantSplit, isTrue);
+      expect(inserted.cells.map((cell) => cell.gridSpan), [2, 1]);
+      expect(inserted.cells.first.vMerge, WmlVMerge.cont);
+      expect(inserted.cells.last.fillColor, 'F0E0D0');
+      expect(inserted.cells.first, isNot(same(middle.cells.first)));
+      expect(WordTable.canEditRows(table), isTrue);
+
+      WordTable.insertRow(table, table.rows.length);
+      final appended = table.rows.last;
+      expect(appended.gridBefore, 1);
+      expect(appended.cells.first.vMerge, WmlVMerge.none);
+      WordTable.deleteRows(table, 0, 2);
+      expect(table.rows, [middle, trailing, appended]);
+      expect(middle.cells.first.vMerge, WmlVMerge.restart);
+      expect(trailing.cells.first.vMerge, WmlVMerge.cont);
+      expect(WordTable.canEditRows(table), isTrue);
+      expect(table.grid, [30, 40, 50, 60]);
+
+      final document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      for (final reopened in [
+        WordDeserializer().readBytes(WordSerializer().writeBytes(document)),
+        await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        ),
+      ]) {
+        final saved = reopened.sections.single.blocks.single as WmlTable;
+        expect(saved.rows.map((row) => row.gridBefore), [1, 1, 1]);
+        expect(saved.rows.map((row) => row.cells.first.gridSpan), [2, 2, 2]);
+        expect(saved.rows.map((row) => row.cells.first.vMerge), [
+          WmlVMerge.restart,
+          WmlVMerge.cont,
+          WmlVMerge.none,
+        ]);
+      }
+
+      // An orphaned continuation makes further edits unsafe.
+      middle.cells.first.vMerge = WmlVMerge.cont;
+      expect(WordTable.canEditRows(table), isFalse);
+      expect(() => WordTable.insertRow(table, 0), throwsUnsupportedError);
+      expect(() => WordTable.deleteRow(table, 0), throwsUnsupportedError);
+      expect(table.rows, [middle, trailing, appended]);
+    },
+  );
+
   test('split boundaries preserve vertical merge chains', () {
     final table = _table();
     table.rows[0].cells[1].vMerge = WmlVMerge.restart;
