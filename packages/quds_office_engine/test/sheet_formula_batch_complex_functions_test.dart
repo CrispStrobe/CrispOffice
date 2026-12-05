@@ -43,6 +43,7 @@ void main() {
     complex('IMTAN("1+j")', 0.2717525853195118, 1.0839233273386946);
     expect(evaluate('IMTAN(0)'), '0');
     expect(evaluate('IMTAN(FALSE)'), '#VALUE!');
+    expect(evaluate('IMTAN("800i")'), 'i');
   });
 
   test('IMCOSH calculates the complex hyperbolic cosine', () {
@@ -60,26 +61,31 @@ void main() {
   test('IMCSC calculates the reciprocal sine and rejects its pole', () {
     complex('IMCSC("1+j")', 0.6215180171704284, -0.3039310016284265);
     expect(evaluate('IMCSC(0)'), '#NUM!');
+    expect(evaluate('IMCSC("800i")'), '0');
   });
 
   test('IMCSCH calculates the reciprocal hyperbolic sine', () {
     complex('IMCSCH("1+j")', 0.3039310016284265, -0.6215180171704284);
     expect(evaluate('IMCSCH(0)'), '#NUM!');
+    expect(evaluate('IMCSCH(-800)'), '0');
   });
 
   test('IMSEC calculates the reciprocal cosine', () {
     complex('IMSEC("1+j")', 0.4983370305551869, 0.5910838417210451);
     expect(evaluate('IMSEC(0)'), '1');
+    expect(evaluate('IMSEC("-800i")'), '0');
   });
 
   test('IMSECH calculates the reciprocal hyperbolic cosine', () {
     complex('IMSECH("1+j")', 0.4983370305551869, -0.5910838417210451);
     expect(evaluate('IMSECH(0)'), '1');
+    expect(evaluate('IMSECH(800)'), '0');
   });
 
   test('IMCOT calculates the complex cotangent and rejects its pole', () {
     complex('IMCOT("1+j")', 0.2176215618544027, -0.8680141428959249);
     expect(evaluate('IMCOT(0)'), '#NUM!');
+    expect(evaluate('IMCOT("-800j")'), 'j');
   });
 
   test('IMEXP preserves phase and reports overflow as a formula error', () {

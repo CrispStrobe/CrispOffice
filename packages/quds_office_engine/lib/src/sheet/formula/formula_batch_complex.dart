@@ -260,22 +260,12 @@ abstract final class _BatchComplex {
         return _text(first.cosine, separators, ctx);
       case 'IMSIN':
         return _text(first.sine, separators, ctx);
-      case 'IMTAN':
-        return _quotient(first.sine, first.cosine, separators, ctx);
       case 'IMCOSH':
         return _text(first.hyperbolicCosine, separators, ctx);
       case 'IMSINH':
         return _text(first.hyperbolicSine, separators, ctx);
-      case 'IMCSC':
-        return _quotient(_one, first.sine, separators, ctx);
-      case 'IMCSCH':
-        return _quotient(_one, first.hyperbolicSine, separators, ctx);
-      case 'IMSEC':
-        return _quotient(_one, first.cosine, separators, ctx);
-      case 'IMSECH':
-        return _quotient(_one, first.hyperbolicCosine, separators, ctx);
-      case 'IMCOT':
-        return _quotient(first.cosine, first.sine, separators, ctx);
+      case 'IMTAN' || 'IMCSC' || 'IMCSCH' || 'IMSEC' || 'IMSECH' || 'IMCOT':
+        return _oscillatingQuotient(name, first, separators, ctx);
       case 'IMEXP':
         return _text(first.exponential, separators, ctx);
       case 'IMLN':
@@ -297,6 +287,48 @@ abstract final class _BatchComplex {
     return second.isZero
         ? _numberError
         : _text(first.divide(second), separators, ctx);
+  }
+
+  static Object _oscillatingQuotient(
+    String name,
+    _ComplexValue value,
+    _ComplexSeparators separators,
+    FormulaContext ctx,
+  ) {
+    final hyperbolic = name == 'IMCSCH' || name == 'IMSECH';
+    final growth = hyperbolic ? value.real : value.imaginary;
+    late final _ComplexValue sine;
+    late final _ComplexValue cosine;
+    late final _ComplexValue unit;
+    if (growth.abs() > 700) {
+      // Normalize both sides by exp(abs(growth)) / 2 before division.
+      // At this magnitude the decaying term in sinh and cosh underflows.
+      final angle = hyperbolic ? value.imaginary : value.real;
+      final sin = math.sin(angle);
+      final cos = math.cos(angle);
+      final sign = growth.isNegative ? -1.0 : 1.0;
+      sine = hyperbolic
+          ? _ComplexValue(sign * cos, sin, value.suffix)
+          : _ComplexValue(sin, sign * cos, value.suffix);
+      cosine = hyperbolic
+          ? _ComplexValue(cos, sign * sin, value.suffix)
+          : _ComplexValue(cos, -sign * sin, value.suffix);
+      unit = _ComplexValue(2 * math.exp(-growth.abs()), 0);
+    } else {
+      sine = hyperbolic ? value.hyperbolicSine : value.sine;
+      cosine = hyperbolic ? value.hyperbolicCosine : value.cosine;
+      unit = _one;
+    }
+    final numerator = switch (name) {
+      'IMTAN' => sine,
+      'IMCOT' => cosine,
+      _ => unit,
+    };
+    final denominator = switch (name) {
+      'IMTAN' || 'IMSEC' || 'IMSECH' => cosine,
+      _ => sine,
+    };
+    return _quotient(numerator, denominator, separators, ctx);
   }
 
   static Object _quotient(
