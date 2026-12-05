@@ -13,6 +13,7 @@ import 'formula_refs.dart';
 part 'formula_lookups.dart';
 part 'formula_array_text.dart';
 part 'formula_batch_arrays.dart';
+part 'formula_batch_bonds.dart';
 part 'formula_batch_calendar.dart';
 part 'formula_batch_complex.dart';
 part 'formula_batch_conversion.dart';
@@ -21,6 +22,8 @@ part 'formula_batch_distributions.dart';
 part 'formula_batch_engineering.dart';
 part 'formula_batch_finance.dart';
 part 'formula_batch_hypothesis.dart';
+part 'formula_batch_legacy.dart';
+part 'formula_batch_legacy_inference.dart';
 part 'formula_batch_math.dart';
 part 'formula_batch_matrix.dart';
 part 'formula_batch_probability.dart';
@@ -29,6 +32,7 @@ part 'formula_batch_securities.dart';
 part 'formula_batch_special.dart';
 part 'formula_batch_statistics.dart';
 part 'formula_batch_trig.dart';
+part 'formula_batch_units.dart';
 part 'formula_batch_utility.dart';
 part 'formula_batch_models.dart';
 part 'formula_batch_modern.dart';
@@ -138,6 +142,15 @@ abstract final class FormulaFunctions {
     if (ctx.lets[binding] case final _FormulaLambda lambda) {
       return invokeLambda(lambda, args, ctx);
     }
+    if (_BatchLegacyInference.functions.contains(n)) {
+      return _BatchLegacyInference.call(n, args, ctx);
+    }
+    if (_BatchLegacy.targets.containsKey(n)) {
+      return _BatchLegacy.call(n, args, ctx);
+    }
+    if (_BatchBonds.functions.contains(n)) {
+      return _BatchBonds.call(n, args, ctx);
+    }
     if (_BatchModels.functions.contains(n)) {
       return _BatchModels.call(n, args, ctx);
     }
@@ -146,6 +159,9 @@ abstract final class FormulaFunctions {
     }
     if (_FormulaLookups.functions.contains(n)) {
       return _FormulaLookups.call(n, args, ctx);
+    }
+    if (_BatchUnits.functions.contains(n)) {
+      return _BatchUnits.call(n, args, ctx);
     }
     if (_BatchComplex.functions.contains(n)) {
       return _BatchComplex.call(n, args, ctx);
@@ -381,7 +397,6 @@ abstract final class FormulaFunctions {
           'SUBSTITUTE',
           'REPT',
           'TEXT',
-          'T',
         }.contains(n)) {
       final errors = flattenValues(vals).whereType<FormulaErrorValue>();
       if (errors.isNotEmpty) return errors.first;
@@ -637,8 +652,6 @@ abstract final class FormulaFunctions {
             : formulaString(vals[0]).runes.first.toDouble();
       case 'CLEAN':
         return formulaString(vals[0]).replaceAll(RegExp(r'[\x00-\x1F]'), '');
-      case 'T':
-        return vals[0] is String ? vals[0] : '';
       case 'HYPERLINK':
         // Display text is the friendly name when provided; else the link.
         if (vals.length > 1 && vals[1] != null && '${vals[1]}'.isNotEmpty) {
@@ -960,6 +973,7 @@ abstract final class FormulaFunctions {
           }.contains(stripFutureFunctionPrefix(name)) ||
           _BatchUtility.maySpill(stripFutureFunctionPrefix(name), args) ||
           _arrayParameterMaySpill(stripFutureFunctionPrefix(name), args) ||
+          _BatchLegacy.maySpill(stripFutureFunctionPrefix(name), args) ||
           _BatchFinance.maySpill(stripFutureFunctionPrefix(name), args) ||
           (const {'IF', 'IFNA', 'IFERROR', 'LET'}.contains(name) &&
               args.any(maySpill)),
@@ -971,6 +985,9 @@ abstract final class FormulaFunctions {
         parameter is RangeNode ||
         parameter is NamedRangeNode ||
         maySpill(parameter);
+    if (_BatchLegacyInference.functions.contains(function)) {
+      return _BatchLegacyInference.spillOperands(function, args).any(isArray);
+    }
     if (function == 'T.TEST') return args.skip(2).any(isArray);
     if (function == 'Z.TEST') return args.skip(1).any(isArray);
     if (const {'F.DIST', 'F.DIST.RT', 'F.INV'}.contains(function)) {
@@ -983,6 +1000,10 @@ abstract final class FormulaFunctions {
     if (function == 'VALUETOTEXT') {
       return args.isNotEmpty && isArray(args.first);
     }
+    if (_BatchUnits.functions.contains(function)) {
+      return function != 'AREAS' && args.any(isArray);
+    }
+    if (_BatchBonds.functions.contains(function)) return args.any(isArray);
     if (_BatchComplex.functions.contains(function) &&
         !_BatchComplex.aggregates.contains(function)) {
       return args.any(isArray);

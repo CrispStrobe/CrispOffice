@@ -423,6 +423,7 @@ class FormulaParser {
     final allowOmitted =
         function == null ||
         const {
+          'ACCRINTM',
           'AGGREGATE',
           'AMORLINC',
           'ARRAYTOTEXT',
@@ -435,6 +436,12 @@ class FormulaParser {
           'CEILING.MATH',
           'CEILING.PRECISE',
           'COMPLEX',
+          'COUPDAYBS',
+          'COUPDAYS',
+          'COUPDAYSNC',
+          'COUPNCD',
+          'COUPNUM',
+          'COUPPCD',
           'DAYS360',
           'DB',
           'DCOUNT',
@@ -446,6 +453,7 @@ class FormulaParser {
           'DELTA',
           'DISC',
           'DROP',
+          'DURATION',
           'ERF',
           'EXPAND',
           'FILTER',
@@ -463,15 +471,20 @@ class FormulaParser {
           'LOGEST',
           'LOOKUP',
           'MATCH',
+          'MDURATION',
           'NETWORKDAYS.INTL',
           'NPER',
           'NUMBERVALUE',
           'OCT2BIN',
           'OCT2HEX',
+          'PERCENTRANK',
           'PERCENTRANK.EXC',
           'PERCENTRANK.INC',
           'PPMT',
+          'PRICE',
           'PRICEDISC',
+          'PRICEMAT',
+          'RANK',
           'RANK.AVG',
           'RANK.EQ',
           'RANDARRAY',
@@ -503,7 +516,9 @@ class FormulaParser {
           'XLOOKUP',
           'XMATCH',
           'YEARFRAC',
+          'YIELD',
           'YIELDDISC',
+          'ZTEST',
           'Z.TEST',
         }.contains(function);
     if (_cur.kind != FormulaTokenKind.rparen) {
@@ -595,12 +610,18 @@ class FormulaParser {
         }
         return NamedRangeNode(tok.lexeme);
       case FormulaTokenKind.lparen:
-        final FormulaNode inner = _expr(0);
+        final members = <FormulaNode>[_expr(0)];
+        while (_cur.kind == FormulaTokenKind.comma) {
+          _eat();
+          members.add(_expr(0));
+        }
         if (_cur.kind != FormulaTokenKind.rparen) {
           throw const FormatException('Missing closing formula parenthesis');
         }
         _eat();
-        return inner;
+        return members.length == 1
+            ? members.single
+            : CallNode('AREAS.REFERENCE.UNION', members);
       case FormulaTokenKind.op:
         if (tok.lexeme == '{') return _arrayConstant();
         if (tok.lexeme == '-' || tok.lexeme == '+') {
