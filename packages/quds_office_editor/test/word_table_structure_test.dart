@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 
@@ -294,6 +295,149 @@ void main() {
     ]);
   });
 
+  test(
+    'copy heading keeps body identity, caret offset and DOCX headers',
+    () async {
+      final source = _table(['Stock', 'Apples', 'Pears', 'Plums']);
+      final document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [source]),
+        ],
+      );
+      final controller = WordEditorController(document: document);
+      addTearDown(controller.dispose);
+      final body = _cellParagraph(source.rows[2].cells.first);
+      controller.documentCaret
+        ..paragraphIndex = 2
+        ..logicalIndex = 3
+        ..collapseSelection();
+      expect(
+        controller.splitTable(source, 2, heading: WordTableSplitHeading.copy),
+        isTrue,
+      );
+      final split = _tables(document);
+      final copy = _cellParagraph(split.last.rows.first.cells.first);
+      expect(copy, isNot(same(_cellParagraph(source.rows.first.cells.first))));
+      expect(
+        document.paragraphs.elementAt(controller.documentCaret.paragraphIndex),
+        same(body),
+      );
+      expect(controller.documentCaret.logicalIndex, 3);
+      expect(split.map(WordTable.headerRowCount), [1, 1]);
+      expect(split.map(_values), [
+        ['Stock', 'Apples'],
+        ['Stock', 'Pears', 'Plums'],
+      ]);
+      controller.undo();
+      expect(_tables(document).single, same(source));
+      controller.redo();
+      expect(
+        _cellParagraph(_tables(document).last.rows.first.cells.first),
+        same(copy),
+      );
+      final bytes = controller.saveBytes();
+      for (final reopened in [
+        WordDeserializer().readBytes(bytes),
+        await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        ),
+      ]) {
+        final tables = _tables(reopened);
+        expect(tables.map(WordTable.headerRowCount), [1, 1]);
+        expect(tables.map(_values), [
+          ['Stock', 'Apples'],
+          ['Stock', 'Pears', 'Plums'],
+        ]);
+      }
+      if (Platform.environment['CRISP_WRITER_TABLE_STRUCTURE_FIXTURE']
+          case final path?) {
+        File('$path-copied-heading.docx').writeAsBytesSync(bytes);
+      }
+    },
+  );
+
+  test('revisions disable copy while preserving styled blank at the split', () {
+    final source = _table(['Heading', 'Body']);
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [source]),
+      ],
+    );
+    final revision = WmlRevision(
+      id: 1,
+      kind: WmlRevisionKind.insert,
+      paragraphIndex: 0,
+      start: 0,
+      end: 7,
+      text: 'Heading',
+    );
+    document.revisions.add(revision);
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    expect(controller.splitTableHeadingChoices(source, 1), [
+      WordTableSplitHeading.none,
+      WordTableSplitHeading.styledBlank,
+      WordTableSplitHeading.blank,
+    ]);
+    expect(
+      controller.splitTable(source, 1, heading: WordTableSplitHeading.copy),
+      isFalse,
+    );
+    expect(_tables(document).single, same(source));
+    expect(
+      controller.splitTable(
+        source,
+        1,
+        heading: WordTableSplitHeading.styledBlank,
+      ),
+      isTrue,
+    );
+    expect(_values(_tables(document).last), ['', 'Body']);
+    expect(
+      WordRevisions.resolveParagraph(document, revision),
+      same(_cellParagraph(source.rows.first.cells.first)),
+    );
+  });
+
+  testWidgets('split heading dialog can copy a heading using Enter', (
+    tester,
+  ) async {
+    final source = _table(['Heading', 'Body']);
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [source]),
+      ],
+    );
+    final controller = WordEditorController(document: document);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showWordSplitTableDialog(context, controller, source, 1),
+              child: const Text('Open split options'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open split options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No added heading'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy heading').last);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(_tables(document).map(_values), [
+      ['Heading'],
+      ['Heading', 'Body'],
+    ]);
+    expect(controller.tableAtCaret?.row, 1);
+  });
+
   test('joining protects meaningful separators and incompatible tables', () {
     final upper = _table(['Upper']);
     final lower = _table(['Lower'], width: 149);
@@ -407,6 +551,9 @@ void main() {
 
     await openCell(_tables(controller.document).single, 2);
     await tester.tap(find.text('Split Table'));
+    await _frames(tester);
+    expect(find.text('No added heading'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Split'));
     await _frames(tester);
     final split = _tables(controller.document);
     expect(split.map(_values), [

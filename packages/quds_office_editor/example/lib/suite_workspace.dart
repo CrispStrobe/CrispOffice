@@ -6090,7 +6090,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 location != null &&
                 identical(location.table, table) &&
                 _word.canSplitTable(location.table, location.row)
-            ? () => _word.splitTable(location.table, location.row)
+            ? () => showWordSplitTableDialog(
+                _themedContext,
+                _word,
+                location.table,
+                location.row,
+              )
             : null,
       ),
       _cmd(

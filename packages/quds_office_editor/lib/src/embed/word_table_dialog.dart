@@ -83,6 +83,68 @@ Future<void> showWordInsertTableDialog(
   }
 }
 
+/// Chooses the heading of the second table before splitting the rows.
+Future<void> showWordSplitTableDialog(
+  BuildContext context,
+  WordEditorController controller,
+  WmlTable table,
+  int row,
+) async {
+  final choices = controller.splitTableHeadingChoices(table, row);
+  if (choices.isEmpty) return;
+  final document = controller.document;
+  final sourceRow = table.rows[row];
+  final tr = _labels(controller);
+  var heading = WordTableSplitHeading.none;
+  final labels = {
+    WordTableSplitHeading.none: tr(
+      'No added heading',
+      'Keine zusätzliche Überschrift',
+      'دون إضافة عنوان',
+    ),
+    WordTableSplitHeading.copy: tr(
+      'Copy heading',
+      'Überschrift kopieren',
+      'نسخ العنوان',
+    ),
+    WordTableSplitHeading.styledBlank: tr(
+      'Blank heading with source formatting',
+      'Leere Überschrift mit Quellformatierung',
+      'عنوان فارغ بتنسيق المصدر',
+    ),
+    WordTableSplitHeading.blank: tr(
+      'Blank heading',
+      'Leere Überschrift',
+      'عنوان فارغ',
+    ),
+  };
+  final accepted = await _showForm(
+    context,
+    tr,
+    title: controller.config.strings.splitTable,
+    action: tr('Split', 'Teilen', 'تقسيم'),
+    fields: [
+      _choice(
+        tr(
+          'Heading in the second table',
+          'Überschrift der zweiten Tabelle',
+          'عنوان الجدول الثاني',
+        ),
+        heading.name,
+        {for (final choice in choices) choice.name: labels[choice]!},
+        (value) => heading = WordTableSplitHeading.values.byName(value),
+      ),
+    ],
+  );
+  if (accepted &&
+      !controller.isDisposed &&
+      identical(controller.document, document) &&
+      row < table.rows.length &&
+      identical(table.rows[row], sourceRow)) {
+    controller.splitTable(table, row, heading: heading);
+  }
+}
+
 /// Chooses the rows and columns into which a cell is subdivided.
 Future<void> showWordSplitCellDialog(
   BuildContext context,

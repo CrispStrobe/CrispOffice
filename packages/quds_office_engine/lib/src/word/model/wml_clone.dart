@@ -114,30 +114,35 @@ abstract final class WmlClone {
     return WmlTable(
       grid: List<double>.from(source.grid),
       properties: source.properties.copy(),
-      rows: <WmlTableRow>[
-        for (final WmlTableRow row in source.rows)
-          WmlTableRow(
-            cantSplit: row.cantSplit,
-            repeatHeader: row.repeatHeader,
-            height: row.height,
-            heightIsExact: row.heightIsExact,
-            cellSpacingTwips: row.cellSpacingTwips,
-            tableSpacingExceptionTwips: row.tableSpacingExceptionTwips,
-            tableMarginException: row.tableMarginException,
-            gridBefore: row.gridBefore,
-            gridAfter: row.gridAfter,
-            cells: <WmlTableCell>[
-              for (final WmlTableCell cell in row.cells) cellOf(cell),
-            ],
-          ),
-      ],
+      rows: <WmlTableRow>[for (final row in source.rows) rowOf(row)],
     );
   }
 
-  /// cellOf API.
-  static WmlTableCell cellOf(WmlTableCell cell) {
+  /// Clones a physical row, optionally replacing its cells.
+  static WmlTableRow rowOf(WmlTableRow row, {List<WmlTableCell>? cells}) =>
+      WmlTableRow(
+        cantSplit: row.cantSplit,
+        repeatHeader: row.repeatHeader,
+        height: row.height,
+        heightIsExact: row.heightIsExact,
+        cellSpacingTwips: row.cellSpacingTwips,
+        tableSpacingExceptionTwips: row.tableSpacingExceptionTwips,
+        tableMarginException: row.tableMarginException,
+        gridBefore: row.gridBefore,
+        gridAfter: row.gridAfter,
+        cells: cells ?? [for (final cell in row.cells) cellOf(cell)],
+      );
+
+  /// Clones a cell, optionally replacing its content and dropping wrappers.
+  static WmlTableCell cellOf(
+    WmlTableCell cell, {
+    List<WmlBlock>? blocks,
+    bool copyControls = true,
+  }) {
     return WmlTableCell(
-      contentControlWrappers: List.of(cell.contentControlWrappers),
+      contentControlWrappers: copyControls
+          ? List.of(cell.contentControlWrappers)
+          : null,
       gridSpan: cell.gridSpan,
       vMerge: cell.vMerge,
       width: cell.width,
@@ -160,9 +165,7 @@ abstract final class WmlClone {
       nativeFitText: cell.nativeFitText,
       nativeShadingXml: cell.nativeShadingXml,
       sourceFillColor: cell.sourceFillColor,
-      blocks: <WmlBlock>[
-        for (final WmlBlock block in cell.blocks) WmlClone.block(block),
-      ],
+      blocks: blocks ?? [for (final content in cell.blocks) block(content)],
     );
   }
 

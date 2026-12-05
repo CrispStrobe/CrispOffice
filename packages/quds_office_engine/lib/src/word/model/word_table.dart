@@ -13,6 +13,9 @@ part 'word_table_cell_split.dart';
 /// Enum WordTableAutoFit.
 enum WordTableAutoFit { contents, window, fixed }
 
+/// Heading to add to the second table of a split.
+enum WordTableSplitHeading { none, copy, styledBlank, blank }
+
 /// Resolves cell padding shared by each row before direct cell overrides.
 class WordTableRowInsets {
   WordTableRowInsets(this.table, {WmlTableCellInsets? defaults})
@@ -224,6 +227,103 @@ abstract final class WordTable {
       !_isFloatingForStructure(table) &&
       !table.rows[row].cells.any((cell) => cell.vMerge == WmlVMerge.cont) &&
       supportsGridAddressing(table);
+
+  /// The original source rows for a heading that can be copied as a unit.
+  static Iterable<WmlTableRow> splitHeadingSource(WmlTable table, int row) {
+    final count = math.max(1, headerRowCount(table));
+    if (count > row ||
+        count >= table.rows.length ||
+        table.rows[count].cells.any((cell) => cell.vMerge == WmlVMerge.cont)) {
+      return const [];
+    }
+    return table.rows.take(count);
+  }
+
+  static List<WordTableSplitHeading> splitHeadingChoices(
+    WmlTable table,
+    int row,
+  ) {
+    if (!canSplitAt(table, row)) return const [];
+    final source = splitHeadingSource(table, row);
+    return [
+      WordTableSplitHeading.none,
+      if (source.isNotEmpty &&
+          source.every((row) => row.cells.every(_canCopyHeadingCell)))
+        WordTableSplitHeading.copy,
+      if (source.isNotEmpty) WordTableSplitHeading.styledBlank,
+      WordTableSplitHeading.blank,
+    ];
+  }
+
+  static bool _canCopyHeadingCell(WmlTableCell cell) =>
+      cell.contentControlWrappers.isEmpty &&
+      cell.blocks.every(
+        (block) =>
+            block is WmlParagraph &&
+            canConvertParagraph(block) &&
+            block.properties.noteId == null &&
+            (block.properties.numId == null ||
+                block.properties.numberingSuppressed) &&
+            !block.properties.endnoteRef &&
+            !block.properties.pageBreakBefore &&
+            !block.properties.columnBreakBefore &&
+            !(block.properties.sourcePropertiesXml?.contains('sectPr') ??
+                false) &&
+            !(block.properties.sourcePropertiesXml?.contains('pPrChange') ??
+                false) &&
+            block.inlines.whereType<WmlRun>().every(
+              (run) =>
+                  run.noteRefId == null &&
+                  run.fieldInstruction == null &&
+                  !run.properties.hasEmptyFormattingRevision &&
+                  !(run.properties.sourcePropertiesXml?.contains('rPrChange') ??
+                      false),
+            ),
+      );
+
+  /// Builds independent heading rows, leaving every original row untouched.
+  static List<WmlTableRow>? splitHeadings(
+    WmlTable table,
+    int row,
+    WordTableSplitHeading heading,
+  ) {
+    if (!splitHeadingChoices(table, row).contains(heading)) return null;
+    switch (heading) {
+      case WordTableSplitHeading.none:
+        return [];
+      case WordTableSplitHeading.blank:
+        return [
+          WmlTableRow(
+            repeatHeader: true,
+            cells: [
+              for (var index = 0; index < columnCount(table); index++)
+                emptyCell()..width = table.grid.elementAtOrNull(index),
+            ],
+          ),
+        ];
+      case WordTableSplitHeading.copy:
+      case WordTableSplitHeading.styledBlank:
+        return [
+          for (final original in splitHeadingSource(table, row))
+            WmlClone.rowOf(
+              original,
+              cells: heading == WordTableSplitHeading.copy
+                  ? null
+                  : [
+                      for (final cell in original.cells)
+                        WmlClone.cellOf(
+                          cell,
+                          blocks: [
+                            _blankSplitParagraph(cell)
+                              ..properties.numberingSuppressed = true,
+                          ],
+                          copyControls: false,
+                        ),
+                    ],
+            )..repeatHeader = true,
+        ];
+    }
+  }
 
   /// Whether both tables can share one native grid and table-property set.
   static bool canJoin(WmlTable first, WmlTable second) {

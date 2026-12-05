@@ -3244,15 +3244,44 @@ class WordEditorController extends OfficeController {
   bool canSplitTable(WmlTable table, int row) =>
       _bodyTablePosition(table) != null && WordTable.canSplitAt(table, row);
 
-  /// Keeps the cells and their paragraphs, with an empty paragraph separating
-  /// the resulting tables in the body and in the saved DOCX.
-  bool splitTable(WmlTable table, int row) {
+  List<WordTableSplitHeading> splitTableHeadingChoices(
+    WmlTable table,
+    int row,
+  ) {
+    if (_bodyTablePosition(table) == null) return const [];
+    final choices = WordTable.splitHeadingChoices(table, row);
+    if (choices.contains(WordTableSplitHeading.copy)) {
+      final paragraphs = WordTree.paragraphs([
+        for (final heading in WordTable.splitHeadingSource(table, row))
+          for (final cell in heading.cells) ...cell.blocks,
+      ]).toList();
+      if (_hasConversionRevisions(paragraphs)) {
+        choices.remove(WordTableSplitHeading.copy);
+      }
+    }
+    return choices;
+  }
+
+  /// Keeps the original rows and inserts an independent heading when requested.
+  bool splitTable(
+    WmlTable table,
+    int row, {
+    WordTableSplitHeading heading = WordTableSplitHeading.none,
+  }) {
     final position = _bodyTablePosition(table);
-    if (position == null || !WordTable.canSplitAt(table, row)) return false;
+    if (position == null ||
+        !splitTableHeadingChoices(table, row).contains(heading)) {
+      return false;
+    }
+    final added = WordTable.splitHeadings(table, row, heading)!;
+    final moved = table.rows.skip(row).toList();
+    final paragraphs = WordTree.paragraphs([
+      for (final sourceRow in moved)
+        for (final cell in sourceRow.cells) ...cell.blocks,
+    ]).toList();
+    if (paragraphs.isEmpty) return false;
     final leading = _tableWithRows(table, table.rows.take(row));
-    final trailing = _tableWithRows(table, table.rows.skip(row));
-    final first = WordTree.paragraphs([trailing]).firstOrNull;
-    if (first == null) return false;
+    final trailing = _tableWithRows(table, [...added, ...moved]);
     final active = document.paragraphs.elementAtOrNull(
       documentCaret.paragraphIndex,
     );
@@ -3261,7 +3290,7 @@ class WordEditorController extends OfficeController {
       position.index,
       [table],
       [leading, WmlParagraph(), trailing],
-      WordTree.paragraphs([trailing]).contains(active) ? active! : first,
+      paragraphs.contains(active) ? active! : paragraphs.first,
     );
     return true;
   }
