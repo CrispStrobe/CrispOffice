@@ -1959,10 +1959,7 @@ class RenderWordCanvas extends RenderBox
         rowIndex >= 0 &&
         rowIndex < table.rows.length) {
       final row = table.rows[rowIndex];
-      cellInsets = row.resolveCellInsets(
-        cellInsets,
-        rightToLeft: table.properties.rightToLeft,
-      );
+      cellInsets = WordTableRowInsets(table, defaults: cellInsets).at(rowIndex);
       final column = cell?.tableCol;
       if (column != null && column >= 0 && column < row.cells.length) {
         cellInsets = row.cells[column].resolveInsets(

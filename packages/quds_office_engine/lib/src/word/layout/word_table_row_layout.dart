@@ -75,6 +75,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   int sectionIndex, {
   required double availableWidth,
   required _TableSpacing spacing,
+  required WmlTableCellInsets rowInsets,
   required WordTableBorderCascade borderCascade,
   required double Function(int page, double top, double bodyHeight)
   repeatHeader,
@@ -130,6 +131,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
           table: rowTable,
           cells: cells,
           spacing: spacing,
+          rowInsets: rowInsets,
           borderCascade: borderCascade,
           sourceRow: rowIndex,
         )

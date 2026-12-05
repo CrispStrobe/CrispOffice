@@ -303,15 +303,13 @@ class _ClipboardBody {
   }
 
   Future<WmlTable> _table(WmlTable source, int depth) async {
-    final inherited = source.properties.cellInsets;
+    final rowPadding = WordTableRowInsets(source);
+    final rowInsets = List.generate(source.rows.length, rowPadding.at);
     final rtl = source.properties.rightToLeft;
     final defaultMargin = source.properties.cellMargin;
     // The portable fragment keeps resolved geometry as cell formatting.
-    WmlCellPadding? portablePadding(WmlTableRow row, WmlTableCell cell) {
-      final padding = cell.resolveInsets(
-        row.resolveCellInsets(inherited, rightToLeft: rtl),
-        rightToLeft: rtl,
-      );
+    WmlCellPadding? portablePadding(int rowIndex, WmlTableCell cell) {
+      final padding = cell.resolveInsets(rowInsets[rowIndex], rightToLeft: rtl);
       final portable = (
         left: padding.left == defaultMargin ? null : padding.left,
         top: padding.top == defaultMargin ? null : padding.top,
@@ -333,12 +331,13 @@ class _ClipboardBody {
         ..sourcePropertiesXml = null
         ..importedValues = null
         ..styleId = null
+        ..styleCellMargins = const {}
         ..cellSpacingTwips =
             source.properties.cellSpacingTwips ??
             source.properties.styleCellSpacingTwips
         ..styleCellSpacingTwips = null,
       rows: [
-        for (final row in source.rows)
+        for (final (rowIndex, row) in source.rows.indexed)
           WmlTableRow(
             height: row.height,
             heightIsExact: row.heightIsExact,
@@ -354,7 +353,7 @@ class _ClipboardBody {
                   vMerge: cell.vMerge,
                   width: cell.width,
                   fillColor: cell.fillColor,
-                  padding: portablePadding(row, cell),
+                  padding: portablePadding(rowIndex, cell),
                   borderTop: cell.borderTop,
                   borderBottom: cell.borderBottom,
                   borderLeft: cell.borderLeft,

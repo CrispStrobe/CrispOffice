@@ -1059,6 +1059,9 @@ class WmlTableProps {
   /// Resolved native style fills by OOXML conditional region name.
   Map<String, String?> styleFills = const {};
 
+  /// Native style cell margins, grouped by the applicable region.
+  Map<String, Map<String, double>> styleCellMargins = const {};
+
   /// Resolved native borders by conditional region and logical edge name.
   WmlTableRegionBorders styleRegionBorders = const {};
 
@@ -1111,6 +1114,7 @@ class WmlTableProps {
         ..styleRowBandSize = styleRowBandSize
         ..styleColumnBandSize = styleColumnBandSize
         ..styleFills = styleFills
+        ..styleCellMargins = styleCellMargins
         ..styleRegionBorders = styleRegionBorders
         ..styleCellSpacingTwips = styleCellSpacingTwips
         ..importedCellMargins = importedCellMargins

@@ -3400,7 +3400,14 @@ class WordDeserializer {
           ? null
           : _TableStyle.resolve(styleId, styles);
       final marginStyle = styleId == null ? defaultMarginStyle : style;
-      table.properties.styleCellSpacingTwips = marginStyle?.cellSpacingTwips;
+      table.properties
+        ..styleCellSpacingTwips = marginStyle?.cellSpacingTwips
+        ..styleCellMargins = marginStyle?.regionCellMargins ?? const {};
+      if (marginStyle != null) {
+        table.properties
+          ..styleRowBandSize ??= marginStyle.rowBandSize
+          ..styleColumnBandSize ??= marginStyle.columnBandSize;
+      }
       final tableXml = table.properties.sourcePropertiesXml;
       if (colors.isNotEmpty &&
           tableXml != null &&
@@ -3527,8 +3534,6 @@ class WordDeserializer {
       }
       if (style != null) {
         table.properties
-          ..styleRowBandSize ??= style.rowBandSize
-          ..styleColumnBandSize ??= style.columnBandSize
           ..styleFills = Map.unmodifiable(style.fills)
           ..styleRegionBorders = style.regionBorders;
         if (style.fills.isNotEmpty) WordTable.refreshCellStyleFills(table);
@@ -3822,42 +3827,16 @@ class WordDeserializer {
         final margin = XmlDocument.readElement(reader);
         final xml = XmlDocument(root: margin).toXmlString(declaration: false);
         final previous = cell.sourceCellMargins;
-        double? side(String name, [String? legacy]) {
-          final child =
-              margin.firstChild(name, namespaceUri: OfficeNamespaces.w) ??
-              (legacy == null
-                  ? null
-                  : margin.firstChild(
-                      legacy,
-                      namespaceUri: OfficeNamespaces.w,
-                    ));
-          if (child == null) return null;
-          final type = child.getAttribute(
-            'type',
-            namespaceUri: OfficeNamespaces.w,
-          );
-          final width = int.tryParse(
-            child.getAttribute('w', namespaceUri: OfficeNamespaces.w) ?? '',
-          );
-          // Word ignores nil and uses inherited padding for this edge.
-          return (type == null || type == 'dxa') && width != null && width >= 0
-              ? twipsToPoints(width)
-              : null;
-        }
-
-        final left = side('start', 'left');
-        final top = side('top');
-        final right = side('end', 'right');
-        final bottom = side('bottom');
+        final edges = WordTablePropertyIo.readCellMarginOverrides(margin);
         cell
-          ..padding =
-              previous != null ||
-                  (left == null &&
-                      top == null &&
-                      right == null &&
-                      bottom == null)
+          ..padding = previous != null || edges.isEmpty
               ? null
-              : (left: left, top: top, right: right, bottom: bottom)
+              : (
+                  left: edges['start'],
+                  top: edges['top'],
+                  right: edges['end'],
+                  bottom: edges['bottom'],
+                )
           ..sourceCellMargins = (
             xml: (previous?.xml ?? '') + xml,
             rightToLeft: false,
@@ -5322,7 +5301,7 @@ class WordDeserializer {
     WordDocumentTableStyle style, {
     WmlDocument? document,
   }) {
-    WmlTableRegionBorders borders = const {};
+    _TableStyle? nativeStyle;
     final package = document?.package;
     if (document != null && package != null) {
       final cascade = _StyleCascade(this, document).._load();
@@ -5330,8 +5309,7 @@ class WordDeserializer {
         package,
         cascade.colors,
       );
-      borders =
-          _TableStyle.resolve(style.id, definitions)?.regionBorders ?? const {};
+      nativeStyle = _TableStyle.resolve(style.id, definitions);
     }
     final props = table.properties;
     final source = props.sourcePropertiesXml;
@@ -5362,7 +5340,8 @@ class WordDeserializer {
     props
       ..styleId = style.id
       ..styleFills = style.fills
-      ..styleRegionBorders = borders
+      ..styleRegionBorders = nativeStyle?.regionBorders ?? const {}
+      ..styleCellMargins = nativeStyle?.regionCellMargins ?? const {}
       ..cellSpacingTwips ??=
           props.styleCellSpacingTwips ??
           (style.cellSpacingTwips == null ? null : 0)
@@ -5898,6 +5877,7 @@ class _TableStyle {
   int? columnBandSize;
   Map<String, String?> fills = {};
   WmlTableRegionBorders regionBorders = {};
+  Map<String, Map<String, double>> regionCellMargins = {};
 
   static _TableStyle? resolve(
     String id,
@@ -5937,6 +5917,11 @@ class _TableStyle {
       ..rowBandSize = style.rowBandSize ?? parent.rowBandSize
       ..columnBandSize = style.columnBandSize ?? parent.columnBandSize
       ..fills = {...parent.fills, ...style.fills}
+      ..regionCellMargins = {
+        ...parent.regionCellMargins,
+        for (final entry in style.regionCellMargins.entries)
+          entry.key: {...?parent.regionCellMargins[entry.key], ...entry.value},
+      }
       ..regionBorders = {
         ...parent.regionBorders,
         for (final entry in style.regionBorders.entries)
@@ -6092,6 +6077,22 @@ class _TableStyle {
           current.rowBandSize = _tableBandSize(val);
         } else {
           current.columnBandSize = _tableBandSize(val);
+        }
+      } else if (name == 'tcMar' &&
+          reader.namespaceUri == OfficeNamespaces.w &&
+          cellPropertiesDepth != null &&
+          reader.depth == cellPropertiesDepth + 1) {
+        final margins = WordTablePropertyIo.readCellMarginOverrides(
+          XmlDocument.readElement(reader),
+        );
+        // Word ignores the wholeTable conditional block. A style's base
+        // tcPr supplies the cell margins shared by all regions instead.
+        if (region != 'wholeTable' && margins.isNotEmpty) {
+          current.regionCellMargins.update(
+            region ?? 'base',
+            (previous) => {...previous, ...margins},
+            ifAbsent: () => margins,
+          );
         }
       } else if (name == 'tcBorders' &&
           reader.namespaceUri == OfficeNamespaces.w &&
