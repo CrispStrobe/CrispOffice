@@ -3216,6 +3216,11 @@ class WordEditorController extends OfficeController {
         )) {
       return;
     }
+    final origin = WordTable.cellAtGrid(
+      target.table,
+      target.row,
+      WordTable.gridStart(target.table.rows[target.row], target.col),
+    )!;
     WordRevisions.resolveParagraphs(document, document.revisions);
     _mutateWordTable(
       target.table,
@@ -3227,7 +3232,7 @@ class WordEditorController extends OfficeController {
         columns: columns,
       ),
       (table) {
-        _placeCaretInTable(table, target.row, target.col);
+        _placeCaretInTable(table, origin.row, origin.col);
         selectedTable = null;
         selectedTableBand = null;
       },

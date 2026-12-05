@@ -660,9 +660,9 @@ abstract final class WordTable {
   static int omittedAfter(WmlTableRow row) =>
       row.gridAfter < 0 ? 0 : row.gridAfter;
 
-  /// Accepts an independent cell, including horizontal spans.
+  /// Accepts a cell in a supported rectangular grid, including merged cells.
   static bool canConfigureCellSplit(WmlTable table, int row, int col) =>
-      _canConfigureCellSplit(table, row, col);
+      _cellSplitTarget(table, row, col) != null;
 
   /// Whether these dimensions can preserve the surrounding grid.
   static bool canSplitCell(
@@ -671,7 +671,7 @@ abstract final class WordTable {
     int col, {
     int rows = 1,
     int columns = 2,
-  }) => _cellSplitGrid(table, row, col, rows, columns) != null;
+  }) => _planCellSplit(table, row, col, rows, columns) != null;
 
   /// Subdivides a cell, keeping its content in the first logical cell.
   static void splitCell(
@@ -681,8 +681,8 @@ abstract final class WordTable {
     int rows = 1,
     int columns = 2,
   }) {
-    final grid = _cellSplitGrid(table, row, col, rows, columns);
-    if (grid != null) _applyCellSplit(table, row, col, rows, grid);
+    final plan = _planCellSplit(table, row, col, rows, columns);
+    if (plan != null) _applyCellSplit(table, plan);
   }
 
   static ({int r0, int g0, int r1, int g1})? gridRect(

@@ -1466,6 +1466,56 @@ void main() {
     },
   );
 
+  testWidgets(
+    'split dialog subdivides a vertical merge and undoes in one step',
+    (tester) async {
+      final controller = WordEditorController()
+        ..insertTable(
+          rows: 2,
+          columns: 2,
+          focusFirstCell: true,
+          cellText: (row, column) => row == 0 && column == 0 ? 'Keep' : '',
+        );
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      WordTable.merge(table, 0, 0, 1, 0);
+      final origin = table.rows.first.cells.first;
+      final continuation = table.rows.last.cells.first;
+      controller.refresh();
+      await _show(
+        tester,
+        (context) => showWordSplitCellDialog(context, controller, table, 1, 0),
+      );
+      await tester.enterText(find.widgetWithText(TextFormField, 'Rows'), '2');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(table.rows.length, 2);
+      expect(table.grid, [48, 48, 96]);
+      expect(
+        table.rows.map((row) => row.cells.first.vMerge),
+        everyElement(WmlVMerge.none),
+      );
+      expect(controller.tableAtCaret?.row, 0);
+      expect(WordTree.paragraphs(origin.blocks).first.text, 'Keep');
+      controller.undo();
+      expect(table.rows.first.cells.first, same(origin));
+      expect(table.rows.last.cells.first, same(continuation));
+      expect(table.grid, [96, 96]);
+      expect(continuation.vMerge, WmlVMerge.cont);
+      controller.redo();
+      final reopened = WordDeserializer().readBytes(controller.saveBytes());
+      final saved = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(saved.grid, [48, 48, 96]);
+      expect(saved.rows.map((row) => row.cells.length), [3, 3]);
+      expect(
+        saved.rows.map((row) => row.cells.first.vMerge),
+        everyElement(WmlVMerge.none),
+      );
+    },
+  );
+
   testWidgets('Option+Tab inserts a native DOCX tab and Tab moves cells', (
     tester,
   ) async {
