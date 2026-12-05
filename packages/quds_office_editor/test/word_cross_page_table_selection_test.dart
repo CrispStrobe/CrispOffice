@@ -136,6 +136,60 @@ Future<List<int>> _samples(
 }
 
 void main() {
+  testWidgets('an imported column rule paints only inside its region', (
+    tester,
+  ) async {
+    WmlParagraph paragraph(String text, {bool columnBreak = false}) =>
+        WmlParagraph(
+          properties: WmlParagraphProps(columnBreakBefore: columnBreak),
+          inlines: [WmlRun(text: text)],
+        );
+    final source = WmlDocument(
+      sections: [
+        WmlSection(blocks: [paragraph('Before')]),
+        WmlSection(
+          breakKind: WmlSectionBreakKind.continuous,
+          columnCount: 2,
+          columnSep: true,
+          columnSeparatorStyle: (
+            width: 3,
+            color: 'C00000',
+            heightPercent: 50,
+            alignment: WmlColumnSeparatorAlignment.bottom,
+          ),
+          blocks: [paragraph('Left'), paragraph('Right', columnBreak: true)],
+        ),
+        WmlSection(
+          breakKind: WmlSectionBreakKind.continuous,
+          blocks: [paragraph('After')],
+        ),
+      ],
+    );
+    final controller = _invoice();
+    addTearDown(controller.dispose);
+    final bytes = OdtDocumentWriter.writeBytes(source);
+    await tester.runAsync(() => controller.loadBytesAsync(bytes));
+    final key = GlobalKey();
+    final canvas = await _mount(tester, controller, key);
+    final page = canvas.laidOut.pages.single;
+    final rule = page.frames.singleWhere(
+      (f) => f.kind == LaidOutBoxKind.columnSep,
+    );
+    final x = rule.x + rule.width / 2;
+    final taken = await _samples(tester, key, [
+      for (final y in [
+        rule.y - 2,
+        rule.y + rule.height / 2,
+        rule.y + rule.height + 2,
+      ])
+        canvas.localToGlobal(canvas.windowForPagePoint(0, Offset(x, y))),
+    ]);
+    expect(taken[0], isNot(0xC00000FF));
+    expect(taken[1], 0xC00000FF);
+    expect(taken[2], isNot(0xC00000FF));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('an imported ODT table stays editable in the next column', (
     tester,
   ) async {

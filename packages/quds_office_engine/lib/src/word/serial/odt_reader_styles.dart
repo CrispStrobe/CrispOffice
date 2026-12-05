@@ -38,11 +38,12 @@ typedef _OdtExplicitColumn = ({int width, double start, double end});
 
 /// Equal-width columns in an ODT text section.
 final class OdtSectionColumns {
-  OdtSectionColumns._(this.count, this._gap, this._explicit);
+  OdtSectionColumns._(this.count, this._gap, this._explicit, this.separator);
 
   final int count;
   final double _gap;
   final List<_OdtExplicitColumn> _explicit;
+  final WmlColumnSeparator? separator;
 
   double gapFor(double width) {
     var gap = _gap;
@@ -982,7 +983,9 @@ final class OdtReaderStyles {
     final rawGap = _attr(columns, _fo, 'column-gap');
     final gap = rawGap == null ? 0.0 : lengthPoints(rawGap);
     final explicit = <_OdtExplicitColumn>[];
+    final separator = _singleChild(columns, _style, 'column-sep');
     for (final column in columns.childElements) {
+      if (identical(column, separator)) continue;
       if (explicit.length >= count) {
         throw const FormatException('ODT section column count does not match.');
       }
@@ -1013,7 +1016,50 @@ final class OdtReaderStyles {
     if (explicit.isNotEmpty && explicit.length != count) {
       throw const FormatException('ODT section column count does not match.');
     }
-    return OdtSectionColumns._(count, gap, explicit);
+    return OdtSectionColumns._(
+      count,
+      gap,
+      explicit,
+      separator == null ? null : _columnSeparator(separator),
+    );
+  }
+
+  static WmlColumnSeparator? _columnSeparator(XmlElement element) {
+    _checkAttributes(element, {
+      _style: {'width', 'height', 'color', 'style', 'vertical-align'},
+    });
+    if (element.childElements.isNotEmpty || element.text.trim().isNotEmpty) {
+      throw UnsupportedError('ODT column separator has content.');
+    }
+    final style = _attr(element, _style, 'style') ?? 'solid';
+    if (style != 'solid' && style != 'none') {
+      throw UnsupportedError('Unsupported ODT column separator stroke.');
+    }
+    final width = lengthPoints(_attr(element, _style, 'width') ?? '0.5pt');
+    final percent = (_attr(element, _style, 'height') ?? '100%').trim();
+    final height = percent.endsWith('%')
+        ? double.tryParse(percent.substring(0, percent.length - 1))
+        : null;
+    if (height == null || !height.isFinite || height < 0 || height > 100) {
+      throw const FormatException('Invalid ODT column separator height.');
+    }
+    final alignment = switch (_attr(element, _style, 'vertical-align')) {
+      null || 'top' => WmlColumnSeparatorAlignment.top,
+      'middle' => WmlColumnSeparatorAlignment.middle,
+      'bottom' => WmlColumnSeparatorAlignment.bottom,
+      _ => throw UnsupportedError(
+        'Unsupported ODT column separator alignment.',
+      ),
+    };
+    final color = _color(_attr(element, _style, 'color') ?? '#000000');
+    return style == 'none' || width == 0 || height == 0
+        ? null
+        : (
+            width: width,
+            color: color,
+            heightPercent: height,
+            alignment: alignment,
+          );
   }
 
   /// Qualifies a native bibliography's section wrapper before flattening it.

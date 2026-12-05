@@ -1137,29 +1137,51 @@ class _Flow {
     }
   }
 
-  /// addSeparators API.
-  void addSeparators() {
-    if (!section.columnSep || section.resolvedColumnCount < 2) {
-      return;
-    }
+  void _addSeparators({required bool limitToContent}) {
+    if (!section.columnSep || section.resolvedColumnCount < 2) return;
+    final style =
+        section.columnSeparatorStyle ?? WmlSection.defaultColumnSeparator;
+    final legacyPageRule =
+        section.columnSeparatorStyle == null &&
+        !limitToContent &&
+        section.breakKind != WmlSectionBreakKind.continuous;
+    final start = legacyPageRule ? section.margins.top : columnTop;
+    final extent = limitToContent || section.columnSeparatorStyle != null
+        ? math.min(
+            bottom,
+            WordLayoutEngine._occupiedBodyBottom(start, current, currentFrames),
+          )
+        : legacyPageRule
+        ? section.pageSize.height - section.margins.bottom
+        : bottom;
+    final span = extent - start;
+    if (span <= 0) return;
+    final height = span * style.heightPercent / 100;
+    final top =
+        start +
+        switch (style.alignment) {
+          WmlColumnSeparatorAlignment.top => 0,
+          WmlColumnSeparatorAlignment.middle => (span - height) / 2,
+          WmlColumnSeparatorAlignment.bottom => span - height,
+        };
     for (int i = 1; i < section.resolvedColumnCount; i++) {
-      final double x = section.columnOriginX(i) - section.columnSpace / 2;
+      final center = section.columnOriginX(i) - section.columnSpace / 2;
       currentFrames.add(
         LaidOutBox(
-          x: x,
-          y: section.margins.top,
-          width: 0.7,
-          height: section.contentHeight,
-          fillColor: 'B0B0B0',
-          strokeColor: 'B0B0B0',
+          x: legacyPageRule ? center : center - style.width / 2,
+          y: top,
+          width: style.width,
+          height: height,
+          fillColor: style.color,
+          strokeColor: legacyPageRule ? style.color : '',
           kind: LaidOutBoxKind.columnSep,
         ),
       );
     }
   }
 
-  LaidOutPage _make() {
-    addSeparators();
+  LaidOutPage _make({bool limitSeparatorToContent = false}) {
+    _addSeparators(limitToContent: limitSeparatorToContent);
     final bool first = pages.every(
       (LaidOutPage page) => page.sectionIndex != sectionIndex,
     );
@@ -1174,9 +1196,9 @@ class _Flow {
   }
 
   /// finish API.
-  void finish() {
+  void finish({required bool followedByContinuousSection}) {
     if (hasContent || pages.isEmpty) {
-      pages.add(_make());
+      pages.add(_make(limitSeparatorToContent: followedByContinuousSection));
       current.clear();
       currentFrames.clear();
     }
@@ -1457,8 +1479,8 @@ class WordLayoutEngine {
 
   static double _occupiedBodyBottom(
     double bottom,
-    List<LaidOutLine> lines,
-    List<LaidOutBox> frames,
+    Iterable<LaidOutLine> lines,
+    Iterable<LaidOutBox> frames,
   ) {
     for (final line in lines) {
       bottom = math.max(bottom, line.y + line.height);
@@ -2447,16 +2469,8 @@ class WordLayoutEngine {
       .take(page._origin?.bodyFrames ?? page.frames.length)
       .where((frame) => !frame.isNoteContent);
 
-  static double _contentBottom(LaidOutPage page, {required double fallback}) {
-    var bottom = fallback;
-    for (final LaidOutLine line in page.lines) {
-      bottom = math.max(bottom, line.y + line.height);
-    }
-    for (final LaidOutBox box in _bodyFrames(page)) {
-      bottom = math.max(bottom, box.y + box.height);
-    }
-    return bottom;
-  }
+  static double _contentBottom(LaidOutPage page, {required double fallback}) =>
+      _occupiedBodyBottom(fallback, page.lines, _bodyFrames(page));
 
   int _layoutSection(
     WmlSection section,
@@ -2784,7 +2798,14 @@ class WordLayoutEngine {
             pages.length > 1 || (pages.length == 1 && flow.hasContent),
       );
     }
-    flow.finish();
+    final sections = _layoutDoc?.sections;
+    final nextIndex = sectionIndex + 1;
+    flow.finish(
+      followedByContinuousSection:
+          sections != null &&
+          nextIndex < sections.length &&
+          sections[nextIndex].breakKind == WmlSectionBreakKind.continuous,
+    );
     yield (paragraphIndex: paragraphIndex, firstPageSealed: pages.length > 1);
   }
 

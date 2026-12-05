@@ -408,6 +408,8 @@ final class _OdtReader {
               ? page.breakKind
               : WmlSectionBreakKind.continuous,
           columnCount: columns?.count ?? page.columnCount,
+          columnSep: columns?.separator != null,
+          columnSeparatorStyle: columns?.separator,
           columnSpace: columns?.gapFor(page.contentWidth) ?? page.columnSpace,
         ),
       );
