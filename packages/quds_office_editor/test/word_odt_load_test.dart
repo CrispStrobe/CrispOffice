@@ -46,6 +46,42 @@ WordEditorController _controller() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('page-style columns survive editing and DOCX save', () async {
+    final original = WmlDocument(
+      sections: [
+        WmlSection(
+          columnsFromPageStyle: true,
+          columnCount: 2,
+          columnSpace: 24,
+          columnSep: true,
+          blocks: [
+            WmlParagraph(inlines: [WmlRun(text: 'First column')]),
+            WmlParagraph(
+              inlines: [WmlRun(text: 'Second column')],
+              properties: WmlParagraphProps(columnBreakBefore: true),
+            ),
+          ],
+        ),
+      ],
+    );
+    final controller = _controller();
+    await controller.loadBytesAsync(OdtDocumentWriter.writeBytes(original));
+    final section = controller.document.sections.single;
+    expect(section.columnsFromPageStyle, isTrue);
+    expect(section.columnSpace, 24);
+    final lines = controller.documentLaidOut.pages.single.lines;
+    expect(lines.last.x, section.columnOriginX(1));
+    controller.caret
+      ..paragraphIndex = 1
+      ..logicalIndex = 'Second column'.length
+      ..collapseSelection();
+    controller.insertText(' edited');
+    final saved = WordDeserializer().readBytes(controller.saveBytes());
+    expect(saved.sections.single.columnCount, 2);
+    expect(saved.sections.single.columnSep, isTrue);
+    expect(saved.paragraphs.last.text, 'Second column edited');
+  });
+
   test(
     'untouched LibreOffice prose publishes script formatting and saves as DOCX',
     () async {

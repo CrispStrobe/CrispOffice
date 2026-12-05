@@ -36,7 +36,7 @@ final class OdtReaderNoteConfiguration {
 
 typedef _OdtExplicitColumn = ({int width, double start, double end});
 
-/// Equal-width columns in an ODT text section.
+/// Equal-width ODT columns in a section or page layout.
 final class OdtSectionColumns {
   OdtSectionColumns._(this.count, this._gap, this._explicit, this.separator);
 
@@ -56,7 +56,7 @@ final class OdtSectionColumns {
       for (var index = 1; index < count; index++) {
         gaps += _explicit[index - 1].end + _explicit[index].start;
       }
-      gap = gaps / (count - 1);
+      if (count > 1) gap = gaps / (count - 1);
       final usable = (width - gap * (count - 1)) / count;
       if (_explicit.first.start > tolerance || _explicit.last.end > tolerance) {
         throw UnsupportedError('ODT columns have outer indents.');
@@ -67,12 +67,12 @@ final class OdtSectionColumns {
             (index > 0 &&
                 (_explicit[index - 1].end + column.start - gap).abs() >
                     tolerance)) {
-          throw UnsupportedError('Unequal ODT section columns.');
+          throw UnsupportedError('Unequal ODT columns.');
         }
       }
     }
-    if ((width - gap * (count - 1)) / count < 12) {
-      throw const FormatException('ODT section columns are too narrow.');
+    if (count > 1 && (width - gap * (count - 1)) / count < 12) {
+      throw const FormatException('ODT columns are too narrow.');
     }
     return gap;
   }
@@ -973,12 +973,20 @@ final class OdtReaderStyles {
     if (columns == null) {
       throw UnsupportedError('ODT text section has no column layout.');
     }
+    final layout = _parseColumns(columns);
+    if (layout.count < 2) {
+      throw UnsupportedError('ODT text sections require multiple columns.');
+    }
+    return layout;
+  }
+
+  static OdtSectionColumns _parseColumns(XmlElement columns) {
     _checkAttributes(columns, {
       _fo: {'column-count', 'column-gap'},
     });
-    final count = int.tryParse(_attr(columns, _fo, 'column-count') ?? '');
-    if (count == null || count < 2 || count > 16) {
-      throw UnsupportedError('ODT text sections require 2 to 16 columns.');
+    final count = int.tryParse(_attr(columns, _fo, 'column-count') ?? '1');
+    if (count == null || count < 1 || count > 16) {
+      throw const FormatException('Invalid ODT column count.');
     }
     final rawGap = _attr(columns, _fo, 'column-gap');
     final gap = rawGap == null ? 0.0 : lengthPoints(rawGap);
@@ -987,13 +995,13 @@ final class OdtReaderStyles {
     for (final column in columns.childElements) {
       if (identical(column, separator)) continue;
       if (explicit.length >= count) {
-        throw const FormatException('ODT section column count does not match.');
+        throw const FormatException('ODT column count does not match.');
       }
       if (column.namespaceUri != _style ||
           column.localName != 'column' ||
           column.childElements.isNotEmpty ||
           column.text.trim().isNotEmpty) {
-        throw UnsupportedError('Unsupported ODT section column content.');
+        throw UnsupportedError('Unsupported ODT column content.');
       }
       _checkAttributes(column, {
         _style: {'rel-width'},
@@ -1014,7 +1022,7 @@ final class OdtReaderStyles {
       ));
     }
     if (explicit.isNotEmpty && explicit.length != count) {
-      throw const FormatException('ODT section column count does not match.');
+      throw const FormatException('ODT column count does not match.');
     }
     return OdtSectionColumns._(
       count,
@@ -1154,7 +1162,10 @@ final class OdtReaderStyles {
         candidate.margins.top,
         candidate.margins.bottom,
         candidate.columnCount,
-        candidate.columnSpace,
+        if (candidate.columnCount > 1) ...[
+          candidate.columnSpace,
+          candidate.columnSeparatorStyle,
+        ],
         if (hasFootnotes) ...[
           separator?.beforeSpacing,
           separator?.thickness,
@@ -1184,6 +1195,9 @@ final class OdtReaderStyles {
       section.margins = resolved.margins;
       section.columnCount = resolved.columnCount;
       section.columnSpace = resolved.columnSpace;
+      section.columnSep = resolved.columnSep;
+      section.columnSeparatorStyle = resolved.columnSeparatorStyle;
+      section.columnsFromPageStyle = resolved.columnsFromPageStyle;
     }
     // Dormant presets outside the single native geometry retain the existing
     // validation-only behavior. Fully supported uniform presets survive even
@@ -1945,19 +1959,14 @@ final class OdtReaderStyles {
       if (child.namespaceUri != _style || child.localName != 'columns') {
         throw UnsupportedError('Unsupported ODT page-layout content.');
       }
-      _checkAttributes(child, {
-        _fo: {'column-count', 'column-gap'},
-      });
-      if (child.childElements.isNotEmpty) {
-        throw UnsupportedError('Unequal ODT columns.');
+      final columns = _parseColumns(child);
+      result.columnCount = columns.count;
+      result.columnSpace = columns.gapFor(result.contentWidth);
+      if (columns.count > 1) {
+        result.columnsFromPageStyle = true;
+        result.columnSep = columns.separator != null;
+        result.columnSeparatorStyle = columns.separator;
       }
-      final count = int.tryParse(_attr(child, _fo, 'column-count') ?? '1');
-      if (count == null || count < 1 || count > 16) {
-        throw const FormatException('Invalid ODT page column count.');
-      }
-      result.columnCount = count;
-      final gap = _attr(child, _fo, 'column-gap');
-      if (gap != null) result.columnSpace = lengthPoints(gap);
     }
     if (hasFootnotes &&
         separator != null &&

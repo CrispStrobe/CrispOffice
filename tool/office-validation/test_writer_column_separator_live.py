@@ -8,9 +8,10 @@ import tempfile
 from xml.etree import ElementTree
 
 
-def rule_bounds(pdf, pdftoppm):
+def rule_bounds(pdf, pdftoppm, page=1):
     ppm = subprocess.check_output(
-        [pdftoppm, "-r", "144", "-singlefile", str(pdf)], timeout=60
+        [pdftoppm, "-r", "144", "-f", str(page), "-l", str(page), "-singlefile", str(pdf)],
+        timeout=60,
     )
     magic, dimensions, maximum, pixels = ppm.split(b"\n", 3)
     assert magic == b"P6" and maximum == b"255", pdf
@@ -100,12 +101,43 @@ def convert(soffice, work, source):
     )
 
 
+def check_page_style(crisp, native, args):
+    def positions(pdf):
+        markup = subprocess.check_output(
+            [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+        )
+        return [
+            {word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+             for word in page.findall(".//{*}word")}
+            for page in ElementTree.fromstring(markup).findall(".//{*}page")
+        ]
+
+    expected_words = [{"LeftOne", "RightOne"}, {"LeftTwo", "RightTwo"}]
+    for index, (actual, expected, words) in enumerate(
+        zip(positions(crisp), positions(native), expected_words, strict=True), 1
+    ):
+        assert actual.keys() == expected.keys() == words
+        assert all(
+            abs(a - b) <= 0.5
+            for key, actual_point in actual.items()
+            for a, b in zip(actual_point, expected[key])
+        )
+        actual_rule = rule_bounds(crisp, args.pdftoppm, index)
+        native_rule = rule_bounds(native, args.pdftoppm, index)
+        assert all(abs(a - b) <= 0.5 for a, b in zip(actual_rule, native_rule)), (
+            actual_rule, native_rule
+        )
+    print("Both pages retain the text columns and dashed rule within half a point.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
     parser.add_argument("--pdftoppm", default="pdftoppm")
     parser.add_argument("--pdftotext", default="pdftotext")
-    parser.add_argument("--patterns", action="store_true", help="also check the patterned rules")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--patterns", action="store_true", help="also check the patterned rules")
+    mode.add_argument("--page-style", action="store_true", help="check the two-page style fixture")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
     args = parser.parse_args()
     crisp = Path(f"{args.prefix}-crisp.pdf")
@@ -114,6 +146,9 @@ def main():
         work = Path(directory)
         convert(args.soffice, work, source)
         native = work / f"{source.stem}.pdf"
+        if args.page_style:
+            check_page_style(crisp, native, args)
+            return
         actual = rule_bounds(crisp, args.pdftoppm)
         expected = rule_bounds(native, args.pdftoppm)
         assert all(abs(a - b) <= 0.5 for a, b in zip(actual, expected)), (actual, expected)

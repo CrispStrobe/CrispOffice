@@ -283,8 +283,7 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   save and reopen. The editor and PDF export use the same layout geometry.
   A continuous section's rule stops above the following full-width content.
 - DOCX carries the standard separator switch. The ODT-specific styling
-  needs ODT to survive a round trip. Page-style column separators and column
-  balancing remain open.
+  needs ODT to survive a round trip. Column balancing remains open.
   [ODF 1.3 column separator](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column-sep)
 - LibreOffice Writer 26.8.2.2 resaved a centered red rule and CrispOffice
   recovered its geometry and color. The two PDF exports agreed within
@@ -301,6 +300,24 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   To replay the dotted and dashed reopens, put the LibreOffice-resaved
   `rule-dotted.odt` and `rule-dashed.odt` in the directory named by
   `CRISP_WRITER_COLUMN_PATTERN_RESAVED` when running the engine test.
+
+### L2 ODT page-style columns
+
+- Equal-width columns and their separator stay in the page layout on ODT
+  export. The rule uses the available page body on each page. A text-section
+  rule continues to use its own region height. The reader accepts uniform
+  gaps computed from explicit column widths and indents.
+- LibreOffice Writer 26.8.2.2 resaved the two-page ODT with explicit widths
+  and indents. CrispOffice reopened it, kept the page and column breaks,
+  and retained the patterned rule. The two PDF exports agreed within
+  0.5 pt for the text positions and rule bounds on both pages.
+- Generate the document with `CRISP_WRITER_PAGE_COLUMN_FIXTURE` when running
+  `test/odt_page_columns_test.dart`. Compare the PDF exports with
+  `tool/office-validation/test_writer_column_separator_live.py --page-style`.
+  Pass the LibreOffice-resaved file as `CRISP_WRITER_PAGE_COLUMN_RESAVED`
+  to repeat the import check. Distinct active page layouts and nested
+  text columns inside page columns remain outside this import path.
+  [ODF 1.3 page-layout properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_page-layout-properties)
 
 ### T2 cell selection across pages
 
