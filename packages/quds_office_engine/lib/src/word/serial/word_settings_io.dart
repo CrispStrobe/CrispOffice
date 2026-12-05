@@ -12,6 +12,7 @@ abstract final class WordSettingsIo {
     double? defaultTabStop,
     WmlFieldNumberSeparators? fieldNumberSeparators,
     bool noSpaceRaiseLower,
+    bool splitPageBreakAndParagraphMark,
     WmlRestrictMode restrictMode,
     bool protectionHasPassword,
     bool protectionFormattingRestricted,
@@ -31,6 +32,9 @@ abstract final class WordSettingsIo {
       fieldNumberSeparators: _fieldNumberSeparators(root),
       noSpaceRaiseLower:
           compatibility != null && _enabled(compatibility, 'noSpaceRaiseLower'),
+      splitPageBreakAndParagraphMark:
+          compatibility != null &&
+          _enabled(compatibility, 'splitPgBreakAndParaMark'),
       restrictMode: _restrictMode(root),
       protectionHasPassword: _hasPassword(root),
       protectionFormattingRestricted: const {'1', 'true', 'on'}.contains(

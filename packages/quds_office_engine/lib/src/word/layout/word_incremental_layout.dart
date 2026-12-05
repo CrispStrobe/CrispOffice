@@ -147,13 +147,16 @@ class _SectionRecord {
 
 class _IncrementalState {
   _IncrementalState(this.owner, this.document, this.sections)
-    : noSpaceRaiseLower = document.sourceNoSpaceRaiseLower;
+    : noSpaceRaiseLower = document.sourceNoSpaceRaiseLower,
+      splitPageBreakAndParagraphMark =
+          document.sourceSplitPageBreakAndParagraphMark;
 
   /// Opaque identity of the engine that shaped these pages and checkpoints.
   final Object owner;
   final WmlDocument document;
   final List<_SectionRecord?> sections;
   final bool noSpaceRaiseLower;
+  final bool splitPageBreakAndParagraphMark;
 
   /// Pages made by the body flow; later pages hold only note overflow and
   /// endnotes and are made again by every layout.

@@ -1299,6 +1299,7 @@ class WmlDocument {
     this.defaultTabStop,
     this.fieldNumberSeparators,
     this.sourceNoSpaceRaiseLower = false,
+    this.sourceSplitPageBreakAndParagraphMark = false,
     this.watermark = '',
     this.restrictEditing = false,
     this.restrictMode = WmlRestrictMode.readOnly,
@@ -1398,6 +1399,11 @@ class WmlDocument {
   /// line height when raised/lowered text extends beyond it. This read-only
   /// layout snapshot is preserved in the original settings part on save.
   bool sourceNoSpaceRaiseLower;
+
+  /// Imported `w:compat/w:splitPgBreakAndParaMark` moves the paragraph
+  /// mark onto the next page after a trailing manual page break.
+  /// The original settings part preserves the source on save.
+  bool sourceSplitPageBreakAndParagraphMark;
 
   /// Diagonal / stamp watermark text painted by hosts.
   String watermark;

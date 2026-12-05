@@ -253,6 +253,135 @@ void main() {
     });
   }
 
+  test('native trailing mark compatibility keeps XML, font and layout', () {
+    const w = OfficeNamespaces.w;
+    const paragraphs =
+        '<w:p><w:pPr><w:spacing w:before="120" w:after="60" w:line="240"/>'
+        '<w:rPr><w:sz w:val="60"/></w:rPr></w:pPr>'
+        '<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>Before</w:t>'
+        '<w:br w:type="page"/></w:r></w:p>'
+        '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240"/></w:pPr>'
+        '<w:r><w:t>After</w:t></w:r></w:p>';
+    for (final (setting, enabled) in [
+      ('<q:splitPgBreakAndParaMark/>', true),
+      ('<q:splitPgBreakAndParaMark q:val="0"/>', false),
+      ('<x:splitPgBreakAndParaMark/>', false),
+      ('', false),
+    ]) {
+      final package = OpcPackage.openBytes(
+        (DocxDocumentBuilder()..paragraph('Template')).build(),
+      );
+      package
+          .getPart('/word/document.xml')!
+          .writeText(
+            '<w:document xmlns:w="$w"><w:body>$paragraphs<w:sectPr/></w:body></w:document>',
+          );
+      final native =
+          '<q:settings xmlns:q="$w" xmlns:x="urn:round-trip">'
+          '<q:compat>$setting<q:noSpaceRaiseLower/><x:extension x:data="keep"/>'
+          '</q:compat></q:settings>';
+      package.getPart('/word/settings.xml')!.writeText(native);
+      var version = WordDeserializer().readBytes(package.save());
+      for (var cycle = 0; cycle <= 3; cycle++) {
+        expect(version.sourceSplitPageBreakAndParagraphMark, enabled);
+        expect(version.sourceNoSpaceRaiseLower, isTrue);
+        final pages = engine().layout(version).pages;
+        expect(pages, hasLength(2));
+        final before = pages[0].lines.single;
+        expect(before.text, 'Before');
+        expect(before.y, 78);
+        expect(
+          before.height,
+          closeTo((enabled ? 12 : 30) * 13.798828125 / 12, .001),
+        );
+        final after = pages[1].lines.last;
+        expect(after.text, 'After');
+        if (enabled) {
+          expect(pages[1].lines, hasLength(2));
+          final mark = pages[1].lines.first;
+          expect(mark.glyphs, isEmpty);
+          expect(mark.emptyCaretOffset, 'Before'.length);
+          expect(mark.sourceParagraph, same(version.paragraphs.first));
+          expect(mark.isParagraphStart, isFalse);
+          expect(mark.y, 72);
+          expect(mark.height, closeTo(30 * 13.798828125 / 12, .001));
+          expect(after.y, closeTo(mark.y + mark.height + 3, .001));
+        } else {
+          expect(pages[1].lines, hasLength(1));
+          expect(after.y, 72);
+        }
+        final saved = WordSerializer().writeBytes(version);
+        expect(
+          OpcPackage.openBytes(saved).getPart('/word/settings.xml')!.readText(),
+          native,
+        );
+        version = WordDeserializer().readBytes(saved);
+      }
+    }
+  });
+
+  test(
+    'standalone and terminal breaks retain the relocated paragraph mark',
+    () {
+      WmlParagraph pageBreak([String? text]) => WmlParagraph(
+        properties: WmlParagraphProps(
+          spacingAfter: 0,
+          lineSpacingRule: WmlLineSpacingRule.exact,
+          lineSpacing: 18,
+        ),
+        inlines: [if (text != null) run(text), WmlBreak(WmlBreakType.page)],
+      );
+      final standalone = pageBreak();
+      final terminal = pageBreak('Last');
+      final version = document([paragraph('First'), standalone, terminal])
+        ..sourceSplitPageBreakAndParagraphMark = true;
+      final pages = engine().layout(version).pages;
+      expect(pages.map((page) => page.lines.map((line) => line.text)), [
+        ['First'],
+        ['', 'Last'],
+        [''],
+      ]);
+      final standaloneMark = pages[1].lines.first;
+      expect(standaloneMark.sourceParagraph, same(standalone));
+      expect(standaloneMark.emptyCaretOffset, 0);
+      expect(standaloneMark.isParagraphStart, isTrue);
+      expect(pages[1].lines.last.y, 90);
+      final terminalMark = pages.last.lines.single;
+      expect(terminalMark.sourceParagraph, same(terminal));
+      expect(terminalMark.emptyCaretOffset, 'Last'.length);
+      expect(terminalMark.height, 18);
+    },
+  );
+
+  test('changing the native mark setting invalidates earlier cached pages', () {
+    final split = paragraph('First')..inlines.add(WmlBreak(WmlBreakType.page));
+    final version = document([split])
+      ..sections.add(WmlSection(blocks: [paragraph('Second section')]));
+    final layout = engine();
+    final original = layout.layout(version, updateFields: false);
+    expect(original.pages.map((page) => page.lines.single.text), [
+      'First',
+      'Second section',
+    ]);
+    version.sourceSplitPageBreakAndParagraphMark = true;
+    final reused = layout.layout(
+      version,
+      updateFields: false,
+      reuse: original,
+      fromSectionIndex: 1,
+      dirtyParagraphs: {},
+    );
+    expect(reused.pages.map((page) => page.lines.single.text), [
+      'First',
+      '',
+      'Second section',
+    ]);
+    expect(
+      wordLayoutFingerprint(reused),
+      wordLayoutFingerprint(engine().layout(version, updateFields: false)),
+    );
+  });
+
   test('inline page breaks retain run offsets and the footnote page', () {
     const prefix = 'First 🍀';
     const middle = 'Second';

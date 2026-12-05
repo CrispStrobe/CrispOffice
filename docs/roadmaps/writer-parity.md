@@ -88,8 +88,16 @@ downgrades explicitly.
   page count and text on each page. In the tenth fixture, a soft line break
   follows the page break immediately. CrispOffice honors both breaks and
   LibreOffice places both text runs on one page.
-- The DOCX compatibility setting that moves a trailing paragraph mark to
-  the page after the break remains open.
+- Imported `w:splitPgBreakAndParaMark` moves the paragraph mark after a
+  trailing manual break. The mark keeps its font, source paragraph and caret
+  offset on the following page. Three DOCX save and reopen cycles preserve
+  the native settings XML, including explicit disabled values and extension
+  elements. Pointer hit-testing and keyboard context use the mark's new
+  location.
+- Twelve DOCX fixtures matched LibreOffice Writer 26.8.2.2 for PDF page count
+  and text on each page. The enabled setting adds one line before following
+  text and keeps a final blank page after a terminal break. A manual break
+  with text on both sides remains independent of the setting.
   [WordprocessingML break behavior](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.break?view=openxml-3.0.1)
   [Trailing paragraph mark compatibility](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.splitpagebreakandparagraphmark?view=openxml-3.0.1)
 
