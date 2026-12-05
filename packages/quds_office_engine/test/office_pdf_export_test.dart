@@ -8736,6 +8736,28 @@ void main() {
       expect(_pageCount(OfficePrint.workbook(book, fonts: fonts)), 2);
       expect(printLines(), ['Keep the last', 'word for now']);
 
+      // The line retains the same glyph spacing on both sides of the break.
+      sheet
+        ..setColumnWidth(0, 80 * 4 / 3)
+        ..setColumnWidth(1, 80 * 4 / 3);
+      cell.value = List.filled(24, '0').join();
+      final clipped = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+      expect(clipped.pageCount, 2);
+      final expectedAdvance = metrics.characterWidth(0x30).round() - .0011;
+      for (var page = 0; page < clipped.pageCount; page++) {
+        final glyphs = clipped
+            .displayList(page)
+            .ops
+            .whereType<PdfDrawText>()
+            .where((glyph) => glyph.text == '0')
+            .toList();
+        expect(glyphs.length, greaterThan(1));
+        expect(
+          glyphs.last.x - glyphs.first.x,
+          closeTo((glyphs.length - 1) * expectedAdvance, .002),
+        );
+      }
+
       sheet.merges.clear();
       sheet.setColumnWidth(0, (roundedWidth(firstLine) + 10) * 4 / 3);
       cell

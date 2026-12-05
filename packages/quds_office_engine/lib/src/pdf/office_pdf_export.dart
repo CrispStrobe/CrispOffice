@@ -7268,14 +7268,23 @@ abstract final class OfficePdfExport {
                     sheetClip: clippedCompactCalibriCenter && clip != null
                         ? (left: compactInkLeft, right: clip.right)
                         : clip,
-                    oversizedCalibriClipRight:
-                        oversizedNativeBand &&
+                    calibriPrintClip:
+                        (oversizedNativeBand ||
+                                splitMerge &&
+                                    native15PointCalibriGrid &&
+                                    scale == 1) &&
                             wrap &&
+                            native &&
                             family == 'calibri' &&
                             size == 11 &&
                             rich.isEmpty &&
                             !plainUnderline
-                        ? printedLeft + printedWidth
+                        ? (
+                            left: splitMerge
+                                ? printedLeft
+                                : double.negativeInfinity,
+                            right: printedLeft + printedWidth,
+                          )
                         : null,
                     wrapText: !authoredRows || wrap,
                     justifyParagraph:
@@ -10361,7 +10370,7 @@ class _PageSink {
     double hardHyphenOverhang = 0,
     bool fitWithFractionalAdvances = false,
     ({double left, double right})? sheetClip,
-    double? oversizedCalibriClipRight,
+    ({double left, double right})? calibriPrintClip,
     ({
       SmlVAlign alignment,
       double height,
@@ -10622,9 +10631,10 @@ class _PageSink {
           cx = (cx / nativeScale + 1e-9).floor() * nativeScale;
         }
         final crossesPrinterEdge =
-            oversizedCalibriClipRight != null &&
+            calibriPrintClip != null &&
             !rtl &&
-            cx + line.width > oversizedCalibriClipRight;
+            (cx < calibriPrintClip.left ||
+                cx + line.width > calibriPrintClip.right);
         double paintAdvance(ShapedGlyph glyph, _SheetLabelRun? style) {
           if (crossesPrinterEdge) {
             return _clippedCalibriAdvance(glyph.advance, size);
