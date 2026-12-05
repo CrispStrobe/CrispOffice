@@ -492,11 +492,19 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   tables. Surrounding paragraphs own their spacing, including around nested
   tables. The geometry test and the Zotero nested-table editor test cover
   three native save and reopen cycles without a position change.
-  The macOS visual references for the rich nested cell and the four authored
-  grid states reflect this layout and the native absence of undeclared borders.
-  The grid test still compares each scripted state against an independently
+  The reviewed macOS and Linux references for the rich nested cell and the four
+  authored grid states reflect this layout and the absence of undeclared
+  borders. The grid test compares each scripted state against an independently
   authored DOCX fixture through three direct and three isolate saves.
-  Linux visual references still need review.
+- The two selection colour variants now use the reviewed table positioning on
+  both hosts. All changed pixels fall within the table and subsequent text.
+  The geometry test checks the table against its adjacent paragraphs, and
+  the image tests retain exact pixel comparison.
+  [Linux visual reference provenance](../../packages/quds_office_editor/test/goldens/linux/provenance.json)
+- The selection fixture exports the same table contents and surrounding text
+  on one page in CrispOffice and LibreOffice Writer 26.8.2.2. Row height
+  still differs when the DOCX omits cell margins. Verify the Word defaults and
+  style inheritance before changing the imported fallback.
 - When two opposing cell edges coincide, the editor and PDF export draw the
   winning stroke once, above both cell fills. Direct border conflicts use
   weighted style and width, then style rank and color brightness. DOCX retains
