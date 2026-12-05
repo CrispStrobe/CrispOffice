@@ -6179,15 +6179,21 @@ abstract final class OfficePdfExport {
                           ? 0
                           : '\n'.allMatches(textWithLineFeeds).length *
                                 lineFeedPaintAdvance);
+                  final centeredFranklinOverhang =
+                      align == _TextAlign.center &&
+                      shown.number == null &&
+                      stored.type != SmlCellType.error &&
+                      nativePlain &&
+                      usesFranklinBoldSpacing(family, stored.fontBold);
                   var inkRight = cellRight;
                   if (!splitLabel &&
                       !rtl &&
                       merge == null &&
-                      align == _TextAlign.right &&
+                      (align == _TextAlign.right || centeredFranklinOverhang) &&
                       runX + paintedWidth > cellRight &&
                       paintedWidth > width) {
                     // Keep the additional ink clear of the next cell's text.
-                    // Estimate the leading blank only for plain numbers.
+                    // Measure the leading blank on adjacent plain labels.
                     final next = sheet.rows[r]?.cells[c + 1];
                     if (c < lastCol &&
                         sheet.mergeAt(c + 1, r) == null &&
@@ -6219,6 +6225,38 @@ abstract final class OfficePdfExport {
                             ) -
                             indentation(next) * scale -
                             2 * next.fontSize * scale;
+                      } else if (centeredFranklinOverhang &&
+                          next != null &&
+                          neighbor != null &&
+                          neighbor.number == null &&
+                          next.richString == null &&
+                          next.horizontalAlign == SmlHAlign.center &&
+                          nativeInlineLabel(next, neighbor.text)) {
+                        final nextSize = next.fontSize * scale;
+                        final run = plainLabelRun(
+                          next,
+                          neighbor.text,
+                          nextSize,
+                          neighbor.color,
+                        );
+                        final width = worksheetRunWidth(run, scale);
+                        final alignmentWidth = centeredPrintWidth(
+                          next,
+                          run,
+                          scale,
+                          width,
+                        );
+                        final insets = textFormatInsets(next, nextSize, scale);
+                        freeEnd =
+                            nextLeft +
+                            math.max(
+                              0,
+                              (colWAt(c + 1) -
+                                      alignmentWidth +
+                                      insets.leading -
+                                      insets.trailing) /
+                                  2,
+                            );
                       }
                       inkRight = math.max(
                         cellRight,
@@ -6248,12 +6286,35 @@ abstract final class OfficePdfExport {
                       usesAptosPrintAdvances &&
                       stored.fontSize == 12 &&
                       runX + paintedWidth > inkRight;
+                  var rightLabelFirstCol = c;
+                  if (authoredRows &&
+                      !rtl &&
+                      merge == null &&
+                      !splitLabel &&
+                      align == _TextAlign.right &&
+                      shown.number == null &&
+                      stored.type != SmlCellType.error &&
+                      runX < cellLeft) {
+                    // A right-aligned label keeps its original alignment
+                    // while its leading characters spill into blank cells.
+                    final fill = cellFill(c, r, stored);
+                    while (rightLabelFirstCol > firstCol &&
+                        runX < colX(rightLabelFirstCol) + cellInset &&
+                        !blocksOverflow(rightLabelFirstCol - 1, r, fill)) {
+                      (overflowBoundaries[r] ??= {}).add(rightLabelFirstCol);
+                      rightLabelFirstCol--;
+                    }
+                  }
                   // A clipped centered label paints to the cell's leading
                   // boundary, which cannot extend beyond the print band.
-                  final inkLeft =
-                      (clippedCenteredArialLabel ||
-                              nativeCenteredCalibriCell) &&
-                          runX < cellLeft
+                  final inkLeft = rightLabelFirstCol < c
+                      ? math.max(
+                          printedLeft,
+                          colX(rightLabelFirstCol) + cellInset,
+                        )
+                      : (clippedCenteredArialLabel ||
+                                nativeCenteredCalibriCell) &&
+                            runX < cellLeft
                       ? math.min(
                           cellLeft,
                           math.max(printedLeft, cellLeft - cellInset),
@@ -7417,7 +7478,10 @@ abstract final class OfficePdfExport {
                 edgeLabels.add(paintLabel);
               } else if (textSpan > spanW ||
                   centeredSpill ||
-                  (align == _TextAlign.right &&
+                  ((align == _TextAlign.right ||
+                          align == _TextAlign.center &&
+                              shown.number == null &&
+                              !wrap) &&
                       usesFranklinBoldSpacing(family, stored.fontBold))) {
                 overflowingLabels.add(paintLabel);
               } else {

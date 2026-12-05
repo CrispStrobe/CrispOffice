@@ -9478,6 +9478,36 @@ void main() {
     },
   );
 
+  test('right-aligned print labels spill left without moving their anchor', () {
+    const label = 'A right-aligned worksheet heading';
+    final sheet = SmlWorksheet(name: 'Spill', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:D1')
+      ..setColumnWidth(0, 130)
+      ..setColumnWidth(1, 100)
+      ..setColumnWidth(2, 70)
+      ..setColumnWidth(3, 70);
+    sheet.cellA1('D1')
+      ..value = label
+      ..horizontalAlign = SmlHAlign.right;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    PdfDisplayList printPage() =>
+        PdfFile.open(OfficePrint.workbook(book, font: font)).displayList(0);
+    final freePage = printPage();
+    expect(freePage.plainText, contains(label));
+
+    book.firstSheet.cellA1('C1').value = 'Stop';
+    final blockedPage = printPage();
+    expect(blockedPage.plainText, contains('Stop'));
+    expect(blockedPage.plainText, isNot(contains(label)));
+    final freeLastGlyph = freePage.ops.whereType<PdfDrawText>().last;
+    final blockedLastGlyph = blockedPage.ops.whereType<PdfDrawText>().last;
+    expect(blockedLastGlyph.text, freeLastGlyph.text);
+    expect(blockedLastGlyph.x, closeTo(freeLastGlyph.x, .001));
+  });
+
   test('a printed overflowing label hides the border it crosses', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -10673,6 +10703,60 @@ void main() {
       expect(mixed[2] - mixed.first, closeTo(9, 0.01));
       expect(mixed.last - mixed.first, closeTo(4 * 8, 0.01));
       expect(centered[2] - centered.first, closeTo(9, 0.01));
+
+      final labels = SmlWorksheet(name: 'Labels', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1:B1')
+        ..setColumnWidth(0, 40)
+        ..setColumnWidth(1, 120);
+      labels.cellA1('A1')
+        ..value = '1234.'
+        ..styleIndex = 2
+        ..horizontalAlign = SmlHAlign.center
+        ..fontSize = 15
+        ..fontBold = true;
+      final neighbor = labels.cellA1('B1')
+        ..value = 'Next'
+        ..horizontalAlign = SmlHAlign.center;
+      PdfDisplayList printLabels() => PdfFile.open(
+        OfficePrint.workbook(
+          SheetDeserializer().readBytes(
+            SheetSerializer().writeBytes(
+              SmlWorkbook(sheets: [labels], styles: styles),
+            ),
+          ),
+          fonts: OfficeFontSet(
+            primary: face,
+            faces: [OfficeFontFace(family: family, font: face)],
+          ),
+        ),
+      ).displayList(0);
+      double firstLabelClipRight(PdfDisplayList page) {
+        final clips = page.ops.whereType<PdfClipPath>().toList()
+          ..sort((a, b) => a.points.first.x.compareTo(b.points.first.x));
+        return clips.first.points[1].x;
+      }
+
+      final freePage = printLabels();
+      expect(
+        freePage.ops.whereType<PdfDrawText>().any((glyph) => glyph.text == '.'),
+        isTrue,
+      );
+      neighbor.horizontalAlign = SmlHAlign.left;
+      final blockedPage = printLabels();
+      expect(
+        firstLabelClipRight(freePage),
+        greaterThan(firstLabelClipRight(blockedPage)),
+        reason: [freePage, blockedPage]
+            .map(
+              (page) => page.ops
+                  .whereType<PdfClipPath>()
+                  .map((path) => path.points.map((point) => point.x).toList())
+                  .toList(),
+            )
+            .toList()
+            .toString(),
+      );
     },
   );
 
