@@ -560,6 +560,7 @@ class OfficeChartLegend {
     double keyWidth = 14,
     bool spreadsheetBottom = false,
     double singleRowGap = 0,
+    double singleRowGutter = 0,
   }) {
     fontSize = size;
     if (labels.isEmpty || width <= keyWidth || maxHeight <= 0) return;
@@ -610,7 +611,7 @@ class OfficeChartLegend {
             singleRowGap,
             math.max(0.0, (spareWidth - 2) / (columns + 1)),
           )
-        : singleRowGap * (columns - 1) <= spareWidth
+        : singleRowGap * (columns - 1) + 2 * singleRowGutter <= spareWidth
         ? singleRowGap
         : 0.0;
     final offsets = <double>[
@@ -1090,6 +1091,7 @@ class OfficeLineLegendLayout {
     ChartTextMeasure? measure,
   }) : worksheet = chart.usesWorksheetLayout(display),
        size = display.legendSize ?? 8 {
+    final keyWidth = worksheet ? size * 3.76 : 22.0;
     grid = OfficeChartLegend(
       display.showLegend
           ? chart.series.map((series) => series.name).toList()
@@ -1099,8 +1101,11 @@ class OfficeLineLegendLayout {
       size: size,
       family: display.legendFamily,
       measure: measure,
-      keyWidth: worksheet ? size * 3.76 : 22,
+      keyWidth: keyWidth,
       singleRowGap: worksheet ? size * .933 : 0,
+      // Worksheet line legends use the extra spacing when a key slot
+      // still fits at each end of the row.
+      singleRowGutter: worksheet ? keyWidth : 0,
     );
     // The title above a bottom legend stays with that legend as category
     // labels move between the bottom of the plot and the zero crossing.

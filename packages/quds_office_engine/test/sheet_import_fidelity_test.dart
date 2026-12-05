@@ -312,7 +312,7 @@ void main() {
         final narrowLegend = OfficeLineLegendLayout(
           line,
           visual.chart.copy()..legendSize = 10,
-          width: 145,
+          width: 200,
           height: 230,
           measure: (_, _, _, _) => 20,
         );
