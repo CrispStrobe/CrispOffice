@@ -3492,8 +3492,9 @@ class WordEditorController extends OfficeController {
     }
     for (final section in document.sections) {
       final index = section.blocks.indexOf(table);
-      if (index >= 0)
+      if (index >= 0) {
         return (section: section, blocks: section.blocks, index: index);
+      }
     }
     return null;
   }
