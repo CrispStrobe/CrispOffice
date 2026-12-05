@@ -545,7 +545,7 @@ class PdfDocument {
       objects.add(
         _PdfObj(
           pageIds[i],
-          '<</Type /Page/Parent $pagesId 0 R/MediaBox [0 0 ${_n(page.width)} ${_n(page.height)}]'
+          '<</Type /Page/Parent $pagesId 0 R/MediaBox [0 0 ${_n(page.width, precision: 4)} ${_n(page.height, precision: 4)}]'
           '/Contents ${contentIds[i]} 0 R/Resources <</Font <<$fonts>>$xoRes'
           '$gsRes/ProcSet [/PDF /Text /ImageC]>>$annots>>',
         ),
@@ -701,8 +701,13 @@ class PdfDocument {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
 
-  static String _n(double v) =>
-      v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(3);
+  static String _n(double v, {int precision = 3}) {
+    if (v == v.roundToDouble()) return '${v.round()}';
+    final value = v.toStringAsFixed(precision);
+    return precision > 3 && value.endsWith('0')
+        ? value.substring(0, value.length - 1)
+        : value;
+  }
 
   String? _pageLabelTree() {
     if (!pages.any((page) => page.label != null)) return null;

@@ -399,6 +399,8 @@ abstract final class OfficePdfVisuals {
     final cy = y + layout.cy;
     final radius = layout.radius;
     final worksheet = visual.chart.spreadsheetPieLayout;
+    // Keep adjoining slice edges on the same subpoint coordinates.
+    final pathPrecision = worksheet ? 5 : 3;
     // The title painter can leave a text object open. The slices are paths.
     canvas.endText();
     for (final slice in layout.slices) {
@@ -407,7 +409,7 @@ abstract final class OfficePdfVisuals {
       final startX = cx + radius * math.cos(slice.start);
       final startY = cy + radius * math.sin(slice.start);
       if (worksheet) {
-        canvas.moveTo(startX, startY);
+        canvas.moveTo(startX, startY, precision: pathPrecision);
       } else {
         canvas.moveTo(cx, cy);
         canvas.lineTo(startX, startY);
@@ -431,9 +433,10 @@ abstract final class OfficePdfVisuals {
           cy + radius * (ey - t * ex),
           cx + radius * ex,
           cy + radius * ey,
+          precision: pathPrecision,
         );
       }
-      if (worksheet) canvas.lineTo(cx, cy);
+      if (worksheet) canvas.lineTo(cx, cy, precision: pathPrecision);
       canvas.closePath();
       canvas.fill();
     }

@@ -821,10 +821,12 @@ void main() {
       chart: ChartDisplay(spreadsheetPieLayout: true),
       points: OfficeVisual.sampleSeries(),
     );
-    expect(
-      chartOrigin.firstMatch(pageContent(printChart()))?.group(0),
-      lineOrigin,
-    );
+    final pieOrigin = chartOrigin
+        .firstMatch(pageContent(printChart()))![0]!
+        .split(' ');
+    expect(pieOrigin[4], lineOrigin.split(' ')[4]);
+    expect(double.parse(pieOrigin[5]), closeTo(originY, .0005));
+    expect(double.parse(pieOrigin[5]), closeTo(58.3178, .000005));
   });
 
   test('automatic fit includes visible unwrapped text past the last cell', () {
@@ -2207,8 +2209,8 @@ void main() {
         ),
       );
       expect(combined.pageCount, 2);
-      expect(combined.pageAt(0).width, closeTo(595.276, 0.01));
-      expect(combined.pageAt(0).height, closeTo(841.890, 0.01));
+      expect(combined.pageAt(0).width, closeTo(210 * 72 / 25.4, .00005));
+      expect(combined.pageAt(0).height, closeTo(297 * 72 / 25.4, .00005));
       expect(combined.pageAt(1).width, combined.pageAt(0).height);
       expect(combined.pageAt(1).height, combined.pageAt(0).width);
       expect(isolated.pageCount, 1);
@@ -4660,6 +4662,10 @@ void main() {
       expect(
         curve.allMatches(content.replaceAll(textObjects, '')),
         hasLength(curve.allMatches(content).length),
+      );
+      expect(
+        content,
+        matches(RegExp(r'^[-\d. ]+\.\d{5} [-\d. ]+ c$', multiLine: true)),
       );
       final page = PdfFile.open(bytes).displayList(0);
       expect(page.plainText, contains('Market share'));
@@ -8665,7 +8671,7 @@ void main() {
       ..setColumnWidth(0, 900);
     final oversized = _inflated(OfficePrint.workbook(book)).join();
     expect(oversized, matches(r'51 0 536 [\d.]+ re\nW n'));
-    expect(oversized, matches(r'51 [\d.]+ 544\.274 1 re\nf'));
+    expect(oversized, matches(r'51 [\d.]+ 544\.276 1 re\nf'));
   });
 
   test('native Medium 2 table prints banding and honors cell shading', () {

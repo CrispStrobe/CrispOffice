@@ -752,9 +752,9 @@ class OfficePieLayout {
         // A title that overlays the plot does not consume title height.
         // Excel still leaves a top margin proportional to the legend font.
         top = chart.titleOverlay != false && titleLines.isNotEmpty
-            ? legendSize * 1.2571
+            ? legendSize * (44 / 35)
             : titleSize * titleLines.length + legendSize * 2.5545;
-        bottom = legendY - legendSize * 1.107;
+        bottom = legendY - legendSize * (31 / 28);
         plotFill = .4375;
         plotPadding = 0;
       } else if (above) {

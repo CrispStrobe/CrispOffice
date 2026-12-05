@@ -7505,7 +7505,16 @@ abstract final class OfficePdfExport {
               clipRight - clipLeft,
               clipBottom - clipTop,
             );
-            sink.canvas.translateScale(x, y, scale);
+            sink.canvas.translateScale(
+              x,
+              y,
+              scale,
+              precision:
+                  drawing.visual.kind == OfficeVisualKind.chartPie &&
+                      drawing.visual.chart.spreadsheetPieLayout
+                  ? 5
+                  : 3,
+            );
             OfficePdfVisuals.paint(
               sink.canvas,
               0,

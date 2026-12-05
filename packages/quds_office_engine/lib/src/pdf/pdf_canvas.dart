@@ -9,7 +9,7 @@ class PdfCanvas {
   /// PdfCanvas API.
   PdfCanvas(this.pageWidth, this.pageHeight) {
     // Map top-left document space to PDF bottom-left via 1 0 0 -1 0 H cm.
-    _buf.writeln('1 0 0 -1 0 ${_n(pageHeight)} cm');
+    _buf.writeln('1 0 0 -1 0 ${_n(pageHeight, precision: 4)} cm');
   }
 
   /// pageWidth API.
@@ -128,10 +128,14 @@ class PdfCanvas {
   }
 
   /// moveTo API.
-  void moveTo(double x, double y) => _buf.writeln('${_n(x)} ${_n(y)} m');
+  void moveTo(double x, double y, {int precision = 3}) => _buf.writeln(
+    '${_n(x, precision: precision)} ${_n(y, precision: precision)} m',
+  );
 
   /// lineTo API.
-  void lineTo(double x, double y) => _buf.writeln('${_n(x)} ${_n(y)} l');
+  void lineTo(double x, double y, {int precision = 3}) => _buf.writeln(
+    '${_n(x, precision: precision)} ${_n(y, precision: precision)} l',
+  );
 
   /// curveTo API.
   void curveTo(
@@ -140,11 +144,12 @@ class PdfCanvas {
     double x2,
     double y2,
     double x3,
-    double y3,
-
-    /// writeln API.
-  ) => _buf.writeln(
-    '${_n(x1)} ${_n(y1)} ${_n(x2)} ${_n(y2)} ${_n(x3)} ${_n(y3)} c',
+    double y3, {
+    int precision = 3,
+  }) => _buf.writeln(
+    '${_n(x1, precision: precision)} ${_n(y1, precision: precision)} '
+    '${_n(x2, precision: precision)} ${_n(y2, precision: precision)} '
+    '${_n(x3, precision: precision)} ${_n(y3, precision: precision)} c',
   );
 
   /// rect API.
@@ -215,9 +220,12 @@ class PdfCanvas {
   }
 
   /// translateScale API.
-  void translateScale(double x, double y, double scale) {
+  void translateScale(double x, double y, double scale, {int precision = 3}) {
     endText();
-    _buf.writeln('${_n(scale)} 0 0 ${_n(scale)} ${_n(x)} ${_n(y)} cm');
+    final factor = _n(scale, precision: precision);
+    _buf.writeln(
+      '$factor 0 0 $factor ${_n(x, precision: precision)} ${_n(y, precision: precision)} cm',
+    );
   }
 
   /// Shift subsequent drawing by ([dx], [dy]) in the current user space.

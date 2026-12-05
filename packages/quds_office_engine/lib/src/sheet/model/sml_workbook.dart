@@ -478,12 +478,15 @@ enum SmlPageOrientation { portrait, landscape }
 
 /// Worksheet print page setup retained across ODS and XLSX round-trips.
 class SmlPageSetup {
+  static const _a4WidthIn = 210 / 25.4;
+  static const _a4HeightIn = 297 / 25.4;
+
   /// SmlPageSetup API.
   SmlPageSetup({
     this.orientation = SmlPageOrientation.portrait,
     this.paperSize = 9,
-    this.paperWidthIn = 8.2677,
-    this.paperHeightIn = 11.6929,
+    this.paperWidthIn = _a4WidthIn,
+    this.paperHeightIn = _a4HeightIn,
     this.marginLeftIn = 0.7874,
     this.marginRightIn = 0.7874,
     this.marginTopIn = 0.7874,
@@ -605,7 +608,7 @@ class SmlPageSetup {
       3 => (11.0, 17.0),
       5 => (8.5, 14.0),
       8 => (11.69, 16.54),
-      9 => (8.2677, 11.6929),
+      9 => (_a4WidthIn, _a4HeightIn),
       11 => (5.83, 8.27),
       12 => (9.84, 13.9),
       13 => (6.93, 9.84),
