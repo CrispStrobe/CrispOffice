@@ -504,8 +504,11 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
 - DOCX imports asymmetric physical cell margins from a named style, its
   parent style or the document's default table style when the table omits
   its own margin declaration. Unrelated saves keep the margins in the style.
-  Applying a different table style saves the existing margins as direct
-  properties so the table retains its geometry.
+  Partial declarations override only their authored edges. A missing edge
+  inherits from the lower-priority style or uses the native default when
+  a supported margin declaration supplies other edges. Explicit zero clears
+  that edge's padding. Applying a different table style saves the existing
+  margins as direct properties so the table retains its geometry.
   [Table cell margin defaults](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1)
 - LibreOffice Writer 26.8.2.2 rendered the inherited named-style fixture with
   the same row heights as the equivalent direct declaration. It used the

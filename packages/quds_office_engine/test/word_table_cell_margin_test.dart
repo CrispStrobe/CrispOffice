@@ -276,14 +276,13 @@ void main() {
       expect(_table(_reopen(direct)).properties.cellMargin, 2);
     });
 
-    test('unsupported child margins block a guessed parent uniform value', () {
+    test('an opaque child declaration blocks a guessed parent margin', () {
       final styles =
-          '$parent${_style('Child', basedOn: '<w:basedOn w:val="Parent"/>', properties: '<w:tblCellMar><w:top w:w="0" w:type="dxa"/></w:tblCellMar>')}';
+          '$parent${_style('Child', basedOn: '<w:basedOn w:val="Parent"/>', properties: '<w:tblCellMar><x:top w:w="0" w:type="dxa"/></w:tblCellMar>')}';
       final document = _import('<w:tblStyle w:val="Child"/>', styles: styles);
       final sourceStyles = _stylesXml(document);
-      expect(_table(document).properties.cellMargin, 4);
       final reopened = _reopen(document);
-      expect(_table(reopened).properties.cellMargin, 4);
+      expect(_table(reopened).properties.cellInsets.vertical, 8);
       expect(_directMargins(reopened), isEmpty);
       expect(_stylesXml(reopened), sourceStyles);
     });
@@ -310,6 +309,57 @@ void main() {
       final padding = _table(document).properties.cellInsets;
       return (padding.left, padding.top, padding.right, padding.bottom);
     }
+
+    test('each edge inherits through the parent, child and direct table', () {
+      const explicitBottom =
+          '<w:tblCellMar><w:bottom w:w="0" w:type="dxa"/></w:tblCellMar>';
+      var document = _import(
+        '<w:tblStyle w:val="Child"/>$explicitBottom',
+        styles:
+            '${_style('Parent', properties: asymmetric)}'
+            '${_style('Child', basedOn: '<w:basedOn w:val="Parent"/>', properties: '<w:tblCellMar><w:top w:w="60" w:type="dxa"/></w:tblCellMar>')}',
+      );
+      final sourceStyles = _stylesXml(document);
+      final sourceMargins = _marginXml(document);
+      for (var cycle = 0; cycle <= 3; cycle++) {
+        expect(insets(document), (5.4, 3, 7.2, 0));
+        final page = WordLayoutEngine(font: null).layout(document).pages.single;
+        expect(page.lines.single.y - page.frames.single.y, closeTo(3, .001));
+        expect(
+          page.frames.single.height - page.lines.single.height,
+          closeTo(3, .001),
+        );
+        expect(_marginXml(document), sourceMargins);
+        expect(_stylesXml(document), sourceStyles);
+        if (cycle < 3) document = _reopen(document);
+      }
+      final reader = WordDeserializer();
+      final table = _table(document);
+      const preset = WordTableStylePreset.ocean;
+      reader.editTableStructure(
+        document,
+        [table],
+        [table],
+        () => reader.setTableStylePreset(table, preset),
+        preset: preset,
+      );
+      expect(insets(document), (5.4, 3, 7.2, 0));
+      final reopened = _reopen(document);
+      expect(insets(reopened), (5.4, 3, 7.2, 0));
+      expect(_directMargins(reopened).single.childElements, hasLength(4));
+    });
+
+    test(
+      'a partial declaration fills unresolved physical edges with defaults',
+      () {
+        final document = _import(
+          '<w:tblCellMar><w:top w:w="60" w:type="dxa"/></w:tblCellMar>',
+        );
+        final reopened = _reopen(document);
+        expect(insets(reopened), (5.75, 3, 5.75, 0));
+        expect(_marginXml(reopened), _marginXml(document));
+      },
+    );
 
     for (final named in [false, true]) {
       test(
@@ -398,11 +448,6 @@ void main() {
   group('opaque source margin containers', () {
     final uniform = _margins('120');
     final invalid = <String, String>{
-      'asymmetric': uniform.replaceFirst('w:w="120"', 'w:w="0"'),
-      'incomplete': uniform.replaceFirst(
-        '<w:left w:w="120" w:type="dxa"/>',
-        '',
-      ),
       'duplicate edge': uniform.replaceFirst(
         '</w:tblCellMar>',
         '<w:left w:w="120" w:type="dxa"/></w:tblCellMar>',
