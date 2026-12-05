@@ -40,7 +40,7 @@ implementation and its evidence land.
 | T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Inserted and deleted rows and columns preserve omitted edges. Cell Layout formats rectangular selections. Copy, cut and paste use the logical cell grid. HTML clipboard interchange carries formatted cells across apps. Keyboard navigation reaches nested cells and keeps row insertion in the active table. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows, ODT row keep-together exchange and whole-table keep-together are implemented. Wrapped rows can continue through the remaining space and keep their merged cell owners. Refine nested and multi-column continuations. Rectangular selection, clipboard, and cell formatting work across pages. Native DOCX row links and ODT table properties carry keep-together between editors. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
-| L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography, soft line break rendering and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
+| L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing. Manual line breaks retain their paragraph and edit position through clipboard and native exchange | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
 | L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
 | L3 Objects and media | Inline pictures follow paragraph alignment. Square, Tight and Through offer side selection. Tight and Through trace the cropped bitmap and support manual point editing. Cropped, rotated and flipped contours follow the picture in layout and exported PDF files. The PDF editor and print preview preserve image rotation, reflection and skew. DOCX preserves the outline and, for CrispOffice-traced outlines, an optional image mask for recropping after reopen. Audit full anchoring, drawing and shapes, charts, text boxes, equations, embedded objects, SVG/vector, SmartArt and video behavior. | Gallery of inline and floating objects with overlaps, captions and accessibility labels. Include manual and traced concave outlines, asymmetric crop, rotation, custom text distances and left/right wrapping. |
 | R1 References and long documents | Audit navigator and outline editing, bookmarks and cross-references, fields and field update controls, captions, contents and figures/tables lists, alphabetical and custom indexes, bibliography, note placement/numbering and endnote separators | Dissertation with chapter reorder, updated refs, separate bibliographies and notes |
@@ -65,6 +65,21 @@ available to validate edited fixtures and PDF layout independently. Record app
 versions and tested formats with the relevant item. Preserve unsupported
 native document structures when they can be retained safely and identify
 downgrades explicitly.
+
+### L1 manual line breaks
+
+- Writer uses one editable newline for Shift+Enter, pasted HTML and RTF
+  line breaks, and imported DOCX and ODT line breaks. Leading, repeated and
+  trailing breaks retain their empty lines and caret positions in body
+  paragraphs and table cells. HTML table clipboard export writes explicit
+  line breaks and keeps the surrounding run formatting.
+- Editor tests exercise Shift+Enter, ordinary Enter, Backspace, undo, redo
+  and clicking between consecutive breaks. Engine tests cover DOCX and ODT
+  save and reopen and existing page and column break behavior.
+- LibreOffice Writer 26.8.2.2 rendered the DOCX and ODT fixtures on one page
+  with the same line order as CrispOffice PDF export. The gap across an
+  empty line measured 29.0 pt in LibreOffice and 29.1 pt in CrispOffice,
+  in both the body and the table cell.
 
 ### L2 standalone page breaks
 
