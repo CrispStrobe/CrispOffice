@@ -351,13 +351,16 @@ abstract final class OfficePdfExport {
     }
     final normalFont = book.styles?.normalFont;
     final normalDigitPoints = _normalDigitWidthPoints(normalFont, set);
-    // Fira Sans 11's maximum digit advance rounds to six print points.
-    // Keep this known print metric when the authored face is unavailable.
+    // These Normal faces have a six-point print digit at 11 pt. Preserve
+    // the column projection when the authored face is unavailable.
     final printDigitPoints =
         normalDigitPoints?.round() ??
         switch (normalFont) {
           SmlNormalFont(family: final family, sizePoints: 11)
-              when family.trim().toLowerCase() == 'fira sans' =>
+              when const {
+                'carlito',
+                'fira sans',
+              }.contains(family.trim().toLowerCase()) =>
             6,
           _ => null,
         };

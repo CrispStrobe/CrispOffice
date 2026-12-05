@@ -2465,7 +2465,7 @@ void main() {
     expect(_pageCount(OfficePrint.workbook(book, font: normal)), 1);
   });
 
-  test('missing Fira Sans 11 retains native Normal print column widths', () {
+  test('missing Fira Sans or Carlito retains 11 pt Normal print columns', () {
     SmlWorkbook bookWithNormal(String family) {
       final source = OpcPackage.openBytes(
         File(
@@ -2492,6 +2492,7 @@ void main() {
     final sheet = book.firstSheet;
     final viewerWidth = sheet.columnWidth(0);
     expect(_pageCount(OfficePrint.workbook(book)), 2);
+    expect(_pageCount(OfficePrint.workbook(bookWithNormal('Carlito'))), 2);
     expect(_pageCount(OfficePrint.workbook(bookWithNormal('Unavailable'))), 1);
     expect(sheet.columnWidth(0), viewerWidth);
     expect(sheet.exportColumnWidth(0), 37.9140625);
