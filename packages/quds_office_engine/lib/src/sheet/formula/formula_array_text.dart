@@ -28,10 +28,17 @@ Object? _catchFormulaErrors(
   FormulaContext ctx, {
   required bool onlyNa,
 }) {
-  final value = args.firstOrNull?.eval(ctx);
+  var value = args.firstOrNull?.eval(ctx);
   // An unsupported expression must retain its authored Excel cache.
   final unsupported = FormulaErrorValue.unsupportedIn(value);
   if (unsupported != null) return unsupported;
+  if (onlyNa && value is FormulaSpill) {
+    if (ctx.legacyScalarIfNa) {
+      value = value.rows.firstOrNull?.firstOrNull;
+    } else {
+      ctx.evaluatedArrayIfNa = true;
+    }
+  }
 
   bool catches(Object? value) =>
       value is FormulaErrorValue && (!onlyNa || value.code == '#N/A');

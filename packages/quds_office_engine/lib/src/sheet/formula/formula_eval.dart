@@ -773,6 +773,10 @@ Object? evaluateFormula(String source, FormulaContext ctx) =>
 /// Evaluates with explicit error provenance for a persisted scalar cache.
 Object? evaluateFormulaForCache(String source, FormulaContext ctx) =>
     ctx.withErrorTypes(() {
+      final origin = ctx.sheet.cellOrNull(ctx.origin);
+      ctx.legacyScalarIfNa =
+          origin?.excelIfNaMode == (formula: source, scalar: true);
+      ctx.evaluatedArrayIfNa = false;
       try {
         final formula = parseFormula(source);
         final result = formula.eval(ctx);
@@ -837,11 +841,17 @@ class FormulaEvaluator {
   ) {
     final String trimmed = text.trim();
     if (trimmed.startsWith('=')) {
-      final Object? result = evaluateFormulaForCache(
-        trimmed,
-        FormulaContext(workbook: book, sheet: sheet, origin: cell.ref),
+      cell.excelIfNaMode = null;
+      final context = FormulaContext(
+        workbook: book,
+        sheet: sheet,
+        origin: cell.ref,
       );
+      final Object? result = evaluateFormulaForCache(trimmed, context);
       cell.formula = trimmed;
+      if (context.evaluatedArrayIfNa) {
+        cell.excelIfNaMode = (formula: trimmed, scalar: false);
+      }
       final placement = FormulaSpillPlacement(sheet);
       final scalar = placement.stage(cell.ref, result);
       placement.writeChildren(cell);

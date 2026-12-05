@@ -68,6 +68,7 @@ class FormulaDepGraph {
       for (final sheet in workbook.sheets) sheet: FormulaSpillPlacement(sheet),
     };
     final arrays = <String, FormulaSpill>{};
+    final arrayIfNa = <String>{};
 
     late Object? Function(SmlWorksheet, SmlCellRef) evaluateCell;
 
@@ -107,19 +108,20 @@ class FormulaDepGraph {
       path.add(key);
       Object? result;
       try {
-        result = _unmodeledDependencies.contains(key)
-            ? _unmodeledResult(cell)
-            : evaluateFormulaForCache(
-                cell.formula!,
-                FormulaContext(
-                  workbook: workbook,
-                  sheet: sheet,
-                  origin: ref,
-                  resolveCell: evaluateCell,
-                  resolveSpill: spillAt,
-                  budget: runBudget,
-                ),
-              );
+        if (_unmodeledDependencies.contains(key)) {
+          result = _unmodeledResult(cell);
+        } else {
+          final context = FormulaContext(
+            workbook: workbook,
+            sheet: sheet,
+            origin: ref,
+            resolveCell: evaluateCell,
+            resolveSpill: spillAt,
+            budget: runBudget,
+          );
+          result = evaluateFormulaForCache(cell.formula!, context);
+          if (context.evaluatedArrayIfNa) arrayIfNa.add(key);
+        }
         result = FormulaErrorValue.unsupportedIn(result) ?? result;
         // An IFERROR inside a cycle cannot turn a participant's recursion
         // error into a plausible value. A non-cyclic dependent may handle it.
@@ -168,6 +170,9 @@ class FormulaDepGraph {
         continue;
       }
       placements[sheet]!.writeChildren(cell);
+      if (arrayIfNa.contains(key)) {
+        cell.excelIfNaMode = (formula: cell.formula!, scalar: false);
+      }
       cell.value = FormulaErrorValue.unwrap(result);
       cell.type = result is FormulaErrorValue
           ? SmlCellType.error

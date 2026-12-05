@@ -148,12 +148,19 @@ final _intrinsicDynamicFormula = RegExp(
   caseSensitive: false,
 );
 
+final _ifNaCall = RegExp(
+  r'(?:^|[^A-Z0-9._])(?:_xlfn\.)?IFNA\s*\(',
+  caseSensitive: false,
+);
+
 SmlRange? _dynamicRange(SmlCell cell) {
   final formula = cell.formula;
   if (formula == null || formula.isEmpty) return null;
   if (cell.currentSpillRange case final range?) return range;
   if (_intrinsicDynamicFormula.hasMatch(formula) ||
-      cell.blockedSpillSize != null) {
+      cell.blockedSpillSize != null ||
+      (cell.excelIfNaMode == (formula: formula, scalar: false) &&
+          cell.importedSingleCellArray?.formula != formula)) {
     return SmlRange(cell.ref, cell.ref);
   }
   return null;

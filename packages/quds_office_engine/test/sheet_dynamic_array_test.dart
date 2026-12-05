@@ -33,6 +33,44 @@ void main() {
     expect(sheet.cellA1('E2').spillAnchor?.a1, 'D1');
   });
 
+  test('XLSX preserves scalar and array IFNA evaluation inside TEXTJOIN', () {
+    const formula =
+        'TEXTJOIN("|",FALSE,IFNA(MAP({1,2},{10,20,30},'
+        'LAMBDA(xx,yy,xx+yy)),"NA"))';
+    final workbook = SmlWorkbook();
+    workbook.firstSheet.cellA1('A1').formula = formula;
+
+    final bytes = SheetSerializer().writeBytes(workbook);
+    final native = OpcPackage.openBytes(bytes);
+    final part = native.getPart('/xl/worksheets/sheet1.xml')!;
+    final xml = part.readText();
+    expect(xml, contains('cm="1"'));
+    expect(xml, contains('<f t="array" ref="A1">'));
+
+    final arrayWorkbook = SheetDeserializer().readBytes(bytes);
+    FormulaDepGraph(arrayWorkbook).recalculate();
+    expect(arrayWorkbook.firstSheet.cellA1('A1').value, '11|22|NA');
+
+    part.writeText(
+      xml
+          .replaceFirst(' cm="1"', '')
+          .replaceFirst('<f t="array" ref="A1">', '<f>'),
+    );
+    final scalarWorkbook = SheetDeserializer().read(native);
+    FormulaDepGraph(scalarWorkbook).recalculate();
+    final scalarBytes = SheetSerializer().writeBytes(scalarWorkbook);
+    final reopened = SheetDeserializer().readBytes(scalarBytes);
+    final sheet = reopened.firstSheet;
+    expect(sheet.cellA1('A1').value, '11');
+    FormulaEvaluator.applyInput(
+      reopened,
+      sheet,
+      sheet.cellA1('A1'),
+      '=$formula',
+    );
+    expect(sheet.cellA1('A1').value, '11|22|NA');
+  });
+
   late SmlWorkbook book;
   late SmlWorksheet sheet;
   late FormulaContext context;

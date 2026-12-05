@@ -270,6 +270,9 @@ class SmlCell {
   /// formula API.
   String? formula;
 
+  /// Excel evaluation mode for an IFNA formula, valid while its text matches.
+  ({String formula, bool scalar})? excelIfNaMode;
+
   /// Metadata retained for an imported array formula occupying one cell.
   ({
     String formula,

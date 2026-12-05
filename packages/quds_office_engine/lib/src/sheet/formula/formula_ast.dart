@@ -220,6 +220,12 @@ class FormulaContext {
   Object? finiteScalar(Object? value) =>
       value is num && !value.isFinite ? error('#NUM!') : value;
 
+  /// Excel used scalar evaluation for unmarked imported IFNA formulas.
+  bool legacyScalarIfNa = false;
+
+  /// A scalar result can still require array evaluation of a nested IFNA.
+  bool evaluatedArrayIfNa = false;
+
   /// Depth shared by calls within a formula evaluation.
   int lambdaDepth = 0;
 

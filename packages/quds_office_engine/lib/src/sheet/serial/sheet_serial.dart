@@ -1326,6 +1326,11 @@ class SheetDeserializer {
           }
           if (formula != null && formula.isNotEmpty) {
             current.formula = formula;
+            if (formulaKind != 'array' &&
+                !dynamicMetadata.contains(cellMetadataIndex) &&
+                _ifNaCall.hasMatch(formula)) {
+              current.excelIfNaMode = (formula: formula, scalar: true);
+            }
             if (dynamicMetadata.contains(cellMetadataIndex)) {
               final range =
                   _nativeFormulaRange(arrayRange, current.ref) ??
