@@ -303,6 +303,29 @@ class _ClipboardBody {
   }
 
   Future<WmlTable> _table(WmlTable source, int depth) async {
+    final inherited = source.properties.cellInsets;
+    final rtl = source.properties.rightToLeft;
+    final defaultMargin = source.properties.cellMargin;
+    // The portable fragment keeps resolved geometry as cell formatting.
+    WmlCellPadding? portablePadding(WmlTableRow row, WmlTableCell cell) {
+      final padding = cell.resolveInsets(
+        row.resolveCellInsets(inherited, rightToLeft: rtl),
+      );
+      final portable = (
+        left: padding.left == defaultMargin ? null : padding.left,
+        top: padding.top == defaultMargin ? null : padding.top,
+        right: padding.right == defaultMargin ? null : padding.right,
+        bottom: padding.bottom == defaultMargin ? null : padding.bottom,
+      );
+      if (portable.left == null &&
+          portable.top == null &&
+          portable.right == null &&
+          portable.bottom == null) {
+        return null;
+      }
+      return portable;
+    }
+
     return WmlTable(
       grid: List.of(source.grid),
       properties: source.properties.copy()
@@ -330,6 +353,7 @@ class _ClipboardBody {
                   vMerge: cell.vMerge,
                   width: cell.width,
                   fillColor: cell.fillColor,
+                  padding: portablePadding(row, cell),
                   borderTop: cell.borderTop,
                   borderBottom: cell.borderBottom,
                   borderLeft: cell.borderLeft,

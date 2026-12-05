@@ -675,6 +675,9 @@ class WmlTableCell {
   }
 }
 
+/// Native row padding with the original DOCX declarations.
+typedef WmlRowCellMargins = ({String xml, Map<String, double>? edges});
+
 /// Class WmlTableRow.
 class WmlTableRow {
   /// WmlTableRow API.
@@ -686,6 +689,7 @@ class WmlTableRow {
     this.heightIsExact = false,
     this.cellSpacingTwips,
     this.tableSpacingExceptionTwips,
+    this.tableMarginException,
     this.gridBefore = 0,
     this.gridAfter = 0,
   }) : cells = cells ?? <WmlTableCell>[];
@@ -711,6 +715,23 @@ class WmlTableRow {
 
   /// Row-specific table property exception, below the direct row override.
   int? tableSpacingExceptionTwips;
+
+  /// Row-specific padding between the table and individual cell declarations.
+  WmlRowCellMargins? tableMarginException;
+
+  WmlTableCellInsets resolveCellInsets(
+    WmlTableCellInsets inherited, {
+    required bool rightToLeft,
+  }) {
+    final edges = tableMarginException?.edges;
+    if (edges == null || edges.isEmpty) return inherited;
+    return WmlTableCellInsets(
+      left: edges[rightToLeft ? 'end' : 'start'] ?? inherited.left,
+      top: edges['top'] ?? inherited.top,
+      right: edges[rightToLeft ? 'start' : 'end'] ?? inherited.right,
+      bottom: edges['bottom'] ?? inherited.bottom,
+    );
+  }
 
   double? get exactHeight {
     final value = height;

@@ -3699,6 +3699,20 @@ class WordDeserializer {
         } else {
           row.tableSpacingExceptionTwips = spacing;
         }
+      } else if (inRowTableException &&
+          reader.depth == depth + 2 &&
+          reader.localName == 'tblCellMar' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        final source = XmlDocument.readElement(reader);
+        final xml = XmlDocument(root: source).toXmlString(declaration: false);
+        final previous = row.tableMarginException;
+        final edges = previous == null
+            ? WordTablePropertyIo.readCellMargins(source)
+            : null;
+        row.tableMarginException = (
+          xml: (previous?.xml ?? '') + xml,
+          edges: edges == null ? null : Map.unmodifiable(edges),
+        );
       } else if (inRowProperties &&
           reader.depth == depth + 2 &&
           reader.localName == 'tblHeader' &&

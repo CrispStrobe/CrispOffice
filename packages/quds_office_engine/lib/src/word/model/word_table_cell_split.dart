@@ -72,7 +72,12 @@ _CellSplitGrid? _cellSplitGrid(
   }
   target.add(former[end]);
   if (sourceCell.padding == null) {
-    final padding = table.properties.cellInsets.horizontal;
+    final padding = sourceRow
+        .resolveCellInsets(
+          table.properties.cellInsets,
+          rightToLeft: table.properties.rightToLeft,
+        )
+        .horizontal;
     for (var index = 1; index < target.length; index++) {
       if (target[index] - target[index - 1] <= padding) return null;
     }
@@ -169,6 +174,7 @@ void _applyCellSplit(
         heightIsExact: sourceRow.heightIsExact,
         cellSpacingTwips: sourceRow.cellSpacingTwips,
         tableSpacingExceptionTwips: sourceRow.tableSpacingExceptionTwips,
+        tableMarginException: sourceRow.tableMarginException,
         cantSplit: sourceRow.cantSplit,
         repeatHeader: sourceRow.repeatHeader,
         cells: [

@@ -4362,7 +4362,7 @@ class WordLayoutEngine {
         cols,
         section,
         nextBlock: List<int>.filled(row.cells.length, 0),
-        insets: insets,
+        insets: row.resolveCellInsets(insets, rightToLeft: rtl),
         adaptPadding: adaptPadding,
         spacing: spacingOf(index),
         firstBlockOnly: firstBlockOnly,
@@ -4448,6 +4448,7 @@ class WordLayoutEngine {
         headerLines = current.sublist(headerLineStart);
         headerFrames = currentFrames.sublist(headerFrameStart);
       }
+      final rowInsets = row.resolveCellInsets(insets, rightToLeft: rtl);
       final rowBlocks = [
         for (final cell in row.cells)
           WordTree.visibleBlocks(cell.blocks).toList(),
@@ -4472,7 +4473,7 @@ class WordLayoutEngine {
       final canSplitRow = !row.cantSplit && exactHeight == null;
       if (allowBreak &&
           exactHeight == null &&
-          fullRowHeight > section.contentHeight - insets.vertical) {
+          fullRowHeight > section.contentHeight - rowInsets.vertical) {
         final laid = _layoutTallTableRow(
           this,
           table,
@@ -4526,7 +4527,7 @@ class WordLayoutEngine {
             cols,
             section,
             nextBlock: nextBlock,
-            insets: insets,
+            insets: rowInsets,
             adaptPadding: adaptPadding,
             spacing: spacing,
           );
@@ -4569,7 +4570,7 @@ class WordLayoutEngine {
             (current.isNotEmpty ||
                 currentFrames.isNotEmpty ||
                 _noteReserve(idx) > 0) &&
-            cursorY + (exactHeight ?? insets.top + 12) + rowSpacing >
+            cursorY + (exactHeight ?? rowInsets.top + 12) + rowSpacing >
                 pageBottom) {
           pages.add(
             _makePage(
@@ -4600,7 +4601,7 @@ class WordLayoutEngine {
             cols,
             section,
             nextBlock: nextBlock,
-            insets: insets,
+            insets: rowInsets,
             adaptPadding: adaptPadding,
             spacing: spacing,
           );
@@ -4639,7 +4640,7 @@ class WordLayoutEngine {
                   cols,
                   section,
                   nextBlock: nextBlock,
-                  insets: insets,
+                  insets: rowInsets,
                   adaptPadding: adaptPadding,
                   spacing: spacing,
                   firstBlockOnly: true,
@@ -4689,7 +4690,7 @@ class WordLayoutEngine {
           final frameWidth = colW - leading - trailing;
           final cellInsets = _insetsWithinCell(
             cell,
-            insets,
+            rowInsets,
             frameWidth,
             adaptPadding: adaptPadding || spacing.half > 0,
           );

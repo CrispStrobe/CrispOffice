@@ -1768,9 +1768,14 @@ class WordSerializer {
     w.writeEndElement();
     for (final WmlTableRow row in table.rows) {
       w.writeStartElement('tr', prefix: 'w');
-      if (row.tableSpacingExceptionTwips case final spacing?) {
+      final spacingException = row.tableSpacingExceptionTwips;
+      final marginException = row.tableMarginException;
+      if (spacingException != null || marginException != null) {
         w.writeStartElement('tblPrEx', prefix: 'w');
-        WordTablePropertyIo.writeCellSpacing(w, spacing);
+        if (spacingException != null) {
+          WordTablePropertyIo.writeCellSpacing(w, spacingException);
+        }
+        if (marginException != null) w.writeRaw(marginException.xml);
         w.writeEndElement();
       }
       if (row.cantSplit ||

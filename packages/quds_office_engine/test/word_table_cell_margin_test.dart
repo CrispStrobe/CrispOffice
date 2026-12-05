@@ -238,6 +238,129 @@ void main() {
     }
   });
 
+  group('row table margin exceptions', () {
+    const rowMargins =
+        '<m:tblCellMar><m:top m:w="60" m:type="dxa"/>'
+        '<m:start m:w="360" m:type="dxa"/><m:end m:w="0" m:type="dxa"/>'
+        '</m:tblCellMar>';
+    const cellMargins =
+        '<w:tcPr><w:tcMar><w:start w:w="40" w:type="dxa"/>'
+        '<w:bottom w:w="100" w:type="dxa"/></w:tcMar></w:tcPr>';
+
+    WmlDocument readRows(
+      String declaration, {
+      bool rtl = false,
+      bool local = false,
+    }) {
+      final package = _package(
+        '${rtl ? '<w:bidiVisual/>' : ''}<w:tblStyle w:val="Parent"/>',
+        styles: _style('Parent', properties: _margins('80')),
+      );
+      final part = package.getPart('/word/document.xml')!;
+      final xml = part.readText();
+      final row = xml.substring(xml.indexOf('<w:tr>'), xml.indexOf('</w:tbl>'));
+      final withException = row
+          .replaceFirst('<w:tr>', '<w:tr><w:tblPrEx>$declaration</w:tblPrEx>')
+          .replaceFirst('<w:tc>', '<w:tc>${local ? cellMargins : ''}');
+      part.writeText(xml.replaceFirst(row, '$row$withException'));
+      return WordDeserializer().read(package);
+    }
+
+    void expectLayoutInsets(
+      WmlDocument document,
+      List<(double, double, double, double)> expected,
+    ) {
+      final page = WordLayoutEngine(font: null).layout(document).pages.single;
+      expect(page.frames, hasLength(expected.length));
+      expect(page.lines, hasLength(expected.length));
+      for (final (index, cell) in page.frames.indexed) {
+        final line = page.lines[index];
+        final left = line.boxX - cell.x;
+        final top = line.y - cell.y;
+        final (expectedLeft, expectedTop, expectedRight, expectedBottom) =
+            expected[index];
+        expect(left, closeTo(expectedLeft, 1e-6));
+        expect(top, closeTo(expectedTop, 1e-6));
+        expect(cell.width - line.boxWidth - left, closeTo(expectedRight, 1e-6));
+        expect(cell.height - line.height - top, closeTo(expectedBottom, 1e-6));
+      }
+    }
+
+    String marginContent(WmlTableRow row) => row.tableMarginException!.xml
+        .replaceAll(RegExp(r' xmlns:[^=]+="[^"]*"'), '');
+
+    for (final rtl in [false, true]) {
+      test(
+        'style, row, and cell edges cascade through DOCX saves (RTL=$rtl)',
+        () {
+          const spacing = '<w:tblCellSpacing w:w="40" w:type="dxa"/>';
+          var document = readRows('$spacing$rowMargins', rtl: rtl, local: true);
+          for (var cycle = 0; cycle <= 3; cycle++) {
+            final row = _table(document).rows.last;
+            expect(row.tableSpacingExceptionTwips, 40);
+            expect(marginContent(row), rowMargins);
+            expectLayoutInsets(document, [
+              (4.0, 4.0, 4.0, 4.0),
+              (rtl ? 0.0 : 2.0, 3.0, rtl ? 2.0 : 0.0, 5.0),
+            ]);
+            document = _reopen(document);
+          }
+        },
+      );
+    }
+
+    test(
+      'row geometry feeds AutoFit, cloning, row insertion, and ODT export',
+      () async {
+        final document = readRows(rowMargins, local: false);
+        final table = _table(document);
+        final fitted = WordTable.contentFitGrid(
+          table,
+          contentWidth: 400,
+          measureBlock: (_) => 80.0,
+        );
+        expect(fitted.single, 98);
+        final expected = [(4.0, 4.0, 4.0, 4.0), (18.0, 3.0, 0.0, 4.0)];
+        expectLayoutInsets(document, expected);
+        table.properties.rightToLeft = true;
+        expectLayoutInsets(document, [
+          (4.0, 4.0, 4.0, 4.0),
+          (0.0, 3.0, 18.0, 4.0),
+        ]);
+        table.properties.rightToLeft = false;
+        final odt = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        );
+        expectLayoutInsets(odt, expected);
+        final cloned = WmlClone.block(table) as WmlTable;
+        final margin = table.rows.last.tableMarginException;
+        expect(cloned.rows.last.tableMarginException, margin);
+        WordTable.insertRow(cloned, cloned.rows.length);
+        expect(cloned.rows.last.tableMarginException, margin);
+      },
+    );
+
+    test(
+      'duplicate or unsupported margins round-trip without changing layout',
+      () {
+        for (final declaration in [
+          '$rowMargins$rowMargins',
+          rowMargins.replaceFirst('m:type="dxa"', 'm:type="pct"'),
+        ]) {
+          final document = readRows(declaration);
+          final source = _table(document).rows.last.tableMarginException!;
+          expect(source.edges, isNull);
+          final reopened = _reopen(document);
+          expect(marginContent(_table(reopened).rows.last), declaration);
+          expectLayoutInsets(reopened, [
+            (4.0, 4.0, 4.0, 4.0),
+            (4.0, 4.0, 4.0, 4.0),
+          ]);
+        }
+      },
+    );
+  });
+
   group('table style margin inheritance', () {
     final parent = _style('Parent', properties: _margins('120'));
     final child = _style('Child', basedOn: '<w:basedOn w:val="Parent"/>');

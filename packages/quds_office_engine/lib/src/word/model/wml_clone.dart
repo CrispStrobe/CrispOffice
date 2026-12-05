@@ -123,6 +123,7 @@ abstract final class WmlClone {
             heightIsExact: row.heightIsExact,
             cellSpacingTwips: row.cellSpacingTwips,
             tableSpacingExceptionTwips: row.tableSpacingExceptionTwips,
+            tableMarginException: row.tableMarginException,
             gridBefore: row.gridBefore,
             gridAfter: row.gridAfter,
             cells: <WmlTableCell>[

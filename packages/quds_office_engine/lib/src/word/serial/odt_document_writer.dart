@@ -1627,6 +1627,10 @@ abstract final class OdtDocumentWriter {
     );
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
+      final rowInsets = row.resolveCellInsets(
+        inheritedInsets,
+        rightToLeft: table.properties.rightToLeft,
+      );
       w.writeStartElement('table-row', prefix: 'table');
       if (layout.rowStyle(row) case final style?) {
         w.writeAttribute('table:style-name', style);
@@ -1672,9 +1676,15 @@ abstract final class OdtDocumentWriter {
           columns,
         );
         gridColumn += WordTable.spanOf(cell);
-        final insets = (placement.owner?.cell ?? cell).resolveInsets(
-          inheritedInsets,
-        );
+        final owner = placement.owner;
+        final insets = owner == null
+            ? cell.resolveInsets(rowInsets)
+            : owner.cell.resolveInsets(
+                table.rows[owner.row].resolveCellInsets(
+                  inheritedInsets,
+                  rightToLeft: table.properties.rightToLeft,
+                ),
+              );
         if (layout.cellStyle(
               fillColor: fill,
               padding:
@@ -1779,11 +1789,15 @@ abstract final class OdtDocumentWriter {
         : offsets.last + (column - explicitColumns) * BigInt.from(12000);
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
+      final rowInsets = row.resolveCellInsets(
+        inherited,
+        rightToLeft: table.properties.rightToLeft,
+      );
       var column = BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0);
       for (final placement in cells.rows[rowIndex]) {
         final end = column + BigInt.from(placement.columns);
         if (!placement.covered) {
-          final padding = placement.cell.resolveInsets(inherited);
+          final padding = placement.cell.resolveInsets(rowInsets);
           if (!_validCellInsets(padding)) {
             throw ArgumentError(
               'Editable Zotero ODT needs finite, nonnegative native cell margins.',

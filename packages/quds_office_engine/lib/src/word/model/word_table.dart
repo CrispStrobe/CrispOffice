@@ -894,6 +894,7 @@ abstract final class WordTable {
         cantSplit: like?.cantSplit ?? false,
         cellSpacingTwips: like?.cellSpacingTwips,
         tableSpacingExceptionTwips: like?.tableSpacingExceptionTwips,
+        tableMarginException: like?.tableMarginException,
         repeatHeader: at < headerRowCount(table),
         cells: <WmlTableCell>[
           for (int c = 0; c < width; c++)
@@ -989,10 +990,14 @@ abstract final class WordTable {
       final spacing = twipsToPoints(
         cellSpacingTwips(table, row: row).clamp(0, 32767),
       );
+      final rowInsets = row.resolveCellInsets(
+        table.properties.cellInsets,
+        rightToLeft: table.properties.rightToLeft,
+      );
       for (final (index, cell) in row.cells.indexed) {
         final count = spanOf(cell);
         final horizontalInsets =
-            cell.resolveInsets(table.properties.cellInsets).horizontal +
+            cell.resolveInsets(rowInsets).horizontal +
             spacing *
                 (2 +
                     (index == 0 ? 1 : 0) +
