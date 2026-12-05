@@ -8153,6 +8153,50 @@ void main() {
     expect(hiddenOnly.displayList(0).plainText, isEmpty);
   });
 
+  test('format-only tail rows do not multiply automatic page bands', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..setColumnWidth(0, 400 * 4 / 3)
+      ..setColumnWidth(1, 400 * 4 / 3)
+      ..cellA1('A1').value = 'Left'
+      ..cellA1('B1').value = 'Right';
+    for (var row = 0; row < 3; row++) {
+      sheet.importRowHeight(
+        row,
+        SmlWorksheet.rowHeightFromExcel(400),
+        automatic: false,
+        authoredAttribute: '400',
+      );
+      if (row > 0) {
+        sheet.cell(SmlCellRef(0, row)).styleIndex = 1;
+        sheet.cell(SmlCellRef(1, row)).styleIndex = 1;
+      }
+    }
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    PdfFile printWorkbook() => PdfFile.open(OfficePrint.workbook(book));
+
+    final inferred = printWorkbook();
+    expect(inferred.pageCount, 2);
+    expect(inferred.displayList(0).plainText.trim(), 'Left');
+    expect(inferred.displayList(1).plainText.trim(), 'Right');
+
+    sheet.printArea = SmlRange.parse('A1:B3');
+    expect(printWorkbook().pageCount, 6);
+    sheet.printArea = null;
+    sheet.cellA1('B3').fillRgb = 'FFFF00';
+    expect(printWorkbook().pageCount, 6);
+  });
+
   test('trailing blank print pages are omitted from an inferred range', () {
     final sheet = SmlWorksheet(name: 'Form', sheetId: 1)
       ..pageSetup = SmlPageSetup()

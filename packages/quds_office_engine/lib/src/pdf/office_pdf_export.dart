@@ -1553,6 +1553,15 @@ abstract final class OfficePdfExport {
         found = true;
       }
 
+      // Formatting alone does not extend an inferred plain grid. Keep the
+      // stored row extent when worksheet adornments may paint that band.
+      final keepFormattedExtent =
+          showGridlines ||
+          showHeadings ||
+          sheet.drawings.isNotEmpty ||
+          printShapes.isNotEmpty ||
+          printCheckboxes.isNotEmpty ||
+          sheet.headerFooter?.isEmpty == false;
       final lastFormattedRows = <int, int>{};
       for (final cell in sheet.allCells) {
         if (sheet.isColumnHidden(cell.ref.col) || rowHidden(cell.ref.row)) {
@@ -1567,11 +1576,10 @@ abstract final class OfficePdfExport {
           include(cell.ref.col, cell.ref.row, cell.ref.col, cell.ref.row);
         } else if (useGridOrigin &&
             !fixedRows &&
+            keepFormattedExtent &&
             cell.styleIndex > 0 &&
             sheet.authoredRowHeightAttribute(cell.ref.row) != null &&
             !sheet.hasImportedAutomaticRowHeight(cell.ref.row)) {
-          // Explicitly sized, formatted empty rows contribute to the
-          // inferred print height even when the cells paint no ink.
           lastFormattedRows.update(
             cell.ref.col,
             (row) => math.max(row, cell.ref.row),
