@@ -329,7 +329,7 @@ void main() {
       'A11': ('COUNTIF(Inputs!8:8,"o~*k")', 1),
       'A12': ('COUNTIF(Inputs!A:A,"#DIV/0!")', 1),
       'A13': ('COUNTIF(Missing!A:A,"")', '#REF!'),
-      'A14': ('AVERAGEIFS(Inputs!A:A,Inputs!A:A,12)', 999),
+      'A14': ('MAXIFS(Inputs!A:A,Inputs!A:A,12)', 999),
     };
     for (final entry in examples.entries) {
       _formula(output, entry.key, entry.value.$1, 999);

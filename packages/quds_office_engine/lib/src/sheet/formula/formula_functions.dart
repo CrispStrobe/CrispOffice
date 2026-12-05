@@ -9,6 +9,8 @@ import 'formula_ast.dart';
 import 'formula_date_input.dart';
 import 'formula_eval.dart';
 
+part 'formula_lookups.dart';
+
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
   static const _numericAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT'};
@@ -18,6 +20,7 @@ abstract final class FormulaFunctions {
     'SUMIF',
     'SUMIFS',
     'AVERAGEIF',
+    'AVERAGEIFS',
   };
   static const _sparseAggregates = {
     ..._numericAggregates,
@@ -28,7 +31,9 @@ abstract final class FormulaFunctions {
 
   /// Whether this argument names a range in a conditional aggregate.
   static bool conditionalRangeArgument(String function, int index) =>
-      function == 'SUMIFS' ? index == 0 || index.isOdd : index.isEven;
+      function == 'SUMIFS' || function == 'AVERAGEIFS'
+      ? index == 0 || index.isOdd
+      : index.isEven;
 
   /// Whether the conditional evaluator reads ranges through the sparse resolver.
   static bool conditionalUsesSparseRanges(
@@ -41,6 +46,15 @@ abstract final class FormulaFunctions {
             conditionalRangeArgument(function, arg.$1) &&
             arg.$2 is WholeAxisRangeNode,
       );
+
+  /// These ranges are read through the runtime resolver only when needed.
+  static bool usesLazyLookupRange(String operation, int index) =>
+      switch (operation) {
+        'INDEX' => index == 0,
+        'LOOKUP' || 'XLOOKUP' => index == 1 || index == 2,
+        'VLOOKUP' || 'HLOOKUP' || 'MATCH' || 'XMATCH' => index == 1,
+        _ => false,
+      };
 
   /// call API.
   static Object? call(String name, List<FormulaNode> args, FormulaContext ctx) {
@@ -56,6 +70,9 @@ abstract final class FormulaFunctions {
     FormulaContext ctx,
   ) {
     final String n = stripFutureFunctionPrefix(name.toUpperCase());
+    if (_FormulaLookups.functions.contains(n)) {
+      return _FormulaLookups.call(n, args, ctx);
+    }
     if (!_sparseAggregates.contains(n) &&
         args.any((arg) => arg is WholeAxisRangeNode)) {
       return ctx.error(
@@ -104,7 +121,7 @@ abstract final class FormulaFunctions {
           (n == 'IFERROR' || formulaString(value) == '#N/A');
       return fallback ? (args.length > 1 ? args[1].eval(ctx) : 0) : value;
     }
-    if (n == 'SUMIFS' || n == 'COUNTIFS') {
+    if (n == 'SUMIFS' || n == 'COUNTIFS' || n == 'AVERAGEIFS') {
       return _conditionalAggregate(ctx, args, operation: n);
     }
     if (n == 'SUMIF' || n == 'COUNTIF' || n == 'AVERAGEIF') {
@@ -612,16 +629,6 @@ abstract final class FormulaFunctions {
             .where((Object? v) => !skip || (v != null && v != ''))
             .map(formulaString)
             .join(delim);
-      case 'VLOOKUP':
-        return _vlookup(ctx, args, false);
-      case 'HLOOKUP':
-        return _vlookup(ctx, args, true);
-      case 'INDEX':
-        return _index(vals);
-      case 'MATCH':
-        return _match(vals);
-      case 'XLOOKUP':
-        return _xlookup(vals);
       case 'FILTER':
         return _filter(vals);
       case 'UNIQUE':
@@ -633,8 +640,6 @@ abstract final class FormulaFunctions {
         return (i >= 1 && i < vals.length)
             ? vals[i]
             : const FormulaErrorValue('#VALUE!');
-      case 'LOOKUP':
-        return _lookup(vals);
       case 'ROW':
         if (args.firstOrNull case ExternalCellNode(:final ref)) {
           return ref.row + 1;
@@ -858,7 +863,9 @@ abstract final class FormulaFunctions {
 
     for (var i = 0; i < values.length; i++) {
       final value = values[i];
-      if (value is List || _isReferenceArgument(args[i], ctx)) {
+      if (value is List ||
+          value is FormulaSpill ||
+          _isReferenceArgument(args[i], ctx)) {
         for (final number in flattenValues(value).whereType<num>()) {
           add(number);
         }
@@ -1378,8 +1385,9 @@ abstract final class FormulaFunctions {
     required String operation,
   }) {
     const invalid = FormulaErrorValue('#VALUE!');
-    final sum = operation == 'SUMIFS';
-    final first = sum ? 1 : 0;
+    final countOnly = operation == 'COUNTIFS';
+    final average = operation == 'AVERAGEIFS';
+    final first = countOnly ? 0 : 1;
     final sparse = conditionalUsesSparseRanges(operation, args);
     final criteriaArgs = args.length - first;
     if (criteriaArgs < 2 || criteriaArgs > 254 || criteriaArgs.isOdd) {
@@ -1443,7 +1451,7 @@ abstract final class FormulaFunctions {
       return true;
     }
 
-    if (sparse && !sum) {
+    if (sparse && countOnly) {
       final width = shape.maxCol - shape.minCol + 1;
       final occupied = <int>{};
       for (final reference in ranges) {
@@ -1470,6 +1478,7 @@ abstract final class FormulaFunctions {
     final refs = sparse
         ? ctx.storedCellsInRowOrder(ranges.first.sheet, shape)
         : shape.cells;
+    var count = 0;
     var total = 0.0;
     for (final ref in refs) {
       final col = ref.col - shape.minCol;
@@ -1477,13 +1486,24 @@ abstract final class FormulaFunctions {
       final match = matchesAt(col, row);
       if (match is FormulaErrorValue) return match;
       if (match != true) continue;
-      if (!sum) {
-        total++;
+      if (countOnly) {
+        count++;
         continue;
       }
       final candidate = ctx.valueOf(ref, onSheet: ranges.first.sheet);
-      if (candidate is FormulaErrorValue) return candidate;
-      if (candidate is num) total += candidate.toDouble();
+      if (candidate is FormulaErrorValue) {
+        return average && !candidate.isUnsupported
+            ? const FormulaErrorValue('#DIV/0!')
+            : candidate;
+      }
+      if (candidate is num) {
+        total += candidate;
+        count++;
+      }
+    }
+    if (countOnly) return count.toDouble();
+    if (average) {
+      return count == 0 ? const FormulaErrorValue('#DIV/0!') : total / count;
     }
     return total;
   }
@@ -1654,100 +1674,6 @@ abstract final class FormulaFunctions {
       return patternIndex == tokens.length;
     };
   }
-
-  static Object? _vlookup(
-    FormulaContext ctx,
-    List<FormulaNode> args,
-    bool horiz,
-  ) {
-    if (args.length < 3 || args[1] is! RangeNode) {
-      return const FormulaErrorValue('#N/A');
-    }
-    final Object? key = args[0].eval(ctx);
-    final RangeNode table = args[1] as RangeNode;
-    final int index = (asFormulaNumber(args[2].eval(ctx)) ?? 1).toInt();
-    final SmlWorksheet? target = table.sheetName == null
-        ? ctx.sheet
-        : ctx.workbook.sheetByName(table.sheetName!);
-    if (target == null) return const FormulaErrorValue('#REF!');
-    final List<SmlCellRef> cells = table.range.cells.toList();
-    final int cols = (table.range.end.col - table.range.start.col).abs() + 1;
-    final int rows = (table.range.end.row - table.range.start.row).abs() + 1;
-    if (horiz) {
-      for (int c = 0; c < cols; c++) {
-        if (formulaString(
-              ctx.valueOf(
-                SmlCellRef(table.range.start.col + c, table.range.start.row),
-                onSheet: target,
-              ),
-            ) ==
-            formulaString(key)) {
-          return ctx.valueOf(
-            SmlCellRef(
-              table.range.start.col + c,
-              table.range.start.row + index - 1,
-            ),
-            onSheet: target,
-          );
-        }
-      }
-    } else {
-      for (int r = 0; r < rows; r++) {
-        if (formulaString(
-              ctx.valueOf(
-                SmlCellRef(table.range.start.col, table.range.start.row + r),
-                onSheet: target,
-              ),
-            ) ==
-            formulaString(key)) {
-          return ctx.valueOf(
-            SmlCellRef(
-              table.range.start.col + index - 1,
-              table.range.start.row + r,
-            ),
-            onSheet: target,
-          );
-        }
-      }
-    }
-    cells.length;
-    return const FormulaErrorValue('#N/A');
-  }
-
-  static Object? _index(List<Object?> vals) {
-    if (vals.isEmpty) return const FormulaErrorValue('#VALUE!');
-    final List<Object?> arr = flattenValues(vals[0]);
-    final int r = (_n(vals, 1)?.toInt() ?? 1) - 1;
-    if (r < 0 || r >= arr.length) return const FormulaErrorValue('#REF!');
-    return arr[r];
-  }
-
-  static Object? _match(List<Object?> vals) {
-    final Object? key = vals[0];
-    final List<Object?> arr = flattenValues(
-      vals.length > 1 ? vals[1] : <Object?>[],
-    );
-    for (int i = 0; i < arr.length; i++) {
-      if (formulaString(arr[i]) == formulaString(key)) {
-        return (i + 1).toDouble();
-      }
-    }
-    return const FormulaErrorValue('#N/A');
-  }
-
-  static Object? _xlookup(List<Object?> vals) {
-    final Object? found = _match(vals);
-    if (found is! num) return found;
-    final List<Object?> ret = flattenValues(
-      vals.length > 2 ? vals[2] : vals[1],
-    );
-    final int i = found.toInt() - 1;
-    return (i >= 0 && i < ret.length)
-        ? ret[i]
-        : const FormulaErrorValue('#N/A');
-  }
-
-  static Object? _lookup(List<Object?> vals) => _xlookup(vals);
 
   static final _serialEpoch = DateTime.utc(1899, 12, 31);
   static final _serialEpoch1904 = DateTime.utc(1904);

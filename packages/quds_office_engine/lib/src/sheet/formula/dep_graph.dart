@@ -233,6 +233,12 @@ class FormulaDepGraph {
                 arg is RangeNode) {
               continue;
             }
+            if (FormulaFunctions.usesLazyLookupRange(function, index) &&
+                (arg is RangeNode ||
+                    (arg is NamedRangeNode &&
+                        arg.resolve(workbook, sheet) is SmlNamedRange))) {
+              continue;
+            }
             walk(arg, bindings);
           }
         case LiteralNode():
