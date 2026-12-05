@@ -283,10 +283,8 @@ abstract final class _BatchStatistics {
     }
     if (firstError != null) return firstError;
     if (count < 2 || xSquares == 0 || ySquares == 0) return _divisionError;
-    return (covariance / math.sqrt(xSquares) / math.sqrt(ySquares)).clamp(
-      -1,
-      1,
-    );
+    final result = covariance / math.sqrt(xSquares) / math.sqrt(ySquares);
+    return result.isFinite ? result.clamp(-1, 1) : _numberError;
   }
 
   static Iterable<int> _positions(
