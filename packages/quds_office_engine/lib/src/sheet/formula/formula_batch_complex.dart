@@ -61,6 +61,47 @@ final class _ComplexValue {
     );
   }
 
+  _ComplexValue get exponential {
+    final length = math.exp(real);
+    return _ComplexValue(
+      length * math.cos(imaginary),
+      length * math.sin(imaginary),
+      suffix,
+    );
+  }
+
+  _ComplexValue get logarithm {
+    final radius = magnitude;
+    final length = radius.isFinite
+        ? math.log(radius)
+        : math.log(_scale) + math.log(_scaledMagnitude(_scale));
+    return _ComplexValue(length, angle, suffix);
+  }
+
+  _ComplexValue get sine => _ComplexValue(
+    math.sin(real) * _BatchTrig._hyperbolicCosine(imaginary),
+    math.cos(real) * _BatchTrig._hyperbolicSine(imaginary),
+    suffix,
+  );
+
+  _ComplexValue get cosine => _ComplexValue(
+    math.cos(real) * _BatchTrig._hyperbolicCosine(imaginary),
+    -math.sin(real) * _BatchTrig._hyperbolicSine(imaginary),
+    suffix,
+  );
+
+  _ComplexValue get hyperbolicSine => _ComplexValue(
+    _BatchTrig._hyperbolicSine(real) * math.cos(imaginary),
+    _BatchTrig._hyperbolicCosine(real) * math.sin(imaginary),
+    suffix,
+  );
+
+  _ComplexValue get hyperbolicCosine => _ComplexValue(
+    _BatchTrig._hyperbolicCosine(real) * math.cos(imaginary),
+    _BatchTrig._hyperbolicSine(real) * math.sin(imaginary),
+    suffix,
+  );
+
   _ComplexValue power(double exponent) {
     final scale = _scale;
     final scaledMagnitude = _scaledMagnitude(scale);
@@ -93,9 +134,22 @@ abstract final class _BatchComplex {
     'IMDIV',
     'IMSQRT',
     'IMPOWER',
+    'IMCOS',
+    'IMSIN',
+    'IMTAN',
+    'IMCOSH',
+    'IMSINH',
+    'IMCSC',
+    'IMCSCH',
+    'IMSEC',
+    'IMSECH',
+    'IMCOT',
+    'IMEXP',
+    'IMLN',
   };
 
   static const _zero = _ComplexValue(0, 0);
+  static const _one = _ComplexValue(1, 0);
   static const _valueError = FormulaErrorValue('#VALUE!');
   static const _numberError = FormulaErrorValue('#NUM!');
   static const _divisionError = FormulaErrorValue('#DIV/0!');
@@ -202,6 +256,32 @@ abstract final class _BatchComplex {
         );
       case 'IMSQRT':
         return first.isZero ? '0' : _text(first.power(0.5), separators, ctx);
+      case 'IMCOS':
+        return _text(first.cosine, separators, ctx);
+      case 'IMSIN':
+        return _text(first.sine, separators, ctx);
+      case 'IMTAN':
+        return _quotient(first.sine, first.cosine, separators, ctx);
+      case 'IMCOSH':
+        return _text(first.hyperbolicCosine, separators, ctx);
+      case 'IMSINH':
+        return _text(first.hyperbolicSine, separators, ctx);
+      case 'IMCSC':
+        return _quotient(_one, first.sine, separators, ctx);
+      case 'IMCSCH':
+        return _quotient(_one, first.hyperbolicSine, separators, ctx);
+      case 'IMSEC':
+        return _quotient(_one, first.cosine, separators, ctx);
+      case 'IMSECH':
+        return _quotient(_one, first.hyperbolicCosine, separators, ctx);
+      case 'IMCOT':
+        return _quotient(first.cosine, first.sine, separators, ctx);
+      case 'IMEXP':
+        return _text(first.exponential, separators, ctx);
+      case 'IMLN':
+        return first.isZero
+            ? _numberError
+            : _text(first.logarithm, separators, ctx);
       case 'IMPOWER':
         final exponent = _number(values[1], separators, ctx);
         if (exponent == null) return _valueError;
@@ -218,6 +298,15 @@ abstract final class _BatchComplex {
         ? _numberError
         : _text(first.divide(second), separators, ctx);
   }
+
+  static Object _quotient(
+    _ComplexValue numerator,
+    _ComplexValue denominator,
+    _ComplexSeparators separators,
+    FormulaContext ctx,
+  ) => denominator.isZero || !denominator.isFinite
+      ? _numberError
+      : _text(numerator.divide(denominator), separators, ctx);
 
   static Object _aggregate(
     String name,
