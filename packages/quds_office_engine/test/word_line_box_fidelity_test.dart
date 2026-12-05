@@ -182,10 +182,19 @@ void main() {
     for (final version in [doc, reopened]) {
       final pages = engine().layout(version).pages;
       expect(pages, hasLength(3));
-      expect(pages.map((p) => p.lines.single.paragraphIndex), [0, 2, 5]);
+      expect(pages.map((p) => p.lines.map((line) => line.paragraphIndex)), [
+        [0],
+        [2],
+        [4, 5],
+      ]);
       expect(pages[0].lines.single.y, 72);
       expect(pages[1].lines.single.y, 72);
-      expect(pages[2].lines.single.y, closeTo(72 + 13.798828125, 0.001));
+      final blank = pages[2].lines.first;
+      expect(blank.y, 72);
+      expect(blank.glyphs, isEmpty);
+      expect(blank.emptyCaretOffset, 0);
+      expect(blank.sourceParagraph, same(version.paragraphs.elementAt(4)));
+      expect(pages[2].lines.last.y, closeTo(72 + 13.798828125, 0.001));
     }
   });
 
@@ -204,11 +213,45 @@ void main() {
       final pages = engine().layout(version).pages;
       expect(pages, hasLength(3));
       expect(pages.first.lines.single.text, 'Before');
-      expect(pages[1].lines, isEmpty);
+      final blank = pages[1].lines.single;
+      expect(blank.glyphs, isEmpty);
+      expect(blank.emptyCaretOffset, 0);
+      expect(blank.sourceParagraph, same(version.paragraphs.elementAt(2)));
       expect(pages.last.lines.single.text, 'After');
       expect(pages.last.lines.single.paragraphIndex, 4);
     }
   });
+
+  for (final pageBreakBefore in [false, true]) {
+    test('standalone manual break with pageBreakBefore=$pageBreakBefore', () {
+      var version = document([
+        paragraph('Before'),
+        WmlParagraph(
+          properties: WmlParagraphProps(pageBreakBefore: pageBreakBefore),
+          inlines: [
+            WmlRun(properties: WmlRunProps(bold: true)),
+            WmlBreak(WmlBreakType.page),
+          ],
+        ),
+        paragraph('After'),
+      ]);
+      for (var cycle = 0; cycle <= 3; cycle++) {
+        final pages = engine().layout(version).pages;
+        expect(pages.map((page) => page.lines.map((line) => line.text)), [
+          ['Before'],
+          if (pageBreakBefore) <String>[],
+          ['After'],
+        ], reason: 'native save cycle $cycle');
+        expect(pages.last.lines.single.y, 72);
+        expect(pages.last.lines.single.paragraphIndex, 2);
+        if (cycle < 3) {
+          version = WordDeserializer().readBytes(
+            WordSerializer().writeBytes(version),
+          );
+        }
+      }
+    });
+  }
 
   test(
     'hanging paragraphs start before the continuation indent and use their tabs',
@@ -243,7 +286,9 @@ void main() {
       final lines = output.pages.single.lines;
       expect(lines.first.glyphs.first.x, contentLeft + 5);
       expect(
-        lines.first.glyphs.singleWhere((item) => item.glyph.codePoint == 0x41).x,
+        lines.first.glyphs
+            .singleWhere((item) => item.glyph.codePoint == 0x41)
+            .x,
         contentLeft + 41,
       );
       expect(lines.first.text, 'VIII.1\tAlpha beta');

@@ -66,6 +66,23 @@ versions and tested formats with the relevant item. Preserve unsupported
 native document structures when they can be retained safely and identify
 downgrades explicitly.
 
+### L2 standalone page breaks
+
+- A standalone DOCX manual page break ends its page even when the paragraph's
+  Page break before setting already moved it to an empty page. Bookmark
+  boundaries and empty formatting runs preserve their DOCX source and add no
+  blank layout line.
+- An actual empty paragraph on a blank page keeps its caret position. The
+  widget test clicks that page and checks the exact source paragraph. The
+  engine regressions cover native DOCX save and reopen cycles.
+- Six fixtures had the same PDF page count and text on each page in
+  LibreOffice Writer 26.8.2.2 and CrispOffice after DOCX save and reopen.
+  The set included consecutive breaks, a trailing break, and a manual break
+  combined with Page break before.
+- Manual page breaks between text runs within one paragraph still need to
+  split layout at the authored offset, with source formatting and caret
+  positions retained.
+
 ### T1 conversion
 
 - **Implemented**. Insert > Table converts a selection within consecutive body
