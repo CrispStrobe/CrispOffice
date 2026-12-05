@@ -57,7 +57,8 @@ void main() {
 
   test('CSCH preserves its sign and small values at large arguments', () {
     expect(calculate('CSCH(-1)'), closeTo(-0.8509181282393216, 1e-14));
-    expect(calculate('CSCH(710)'), closeTo(8.95257245135026e-309, 2e-322));
+    expect(calculate('CSCH(709)'), closeTo(2.433561501246846e-308, 1e-321));
+    expect(calculate('CSCH(-710)'), 0);
     expect(calculate('CSCH(0)'), '#DIV/0!');
     expect(calculate('CSCH(2^27)'), '#NUM!');
   });
@@ -72,21 +73,24 @@ void main() {
   test('SECH is even and handles zero and large arguments', () {
     expect(calculate('SECH(-1)'), closeTo(0.6480542736638854, 1e-14));
     expect(calculate('SECH(0)'), 1);
-    expect(calculate('SECH(710)'), closeTo(8.95257245135026e-309, 2e-322));
+    expect(calculate('SECH(709)'), closeTo(2.433561501246846e-308, 1e-321));
+    expect(calculate('SECH(709.2)'), 0);
     expect(calculate('SECH(-2^27)'), '#NUM!');
   });
 
   test('SINH avoids cancellation and detects output overflow', () {
     expect(calculate('SINH(1)'), closeTo(1.1752011936438014, 1e-14));
     expect(calculate('SINH(-1E-15)'), closeTo(-1E-15, 1e-29));
-    expect(calculate('SINH(710)'), closeTo(1.11699738308086e308, 1e294));
+    expect(calculate('SINH(709.7827)'), closeTo(8.988349783319007e307, 1e294));
+    expect(calculate('SINH(709.783)'), '#NUM!');
     expect(calculate('SINH(711)'), '#NUM!');
   });
 
-  test('COSH is even and keeps the last finite exponential values', () {
+  test('COSH is even and observes the Excel exponential limit', () {
     expect(calculate('COSH(-1)'), closeTo(1.5430806348152437, 1e-14));
     expect(calculate('COSH(0)'), 1);
-    expect(calculate('COSH(710)'), closeTo(1.11699738308086e308, 1e294));
+    expect(calculate('COSH(709.7)'), closeTo(8.274920138401322e307, 1e294));
+    expect(calculate('COSH(-709.79)'), '#NUM!');
     expect(calculate('COSH(-711)'), '#NUM!');
   });
 

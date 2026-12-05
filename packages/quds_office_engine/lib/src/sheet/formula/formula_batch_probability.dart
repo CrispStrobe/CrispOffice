@@ -233,11 +233,8 @@ abstract final class _BatchProbability {
     bool cumulative,
   ) {
     if (x < 0 || shape <= 0 || scale <= 0) return _numberError;
-    if (x == 0) {
-      if (cumulative || shape > 1) return 0;
-      if (shape == 1) return 1 / scale;
-      return const FormulaErrorValue('#DIV/0!');
-    }
+    // Excel evaluates both Weibull forms to zero at the origin.
+    if (x == 0) return 0;
     final ratio = x / scale;
     final logRatio = ratio > 0 && ratio.isFinite
         ? math.log(ratio)

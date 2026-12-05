@@ -37,7 +37,12 @@ abstract final class _BatchTrig {
     if (_boundedReciprocals.contains(name) && number.abs() >= 134217728) {
       return _numberError;
     }
-    return switch (name) {
+    // Excel overflows SINH and COSH when their intermediate exponential
+    // exceeds the largest double, even if the halved result could fit.
+    if ((name == 'SINH' || name == 'COSH') && number.abs() > 709.782712893384) {
+      return _numberError;
+    }
+    final result = switch (name) {
       'ACOT' => math.atan2(1, number),
       'ACOTH' => _inverseHyperbolicCotangent(number),
       'COT' => _reciprocal(math.tan(number)),
@@ -52,6 +57,10 @@ abstract final class _BatchTrig {
       'SQRTPI' => number < 0 ? _numberError : math.sqrt(number * math.pi),
       _ => throw StateError('Unknown trigonometric function'),
     };
+    // Excel flushes subnormal results, including the tails of CSCH and SECH.
+    return result is double && result.abs() < 2.2250738585072014e-308
+        ? 0
+        : result;
   }
 
   static Object _reciprocal(double denominator) =>
@@ -89,8 +98,6 @@ abstract final class _BatchTrig {
   }
 
   static double _hyperbolicCosine(double x) {
-    // Halving before exponentiation keeps the last finite results representable
-    // even when exp(abs(x)) itself would overflow.
     final halfExponential = math.exp(x.abs() / 2);
     return (halfExponential / 2) * halfExponential +
         (0.5 / halfExponential) / halfExponential;

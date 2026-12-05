@@ -112,8 +112,9 @@ void main() {
     relative('WEIBULL.DIST(1,2,1,TRUE)', 0.6321205588285577);
     relative('WEIBULL.DIST(1,2,1,FALSE)', 0.7357588823428847);
     expect(eval('WEIBULL.DIST(0,2,1,FALSE)'), 0);
-    expect(eval('WEIBULL.DIST(0,1,2,FALSE)'), 0.5);
-    expect(eval('WEIBULL.DIST(0,0.5,2,FALSE)'), '#DIV/0!');
+    expect(eval('WEIBULL.DIST(0,1,5,FALSE)'), 0);
+    expect(eval('WEIBULL.DIST(0,0.5,1,FALSE)'), 0);
+    relative('WEIBULL.DIST(1E-12,0.5,1,FALSE)', 499999.50000024977);
     expect(eval('WEIBULL.DIST(1,2,0,TRUE)'), '#NUM!');
   });
 
