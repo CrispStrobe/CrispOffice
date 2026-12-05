@@ -3712,16 +3712,28 @@ class WordEditorController extends OfficeController {
     if (loc == null) {
       return;
     }
-    insertTableRowAt(loc.table, after ? loc.row + 1 : loc.row);
+    insertTableRowAt(
+      loc.table,
+      after ? loc.row + 1 : loc.row,
+      copyFollowingRow: !after,
+    );
   }
 
   /// insertTableRowAt API.
-  void insertTableRowAt(WmlTable table, int index) {
-    _mutateWordTable(table, () => WordTable.insertRow(table, index), (
-      WmlTable t,
-    ) {
-      _placeCaretInTable(t, index.clamp(0, t.rows.length - 1), 0);
-    }, changesStructure: true);
+  void insertTableRowAt(
+    WmlTable table,
+    int index, {
+    bool copyFollowingRow = false,
+  }) {
+    if (!WordTable.canEditRows(table)) return;
+    _mutateWordTable(
+      table,
+      () =>
+          WordTable.insertRow(table, index, copyFollowingRow: copyFollowingRow),
+      (t) => _placeCaretAfterRowEdit(t, index, 0),
+      changesStructure: true,
+      allowsRowOmissions: true,
+    );
   }
 
   /// insertTableColumn API.
@@ -4554,14 +4566,15 @@ class WordEditorController extends OfficeController {
         table != null && row != null
         ? (table: table, row: row, col: 0)
         : tableAtCaret;
-    if (loc == null || loc.table.rows.length <= 1) {
+    if (loc == null ||
+        loc.table.rows.length <= 1 ||
+        loc.row < 0 ||
+        loc.row >= loc.table.rows.length) {
       return;
     }
-    _mutateWordTable(loc.table, () => WordTable.deleteRow(loc.table, loc.row), (
-      WmlTable t,
-    ) {
-      _placeCaretInTable(t, loc.row.clamp(0, t.rows.length - 1), loc.col);
-    }, changesStructure: true);
+    final source = loc.table.rows[loc.row];
+    final column = source.gridBefore + WordTable.gridStart(source, loc.col);
+    _deleteTableRows(loc.table, loc.row, loc.row, column);
   }
 
   /// deleteTableColumn API.
@@ -4602,10 +4615,10 @@ class WordEditorController extends OfficeController {
       return;
     }
     final WmlTable table = band.table;
-    if (WordTable.hasRowOmissions(table)) return;
     final int a = band.from < band.to ? band.from : band.to;
     final int b = band.from > band.to ? band.from : band.to;
     if (band.column) {
+      if (WordTable.hasRowOmissions(table)) return;
       final int cols = WordTable.columnCount(table);
       if (cols <= 0 || (a <= 0 && b >= cols - 1)) {
         deleteTable(table: table);
@@ -4630,19 +4643,39 @@ class WordEditorController extends OfficeController {
       deleteTable(table: table);
       return;
     }
+    _deleteTableRows(table, a, b, 0);
+  }
+
+  void _deleteTableRows(WmlTable table, int first, int last, int column) {
+    if (!WordTable.canEditRows(table)) return;
     _mutateWordTable(
       table,
-      () {
-        for (int i = b; i >= a && table.rows.length > 1; i--) {
-          WordTable.deleteRow(table, i);
-        }
-        selectedTableBand = null;
-      },
-      (WmlTable t) {
-        _placeCaretInTable(t, a.clamp(0, t.rows.length - 1), 0);
-      },
+      () => WordTable.deleteRows(table, first, last - first + 1),
+      (t) => _placeCaretAfterRowEdit(t, first, column),
       changesStructure: true,
+      allowsRowOmissions: true,
     );
+  }
+
+  void _placeCaretAfterRowEdit(WmlTable table, int row, int column) {
+    selectedTable = null;
+    selectedTableBand = null;
+    final r = row.clamp(0, table.rows.length - 1);
+    final target = table.rows[r];
+    final local = column - target.gridBefore;
+    final c =
+        WordTable.cellIndexAtGrid(target, local) ??
+        (local < 0 ? 0 : target.cells.length - 1);
+    if (c < 0 || target.cells.isEmpty) return;
+    if (target.cells[c].vMerge != WmlVMerge.cont) {
+      _placeCaretInTable(table, r, c);
+      return;
+    }
+    final visible =
+        _stepTableCell(table, r, c, 1) ?? _stepTableCell(table, r, c, -1);
+    if (visible != null) {
+      _placeCaretInTable(table, visible.row, visible.col);
+    }
   }
 
   void _mutateWordTable(
@@ -4652,10 +4685,12 @@ class WordEditorController extends OfficeController {
     List<WmlParagraph> alignmentTargets = const [],
     bool refreshStyleLook = false,
     bool changesStructure = false,
+    bool allowsRowOmissions = false,
     WordTableStylePreset? stylePreset,
     bool reassignStyle = false,
   }) {
-    if (!config.allowsMutation || WordTable.hasRowOmissions(table)) {
+    if (!config.allowsMutation ||
+        (!allowsRowOmissions && WordTable.hasRowOmissions(table))) {
       return;
     }
     final WordTableHistoryState before = WordTableHistoryState.capture(table);

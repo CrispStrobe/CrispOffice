@@ -234,8 +234,12 @@ void applyWordStructureStep(WmlDocument doc, Map<String, Object?> values) {
     case 'tableColumnInsert':
     case 'tableColumnDelete':
       final t = table();
-      _plainGrid(t);
       final isRow = op.startsWith('tableRow');
+      if (!isRow ||
+          !WordTable.hasRowOmissions(t) ||
+          !WordTable.canEditRows(t)) {
+        _plainGrid(t);
+      }
       final adding = op.endsWith('Insert');
       final count = isRow ? t.rows.length : WordTable.columnCount(t);
       final at = s.integer(

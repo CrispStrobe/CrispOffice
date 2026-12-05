@@ -77,14 +77,14 @@ def verify_refined_join(path):
     print(f"{path.name}: joined grid and all five original cell extents match.")
 
 
-def verify_unequal_join(pdf):
+def verify_unequal_join(pdf, narrow_word="Narrow"):
     markup = subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"])
     root = ET.fromstring(markup)
     words = {
         word.text: float(word.attrib["xMin"]) for word in root.findall(".//{*}word")
     }
-    assert set(words) == {"Wide", "Narrow"}, f"{pdf.name}: wrong joined text"
-    offset = words["Narrow"] - words["Wide"]
+    assert set(words) == {"Wide", narrow_word}, f"{pdf.name}: wrong joined text"
+    offset = words[narrow_word] - words["Wide"]
     assert abs(offset - 40) <= 0.1, f"{pdf.name}: wrong center offset {offset} pt"
     print(f"{pdf.name}: the narrow row is centered at {offset:.2f} pt from the wide row.")
 
@@ -197,6 +197,9 @@ def main():
             responsive_join = Path(
                 f"{args.prefix}-responsive-join.{extension}"
             ).resolve(strict=True)
+            edited_rows = Path(
+                f"{args.prefix}-omitted-row-edit.{extension}"
+            ).resolve(strict=True)
             result = work / extension
             result.mkdir()
             subprocess.run(
@@ -211,11 +214,13 @@ def main():
                     str(fixture),
                     str(responsive_before),
                     str(responsive_join),
+                    str(edited_rows),
                 ],
                 check=True,
                 timeout=120,
             )
             verify_unequal_join(result / f"{fixture.stem}.pdf")
+            verify_unequal_join(result / f"{edited_rows.stem}.pdf", "Inserted")
             verify_responsive_join(
                 result / f"{responsive_before.stem}.pdf",
                 result / f"{responsive_join.stem}.pdf",

@@ -349,33 +349,34 @@ abstract final class OfficeContextMenu {
     if ((hit.kind == OfficeContextKind.table ||
             hit.kind == OfficeContextKind.tableHandle) &&
         hit.table != null) {
-      final bool canDeleteRow = hit.table!.rows.length > 1;
-      final bool canDeleteCol = WordTable.columnCount(hit.table!) > 1;
+      final table = hit.table!;
+      final canEditRows = mutate && WordTable.canEditRows(table);
+      final canEditColumns = mutate && !WordTable.hasRowOmissions(table);
       items.addAll(<OfficeContextAction>[
         OfficeContextAction(
           id: 'insertRowAbove',
           label: strings.insertRowAbove,
           icon: Icons.keyboard_arrow_up,
-          enabled: mutate,
+          enabled: canEditRows,
           separatorBefore: true,
         ),
         OfficeContextAction(
           id: 'insertRowBelow',
           label: strings.insertRowBelow,
           icon: Icons.keyboard_arrow_down,
-          enabled: mutate,
+          enabled: canEditRows,
         ),
         OfficeContextAction(
           id: 'insertColLeft',
           label: strings.insertColumnLeft,
           icon: Icons.keyboard_arrow_left,
-          enabled: mutate,
+          enabled: canEditColumns,
         ),
         OfficeContextAction(
           id: 'insertColRight',
           label: strings.insertColumnRight,
           icon: Icons.keyboard_arrow_right,
-          enabled: mutate,
+          enabled: canEditColumns,
         ),
         OfficeContextAction(
           id: 'mergeTableCells',
@@ -394,26 +395,26 @@ abstract final class OfficeContextMenu {
           id: 'autoFitContents',
           label: strings.autoFitContents,
           icon: Icons.fit_screen,
-          enabled: mutate,
+          enabled: canEditColumns,
           separatorBefore: true,
         ),
         OfficeContextAction(
           id: 'autoFitWindow',
           label: strings.autoFitWindow,
           icon: Icons.width_full,
-          enabled: mutate,
+          enabled: canEditColumns,
         ),
         OfficeContextAction(
           id: 'autoFitFixed',
           label: strings.autoFitFixed,
           icon: Icons.view_week_outlined,
-          enabled: mutate,
+          enabled: canEditColumns,
         ),
         OfficeContextAction(
           id: 'deleteRow',
           label: strings.deleteRow,
           icon: Icons.table_rows_outlined,
-          enabled: mutate && canDeleteRow,
+          enabled: canEditRows && table.rows.length > 1,
           danger: true,
           separatorBefore: true,
         ),
@@ -421,7 +422,7 @@ abstract final class OfficeContextMenu {
           id: 'deleteCol',
           label: strings.deleteColumn,
           icon: Icons.view_column_outlined,
-          enabled: mutate && canDeleteCol,
+          enabled: canEditColumns && WordTable.columnCount(table) > 1,
           danger: true,
         ),
         if (hit.kind == OfficeContextKind.tableHandle)
@@ -1350,28 +1351,28 @@ class _OfficeContextOverlayState extends State<_OfficeContextOverlay> {
                             child: Stack(
                               children: <Widget>[
                                 Positioned.fill(
-                                  child: ClipRect(
-                                    child: Listener(
-                                      onPointerSignal: (PointerSignalEvent e) {
-                                        if (e is PointerScrollEvent) {
-                                          _nudge(e.scrollDelta.dy);
-                                        } else if (e
-                                            is PointerPanZoomUpdateEvent) {
-                                          _nudge(
-                                            (e as PointerPanZoomUpdateEvent)
-                                                .panDelta
-                                                .dy,
-                                          );
-                                        }
-                                      },
-                                      child: Transform.translate(
-                                        offset: Offset(0, -offset),
-                                        child: OverflowBox(
-                                          alignment: Alignment.topLeft,
-                                          minWidth: 0,
-                                          maxWidth: _width,
-                                          minHeight: 0,
-                                          maxHeight: double.infinity,
+                                  child: Listener(
+                                    behavior: HitTestBehavior.opaque,
+                                    onPointerSignal: (PointerSignalEvent e) {
+                                      if (e is PointerScrollEvent) {
+                                        _nudge(e.scrollDelta.dy);
+                                      } else if (e
+                                          is PointerPanZoomUpdateEvent) {
+                                        _nudge(
+                                          (e as PointerPanZoomUpdateEvent)
+                                              .panDelta
+                                              .dy,
+                                        );
+                                      }
+                                    },
+                                    // Keep the list's full hit-test bounds
+                                    // while the viewport clips its painting.
+                                    child: Stack(
+                                      children: [
+                                        Positioned(
+                                          left: 0,
+                                          right: 0,
+                                          top: -offset,
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
                                             crossAxisAlignment:
@@ -1410,7 +1411,7 @@ class _OfficeContextOverlayState extends State<_OfficeContextOverlay> {
                                             ],
                                           ),
                                         ),
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 ),

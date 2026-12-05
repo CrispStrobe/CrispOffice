@@ -83,6 +83,27 @@ Future<void> _frames(WidgetTester tester) async {
   await tester.pump();
 }
 
+Future<void> _openCell(
+  WidgetTester tester,
+  WordEditorController controller,
+  WmlTable table,
+  int row,
+) async {
+  final canvas = tester.renderObject<RenderWordCanvas>(find.byType(WordCanvas));
+  final box = controller.documentLaidOut.pages.first.frames.firstWhere(
+    (box) => identical(box.table, table) && box.tableRow == row,
+  );
+  final gesture = await tester.startGesture(
+    canvas.localToGlobal(
+      canvas.windowForPagePoint(0, Offset(box.x + 10, box.y + 8)),
+    ),
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await gesture.up();
+  await _frames(tester);
+}
+
 void main() {
   setUpAll(OfficeHostFonts.ensureRegistered);
 
@@ -720,6 +741,73 @@ void main() {
     },
   );
 
+  test(
+    'row edits on a joined table preserve narrower rows and history',
+    () async {
+      final wide = _table(['Wide'], width: 180);
+      final narrow = _table(['Narrow', 'Last'], width: 100);
+      for (final table in [wide, narrow]) {
+        table.properties.alignment = WmlJustification.center;
+      }
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [wide, WmlParagraph(), narrow]),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      expect(controller.joinTable(narrow, previous: true), isTrue);
+      final joined = _tables(controller.document).single;
+      final original = List<WmlTableRow>.of(joined.rows);
+      controller.insertTableRow(after: false, table: joined, row: 1);
+      final added = joined.rows[1];
+      expect(joined.rows, [original.first, added, ...original.skip(1)]);
+      expect((added.gridBefore, added.gridAfter), (1, 1));
+      expect(added.cells.single.width, 100);
+      expect(controller.tableAtCaret?.row, 1);
+      controller.insertText('Inserted');
+      expect(_values(joined), ['Wide', 'Inserted', 'Narrow', 'Last']);
+
+      controller.selectTableBand(joined, column: false, from: 3, to: 2);
+      controller.deleteSelectedTableBand();
+      expect(_values(joined), ['Wide', 'Inserted']);
+      controller.undo();
+      expect(joined.rows, [original.first, added, ...original.skip(1)]);
+      controller.redo();
+      expect(joined.rows, [original.first, added]);
+      final docx = controller.saveBytes();
+      final odt = OdtDocumentWriter.writeBytes(controller.document);
+      for (final reopened in [
+        WordDeserializer().readBytes(docx),
+        await OdtDocumentReader.readBytes(odt),
+      ]) {
+        final table = _tables(reopened).single;
+        expect(_values(table), ['Wide', 'Inserted']);
+        expect(table.grid, [40, 100, 40]);
+        expect((table.rows.last.gridBefore, table.rows.last.gridAfter), (1, 1));
+      }
+      if (Platform.environment['CRISP_WRITER_TABLE_STRUCTURE_FIXTURE']
+          case final path?) {
+        File('$path-omitted-row-edit.docx').writeAsBytesSync(docx);
+        File('$path-omitted-row-edit.odt').writeAsBytesSync(odt);
+      }
+      controller.undo();
+      controller.undo();
+      controller.undo();
+      expect(joined.rows, original);
+      final finalParagraph = original.last.cells.single.blocks.single;
+      controller.caret.paragraphIndex = controller.document.paragraphs
+          .toList()
+          .indexOf(finalParagraph as WmlParagraph);
+      expect(controller.moveTableCell(forward: true), isTrue);
+      expect((joined.rows.last.gridBefore, joined.rows.last.gridAfter), (1, 1));
+      expect(controller.tableAtCaret?.row, 3);
+      controller.undo();
+      expect(joined.rows, original);
+    },
+  );
+
   test('unequal join rejects when the larger grid would scale to the page', () {
     final wide = _table(['Wide'], width: 550);
     final narrow = _table(['Narrow'], width: 300);
@@ -829,25 +917,8 @@ void main() {
       ),
     );
     await _frames(tester);
-    Future<void> openCell(WmlTable table, int row) async {
-      final canvas = tester.renderObject<RenderWordCanvas>(
-        find.byType(WordCanvas),
-      );
-      final box = controller.documentLaidOut.pages.first.frames.firstWhere(
-        (box) => identical(box.table, table) && box.tableRow == row,
-      );
-      final gesture = await tester.startGesture(
-        canvas.localToGlobal(
-          canvas.windowForPagePoint(0, Offset(box.x + 10, box.y + 8)),
-        ),
-        kind: PointerDeviceKind.mouse,
-        buttons: kSecondaryMouseButton,
-      );
-      await gesture.up();
-      await _frames(tester);
-    }
 
-    await openCell(_tables(controller.document).single, 2);
+    await _openCell(tester, controller, _tables(controller.document).single, 2);
     await tester.tap(find.text('Split Table'));
     await _frames(tester);
     expect(find.text('No added heading'), findsOneWidget);
@@ -858,7 +929,7 @@ void main() {
       ['Heading', 'First'],
       ['Second', 'Third'],
     ]);
-    await openCell(split.last, 0);
+    await _openCell(tester, controller, split.last, 0);
     await tester.tap(find.text('Join with Previous Table'));
     await _frames(tester);
     expect(_values(_tables(controller.document).single), [
@@ -867,6 +938,56 @@ void main() {
       'Second',
       'Third',
     ]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cell menu inserts and deletes a row on an omitted grid', (
+    tester,
+  ) async {
+    final wide = _table(['Wide'], width: 180);
+    final narrow = _table(['Narrow'], width: 100);
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [wide, WmlParagraph(), narrow]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    expect(controller.joinTable(narrow, previous: true), isTrue);
+    final table = _tables(controller.document).single;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: QudsWordEditor(
+            controller: controller,
+            enableLiveProofing: false,
+          ),
+        ),
+      ),
+    );
+    await _frames(tester);
+    await _openCell(tester, controller, table, 1);
+    await tester.tap(find.text('Insert row above'));
+    await _frames(tester);
+    expect(_values(table), ['Wide', '', 'Narrow']);
+    expect(table.rows[1].gridAfter, greaterThan(0));
+
+    await _openCell(tester, controller, table, 1);
+    final deleteRow = find.text('Delete row');
+    final menuCenter = tester.getCenter(
+      find.byKey(const Key('office-context-menu')),
+    );
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: menuCenter,
+        scrollDelta: Offset(0, tester.getCenter(deleteRow).dy - menuCenter.dy),
+      ),
+    );
+    await _frames(tester);
+    await tester.tap(deleteRow);
+    await _frames(tester);
+    expect(_values(table), ['Wide', 'Narrow']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
