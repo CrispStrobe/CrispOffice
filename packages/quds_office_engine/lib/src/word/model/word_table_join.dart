@@ -7,9 +7,11 @@ final class WordTableJoinPlan {
     Iterable<double> widths, [
     this._firstEdges,
     this._secondEdges,
+    this.hasUnequalWidths = false,
   ]) : grid = List.unmodifiable(widths);
 
   final List<double> grid;
+  final bool hasUnequalWidths;
   final List<int>? _firstEdges;
   final List<int>? _secondEdges;
 
@@ -18,16 +20,40 @@ final class WordTableJoinPlan {
   /// Apply before installing the joined table, using the original row spans.
   void refineRows(WmlTable first, WmlTable second) {
     if (_firstEdges case final edges?) {
-      _refineTableRows(first.rows, edges);
-      _refineTableRows(second.rows, _secondEdges!);
+      _refineTableRows(first.rows, edges, columns: grid.length);
+      _refineTableRows(second.rows, _secondEdges!, columns: grid.length);
     }
   }
 }
 
 WordTableJoinPlan? _commonJoinGrid(WmlTable first, WmlTable second) {
-  final a = _joinGridEdges(first.grid);
-  final b = _joinGridEdges(second.grid);
-  if (a == null || b == null || a.last != b.last) return null;
+  final firstEdges = _joinGridEdges(first.grid);
+  final secondEdges = _joinGridEdges(second.grid);
+  if (firstEdges == null || secondEdges == null) return null;
+  final width = math.max(firstEdges.last, secondEdges.last);
+  final unequal = firstEdges.last != secondEdges.last;
+  final props = first.properties;
+  if (unequal && props.preferredWidthPercent != null) return null;
+
+  List<int> align(List<int> source) {
+    final gap = width - source.last;
+    if (gap == 0) return source;
+    // The grid is in logical column order. Alignment and table indent
+    // determine which physical edge the narrower rows keep.
+    final left = switch (props.alignment) {
+      WmlJustification.center => (gap / 2).round(),
+      WmlJustification.right => gap,
+      WmlJustification.left
+          when props.rightToLeft && (props.leadingIndent?.isFinite ?? false) =>
+        gap,
+      _ => 0,
+    };
+    final offset = props.rightToLeft ? gap - left : left;
+    return [for (final edge in source) edge + offset];
+  }
+
+  final a = align(firstEdges);
+  final b = align(secondEdges);
   final edges = {...a, ...b}.toList()..sort();
   // The Writer layout uses at most 64 physical columns.
   if (edges.length > 65) return null;
@@ -48,13 +74,28 @@ WordTableJoinPlan? _commonJoinGrid(WmlTable first, WmlTable second) {
       }
     }
   }
+  final grid = [
+    for (var i = 1; i < edges.length; i++)
+      twipsToPoints(edges[i] - edges[i - 1]),
+  ];
+  final spacingLimit = grid.reduce(math.min) / 5;
+  if (unequal &&
+      [first, second].any(
+        (table) => table.rows.any(
+          (row) =>
+              twipsToPoints(WordTable.cellSpacingTwips(table, row: row)) >
+              spacingLimit,
+        ),
+      )) {
+    // The layout bounds spacing by its narrowest grid column. Decline a
+    // join that could change the row's effective spacing.
+    return null;
+  }
   return WordTableJoinPlan._(
-    [
-      for (var i = 1; i < edges.length; i++)
-        twipsToPoints(edges[i] - edges[i - 1]),
-    ],
+    grid,
     a.map((edge) => index[edge]!).toList(),
     b.map((edge) => index[edge]!).toList(),
+    unequal,
   );
 }
 
@@ -89,9 +130,14 @@ bool _hasJoinSensitiveFormulas(WmlTable table) {
   );
 }
 
-void _refineTableRows(Iterable<WmlTableRow> rows, List<int> edges) {
+void _refineTableRows(
+  Iterable<WmlTableRow> rows,
+  List<int> edges, {
+  int? columns,
+}) {
   for (final row in rows) {
-    var start = 0;
+    var start = row.gridBefore;
+    row.gridBefore = edges[start];
     for (final cell in row.cells) {
       final end = start + WordTable.spanOf(cell);
       final newStart = edges[start];
@@ -117,5 +163,6 @@ void _refineTableRows(Iterable<WmlTableRow> rows, List<int> edges) {
         ..bottomBorderSections = remap(bottom);
       start = end;
     }
+    row.gridAfter = (columns ?? edges.last) - edges[start];
   }
 }

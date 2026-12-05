@@ -172,6 +172,49 @@ void main() {
     },
   );
 
+  test(
+    'centered unequal joins preserve existing omissions and vertical spans',
+    () {
+      final wide = _gridTable([60, 120])
+        ..properties.alignment = WmlJustification.center;
+      final narrow = _gridTable([20, 40, 40])
+        ..properties.alignment = WmlJustification.center;
+      narrow.rows.first
+        ..gridBefore = 1
+        ..cells.removeAt(0);
+      final owner = narrow.rows.first.cells.first..vMerge = WmlVMerge.restart;
+      final continuation = _gridTable([20, 40, 40]).rows.first;
+      continuation
+        ..gridBefore = 1
+        ..cells.removeAt(0);
+      continuation.cells.first.vMerge = WmlVMerge.cont;
+      narrow.rows.add(continuation);
+      final plan = WordTable.joinPlan(wide, narrow)!;
+      expect(plan.hasUnequalWidths, isTrue);
+      expect(plan.grid, [40, 20, 40, 40, 40]);
+      plan.refineRows(wide, narrow);
+      expect(narrow.rows.map((row) => (row.gridBefore, row.gridAfter)), [
+        (2, 1),
+        (2, 1),
+      ]);
+      expect(narrow.rows.first.cells.first, same(owner));
+      final joined = WmlTable(
+        grid: List.of(plan.grid),
+        rows: [...wide.rows, ...narrow.rows],
+        properties: wide.properties.copy(),
+      );
+      expect(WordTable.canSplitAt(joined, 1), isTrue);
+      expect(WordTable.canSplitAt(joined, 2), isFalse);
+      expect(
+        WordTable.joinPlan(
+          joined,
+          _gridTable([180])..properties.alignment = WmlJustification.center,
+        ),
+        isNotNull,
+      );
+    },
+  );
+
   test('grid union follows serialized twips', () {
     final upper = _gridTable([60.0000000001, 119.9999999999]);
     final lower = _gridTable([60, 60, 60]);
@@ -179,35 +222,42 @@ void main() {
     expect(plan.grid, [60, 60, 60]);
   });
 
-  test('grid refinement protects width, formulas, and column bounds', () {
-    final upper = _gridTable([60, 120]);
-    final lower = _gridTable([30, 60, 80]);
-    expect(WordTable.joinPlan(upper, lower), isNull);
-    lower.grid[2] = 90;
-    lower.rows.single.cells.first.blocks = [
-      WmlParagraph(
-        inlines: [WmlRun(text: '2', fieldInstruction: '=SUM(A1)')],
-      ),
-    ];
-    expect(WordTable.joinPlan(upper, lower), isNull);
-    lower.rows.single.cells.first.blocks = [WmlParagraph()];
-    lower.properties.contentAutoFit = true;
-    upper.properties.contentAutoFit = true;
-    expect(WordTable.joinPlan(upper, lower), isNull);
-    final even = _gridTable(List.filled(64, 2));
-    final odd = _gridTable([1, 3, ...List.filled(62, 2)]);
-    expect(WordTable.joinPlan(even, odd), isNull);
-    final incomplete = _gridTable([60, 120])..grid.removeLast();
-    expect(WordTable.joinPlan(incomplete, _gridTable([60])), isNull);
-  });
+  test(
+    'grid refinement protects responsive width, formulas, and column bounds',
+    () {
+      final upper = _gridTable([60, 120]);
+      final lower = _gridTable([30, 60, 80]);
+      upper.properties.preferredWidthPercent = 80;
+      lower.properties.preferredWidthPercent = 80;
+      expect(WordTable.joinPlan(upper, lower), isNull);
+      upper.properties.preferredWidthPercent = null;
+      lower.properties.preferredWidthPercent = null;
+      lower.grid[2] = 90;
+      lower.rows.single.cells.first.blocks = [
+        WmlParagraph(
+          inlines: [WmlRun(text: '2', fieldInstruction: '=SUM(A1)')],
+        ),
+      ];
+      expect(WordTable.joinPlan(upper, lower), isNull);
+      lower.rows.single.cells.first.blocks = [WmlParagraph()];
+      lower.properties.contentAutoFit = true;
+      upper.properties.contentAutoFit = true;
+      expect(WordTable.joinPlan(upper, lower), isNull);
+      final even = _gridTable(List.filled(64, 2));
+      final odd = _gridTable([1, 3, ...List.filled(62, 2)]);
+      expect(WordTable.joinPlan(even, odd), isNull);
+      final incomplete = _gridTable([60, 120])..grid.removeLast();
+      expect(WordTable.joinPlan(incomplete, _gridTable([60])), isNull);
+    },
+  );
 
-  test('join requires the same complete grid and native table properties', () {
+  test('join requires valid grids and compatible native table properties', () {
     final first = _table();
     final second = _table();
     expect(WordTable.canJoin(first, second), isTrue);
     expect(WordTable.canJoin(first, first), isFalse);
     second.grid[1] = 109;
-    expect(WordTable.canJoin(first, second), isFalse);
+    expect(WordTable.joinPlan(first, second)?.hasUnequalWidths, isTrue);
     second.grid[1] = 108;
     second.properties.rightToLeft = true;
     expect(WordTable.canJoin(first, second), isFalse);

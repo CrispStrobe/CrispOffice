@@ -77,6 +77,18 @@ def verify_refined_join(path):
     print(f"{path.name}: joined grid and all five original cell extents match.")
 
 
+def verify_unequal_join(pdf):
+    markup = subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"])
+    root = ET.fromstring(markup)
+    words = {
+        word.text: float(word.attrib["xMin"]) for word in root.findall(".//{*}word")
+    }
+    assert set(words) == {"Wide", "Narrow"}, f"{pdf.name}: wrong joined text"
+    offset = words["Narrow"] - words["Wide"]
+    assert abs(offset - 40) <= 0.1, f"{pdf.name}: wrong center offset {offset} pt"
+    print(f"{pdf.name}: the narrow row is centered at {offset:.2f} pt from the wide row.")
+
+
 def verify_header_bands(pdf, expected):
     ppm = subprocess.check_output(
         ["pdftoppm", "-r", "72", "-singlefile", str(pdf)]
@@ -159,6 +171,25 @@ def main():
         )
         for fixture, bands in zip(styled, (2, 1), strict=True):
             verify_header_bands(work / f"{fixture.stem}.pdf", bands)
+        for extension in ("docx", "odt"):
+            fixture = Path(f"{args.prefix}-unequal-join.{extension}").resolve(strict=True)
+            result = work / extension
+            result.mkdir()
+            subprocess.run(
+                [
+                    args.soffice,
+                    f"-env:UserInstallation={(work / 'profile').as_uri()}",
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    str(result),
+                    str(fixture),
+                ],
+                check=True,
+                timeout=120,
+            )
+            verify_unequal_join(result / f"{fixture.stem}.pdf")
 
 
 if __name__ == "__main__":

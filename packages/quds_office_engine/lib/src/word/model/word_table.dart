@@ -227,7 +227,9 @@ abstract final class WordTable {
       row < table.rows.length &&
       !_isFloatingForStructure(table) &&
       !table.rows[row].cells.any((cell) => cell.vMerge == WmlVMerge.cont) &&
-      supportsGridAddressing(table);
+      (!hasRowOmissions(table) ||
+          table.grid.length == columnCount(table, includeOmitted: true)) &&
+      _supportsTableGrid(table, allowOmissions: true);
 
   /// The original source rows for a heading that can be copied as a unit.
   static Iterable<WmlTableRow> splitHeadingSource(WmlTable table, int row) {
@@ -338,12 +340,12 @@ abstract final class WordTable {
         !_sameJoinProperties(first.properties, second.properties) ||
         first.grid.isEmpty ||
         second.grid.isEmpty ||
-        first.grid.length != columnCount(first) ||
-        second.grid.length != columnCount(second) ||
+        first.grid.length != columnCount(first, includeOmitted: true) ||
+        second.grid.length != columnCount(second, includeOmitted: true) ||
         !first.grid.every((width) => width.isFinite && width > 0) ||
         !second.grid.every((width) => width.isFinite && width > 0) ||
-        !supportsGridAddressing(first) ||
-        !supportsGridAddressing(second)) {
+        !_supportsTableGrid(first, allowOmissions: true) ||
+        !_supportsTableGrid(second, allowOmissions: true)) {
       return null;
     }
     if (first.grid.length == second.grid.length &&
@@ -689,29 +691,36 @@ abstract final class WordTable {
   /// Omitted row cells are retained as native metadata, but are not synthesized
   /// here. Ragged rows, nonpositive spans and orphaned or mismatched vertical
   /// continuations are rejected instead of guessing a cell owner.
-  static bool supportsGridAddressing(WmlTable table) {
-    final columns = columnCount(table);
+  static bool supportsGridAddressing(WmlTable table) =>
+      _supportsTableGrid(table, allowOmissions: false);
+
+  static bool _supportsTableGrid(
+    WmlTable table, {
+    required bool allowOmissions,
+  }) {
+    final columns = columnCount(table, includeOmitted: allowOmissions);
     if (columns == 0 || table.rows.isEmpty) return false;
-    for (var r = 0; r < table.rows.length; r++) {
-      final row = table.rows[r];
-      if (row.gridBefore != 0 || row.gridAfter != 0) return false;
-      var grid = 0;
-      for (final cell in row.cells) {
-        if (cell.gridSpan < 1) return false;
-        if (cell.vMerge == WmlVMerge.cont) {
-          if (r == 0) return false;
-          final previous = table.rows[r - 1];
-          final above = cellIndexAtGrid(previous, grid);
-          if (above == null ||
-              gridStart(previous, above) != grid ||
-              previous.cells[above].gridSpan != cell.gridSpan ||
-              previous.cells[above].vMerge == WmlVMerge.none) {
-            return false;
-          }
-        }
-        grid += cell.gridSpan;
+    var previous = <int, int>{};
+    for (final row in table.rows) {
+      if (row.cells.isEmpty ||
+          row.gridBefore < 0 ||
+          row.gridAfter < 0 ||
+          (!allowOmissions && (row.gridBefore != 0 || row.gridAfter != 0))) {
+        return false;
       }
-      if (grid != columns) return false;
+      var grid = row.gridBefore;
+      final current = <int, int>{};
+      for (final cell in row.cells) {
+        final span = cell.gridSpan;
+        if (span < 1 ||
+            (cell.vMerge == WmlVMerge.cont && previous[grid] != span)) {
+          return false;
+        }
+        if (cell.vMerge != WmlVMerge.none) current[grid] = span;
+        grid += span;
+      }
+      if (grid + row.gridAfter != columns) return false;
+      previous = current;
     }
     return true;
   }

@@ -5,6 +5,9 @@ const odtCrispTableNamespace = 'urn:crispoffice:xmlns:odf-table:1.0';
 const odtCellSpacingTwips = 'cell-spacing-twips';
 const odtCollapseUnspacedRows = 'collapse-unspaced-rows';
 const odtContentAutoFit = 'fit-contents';
+const odtGridBefore = 'grid-before';
+const odtGridAfter = 'grid-after';
+const odtLeadingIndent = 'leading-indent';
 
 /// One stroke shared by ODF and native Word cells.
 ///

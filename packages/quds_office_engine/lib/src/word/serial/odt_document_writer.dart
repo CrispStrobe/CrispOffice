@@ -1558,7 +1558,7 @@ abstract final class OdtDocumentWriter {
     final inferredColumns = cells.columnCount - BigInt.from(table.grid.length);
     final props = table.properties;
     final fixedGrid =
-        props.fixedLayout != null &&
+        (props.fixedLayout != null || WordTable.hasRowOmissions(table)) &&
         props.preferredWidthPercent == null &&
         inferredColumns == BigInt.zero &&
         table.grid.isNotEmpty &&
@@ -1593,6 +1593,9 @@ abstract final class OdtDocumentWriter {
         collapseUnspacedRows: borders.collapseUnspacedRows,
         contentAutoFit: props.reflowsToContents,
         rightToLeft: props.rightToLeft,
+        leadingIndent: fixedGrid && WordTable.hasRowOmissions(table)
+            ? props.leadingIndent
+            : null,
       ),
     );
     for (final width in table.grid) {
@@ -1631,6 +1634,17 @@ abstract final class OdtDocumentWriter {
       w.writeStartElement('table-row', prefix: 'table');
       if (layout.rowStyle(row) case final style?) {
         w.writeAttribute('table:style-name', style);
+      }
+      if (row.cells.isNotEmpty &&
+          row.gridBefore >= 0 &&
+          row.gridAfter >= 0 &&
+          cells.rowWidths[rowIndex] == cells.columnCount) {
+        if (row.gridBefore > 0) {
+          w.writeAttribute('crisp:$odtGridBefore', '${row.gridBefore}');
+        }
+        if (row.gridAfter > 0) {
+          w.writeAttribute('crisp:$odtGridAfter', '${row.gridAfter}');
+        }
       }
       _writeOmittedCells(
         w,
@@ -3572,6 +3586,7 @@ class _OdtLayout {
     bool collapseUnspacedRows = false,
     bool contentAutoFit = false,
     bool rightToLeft = false,
+    double? leadingIndent,
   }) {
     final name = 'Tab${tableCount + 1}';
     String styleXml() {
@@ -3609,6 +3624,11 @@ class _OdtLayout {
       };
       buffer.write(' table:align="$align"');
       if (rightToLeft) buffer.write(' style:writing-mode="rl-tb"');
+      if (leadingIndent != null && leadingIndent.abs() <= 4000) {
+        if (_paragraphDecimal(leadingIndent) case final indent?) {
+          buffer.write(' crisp:$odtLeadingIndent="${indent}pt"');
+        }
+      }
       if (borderModel != null) {
         buffer.write(' table:border-model="$borderModel"');
       }
