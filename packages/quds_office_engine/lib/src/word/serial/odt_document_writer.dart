@@ -1678,12 +1678,16 @@ abstract final class OdtDocumentWriter {
         gridColumn += WordTable.spanOf(cell);
         final owner = placement.owner;
         final insets = owner == null
-            ? cell.resolveInsets(rowInsets)
+            ? cell.resolveInsets(
+                rowInsets,
+                rightToLeft: table.properties.rightToLeft,
+              )
             : owner.cell.resolveInsets(
                 table.rows[owner.row].resolveCellInsets(
                   inheritedInsets,
                   rightToLeft: table.properties.rightToLeft,
                 ),
+                rightToLeft: table.properties.rightToLeft,
               );
         if (layout.cellStyle(
               fillColor: fill,
@@ -1797,7 +1801,10 @@ abstract final class OdtDocumentWriter {
       for (final placement in cells.rows[rowIndex]) {
         final end = column + BigInt.from(placement.columns);
         if (!placement.covered) {
-          final padding = placement.cell.resolveInsets(rowInsets);
+          final padding = placement.cell.resolveInsets(
+            rowInsets,
+            rightToLeft: table.properties.rightToLeft,
+          );
           if (!_validCellInsets(padding)) {
             throw ArgumentError(
               'Editable Zotero ODT needs finite, nonnegative native cell margins.',

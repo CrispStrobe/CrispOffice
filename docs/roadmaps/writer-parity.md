@@ -522,6 +522,17 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   to its per-cell equivalent. LibreOffice also rendered the original and the
   CrispOffice-saved row-level fixture identically.
   [Table cell margin exceptions](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1)
+- DOCX individual cell margins retain their original declarations through
+  saves. Imported leading and trailing margins follow live table direction.
+  Word-compatible rendering treats `nil` as inheritance and a numeric zero
+  as explicit padding. In the live PDF fixture, both apps matched the saved
+  direction change to the independently authored right-to-left file.
+  LibreOffice had a 7.2 pt text position difference between the `nil` and
+  omitted trailing margin in that right-to-left fixture.
+  [Word cell trailing margin behavior](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/4c92f707-9260-4445-8881-c728fd0988ca)
+- Conditional table style cell margins still need coverage. Word documents
+  row-wide application even when the style condition names a column or corner.
+  [Word conditional table cell properties](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/348cf5dd-492c-4e2b-9fe3-c4996f8c52e5)
 - LibreOffice Writer 26.8.2.2 rendered the inherited named-style fixture with
   the same row heights as the equivalent direct declaration. It used the
   unstyled geometry for the implicit default-style fixture. The remaining

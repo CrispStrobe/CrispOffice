@@ -436,11 +436,14 @@ Future<void> showWordTableLayoutDialog(
     double? borderWidth;
     var borderStyle = '';
     var borderTarget = 'visible';
+    final initialPadding = cell.paddingForDirection(
+      table.properties.rightToLeft,
+    );
     final padding = <WmlCellEdge, double?>{
-      WmlCellEdge.top: cell.padding?.top,
-      WmlCellEdge.left: cell.padding?.left,
-      WmlCellEdge.bottom: cell.padding?.bottom,
-      WmlCellEdge.right: cell.padding?.right,
+      WmlCellEdge.top: initialPadding?.top,
+      WmlCellEdge.left: initialPadding?.left,
+      WmlCellEdge.bottom: initialPadding?.bottom,
+      WmlCellEdge.right: initialPadding?.right,
     };
     final edges = <WmlCellEdge, bool?>{
       WmlCellEdge.top: cell.borderTop,
@@ -718,19 +721,20 @@ Future<void> showWordTableLayoutDialog(
                 ? initialFit
                 : (fit.isEmpty ? null : fit)
             ..fillColor = fill
-            ..padding = padding.values.every((value) => value == null)
-                ? null
-                : (
-                    left: padding[WmlCellEdge.left],
-                    top: padding[WmlCellEdge.top],
-                    right: padding[WmlCellEdge.right],
-                    bottom: padding[WmlCellEdge.bottom],
-                  )
             ..borderTop = edges[WmlCellEdge.top]
             ..borderLeft = edges[WmlCellEdge.left]
             ..borderBottom = edges[WmlCellEdge.bottom]
             ..borderRight = edges[WmlCellEdge.right]
             ..borders = ink;
+          final updatedPadding = padding.values.every((value) => value == null)
+              ? null
+              : (
+                  left: padding[WmlCellEdge.left],
+                  top: padding[WmlCellEdge.top],
+                  right: padding[WmlCellEdge.right],
+                  bottom: padding[WmlCellEdge.bottom],
+                );
+          if (updatedPadding != initialPadding) cell.padding = updatedPadding;
         },
       );
     }

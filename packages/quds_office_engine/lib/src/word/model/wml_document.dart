@@ -541,6 +541,9 @@ typedef WmlCellPadding = ({
   double? bottom,
 });
 
+/// Imported cell margin XML and the table direction at import.
+typedef WmlSourceCellMargins = ({String xml, bool rightToLeft});
+
 /// Direct WordprocessingML border ink. Native style names can round-trip
 /// even when the renderer approximates them with a solid line.
 class WmlCellBorder {
@@ -577,7 +580,8 @@ class WmlTableCell {
     this.borderRight,
     this.verticalAlignment,
     this.noWrap,
-    this.padding,
+    this._padding,
+    this.sourceCellMargins,
     this.borders = const {},
     this.topBorderSections = const [],
     this.bottomBorderSections = const [],
@@ -644,7 +648,35 @@ class WmlTableCell {
 
   WmlCellVerticalAlignment? verticalAlignment;
   bool? noWrap;
-  WmlCellPadding? padding;
+  WmlCellPadding? _padding;
+
+  /// Authored physical padding, measured in the import direction for DOCX.
+  WmlCellPadding? get padding => _padding;
+
+  set padding(WmlCellPadding? value) {
+    _padding = value;
+    sourceCellMargins = null;
+  }
+
+  /// Native declarations to write until the cell padding is edited.
+  WmlSourceCellMargins? sourceCellMargins;
+
+  WmlCellPadding? paddingForDirection(bool rightToLeft) {
+    final padding = _padding;
+    final source = sourceCellMargins;
+    if (padding == null ||
+        source == null ||
+        source.rightToLeft == rightToLeft) {
+      return padding;
+    }
+    return (
+      left: padding.right,
+      top: padding.top,
+      right: padding.left,
+      bottom: padding.bottom,
+    );
+  }
+
   Map<WmlCellEdge, WmlCellBorder> borders;
 
   /// Authored strokes along the top edge, in logical column order.
@@ -663,8 +695,13 @@ class WmlTableCell {
   String? nativeShadingXml;
   String? sourceFillColor;
 
-  WmlTableCellInsets resolveInsets(WmlTableCellInsets inherited) {
-    final direct = padding;
+  WmlTableCellInsets resolveInsets(
+    WmlTableCellInsets inherited, {
+    bool? rightToLeft,
+  }) {
+    final direct = rightToLeft == null
+        ? _padding
+        : paddingForDirection(rightToLeft);
     if (direct == null) return inherited;
     return WmlTableCellInsets(
       left: direct.left ?? inherited.left,

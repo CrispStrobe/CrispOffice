@@ -188,6 +188,7 @@ void _applyCellSplit(
                 sourceWidthXml: original.sourceWidthXml,
                 sourceWidthPoints: original.sourceWidthPoints,
                 padding: original.padding,
+                sourceCellMargins: original.sourceCellMargins,
                 vMerge: WmlVMerge.cont,
                 blocks: [WmlParagraph()],
               ),

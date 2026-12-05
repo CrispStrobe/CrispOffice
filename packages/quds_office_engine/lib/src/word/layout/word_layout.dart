@@ -4363,6 +4363,7 @@ class WordLayoutEngine {
         section,
         nextBlock: List<int>.filled(row.cells.length, 0),
         insets: row.resolveCellInsets(insets, rightToLeft: rtl),
+        rightToLeft: rtl,
         adaptPadding: adaptPadding,
         spacing: spacingOf(index),
         firstBlockOnly: firstBlockOnly,
@@ -4528,6 +4529,7 @@ class WordLayoutEngine {
             section,
             nextBlock: nextBlock,
             insets: rowInsets,
+            rightToLeft: rtl,
             adaptPadding: adaptPadding,
             spacing: spacing,
           );
@@ -4602,6 +4604,7 @@ class WordLayoutEngine {
             section,
             nextBlock: nextBlock,
             insets: rowInsets,
+            rightToLeft: rtl,
             adaptPadding: adaptPadding,
             spacing: spacing,
           );
@@ -4641,6 +4644,7 @@ class WordLayoutEngine {
                   section,
                   nextBlock: nextBlock,
                   insets: rowInsets,
+                  rightToLeft: rtl,
                   adaptPadding: adaptPadding,
                   spacing: spacing,
                   firstBlockOnly: true,
@@ -4692,6 +4696,7 @@ class WordLayoutEngine {
             cell,
             rowInsets,
             frameWidth,
+            rightToLeft: rtl,
             adaptPadding: adaptPadding || spacing.half > 0,
           );
           final contentWidth = _tableCellContentWidth(
@@ -5113,6 +5118,7 @@ class WordLayoutEngine {
     WmlSection section, {
     required List<int> nextBlock,
     required WmlTableCellInsets insets,
+    required bool rightToLeft,
     required bool adaptPadding,
     required _TableSpacing spacing,
     bool firstBlockOnly = false,
@@ -5134,6 +5140,7 @@ class WordLayoutEngine {
         cell,
         insets,
         frameWidth,
+        rightToLeft: rightToLeft,
         adaptPadding: adaptPadding || spacing.half > 0,
       );
       final contentWidth = _tableCellContentWidth(
@@ -5181,9 +5188,10 @@ class WordLayoutEngine {
     WmlTableCell cell,
     WmlTableCellInsets inherited,
     double width, {
+    required bool rightToLeft,
     required bool adaptPadding,
   }) {
-    final direct = cell.resolveInsets(inherited);
+    final direct = cell.resolveInsets(inherited, rightToLeft: rightToLeft);
     if (direct.horizontal < width || (cell.padding == null && !adaptPadding)) {
       return direct;
     }

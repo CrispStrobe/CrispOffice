@@ -3440,14 +3440,11 @@ class WordDeserializer {
                 ..sourceFillColor = fill;
             }
           }
-          final pad = cell.padding;
-          if (pad != null && table.properties.rightToLeft) {
-            cell.padding = (
-              left: pad.right,
-              top: pad.top,
-              right: pad.left,
-              bottom: pad.bottom,
-            );
+          final margins = cell.sourceCellMargins;
+          if (margins != null && table.properties.rightToLeft) {
+            cell
+              ..padding = cell.paddingForDirection(true)
+              ..sourceCellMargins = (xml: margins.xml, rightToLeft: true);
           }
           final borders = _cellBorderValues.remove(cell);
           if (borders == null) continue;
@@ -3823,14 +3820,17 @@ class WordDeserializer {
         cell.noWrap = !const {'0', 'false', 'off'}.contains(value);
       } else if (direct && reader.localName == 'tcMar') {
         final margin = XmlDocument.readElement(reader);
-        double? side(String name) {
-          final child = margin.childElements
-              .where(
-                (child) =>
-                    child.localName == name &&
-                    child.namespaceUri == OfficeNamespaces.w,
-              )
-              .firstOrNull;
+        final xml = XmlDocument(root: margin).toXmlString(declaration: false);
+        final previous = cell.sourceCellMargins;
+        double? side(String name, [String? legacy]) {
+          final child =
+              margin.firstChild(name, namespaceUri: OfficeNamespaces.w) ??
+              (legacy == null
+                  ? null
+                  : margin.firstChild(
+                      legacy,
+                      namespaceUri: OfficeNamespaces.w,
+                    ));
           if (child == null) return null;
           final type = child.getAttribute(
             'type',
@@ -3839,18 +3839,29 @@ class WordDeserializer {
           final width = int.tryParse(
             child.getAttribute('w', namespaceUri: OfficeNamespaces.w) ?? '',
           );
-          if (type == 'nil') return 0;
+          // Word ignores nil and uses inherited padding for this edge.
           return (type == null || type == 'dxa') && width != null && width >= 0
               ? twipsToPoints(width)
               : null;
         }
 
-        cell.padding = (
-          left: side('start') ?? side('left'),
-          top: side('top'),
-          right: side('end') ?? side('right'),
-          bottom: side('bottom'),
-        );
+        final left = side('start', 'left');
+        final top = side('top');
+        final right = side('end', 'right');
+        final bottom = side('bottom');
+        cell
+          ..padding =
+              previous != null ||
+                  (left == null &&
+                      top == null &&
+                      right == null &&
+                      bottom == null)
+              ? null
+              : (left: left, top: top, right: right, bottom: bottom)
+          ..sourceCellMargins = (
+            xml: (previous?.xml ?? '') + xml,
+            rightToLeft: false,
+          );
       } else if (direct && reader.localName == 'textDirection') {
         cell.nativeTextDirection = reader.getAttribute(
           'val',
