@@ -148,6 +148,33 @@ void main() {
     expect(data.cellOrNull(SmlCellRef.parse('B1048576')), isNull);
   });
 
+  test('sparse lookup reaches stored keys beyond the dense search prefix', () {
+    data
+      ..cellA1('A500000').value = 'far key'
+      ..cellA1('B500000').value = 37
+      ..cellA1('XFD20').value = 'last column'
+      ..cellA1('XFD21').value = 71;
+    final cases = <String, Object>{
+      'XLOOKUP("far key",Data!A:A,Data!B:B)': 37,
+      'XLOOKUP("far key",Data!A:A,Data!B:B,,0,-1)': 37,
+      'HLOOKUP("last column",Data!20:21,2,FALSE)': 71,
+      'MATCH("absent",Data!A:A,0)': '#N/A',
+    };
+    for (final MapEntry(:key, :value) in cases.entries) {
+      final result = evaluateFormula(
+        key,
+        FormulaContext(
+          workbook: workbook,
+          sheet: output,
+          origin: const SmlCellRef(0, 0),
+          budget: FormulaBudget(maxRangeCells: 300),
+        ),
+      );
+      expect(result, value, reason: key);
+    }
+    expect(data.cellOrNull(SmlCellRef.parse('B1048576')), isNull);
+  });
+
   test('AVERAGEIFS keeps only matching numeric operands', () {
     final cases = <String, Object>{
       'AVERAGEIFS(Data!A1:A4,Data!A1:A4,">10",Data!C1:C4,"B")': 20,

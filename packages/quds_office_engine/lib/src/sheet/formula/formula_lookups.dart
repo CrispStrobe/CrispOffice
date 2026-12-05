@@ -3,16 +3,52 @@ part of 'formula_functions.dart';
 /// Lazily reads worksheet ranges so exact lookups can stop at the first match
 /// and binary searches don't allocate whole rows or columns.
 final class _LookupGrid {
-  const _LookupGrid(this.height, this.width, this.read);
+  const _LookupGrid(this.height, this.width, this.read, {this.reference});
 
   final int height;
   final int width;
   final Object? Function(int row, int col) read;
+  final ({SmlRange range, SmlWorksheet sheet, FormulaContext context})?
+  reference;
 
   bool get isVector => height == 1 || width == 1;
   int get length => height == 1 ? width : height;
 
   Object? at(int index) => height == 1 ? read(0, index) : read(index, 0);
+
+  Iterable<int> linePositions({
+    required bool horizontal,
+    required bool reverse,
+    required bool skipEmpty,
+  }) sync* {
+    final length = horizontal ? width : height;
+    final source = reference;
+    final sparse = skipEmpty && source != null && length >= 16384;
+    // Keep an early match cheap in common dense key columns. If it is farther
+    // away, walk the remaining stored keys without expanding an entire axis.
+    final initial = sparse ? 128 : length;
+    for (var i = 0; i < initial; i++) {
+      yield reverse ? length - 1 - i : i;
+    }
+    if (!sparse) return;
+    final range = source.range;
+    final tail = reverse ? 0 : initial;
+    final last = reverse ? length - initial - 1 : length - 1;
+    final keys = SmlRange(
+      SmlCellRef(
+        range.minCol + (horizontal ? tail : 0),
+        range.minRow + (horizontal ? 0 : tail),
+      ),
+      SmlCellRef(
+        range.minCol + (horizontal ? last : 0),
+        range.minRow + (horizontal ? 0 : last),
+      ),
+    );
+    final stored = source.context.storedCellsInRowOrder(source.sheet, keys);
+    for (final cell in reverse ? stored.reversed : stored) {
+      yield horizontal ? cell.col - range.minCol : cell.row - range.minRow;
+    }
+  }
 
   static Object resolve(FormulaNode node, FormulaContext ctx) {
     final isBinding =
@@ -35,6 +71,7 @@ final class _LookupGrid {
             onSheet: reference.sheet,
           );
         },
+        reference: (range: range, sheet: reference.sheet, context: ctx),
       );
     }
     final value = evaluateArrayOperand(node, ctx);
@@ -153,8 +190,8 @@ abstract final class _FormulaLookups {
     if (index > (horizontal ? grid.height : grid.width)) return referenceError;
     final found = _linear(
       key,
-      horizontal ? grid.width : grid.height,
-      (i) => horizontal ? grid.read(0, i) : grid.read(i, 0),
+      grid,
+      horizontal: horizontal,
       match: approximate ? -1 : 2,
       preferLast: approximate,
     );
@@ -175,8 +212,8 @@ abstract final class _FormulaLookups {
       final horizontal = grid.width > grid.height;
       final found = _linear(
         key,
-        horizontal ? grid.width : grid.height,
-        (i) => horizontal ? grid.read(0, i) : grid.read(i, 0),
+        grid,
+        horizontal: horizontal,
         match: -1,
         preferLast: true,
       );
@@ -191,8 +228,8 @@ abstract final class _FormulaLookups {
     if (!grid.isVector || !result.isVector) return missing;
     final found = _linear(
       key,
-      grid.length,
-      grid.at,
+      grid,
+      horizontal: grid.height == 1,
       match: -1,
       preferLast: true,
     );
@@ -265,8 +302,8 @@ abstract final class _FormulaLookups {
         ? _binary(key, grid, effectiveMatch, descending: search < 0)
         : _linear(
             key,
-            grid.length,
-            grid.at,
+            grid,
+            horizontal: grid.height == 1,
             match: effectiveMatch,
             reverse: search < 0,
             preferLast: legacy && match == 1,
@@ -306,8 +343,8 @@ abstract final class _FormulaLookups {
 
   static Object _linear(
     Object? key,
-    int length,
-    Object? Function(int) read, {
+    _LookupGrid grid, {
+    required bool horizontal,
     required int match,
     bool reverse = false,
     bool preferLast = false,
@@ -318,9 +355,12 @@ abstract final class _FormulaLookups {
         : null;
     int? best;
     Object? bestValue;
-    for (var i = 0; i < length; i++) {
-      final offset = reverse ? length - 1 - i : i;
-      final value = read(offset);
+    for (final offset in grid.linePositions(
+      horizontal: horizontal,
+      reverse: reverse,
+      skipEmpty: key != null,
+    )) {
+      final value = horizontal ? grid.read(0, offset) : grid.read(offset, 0);
       if (value is FormulaErrorValue) {
         if (value.isUnsupported) return value;
         continue;
