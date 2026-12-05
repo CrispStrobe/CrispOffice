@@ -223,12 +223,11 @@ void main() {
   });
 
   test(
-    'grid refinement protects responsive width, formulas, and column bounds',
+    'grid refinement protects mixed width modes, formulas, and column bounds',
     () {
       final upper = _gridTable([60, 120]);
       final lower = _gridTable([30, 60, 80]);
       upper.properties.preferredWidthPercent = 80;
-      lower.properties.preferredWidthPercent = 80;
       expect(WordTable.joinPlan(upper, lower), isNull);
       upper.properties.preferredWidthPercent = null;
       lower.properties.preferredWidthPercent = null;
@@ -250,6 +249,41 @@ void main() {
       expect(WordTable.joinPlan(incomplete, _gridTable([60])), isNull);
     },
   );
+
+  test(
+    'percentage joins use proportions even with different authored widths',
+    () {
+      final upper = _gridTable([60, 120]);
+      final lower = _gridTable([30, 60]);
+      upper.properties.preferredWidthPercent = 80;
+      lower.properties.preferredWidthPercent = 80;
+
+      final plan = WordTable.joinPlan(upper, lower)!;
+      expect(plan.preferredWidthPercent, 80);
+      expect(plan.grid, hasLength(2));
+      expect(
+        plan.grid.first / plan.grid.reduce((a, b) => a + b),
+        closeTo(1 / 3, 0.00002),
+      );
+      plan.refineRows(upper, lower);
+      for (final table in [upper, lower]) {
+        final row = table.rows.single;
+        expect((row.gridBefore, row.gridAfter), (0, 0));
+        expect(row.cells.map((cell) => cell.gridSpan), [1, 1]);
+      }
+    },
+  );
+
+  test('responsive refinement rejects spacing that could shrink', () {
+    final upper = _gridTable([60, 120]);
+    final lower = _gridTable([90, 90]);
+    for (final table in [upper, lower]) {
+      table.properties
+        ..preferredWidthPercent = 80
+        ..cellSpacingTwips = 20;
+    }
+    expect(WordTable.joinPlan(upper, lower), isNull);
+  });
 
   test('join requires valid grids and compatible native table properties', () {
     final first = _table();

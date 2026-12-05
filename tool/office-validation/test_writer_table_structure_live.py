@@ -89,6 +89,24 @@ def verify_unequal_join(pdf):
     print(f"{pdf.name}: the narrow row is centered at {offset:.2f} pt from the wide row.")
 
 
+def verify_responsive_join(before, after):
+    def positions(pdf):
+        markup = subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"])
+        root = ET.fromstring(markup)
+        words = root.findall(".//{*}word")
+        assert sorted(word.text for word in words) == [
+            "NarrowLeft", "NarrowRight", "WideLeft", "WideRight"
+        ], pdf
+        return {word.text: float(word.attrib["xMin"]) for word in words}
+
+    original = positions(before)
+    joined = positions(after)
+    for word, x in original.items():
+        drift = joined[word] - x
+        assert abs(drift) <= 0.1, f"{after.name}: {word} moved {drift:.2f} pt"
+    print(f"{after.name}: both responsive rows keep their horizontal positions.")
+
+
 def verify_header_bands(pdf, expected):
     ppm = subprocess.check_output(
         ["pdftoppm", "-r", "72", "-singlefile", str(pdf)]
@@ -173,6 +191,12 @@ def main():
             verify_header_bands(work / f"{fixture.stem}.pdf", bands)
         for extension in ("docx", "odt"):
             fixture = Path(f"{args.prefix}-unequal-join.{extension}").resolve(strict=True)
+            responsive_before = Path(
+                f"{args.prefix}-responsive-before.{extension}"
+            ).resolve(strict=True)
+            responsive_join = Path(
+                f"{args.prefix}-responsive-join.{extension}"
+            ).resolve(strict=True)
             result = work / extension
             result.mkdir()
             subprocess.run(
@@ -185,11 +209,17 @@ def main():
                     "--outdir",
                     str(result),
                     str(fixture),
+                    str(responsive_before),
+                    str(responsive_join),
                 ],
                 check=True,
                 timeout=120,
             )
             verify_unequal_join(result / f"{fixture.stem}.pdf")
+            verify_responsive_join(
+                result / f"{responsive_before.stem}.pdf",
+                result / f"{responsive_join.stem}.pdf",
+            )
 
 
 if __name__ == "__main__":

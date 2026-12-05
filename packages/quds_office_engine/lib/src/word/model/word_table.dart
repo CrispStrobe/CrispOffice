@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
 
+import '../../xml/namespaces.dart';
+import '../../xml/xml_node.dart';
 import '../properties/wml_properties.dart';
 import 'wml_clone.dart';
 import 'wml_document.dart';
@@ -348,7 +350,9 @@ abstract final class WordTable {
         !_supportsTableGrid(second, allowOmissions: true)) {
       return null;
     }
-    if (first.grid.length == second.grid.length &&
+    if (first.properties.preferredWidthPercent ==
+            second.properties.preferredWidthPercent &&
+        first.grid.length == second.grid.length &&
         first.grid.indexed.every(
           (entry) => entry.$2 == second.grid[entry.$1],
         )) {
@@ -369,8 +373,6 @@ abstract final class WordTable {
   static bool _sameJoinProperties(WmlTableProps a, WmlTableProps b) {
     final aInsets = a.cellInsets;
     final bInsets = b.cellInsets;
-    final aSource = a.importedValues;
-    final bSource = b.importedValues;
     return a.alignment == b.alignment &&
         a.cellMargin == b.cellMargin &&
         aInsets.left == bInsets.left &&
@@ -384,7 +386,6 @@ abstract final class WordTable {
         a.borderWidth == b.borderWidth &&
         a.borderStyle == b.borderStyle &&
         a.fillColor == b.fillColor &&
-        a.preferredWidthPercent == b.preferredWidthPercent &&
         a.fixedLayout == b.fixedLayout &&
         a.contentAutoFit == b.contentAutoFit &&
         a.leadingIndent == b.leadingIndent &&
@@ -395,14 +396,7 @@ abstract final class WordTable {
         a.styleLook.nativeMask == b.styleLook.nativeMask &&
         a.styleRowBandSize == b.styleRowBandSize &&
         a.styleColumnBandSize == b.styleColumnBandSize &&
-        a.sourcePropertiesXml == b.sourcePropertiesXml &&
-        (aSource == null
-            ? bSource == null
-            : bSource != null &&
-                  aSource.length == bSource.length &&
-                  aSource.entries.every(
-                    (entry) => bSource[entry.key] == entry.value,
-                  ));
+        _sameJoinWidthProperties(a, b);
   }
 
   /// Whether this table has one independent paragraph per cell.

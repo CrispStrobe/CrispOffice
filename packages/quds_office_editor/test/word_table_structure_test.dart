@@ -627,6 +627,99 @@ void main() {
     );
   }
 
+  test(
+    'percentage joins preserve responsive positions after import and resize',
+    () async {
+      WmlTable responsiveRow(String label, double percent, double width) {
+        final table = _table(['${label}Left'], width: width);
+        table.grid.add(width);
+        table.rows.single.cells.add(
+          _table(['${label}Right'], width: width).rows.single.cells.single,
+        );
+        table.properties
+          ..preferredWidthPercent = percent
+          ..alignment = WmlJustification.center;
+        return table;
+      }
+
+      final narrow = responsiveRow('Narrow', 40, 50);
+      final wide = responsiveRow('Wide', 80, 90);
+      final source = WmlDocument(
+        sections: [
+          WmlSection(blocks: [narrow, WmlParagraph(), wide]),
+        ],
+      );
+      final sourceDocx = WordSerializer().writeBytes(source);
+      final document = WordDeserializer().readBytes(sourceDocx);
+      final originals = _tables(document);
+      final controller = WordEditorController(document: document);
+      addTearDown(controller.dispose);
+
+      List<(double, double)> positions(WmlDocument doc, double pageWidth) {
+        final section = doc.sections.single;
+        section.pageSize = WmlPageSize(
+          width: pageWidth,
+          height: section.pageSize.height,
+        );
+        return [
+          for (final page in WordLayoutEngine(font: null).layout(doc).pages)
+            for (final frame in page.frames)
+              if (frame.kind == LaidOutBoxKind.tableCell)
+                (frame.x, frame.width),
+        ];
+      }
+
+      final pageWidth = document.sections.single.pageSize.width;
+      const broadPageWidth = 900.0;
+      final expected = [
+        positions(document, pageWidth),
+        positions(document, broadPageWidth),
+      ];
+      positions(document, pageWidth);
+      expect(controller.joinTable(originals.last, previous: true), isTrue);
+      final joined = _tables(document).single;
+      expect(joined.properties.preferredWidthPercent, 80);
+      expect(joined.rows.first.gridBefore, 1);
+      expect(joined.rows.first.gridAfter, 1);
+      final docx = controller.saveBytes();
+      final odt = OdtDocumentWriter.writeBytes(document);
+      for (final copy in [
+        document,
+        WordDeserializer().readBytes(docx),
+        await OdtDocumentReader.readBytes(odt),
+      ]) {
+        expect(_tables(copy).single.properties.preferredWidthPercent, 80);
+        for (final (index, width) in [pageWidth, broadPageWidth].indexed) {
+          final actual = positions(copy, width);
+          expect(actual, hasLength(expected[index].length));
+          for (final (cell, (x, width)) in actual.indexed) {
+            expect(x, closeTo(expected[index][cell].$1, 0.05));
+            expect(width, closeTo(expected[index][cell].$2, 0.05));
+          }
+        }
+      }
+      controller.undo();
+      expect(_tables(document), originals);
+      expect(originals.first.rows.single.gridBefore, 0);
+      expect(originals.first.rows.single.gridAfter, 0);
+      expect(originals.first.properties.preferredWidthPercent, 40);
+      expect(originals.first.rows.single.cells.map((cell) => cell.width), [
+        50,
+        50,
+      ]);
+
+      if (Platform.environment['CRISP_WRITER_TABLE_STRUCTURE_FIXTURE']
+          case final path?) {
+        File('$path-responsive-before.docx').writeAsBytesSync(sourceDocx);
+        File(
+          '$path-responsive-before.odt',
+        ).writeAsBytesSync(OdtDocumentWriter.writeBytes(source));
+        File('$path-responsive-join.docx').writeAsBytesSync(docx);
+        File('$path-responsive-join.odt').writeAsBytesSync(odt);
+      }
+    },
+  );
+
   test('unequal join rejects when the larger grid would scale to the page', () {
     final wide = _table(['Wide'], width: 550);
     final narrow = _table(['Narrow'], width: 300);
