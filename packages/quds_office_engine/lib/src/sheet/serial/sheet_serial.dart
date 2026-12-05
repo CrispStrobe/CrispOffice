@@ -1394,6 +1394,7 @@ class SheetDeserializer {
       package,
       sheetUri,
       relationshipId: drawingRelationshipId,
+      themeTextFamily: styles?.themeFontFamilies['minor'],
       themeColors: styles?.themeColors ?? const [],
     );
     _readSheetExtras(sheet, package, sheetUri);

@@ -69,29 +69,48 @@ abstract final class OfficePdfVisuals {
             height,
             measure: measureChartText,
             locale: axisLocale,
+            snapBars: true,
           );
           canvas.save();
           canvas.clipRect(x, y, width, height);
           canvas.fillRect(x, y, width, height, 'FFFFFF');
           _chartBorder(canvas, x, y, width, height, inset: true);
-          canvas.setLineWidth(.5);
-          canvas.setStrokeColor('BFBFBF');
-          canvas.setDash(const [2.4, 2.4]);
           for (final line in layout.gridlines) {
+            final stroke = line.stroke;
+            canvas.setLineWidth(
+              stroke == null
+                  ? .75
+                  : math.max(1.0, stroke.width.roundToDouble()),
+            );
+            canvas.setStrokeColor(stroke?.color ?? 'D9D9D9');
+            if (stroke != null && stroke.dashed) {
+              canvas.setDash([stroke.width * 4, stroke.width * 3]);
+            } else {
+              canvas.resetDash();
+            }
             canvas.moveTo(x + line.x1, y + line.y1);
             canvas.lineTo(x + line.x2, y + line.y2);
             canvas.stroke();
           }
           canvas.resetDash();
+          String? fill;
           for (final bar in layout.bars) {
-            canvas.fillRect(
-              x + bar.x,
-              y + bar.y,
-              bar.width,
-              bar.height,
-              bar.color,
-            );
+            if (fill != bar.color) {
+              if (fill != null) canvas.fill();
+              fill = bar.color;
+              canvas.setFillColor(fill);
+            }
+            final left = x + bar.x;
+            final right = left + bar.width;
+            final top = y + bar.y;
+            final bottom = top + bar.height;
+            canvas.moveTo(right, bottom);
+            canvas.lineTo(left, bottom);
+            canvas.lineTo(left, top);
+            canvas.lineTo(right, top);
+            canvas.closePath();
           }
+          if (fill != null) canvas.fill();
           for (final label in layout.labels) {
             final advance =
                 measureChartText?.call(

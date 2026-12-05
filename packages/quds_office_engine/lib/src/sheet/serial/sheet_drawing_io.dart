@@ -765,6 +765,7 @@ abstract final class SheetDrawingIo {
     String sheetUri, {
     required String? relationshipId,
     List<String> themeColors = const [],
+    String? themeTextFamily,
   }) {
     sheet.sourceDrawingAttachment = null;
     if (relationshipId == null) return;
@@ -786,6 +787,7 @@ abstract final class SheetDrawingIo {
       drawingUri,
       sheet,
       themeColors,
+      themeTextFamily,
     );
     sheet.drawings
       ..clear()
@@ -815,6 +817,7 @@ abstract final class SheetDrawingIo {
     String drawingUri,
     SmlWorksheet sheet,
     List<String> themeColors,
+    String? themeTextFamily,
   ) {
     final drawings = <SmlDrawing>[];
     final pictures = <SmlSourcePicture>[];
@@ -895,7 +898,7 @@ abstract final class SheetDrawingIo {
           } else if (visual.kind == OfficeVisualKind.chartPie) {
             _projectPieChart(chartXml, visual, themeColors);
           } else if (visual.kind == OfficeVisualKind.chartBar) {
-            _projectBarChart(chartXml, visual, themeColors);
+            _projectBarChart(chartXml, visual, themeColors, themeTextFamily);
           }
           final ({String? categories, String? values}) refs =
               DrawingmlVisualIo.chartSeriesRefs(chartXml);
@@ -1219,6 +1222,7 @@ abstract final class SheetDrawingIo {
     String xml,
     OfficeVisual visual,
     List<String> themeColors,
+    String? themeTextFamily,
   ) {
     final root = XmlDocument.parse(xml).root;
     final chart = root?.firstChild('chart');
@@ -1231,6 +1235,7 @@ abstract final class SheetDrawingIo {
         bar?.firstChild('grouping')?.getAttribute('val') != 'clustered') {
       return;
     }
+    final categoryAxis = plot?.firstChild('catAx');
     final valueAxis = plot?.firstChild('valAx');
     final scaling = valueAxis?.firstChild('scaling');
     if (scaling?.firstChild('logBase') != null ||
@@ -1313,6 +1318,40 @@ abstract final class SheetDrawingIo {
       return value != null && value.isFinite ? value : null;
     }
 
+    ChartGridStroke? gridStroke(XmlElement? axis) {
+      final line = axis
+          ?.firstChild('majorGridlines')
+          ?.firstChild('spPr')
+          ?.firstChild('ln');
+      if (line == null) return null;
+      final fill = line.firstChild('solidFill');
+      final rgb = fill?.firstChild('srgbClr')?.getAttribute('val');
+      final color = rgb != null && RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(rgb)
+          ? rgb.toUpperCase()
+          : 'D9D9D9';
+      final width = int.tryParse(line.getAttribute('w') ?? '');
+      return (
+        color: color,
+        width: width != null ? (width / 12700).clamp(.05, 20.0) : .75,
+        dashed: line.firstChild('prstDash')?.getAttribute('val') == 'dash',
+      );
+    }
+
+    ({double size, String? family}) labelsFor(XmlElement? axis) {
+      final style = axis
+          ?.firstChild('txPr')
+          ?.firstChild('p')
+          ?.firstChild('pPr')
+          ?.firstChild('defRPr');
+      final size = int.tryParse(style?.getAttribute('sz') ?? '');
+      return (
+        size: size != null && size >= 600 && size <= 3600 ? size / 100 : 10,
+        family: style?.firstChild('latin')?.getAttribute('typeface'),
+      );
+    }
+
+    final categoryLabels = labelsFor(categoryAxis);
+    final valueLabels = labelsFor(valueAxis);
     final gap = finite(bar?.firstChild('gapWidth')) ?? 150;
     visual.chart.titleBold = false;
     _applyTitleStyle(chart?.firstChild('title'), visual.chart);
@@ -1324,14 +1363,19 @@ abstract final class SheetDrawingIo {
       series: List.unmodifiable(series),
       gapWidth: gap.clamp(0, 500) / 100,
       reverseCategories:
-          plot
-              ?.firstChild('catAx')
+          categoryAxis
               ?.firstChild('scaling')
               ?.firstChild('orientation')
               ?.getAttribute('val') !=
           'maxMin',
-      categoryGridlines:
-          plot?.firstChild('catAx')?.firstChild('majorGridlines') != null,
+      categoryGridlines: categoryAxis?.firstChild('majorGridlines') != null,
+      categoryStroke: gridStroke(categoryAxis),
+      valueStroke: gridStroke(valueAxis),
+      labelFamily: themeTextFamily ?? 'Calibri',
+      categoryLabelSize: categoryLabels.size,
+      categoryLabelFamily: categoryLabels.family,
+      valueLabelSize: valueLabels.size,
+      valueLabelFamily: valueLabels.family,
       valueGridlines: valueAxis?.firstChild('majorGridlines') != null,
       axisFormat:
           (valueAxis?.firstChild('numFmt')?.getAttribute('sourceLinked') != '0'

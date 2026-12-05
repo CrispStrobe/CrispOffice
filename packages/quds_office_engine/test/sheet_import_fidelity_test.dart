@@ -164,7 +164,11 @@ void main() {
 <c:gapWidth val="150"/></c:barChart>
 <c:catAx><c:scaling><c:orientation val="minMax"/></c:scaling></c:catAx>
 <c:valAx><c:scaling><c:min val="-10"/><c:max val="20"/></c:scaling>
-<c:majorGridlines/><c:numFmt formatCode="0.0" sourceLinked="0"/>
+<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="AABBCC"/>
+</a:solidFill><a:prstDash val="dash"/></a:ln></c:spPr></c:majorGridlines>
+<c:numFmt formatCode="0.0" sourceLinked="0"/>
+<c:txPr><a:p><a:pPr><a:defRPr sz="1100"><a:latin typeface="Arial"/>
+</a:defRPr></a:pPr></a:p></c:txPr>
 <c:majorUnit val="10"/></c:valAx></c:plotArea>
 <c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>''',
         );
@@ -179,7 +183,19 @@ void main() {
           layout.labels.map((label) => label.text),
           containsAll(['Plan', 'Actual', 'February', '20,0']),
         );
-        expect(layout.gridlines, hasLength(4));
+        expect(layout.gridlines, hasLength(3));
+        expect(
+          layout.gridlines.map((line) => line.stroke),
+          everyElement((color: 'AABBCC', width: .75, dashed: true)),
+        );
+        final number = layout.labels.singleWhere(
+          (label) => label.text == '20,0',
+        );
+        expect((number.family, number.size), ('Arial', 11));
+        expect(
+          layout.labels.singleWhere((label) => label.text == 'February').family,
+          'Calibri',
+        );
         final bars = layout.bars.take(4).toList();
         expect(bars.map((bar) => bar.color), [
           '123456',

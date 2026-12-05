@@ -1560,6 +1560,9 @@ class OfficeLineChart {
   }
 }
 
+/// Native DrawingML major gridline styling.
+typedef ChartGridStroke = ({String color, double width, bool dashed});
+
 /// Native clustered horizontal bar data with indexed category slots.
 class OfficeBarChart {
   /// Creates the projection of a worksheet chart.
@@ -1572,6 +1575,13 @@ class OfficeBarChart {
     required this.categoryGridlines,
     required this.valueGridlines,
     required this.locale,
+    this.labelFamily = 'Calibri',
+    this.categoryLabelSize = 10,
+    this.valueLabelSize = 10,
+    this.categoryLabelFamily,
+    this.valueLabelFamily,
+    this.categoryStroke,
+    this.valueStroke,
     this.minimum,
     this.maximum,
     this.majorUnit,
@@ -1585,6 +1595,13 @@ class OfficeBarChart {
   final bool categoryGridlines;
   final bool valueGridlines;
   final String locale;
+  final String labelFamily;
+  final double categoryLabelSize;
+  final double valueLabelSize;
+  final String? categoryLabelFamily;
+  final String? valueLabelFamily;
+  final ChartGridStroke? categoryStroke;
+  final ChartGridStroke? valueStroke;
   final double? minimum;
   final double? maximum;
   final double? majorUnit;
@@ -1646,6 +1663,13 @@ class OfficeBarChart {
     categoryGridlines: categoryGridlines,
     valueGridlines: valueGridlines,
     locale: locale,
+    labelFamily: labelFamily,
+    categoryLabelSize: categoryLabelSize,
+    valueLabelSize: valueLabelSize,
+    categoryLabelFamily: categoryLabelFamily,
+    valueLabelFamily: valueLabelFamily,
+    categoryStroke: categoryStroke,
+    valueStroke: valueStroke,
     minimum: minimum,
     maximum: maximum,
     majorUnit: majorUnit,
@@ -1670,52 +1694,74 @@ class OfficeBarLayout {
     double height, {
     ChartTextMeasure? measure,
     String? locale,
+    bool snapBars = false,
   }) {
     final chart = visual.importedBarChart!;
     if (width <= 12 || height <= 12 || chart.categories.isEmpty) return;
     final display = visual.chart;
     final showTitle = display.showTitle && visual.title.isNotEmpty;
     final titleSize = display.titleSize ?? 18;
-    final legendSize = display.legendSize ?? 9;
+    final legendSize = display.legendSize ?? 10;
+    final legendFamily = display.legendFamily ?? chart.labelFamily;
+    final categoryFamily = chart.categoryLabelFamily ?? chart.labelFamily;
+    final valueFamily = chart.valueLabelFamily ?? chart.labelFamily;
+    double widthOf(String text, double size, String family) =>
+        measure?.call(text, size, false, family) ??
+        text.runes.length * size * .5;
     final legend = OfficeChartLegend(
       [for (final series in chart.series.reversed) series.name],
       width: width - 12,
       maxHeight: display.showLegend ? height * .2 : 0,
       size: legendSize,
-      family: display.legendFamily,
+      family: legendFamily,
       measure: measure,
-      singleRowGap: 12,
+      keyWidth: 9,
+      singleRowGap: 13,
     );
     final legendHeight = legend.entries.isEmpty
         ? 0.0
         : legend.entries.last.y + legend.rowHeight + 4;
     final top = showTitle && display.titleOverlay == false
         ? titleSize + 12
-        : 12.0;
-    final bottom = height - legendHeight - (display.showAxes ? 36 : 6);
+        : 11.0;
+    final bottom = height - legendHeight - (display.showAxes ? 32 : 6);
     final slot = (bottom - top) / chart.categories.length;
-    final labelSize = math.min(9.0, math.max(3.0, slot * .7));
+    final labelSize = math.min(
+      chart.categoryLabelSize,
+      math.max(3.0, slot * .7),
+    );
+    final ticks = chart.axisTicks;
+    final axisLabels = display.showAxes
+        ? chart.axisLabels(ticks, localeOverride: locale)
+        : const <String>[];
     final left = display.showAxes
         ? math.min(
             width * .45,
             chart.categories.fold(
                   0.0,
-                  (max, label) => math.max(
-                    max,
-                    measure?.call(label, labelSize, false, null) ??
-                        label.runes.length * labelSize * .5,
-                  ),
+                  (max, label) =>
+                      math.max(max, widthOf(label, labelSize, categoryFamily)),
                 ) +
-                19,
+                15,
           )
         : 6.0;
-    final right = width - (display.showAxes ? math.min(34.0, width * .08) : 6);
+    // The last tick label needs room past the end of the plot.
+    final maxValueLabel = axisLabels.fold(
+      0.0,
+      (max, label) =>
+          math.max(max, widthOf(label, chart.valueLabelSize, valueFamily)),
+    );
+    final right =
+        width -
+        (display.showAxes
+            ? math.min(maxValueLabel / 2 + 12.5, width * .15)
+            : 6);
     if (slot <= 0 || left >= right) return;
     if (showTitle) {
       labels.add((
         text: visual.title,
         x: width / 2,
-        y: titleSize * .65 + 8,
+        y: titleSize * .65 + 7.5,
         size: titleSize,
         alignment: .5,
         bold: display.titleBold,
@@ -1723,8 +1769,11 @@ class OfficeBarLayout {
       ));
     }
     final seriesCount = chart.series.length;
-    final barHeight = slot / (seriesCount + chart.gapWidth);
-    final ticks = chart.axisTicks;
+    // Excel rounds bar thickness in chart points before page scaling.
+    final naturalBarHeight = slot / (seriesCount + chart.gapWidth);
+    final barHeight = snapBars && naturalBarHeight >= 1
+        ? naturalBarHeight.roundToDouble()
+        : naturalBarHeight;
     final limits = (min: ticks.first, max: ticks.last);
     double x(double value) =>
         left +
@@ -1754,28 +1803,38 @@ class OfficeBarLayout {
     }
     if (display.showAxes || display.showGridlines) {
       if (display.showGridlines && chart.categoryGridlines) {
-        for (var index = 0; index <= chart.categories.length; index++) {
+        final step = math.max(1, (1 / slot).ceil());
+        for (var index = 0; index < chart.categories.length; index += step) {
           final y = top + slot * index;
-          gridlines.add((x1: left, y1: y, x2: right, y2: y));
+          gridlines.add((
+            x1: left,
+            y1: y,
+            x2: right,
+            y2: y,
+            stroke: chart.categoryStroke,
+          ));
         }
       }
-      final axisLabels = display.showAxes
-          ? chart.axisLabels(ticks, localeOverride: locale)
-          : const <String>[];
       for (final (index, value) in ticks.indexed) {
         final position = x(value);
-        if (display.showGridlines && chart.valueGridlines) {
-          gridlines.add((x1: position, y1: top, x2: position, y2: bottom));
+        if (display.showGridlines && chart.valueGridlines && index > 0) {
+          gridlines.add((
+            x1: position,
+            y1: top,
+            x2: position,
+            y2: bottom,
+            stroke: chart.valueStroke,
+          ));
         }
         if (display.showAxes) {
           labels.add((
             text: axisLabels[index],
             x: position,
             y: bottom + 13,
-            size: 9,
+            size: chart.valueLabelSize,
             alignment: .5,
             bold: false,
-            family: null,
+            family: valueFamily,
           ));
         }
       }
@@ -1788,7 +1847,7 @@ class OfficeBarLayout {
             size: labelSize,
             alignment: 1,
             bold: false,
-            family: null,
+            family: categoryFamily,
           ));
         }
       }
@@ -1796,29 +1855,33 @@ class OfficeBarLayout {
     for (final entry in legend.entries) {
       final series = chart.series[seriesCount - 1 - entry.index];
       final x = entry.x + 6;
-      final y = height - legendHeight + entry.y + legend.rowHeight / 2;
+      final keySize = legend.fontSize * .55;
+      final y = height - legendHeight + entry.y + legend.rowHeight / 2 - 5;
       bars.add((
         x: x,
-        y: y - 3,
-        width: 6,
-        height: 6,
+        y: y - keySize / 2,
+        width: keySize,
+        height: keySize,
         color: series.color ?? VisualPalette.fills.first,
       ));
       labels.add((
         text: series.name,
-        x: x + 10,
+        x: x + 9,
         y: y,
         size: legend.fontSize,
         alignment: 0,
         bold: false,
-        family: display.legendFamily,
+        family: legendFamily,
       ));
     }
   }
 
   final bars =
       <({double x, double y, double width, double height, String color})>[];
-  final gridlines = <({double x1, double y1, double x2, double y2})>[];
+  final gridlines =
+      <
+        ({double x1, double y1, double x2, double y2, ChartGridStroke? stroke})
+      >[];
   final labels = <_BarLabel>[];
 }
 

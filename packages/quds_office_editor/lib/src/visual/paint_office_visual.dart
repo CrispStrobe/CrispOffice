@@ -558,15 +558,29 @@ abstract final class PaintOfficeVisual {
           ..color = const Color(0xFFD9D9D9)
           ..style = PaintingStyle.stroke,
       );
-      final grid = Paint()
-        ..color = const Color(0xFFD9D9D9)
-        ..strokeWidth = .5;
+      final grid = Paint();
       for (final line in layout.gridlines) {
-        canvas.drawLine(
-          Offset(line.x1, line.y1),
-          Offset(line.x2, line.y2),
-          grid,
-        );
+        final stroke = line.stroke;
+        grid
+          ..color = _hex(stroke?.color ?? 'D9D9D9')
+          ..strokeWidth = stroke?.width ?? .75;
+        final start = Offset(line.x1, line.y1);
+        final end = Offset(line.x2, line.y2);
+        if (stroke != null && stroke.dashed && stroke.width >= .25) {
+          final delta = end - start;
+          final span = delta.distance;
+          if (span == 0) continue;
+          final direction = delta / span;
+          for (var offset = 0.0; offset < span; offset += stroke.width * 7) {
+            canvas.drawLine(
+              start + direction * offset,
+              start + direction * math.min(span, offset + stroke.width * 4),
+              grid,
+            );
+          }
+        } else {
+          canvas.drawLine(start, end, grid);
+        }
       }
       for (final bar in layout.bars) {
         canvas.drawRect(
