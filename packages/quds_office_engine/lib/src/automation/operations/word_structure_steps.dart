@@ -235,13 +235,18 @@ void applyWordStructureStep(WmlDocument doc, Map<String, Object?> values) {
     case 'tableColumnDelete':
       final t = table();
       final isRow = op.startsWith('tableRow');
-      if (!isRow ||
-          !WordTable.hasRowOmissions(t) ||
-          !WordTable.canEditRows(t)) {
-        _plainGrid(t);
-      }
       final adding = op.endsWith('Insert');
-      final count = isRow ? t.rows.length : WordTable.columnCount(t);
+      final omitted = WordTable.hasRowOmissions(t);
+      if (!omitted) {
+        _plainGrid(t);
+      } else if (isRow
+          ? !WordTable.canEditRows(t)
+          : !WordTable.canEditColumns(t)) {
+        throw ArgumentError('The table grid cannot be edited');
+      }
+      final count = isRow
+          ? t.rows.length
+          : WordTable.columnCount(t, includeOmitted: true);
       final at = s.integer(
         isRow ? 'row' : 'column',
         max: adding ? count : count - 1,
@@ -249,10 +254,23 @@ void applyWordStructureStep(WmlDocument doc, Map<String, Object?> values) {
       if (!adding && count == 1) {
         throw ArgumentError('Cannot delete the final table row or column');
       }
+      if (!isRow &&
+          (adding
+              ? !WordTable.canInsertColumn(t)
+              : !WordTable.canDeleteColumns(t, at, at + 1))) {
+        throw ArgumentError(
+          'The chosen column edit would leave an invalid grid',
+        );
+      }
       if (!adding) {
         final cells = isRow
             ? t.rows[at].cells
-            : t.rows.map((row) => row.cells[at]);
+            : [
+                for (final row in t.rows)
+                  if (WordTable.cellIndexAtGrid(row, at - row.gridBefore)
+                      case final col?)
+                    if (WordTable.spanOf(row.cells[col]) == 1) row.cells[col],
+              ];
         _checkBookmarkRemoval(
           doc,
           _removedParagraphs(cells.expand((cell) => cell.blocks)),

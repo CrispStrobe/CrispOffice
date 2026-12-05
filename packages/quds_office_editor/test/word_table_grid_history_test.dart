@@ -259,7 +259,7 @@ void main() {
   });
 
   test(
-    'omitted-grid column and sizing edits reject before touching history',
+    'omitted-grid sizing edits reject before touching history',
     () {
       final table = WmlTable(
         grid: [60, 60, 60, 60],
@@ -291,8 +291,6 @@ void main() {
         controller.caret.logicalIndex,
       );
       for (final action in <void Function()>[
-        () => controller.insertTableColumnAt(table, 1),
-        () => controller.deleteTableColumn(table: table, col: 0),
         for (final mode in WordTableAutoFit.values)
           () => controller.autoFitTable(mode, table: table),
         () {

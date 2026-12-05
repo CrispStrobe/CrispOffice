@@ -5911,8 +5911,8 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final table = _word.tableAtCaret?.table;
     final canEditRows =
         _canMutate && table != null && WordTable.canEditRows(table);
-    final canEditColumns =
-        _canMutate && table != null && !WordTable.hasRowOmissions(table);
+    final canInsertColumn =
+        _canMutate && table != null && WordTable.canInsertColumn(table);
     return <StudioRibbonGroup>[
       StudioRibbonGroup(
         id: 'table',
@@ -5932,12 +5932,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.keyboard_arrow_left,
             _t('Column left', StudioStrings.de('Column left'), 'عمود يسار'),
-            canEditColumns ? () => _word.insertTableColumn(after: false) : null,
+            canInsertColumn
+                ? () => _word.insertTableColumn(
+                    after: table.properties.rightToLeft,
+                  )
+                : null,
           ),
           _cmd(
             Icons.keyboard_arrow_right,
             _t('Column right', StudioStrings.de('Column right'), 'عمود يمين'),
-            canEditColumns ? () => _word.insertTableColumn(after: true) : null,
+            canInsertColumn
+                ? () => _word.insertTableColumn(
+                    after: !table.properties.rightToLeft,
+                  )
+                : null,
           ),
           _cmd(
             Icons.table_rows,
@@ -5947,7 +5955,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           _cmd(
             Icons.view_column,
             _t('Delete column', StudioStrings.de('Delete column'), 'حذف عمود'),
-            canEditColumns ? _word.deleteTableColumn : null,
+            _canMutate && _word.canDeleteTableColumn()
+                ? _word.deleteTableColumn
+                : null,
           ),
           _cmd(
             Icons.call_merge,

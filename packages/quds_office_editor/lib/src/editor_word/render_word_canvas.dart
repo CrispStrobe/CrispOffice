@@ -4329,7 +4329,7 @@ class RenderWordCanvas extends RenderBox
       return 1;
     }
     final int start = box.tableGridCol ?? box.tableCol ?? 0;
-    var grid = 0;
+    var grid = table.rows[rowIndex].gridBefore;
     for (final WmlTableCell cell in table.rows[rowIndex].cells) {
       final int span = WordTable.spanOf(cell);
       if (grid == start) {
@@ -6544,6 +6544,8 @@ class _TableGeom {
   final Map<int, double> _colRight = <int, double>{};
   int _rowsOnPage = 0;
   int _columnsOnPage = 0;
+  late final bool _hasOmittedCells = WordTable.hasRowOmissions(table);
+  List<double>? _omittedGridEdges;
   late final List<_TableInsertHit> insertHits = _buildInsertHits();
 
   /// handleRect API.
@@ -6565,6 +6567,43 @@ class _TableGeom {
     bounds = bounds == Rect.zero ? rect : bounds.expandToInclude(rect);
     final int row = geometry?.row ?? box.tableRow ?? 0;
     final int col = box.tableGridCol ?? box.tableCol ?? 0;
+    if (_hasOmittedCells && _omittedGridEdges == null) {
+      final owner = table.rows.elementAtOrNull(box.tableRow ?? row);
+      final cell = owner?.cells.elementAtOrNull(box.tableCol ?? -1);
+      final columnEnd = col + (cell == null ? 1 : WordTable.spanOf(cell));
+      final grid = table.grid;
+      if (cell != null &&
+          col >= 0 &&
+          columnEnd <= grid.length &&
+          grid.length <= 64 &&
+          grid.every((width) => width.isFinite && width > 0)) {
+        final weights = <double>[0];
+        for (final width in grid) {
+          weights.add(weights.last + width);
+        }
+        final scale = rect.width / (weights[columnEnd] - weights[col]);
+        if (scale.isFinite && scale > 0) {
+          final rtl = table.properties.rightToLeft;
+          final leading = rtl
+              ? rect.right + weights[col] * scale
+              : rect.left - weights[col] * scale;
+          _omittedGridEdges = [
+            for (final weight in weights)
+              rtl ? leading - weight * scale : leading + weight * scale,
+          ];
+        }
+      }
+    }
+    if (_omittedGridEdges case final edges?) {
+      bounds = bounds.expandToInclude(
+        Rect.fromLTRB(
+          math.min(edges.first, edges.last),
+          rect.top,
+          math.max(edges.first, edges.last),
+          rect.bottom,
+        ),
+      );
+    }
     final rowTop = geometry?.y ?? rect.top;
     final rowHeight = geometry?.height ?? rect.height;
     if (rowHeight > 0) {
@@ -6582,7 +6621,7 @@ class _TableGeom {
   // Table topology belongs to the published layout. The underlying legacy
   // grid may be incomplete, so preserve the model's span-aware column count.
   late final int colCount = math.max(
-    WordTable.columnCount(table),
+    WordTable.columnCount(table, includeOmitted: true),
     _columnsOnPage,
   );
 
@@ -6604,21 +6643,23 @@ class _TableGeom {
         ),
       );
     }
-    for (int i = 0; i <= colCount; i++) {
-      final double x = colBoundary(i);
-      hits.add(
-        _TableInsertHit(
-          table: table,
-          column: true,
-          index: i,
-          button: Rect.fromCircle(
-            center: Offset(x, bounds.top - 12),
-            radius: 7,
+    if (WordTable.canInsertColumn(table)) {
+      for (int i = 0; i <= colCount; i++) {
+        final double x = colBoundary(i);
+        hits.add(
+          _TableInsertHit(
+            table: table,
+            column: true,
+            index: i,
+            button: Rect.fromCircle(
+              center: Offset(x, bounds.top - 12),
+              radius: 7,
+            ),
+            lineStart: Offset(x, bounds.top - 12),
+            lineEnd: Offset(x, bounds.bottom),
           ),
-          lineStart: Offset(x, bounds.top - 12),
-          lineEnd: Offset(x, bounds.bottom),
-        ),
-      );
+        );
+      }
     }
     return hits;
   }
@@ -6652,6 +6693,9 @@ class _TableGeom {
 
   /// colBoundary API.
   double colBoundary(int index) {
+    if (_omittedGridEdges case final edges? when edges.length == colCount + 1) {
+      return edges[index.clamp(0, colCount)];
+    }
     if (index <= 0) {
       return bounds.left;
     }
@@ -6681,20 +6725,15 @@ class _TableGeom {
 
   /// colIndexAt API.
   int colIndexAt(double x, {bool clamp = false}) {
-    if (colCount <= 0) {
-      return -1;
-    }
-    if (x < colBoundary(0)) {
-      return clamp ? 0 : -1;
-    }
+    if (colCount <= 0) return -1;
+    final rtl = colBoundary(0) > colBoundary(colCount);
+    double edge(int index) => rtl ? -colBoundary(index) : colBoundary(index);
+    final coordinate = rtl ? -x : x;
+    if (coordinate < edge(0)) return clamp ? 0 : -1;
     for (int i = 0; i < colCount; i++) {
-      if (x < colBoundary(i + 1)) {
-        return i;
-      }
+      if (coordinate < edge(i + 1)) return i;
     }
-    return clamp
-        ? colCount - 1
-        : (x <= colBoundary(colCount) ? colCount - 1 : -1);
+    return clamp || coordinate <= edge(colCount) ? colCount - 1 : -1;
   }
 
   /// rowBand API.
@@ -6713,10 +6752,12 @@ class _TableGeom {
   Rect colBand(int from, int to) {
     final int a = from < to ? from : to;
     final int b = from > to ? from : to;
+    final first = colBoundary(a);
+    final last = colBoundary(b + 1);
     return Rect.fromLTRB(
-      colBoundary(a),
+      math.min(first, last),
       bounds.top,
-      colBoundary(b + 1),
+      math.max(first, last),
       bounds.bottom,
     );
   }

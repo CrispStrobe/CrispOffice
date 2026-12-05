@@ -89,6 +89,20 @@ def verify_unequal_join(pdf, narrow_word="Narrow"):
     print(f"{pdf.name}: the narrow row is centered at {offset:.2f} pt from the wide row.")
 
 
+def verify_omitted_column_edit(pdf):
+    markup = subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"])
+    root = ET.fromstring(markup)
+    words = {
+        word.text: float(word.attrib["xMin"]) for word in root.findall(".//{*}word")
+    }
+    assert set(words) == {"Wide", "Inserted", "Narrow"}, pdf
+    leading = words["Inserted"] - words["Wide"]
+    cell = words["Narrow"] - words["Inserted"]
+    assert abs(leading - 40) <= 0.1, f"{pdf.name}: wrong leading offset {leading}"
+    assert abs(cell - 100) <= 0.1, f"{pdf.name}: wrong inserted column width {cell}"
+    print(f"{pdf.name}: leading offset {leading:.2f} pt, inserted width {cell:.2f} pt.")
+
+
 def verify_responsive_join(before, after):
     def positions(pdf):
         markup = subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"])
@@ -200,6 +214,9 @@ def main():
             edited_rows = Path(
                 f"{args.prefix}-omitted-row-edit.{extension}"
             ).resolve(strict=True)
+            edited_columns = Path(
+                f"{args.prefix}-omitted-column-edit.{extension}"
+            ).resolve(strict=True)
             result = work / extension
             result.mkdir()
             subprocess.run(
@@ -215,12 +232,14 @@ def main():
                     str(responsive_before),
                     str(responsive_join),
                     str(edited_rows),
+                    str(edited_columns),
                 ],
                 check=True,
                 timeout=120,
             )
             verify_unequal_join(result / f"{fixture.stem}.pdf")
             verify_unequal_join(result / f"{edited_rows.stem}.pdf", "Inserted")
+            verify_omitted_column_edit(result / f"{edited_columns.stem}.pdf")
             verify_responsive_join(
                 result / f"{responsive_before.stem}.pdf",
                 result / f"{responsive_join.stem}.pdf",

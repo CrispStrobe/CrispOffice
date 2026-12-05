@@ -21,6 +21,102 @@ WmlTable _gridTable(List<double> widths) => WmlTable(
 
 void main() {
   test(
+    'column edits preserve omitted slots, merge owners and segmented borders',
+    () async {
+      final wide = WordTable.emptyCell()..gridSpan = 3;
+      final narrow = WordTable.emptyCell()
+        ..vMerge = WmlVMerge.restart
+        ..fillColor = '115599';
+      final continuation = WordTable.emptyCell()..vMerge = WmlVMerge.cont;
+      const stroke = WmlCellBorder(style: 'single', width: 1);
+      wide.topBorderSections = [(start: 1, end: 2, border: stroke)];
+      final table = WmlTable(
+        grid: [40, 100, 40],
+        rows: [
+          WmlTableRow(cells: [wide]),
+          for (final cell in [narrow, continuation])
+            WmlTableRow(gridBefore: 1, gridAfter: 1, cells: [cell]),
+        ],
+      );
+      final run =
+          (narrow.blocks.single as WmlParagraph).inlines.single as WmlRun;
+      run.fieldInstruction = '=A1';
+      expect(WordTable.canInsertColumn(table), isFalse);
+      expect(WordTable.canDeleteColumns(table, 0, 1), isFalse);
+      run.fieldInstruction = null;
+
+      WordTable.insertColumn(table, 1);
+      expect(table.grid, [40, 40, 100, 40]);
+      expect(table.rows[1].gridBefore, 2);
+      expect(table.rows[1].cells.single, same(narrow));
+      expect(wide.gridSpan, 4);
+      expect(wide.topBorderSections, [(start: 2, end: 3, border: stroke)]);
+      WordTable.deleteColumn(table, 1);
+      expect(wide.topBorderSections, [(start: 1, end: 2, border: stroke)]);
+
+      WordTable.insertColumn(table, 1, copyFollowingColumn: true);
+      expect(table.grid, [40, 100, 100, 40]);
+      expect(wide.gridSpan, 4);
+      expect(wide.topBorderSections, [(start: 1, end: 3, border: stroke)]);
+      for (final row in table.rows.skip(1)) {
+        expect((row.gridBefore, row.gridAfter), (1, 1));
+        expect(row.cells, hasLength(2));
+        expect(row.cells.first.vMerge, WmlVMerge.none);
+      }
+      expect(table.rows[1].cells.last, same(narrow));
+      expect(table.rows[1].cells.first.fillColor, '115599');
+      expect(table.rows[2].cells.last, same(continuation));
+
+      WordTable.deleteColumn(table, 1);
+      expect(table.grid, [40, 100, 40]);
+      expect(wide.gridSpan, 3);
+      expect(table.rows[1].cells.single, same(narrow));
+      expect(table.rows[2].cells.single, same(continuation));
+      expect(WordTable.canDeleteColumns(table, 1, 2), isFalse);
+      expect(() => WordTable.deleteColumn(table, 1), throwsUnsupportedError);
+
+      final source = WmlDocument(
+        sections: [
+          WmlSection(blocks: [table]),
+        ],
+      );
+      final odt = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(source),
+      );
+      for (final reopened in [
+        WordDeserializer().readBytes(WordSerializer().writeBytes(source)),
+        odt,
+      ]) {
+        final saved = reopened.sections.single.blocks.single as WmlTable;
+        expect(saved.grid, [40, 100, 40]);
+        expect(saved.rows.first.cells.single.gridSpan, 3);
+        expect(saved.rows.last.cells.single.vMerge, WmlVMerge.cont);
+        expect((saved.rows.last.gridBefore, saved.rows.last.gridAfter), (1, 1));
+      }
+      final odtWide = (odt.sections.single.blocks.single as WmlTable)
+          .rows
+          .first
+          .cells
+          .single;
+      expect(
+        odtWide.topBorderSections.any(
+          (section) =>
+              section.start == 1 &&
+              section.end == 2 &&
+              section.border?.style == 'single',
+        ),
+        isTrue,
+      );
+      WordTable.deleteColumn(table, 0);
+      WordTable.deleteColumn(table, 1);
+      expect(table.grid, [100]);
+      expect(wide.gridSpan, 1);
+      expect(wide.topBorderSections, isEmpty);
+      expect(wide.borders[WmlCellEdge.top], same(stroke));
+    },
+  );
+
+  test(
     'omitted-grid row edits maintain merges at different physical indexes',
     () async {
       final owner = WordTable.emptyCell()
