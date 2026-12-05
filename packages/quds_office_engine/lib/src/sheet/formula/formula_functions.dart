@@ -15,13 +15,18 @@ part 'formula_array_text.dart';
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
   static const _numericAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT'};
-  static const _sparseConditionalAggregates = {
-    'COUNTIF',
+  static const _multiCriteriaAggregates = {
     'COUNTIFS',
-    'SUMIF',
     'SUMIFS',
-    'AVERAGEIF',
     'AVERAGEIFS',
+    'MINIFS',
+    'MAXIFS',
+  };
+  static const _sparseConditionalAggregates = {
+    ..._multiCriteriaAggregates,
+    'COUNTIF',
+    'SUMIF',
+    'AVERAGEIF',
   };
   static const _sparseAggregates = {
     ..._numericAggregates,
@@ -35,7 +40,7 @@ abstract final class FormulaFunctions {
 
   /// Whether this argument names a range in a conditional aggregate.
   static bool conditionalRangeArgument(String function, int index) =>
-      function == 'SUMIFS' || function == 'AVERAGEIFS'
+      _multiCriteriaAggregates.contains(function) && function != 'COUNTIFS'
       ? index == 0 || index.isOdd
       : index.isEven;
 
@@ -115,7 +120,7 @@ abstract final class FormulaFunctions {
           (n == 'IFERROR' || formulaString(value) == '#N/A');
       return fallback ? (args.length > 1 ? args[1].eval(ctx) : 0) : value;
     }
-    if (n == 'SUMIFS' || n == 'COUNTIFS' || n == 'AVERAGEIFS') {
+    if (_multiCriteriaAggregates.contains(n)) {
       return _conditionalAggregate(ctx, args, operation: n);
     }
     if (n == 'SUMIF' || n == 'COUNTIF' || n == 'AVERAGEIF') {
@@ -1654,13 +1659,13 @@ abstract final class FormulaFunctions {
       return count.toDouble();
     }
 
-    // Missing sum operands contribute zero. Only matching stored operands
-    // need evaluation, including formulas that can yield numbers or errors.
+    // Blank numeric operands do not affect these aggregates. Stored formulas
+    // still need evaluation because they can yield numbers or errors.
     final refs = sparse
         ? ctx.storedCellsInRowOrder(ranges.first.sheet, shape)
         : shape.cells;
     var count = 0;
-    var total = 0.0;
+    double? aggregate;
     for (final ref in refs) {
       final col = ref.col - shape.minCol;
       final row = ref.row - shape.minRow;
@@ -1678,15 +1683,22 @@ abstract final class FormulaFunctions {
             : candidate;
       }
       if (candidate is num) {
-        total += candidate;
+        final value = candidate.toDouble();
+        aggregate = switch (operation) {
+          'MINIFS' => math.min(aggregate ?? value, value),
+          'MAXIFS' => math.max(aggregate ?? value, value),
+          _ => (aggregate ?? 0.0) + value,
+        };
         count++;
       }
     }
     if (countOnly) return count.toDouble();
     if (average) {
-      return count == 0 ? const FormulaErrorValue('#DIV/0!') : total / count;
+      return count == 0
+          ? const FormulaErrorValue('#DIV/0!')
+          : aggregate! / count;
     }
-    return total;
+    return aggregate ?? 0.0;
   }
 
   static Object? _conditionalRange(FormulaContext ctx, FormulaNode node) {

@@ -52,9 +52,7 @@ void main() {
       '#NAME?',
     );
     expect(
-      FormulaErrorValue.unwrap(
-        evaluateFormula('=MAXIFS(A1:A2,A1:A2,">0")', ctx),
-      ),
+      FormulaErrorValue.unwrap(evaluateFormula('=SUMX2MY2(A1:A2,A1:A2)', ctx)),
       '#NAME?',
     );
   });

@@ -329,7 +329,7 @@ void main() {
       'A11': ('COUNTIF(Inputs!8:8,"o~*k")', 1),
       'A12': ('COUNTIF(Inputs!A:A,"#DIV/0!")', 1),
       'A13': ('COUNTIF(Missing!A:A,"")', '#REF!'),
-      'A14': ('MAXIFS(Inputs!A:A,Inputs!A:A,12)', 999),
+      'A14': ('AGGREGATE(4,0,Inputs!A:A)', 999),
     };
     for (final entry in examples.entries) {
       _formula(output, entry.key, entry.value.$1, 999);
@@ -588,6 +588,94 @@ void main() {
       reopened,
     ).recalculate(budget: FormulaBudget(maxRangeCells: 2));
     expect(sum.value, 15);
+  });
+
+  test('MINIFS and MAXIFS preserve extrema across sparse criteria ranges', () {
+    final amounts = SmlWorksheet(name: 'Amounts', sheetId: 1);
+    final criteria = SmlWorksheet(name: 'Criteria', sheetId: 2);
+    final results = SmlWorksheet(name: 'Results', sheetId: 3);
+    final book = SmlWorkbook(sheets: [amounts, criteria, results]);
+    amounts
+      ..cellA1('A1').value = 8
+      ..cellA1('A2').value = 3
+      ..cellA1('A4').value = '2'
+      ..cellA1('A5').value = true
+      ..cellA1('A6').value = -6
+      ..cellA1('A7').value = -2
+      ..cellA1('A8').value = 0
+      ..cellA1('A17').value = 14
+      ..cellA1('XFD17').value = 17;
+    _formula(amounts, 'A9', '1/0', 999);
+    _formula(amounts, 'A1048576', '2*6', 999);
+    for (final (row, group, state) in [
+      (1, 'Oak', 'keep'),
+      (2, 'OAK', 'skip'),
+      (3, 'Oak', 'keep'),
+      (4, 'Oak', 'keep'),
+      (5, 'Oak', 'keep'),
+      (6, 'Ash', 'keep'),
+      (7, 'Ash', 'keep'),
+      (8, 'Oak', 'skip'),
+      (9, 'Error', 'keep'),
+      (1048576, 'OaK', 'keep'),
+    ]) {
+      criteria.cellA1('C$row').value = group;
+      criteria.cellA1('D$row').value = state;
+    }
+    criteria
+      ..cellA1('A25').value = 'yes'
+      ..cellA1('XFD25').value = 'yes';
+    final cases = <String, (String, Object)>{
+      'A1': ('MINIFS(Amounts!A:A,Criteria!C:C,"o?k",Criteria!D:D,"keep")', 8),
+      'A2': (
+        'MAXIFS(Amounts!A1:A1048576,Criteria!C:C,"oak",Criteria!D:D,"keep")',
+        12,
+      ),
+      'A3': ('MAXIFS(Amounts!A:A,Criteria!C:C,"ash")', -2),
+      'A4': ('MINIFS(Amounts!A:A,Criteria!C:C,"ash")', -6),
+      'A5': ('MINIFS(Amounts!A:A,Criteria!C:C,"oak")', 0),
+      'A6': ('MINIFS(Amounts!A:A,Criteria!C:C,"never")', 0),
+      'A7': ('MAXIFS(Amounts!A:A,Criteria!C:C,"error")', '#DIV/0!'),
+      'A8': ('MINIFS(Amounts!A:A,Criteria!C1:C9,"oak")', '#VALUE!'),
+      'A9': ('MINIFS(Amounts!17:17,Criteria!25:25,"yes")', 14),
+      'A10': ('MAXIFS(Amounts!17:17,Criteria!25:25,"yes")', 17),
+      'A11': ('MINIFS(Amounts!A1:A3,Criteria!C2:C4,"oak")', 3),
+      'A12': ('MAXIFS(Amounts!A:A,Missing!C:C,"oak")', '#REF!'),
+    };
+    for (final entry in cases.entries) {
+      _formula(results, entry.key, entry.value.$1, 999);
+    }
+    final initialCellCounts = book.sheets
+        .map((sheet) => sheet.allCells.length)
+        .toList();
+    FormulaDepGraph(
+      book,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 800));
+    for (final entry in cases.entries) {
+      expect(
+        results.cellA1(entry.key).value,
+        entry.value.$2,
+        reason: entry.value.$1,
+      );
+    }
+    expect(
+      book.sheets.map((sheet) => sheet.allCells.length),
+      initialCellCounts,
+    );
+
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book, recalculate: false),
+    );
+    final maximum = reopened.sheets[2].cellA1('A2');
+    expect(maximum.formula, startsWith('_xlfn.MAXIFS('));
+    expect(maximum.value, 12);
+    reopened.sheets[1].cellA1('D1048576').value = 'skip';
+    FormulaDepGraph(reopened).recalculate();
+    expect(maximum.value, 8);
+    FormulaDepGraph(
+      reopened,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 2));
+    expect(maximum.value, 8);
   });
 
   test('external cell caches recalculate without opening the source', () {

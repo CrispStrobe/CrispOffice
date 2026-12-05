@@ -267,6 +267,8 @@ String _storedFutureFormula(String formula) {
     'FILTER': '_xlfn._xlws.',
     'SORT': '_xlfn._xlws.',
     'LET': '_xlfn.',
+    'MAXIFS': '_xlfn.',
+    'MINIFS': '_xlfn.',
     'MODE.SNGL': '_xlfn.',
     'SEQUENCE': '_xlfn.',
     'TEXTAFTER': '_xlfn.',

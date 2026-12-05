@@ -567,6 +567,22 @@ abstract final class FormulaFunctionGuide {
       example: '=SUMIFS(C1:C10, A1:A10, "East", B1:B10, ">0")',
     ),
     FormulaFnDoc(
+      name: 'MINIFS',
+      syntax: 'MINIFS(min_range, criteria_range1, criteria1, …)',
+      category: FormulaFnCategory.statistical,
+      en: 'Returns the smallest number that meets several conditions.',
+      ar: 'يعيد أصغر رقم يحقق شروطاً متعددة.',
+      example: '=MINIFS(C1:C10, A1:A10, "East", B1:B10, ">0")',
+    ),
+    FormulaFnDoc(
+      name: 'MAXIFS',
+      syntax: 'MAXIFS(max_range, criteria_range1, criteria1, …)',
+      category: FormulaFnCategory.statistical,
+      en: 'Returns the largest number that meets several conditions.',
+      ar: 'يعيد أكبر رقم يحقق شروطاً متعددة.',
+      example: '=MAXIFS(C1:C10, A1:A10, "East", B1:B10, ">0")',
+    ),
+    FormulaFnDoc(
       name: 'COUNTIFS',
       syntax: 'COUNTIFS(criteria_range1, criteria1, …)',
       category: FormulaFnCategory.statistical,
