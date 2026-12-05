@@ -978,8 +978,8 @@ class WmlTableProps {
   String? sourcePropertiesXml;
   Map<String, String>? importedValues;
 
-  /// Supported per-edge values from direct or inherited DOCX margins.
-  WmlTableCellInsets? importedCellInsets;
+  /// Resolved native margins in logical order, including inherited edges.
+  ({double start, double top, double end, double bottom})? importedCellMargins;
 
   /// Retain the current geometry as direct margins when replacing a style.
   bool writeCellMargins = false;
@@ -1021,11 +1021,18 @@ class WmlTableProps {
   /// Spacing inherited from the active native table style.
   int? styleCellSpacingTwips;
 
-  WmlTableCellInsets get cellInsets =>
-      (importedValues?['tblCellMar'] == '$cellMargin'
-          ? importedCellInsets
-          : null) ??
-      WmlTableCellInsets.uniform(cellMargin);
+  WmlTableCellInsets get cellInsets {
+    final margins = importedCellMargins;
+    if (margins == null || importedValues?['tblCellMar'] != '$cellMargin') {
+      return WmlTableCellInsets.uniform(cellMargin);
+    }
+    return WmlTableCellInsets(
+      left: rightToLeft ? margins.end : margins.start,
+      top: margins.top,
+      right: rightToLeft ? margins.start : margins.end,
+      bottom: margins.bottom,
+    );
+  }
 
   /// Word `w:bidiVisual` — first column is drawn on the right.
   bool rightToLeft;
@@ -1106,7 +1113,7 @@ class WmlTableProps {
         ..styleFills = styleFills
         ..styleRegionBorders = styleRegionBorders
         ..styleCellSpacingTwips = styleCellSpacingTwips
-        ..importedCellInsets = importedCellInsets
+        ..importedCellMargins = importedCellMargins
         ..writeCellMargins = writeCellMargins
         ..importedValues = importedValues == null
             ? null

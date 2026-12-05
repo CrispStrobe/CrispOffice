@@ -361,6 +361,80 @@ void main() {
       },
     );
 
+    test('logical aliases obey cascade order and follow inherited direction', () {
+      const parentMargins =
+          '<w:bidiVisual/><w:tblCellMar><w:top w:w="40" w:type="dxa"/>'
+          '<w:start w:w="108" w:type="dxa"/><w:end w:w="144" w:type="dxa"/>'
+          '<w:bottom w:w="80" w:type="dxa"/></w:tblCellMar>';
+      const childMargins =
+          '<w:tblCellMar><w:left w:w="160" w:type="dxa"/></w:tblCellMar>';
+      const directMargins =
+          '<w:tblCellMar><w:right w:w="200" w:type="dxa"/>'
+          '<w:end w:w="60" w:type="dxa"/></w:tblCellMar>';
+      var document = _import(
+        '<w:tblStyle w:val="Child"/>$directMargins',
+        styles:
+            '${_style('Parent', properties: parentMargins)}'
+            '${_style('Child', basedOn: '<w:basedOn w:val="Parent"/>', properties: childMargins)}',
+      );
+      expect(_table(document).properties.rightToLeft, isTrue);
+      expect(insets(document), (3, 2, 8, 4));
+      final source = _marginXml(document);
+      final styles = _stylesXml(document);
+      for (final rtl in [true, false, true]) {
+        _table(document).properties.rightToLeft = rtl;
+        final expected = rtl ? (3.0, 2.0, 8.0, 4.0) : (8.0, 2.0, 3.0, 4.0);
+        expect(insets(document), expected);
+        final page = WordLayoutEngine(font: null).layout(document).pages.single;
+        expect(
+          page.lines.single.boxX,
+          closeTo(page.frames.single.x + expected.$1, .001),
+        );
+        document = _reopen(document);
+        expect(_table(document).properties.rightToLeft, rtl);
+        expect(insets(document), expected);
+        expect(_marginXml(document), source);
+        expect(_stylesXml(document), styles);
+      }
+
+      final reader = WordDeserializer();
+      final table = _table(document);
+      const preset = WordTableStylePreset.ocean;
+      reader.editTableStructure(
+        document,
+        [table],
+        [table],
+        () => reader.setTableStylePreset(table, preset),
+        preset: preset,
+      );
+      final reopened = _reopen(document);
+      expect(insets(reopened), (3, 2, 8, 4));
+      final margins = _directMargins(reopened).single;
+      expect(
+        margins
+            .firstChild('left', namespaceUri: _w)
+            ?.getAttribute('w', namespaceUri: _w),
+        '160',
+      );
+      expect(
+        margins
+            .firstChild('right', namespaceUri: _w)
+            ?.getAttribute('w', namespaceUri: _w),
+        '60',
+      );
+    });
+
+    test('a direct start margin wins over its legacy alias', () {
+      final document = _import(
+        '<w:tblCellMar><w:start w:w="0" w:type="dxa"/>'
+        '<w:left w:w="80" w:type="dxa"/><w:right w:w="140" w:type="dxa"/>'
+        '</w:tblCellMar>',
+      );
+      final reopened = _reopen(document);
+      expect(insets(reopened), (0, 0, 7, 0));
+      expect(_marginXml(reopened), _marginXml(document));
+    });
+
     for (final named in [false, true]) {
       test(
         'asymmetric margins inherit from a ${named ? 'named parent' : 'default style'}',
@@ -452,9 +526,9 @@ void main() {
         '</w:tblCellMar>',
         '<w:left w:w="120" w:type="dxa"/></w:tblCellMar>',
       ),
-      'logical edges': uniform
+      'duplicate logical edge': uniform
           .replaceAll('w:left', 'w:start')
-          .replaceAll('w:right', 'w:end'),
+          .replaceAll('w:right', 'w:start'),
       'negative': _margins('-1'),
       'noninteger': _margins('120.0'),
       'nonfinite': _margins('NaN'),
