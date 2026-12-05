@@ -41,32 +41,9 @@ abstract final class WordTablePropertyIo {
     return percent * 50 <= 32767 ? percent : null;
   }
 
-  /// Projects only a complete uniform physical-edge margin into the scalar
-  /// model. Partial, logical-edge, asymmetric and extension-bearing containers
-  /// remain in their original XML instead of becoming a guessed uniform value.
-  static double? uniformCellMargin(XmlElement element) {
-    final sides = _physicalCellMargins(element);
-    if (sides == null || sides.length != 4) return null;
-    final first = sides.values.first;
-    return sides.values.every((side) => side == first) ? first : null;
-  }
-
-  /// Resolve a direct physical margin with both horizontal edges specified.
-  /// Omitted vertical edges use the native zero-padding default.
-  static WmlTableCellInsets? directCellInsets(XmlElement element) {
-    final sides = _physicalCellMargins(element);
-    final left = sides?['left'];
-    final right = sides?['right'];
-    if (sides == null || left == null || right == null) return null;
-    return WmlTableCellInsets(
-      left: left,
-      top: sides['top'] ?? 0,
-      right: right,
-      bottom: sides['bottom'] ?? 0,
-    );
-  }
-
-  static Map<String, double>? _physicalCellMargins(XmlElement element) {
+  /// Reads supported physical edges without filling omitted sides.
+  /// Null leaves malformed or unsupported margin containers opaque.
+  static Map<String, double>? readPhysicalCellMargins(XmlElement element) {
     if (element.namespaceUri != OfficeNamespaces.w ||
         element.localName != 'tblCellMar' ||
         element.attributes.any((attribute) => !_namespace(attribute)) ||
