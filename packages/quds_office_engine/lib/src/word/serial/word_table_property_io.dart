@@ -41,9 +41,10 @@ abstract final class WordTablePropertyIo {
     return percent * 50 <= 32767 ? percent : null;
   }
 
-  /// Reads supported physical edges without filling omitted sides.
+  /// Reads supported edges without filling omitted sides. Transitional
+  /// left/right are aliases for start/end. Modern names win within a layer.
   /// Null leaves malformed or unsupported margin containers opaque.
-  static Map<String, double>? readPhysicalCellMargins(XmlElement element) {
+  static Map<String, double>? readCellMargins(XmlElement element) {
     if (element.namespaceUri != OfficeNamespaces.w ||
         element.localName != 'tblCellMar' ||
         element.attributes.any((attribute) => !_namespace(attribute)) ||
@@ -53,7 +54,14 @@ abstract final class WordTablePropertyIo {
     final sides = <String, double>{};
     for (final edge in element.childElements) {
       if (edge.namespaceUri != OfficeNamespaces.w ||
-          !const {'top', 'left', 'bottom', 'right'}.contains(edge.localName) ||
+          !const {
+            'top',
+            'left',
+            'bottom',
+            'right',
+            'start',
+            'end',
+          }.contains(edge.localName) ||
           sides.containsKey(edge.localName) ||
           edge.childElements.isNotEmpty ||
           !_whitespaceOnly(edge)) {
@@ -80,6 +88,10 @@ abstract final class WordTablePropertyIo {
       if (twips == null || twips < 0 || twips > 32767) return null;
       sides[edge.localName] = twipsToPoints(twips);
     }
+    final left = sides.remove('left');
+    final right = sides.remove('right');
+    if (left != null) sides['start'] ??= left;
+    if (right != null) sides['end'] ??= right;
     return sides;
   }
 
@@ -351,9 +363,9 @@ abstract final class WordTablePropertyIo {
     final insets = properties.cellInsets;
     for (final (edge, points) in [
       ('top', insets.top),
-      ('left', insets.left),
+      ('left', properties.rightToLeft ? insets.right : insets.left),
       ('bottom', insets.bottom),
-      ('right', insets.right),
+      ('right', properties.rightToLeft ? insets.left : insets.right),
     ]) {
       final marginTwips = points * 20;
       if (!marginTwips.isFinite || marginTwips < 0 || marginTwips > 32767) {

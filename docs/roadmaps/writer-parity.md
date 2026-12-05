@@ -501,14 +501,18 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   The geometry test checks the table against its adjacent paragraphs, and
   the image tests retain exact pixel comparison.
   [Linux visual reference provenance](../../packages/quds_office_editor/test/goldens/linux/provenance.json)
-- DOCX imports asymmetric physical cell margins from a named style, its
-  parent style or the document's default table style when the table omits
-  its own margin declaration. Unrelated saves keep the margins in the style.
-  Partial declarations override only their authored edges. A missing edge
-  inherits from the lower-priority style or uses the native default when
-  a supported margin declaration supplies other edges. Explicit zero clears
-  that edge's padding. Applying a different table style saves the existing
-  margins as direct properties so the table retains its geometry.
+- DOCX imports asymmetric cell margins from direct table properties and
+  named, parent, or default table styles. Modern `start` and `end`
+  supersede legacy `left` and `right` within the same declaration.
+  Leading and trailing padding follow the effective table direction,
+  including when it changes in the editor. Partial declarations
+  override only their authored edges. A missing edge inherits from
+  the lower-priority style or uses the native default when another
+  edge is declared. Explicit zero clears that edge's padding. Ordinary
+  saves preserve the source XML. Applying a different table style saves
+  the existing margins as direct properties to preserve the geometry.
+  [Word legacy leading margin](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/94be0b29-8284-4099-b9c6-0df1e3988a08)
+  [Word legacy trailing margin](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/58fd425e-3626-46b3-83ba-92c961d26c88)
   [Table cell margin defaults](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1)
 - LibreOffice Writer 26.8.2.2 rendered the inherited named-style fixture with
   the same row heights as the equivalent direct declaration. It used the

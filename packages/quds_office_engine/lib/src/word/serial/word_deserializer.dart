@@ -3332,7 +3332,7 @@ class WordDeserializer {
         // Keep invalid or duplicate containers opaque.
         _directCellMargins[table] = _directCellMargins.containsKey(table)
             ? null
-            : WordTablePropertyIo.readPhysicalCellMargins(element);
+            : WordTablePropertyIo.readCellMargins(element);
       }
     }
   }
@@ -3485,19 +3485,19 @@ class WordDeserializer {
           ? null
           : {...?inheritedMargins, ...directMargins};
       if (margins != null && margins.isNotEmpty) {
-        // Native defaults for omitted sides of a physical margin declaration.
-        final insets = WmlTableCellInsets(
-          left: margins['left'] ?? 5.75,
-          top: margins['top'] ?? 0,
-          right: margins['right'] ?? 5.75,
-          bottom: margins['bottom'] ?? 0,
+        // Native defaults for omitted edges of a supported declaration.
+        final insets = (
+          start: margins['start'] ?? 5.75,
+          top: margins['top'] ?? 0.0,
+          end: margins['end'] ?? 5.75,
+          bottom: margins['bottom'] ?? 0.0,
         );
-        if (insets.left == insets.top &&
-            insets.top == insets.right &&
-            insets.right == insets.bottom) {
-          table.properties.cellMargin = insets.left;
+        if (insets.start == insets.top &&
+            insets.top == insets.end &&
+            insets.end == insets.bottom) {
+          table.properties.cellMargin = insets.start;
         } else {
-          table.properties.importedCellInsets = insets;
+          table.properties.importedCellMargins = insets;
         }
       }
       if (!_tablesWithOwnBorders.contains(table)) {
@@ -5319,12 +5319,12 @@ class WordDeserializer {
         direct?.childrenNamed('tblCellMar', namespaceUri: OfficeNamespaces.w) ??
         const <XmlElement>[];
     final declaredMargins = margins.singleOrNull;
-    final physicalMargins = declaredMargins == null
+    final logicalMargins = declaredMargins == null
         ? null
-        : WordTablePropertyIo.readPhysicalCellMargins(declaredMargins);
+        : WordTablePropertyIo.readCellMargins(declaredMargins);
     if (source != null &&
         (margins.isEmpty ||
-            (physicalMargins != null && physicalMargins.length < 4))) {
+            (logicalMargins != null && logicalMargins.length < 4))) {
       props.writeCellMargins = true;
     }
     for (final key in ['tblBorders', 'bidiVisual']) {
@@ -5855,7 +5855,7 @@ class _TableStyle {
   bool isDefault = false;
 
   /// An unsupported declaration blocks inheritance. A supported partial
-  /// declaration overrides only the physical edges it supplies.
+  /// declaration overrides only the edges it supplies.
   bool cellMarginsDeclared = false;
   Map<String, double>? cellMargins;
   int? cellSpacingTwips;
@@ -6041,7 +6041,7 @@ class _TableStyle {
         final element = XmlDocument.readElement(reader);
         current.cellMargins = current.cellMarginsDeclared
             ? null
-            : WordTablePropertyIo.readPhysicalCellMargins(element);
+            : WordTablePropertyIo.readCellMargins(element);
         current.cellMarginsDeclared = true;
       } else if (name == 'basedOn' &&
           reader.namespaceUri == OfficeNamespaces.w &&
