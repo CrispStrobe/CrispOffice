@@ -1021,9 +1021,14 @@ class WmlTableProps {
   /// Spacing inherited from the active native table style.
   int? styleCellSpacingTwips;
 
+  /// Whether the original DOCX insets are active in the table layout.
+  bool get usesImportedCellMargins =>
+      importedCellMargins != null &&
+      importedValues?['tblCellMar'] == '$cellMargin';
+
   WmlTableCellInsets get cellInsets {
     final margins = importedCellMargins;
-    if (margins == null || importedValues?['tblCellMar'] != '$cellMargin') {
+    if (margins == null || !usesImportedCellMargins) {
       return WmlTableCellInsets.uniform(cellMargin);
     }
     return WmlTableCellInsets(

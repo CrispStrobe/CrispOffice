@@ -507,8 +507,9 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   Leading and trailing padding follow the effective table direction,
   including when it changes in the editor. Partial declarations
   override only their authored edges. A missing edge inherits from
-  the lower-priority style or uses the native default when another
-  edge is declared. Explicit zero clears that edge's padding. Ordinary
+  the lower-priority style or uses the format default, including when
+  the entire declaration is empty or omitted. Explicit zero clears
+  that edge's padding. Ordinary
   saves preserve the source XML. Applying a different table style saves
   the existing margins as direct properties to preserve the geometry.
   [Word legacy leading margin](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/94be0b29-8284-4099-b9c6-0df1e3988a08)
@@ -541,11 +542,18 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   matched the first-row style fixture to equivalent direct cell margins.
   [Word conditional table cell properties](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/348cf5dd-492c-4e2b-9fe3-c4996f8c52e5)
   [Word conditional style precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/14452bbe-be4d-4dbb-90e6-3d23ae9361bc)
-- LibreOffice Writer 26.8.2.2 rendered the inherited named-style fixture with
-  the same row heights as the equivalent direct declaration. It used the
-  unstyled geometry for the implicit default-style fixture. The remaining
-  difference when there is no margin declaration in either the table or its
-  style needs a Word reference for the built-in fallback.
+- With no table or style declaration, DOCX uses 5.75 pt on the leading and
+  trailing sides and zero vertically. Table Layout displays these insets and
+  accepts a uniform override. Narrow imported cells constrain displayed
+  padding to leave usable content width. In PDF exports, CrispOffice
+  matched the independently authored 115-twip fixture. LibreOffice Writer
+  26.8.2.2 matched a 108-twip fixture and rendered both the empty and omitted
+  declarations identically before and after a CrispOffice save.
+  [DOCX leading margin default](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.startmargin?view=openxml-3.0.1)
+  [DOCX trailing margin default](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.endmargin?view=openxml-3.0.1)
+- LibreOffice Writer rendered the inherited named-style fixture with the
+  same row heights as the equivalent direct declaration and used the
+  unstyled geometry for the implicit default-style fixture.
 - When two opposing cell edges coincide, the editor and PDF export draw the
   winning stroke once, above both cell fills. Direct border conflicts use
   weighted style and width, then style rank and color brightness. DOCX retains

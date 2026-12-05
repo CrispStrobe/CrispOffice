@@ -152,6 +152,115 @@ void main() {
     });
   });
 
+  group('undeclared DOCX table margins', () {
+    const nativeDefaults =
+        '<w:tblCellMar><w:top w:w="0" w:type="dxa"/>'
+        '<w:left w:w="115" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>'
+        '<w:right w:w="115" w:type="dxa"/></w:tblCellMar>';
+
+    for (final (label, properties, styles) in [
+      ('unstyled default', '', ''),
+      ('empty margin declaration', '<w:tblCellMar/>', ''),
+      (
+        'named style with no margins',
+        '<w:tblStyle w:val="Bare"/>',
+        _style('Bare'),
+      ),
+      (
+        'implicit default style with no margins',
+        '',
+        _style('Bare', isDefault: true),
+      ),
+    ]) {
+      test('$label matches the format defaults without adding padding XML', () {
+        var document = _import(properties, styles: styles);
+        final flattened = _import(
+          '$properties$nativeDefaults'.replaceFirst('<w:tblCellMar/>', ''),
+          styles: styles,
+        );
+        final source = _marginXml(document);
+        final expectedPage = WordLayoutEngine(
+          font: null,
+        ).layout(flattened).pages.single;
+        for (var cycle = 0; cycle <= 3; cycle++) {
+          final insets = _table(document).properties.cellInsets;
+          expect(
+            (insets.left, insets.top, insets.right, insets.bottom),
+            (5.75, 0, 5.75, 0),
+          );
+          final page = WordLayoutEngine(
+            font: null,
+          ).layout(document).pages.single;
+          final line = page.lines.single;
+          final expected = expectedPage.lines.single;
+          expect(
+            (line.boxX, line.y, line.boxWidth),
+            (expected.boxX, expected.y, expected.boxWidth),
+          );
+          expect(page.frames.single.height, expectedPage.frames.single.height);
+          expect(_marginXml(document), source);
+          document = _reopen(document);
+        }
+      });
+    }
+
+    test('implicit padding fits a cell narrower than the native insets', () {
+      final package = _package('');
+      final part = package.getPart('/word/document.xml')!;
+      part.writeText(part.readText().replaceFirst('w:w="2400"', 'w:w="200"'));
+      var document = WordDeserializer().read(package);
+      for (var cycle = 0; cycle <= 2; cycle++) {
+        final page = WordLayoutEngine(font: null).layout(document).pages.single;
+        expect(page.frames.single.width, 10);
+        expect(
+          page.lines.first.boxX - page.frames.single.x,
+          closeTo(2.5, 1e-6),
+        );
+        expect(page.lines.first.boxWidth, closeTo(5, 1e-6));
+        expect(_directMargins(document), isEmpty);
+        expect(_table(document).properties.cellInsets.left, 5.75);
+        document = _reopen(document);
+      }
+    });
+
+    test('an empty declaration inherits an authored style margin', () {
+      final document = _import(
+        '<w:tblStyle w:val="Padded"/><w:tblCellMar/>',
+        styles: _style('Padded', properties: _margins('120')),
+      );
+      final reopened = _reopen(document);
+      expect(_table(reopened).properties.cellInsets.left, 6);
+      expect(_table(reopened).properties.cellInsets.top, 6);
+      expect(_marginXml(reopened), _marginXml(document));
+    });
+
+    test('changing the style materializes the implicit insets', () {
+      final document = _import('');
+      final table = _table(document);
+      final reader = WordDeserializer();
+      const preset = WordTableStylePreset.ocean;
+      reader.editTableStructure(
+        document,
+        [table],
+        [table],
+        () => reader.setTableStylePreset(table, preset),
+        preset: preset,
+      );
+      final reopened = _reopen(document);
+      final insets = _table(reopened).properties.cellInsets;
+      expect(
+        (insets.left, insets.top, insets.right, insets.bottom),
+        (5.75, 0, 5.75, 0),
+      );
+      expect(
+        _directMargins(reopened).single.childElements.map(
+          (element) => element.getAttribute('w', namespaceUri: _w),
+        ),
+        ['0', '115', '0', '115'],
+      );
+    });
+  });
+
   group('direct uniform source margins', () {
     for (final width in ['0', '120', '32767', ' +00120 ']) {
       test('native width $width is projected and source remains sparse', () {
@@ -829,14 +938,18 @@ void main() {
       expect(_table(reopened).properties.styleId, preset.id);
     });
 
-    test('ambiguous default styles do not invent a scalar', () {
+    test('ambiguous default styles use format defaults', () {
       final document = _import(
         '',
         styles:
             '${_style('One', properties: _margins('0'), isDefault: true)}'
             '${_style('Two', properties: _margins('120'), isDefault: true)}',
       );
-      expect(_table(document).properties.cellMargin, 4);
+      final insets = _table(document).properties.cellInsets;
+      expect(
+        (insets.left, insets.top, insets.right, insets.bottom),
+        (5.75, 0, 5.75, 0),
+      );
       expect(_directMargins(_reopen(document)), isEmpty);
     });
 
@@ -947,9 +1060,14 @@ void main() {
           styles: '$zero${entry.value}',
         );
         final sourceStyles = _stylesXml(document);
-        expect(_table(document).properties.cellMargin, 4);
+        for (final version in [document, _reopen(document)]) {
+          final insets = _table(version).properties.cellInsets;
+          expect(
+            (insets.left, insets.top, insets.right, insets.bottom),
+            (5.75, 0, 5.75, 0),
+          );
+        }
         final reopened = _reopen(document);
-        expect(_table(reopened).properties.cellMargin, 4);
         expect(_directMargins(reopened), isEmpty);
         expect(_stylesXml(reopened), sourceStyles);
       });
