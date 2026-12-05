@@ -293,17 +293,32 @@ abstract final class _BatchFinance {
   ) {
     if (guess <= -1) return _numError;
     var point = _log1p(guess);
+    double? positive;
+    double? negative;
     for (var iteration = 0; iteration < iterations; iteration++) {
       final (value, slope) = equation(point);
       if (value == 0) return _expm1(point);
-      if (!value.isFinite || !slope.isFinite || slope == 0) return _numError;
-      final step = value / slope;
+      if (!value.isFinite || !slope.isFinite) return _numError;
+      if (value > 0) {
+        positive = point;
+      } else {
+        negative = point;
+      }
+      final step = slope == 0 ? double.nan : value / slope;
       if (step.abs() <= 2e-14 * math.max(1.0, point.abs())) {
         return _expm1(point - step);
       }
-      // A bounded Newton step keeps guesses away from the zero growth
-      // boundary and avoids overflow when the initial slope is very small.
-      final next = (point - step.clamp(-4.0, 4.0)).clamp(-36.0, 709.0);
+      // Stay inside a sign-changing interval once a step has crossed a root.
+      // This also keeps steep loan equations from bouncing past the root.
+      var next = point - step.clamp(-4.0, 4.0);
+      if (positive != null && negative != null) {
+        final low = math.min(positive, negative);
+        final high = math.max(positive, negative);
+        if (step.isNaN || next <= low || next >= high) next = (low + high) / 2;
+      } else if (step.isNaN) {
+        return _numError;
+      }
+      next = next.clamp(-36.0, 709.0);
       if (next == point) return _numError;
       point = next;
     }

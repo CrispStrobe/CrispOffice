@@ -87,6 +87,10 @@ void main() {
       closeTo(0.004166241682190817, 1e-8),
     );
     expect(eval('RATE(12,-100,1100,0,1)'), closeTo(0.01623132817446206, 1e-8));
+    expect(
+      eval('RATE(60,-377.42,20000)'),
+      closeTo(0.004166241682190817, 1e-12),
+    );
     expect(eval('RATE(10,-100,1000,0,0,0)'), closeTo(0, 1e-13));
     expect(eval('RATE(10,100,1000)'), '#NUM!');
     expect(eval('RATE(0,-100,1000)'), '#NUM!');
