@@ -136,6 +136,44 @@ Future<List<int>> _samples(
 }
 
 void main() {
+  testWidgets('a click in the next column edits the continued table', (
+    tester,
+  ) async {
+    final controller = _invoice(rows: 5);
+    addTearDown(controller.dispose);
+    final section = controller.document.sections.single
+      ..columnCount = 2
+      ..columnSpace = 24
+      ..pageSize = const WmlPageSize(width: 472, height: 176);
+    controller.relayout();
+    final canvas = await _mount(tester, controller, GlobalKey());
+    final page = canvas.laidOut.pages.single;
+    final target = page.lines.singleWhere((line) => line.text == 'A4');
+    expect(target.x, greaterThanOrEqualTo(section.columnOriginX(1)));
+    final click = canvas.localToGlobal(
+      canvas.windowForPagePoint(
+        0,
+        Offset(target.x + 3, target.y + target.height / 2),
+      ),
+    );
+    await tester.tapAt(click);
+    await tester.pump();
+    expect(controller.caret.paragraphIndex, 12);
+    final paragraph =
+        _table(controller).rows[4].cells.first.blocks.single as WmlParagraph;
+    final offset = controller.caret.logicalIndex;
+    controller.insertText('!');
+    expect(paragraph.text, 'A4'.replaceRange(offset, offset, '!'));
+    controller.undo();
+    expect(
+      _table(
+        controller,
+      ).rows[4].cells.first.blocks.whereType<WmlParagraph>().single.text,
+      'A4',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'a reverse pointer selection paints and copies only the chosen cells across pages',
     (tester) async {

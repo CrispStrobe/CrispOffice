@@ -38,7 +38,7 @@ implementation and its evidence land.
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
 | T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Inserted and deleted rows and columns preserve omitted edges. Cell Layout formats rectangular selections. Copy, cut and paste use the logical cell grid. HTML clipboard interchange carries formatted cells across apps. Keyboard navigation reaches nested cells and keeps row insertion in the active table. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
-| T2 Table pagination | Leading header rows, ODT row keep-together exchange and whole-table keep-together are implemented. Wrapped rows can continue through the remaining space and keep their merged cell owners. Refine nested and multi-column continuations. Rectangular selection, clipboard, and cell formatting work across pages. Native DOCX row links and ODT table properties carry keep-together between editors. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
+| T2 Table pagination | Leading header rows, ODT row keep-together exchange and whole-table keep-together are implemented. Wrapped rows can continue through the remaining space and keep their merged cell owners. Table rows flow through the columns on a page. Refine nested continuations and native multi-column exchange. Rectangular selection, clipboard, and cell formatting work across pages. Native DOCX row links and ODT table properties carry keep-together between editors. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing. Manual line breaks retain their paragraph and edit position through clipboard and native exchange | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
 | L2 Page and section layout | Audit page styles and section breaks, mirrored margins/gutters, page and line numbering, first/odd/even headers and footers, columns, backgrounds/watermarks, frames, continuous sections, master documents/subdocuments | Odd/even book with cover, landscape annex, continuous section, mixed page numbering |
@@ -233,6 +233,25 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   check at `tool/office-validation/test_writer_table_structure_live.py --remaining-row`
   verifies the row sequence and page placement. Pass Word PDFs with
   `--word-row-pdfs SPLIT KEPT` to check the native exports too.
+
+### T2 table rows across text columns
+
+- Rows use the next text column before advancing the page. Repeated headings
+  move with the table and following text stays in the last column reached.
+  Vertical-merge fragments retain one source cell and distinct geometry in
+  each column. A late footnote moves with its line when either column uses
+  the space needed for the note.
+- Engine regressions cover DOCX save and reopen, repeated headings, merged
+  geometry, and footnote placement. A widget test clicks the continued table,
+  edits the source cell and undoes the change.
+- The unmerged control retained all seven lines on one page in CrispOffice
+  and in LibreOffice Writer 26.8.2.2. Both engines split the DOCX control
+  after line three. LibreOffice split the ODT control after line two.
+  LibreOffice clipped overflow in the vertical-merge fixture in both formats.
+  CrispOffice's own ODT importer still rejects multi-column text sections.
+- Set `CRISP_WRITER_COLUMN_ROW_FIXTURE` to an absolute output prefix for
+  `test/word_table_remaining_page_split_test.dart`. Check the generated PDF
+  positions with `tool/office-validation/test_writer_table_structure_live.py --column-row`.
 
 ### T2 cell selection across pages
 
