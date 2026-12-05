@@ -775,6 +775,13 @@ void main() {
     );
     final pdf = printChart();
     final content = pageContent(pdf);
+    final textObjects = RegExp(r'^BT\n[\s\S]*?^ET$', multiLine: true);
+    final strokes = RegExp(r'^S$', multiLine: true);
+    expect(textObjects.allMatches(content), hasLength(greaterThan(1)));
+    expect(
+      strokes.allMatches(content.replaceAll(textObjects, '')),
+      hasLength(strokes.allMatches(content).length),
+    );
     expect(content, matches(RegExp(r'1 J\n1 j\n[0-9. ]+ RG\n2 w\n')));
     final marks = pdf.displayList(0).ops.whereType<PdfDrawImage>();
     expect(marks, hasLength(2));
@@ -4659,6 +4666,38 @@ void main() {
       expect(page.plainText, contains('75%'));
     },
   );
+
+  test('worksheet line stroke is outside title text', () {
+    final sheet = SmlWorksheet(name: 'Drawing', sheetId: 1)
+      ..drawings.add(
+        SmlDrawing(
+          col: 0,
+          row: 0,
+          visual: OfficeVisual(
+            kind: OfficeVisualKind.chartLine,
+            title: 'Monthly totals',
+            width: 240,
+            height: 160,
+            points: [
+              ChartPoint(label: 'A', value: 3, color: 'C0504D'),
+              ChartPoint(label: 'B', value: 1, color: 'C0504D'),
+            ],
+          ),
+        ),
+      );
+    final bytes = OfficePrint.workbook(SmlWorkbook(sheets: [sheet]));
+    final content = _inflated(bytes).single;
+    expect(
+      content,
+      matches(
+        RegExp(r'^ET\n0\.753 0\.314 0\.302 RG\n1\.400 w\n', multiLine: true),
+      ),
+    );
+    expect(
+      PdfFile.open(bytes).displayList(0).plainText,
+      contains('Monthly totals'),
+    );
+  });
 
   test('11-point Carlito uses a 14-point automatic print row', () {
     final styles = SmlStyleSheet.parse('''

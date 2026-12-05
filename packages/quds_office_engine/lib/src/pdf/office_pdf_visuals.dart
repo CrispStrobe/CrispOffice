@@ -539,6 +539,7 @@ abstract final class OfficePdfVisuals {
       1,
       (double m, ChartPoint p) => math.max(m, p.value),
     );
+    canvas.endText();
     canvas.setStrokeColor(pts.first.color);
     canvas.setLineWidth(1.4);
     for (int i = 0; i < pts.length; i++) {
@@ -657,10 +658,12 @@ abstract final class OfficePdfVisuals {
         ? value
         : (pageOrigin.y + value).roundToDouble() - pageOrigin.y;
 
+    canvas.endText();
     canvas.setLineWidth(insets == null ? .5 : 1);
     for (final (tick, value) in ticks.indexed) {
       final py = ordinate(value);
       if (visual.chart.showGridlines || (tick == 0 && visual.chart.showAxes)) {
+        canvas.endText();
         canvas.setStrokeColor(
           insets != null
               ? '878787'
@@ -694,6 +697,7 @@ abstract final class OfficePdfVisuals {
       }
     }
     if (insets != null) {
+      canvas.endText();
       canvas.setStrokeColor('878787');
       canvas.moveTo(left, top);
       canvas.lineTo(left, bottom);
