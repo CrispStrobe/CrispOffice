@@ -264,8 +264,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   supported column geometry and paragraph column breaks.
 - Landscape exports declare their orientation. An empty background-image
   reset from LibreOffice preserves the table cell's solid fill on import.
-  Protected, hidden, linked and nested column sections and unequal widths
-  remain outside this import path. Native column balancing is open and can
+  Protected, hidden, linked and nested column sections remain outside
+  this import path. Native column balancing is open and can
   change the split point between editors.
   [ODF 1.3 column geometry](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column)
 - LibreOffice Writer 26.8.2.2 resaved the two-column invoice as ODT, and
@@ -318,6 +318,29 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   to repeat the import check. Distinct active page layouts and nested
   text columns inside page columns remain outside this import path.
   [ODF 1.3 page-layout properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_page-layout-properties)
+
+### L2 unequal text columns
+
+- Writer retains individual column widths and gutters in ODT page styles,
+  plain ODT text sections, and standard DOCX sections. Paragraphs rewrap
+  at the width of each column they enter. The ruler tracks the active
+  column, and separators sit in the center of their actual gutters.
+- Paper and margin changes retain the column proportions. Changing the
+  column count or spacing switches to uniform columns, with undo restoring
+  the imported widths. Continued tables use a grid sized to fit the
+  narrowest column. Per-column authoring, balancing, and widow and orphan
+  control across unequal columns remain open.
+- LibreOffice Writer 26.8.2.2 placed all three columns within 0.5 pt of
+  CrispOffice in both formats. CrispOffice also reopened the
+  LibreOffice-resaved ODT with the same widths and gutters.
+  Generate ODT, DOCX and PDF fixtures using
+  `CRISP_WRITER_UNEQUAL_COLUMN_FIXTURE` with
+  `test/odt_unequal_columns_test.dart`. Compare the position of each column
+  with LibreOffice using
+  `tool/office-validation/test_writer_column_separator_live.py --unequal-columns`.
+  Pass a LibreOffice-resaved ODT as `CRISP_WRITER_UNEQUAL_COLUMN_RESAVED`
+  to exercise native reimport.
+  [ODF 1.3 column geometry](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column)
 
 ### T2 cell selection across pages
 

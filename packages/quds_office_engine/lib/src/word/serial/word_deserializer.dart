@@ -1958,6 +1958,7 @@ class WordDeserializer {
     section.margins = pending.margins;
     section.columnCount = pending.columnCount;
     section.columnSpace = pending.columnSpace;
+    section.textColumns = pending.textColumns;
     section.columnSep = pending.columnSep;
     section.breakKind = pending.breakKind;
     section.differentFirstPage = pending.differentFirstPage;
@@ -3997,6 +3998,7 @@ class WordDeserializer {
     String? firstFooterRid;
     String? evenHeaderRid;
     String? evenFooterRid;
+    XmlElement? explicitColumns;
     if (!reader.isEmptyElement) {
       final int depth = reader.depth;
       while (reader.next() && reader.depth >= depth) {
@@ -4033,6 +4035,11 @@ class WordDeserializer {
           section.columnSep = const {'1', 'true', 'on'}.contains(
             reader.getAttribute('sep', namespaceUri: OfficeNamespaces.w),
           );
+          if (const {'0', 'false', 'off'}.contains(
+            reader.getAttribute('equalWidth', namespaceUri: OfficeNamespaces.w),
+          )) {
+            explicitColumns = XmlDocument.readElement(reader);
+          }
         } else if (reader.localName == 'headerReference') {
           final String? rid = _relationshipId(reader);
           final String type =
@@ -4074,6 +4081,51 @@ class WordDeserializer {
         } else if (reader.localName == 'lnNumType') {
           section.lineNumbers = true;
         }
+      }
+    }
+    if (explicitColumns != null) {
+      final native = explicitColumns
+          .childrenNamed('col', namespaceUri: OfficeNamespaces.w)
+          .toList();
+      final columns = <WmlTextColumn>[];
+      var width = 0.0;
+      var gaps = 0.0;
+      for (final (index, column) in native.indexed) {
+        final size = int.tryParse(
+          column.getAttribute('w', namespaceUri: OfficeNamespaces.w) ?? '',
+        );
+        final gap = index + 1 == native.length
+            ? 0
+            : int.tryParse(
+                column.getAttribute(
+                      'space',
+                      namespaceUri: OfficeNamespaces.w,
+                    ) ??
+                    '0',
+              );
+        if (size == null ||
+            size < 240 ||
+            size > 20000000 ||
+            gap == null ||
+            gap < 0 ||
+            gap > 20000000) {
+          break;
+        }
+        columns.add((
+          relativeWidth: size + gap,
+          startIndent: 0,
+          endIndent: gap / 20,
+        ));
+        width += (size + gap) / 20;
+        gaps += gap / 20;
+      }
+      if (columns.length == native.length &&
+          columns.length >= 2 &&
+          columns.length <= 45 &&
+          (width - section.contentWidth).abs() <= 0.1) {
+        section.columnCount = columns.length;
+        section.columnSpace = gaps / (columns.length - 1);
+        section.textColumns = List.unmodifiable(columns);
       }
     }
     section.sourceProperties = WmlSectionSource(

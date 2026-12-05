@@ -164,10 +164,6 @@ void main() {
     ),
     'unsupported gutter': (xml) =>
         xml.replaceFirst('fo:column-gap="24.00pt"', 'fo:column-gap="800pt"'),
-    'unequal relative widths': (xml) => xml.replaceFirst(
-      _columns,
-      _explicitColumns.replaceFirst('32767*', '44444*'),
-    ),
     'missing explicit column': (xml) => xml.replaceFirst(
       _columns,
       _explicitColumns.replaceFirst(

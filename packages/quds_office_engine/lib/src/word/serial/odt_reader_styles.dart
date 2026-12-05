@@ -34,47 +34,60 @@ final class OdtReaderNoteConfiguration {
       : WordNoteNumbering.formatLabel(start + ordinal - 1, nativeFormat);
 }
 
-typedef _OdtExplicitColumn = ({int width, double start, double end});
-
-/// Equal-width ODT columns in a section or page layout.
+/// Native ODT columns used in a section or page layout.
 final class OdtSectionColumns {
   OdtSectionColumns._(this.count, this._gap, this._explicit, this.separator);
 
   final int count;
   final double _gap;
-  final List<_OdtExplicitColumn> _explicit;
+  final List<WmlTextColumn> _explicit;
   final WmlColumnSeparator? separator;
 
-  double gapFor(double width) {
-    var gap = _gap;
-    if (_explicit.isNotEmpty) {
-      // LibreOffice stores integer relative widths and rounds the absolute
-      // indents on export. Check the physical widths at the actual page size.
-      const tolerance = 0.1;
-      final total = _explicit.fold(0, (sum, column) => sum + column.width);
-      var gaps = 0.0;
-      for (var index = 1; index < count; index++) {
-        gaps += _explicit[index - 1].end + _explicit[index].start;
+  ({double gap, List<WmlTextColumn> columns}) geometryFor(double width) {
+    if (_explicit.isEmpty) {
+      if (count > 1 && (width - _gap * (count - 1)) / count < 12) {
+        throw const FormatException('ODT columns are too narrow.');
       }
-      if (count > 1) gap = gaps / (count - 1);
-      final usable = (width - gap * (count - 1)) / count;
-      if (_explicit.first.start > tolerance || _explicit.last.end > tolerance) {
-        throw UnsupportedError('ODT columns have outer indents.');
+      return (gap: _gap, columns: const []);
+    }
+    // Explicit indents define the gutters even when a column-gap attribute is
+    // present. LibreOffice rounds the relative widths and absolute indents.
+    const tolerance = 0.1;
+    if (_explicit.first.startIndent > tolerance ||
+        _explicit.last.endIndent > tolerance) {
+      throw UnsupportedError('ODT columns have outer indents.');
+    }
+    final total = _explicit.fold(
+      0,
+      (sum, column) => sum + column.relativeWidth,
+    );
+    var gaps = 0.0;
+    for (var index = 1; index < count; index++) {
+      gaps += _explicit[index - 1].endIndent + _explicit[index].startIndent;
+    }
+    final gap = count > 1 ? gaps / (count - 1) : _gap;
+    final equalWidth = (width - gaps) / count;
+    var uniform = true;
+    for (final (index, column) in _explicit.indexed) {
+      final actual =
+          width * column.relativeWidth / total -
+          column.startIndent -
+          column.endIndent;
+      if (count > 1 && actual < 12) {
+        throw const FormatException('ODT columns are too narrow.');
       }
-      for (final (index, column) in _explicit.indexed) {
-        final actual = width * column.width / total - column.start - column.end;
-        if ((actual - usable).abs() > tolerance ||
-            (index > 0 &&
-                (_explicit[index - 1].end + column.start - gap).abs() >
-                    tolerance)) {
-          throw UnsupportedError('Unequal ODT columns.');
-        }
+      if ((actual - equalWidth).abs() > tolerance ||
+          (index > 0 &&
+              (_explicit[index - 1].endIndent + column.startIndent - gap)
+                      .abs() >
+                  tolerance)) {
+        uniform = false;
       }
     }
-    if (count > 1 && (width - gap * (count - 1)) / count < 12) {
-      throw const FormatException('ODT columns are too narrow.');
-    }
-    return gap;
+    return (
+      gap: gap,
+      columns: uniform ? const [] : List.unmodifiable(_explicit),
+    );
   }
 }
 
@@ -990,7 +1003,7 @@ final class OdtReaderStyles {
     }
     final rawGap = _attr(columns, _fo, 'column-gap');
     final gap = rawGap == null ? 0.0 : lengthPoints(rawGap);
-    final explicit = <_OdtExplicitColumn>[];
+    final explicit = <WmlTextColumn>[];
     final separator = _singleChild(columns, _style, 'column-sep');
     for (final column in columns.childElements) {
       if (identical(column, separator)) continue;
@@ -1016,9 +1029,9 @@ final class OdtReaderStyles {
       final start = _attr(column, _fo, 'start-indent');
       final end = _attr(column, _fo, 'end-indent');
       explicit.add((
-        width: width,
-        start: start == null ? 0 : lengthPoints(start),
-        end: end == null ? 0 : lengthPoints(end),
+        relativeWidth: width,
+        startIndent: start == null ? 0 : lengthPoints(start),
+        endIndent: end == null ? 0 : lengthPoints(end),
       ));
     }
     if (explicit.isNotEmpty && explicit.length != count) {
@@ -1165,6 +1178,7 @@ final class OdtReaderStyles {
         if (candidate.columnCount > 1) ...[
           candidate.columnSpace,
           candidate.columnSeparatorStyle,
+          ...candidate.textColumns,
         ],
         if (hasFootnotes) ...[
           separator?.beforeSpacing,
@@ -1195,6 +1209,7 @@ final class OdtReaderStyles {
       section.margins = resolved.margins;
       section.columnCount = resolved.columnCount;
       section.columnSpace = resolved.columnSpace;
+      section.textColumns = resolved.textColumns;
       section.columnSep = resolved.columnSep;
       section.columnSeparatorStyle = resolved.columnSeparatorStyle;
       section.columnsFromPageStyle = resolved.columnsFromPageStyle;
@@ -1961,7 +1976,9 @@ final class OdtReaderStyles {
       }
       final columns = _parseColumns(child);
       result.columnCount = columns.count;
-      result.columnSpace = columns.gapFor(result.contentWidth);
+      final geometry = columns.geometryFor(result.contentWidth);
+      result.columnSpace = geometry.gap;
+      result.textColumns = geometry.columns;
       if (columns.count > 1) {
         result.columnsFromPageStyle = true;
         result.columnSep = columns.separator != null;

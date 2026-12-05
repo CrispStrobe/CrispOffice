@@ -1,4 +1,4 @@
-"""Compare the continuous ODT column separator with LibreOffice Writer."""
+"""Compare Writer column geometry and separators with LibreOffice."""
 
 import argparse
 from itertools import groupby
@@ -101,10 +101,10 @@ def convert(soffice, work, source):
     )
 
 
-def check_page_style(crisp, native, args):
+def check_column_positions(crisp, native, expected_words, pdftotext):
     def positions(pdf):
         markup = subprocess.check_output(
-            [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+            [pdftotext, "-bbox", str(pdf), "-"], timeout=60
         )
         return [
             {word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
@@ -112,16 +112,21 @@ def check_page_style(crisp, native, args):
             for page in ElementTree.fromstring(markup).findall(".//{*}page")
         ]
 
-    expected_words = [{"LeftOne", "RightOne"}, {"LeftTwo", "RightTwo"}]
-    for index, (actual, expected, words) in enumerate(
-        zip(positions(crisp), positions(native), expected_words, strict=True), 1
+    for actual, expected, words in zip(
+        positions(crisp), positions(native), expected_words, strict=True
     ):
         assert actual.keys() == expected.keys() == words
         assert all(
             abs(a - b) <= 0.5
             for key, actual_point in actual.items()
             for a, b in zip(actual_point, expected[key])
-        )
+        ), (actual, expected)
+
+
+def check_page_style(crisp, native, args):
+    words = [{"LeftOne", "RightOne"}, {"LeftTwo", "RightTwo"}]
+    check_column_positions(crisp, native, words, args.pdftotext)
+    for index in range(1, len(words) + 1):
         actual_rule = rule_bounds(crisp, args.pdftoppm, index)
         native_rule = rule_bounds(native, args.pdftoppm, index)
         assert all(abs(a - b) <= 0.5 for a, b in zip(actual_rule, native_rule)), (
@@ -138,6 +143,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--patterns", action="store_true", help="also check the patterned rules")
     mode.add_argument("--page-style", action="store_true", help="check the two-page style fixture")
+    mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
     args = parser.parse_args()
     crisp = Path(f"{args.prefix}-crisp.pdf")
@@ -148,6 +154,15 @@ def main():
         native = work / f"{source.stem}.pdf"
         if args.page_style:
             check_page_style(crisp, native, args)
+            return
+        if args.unequal_columns:
+            words = [{"Wide", "Middle", "Narrow"}]
+            check_column_positions(crisp, native, words, args.pdftotext)
+            word = work / "docx"
+            word.mkdir()
+            convert(args.soffice, word, source.with_suffix(".docx"))
+            check_column_positions(crisp, word / native.name, words, args.pdftotext)
+            print("ODT and DOCX column positions agree within half a point.", flush=True)
             return
         actual = rule_bounds(crisp, args.pdftoppm)
         expected = rule_bounds(native, args.pdftoppm)

@@ -3859,12 +3859,13 @@ class _OdtLayout {
     final buffer = StringBuffer(
       '<style:columns fo:column-count="${section.resolvedColumnCount}"',
     );
-    if (normalizedGap != null) {
+    final explicit = section.explicitColumns;
+    if (normalizedGap != null && explicit.isEmpty) {
       buffer.write(' fo:column-gap="${normalizedGap}pt"');
     }
-    if (separator == null) {
-      buffer.write('/>');
-    } else {
+    if (separator == null && explicit.isEmpty) return '$buffer/>';
+    buffer.write('>');
+    if (separator != null) {
       final width = _paragraphDecimal(separator.width);
       final height = _paragraphDecimal(separator.heightPercent);
       if (width == null ||
@@ -3876,13 +3877,28 @@ class _OdtLayout {
         throw const FormatException('Invalid ODT column separator.');
       }
       buffer.write(
-        '><style:column-sep style:width="${width}pt" '
+        '<style:column-sep style:width="${width}pt" '
         'style:height="$height%" style:color="#${separator.color}" '
         'style:style="${separator.stroke.odfValue}" '
-        'style:vertical-align="${separator.alignment.name}"/>'
-        '</style:columns>',
+        'style:vertical-align="${separator.alignment.name}"/>',
       );
     }
+    for (final column in explicit) {
+      final start = _paragraphDecimal(column.startIndent);
+      final end = _paragraphDecimal(column.endIndent);
+      if (column.relativeWidth <= 0 ||
+          start == null ||
+          column.startIndent < 0 ||
+          end == null ||
+          column.endIndent < 0) {
+        throw const FormatException('Invalid ODT explicit column.');
+      }
+      buffer.write(
+        '<style:column style:rel-width="${column.relativeWidth}*" '
+        'fo:start-indent="${start}pt" fo:end-indent="${end}pt"/>',
+      );
+    }
+    buffer.write('</style:columns>');
     return buffer.toString();
   }
 

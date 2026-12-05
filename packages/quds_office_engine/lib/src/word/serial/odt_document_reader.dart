@@ -399,6 +399,7 @@ final class _OdtReader {
           'ODT text columns inside page columns are not supported.',
         );
       }
+      final geometry = columns?.geometryFor(page.contentWidth);
       document.sections.add(
         WmlSection(
           blocks: region.blocks,
@@ -415,7 +416,8 @@ final class _OdtReader {
               ? page.columnSeparatorStyle
               : columns.separator,
           columnsFromPageStyle: columns == null && page.columnsFromPageStyle,
-          columnSpace: columns?.gapFor(page.contentWidth) ?? page.columnSpace,
+          columnSpace: geometry?.gap ?? page.columnSpace,
+          textColumns: geometry?.columns ?? page.textColumns,
         ),
       );
     }
