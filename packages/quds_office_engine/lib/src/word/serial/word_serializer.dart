@@ -1932,7 +1932,9 @@ class WordSerializer {
             attributes: {'w:val': value ? '1' : '0'},
           );
         }
-        if (cell.padding case final padding?) {
+        if (cell.sourceCellMargins case final source?) {
+          w.writeRaw(source.xml);
+        } else if (cell.padding case final padding?) {
           final rtl = table.properties.rightToLeft;
           final margins = {
             'top': padding.top,

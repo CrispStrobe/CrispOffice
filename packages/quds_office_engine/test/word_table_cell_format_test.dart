@@ -5,6 +5,162 @@ WmlTable _table(WmlDocument document) =>
     document.sections.single.blocks.whereType<WmlTable>().single;
 
 void main() {
+  group('native cell margins', () {
+    const source =
+        '<w:tcMar xmlns:x="urn:cell-margin-test">'
+        '<w:top w:w="0" w:type="dxa"/>'
+        '<w:left w:w="200" w:type="dxa"/>'
+        '<w:start w:w="160" w:type="dxa"/>'
+        '<w:bottom w:type="nil"/>'
+        '<w:right w:w="120" w:type="dxa"/>'
+        '<w:end w:type="nil"/>'
+        '<x:extension x:preserved="yes"/>'
+        '</w:tcMar>';
+
+    WmlDocument fixture(String xml) {
+      final document = WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              WmlTable(
+                grid: [140],
+                properties: WmlTableProps(cellMargin: 4),
+                rows: [
+                  WmlTableRow(
+                    tableMarginException: (
+                      xml:
+                          '<w:tblCellMar><w:right w:w="60" w:type="dxa"/>'
+                          '<w:bottom w:w="120" w:type="dxa"/></w:tblCellMar>',
+                      edges: null,
+                    ),
+                    cells: [
+                      WmlTableCell(
+                        sourceCellMargins: (xml: xml, rightToLeft: false),
+                        blocks: [
+                          WmlParagraph(
+                            properties: WmlParagraphProps(
+                              spacingBefore: 0,
+                              spacingAfter: 0,
+                              explicitSpacingBefore: true,
+                              explicitSpacingAfter: true,
+                            ),
+                            inlines: [WmlRun(text: 'Cell')],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      return WordDeserializer().readBytes(
+        WordSerializer().writeBytes(document),
+      );
+    }
+
+    void expectLayout(
+      WmlDocument document,
+      (double, double, double, double) expected,
+    ) {
+      final page = WordLayoutEngine(font: null).layout(document).pages.single;
+      final line = page.lines.single;
+      final frame = page.frames.single;
+      final left = line.boxX - frame.x;
+      final top = line.y - frame.y;
+      expect(left, closeTo(expected.$1, 1e-6));
+      expect(top, closeTo(expected.$2, 1e-6));
+      expect(frame.width - line.boxWidth - left, closeTo(expected.$3, 1e-6));
+      expect(frame.height - line.height - top, closeTo(expected.$4, 1e-6));
+    }
+
+    test(
+      'preserves declarations through direction changes and format conversion',
+      () async {
+        var document = fixture(source);
+        final originalXml = _table(
+          document,
+        ).rows.single.cells.single.sourceCellMargins!.xml;
+        expect(originalXml, contains('<x:extension x:preserved="yes"/>'));
+        expect(originalXml, contains('<w:end w:type="nil"/>'));
+        for (final rtl in [false, true, false, true]) {
+          final table = _table(document);
+          table.properties.rightToLeft = rtl;
+          final expected = rtl ? (3.0, 0.0, 8.0, 6.0) : (8.0, 0.0, 3.0, 6.0);
+          expectLayout(document, expected);
+
+          document = WordDeserializer().readBytes(
+            WordSerializer().writeBytes(document),
+          );
+          final cell = _table(document).rows.single.cells.single;
+          expect(cell.sourceCellMargins!.xml, originalXml);
+          expect(cell.sourceCellMargins!.rightToLeft, rtl);
+          expectLayout(document, expected);
+        }
+        final odt = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        );
+        expectLayout(odt, (3.0, 0.0, 8.0, 6.0));
+      },
+    );
+
+    test(
+      'explicit edits replace preserved declarations and copies retain them',
+      () {
+        var document = fixture(source);
+        final table = _table(document);
+        final cell = table.rows.single.cells.single;
+        final copy = WmlClone.block(table) as WmlTable;
+        expect(
+          copy.rows.single.cells.single.sourceCellMargins,
+          cell.sourceCellMargins,
+        );
+        WordTable.insertRow(copy, 1);
+        expect(
+          copy.rows.last.cells.single.sourceCellMargins,
+          cell.sourceCellMargins,
+        );
+
+        table.properties.rightToLeft = true;
+        // Apply the original physical values in the new direction.
+        cell.padding = cell.padding;
+        expect(cell.sourceCellMargins, isNull);
+        expectLayout(document, (8.0, 0.0, 4.0, 6.0));
+        document = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(document),
+        );
+        final reloaded = _table(document).rows.single.cells.single;
+        expect(reloaded.sourceCellMargins!.xml, isNot(contains('x:extension')));
+        expectLayout(document, (8.0, 0.0, 4.0, 6.0));
+        reloaded.padding = null;
+        document = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(document),
+        );
+        expect(
+          _table(document).rows.single.cells.single.sourceCellMargins,
+          isNull,
+        );
+        expectLayout(document, (3.0, 4.0, 4.0, 6.0));
+      },
+    );
+
+    test('duplicate margin containers remain opaque on save', () {
+      final document = fixture('$source$source');
+      expectLayout(document, (4.0, 4.0, 3.0, 6.0));
+      final saved = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(document),
+      );
+      final cell = _table(saved).rows.single.cells.single;
+      expect(cell.padding, isNull);
+      expect(
+        '<x:extension'.allMatches(cell.sourceCellMargins!.xml),
+        hasLength(2),
+      );
+    });
+  });
+
   test(
     'DOCX retains cell geometry, wrap, vertical alignment, and edge ink',
     () {

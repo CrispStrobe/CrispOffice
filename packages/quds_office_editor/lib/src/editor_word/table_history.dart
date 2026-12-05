@@ -87,6 +87,7 @@ class _CellState {
       _fill = cell.directFillColor,
       _styleFill = cell.importedStyleFill,
       _padding = cell.padding,
+      _sourceCellMargins = cell.sourceCellMargins,
       _vertical = cell.verticalAlignment,
       _noWrap = cell.noWrap,
       _fitText = cell.nativeFitText,
@@ -108,6 +109,7 @@ class _CellState {
   final String? _fill;
   final String? _styleFill;
   final WmlCellPadding? _padding;
+  final WmlSourceCellMargins? _sourceCellMargins;
   final WmlCellVerticalAlignment? _vertical;
   final bool? _noWrap;
   final String? _fitText;
@@ -129,6 +131,7 @@ class _CellState {
       ..directFillColor = _fill
       ..importedStyleFill = _styleFill
       ..padding = _padding
+      ..sourceCellMargins = _sourceCellMargins
       ..verticalAlignment = _vertical
       ..noWrap = _noWrap
       ..nativeFitText = _fitText

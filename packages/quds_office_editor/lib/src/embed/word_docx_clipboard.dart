@@ -310,6 +310,7 @@ class _ClipboardBody {
     WmlCellPadding? portablePadding(WmlTableRow row, WmlTableCell cell) {
       final padding = cell.resolveInsets(
         row.resolveCellInsets(inherited, rightToLeft: rtl),
+        rightToLeft: rtl,
       );
       final portable = (
         left: padding.left == defaultMargin ? null : padding.left,

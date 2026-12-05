@@ -1965,7 +1965,10 @@ class RenderWordCanvas extends RenderBox
       );
       final column = cell?.tableCol;
       if (column != null && column >= 0 && column < row.cells.length) {
-        cellInsets = row.cells[column].resolveInsets(cellInsets);
+        cellInsets = row.cells[column].resolveInsets(
+          cellInsets,
+          rightToLeft: table.properties.rightToLeft,
+        );
       }
     }
     return WordRuler.paragraphContentBox(

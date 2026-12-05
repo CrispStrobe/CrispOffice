@@ -838,38 +838,48 @@ void main() {
     },
   );
 
-  testWidgets('Cell Layout preserves native none borders when applied', (
-    tester,
-  ) async {
-    final controller = WordEditorController()..insertTable(rows: 1, columns: 2);
-    addTearDown(controller.dispose);
-    final table = _table(controller);
-    final cell = table.rows.single.cells.last
-      ..borderLeft = false
-      ..borders = {WmlCellEdge.left: const WmlCellBorder(style: 'none')};
-    await _show(
-      tester,
-      (context) => showWordTableLayoutDialog(
-        context,
-        controller,
-        table,
-        rowIndex: 0,
-        columnIndex: 1,
-      ),
-    );
-    await tester.ensureVisible(find.text('Apply'));
-    await tester.tap(find.text('Apply'));
-    await tester.pumpAndSettle();
-    expect(cell.borders[WmlCellEdge.left]?.style, 'none');
-    final saved = WordDeserializer().readBytes(controller.saveBytes());
-    final savedTable = saved.sections.single.blocks
-        .whereType<WmlTable>()
-        .single;
-    expect(
-      savedTable.rows.single.cells.last.borders[WmlCellEdge.left]?.style,
-      'none',
-    );
-  });
+  testWidgets(
+    'Cell Layout preserves untouched native borders and cell margins',
+    (tester) async {
+      final controller = WordEditorController()
+        ..insertTable(rows: 1, columns: 2);
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      const marginXml =
+          '<w:tcMar><w:start w:w="120" w:type="dxa"/>'
+          '<w:end w:type="nil"/></w:tcMar>';
+      final cell = table.rows.single.cells.last
+        ..padding = (left: 6, top: null, right: null, bottom: null)
+        ..sourceCellMargins = (xml: marginXml, rightToLeft: false)
+        ..borderLeft = false
+        ..borders = {WmlCellEdge.left: const WmlCellBorder(style: 'none')};
+      await _show(
+        tester,
+        (context) => showWordTableLayoutDialog(
+          context,
+          controller,
+          table,
+          rowIndex: 0,
+          columnIndex: 1,
+        ),
+      );
+      await tester.ensureVisible(find.text('Apply'));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(cell.borders[WmlCellEdge.left]?.style, 'none');
+      expect(cell.sourceCellMargins!.xml, marginXml);
+      final saved = WordDeserializer().readBytes(controller.saveBytes());
+      final savedTable = saved.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      final savedCell = savedTable.rows.single.cells.last;
+      expect(
+        savedCell.sourceCellMargins!.xml,
+        contains('<w:end w:type="nil"/>'),
+      );
+      expect(savedCell.borders[WmlCellEdge.left]?.style, 'none');
+    },
+  );
 
   testWidgets(
     'Cell Layout distinguishes inherited spacing from explicit zero',

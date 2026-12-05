@@ -382,6 +382,7 @@ abstract final class WordTable {
       verticalAlignment: source.verticalAlignment,
       noWrap: source.noWrap,
       padding: source.padding,
+      sourceCellMargins: source.sourceCellMargins,
       borderTop: source.borderTop,
       borderBottom: source.borderBottom,
       borderLeft: source.borderLeft,
