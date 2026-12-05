@@ -227,7 +227,27 @@ class FormulaLexer {
         _i++;
       }
     }
-    return _classifyRef(_src.substring(start, _i), start: rawStart, end: _raw);
+    final lexeme = _src.substring(start, _i);
+    final token = _classifyRef(lexeme, start: rawStart, end: _raw);
+    if (token.kind != FormulaTokenKind.cell ||
+        lexeme.contains('!') ||
+        lexeme.contains(r'$')) {
+      return token;
+    }
+    // A name such as LOG10 or DAYS360 is only a cell address when it is
+    // followed by a reference/operator rather than a function call.
+    var next = _i;
+    while (next < _src.length && _src.codeUnitAt(next) == 0x20) {
+      next++;
+    }
+    return next < _src.length && _src[next] == '('
+        ? FormulaToken(
+            FormulaTokenKind.name,
+            lexeme,
+            start: rawStart,
+            end: _raw,
+          )
+        : token;
   }
 
   static final _externalPrefix = RegExp(r'\[[1-9][0-9]*\]');
@@ -437,20 +457,45 @@ class FormulaParser {
               tok.lexeme.toUpperCase(),
             );
             final allowOmitted = const {
+              'BASE',
+              'CEILING.MATH',
+              'CEILING.PRECISE',
+              'DAYS360',
+              'DEC2BIN',
+              'DEC2HEX',
+              'DEC2OCT',
+              'DROP',
+              'EXPAND',
               'FILTER',
+              'FLOOR.MATH',
+              'FLOOR.PRECISE',
               'HLOOKUP',
               'INDEX',
               'LOOKUP',
               'MATCH',
+              'NETWORKDAYS.INTL',
               'NUMBERVALUE',
+              'RANK.AVG',
+              'RANK.EQ',
+              'ROMAN',
               'SORT',
+              'SORTBY',
+              'TAKE',
               'TEXTAFTER',
               'TEXTBEFORE',
               'TEXTSPLIT',
+              'TOCOL',
+              'TOROW',
               'UNIQUE',
               'VLOOKUP',
+              'WEEKNUM',
+              'WORKDAY',
+              'WORKDAY.INTL',
+              'WRAPCOLS',
+              'WRAPROWS',
               'XLOOKUP',
               'XMATCH',
+              'YEARFRAC',
             }.contains(function);
             while (true) {
               if (function == 'SUBTOTAL' &&

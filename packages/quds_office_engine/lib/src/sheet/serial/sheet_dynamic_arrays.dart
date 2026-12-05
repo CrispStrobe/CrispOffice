@@ -142,7 +142,8 @@ void _writeFormulaPart(
 
 final _intrinsicDynamicFormula = RegExp(
   r'^=?\s*(?:\(\s*)*(?:_xlfn\.)?(?:_xlws\.)?'
-  r'(?:FILTER|SEQUENCE|SORT|TEXTSPLIT|UNIQUE)\s*\(',
+  r'(?:CHOOSECOLS|CHOOSEROWS|DROP|EXPAND|FILTER|HSTACK|SEQUENCE|SORT|SORTBY|'
+  r'TAKE|TEXTSPLIT|TOCOL|TOROW|UNIQUE|VSTACK|WRAPCOLS|WRAPROWS)\s*\(',
   caseSensitive: false,
 );
 
@@ -264,6 +265,33 @@ int _ensureDynamicMetadata(OpcPackage package, RelationshipCollection rels) {
 /// XLSX stores future function names and spill references with Excel prefixes.
 String _storedFutureFormula(String formula) {
   const functions = {
+    'ARABIC': '_xlfn.',
+    'BASE': '_xlfn.',
+    'CEILING.MATH': '_xlfn.',
+    'CEILING.PRECISE': '_xlfn.',
+    'CHOOSECOLS': '_xlfn.',
+    'CHOOSEROWS': '_xlfn.',
+    'DECIMAL': '_xlfn.',
+    'DROP': '_xlfn.',
+    'EXPAND': '_xlfn.',
+    'FLOOR.MATH': '_xlfn.',
+    'FLOOR.PRECISE': '_xlfn.',
+    'HSTACK': '_xlfn.',
+    'ISFORMULA': '_xlfn.',
+    'ISOWEEKNUM': '_xlfn.',
+    'PERCENTILE.EXC': '_xlfn.',
+    'PERCENTILE.INC': '_xlfn.',
+    'QUARTILE.EXC': '_xlfn.',
+    'QUARTILE.INC': '_xlfn.',
+    'RANK.AVG': '_xlfn.',
+    'RANK.EQ': '_xlfn.',
+    'SORTBY': '_xlfn.',
+    'TAKE': '_xlfn.',
+    'TOCOL': '_xlfn.',
+    'TOROW': '_xlfn.',
+    'VSTACK': '_xlfn.',
+    'WRAPCOLS': '_xlfn.',
+    'WRAPROWS': '_xlfn.',
     'FILTER': '_xlfn._xlws.',
     'SORT': '_xlfn._xlws.',
     'LET': '_xlfn.',

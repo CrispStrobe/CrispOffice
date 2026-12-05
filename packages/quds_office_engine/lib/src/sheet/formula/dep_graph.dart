@@ -250,9 +250,10 @@ class FormulaDepGraph {
           if ((function == 'IFERROR' || function == 'IFNA') &&
               args.isNotEmpty &&
               args.first is LiteralNode) {
-            // Parsed scalar literals cannot be native errors; quoted error
-            // spellings are ordinary text and do not select the fallback.
-            break;
+            final value = (args.first as LiteralNode).value;
+            // Quoted error spellings are ordinary text and don't select the
+            // fallback. Error literals and arrays still need a full walk.
+            if (value is! FormulaErrorValue && value is! FormulaSpill) break;
           }
           if (function == 'LET' && args.length >= 3 && args.length.isOdd) {
             final local = {...bindings};

@@ -11,6 +11,11 @@ import 'formula_eval.dart';
 
 part 'formula_lookups.dart';
 part 'formula_array_text.dart';
+part 'formula_batch_arrays.dart';
+part 'formula_batch_calendar.dart';
+part 'formula_batch_conversion.dart';
+part 'formula_batch_math.dart';
+part 'formula_batch_statistics.dart';
 
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
@@ -82,6 +87,21 @@ abstract final class FormulaFunctions {
     if (_FormulaLookups.functions.contains(n)) {
       return _FormulaLookups.call(n, args, ctx);
     }
+    if (_BatchStatistics.functions.contains(n)) {
+      return _BatchStatistics.call(n, args, ctx);
+    }
+    if (_BatchCalendar.functions.contains(n)) {
+      return _BatchCalendar.call(n, args, ctx);
+    }
+    if (_BatchArrays.functions.contains(n)) {
+      return _BatchArrays.call(n, args, ctx);
+    }
+    if (_BatchConversion.functions.contains(n)) {
+      return _BatchConversion.call(n, args, ctx);
+    }
+    if (_BatchMath.functions.contains(n)) {
+      return _BatchMath.call(n, args, ctx);
+    }
     if (!_sparseAggregates.contains(n) &&
         args.any((arg) => arg is WholeAxisRangeNode)) {
       return ctx.error(
@@ -110,15 +130,7 @@ abstract final class FormulaFunctions {
       return args.length > selected ? args[selected].eval(ctx) : selected == 1;
     }
     if (n == 'IFERROR' || n == 'IFNA') {
-      final value = args.isEmpty ? null : args[0].eval(ctx);
-      // Missing evaluator capability is not a genuine Excel error that a
-      // fallback can safely replace. Preserve its provenance for cache policy.
-      final unsupported = FormulaErrorValue.unsupportedIn(value);
-      if (unsupported != null) return unsupported;
-      final fallback =
-          _isErr(value, ctx) &&
-          (n == 'IFERROR' || formulaString(value) == '#N/A');
-      return fallback ? (args.length > 1 ? args[1].eval(ctx) : 0) : value;
+      return _catchFormulaErrors(args, ctx, onlyNa: n == 'IFNA');
     }
     if (_multiCriteriaAggregates.contains(n)) {
       return _conditionalAggregate(ctx, args, operation: n);
@@ -676,6 +688,7 @@ abstract final class FormulaFunctions {
                       : ctx.origin.col)) +
             1;
       case 'ROWS':
+        if (vals.firstOrNull case FormulaSpill(:final rows)) return rows.length;
         return args.isNotEmpty && args[0] is RangeNode
             ? ((args[0] as RangeNode).range.end.row -
                           (args[0] as RangeNode).range.start.row)
@@ -683,6 +696,9 @@ abstract final class FormulaFunctions {
                   1
             : 1;
       case 'COLUMNS':
+        if (vals.firstOrNull case FormulaSpill(:final rows)) {
+          return rows.first.length;
+        }
         return args.isNotEmpty && args[0] is RangeNode
             ? ((args[0] as RangeNode).range.end.col -
                           (args[0] as RangeNode).range.start.col)
@@ -817,6 +833,7 @@ abstract final class FormulaFunctions {
     LiteralNode(value: FormulaSpill()) => true,
     CallNode(:final name, :final args) =>
       const {
+            ..._BatchArrays.functions,
             'ANCHORARRAY',
             'FILTER',
             'INDEX',
@@ -827,10 +844,30 @@ abstract final class FormulaFunctions {
             'UNIQUE',
             'XLOOKUP',
           }.contains(stripFutureFunctionPrefix(name)) ||
+          _arrayParameterMaySpill(stripFutureFunctionPrefix(name), args) ||
           (const {'IF', 'IFNA', 'IFERROR', 'LET'}.contains(name) &&
               args.any(maySpill)),
     _ => false,
   };
+
+  static bool _arrayParameterMaySpill(String function, List<FormulaNode> args) {
+    final index = switch (function) {
+      'ERROR.TYPE' || 'RANK.EQ' || 'RANK.AVG' => 0,
+      'LARGE' ||
+      'SMALL' ||
+      'PERCENTILE.INC' ||
+      'PERCENTILE.EXC' ||
+      'QUARTILE.INC' ||
+      'QUARTILE.EXC' ||
+      'TRIMMEAN' => 1,
+      _ => -1,
+    };
+    if (index < 0 || index >= args.length) return false;
+    final parameter = args[index];
+    return parameter is RangeNode ||
+        parameter is NamedRangeNode ||
+        maySpill(parameter);
+  }
 
   /// Drops the `_xlfn.` / `_xlws.` prefixes Excel stores on functions added
   /// after Excel 2007 (`_xlfn.CONCAT`, `_xlfn._xlws.FILTER`). The formula text

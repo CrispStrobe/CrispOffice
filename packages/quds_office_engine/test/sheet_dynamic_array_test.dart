@@ -2,6 +2,37 @@ import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('IFERROR and IFNA replace only matching errors in an array result', () {
+    final workbook = SmlWorkbook();
+    final sheet = workbook.firstSheet;
+    final context = FormulaContext(
+      workbook: workbook,
+      sheet: sheet,
+      origin: SmlCellRef.parse('D1'),
+    );
+    expect(
+      evaluateFormula(
+        'TEXTJOIN("|",FALSE,IFNA(HSTACK({1;2},{3}),"pad"))',
+        context,
+      ),
+      '1|3|2|pad',
+    );
+    expect(
+      evaluateFormula(
+        'TEXTJOIN("|",FALSE,IFERROR(VSTACK({1,2},{3}),0))',
+        context,
+      ),
+      '1|2|3|0',
+    );
+    expect(evaluateFormula('ROWS(HSTACK({1;2},{3}))', context), 2);
+    expect(evaluateFormula('COLUMNS(VSTACK({1,2},{3,4}))', context), 2);
+    final formula = sheet.cellA1('D1');
+    formula.formula = 'IFERROR(HSTACK({1;2},{3}),0)';
+    FormulaDepGraph(workbook).recalculate();
+    expect(sheet.cellA1('E2').value, 0);
+    expect(sheet.cellA1('E2').spillAnchor?.a1, 'D1');
+  });
+
   late SmlWorkbook book;
   late SmlWorksheet sheet;
   late FormulaContext context;

@@ -1,3 +1,5 @@
+part 'formula_guide_batch.dart';
+
 /// Category for the in-app Excel function guide.
 enum FormulaFnCategory {
   math,
@@ -1194,6 +1196,7 @@ abstract final class FormulaFunctionGuide {
       ar: 'صافي القيمة الحالية لتدفقات نقدية.',
       example: '=NPV(0.1, A1:A5)',
     ),
+    ..._expandedFormulaGuide,
   ];
 
   /// byName API.

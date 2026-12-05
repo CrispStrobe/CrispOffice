@@ -23,6 +23,46 @@ FormulaSpill _spillValues(List<List<Object?>> rows) => FormulaSpill([
   for (final row in rows) [for (final value in row) value ?? 0],
 ]);
 
+Object? _catchFormulaErrors(
+  List<FormulaNode> args,
+  FormulaContext ctx, {
+  required bool onlyNa,
+}) {
+  final value = args.firstOrNull?.eval(ctx);
+  // An unsupported expression must retain its authored Excel cache.
+  final unsupported = FormulaErrorValue.unsupportedIn(value);
+  if (unsupported != null) return unsupported;
+
+  bool catches(Object? value) =>
+      value is FormulaErrorValue && (!onlyNa || value.code == '#N/A');
+  if (value is! FormulaSpill) {
+    return catches(value) ? (args.length > 1 ? args[1].eval(ctx) : 0) : value;
+  }
+  if (!value.rows.any((row) => row.any(catches))) return value;
+
+  final replacement = args.length > 1 ? evaluateArrayOperand(args[1], ctx) : 0;
+  final unsupportedReplacement = FormulaErrorValue.unsupportedIn(replacement);
+  if (unsupportedReplacement != null) return unsupportedReplacement;
+  final replacementRows = _arrayRows(replacement);
+  final replacementWidth = replacementRows.firstOrNull?.length ?? 0;
+  Object? replacementAt(int row, int col) {
+    final r = replacementRows.length == 1 ? 0 : row;
+    final c = replacementWidth == 1 ? 0 : col;
+    return r < replacementRows.length && c < replacementRows[r].length
+        ? replacementRows[r][c]
+        : _noMatch;
+  }
+
+  ctx.budget?.spendRange(value.rows.length * value.rows.first.length);
+  return FormulaSpill([
+    for (final (r, row) in value.rows.indexed)
+      [
+        for (final (c, item) in row.indexed)
+          catches(item) ? replacementAt(r, c) : item,
+      ],
+  ]);
+}
+
 Object? _anchorArray(List<FormulaNode> args, FormulaContext ctx) {
   if (args.length != 1 || args.single is! CellNode) {
     return _invalidArrayArgument;
