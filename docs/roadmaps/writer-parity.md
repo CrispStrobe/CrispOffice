@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, subdivision of vertically merged targets, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add heading choices on split, joins across different grids, and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -245,27 +245,37 @@ python3 tool/office-validation/test_writer_table_sort_live.py \
   cells carry formatting and start empty. Neighboring cells keep their
   columns and span added rows as needed. Fixed row heights keep their total
   through DOCX save and reopen.
-- The command accepts independent and horizontally merged target cells.
-  Subdivision of a vertically merged target remains open. LibreOffice
-  offers horizontal or vertical division, while ONLYOFFICE exposes both
-  dimensions in its Split Cell dialog.
+- The command accepts independent cells and horizontal, vertical, and
+  rectangular merges. A split invoked from a continuation uses the visible
+  merge owner. Splitting into columns alone creates parallel vertical
+  merges. Splitting into rows reuses the authored rows where possible and
+  divides individual row heights when more rows are needed. Neighboring
+  merges keep their total extent, and refined grid columns retain existing
+  border segments. The first new cell keeps the original owner content,
+  with any stored continuation content retained in its physical row in DOCX.
   [LibreOffice cell splitting](https://help.libreoffice.org/latest/en-US/text/swriter/guide/table_cellmerge.html)
   · [ONLYOFFICE tables](https://helpcenter.onlyoffice.com/docs/userguides/document-editor/operations-on-objects/insert-tables)
 - 32 engine tests, 21 editor tests and three Studio ribbon tests passed.
   LibreOffice Writer 26.8.2.2 opened the DOCX fixture with all six split cells,
   the source text in the first cell, and the expected neighboring spans.
+  The merged fixture also reopened in LibreOffice with ten independent
+  cells, the source text in the first cell, and the adjacent six-row merge.
+  The editor dialog test covered Enter, undo, redo, and DOCX reopen.
 
-Run the following from the repository root to verify the DOCX fixture in
+Run the following from the repository root to verify both DOCX fixtures in
 installed LibreOffice Writer.
 
 ```bash
 fixture_dir="$(mktemp -d)"
-(cd packages/quds_office_engine &&
-  CRISP_WRITER_CELL_SPLIT_FIXTURE="$fixture_dir/split.docx" \
-    dart test test/word_table_cell_split_test.dart)
-python3 tool/office-validation/test_writer_cell_split_live.py \
-  --soffice /Applications/LibreOffice.app/Contents/MacOS/soffice \
-  "$fixture_dir/split.docx"
+(
+  cd packages/quds_office_engine
+  export CRISP_WRITER_CELL_SPLIT_FIXTURE="$fixture_dir/split.docx"
+  export CRISP_WRITER_MERGED_SPLIT_FIXTURE="$fixture_dir/merged-split.docx"
+  dart test test/word_table_cell_split_test.dart
+)
+soffice=/Applications/LibreOffice.app/Contents/MacOS/soffice
+python3 tool/office-validation/test_writer_cell_split_live.py --soffice "$soffice" "$fixture_dir/split.docx"
+python3 tool/office-validation/test_writer_cell_split_live.py --merged --soffice "$soffice" "$fixture_dir/merged-split.docx"
 ```
 
 ### T3 fitting text to a table cell

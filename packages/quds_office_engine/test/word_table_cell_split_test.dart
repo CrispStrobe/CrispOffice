@@ -138,6 +138,213 @@ void main() {
     expect(WordTable.supportsGridAddressing(table), isTrue);
   });
 
+  test('splitting from a continuation creates parallel vertical merges', () {
+    final origin = _cell('Keep', 90, merge: WmlVMerge.restart)
+      ..fillColor = 'DDEEFF'
+      ..gridSpan = 2;
+    final stored = _cell('Stored continuation', 90, merge: WmlVMerge.cont)
+      ..gridSpan = 2;
+    final upper = _cell('Upper', 75);
+    final lower = _cell('Lower', 75);
+    final table = WmlTable(
+      grid: [30, 60, 75],
+      rows: [
+        WmlTableRow(cells: [origin, upper], height: 45, heightIsExact: true),
+        WmlTableRow(cells: [stored, lower], height: 45, heightIsExact: true),
+      ],
+    );
+    expect(WordTable.canConfigureCellSplit(table, 1, 0), isTrue);
+    WordTable.splitCell(table, 1, 0);
+    expect(table.grid, [30, 15, 45, 75]);
+    expect(table.rows.map((row) => row.cells.map((cell) => cell.gridSpan)), [
+      [2, 1, 1],
+      [2, 1, 1],
+    ]);
+    expect(table.rows.map((row) => row.cells.map((cell) => cell.vMerge)), [
+      [WmlVMerge.restart, WmlVMerge.restart, WmlVMerge.none],
+      [WmlVMerge.cont, WmlVMerge.cont, WmlVMerge.none],
+    ]);
+    expect(table.rows.first.cells.first, same(origin));
+    expect(table.rows.last.cells.first, same(stored));
+    expect(table.rows.first.cells.last, same(upper));
+    expect(table.rows.last.cells.last, same(lower));
+    expect(table.rows.first.cells[1].fillColor, 'DDEEFF');
+    final document = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    final reopened = WordDeserializer().readBytes(
+      WordSerializer().writeBytes(document),
+    );
+    final result = reopened.sections.single.blocks.whereType<WmlTable>().single;
+    expect(WordTable.supportsGridAddressing(result), isTrue);
+    expect(
+      WordTree.paragraphs(result.rows.first.cells.first.blocks).single.text,
+      'Keep',
+    );
+    expect(
+      WordTree.paragraphs(result.rows.last.cells.first.blocks).single.text,
+      'Stored continuation',
+    );
+    expect(result.rows.last.cells[1].vMerge, WmlVMerge.cont);
+  });
+
+  test('a vertical-only split reuses rows and honors authored heights', () {
+    final origin = _cell('Long', 90, merge: WmlVMerge.restart)
+      ..fillColor = 'FFE4B5';
+    final table = WmlTable(
+      grid: [90, 75],
+      rows: [
+        for (var index = 0; index < 3; index++)
+          WmlTableRow(
+            cells: [
+              index == 0 ? origin : _cell('', 90, merge: WmlVMerge.cont),
+              _cell('Neighbor $index', 75),
+            ],
+            height: 40 + index.toDouble(),
+            heightIsExact: true,
+          ),
+      ],
+    );
+    final rows = List.of(table.rows);
+    WordTable.splitCell(table, 0, 0, rows: 2, columns: 1);
+    expect(table.rows, rows);
+    expect(table.rows.map((row) => row.exactHeight), [40, 41, 42]);
+    expect(table.rows.map((row) => row.cells.first.vMerge), [
+      WmlVMerge.restart,
+      WmlVMerge.cont,
+      WmlVMerge.none,
+    ]);
+    expect(table.rows.last.cells.first.fillColor, 'FFE4B5');
+    expect(
+      table.rows.map((row) => row.cells.last.vMerge),
+      everyElement(WmlVMerge.none),
+    );
+  });
+
+  test('adding rows preserves exact height and a neighboring merge', () async {
+    final origin = _cell('Split merged', 90, merge: WmlVMerge.restart);
+    final side = _cell('Tall neighbor', 75, merge: WmlVMerge.restart);
+    final table = WmlTable(
+      grid: [90, 75],
+      rows: [
+        WmlTableRow(cells: [origin, side], height: 60, heightIsExact: true),
+        WmlTableRow(
+          cells: [
+            _cell('', 90, merge: WmlVMerge.cont),
+            _cell('', 75, merge: WmlVMerge.cont),
+          ],
+          height: 45,
+          heightIsExact: true,
+        ),
+        WmlTableRow(
+          cells: [
+            _cell('Following', 90),
+            _cell('', 75, merge: WmlVMerge.cont),
+          ],
+        ),
+      ],
+    );
+    WordTable.splitCell(table, 0, 0, rows: 5, columns: 2);
+    expect(table.grid, [45, 45, 75]);
+    expect(table.rows.map((row) => row.exactHeight), [
+      20,
+      20,
+      20,
+      22.5,
+      22.5,
+      null,
+    ]);
+    expect(
+      table.rows
+          .take(5)
+          .expand((row) => row.cells.take(2))
+          .map((cell) => cell.vMerge),
+      everyElement(WmlVMerge.none),
+    );
+    expect(table.rows.first.cells.last, same(side));
+    expect(
+      table.rows.skip(1).map((row) => row.cells.last.vMerge),
+      everyElement(WmlVMerge.cont),
+    );
+    expect(WordTable.supportsGridAddressing(table), isTrue);
+    final doc = WmlDocument(
+      sections: [
+        WmlSection(blocks: [table]),
+      ],
+    );
+    final bytes = WordSerializer().writeBytes(doc);
+    final documents = [
+      WordDeserializer().readBytes(bytes),
+      await OdtDocumentReader.readBytes(OdtDocumentWriter.writeBytes(doc)),
+    ];
+    for (final reopened in documents) {
+      final saved = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      expect(saved.rows.map((row) => row.exactHeight), [
+        20,
+        20,
+        20,
+        22.5,
+        22.5,
+        null,
+      ]);
+      expect(WordTable.supportsGridAddressing(saved), isTrue);
+      expect(
+        saved.rows.skip(1).map((row) => row.cells.last.vMerge),
+        everyElement(WmlVMerge.cont),
+      );
+    }
+    if (Platform.environment['CRISP_WRITER_MERGED_SPLIT_FIXTURE']
+        case final path?) {
+      File(path).writeAsBytesSync(bytes);
+    }
+  });
+
+  test('width refinement preserves border partitions in adjoining cells', () {
+    const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 3);
+    const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2);
+    final neighboring = _cell('Wide', 150)
+      ..gridSpan = 2
+      ..topBorderSections = const [
+        (start: 0, end: 1, border: red),
+        (start: 1, end: 2, border: blue),
+      ];
+    final terminal = _cell('', 90, merge: WmlVMerge.cont);
+    final top = _cell('Split', 90, merge: WmlVMerge.restart);
+    final table = WmlTable(
+      grid: [90, 60],
+      rows: [
+        WmlTableRow(cells: [top, _cell('Right', 60)]),
+        WmlTableRow(cells: [terminal, _cell('Right', 60)]),
+        WmlTableRow(cells: [neighboring]),
+      ],
+    );
+    WordTable.splitCell(table, 0, 0);
+    expect(neighboring.topBorderSections, [
+      (start: 0, end: 2, border: red),
+      (start: 2, end: 3, border: blue),
+    ]);
+  });
+
+  test('a split with insufficient height leaves the merge untouched', () {
+    final top = _cell('Top', 90, merge: WmlVMerge.restart);
+    final bottom = _cell('', 90, merge: WmlVMerge.cont);
+    final table = WmlTable(
+      grid: [90],
+      rows: [
+        WmlTableRow(cells: [top], height: 0.05, heightIsExact: true),
+        WmlTableRow(cells: [bottom]),
+      ],
+    );
+    expect(WordTable.canSplitCell(table, 1, 0, rows: 5, columns: 2), isFalse);
+    WordTable.splitCell(table, 1, 0, rows: 5, columns: 2);
+    expect(table.grid, [90]);
+    expect(table.rows.map((row) => row.cells.single), [top, bottom]);
+  });
+
   test(
     'vertical-only splits retain total native row height and protected headings',
     () {
