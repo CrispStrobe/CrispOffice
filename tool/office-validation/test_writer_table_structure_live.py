@@ -143,7 +143,7 @@ def verify_header_bands(pdf, expected):
     print(f"{pdf.name}: {bands} conditional header bands and all six cells.")
 
 
-def native_cell_fixture(prefix, soffice):
+def native_cell_fixture(prefix, soffice, *, include_headers=False):
     style_ns = "{" + NS["style"] + "}"
     table_ns = "{" + NS["table"] + "}"
     background = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}background-color"
@@ -186,10 +186,15 @@ def native_cell_fixture(prefix, soffice):
                     fills.get(cell.get(table_ns + "style-name")),
                 )
 
+            def rows(table):
+                if include_headers:
+                    yield from table.findall("table:table-header-rows/table:table-row", NS)
+                yield from table.findall("table:table-row", NS)
+
             yield extension, [
                 [
                     [value(cell) for cell in row.findall("table:table-cell", NS)]
-                    for row in table.findall("table:table-row", NS)
+                    for row in rows(table)
                 ]
                 for table in content.findall(".//table:table", NS)
             ]
@@ -223,6 +228,17 @@ def verify_cell_clipboard(prefix, soffice):
     for extension, tables in native_cell_fixture(prefix, soffice):
         assert tables == [original, target], f"{extension}: incorrect cell paste {tables}"
         print(f"{extension}: LibreOffice kept the pasted rectangle and its neighboring cells.")
+
+
+def verify_cross_page_cells(prefix, soffice):
+    expected = [
+        [(f"{column}{row}", "#228844" if column == "B" and 1 <= row <= 4 else None)
+         for column in "ABC"]
+        for row in range(9)
+    ]
+    for extension, tables in native_cell_fixture(prefix, soffice, include_headers=True):
+        assert tables == [expected], f"{extension}: incorrect cross-page cells {tables}"
+        print(f"{extension}: LibreOffice kept the four formatted cells and every neighboring cell.")
 
 
 def native_writer_content(source, soffice):
@@ -349,7 +365,13 @@ def main():
     mode.add_argument(
         "--keep-table", action="store_true", help="compare kept and split ODT table pagination"
     )
+    mode.add_argument(
+        "--cross-page-cells", action="store_true", help="validate a selection across repeated table headers"
+    )
     args = parser.parse_args()
+    if args.cross_page_cells:
+        verify_cross_page_cells(args.prefix, args.soffice)
+        return
     if args.keep_table:
         verify_keep_table(args.prefix, args.soffice)
         if args.word_keep_pdfs:
