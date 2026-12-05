@@ -102,10 +102,13 @@ abstract final class _BatchFinance {
     FormulaContext ctx,
     Object Function(List<double>) calculate, {
     bool rejectBooleans = false,
+    Object? Function(Object? value, int index)? normalize,
   }) {
     Object apply(Iterable<Object?> arguments) {
       final numbers = <double>[];
-      for (final value in arguments) {
+      for (final (index, rawValue) in arguments.indexed) {
+        if (rawValue is FormulaErrorValue) return rawValue;
+        final value = normalize == null ? rawValue : normalize(rawValue, index);
         if (value is FormulaErrorValue) return value;
         if (rejectBooleans && value is bool) return _valueError;
         final number = value == null ? 0.0 : asFormulaNumber(value);
