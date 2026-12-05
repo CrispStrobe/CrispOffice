@@ -187,6 +187,29 @@ void main() {
     },
   );
 
+  test('matrix spills feed forward references and survive XLSX export', () {
+    sheet.cellA1('A1').formula = 'G2';
+    sheet.cellA1('B1').formula = 'SUM(F1#)';
+    sheet.cellA1('F1').formula = 'MMULT({1,2;3,4},MUNIT(2))';
+    sheet.cellA1('J1').formula = 'MUNIT(2)';
+    sheet.cellA1('L1').formula = 'FREQUENCY({1;3;5},{2;4})';
+
+    final bytes = SheetSerializer().writeBytes(book);
+    final worksheet = OpcPackage.openBytes(
+      bytes,
+    ).getPart('/xl/worksheets/sheet1.xml')!.readText();
+    expect(worksheet, contains('t="array" ref="F1:G2"'));
+    expect(worksheet, contains('MMULT({1,2;3,4},_xlfn.MUNIT(2))'));
+    expect(worksheet, contains('t="array" ref="J1:K2"'));
+    expect(worksheet, contains('t="array" ref="L1:L3"'));
+
+    final restored = SheetDeserializer().readBytes(bytes);
+    expect(restored.firstSheet.cellA1('A1').value, 4);
+    expect(restored.firstSheet.cellA1('B1').value, 10);
+    expect(restored.firstSheet.cellA1('G2').spillAnchor?.a1, 'F1');
+    expect(restored.firstSheet.cellA1('L3').value, 1);
+  });
+
   test('blocked spills leave occupied cells untouched and retry on recalc', () {
     input('D2', 'existing');
     input('D1', '=TEXTSPLIT("a;b,c",",",";")');

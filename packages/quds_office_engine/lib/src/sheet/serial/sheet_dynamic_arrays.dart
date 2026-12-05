@@ -142,7 +142,8 @@ void _writeFormulaPart(
 
 final _intrinsicDynamicFormula = RegExp(
   r'^=?\s*(?:\(\s*)*(?:_xlfn\.)?(?:_xlws\.)?'
-  r'(?:CHOOSECOLS|CHOOSEROWS|DROP|EXPAND|FILTER|HSTACK|SEQUENCE|SORT|SORTBY|'
+  r'(?:CHOOSECOLS|CHOOSEROWS|DROP|EXPAND|FILTER|FREQUENCY|HSTACK|'
+  r'MINVERSE|MMULT|MODE\.MULT|MUNIT|SEQUENCE|SORT|SORTBY|'
   r'TAKE|TEXTSPLIT|TOCOL|TOROW|UNIQUE|VSTACK|WRAPCOLS|WRAPROWS)\s*\(',
   caseSensitive: false,
 );
@@ -265,6 +266,33 @@ int _ensureDynamicMetadata(OpcPackage package, RelationshipCollection rels) {
 /// XLSX stores future function names and spill references with Excel prefixes.
 String _storedFutureFormula(String formula) {
   const functions = {
+    'ACOT': '_xlfn.',
+    'ACOTH': '_xlfn.',
+    'BINOM.DIST': '_xlfn.',
+    'BINOM.INV': '_xlfn.',
+    'COMBINA': '_xlfn.',
+    'CONFIDENCE.NORM': '_xlfn.',
+    'COT': '_xlfn.',
+    'COTH': '_xlfn.',
+    'COVARIANCE.P': '_xlfn.',
+    'COVARIANCE.S': '_xlfn.',
+    'CSC': '_xlfn.',
+    'CSCH': '_xlfn.',
+    'EXPON.DIST': '_xlfn.',
+    'FORECAST.LINEAR': '_xlfn.',
+    'GAUSS': '_xlfn.',
+    'MODE.MULT': '_xlfn.',
+    'MUNIT': '_xlfn.',
+    'NORM.DIST': '_xlfn.',
+    'NORM.INV': '_xlfn.',
+    'NORM.S.DIST': '_xlfn.',
+    'NORM.S.INV': '_xlfn.',
+    'PERMUTATIONA': '_xlfn.',
+    'PHI': '_xlfn.',
+    'POISSON.DIST': '_xlfn.',
+    'SEC': '_xlfn.',
+    'SECH': '_xlfn.',
+    'WEIBULL.DIST': '_xlfn.',
     'ARABIC': '_xlfn.',
     'BASE': '_xlfn.',
     'CEILING.MATH': '_xlfn.',

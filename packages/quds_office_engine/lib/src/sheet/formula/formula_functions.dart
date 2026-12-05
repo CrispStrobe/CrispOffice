@@ -14,8 +14,13 @@ part 'formula_array_text.dart';
 part 'formula_batch_arrays.dart';
 part 'formula_batch_calendar.dart';
 part 'formula_batch_conversion.dart';
+part 'formula_batch_finance.dart';
 part 'formula_batch_math.dart';
+part 'formula_batch_matrix.dart';
+part 'formula_batch_probability.dart';
+part 'formula_batch_regression.dart';
 part 'formula_batch_statistics.dart';
+part 'formula_batch_trig.dart';
 
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
@@ -87,6 +92,12 @@ abstract final class FormulaFunctions {
     if (_FormulaLookups.functions.contains(n)) {
       return _FormulaLookups.call(n, args, ctx);
     }
+    if (_BatchProbability.functions.contains(n)) {
+      return _BatchProbability.call(n, args, ctx);
+    }
+    if (_BatchRegression.functions.contains(n)) {
+      return _BatchRegression.call(n, args, ctx);
+    }
     if (_BatchStatistics.functions.contains(n)) {
       return _BatchStatistics.call(n, args, ctx);
     }
@@ -98,6 +109,15 @@ abstract final class FormulaFunctions {
     }
     if (_BatchConversion.functions.contains(n)) {
       return _BatchConversion.call(n, args, ctx);
+    }
+    if (_BatchFinance.functions.contains(n)) {
+      return _BatchFinance.call(n, args, ctx);
+    }
+    if (_BatchMatrix.functions.contains(n)) {
+      return _BatchMatrix.call(n, args, ctx);
+    }
+    if (_BatchTrig.functions.contains(n)) {
+      return _BatchTrig.call(n, args, ctx);
     }
     if (_BatchMath.functions.contains(n)) {
       return _BatchMath.call(n, args, ctx);
@@ -834,6 +854,7 @@ abstract final class FormulaFunctions {
     CallNode(:final name, :final args) =>
       const {
             ..._BatchArrays.functions,
+            ..._BatchMatrix.spillFunctions,
             'ANCHORARRAY',
             'FILTER',
             'INDEX',
@@ -845,14 +866,27 @@ abstract final class FormulaFunctions {
             'XLOOKUP',
           }.contains(stripFutureFunctionPrefix(name)) ||
           _arrayParameterMaySpill(stripFutureFunctionPrefix(name), args) ||
+          _BatchFinance.maySpill(stripFutureFunctionPrefix(name), args) ||
           (const {'IF', 'IFNA', 'IFERROR', 'LET'}.contains(name) &&
               args.any(maySpill)),
     _ => false,
   };
 
   static bool _arrayParameterMaySpill(String function, List<FormulaNode> args) {
+    bool isArray(FormulaNode parameter) =>
+        parameter is RangeNode ||
+        parameter is NamedRangeNode ||
+        maySpill(parameter);
+    if (function == 'STANDARDIZE' ||
+        _BatchProbability.functions.contains(function)) {
+      return args.any(isArray);
+    }
     final index = switch (function) {
-      'ERROR.TYPE' || 'RANK.EQ' || 'RANK.AVG' => 0,
+      'ERROR.TYPE' ||
+      'FORECAST' ||
+      'FORECAST.LINEAR' ||
+      'RANK.EQ' ||
+      'RANK.AVG' => 0,
       'LARGE' ||
       'SMALL' ||
       'PERCENTILE.INC' ||
@@ -860,13 +894,11 @@ abstract final class FormulaFunctions {
       'QUARTILE.INC' ||
       'QUARTILE.EXC' ||
       'TRIMMEAN' => 1,
+      _ when _BatchTrig.functions.contains(function) => 0,
       _ => -1,
     };
     if (index < 0 || index >= args.length) return false;
-    final parameter = args[index];
-    return parameter is RangeNode ||
-        parameter is NamedRangeNode ||
-        maySpill(parameter);
+    return isArray(args[index]);
   }
 
   /// Drops the `_xlfn.` / `_xlws.` prefixes Excel stores on functions added

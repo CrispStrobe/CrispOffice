@@ -1,3 +1,5 @@
+part 'formula_guide_batch_two.dart';
+
 part 'formula_guide_batch.dart';
 
 /// Category for the in-app Excel function guide.
@@ -1197,6 +1199,7 @@ abstract final class FormulaFunctionGuide {
       example: '=NPV(0.1, A1:A5)',
     ),
     ..._expandedFormulaGuide,
+    ..._secondExpandedFormulaGuide,
   ];
 
   /// byName API.
