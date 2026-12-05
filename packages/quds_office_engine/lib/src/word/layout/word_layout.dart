@@ -4135,8 +4135,9 @@ class WordLayoutEngine {
     final availableWidth = maxWidthOverride ?? section.contentWidth;
     // Word tables occupy their row boxes in the surrounding story flow.
     // Keep the editor's spacing for tables authored without a DOCX source.
-    final imported = table.properties.sourcePropertiesXml != null;
-    var cursorY = y + (imported ? 0 : 6);
+    // The surrounding blocks own their spacing in DOCX. Keep the table
+    // position independent of whether it has been serialized yet.
+    var cursorY = y;
     var idx = pageIndex;
     var para = paragraphIndex;
     final double tableWidth = cols.fold<double>(
@@ -4860,7 +4861,7 @@ class WordLayoutEngine {
       _applyVerticalMerges(table, tablePages, borderCascade);
       _resolveSharedCellBorders(table, tablePages, borderCascade, cols);
     }
-    return (y: cursorY + (imported ? 0 : 4), pageIndex: idx);
+    return (y: cursorY, pageIndex: idx);
   }
 
   static bool _cellEdge(bool? explicit, {required bool inherit}) {

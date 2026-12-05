@@ -453,6 +453,15 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
 
 ### Shared border precedence, native spacing, and conditional formulas
 
+- Newly authored tables follow the same vertical layout as reopened DOCX
+  tables. Surrounding paragraphs own their spacing, including around nested
+  tables. The geometry test and the Zotero nested-table editor test cover
+  three native save and reopen cycles without a position change.
+  The macOS visual references for the rich nested cell and the four authored
+  grid states reflect this layout and the native absence of undeclared borders.
+  The grid test still compares each scripted state against an independently
+  authored DOCX fixture through three direct and three isolate saves.
+  Linux visual references still need review.
 - When two opposing cell edges coincide, the editor and PDF export draw the
   winning stroke once, above both cell fills. Direct border conflicts use
   weighted style and width, then style rank and color brightness. DOCX retains
