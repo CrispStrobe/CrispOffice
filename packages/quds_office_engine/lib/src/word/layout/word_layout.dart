@@ -1604,11 +1604,11 @@ class WordLayoutEngine {
     return math.max(section.margins.top, section.margins.header + logoH + 2);
   }
 
-  /// Top Y for a new table page slice — always below the header logo band.
-  ///
-  /// Word keeps floating header art outside the table; starting a continuation
-  /// row at [WmlPageMargins.top] draws cell borders through the logo.
-  double _tablePageTop(WmlSection section) => _bodyTopClearingLogo(section);
+  /// Keep continued table rows below the running header and its artwork.
+  double _tablePageTop(WmlSection section, int pageIndex) => math.max(
+    _bodyTopClearingLogo(section),
+    _headerBodyTop(section, pageIndex, firstInSection: false),
+  );
 
   double _headerBodyTop(
     WmlSection section,
@@ -4471,7 +4471,7 @@ class WordLayoutEngine {
       for (var index = 0; index < headerCount; index++) {
         requiredHeight += rowHeight(index);
       }
-      final top = _tablePageTop(section);
+      final top = _tablePageTop(section, idx + 1);
       if (cursorY + requiredHeight > _bodyBottom(section, idx) &&
           top + requiredHeight <= _bodyBottom(section, idx + 1) &&
           (current.isNotEmpty ||
@@ -4575,10 +4575,26 @@ class WordLayoutEngine {
       final double fullRowHeight = rowHeight(rowIndex);
       final exactHeight = row.exactHeight;
       final canSplitRow = !row.cantSplit && exactHeight == null;
-      if (allowBreak &&
-          exactHeight == null &&
-          fullRowHeight > section.contentHeight - rowInsets.vertical) {
-        final laid = _layoutTallTableRow(
+      final rowNotes = _containedFootnoteIds(
+        rowBlocks.expand((blocks) => blocks),
+      );
+      final pageBottom = _bodyBottom(section, idx);
+      final repeatedHeight =
+          idx > headerPage &&
+              current.isEmpty &&
+              currentFrames.isEmpty &&
+              cursorY + headerHeight + 12 <= pageBottom
+          ? headerHeight
+          : 0.0;
+      final availableHeight = pageBottom - cursorY - repeatedHeight;
+      final needsContinuation =
+          fullRowHeight > section.contentHeight - rowInsets.vertical ||
+          canSplitRow &&
+              rowIndex >= headerCount &&
+              fullRowHeight + _minimumNotes(rowNotes, section, idx) >
+                  availableHeight + 0.01;
+      if (allowBreak && exactHeight == null && needsContinuation) {
+        final laid = _layoutSplitTableRow(
           this,
           table,
           rowIndex,
@@ -4619,9 +4635,6 @@ class WordLayoutEngine {
           break;
         }
 
-        final rowNotes = _containedFootnoteIds(
-          rowBlocks.expand((blocks) => blocks),
-        );
         if (allowBreak && _minimumNotes(rowNotes, section, idx) > 0) {
           final double rowHeight = _measureTableRowHeightFrom(
             row,
@@ -4652,7 +4665,7 @@ class WordLayoutEngine {
             current.clear();
             currentFrames.clear();
             idx++;
-            cursorY = _tablePageTop(section);
+            cursorY = _tablePageTop(section, idx);
           }
           final double minimum = _minimumNotes(rowNotes, section, idx);
           _reserveNotes(
@@ -4681,14 +4694,14 @@ class WordLayoutEngine {
               idx,
               current,
               currentFrames,
-              sectionIndex: pages.isEmpty ? 0 : pages.last.sectionIndex,
+              sectionIndex: flow?.sectionIndex ?? 0,
               firstInSection: false,
             ),
           );
           current.clear();
           currentFrames.clear();
           idx++;
-          cursorY = _tablePageTop(section);
+          cursorY = _tablePageTop(section, idx);
           pageBottom = _bodyBottom(section, idx);
         }
 
@@ -4717,14 +4730,14 @@ class WordLayoutEngine {
                 idx,
                 current,
                 currentFrames,
-                sectionIndex: pages.isEmpty ? 0 : pages.last.sectionIndex,
+                sectionIndex: flow?.sectionIndex ?? 0,
                 firstInSection: false,
               ),
             );
             current.clear();
             currentFrames.clear();
             idx++;
-            cursorY = _tablePageTop(section);
+            cursorY = _tablePageTop(section, idx);
             pageBottom = _bodyBottom(section, idx);
           }
         }
@@ -5093,14 +5106,14 @@ class WordLayoutEngine {
               idx,
               current,
               currentFrames,
-              sectionIndex: pages.isEmpty ? 0 : pages.last.sectionIndex,
+              sectionIndex: flow?.sectionIndex ?? 0,
               firstInSection: false,
             ),
           );
           current.clear();
           currentFrames.clear();
           idx++;
-          cursorY = _tablePageTop(section);
+          cursorY = _tablePageTop(section, idx);
           pageBottom = _bodyBottom(section, idx);
         }
       }
