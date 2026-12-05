@@ -347,6 +347,8 @@ String _storedFutureFormula(String formula) {
     'LOGNORM.INV': '_xlfn.',
     'NEGBINOM.DIST': '_xlfn.',
     'ARABIC': '_xlfn.',
+    'ERF.PRECISE': '_xlfn.',
+    'ERFC.PRECISE': '_xlfn.',
     'F.DIST': '_xlfn.',
     'F.DIST.RT': '_xlfn.',
     'F.INV': '_xlfn.',

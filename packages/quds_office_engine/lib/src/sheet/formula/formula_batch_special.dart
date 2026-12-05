@@ -137,8 +137,8 @@ abstract final class _BatchSpecial {
     }
     if (firstError != null) return firstError;
     final divisor = switch (name) {
-      'VARA' => values.length - 1,
-      'VARPA' => values.length,
+      'VARA' || 'STDEVA' => values.length - 1,
+      'VARPA' || 'STDEVPA' => values.length,
       _ => 1,
     };
     if (values.isEmpty || divisor <= 0) return _divisionError;
@@ -158,6 +158,9 @@ abstract final class _BatchSpecial {
       final delta = sample - mean;
       mean += delta / (index + 1);
       squares += delta * (sample - mean);
+    }
+    if (name == 'STDEVA' || name == 'STDEVPA') {
+      return math.sqrt(squares / divisor) * scale;
     }
     return (squares / divisor * scale) * scale;
   }

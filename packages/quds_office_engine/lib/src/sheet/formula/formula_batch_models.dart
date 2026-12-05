@@ -23,82 +23,11 @@ abstract final class _BatchModels {
     return switch (name) {
       'LINEST' || 'TREND' || 'LOGEST' || 'GROWTH' => _model(name, args, ctx),
       'COVAR' => _BatchRegression.call('COVARIANCE.P', args, ctx),
-      'STDEVA' || 'STDEVPA' => _standardDeviationA(
-        args,
-        ctx,
-        population: name == 'STDEVPA',
-      ),
+      'STDEVA' || 'STDEVPA' => _BatchSpecial._deviations(name, args, ctx),
       'Z.TEST' => _zTest(args, ctx),
       'F.TEST' => _fTest(args, ctx),
       _ => _fDistribution(name, args, ctx),
     };
-  }
-
-  static Object _standardDeviationA(
-    List<FormulaNode> args,
-    FormulaContext ctx, {
-    required bool population,
-  }) {
-    if (args.isEmpty || args.length > 255) return _valueError;
-    final sample = _HypothesisSample();
-    FormulaErrorValue? error;
-
-    void add(Object? value, {required bool fromArray}) {
-      switch (value) {
-        case null:
-          break;
-        case num():
-          sample.add(value.toDouble());
-        case bool():
-          sample.add(value ? 1 : 0);
-        case String():
-          if (fromArray) {
-            sample.add(0);
-          } else {
-            final number = asFormulaNumber(value);
-            if (number == null) {
-              error ??= _valueError;
-            } else {
-              sample.add(number);
-            }
-          }
-        case FormulaErrorValue():
-          if (value.isUnsupported || error == null) error = value;
-        default:
-          error ??= _valueError;
-      }
-    }
-
-    for (final arg in args) {
-      final grid = _LookupGrid.resolve(arg, ctx);
-      if (grid is! _LookupGrid) return grid;
-      final source = grid.reference;
-      final length = grid.height * grid.width;
-      // Preserve direct argument coercion. A referenced or array-constant
-      // string contributes zero even if it is itself a numeric spelling.
-      final fromArray =
-          source != null ||
-          length != 1 ||
-          (arg is LiteralNode && arg.value is FormulaSpill);
-      if (source != null && length >= 16384) {
-        for (final cell in ctx.storedCellsIn(source.sheet, source.range)) {
-          ctx.budget?.spendEvaluation();
-          add(ctx.valueOf(cell, onSheet: source.sheet), fromArray: true);
-        }
-      } else {
-        for (var row = 0; row < grid.height; row++) {
-          for (var col = 0; col < grid.width; col++) {
-            ctx.budget?.spendEvaluation();
-            add(grid.read(row, col), fromArray: fromArray);
-          }
-        }
-      }
-      if (error?.isUnsupported ?? false) return error!;
-    }
-    if (error != null) return error!;
-    final divisor = sample.count - (population ? 0 : 1);
-    if (divisor <= 0) return _divisionError;
-    return sample.scale * math.sqrt(sample.squares / divisor);
   }
 
   static bool _omitted(List<FormulaNode> args, int index) =>

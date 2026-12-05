@@ -444,6 +444,7 @@ class FormulaParser {
           'DEC2OCT',
           'DELTA',
           'DROP',
+          'ERF',
           'EXPAND',
           'FILTER',
           'FLOOR.MATH',

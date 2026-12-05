@@ -114,6 +114,8 @@ void main() {
 
   test('STDEVPA uses population variance with logical values', () {
     expect(eval('STDEVPA(1,TRUE,4)'), near(math.sqrt(2)));
+    expect(eval('STDEVA({1;TRUE;3;"text"})'), near(math.sqrt(2)));
+    expect(eval('STDEVPA({1;TRUE;3;"text"})'), 1);
     expect(eval('STDEVPA(TRUE)'), 0);
     expect(eval('STDEVPA("text")'), '#VALUE!');
     expect(eval('STDEVPA(1,#N/A)'), '#N/A');
