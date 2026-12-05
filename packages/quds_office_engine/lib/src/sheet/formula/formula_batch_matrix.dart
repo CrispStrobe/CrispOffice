@@ -20,6 +20,7 @@ abstract final class _BatchMatrix {
   };
 
   static const _valueError = FormulaErrorValue('#VALUE!');
+  static const _divisionError = FormulaErrorValue('#DIV/0!');
   static const _numberError = FormulaErrorValue('#NUM!');
   static const _notAvailable = FormulaErrorValue('#N/A');
 
@@ -191,11 +192,18 @@ abstract final class _BatchMatrix {
 
   static Object _frequency(List<FormulaNode> args, FormulaContext ctx) {
     final data = _BatchStatistics._arrayNumbers(args[0], ctx);
-    final bins = _BatchStatistics._arrayNumbers(args[1], ctx);
-    final unsupported = FormulaErrorValue.unsupportedIn([data, bins]);
+    final binsNode = args[1];
+    final binsArgument = binsNode is WholeAxisRangeNode
+        ? binsNode.sparseValues(ctx, numericOnly: false)
+        : evaluateArrayOperand(binsNode, ctx);
+    final unsupported = FormulaErrorValue.unsupportedIn([data, binsArgument]);
     if (unsupported != null) return unsupported;
     if (data is! List<double>) return data;
-    if (bins is! List<double>) return bins;
+    if (binsArgument is FormulaErrorValue) return binsArgument;
+    final bins = <double>[
+      for (final item in flattenValues(binsArgument))
+        if (item is num) item.toDouble() else if (item is bool) 0.0,
+    ];
     if (bins.length >= SmlWorksheet.excelRowCount) return _numberError;
 
     // Counters retain the supplied bin order, with tied bounds assigned to the
@@ -242,13 +250,13 @@ abstract final class _BatchMatrix {
           firstError ??= item;
           continue;
         }
-        final number = reference
-            ? (item is num ? item.toDouble() : null)
-            : asFormulaNumber(item);
-        if (number == null) {
-          if (!reference && item != null) firstError ??= _valueError;
+        if (item is! num) {
+          if (!reference && item is String && asFormulaNumber(item) == null) {
+            firstError ??= _valueError;
+          }
           continue;
         }
+        final number = item.toDouble();
         final count = (counts[number] ?? 0) + 1;
         counts[number] = count;
         highestCount = math.max(highestCount, count);
@@ -278,6 +286,7 @@ abstract final class _BatchMatrix {
     final y = flattenValues(values[1]);
     if (x.length != y.length) return _notAvailable;
     var total = 0.0;
+    var hasPair = false;
     for (var index = 0; index < x.length; index++) {
       final a = x[index];
       final b = y[index];
@@ -286,7 +295,9 @@ abstract final class _BatchMatrix {
       if (a is! num || b is! num) continue;
       final difference = a.toDouble() - b.toDouble();
       total += difference * difference;
+      hasPair = true;
     }
+    if (!hasPair) return _divisionError;
     return total.isFinite ? total : _numberError;
   }
 
@@ -312,10 +323,11 @@ abstract final class _BatchMatrix {
     if (total is! double) return total;
     if (chosen is! double) return chosen;
     if (total < 0 || chosen < 0) return _numberError;
-    if (name == 'PERMUT' && (total == 0 || chosen > total)) return _numberError;
-    if (name == 'COMBIN' && chosen > total) return _numberError;
+    if ((name == 'PERMUT' || name == 'COMBIN') && chosen > total) {
+      return _numberError;
+    }
     if (chosen == 0) return 1;
-    if (total == 0) return _numberError;
+    if (total == 0) return name == 'PERMUTATIONA' ? 0 : _numberError;
 
     final result = switch (name) {
       'COMBIN' => _choose(
@@ -363,18 +375,22 @@ abstract final class _BatchMatrix {
     final unsupported = FormulaErrorValue.unsupportedIn(values);
     if (unsupported != null) return unsupported;
 
-    // Build the multinomial as a product of binomial coefficients. This
-    // avoids overflowing intermediate factorials when their ratio is finite.
+    // Form the ratio using binomial coefficients so rounding errors in large
+    // factorials do not propagate through division.
     var sum = 0.0;
     var result = 1.0;
     for (final argument in values) {
       for (final item in flattenValues(argument)) {
-        final count = _integer(item);
-        if (count is! double) return count;
-        if (count < 0) return _numberError;
+        if (item is FormulaErrorValue) return item;
+        if (item is bool) return _valueError;
+        final number = item == null ? 0.0 : asFormulaNumber(item);
+        if (number == null) return _valueError;
+        if (!number.isFinite || number < 0) return _numberError;
+        final count = number.truncateToDouble();
+        // Excel reports #NUM! when the numerator factorial cannot fit.
+        if (sum + count > 170) return _numberError;
         result *= _choose(math.max(sum, count), math.min(sum, count));
         sum += count;
-        if (!result.isFinite) return _numberError;
       }
     }
     return _count(result);

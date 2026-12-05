@@ -97,6 +97,10 @@ void main() {
       [0],
       [0],
     ]);
+    expect(rows('=FREQUENCY({1,TRUE,"text",2},{TRUE,"text"})'), [
+      [0],
+      [2],
+    ]);
     expect(eval('=FREQUENCY({1,2,#N/A},{1,2})'), '#N/A');
   });
 
@@ -116,6 +120,8 @@ void main() {
       [4],
     ]);
     expect(eval('=MODE.MULT({1,2,3})'), '#N/A');
+    expect(eval('=MODE.MULT("3",3)'), '#N/A');
+    expect(eval('=MODE.MULT(TRUE,1)'), '#N/A');
     expect(eval('=MODE.MULT({1,1,#REF!})'), '#REF!');
   });
 
@@ -130,6 +136,8 @@ void main() {
     input('B4', '3');
     expect(eval('=SUMXMY2(A1:A4,B1:B4)'), 25);
     expect(eval('=SUMXMY2({1,2},{3})'), '#N/A');
+    expect(eval('=SUMXMY2({1,2,3},{1;2;3})'), 0);
+    expect(eval('=SUMXMY2("2",1)'), '#DIV/0!');
     expect(eval('=SUMXMY2({1,#REF!},{1,2})'), '#REF!');
   });
 
@@ -144,6 +152,8 @@ void main() {
   test('COMBINA counts combinations with repeated items', () {
     expect(eval('=_xlfn.COMBINA(4,3)'), 20);
     expect(eval('=COMBINA(10,3)'), 220);
+    expect(eval('=COMBINA(2,3)'), 4);
+    expect(eval('=COMBINA(0,0)'), 1);
     expect(eval('=COMBINA(-1,2)'), '#NUM!');
     expect(eval('=COMBINA("bad",1)'), '#VALUE!');
   });
@@ -152,6 +162,7 @@ void main() {
     expect(eval('=PERMUT(100,3)'), 970200);
     expect(eval('=PERMUT(3.9,2.9)'), 6);
     expect(eval('=PERMUT(2,0)'), 1);
+    expect(eval('=PERMUT(0,0)'), 1);
     expect(eval('=PERMUT(3,4)'), '#NUM!');
     expect(eval('=PERMUT(1000,1000)'), '#NUM!');
   });
@@ -159,19 +170,21 @@ void main() {
   test('PERMUTATIONA counts ordered selections with replacement', () {
     expect(eval('=_xlfn.PERMUTATIONA(3,2)'), 9);
     expect(eval('=PERMUTATIONA(2,3)'), 8);
-    expect(eval('=PERMUTATIONA(0,2)'), '#NUM!');
+    expect(eval('=PERMUTATIONA(0,2)'), 0);
     expect(eval('=PERMUTATIONA(0,0)'), 1);
     expect(eval('=PERMUTATIONA(2,2000)'), '#NUM!');
   });
 
-  test('MULTINOMIAL handles range counts and avoids factorial overflow', () {
+  test('MULTINOMIAL handles range counts and enforces the factorial limit', () {
     expect(eval('=MULTINOMIAL(2,3,4)'), 1260);
     input('A1', '2');
     input('A2', '3');
     input('A3', '4');
     expect(eval('=MULTINOMIAL(A1:A3)'), 1260);
-    expect(eval('=MULTINOMIAL(100,100)'), closeTo(9.054851465610328e58, 1e45));
-    expect(eval('=MULTINOMIAL(-1,4)'), '#NUM!');
+    expect(eval('=MULTINOMIAL(100,100)'), '#NUM!');
+    expect(eval('=MULTINOMIAL(-0.2,4)'), '#NUM!');
+    expect(eval('=MULTINOMIAL({2,TRUE,4})'), '#VALUE!');
+    expect(eval('=MULTINOMIAL({2,"3",4})'), 1260);
     expect(eval('=MULTINOMIAL("bad",1)'), '#VALUE!');
   });
 
