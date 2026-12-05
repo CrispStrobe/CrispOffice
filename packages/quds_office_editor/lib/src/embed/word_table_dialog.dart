@@ -453,28 +453,38 @@ Future<({String? separator})?> _tableConversionSeparator(
   );
 }
 
-/// Edit either the whole table or the physical cell supplied by the caller.
+/// Edits the whole table, a cell, or the selected cells.
 Future<void> showWordTableLayoutDialog(
   BuildContext context,
   WordEditorController controller,
   WmlTable table, {
   int? rowIndex,
   int? columnIndex,
+  bool cellLayout = false,
 }) async {
-  if (!controller.config.allowsMutation || WordTable.hasRowOmissions(table)) {
-    return;
-  }
+  if (!controller.config.allowsMutation) return;
   final tr = _labels(controller);
-  if (rowIndex != null && columnIndex != null) {
-    if (rowIndex < 0 || rowIndex >= table.rows.length) return;
-    final row = table.rows[rowIndex];
-    if (columnIndex < 0 || columnIndex >= row.cells.length) return;
-    final cell = row.cells[columnIndex];
-    final gridColumn = WordTable.gridStart(row, columnIndex);
-    final widths = table.properties.preferredWidthPercent == null
+  if (cellLayout || rowIndex != null && columnIndex != null) {
+    final cells = controller.tableCellLayoutTargets(
+      table,
+      row: rowIndex,
+      column: columnIndex,
+    );
+    if (cells.isEmpty) return;
+    final cell = cells.first;
+    final row = table.rows.firstWhere((row) => row.cells.contains(cell));
+    final appearanceOnly = cells.length > 1 || WordTable.hasRowOmissions(table);
+    const keep = 'keep';
+    final keepCurrent = tr(
+      'Keep current',
+      'Aktuell beibehalten',
+      'الإبقاء على الحالي',
+    );
+    final gridColumn = WordTable.gridStart(row, row.cells.indexOf(cell));
+    late final widths = table.properties.preferredWidthPercent == null
         ? table.grid
         : controller.displayedTableGridWidths(table);
-    final initialWidth = gridColumn < widths.length
+    late final initialWidth = gridColumn < widths.length
         ? widths[gridColumn]
         : cell.width;
     var rowHeight = row.height == 0 ? null : row.height;
@@ -484,43 +494,64 @@ Future<void> showWordTableLayoutDialog(
     var allowBreak = !row.cantSplit;
     double? width;
     WmlJustification? alignment;
-    var vertical = cell.verticalAlignment?.name ?? '';
-    var wrapping = switch (cell.noWrap) {
-      true => 'off',
-      false => 'on',
-      null => '',
-    };
+    var vertical = appearanceOnly ? keep : cell.verticalAlignment?.name ?? '';
+    var wrapping = appearanceOnly
+        ? keep
+        : switch (cell.noWrap) {
+            true => 'off',
+            false => 'on',
+            null => '',
+          };
     final initialFit = cell.nativeFitText;
-    var fit = initialFit == null ? '' : (cell.fitsText ? '1' : '0');
+    var fit = appearanceOnly
+        ? keep
+        : initialFit == null
+        ? ''
+        : (cell.fitsText ? '1' : '0');
     final initialFitChoice = fit;
-    var fill = cell.directFillColor;
+    var fill = appearanceOnly ? null : cell.directFillColor;
+    var clearFill = false;
+    var clearPadding = false;
     String? borderColor;
     double? borderWidth;
     var borderStyle = '';
     var borderTarget = 'visible';
-    final initialPadding = cell.paddingForDirection(
-      table.properties.rightToLeft,
-    );
+    final initialPadding = appearanceOnly
+        ? null
+        : cell.paddingForDirection(table.properties.rightToLeft);
     final padding = <WmlCellEdge, double?>{
       WmlCellEdge.top: initialPadding?.top,
       WmlCellEdge.left: initialPadding?.left,
       WmlCellEdge.bottom: initialPadding?.bottom,
       WmlCellEdge.right: initialPadding?.right,
     };
-    final edges = <WmlCellEdge, bool?>{
-      WmlCellEdge.top: cell.borderTop,
-      WmlCellEdge.left: cell.borderLeft,
-      WmlCellEdge.bottom: cell.borderBottom,
-      WmlCellEdge.right: cell.borderRight,
+    String flagChoice(bool? enabled) => switch (enabled) {
+      true => 'on',
+      false => 'off',
+      null => '',
     };
-    final originalEdges = Map.of(edges);
+    final edgeChoices = <WmlCellEdge, String>{
+      for (final (edge, value) in [
+        (WmlCellEdge.top, cell.borderTop),
+        (WmlCellEdge.left, cell.borderLeft),
+        (WmlCellEdge.bottom, cell.borderBottom),
+        (WmlCellEdge.right, cell.borderRight),
+      ])
+        edge: appearanceOnly ? keep : flagChoice(value),
+    };
     final edgeNames = _edgeNames(tr);
     final accepted = await _showForm(
       context,
       tr,
-      title: controller.config.strings.tableCellLayout,
+      title: cells.length == 1
+          ? controller.config.strings.tableCellLayout
+          : tr(
+              'Cell Layout · ${cells.length} cells',
+              'Zellenlayout · ${cells.length} Zellen',
+              'تخطيط الخلايا · ${cells.length} خلايا',
+            ),
       fields: [
-        if (WordTable.spanOf(cell) == 1)
+        if (!appearanceOnly && WordTable.spanOf(cell) == 1)
           _number(
             tr,
             tr('Column width (pt)', 'Spaltenbreite (pt)', 'عرض العمود (نقطة)'),
@@ -532,52 +563,54 @@ Future<void> showWordTableLayoutDialog(
             max: math.max(900, initialWidth ?? 0),
             optional: true,
           ),
-        _number(
-          tr,
-          tr('Row height (pt)', 'Zeilenhöhe (pt)', 'ارتفاع الصف (نقطة)'),
-          rowHeight,
-          (n) => rowHeight = n,
-          min: 1,
-          max: math.max(1440, rowHeight ?? 0),
-          optional: true,
-          hint: tr(
-            'Blank sizes to content',
-            'Leer passt an den Inhalt an',
-            'اتركه فارغًا لملاءمة المحتوى',
+        if (!appearanceOnly) ...[
+          _number(
+            tr,
+            tr('Row height (pt)', 'Zeilenhöhe (pt)', 'ارتفاع الصف (نقطة)'),
+            rowHeight,
+            (n) => rowHeight = n,
+            min: 1,
+            max: math.max(1440, rowHeight ?? 0),
+            optional: true,
+            hint: tr(
+              'Blank sizes to content',
+              'Leer passt an den Inhalt an',
+              'اتركه فارغًا لملاءمة المحتوى',
+            ),
           ),
-        ),
-        _number(
-          tr,
-          tr(
-            'Row cell spacing (pt)',
-            'Zellabstand der Zeile (pt)',
-            'تباعد خلايا الصف (نقطة)',
+          _number(
+            tr,
+            tr(
+              'Row cell spacing (pt)',
+              'Zellabstand der Zeile (pt)',
+              'تباعد خلايا الصف (نقطة)',
+            ),
+            spacing,
+            (n) => spacing = n,
+            min: 0,
+            max: WordTable.maxCellSpacingPoints,
+            optional: true,
+            hint: tr(
+              'Use inherited spacing',
+              'Geerbten Zellabstand verwenden',
+              'استخدام التباعد الموروث',
+            ),
           ),
-          spacing,
-          (n) => spacing = n,
-          min: 0,
-          max: WordTable.maxCellSpacingPoints,
-          optional: true,
-          hint: tr(
-            'Use inherited spacing',
-            'Geerbten Zellabstand verwenden',
-            'استخدام التباعد الموروث',
+          _check(
+            tr('Exact row height', 'Exakte Zeilenhöhe', 'ارتفاع صف ثابت'),
+            exact,
+            (value) => exact = value,
           ),
-        ),
-        _check(
-          tr('Exact row height', 'Exakte Zeilenhöhe', 'ارتفاع صف ثابت'),
-          exact,
-          (value) => exact = value,
-        ),
-        _check(
-          tr(
-            'Allow row to break across pages',
-            'Zeilenumbruch über Seiten zulassen',
-            'السماح بتقسيم الصف عبر الصفحات',
+          _check(
+            tr(
+              'Allow row to break across pages',
+              'Zeilenumbruch über Seiten zulassen',
+              'السماح بتقسيم الصف عبر الصفحات',
+            ),
+            allowBreak,
+            (value) => allowBreak = value,
           ),
-          allowBreak,
-          (value) => allowBreak = value,
-        ),
+        ],
         _alignment(
           tr,
           tr(
@@ -596,6 +629,7 @@ Future<void> showWordTableLayoutDialog(
           ),
           vertical,
           {
+            if (appearanceOnly) keep: keepCurrent,
             '': tr('Default', 'Standard', 'افتراضي'),
             'top': tr('Top', 'Oben', 'أعلى'),
             'center': tr('Middle', 'Mitte', 'وسط'),
@@ -604,6 +638,7 @@ Future<void> showWordTableLayoutDialog(
           (value) => vertical = value,
         ),
         _choice(tr('Text wrapping', 'Textumbruch', 'التفاف النص'), wrapping, {
+          if (appearanceOnly) keep: keepCurrent,
           '': tr('Default', 'Standard', 'افتراضي'),
           'on': tr('Wrap text', 'Text umbrechen', 'التفاف النص'),
           'off': tr('Keep on one line', 'Nicht umbrechen', 'سطر واحد'),
@@ -616,6 +651,7 @@ Future<void> showWordTableLayoutDialog(
           ),
           fit,
           {
+            if (appearanceOnly) keep: keepCurrent,
             '': tr('Default', 'Standard', 'افتراضي'),
             '1': tr('Fit text', 'Text anpassen', 'احتواء النص'),
             '0': tr(
@@ -650,6 +686,16 @@ Future<void> showWordTableLayoutDialog(
               ),
             ),
         ]),
+        if (appearanceOnly)
+          _check(
+            tr(
+              'Use table padding',
+              'Tabelleninnenabstand verwenden',
+              'استخدام هوامش الجدول',
+            ),
+            clearPadding,
+            (value) => clearPadding = value,
+          ),
         _section(
           tr(
             'Borders and background',
@@ -663,30 +709,24 @@ Future<void> showWordTableLayoutDialog(
           fill,
           (color) => fill = color,
         ),
+        if (appearanceOnly)
+          _check(
+            tr(
+              'Use table background',
+              'Tabellenhintergrund verwenden',
+              'استخدام خلفية الجدول',
+            ),
+            clearFill,
+            (value) => clearFill = value,
+          ),
         _fieldPairs([
           for (final edge in WmlCellEdge.values)
-            _choice(
-              edgeNames[edge]!,
-              switch (edges[edge]) {
-                true => 'on',
-                false => 'off',
-                null => '',
-              },
-              {
-                '': tr(
-                  'Use table default',
-                  'Tabellenstandard',
-                  'افتراضي الجدول',
-                ),
-                'on': tr('Show', 'Anzeigen', 'إظهار'),
-                'off': tr('Hide', 'Ausblenden', 'إخفاء'),
-              },
-              (value) => edges[edge] = switch (value) {
-                'on' => true,
-                'off' => false,
-                _ => null,
-              },
-            ),
+            _choice(edgeNames[edge]!, edgeChoices[edge]!, {
+              if (appearanceOnly) keep: keepCurrent,
+              '': tr('Use table default', 'Tabellenstandard', 'افتراضي الجدول'),
+              'on': tr('Show', 'Anzeigen', 'إظهار'),
+              'off': tr('Hide', 'Ausblenden', 'إخفاء'),
+            }, (value) => edgeChoices[edge] = value),
         ]),
         _choice(tr('Border style', 'Rahmenstil', 'نمط الحدود'), borderStyle, {
           '': tr(
@@ -730,7 +770,121 @@ Future<void> showWordTableLayoutDialog(
         ),
       ],
     );
-    if (accepted) {
+    if (!accepted) return;
+    final changeInk =
+        borderStyle.isNotEmpty || borderColor != null || borderWidth != null;
+    final editsPadding = padding.values.any((value) => value != null);
+
+    void updateAppearance(WmlTableCell target) {
+      final originalEdges = <WmlCellEdge, bool?>{
+        WmlCellEdge.top: target.borderTop,
+        WmlCellEdge.left: target.borderLeft,
+        WmlCellEdge.bottom: target.borderBottom,
+        WmlCellEdge.right: target.borderRight,
+      };
+      final edges = <WmlCellEdge, bool?>{
+        for (final edge in WmlCellEdge.values)
+          edge: switch (edgeChoices[edge]) {
+            keep => originalEdges[edge],
+            'on' => true,
+            'off' => false,
+            _ => null,
+          },
+      };
+      final ink = <WmlCellEdge, WmlCellBorder>{};
+      for (final edge in WmlCellEdge.values) {
+        final previous = target.borders[edge];
+        final previousInk = switch (previous?.style) {
+          'none' || 'nil' => null,
+          _ => previous,
+        };
+        if (edges[edge] != false &&
+            (edges[edge] ?? table.properties.borders) &&
+            changeInk &&
+            (borderTarget == 'visible' || borderTarget == edge.name)) {
+          edges[edge] = true;
+          ink[edge] = WmlCellBorder(
+            style: borderStyle.isEmpty
+                ? previousInk?.style ?? table.properties.borderStyle
+                : borderStyle,
+            color: borderColor ?? previousInk?.color,
+            width: borderWidth ?? previousInk?.width,
+          );
+        } else if (previous != null &&
+            (edges[edge] == originalEdges[edge] ||
+                (edges[edge] == true && previousInk != null))) {
+          ink[edge] = previous;
+        }
+      }
+      if (vertical != keep) {
+        target.verticalAlignment = WmlCellVerticalAlignment.values
+            .where((alignment) => alignment.name == vertical)
+            .firstOrNull;
+      }
+      if (wrapping != keep) {
+        target.noWrap = switch (wrapping) {
+          'off' => true,
+          'on' => false,
+          _ => null,
+        };
+      }
+      if (fit != keep) {
+        target.nativeFitText = !appearanceOnly && fit == initialFitChoice
+            ? initialFit
+            : (fit.isEmpty ? null : fit);
+      }
+      if (!appearanceOnly || clearFill || fill != null) {
+        target.fillColor = clearFill ? null : fill;
+      }
+      target
+        ..borderTop = edges[WmlCellEdge.top]
+        ..borderLeft = edges[WmlCellEdge.left]
+        ..borderBottom = edges[WmlCellEdge.bottom]
+        ..borderRight = edges[WmlCellEdge.right]
+        ..borders = ink;
+      final previousPadding = target.paddingForDirection(
+        table.properties.rightToLeft,
+      );
+      final updatedPadding = clearPadding || (!appearanceOnly && !editsPadding)
+          ? null
+          : (
+              left:
+                  padding[WmlCellEdge.left] ??
+                  (appearanceOnly ? previousPadding?.left : null),
+              top:
+                  padding[WmlCellEdge.top] ??
+                  (appearanceOnly ? previousPadding?.top : null),
+              right:
+                  padding[WmlCellEdge.right] ??
+                  (appearanceOnly ? previousPadding?.right : null),
+              bottom:
+                  padding[WmlCellEdge.bottom] ??
+                  (appearanceOnly ? previousPadding?.bottom : null),
+            );
+      if ((!appearanceOnly || clearPadding || editsPadding) &&
+          updatedPadding != previousPadding) {
+        target.padding = updatedPadding;
+      }
+    }
+
+    if (appearanceOnly) {
+      final changedAppearance =
+          vertical != keep ||
+          wrapping != keep ||
+          fit != keep ||
+          fill != null ||
+          clearFill ||
+          editsPadding ||
+          clearPadding ||
+          changeInk ||
+          edgeChoices.values.any((value) => value != keep);
+      controller.applyTableCellAppearance(
+        table,
+        cells,
+        textAlignment: alignment,
+        updateAppearance: changedAppearance ? updateAppearance : null,
+      );
+    } else {
       controller.applyTableCellLayout(
         table,
         cell,
@@ -740,69 +894,13 @@ Future<void> showWordTableLayoutDialog(
         cellSpacing: spacing == initialSpacing ? null : (points: spacing),
         columnWidth: width,
         textAlignment: alignment,
-        updateAppearance: (cell) {
-          final changeInk =
-              borderStyle.isNotEmpty ||
-              borderColor != null ||
-              borderWidth != null;
-          final ink = <WmlCellEdge, WmlCellBorder>{};
-          for (final edge in WmlCellEdge.values) {
-            final previous = cell.borders[edge];
-            final previousInk = switch (previous?.style) {
-              'none' || 'nil' => null,
-              _ => previous,
-            };
-            if (edges[edge] != false &&
-                (edges[edge] ?? table.properties.borders) &&
-                changeInk &&
-                (borderTarget == 'visible' || borderTarget == edge.name)) {
-              edges[edge] = true;
-              ink[edge] = WmlCellBorder(
-                style: borderStyle.isEmpty
-                    ? previousInk?.style ?? table.properties.borderStyle
-                    : borderStyle,
-                color: borderColor ?? previousInk?.color,
-                width: borderWidth ?? previousInk?.width,
-              );
-            } else if (previous != null &&
-                (edges[edge] == originalEdges[edge] ||
-                    (edges[edge] == true && previousInk != null))) {
-              ink[edge] = previous;
-            }
-          }
-          cell
-            ..verticalAlignment = WmlCellVerticalAlignment.values
-                .where((a) => a.name == vertical)
-                .firstOrNull
-            ..noWrap = switch (wrapping) {
-              'off' => true,
-              'on' => false,
-              _ => null,
-            }
-            ..nativeFitText = fit == initialFitChoice
-                ? initialFit
-                : (fit.isEmpty ? null : fit)
-            ..fillColor = fill
-            ..borderTop = edges[WmlCellEdge.top]
-            ..borderLeft = edges[WmlCellEdge.left]
-            ..borderBottom = edges[WmlCellEdge.bottom]
-            ..borderRight = edges[WmlCellEdge.right]
-            ..borders = ink;
-          final updatedPadding = padding.values.every((value) => value == null)
-              ? null
-              : (
-                  left: padding[WmlCellEdge.left],
-                  top: padding[WmlCellEdge.top],
-                  right: padding[WmlCellEdge.right],
-                  bottom: padding[WmlCellEdge.bottom],
-                );
-          if (updatedPadding != initialPadding) cell.padding = updatedPadding;
-        },
+        updateAppearance: updateAppearance,
       );
     }
     return;
   }
 
+  if (WordTable.hasRowOmissions(table)) return;
   final properties = table.properties;
   final initialLook = properties.styleLook;
   var firstRow = initialLook.firstRow;

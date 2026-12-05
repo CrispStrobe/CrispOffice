@@ -3991,6 +3991,137 @@ class WordEditorController extends OfficeController {
     );
   }
 
+  /// Cell Layout uses a selected rectangle or band when the click is inside it.
+  List<WmlTableCell> tableCellLayoutTargets(
+    WmlTable table, {
+    int? row,
+    int? column,
+  }) {
+    if (isDisposed ||
+        !config.allowsMutation ||
+        isEditingComment ||
+        isEditingHeaderFooter ||
+        _parentBlocksOfBlock(table) == null) {
+      return const [];
+    }
+    WmlTableCell? clicked;
+    if (row != null && column != null) {
+      if (row < 0 || column < 0) return const [];
+      final physical = table.rows.elementAtOrNull(row);
+      final cell = physical?.cells.elementAtOrNull(column);
+      if (physical == null || cell == null) return const [];
+      if (cell.vMerge == WmlVMerge.cont) {
+        final slot =
+            WordTable.omittedBefore(physical) +
+            WordTable.gridStart(physical, column);
+        clicked = WordTable.cellsInGridRect(
+          table,
+          row,
+          slot,
+          row,
+          slot,
+        ).singleOrNull;
+        if (clicked == null) return const [];
+      } else {
+        clicked = cell;
+      }
+    }
+
+    late final columns = WordTable.columnCount(table, includeOmitted: true);
+    final band = selectedTableBand;
+    final range = band == null && selectedTable == null && !caret.isCollapsed
+        ? tableCellRange
+        : null;
+    final List<WmlTableCell> selected;
+    if (identical(selectedTable, table)) {
+      selected = WordTable.cellsInGridRect(
+        table,
+        0,
+        0,
+        table.rows.length - 1,
+        columns - 1,
+      );
+    } else if (band != null && identical(band.table, table)) {
+      final start = math.min(band.from, band.to);
+      final end = math.max(band.from, band.to);
+      selected = WordTable.cellsInGridRect(
+        table,
+        band.column ? 0 : start,
+        band.column ? start : 0,
+        band.column ? table.rows.length - 1 : end,
+        band.column ? end : columns - 1,
+      );
+    } else if (range != null && identical(range.table, table)) {
+      selected = WordTable.cellsInGridRect(
+        table,
+        range.r0,
+        range.g0,
+        range.r1,
+        range.g1,
+      );
+    } else {
+      selected = const [];
+    }
+    if (clicked == null || selected.contains(clicked)) return selected;
+    return [clicked];
+  }
+
+  /// Applies the chosen appearance settings to the selected cell owners.
+  void applyTableCellAppearance(
+    WmlTable table,
+    List<WmlTableCell> cells, {
+    WmlJustification? textAlignment,
+    void Function(WmlTableCell cell)? updateAppearance,
+  }) {
+    if (isDisposed ||
+        !config.allowsMutation ||
+        (textAlignment == null && updateAppearance == null) ||
+        _parentBlocksOfBlock(table) == null) {
+      return;
+    }
+    final targets = cells.toSet();
+    if (targets.isEmpty) return;
+    final locations = [
+      for (final (row, value) in table.rows.indexed)
+        for (final (index, cell) in value.cells.indexed)
+          if (targets.contains(cell) && cell.vMerge != WmlVMerge.cont)
+            (row: row, index: index, cell: cell),
+    ];
+    // A modal can outlive an edit to the table. Apply only to the same cells.
+    if (locations.length != targets.length) return;
+    final paragraphs = textAlignment == null
+        ? const <WmlParagraph>[]
+        : [
+            for (final target in locations)
+              ...WordTree.visibleBlocks(
+                target.cell.blocks,
+              ).whereType<WmlParagraph>(),
+          ];
+    _mutateWordTable(
+      table,
+      () {
+        for (final paragraph in paragraphs) {
+          paragraph.properties
+            ..justification = textAlignment!
+            ..explicitJustification = true;
+        }
+        if (updateAppearance != null) {
+          for (final target in locations) {
+            _applyCellAppearance(
+              table,
+              target.row,
+              target.index,
+              updateAppearance,
+            );
+          }
+        }
+      },
+      (_) {},
+      alignmentTargets: paragraphs,
+      allowsRowOmissions: true,
+    );
+  }
+
   /// Edits the clicked cell's text alignment and its shared row/column geometry.
   void applyTableCellLayout(
     WmlTable table,
@@ -4035,54 +4166,67 @@ class WordEditorController extends OfficeController {
             table.properties.preferredWidthPercent = null;
           }
           for (final paragraph in paragraphs) {
-            paragraph.properties.justification = textAlignment!;
+            paragraph.properties
+              ..justification = textAlignment!
+              ..explicitJustification = true;
           }
-          const top = WmlCellEdge.top;
-          const bottom = WmlCellEdge.bottom;
-          final oldTop = cell.topBorderSections.isEmpty
-              ? null
-              : (cell.borderTop, cell.borders[top]);
-          final oldBottom = cell.borderBottom;
-          final oldInk = cell.borders[bottom];
-          updateAppearance?.call(cell);
-          if (oldTop != null && oldTop != (cell.borderTop, cell.borders[top])) {
-            cell.topBorderSections = const [];
-          }
-          if (cell.borderBottom != oldBottom ||
-              !identical(cell.borders[bottom], oldInk)) {
-            cell.bottomBorderSections = const [];
-            if (cell.vMerge == WmlVMerge.restart) {
-              final column =
-                  WordTable.omittedBefore(row) +
-                  WordTable.gridStart(row, index);
-              for (final candidateRow in table.rows.skip(rowIndex + 1)) {
-                final local = column - WordTable.omittedBefore(candidateRow);
-                final col = WordTable.cellIndexAtGrid(candidateRow, local);
-                if (col == null ||
-                    WordTable.gridStart(candidateRow, col) != local) {
-                  break;
-                }
-                final candidate = candidateRow.cells[col];
-                if (candidate.vMerge != WmlVMerge.cont ||
-                    candidate.gridSpan != cell.gridSpan) {
-                  break;
-                }
-                if (candidate.bottomBorderSections.isEmpty) continue;
-                final borders = Map.of(candidate.borders)..remove(bottom);
-                if (cell.borders[bottom] case final ink?) borders[bottom] = ink;
-                candidate
-                  ..bottomBorderSections = const []
-                  ..borderBottom = cell.borderBottom
-                  ..borders = borders;
-                break;
-              }
-            }
+          if (updateAppearance != null) {
+            _applyCellAppearance(table, rowIndex, index, updateAppearance);
           }
         },
         (_) {},
         alignmentTargets: paragraphs,
       );
       return;
+    }
+  }
+
+  void _applyCellAppearance(
+    WmlTable table,
+    int rowIndex,
+    int index,
+    void Function(WmlTableCell cell) updateAppearance,
+  ) {
+    final row = table.rows[rowIndex];
+    final cell = row.cells[index];
+    const top = WmlCellEdge.top;
+    const bottom = WmlCellEdge.bottom;
+    final oldTop = cell.topBorderSections.isEmpty
+        ? null
+        : (cell.borderTop, cell.borders[top]);
+    final oldBottom = cell.borderBottom;
+    final oldInk = cell.borders[bottom];
+    updateAppearance(cell);
+    if (oldTop != null && oldTop != (cell.borderTop, cell.borders[top])) {
+      cell.topBorderSections = const [];
+    }
+    if (cell.borderBottom != oldBottom ||
+        !identical(cell.borders[bottom], oldInk)) {
+      cell.bottomBorderSections = const [];
+      if (cell.vMerge == WmlVMerge.restart) {
+        final column =
+            WordTable.omittedBefore(row) + WordTable.gridStart(row, index);
+        for (final candidateRow in table.rows.skip(rowIndex + 1)) {
+          final local = column - WordTable.omittedBefore(candidateRow);
+          final col = WordTable.cellIndexAtGrid(candidateRow, local);
+          if (col == null || WordTable.gridStart(candidateRow, col) != local) {
+            break;
+          }
+          final candidate = candidateRow.cells[col];
+          if (candidate.vMerge != WmlVMerge.cont ||
+              candidate.gridSpan != cell.gridSpan) {
+            break;
+          }
+          if (candidate.bottomBorderSections.isEmpty) continue;
+          final borders = Map.of(candidate.borders)..remove(bottom);
+          if (cell.borders[bottom] case final ink?) borders[bottom] = ink;
+          candidate
+            ..bottomBorderSections = const []
+            ..borderBottom = cell.borderBottom
+            ..borders = borders;
+          break;
+        }
+      }
     }
   }
 
@@ -4751,7 +4895,10 @@ class WordEditorController extends OfficeController {
     final WordTableHistoryState before = WordTableHistoryState.capture(table);
     final alignments = [
       for (final paragraph in alignmentTargets)
-        paragraph.properties.justification,
+        (
+          paragraph.properties.justification,
+          paragraph.properties.explicitJustification,
+        ),
     ];
     final beforeLook = table.properties.styleLook;
     final beforeDirection = table.properties.rightToLeft;
@@ -4806,7 +4953,9 @@ class WordEditorController extends OfficeController {
             );
           }
           for (var i = 0; i < alignmentTargets.length; i++) {
-            alignmentTargets[i].properties.justification = alignments[i];
+            alignmentTargets[i].properties
+              ..justification = alignments[i].$1
+              ..explicitJustification = alignments[i].$2;
           }
           // The table snapshot keeps paragraph identity, so the next execution
           // must reapply the paragraph edits alongside the table geometry.

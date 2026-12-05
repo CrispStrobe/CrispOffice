@@ -39,6 +39,218 @@ void main() {
   setUpAll(OfficeHostFonts.ensureRegistered);
 
   testWidgets(
+    'Cell Layout formats a reverse rectangle and preserves mixed properties',
+    (tester) async {
+      WmlParagraph textOf(WmlTableCell cell) =>
+          cell.blocks.first as WmlParagraph;
+      final controller = WordEditorController()
+        ..insertTable(
+          rows: 3,
+          columns: 3,
+          focusFirstCell: true,
+          cellText: (row, column) => '${'ABC'[column]}${row + 1}',
+        );
+      addTearDown(controller.dispose);
+      final table = _table(controller);
+      final first = table.rows.first.cells.first
+        ..fillColor = 'FFEEDD'
+        ..padding = (top: 2, left: 7, bottom: null, right: null)
+        ..noWrap = true
+        ..borderLeft = false
+        ..borders = {WmlCellEdge.left: const WmlCellBorder(style: 'none')};
+      final second = table.rows[1].cells[1]
+        ..padding = (top: 3, left: 9, bottom: null, right: null);
+      final outside = table.rows[1].cells.last..fillColor = 'F0EEDD';
+      final paras = controller.document.paragraphs.toList();
+      controller.caret
+        ..selectionAnchorParagraph = paras.indexOf(
+          textOf(table.rows.last.cells[1]),
+        )
+        ..selectionAnchor = 2
+        ..paragraphIndex = paras.indexOf(textOf(first))
+        ..logicalIndex = 0;
+      expect(controller.tableCellLayoutTargets(table, row: 1, column: 2), [
+        outside,
+      ]);
+
+      Future<void> open() => _show(
+        tester,
+        (context) => showWordTableLayoutDialog(
+          context,
+          controller,
+          table,
+          rowIndex: 0,
+          columnIndex: 0,
+          cellLayout: true,
+        ),
+      );
+
+      final revision = controller.contentRevision;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QudsWordEditor(
+              controller: controller,
+              enableLiveProofing: false,
+            ),
+          ),
+        ),
+      );
+      await _editorFrames(tester);
+      final canvas = tester.renderObject<RenderWordCanvas>(
+        find.byType(WordCanvas),
+      );
+      final frame = controller.documentLaidOut.pages.first.frames.firstWhere(
+        (frame) =>
+            identical(frame.table, table) &&
+            frame.tableRow == 1 &&
+            frame.tableCol == 1 &&
+            frame.kind == LaidOutBoxKind.tableCell,
+      );
+      final gesture = await tester.startGesture(
+        canvas.localToGlobal(
+          canvas.windowForPagePoint(0, Offset(frame.x + 10, frame.y + 8)),
+        ),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await gesture.up();
+      await _editorFrames(tester);
+      await tester.tap(find.text('Cell Layout…'));
+      await _editorFrames(tester);
+      expect(find.text('Cell Layout · 6 cells'), findsOneWidget);
+      await tester.tap(find.text('Apply'));
+      await _editorFrames(tester);
+      expect(find.text('Cell Layout · 6 cells'), findsNothing);
+      expect(controller.contentRevision, revision);
+
+      await open();
+      final alignment = find.widgetWithText(
+        DropdownButtonFormField<WmlJustification>,
+        'Cell text alignment',
+      );
+      await tester.ensureVisible(alignment);
+      await tester.tap(alignment);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Center').last);
+      await tester.pumpAndSettle();
+      final topPadding = find.widgetWithText(TextFormField, 'Top');
+      await tester.ensureVisible(topPadding);
+      await tester.enterText(topPadding, '8');
+      final background = find.widgetWithText(TextFormField, 'Cell background');
+      await tester.ensureVisible(background);
+      await tester.enterText(background, '228844');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      List<String?> fills(WmlTable value) => [
+        for (final row in value.rows)
+          for (final cell in row.cells) cell.directFillColor,
+      ];
+      const expected = [
+        '228844',
+        '228844',
+        null,
+        '228844',
+        '228844',
+        'F0EEDD',
+        '228844',
+        '228844',
+        null,
+      ];
+      expect(fills(table), expected);
+      expect(first.noWrap, isTrue);
+      expect(first.borderLeft, isFalse);
+      expect(first.borders[WmlCellEdge.left]?.style, 'none');
+      expect(second.noWrap, isNull);
+      expect((first.padding?.top, first.padding?.left), (8, 7));
+      expect((second.padding?.top, second.padding?.left), (8, 9));
+      expect(textOf(first).properties.justification, WmlJustification.center);
+      expect(textOf(first).properties.explicitJustification, isTrue);
+      expect(textOf(outside).properties.explicitJustification, isFalse);
+      controller.undo();
+      expect(table.rows.first.cells.first, same(first));
+      expect(first.directFillColor, 'FFEEDD');
+      expect(second.directFillColor, isNull);
+      expect(first.padding?.top, 2);
+      expect(textOf(first).properties.explicitJustification, isFalse);
+      controller.redo();
+      expect(fills(table), expected);
+      expect(textOf(first).properties.justification, WmlJustification.center);
+      expect(textOf(first).properties.explicitJustification, isTrue);
+
+      final docx = controller.saveBytes();
+      final odt = OdtDocumentWriter.writeBytes(controller.document);
+      final reopenedOdt = await tester.runAsync(
+        () => OdtDocumentReader.readBytes(odt),
+      );
+      for (final reopened in [
+        WordDeserializer().readBytes(docx),
+        reopenedOdt!,
+      ]) {
+        final saved = reopened.sections.single.blocks
+            .whereType<WmlTable>()
+            .single;
+        expect(fills(saved), expected);
+        expect(saved.rows.first.cells.first.padding?.top, 8);
+        expect(
+          textOf(saved.rows.first.cells.first).properties.justification,
+          WmlJustification.center,
+        );
+      }
+      if (Platform.environment['CRISP_WRITER_CELL_LAYOUT_FIXTURE']
+          case final path?) {
+        File('$path.docx').writeAsBytesSync(docx);
+        File('$path.odt').writeAsBytesSync(odt);
+      }
+    },
+  );
+
+  test(
+    'Cell appearance edits a merged owner on a table with omitted spots',
+    () {
+      final owner = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.restart;
+      final tail = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.cont;
+      final table = WmlTable(
+        grid: [40, 60, 60],
+        rows: [
+          for (final cell in [owner, tail])
+            WmlTableRow(gridBefore: 1, cells: [cell]),
+        ],
+      );
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [table]),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      final targets = controller.tableCellLayoutTargets(
+        table,
+        row: 1,
+        column: 0,
+      );
+      expect(targets, [owner]);
+      controller.applyTableCellAppearance(
+        table,
+        targets,
+        updateAppearance: (cell) => cell.fillColor = '228844',
+      );
+      expect(owner.directFillColor, '228844');
+      expect(tail.directFillColor, isNull);
+      controller.undo();
+      expect(owner.directFillColor, isNull);
+      expect(table.rows.last.gridBefore, 1);
+      expect(table.rows.last.cells.single.vMerge, WmlVMerge.cont);
+    },
+  );
+
+  testWidgets(
     'Table Layout shows native insets and can replace them with 4 pt',
     (tester) async {
       final package = OpcPackage.create(OpcPackageKind.word);

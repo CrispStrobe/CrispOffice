@@ -825,11 +825,49 @@ abstract final class WordTable {
     }
     final int r0 = rowA < rowB ? rowA : rowB;
     final int r1 = rowA > rowB ? rowA : rowB;
-    final int a0 = gridStart(row0, colA);
+    final int a0 = omittedBefore(row0) + gridStart(row0, colA);
     final int a1 = a0 + spanOf(row0.cells[colA]) - 1;
-    final int b0 = gridStart(row1, colB);
+    final int b0 = omittedBefore(row1) + gridStart(row1, colB);
     final int b1 = b0 + spanOf(row1.cells[colB]) - 1;
     return (r0: r0, g0: a0 < b0 ? a0 : b0, r1: r1, g1: a1 > b1 ? a1 : b1);
+  }
+
+  /// Visible cell owners whose slots intersect the logical rectangle.
+  ///
+  /// A vertical continuation selects its owner, and an omitted slot contributes
+  /// no cell. Each owner is returned once in the order its slots are visited.
+  static List<WmlTableCell> cellsInGridRect(
+    WmlTable table,
+    int firstRow,
+    int firstColumn,
+    int lastRow,
+    int lastColumn,
+  ) {
+    if (firstRow < 0 ||
+        lastRow < firstRow ||
+        lastRow >= table.rows.length ||
+        firstColumn < 0 ||
+        lastColumn < firstColumn ||
+        lastColumn >= columnCount(table, includeOmitted: true) ||
+        !_supportsTableGrid(table, allowOmissions: true)) {
+      return const [];
+    }
+    var previous = <int, WmlTableCell>{};
+    final selected = <WmlTableCell>{};
+    for (var index = 0; index <= lastRow; index++) {
+      final current = <int, WmlTableCell>{};
+      for (final (column, cell) in _cellsOnGrid(table.rows[index])) {
+        final owner = cell.vMerge == WmlVMerge.cont ? previous[column]! : cell;
+        if (cell.vMerge != WmlVMerge.none) current[column] = owner;
+        if (index >= firstRow &&
+            column <= lastColumn &&
+            column + cell.gridSpan > firstColumn) {
+          selected.add(owner);
+        }
+      }
+      previous = current;
+    }
+    return selected.toList();
   }
 
   static bool _coversExactly(WmlTableRow row, int g0, int g1) {

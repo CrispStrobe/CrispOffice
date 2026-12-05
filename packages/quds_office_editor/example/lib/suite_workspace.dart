@@ -5985,7 +5985,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   List<Widget> _wordTableLayoutButtons() {
     final location = _word.tableAtCaret;
-    final table = _word.selectedTable ?? location?.table;
+    final band = _word.selectedTableBand;
+    final table = _word.selectedTable ?? band?.table ?? location?.table;
+    final useCaret = _word.selectedTable == null && band == null;
     final editable =
         _canMutate && table != null && !WordTable.hasRowOmissions(table);
     return [
@@ -6013,13 +6015,14 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _cmd(
         Icons.tune,
         _config.strings.tableCellLayout,
-        editable && location != null
+        _canMutate && table != null
             ? () => showWordTableLayoutDialog(
                 _themedContext,
                 _word,
-                location.table,
-                rowIndex: location.row,
-                columnIndex: location.col,
+                table,
+                cellLayout: true,
+                rowIndex: useCaret ? location?.row : null,
+                columnIndex: useCaret ? location?.col : null,
               )
             : null,
       ),

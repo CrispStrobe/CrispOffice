@@ -21,6 +21,43 @@ WmlTable _gridTable(List<double> widths) => WmlTable(
 
 void main() {
   test(
+    'rectangular formatting resolves visible owners and skips omissions',
+    () {
+      final owner = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.restart;
+      final continuation = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.cont;
+      final bottom = List.generate(3, (_) => WordTable.emptyCell());
+      final table = WmlTable(
+        grid: [40, 50, 60, 70],
+        rows: [
+          WmlTableRow(gridBefore: 1, gridAfter: 1, cells: [owner]),
+          WmlTableRow(
+            cells: [WordTable.emptyCell(), continuation, WordTable.emptyCell()],
+          ),
+          WmlTableRow(gridBefore: 1, cells: bottom),
+        ],
+      );
+      final rect = WordTable.gridRect(table, 2, 1, 1, 1)!;
+      expect(rect, (r0: 1, g0: 1, r1: 2, g1: 2));
+      expect(
+        WordTable.cellsInGridRect(table, rect.r0, rect.g0, rect.r1, rect.g1),
+        [owner, bottom[0], bottom[1]],
+      );
+      expect(WordTable.cellsInGridRect(table, 0, 0, 0, 0), isEmpty);
+      expect(WordTable.cellsInGridRect(table, 0, 1, 2, 2), [
+        owner,
+        bottom[0],
+        bottom[1],
+      ]);
+      continuation.gridSpan = 1;
+      expect(WordTable.cellsInGridRect(table, 0, 1, 2, 2), isEmpty);
+    },
+  );
+
+  test(
     'column edits preserve omitted slots, merge owners and segmented borders',
     () async {
       final wide = WordTable.emptyCell()..gridSpan = 3;

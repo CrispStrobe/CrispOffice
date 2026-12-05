@@ -143,13 +143,70 @@ def verify_header_bands(pdf, expected):
     print(f"{pdf.name}: {bands} conditional header bands and all six cells.")
 
 
+def verify_selected_cell_layout(prefix, soffice):
+    expected = {
+        f"{col}{row}": "#228844" if col in "AB" else
+        "#f0eedd" if row == 2 else None
+        for row in (1, 2, 3) for col in "ABC"
+    }
+    style_ns = "{" + NS["style"] + "}"
+    table_ns = "{" + NS["table"] + "}"
+    background = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}background-color"
+    with tempfile.TemporaryDirectory(prefix="crisp-writer-cell-layout-") as directory:
+        work = Path(directory)
+        for extension in ("docx", "odt"):
+            source = Path(f"{prefix}.{extension}").resolve(strict=True)
+            out = work / extension
+            out.mkdir()
+            subprocess.run(
+                [
+                    soffice,
+                    f"-env:UserInstallation={(work / 'profile').as_uri()}",
+                    "--headless",
+                    "--convert-to",
+                    "odt",
+                    "--outdir",
+                    str(out),
+                    str(source),
+                ],
+                check=True,
+                timeout=120,
+            )
+            with ZipFile(out / f"{source.stem}.odt") as package:
+                content = ET.fromstring(package.read("content.xml"))
+                named = ET.fromstring(package.read("styles.xml"))
+            fills = {}
+            for root in (named, content):
+                for style in root.findall(".//style:style", NS):
+                    props = style.find("style:table-cell-properties", NS)
+                    if props is not None:
+                        color = props.get(background, "transparent").lower()
+                        fills[style.attrib[style_ns + "name"]] = (
+                            None if color == "transparent" else color
+                        )
+            actual = {
+                "".join(cell.itertext()).strip(): fills.get(
+                    cell.get(table_ns + "style-name")
+                )
+                for cell in content.findall(".//table:table-cell", NS)
+            }
+            assert actual == expected, f"{extension}: incorrect cell backgrounds {actual}"
+            print(f"{extension}: LibreOffice kept the six-cell formatting rectangle.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
     parser.add_argument(
         "prefix", type=Path, help="CRISP_WRITER_TABLE_STRUCTURE_FIXTURE path"
     )
+    parser.add_argument(
+        "--cell-layout", action="store_true", help="validate the Cell Layout fixture"
+    )
     args = parser.parse_args()
+    if args.cell_layout:
+        verify_selected_cell_layout(args.prefix, args.soffice)
+        return
     fixtures = [
         Path(f"{args.prefix}-{suffix}.docx").resolve(strict=True)
         for suffix in ("split", "joined", "copied-heading", "refined-join")
