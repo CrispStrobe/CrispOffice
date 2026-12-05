@@ -149,7 +149,7 @@ final _intrinsicDynamicFormula = RegExp(
 SmlRange? _dynamicRange(SmlCell cell) {
   final formula = cell.formula;
   if (formula == null || formula.isEmpty) return null;
-  if (cell.spillRange case final range?) return range;
+  if (cell.currentSpillRange case final range?) return range;
   if (_intrinsicDynamicFormula.hasMatch(formula) ||
       cell.blockedSpillSize != null) {
     return SmlRange(cell.ref, cell.ref);
@@ -267,6 +267,7 @@ String _storedFutureFormula(String formula) {
     'FILTER': '_xlfn._xlws.',
     'SORT': '_xlfn._xlws.',
     'LET': '_xlfn.',
+    'MODE.SNGL': '_xlfn.',
     'SEQUENCE': '_xlfn.',
     'TEXTAFTER': '_xlfn.',
     'TEXTBEFORE': '_xlfn.',
@@ -276,9 +277,15 @@ String _storedFutureFormula(String formula) {
     'XLOOKUP': '_xlfn.',
     'XMATCH': '_xlfn.',
   };
-  final tokens = FormulaLexer(formula).tokenize();
-  final result = StringBuffer();
   var start = formula.startsWith('=') ? 1 : 0;
+  final List<FormulaToken> tokens;
+  try {
+    tokens = FormulaLexer(formula).tokenize();
+  } on FormatException {
+    // Serialization must preserve opaque formula text and its imported cache.
+    return formula.substring(start);
+  }
+  final result = StringBuffer();
   for (var i = 0; i < tokens.length - 1; i++) {
     final token = tokens[i];
     final next = tokens[i + 1];

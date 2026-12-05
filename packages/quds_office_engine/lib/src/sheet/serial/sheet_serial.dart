@@ -1324,6 +1324,7 @@ class SheetDeserializer {
             }
           }
           if (formula != null && formula.isNotEmpty) {
+            current.formula = formula;
             if (dynamicMetadata.contains(cellMetadataIndex)) {
               final range =
                   _nativeFormulaRange(arrayRange, current.ref) ??
@@ -1360,7 +1361,6 @@ class SheetDeserializer {
                     : _readBoolean(calculation),
               );
             }
-            current.formula = formula;
             current.type = valueType == 'e'
                 ? SmlCellType.error
                 : valueType == 'str' || valueType == 's'

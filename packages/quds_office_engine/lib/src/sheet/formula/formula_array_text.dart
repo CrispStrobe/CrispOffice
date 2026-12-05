@@ -34,7 +34,7 @@ Object? _anchorArray(List<FormulaNode> args, FormulaContext ctx) {
   if (sheet == null) return const FormulaErrorValue('#REF!');
   final resolve = ctx.resolveSpill;
   if (resolve != null) return resolve(sheet, anchor.ref);
-  final range = sheet.cellOrNull(anchor.ref)?.spillRange;
+  final range = sheet.cellOrNull(anchor.ref)?.currentSpillRange;
   if (range == null) return const FormulaErrorValue('#REF!');
   return RangeNode(range, sheetName: anchor.sheetName).evalArray(ctx);
 }

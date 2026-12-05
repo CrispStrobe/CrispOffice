@@ -235,11 +235,28 @@ class SmlCell {
   /// Formula cell owning this generated spill value, when present.
   SmlCellRef? spillAnchor;
 
-  /// Extent of the last successful spill anchored at this formula cell.
-  SmlRange? spillRange;
+  SmlRange? _spillRange;
+  ({int columns, int rows})? _blockedSpillSize;
+  String? _spillFormula;
 
-  /// Requested dimensions of the last spill blocked by the worksheet.
-  ({int columns, int rows})? blockedSpillSize;
+  /// Extent of the previous spill, retained until recalculation cleans it up.
+  SmlRange? get spillRange => _spillRange;
+  set spillRange(SmlRange? range) {
+    _spillRange = range;
+    _spillFormula = formula;
+  }
+
+  /// Extent valid for the currently authored formula.
+  SmlRange? get currentSpillRange =>
+      _spillFormula == formula ? _spillRange : null;
+
+  /// Requested dimensions of the current formula's blocked spill.
+  ({int columns, int rows})? get blockedSpillSize =>
+      _spillFormula == formula ? _blockedSpillSize : null;
+  set blockedSpillSize(({int columns, int rows})? size) {
+    _blockedSpillSize = size;
+    _spillFormula = formula;
+  }
 
   /// Imported run formatting for the original cell value.
   SmlRichString? sourceRichString;
