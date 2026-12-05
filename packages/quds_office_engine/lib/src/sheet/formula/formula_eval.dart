@@ -361,12 +361,24 @@ class FormulaParser {
 
   final List<FormulaToken> _tokens;
   int _i = 0;
+  FormulaNode? _terminalGroup;
 
   /// parse API.
-  FormulaNode parse() {
+  FormulaNode parse({bool cellResult = false}) {
     final node = _expr(0);
     if (_cur.kind != FormulaTokenKind.eof) {
       throw FormatException('Unparsed formula token ${_cur.lexeme}');
+    }
+    if (cellResult &&
+        node is BinaryNode &&
+        (node.op == '+' || node.op == '-') &&
+        !identical(node, _terminalGroup)) {
+      return BinaryNode(
+        node.op,
+        node.left,
+        node.right,
+        correctCancellation: true,
+      );
     }
     return node;
   }
@@ -619,9 +631,12 @@ class FormulaParser {
           throw const FormatException('Missing closing formula parenthesis');
         }
         _eat();
-        return members.length == 1
-            ? members.single
-            : CallNode('AREAS.REFERENCE.UNION', members);
+        if (members.length == 1) {
+          final grouped = members.single;
+          if (_cur.kind == FormulaTokenKind.eof) _terminalGroup = grouped;
+          return grouped;
+        }
+        return CallNode('AREAS.REFERENCE.UNION', members);
       case FormulaTokenKind.op:
         if (tok.lexeme == '{') return _arrayConstant();
         if (tok.lexeme == '-' || tok.lexeme == '+') {
@@ -791,8 +806,10 @@ class FormulaParser {
 }
 
 /// parseFormula helper.
-FormulaNode parseFormula(String source) =>
-    FormulaParser(FormulaLexer(source, strict: true).tokenize()).parse();
+FormulaNode parseFormula(String source, {bool cellResult = false}) =>
+    FormulaParser(
+      FormulaLexer(source, strict: true).tokenize(),
+    ).parse(cellResult: cellResult);
 
 /// evaluateFormula helper. Error codes remain plain strings at this public
 /// boundary; cache writers use [evaluateFormulaForCache] for scalar type.
@@ -807,7 +824,7 @@ Object? evaluateFormulaForCache(String source, FormulaContext ctx) =>
           origin?.excelIfNaMode == (formula: source, scalar: true);
       ctx.evaluatedArrayIfNa = false;
       try {
-        final formula = parseFormula(source);
+        final formula = parseFormula(source, cellResult: true);
         final result = formula.eval(ctx);
         return FormulaFunctions.lambdaCellResult(result) ??
             (formula is CellNode ? 0.0 : null);

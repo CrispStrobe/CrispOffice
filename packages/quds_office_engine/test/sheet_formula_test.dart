@@ -37,6 +37,44 @@ void main() {
     expect(evaluateFormula('=VLOOKUP("y",D1:E2,2)', ctx), 9);
   });
 
+  test('Excel corrects near-zero final addition and subtraction', () {
+    final book = SmlWorkbook();
+    final sheet = book.firstSheet;
+    final ctx = FormulaContext(
+      workbook: book,
+      sheet: sheet,
+      origin: SmlCellRef.parse('B1'),
+    );
+    Object? eval(String source) => evaluateFormula(source, ctx);
+    expect(eval('0.1+0.2-0.3'), 0);
+    expect(eval('0.1+0.2+(-0.3)'), 0);
+    expect(eval('1+7*2^-52-1'), 0);
+    expect(eval('1+8*2^-52-1'), 1.7763568394002505e-15);
+    expect(eval('1-(1+7*2^-52)'), 0);
+    expect(eval('(1-4*2^-52)-1'), -8.881784197001252e-16);
+    expect(eval('(1-3*2^-52)-1'), 0);
+    expect(eval('2^40+2^-10-2^40'), 0);
+    expect(eval('2^40+2^-9-2^40'), 0.001953125);
+    expect(eval('1E-90-0'), 1e-90);
+    expect(eval('0+1E-90'), 1e-90);
+
+    const remainder = 5.551115123125783e-17;
+    expect(eval('(0.1+0.2-0.3)'), remainder);
+    expect(eval('IF(TRUE,0.1+0.2-0.3,1)'), remainder);
+    expect(eval('(0.1+0.2-0.3)+0'), remainder);
+    expect(eval('(0.1+0.2)-0.3'), 0);
+
+    sheet.cellA1('A1').value = 0.1 + 0.2;
+    sheet.cellA1('A2').value = 0.3;
+    sheet.cellA1('B1').formula = 'A1-A2';
+    sheet.cellA1('B2').formula = '(A1-A2)';
+    sheet.cellA1('B3').formula = 'SIGN(B1)';
+    FormulaDepGraph(book).recalculate();
+    expect(sheet.cellA1('B1').value, 0);
+    expect(sheet.cellA1('B2').value, remainder);
+    expect(sheet.cellA1('B3').value, 0);
+  });
+
   test('unsupported aliases return #NAME? instead of a wrong function', () {
     final SmlWorkbook book = SmlWorkbook();
     final SmlWorksheet sheet = book.firstSheet;

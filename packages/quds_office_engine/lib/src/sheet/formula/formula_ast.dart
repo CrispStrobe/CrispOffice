@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../model/sml_analysis.dart';
 import '../model/sml_workbook.dart';
@@ -566,7 +567,15 @@ class WholeAxisRangeNode extends FormulaNode {
 /// Class BinaryNode.
 class BinaryNode extends FormulaNode {
   /// BinaryNode API.
-  BinaryNode(this.op, this.left, this.right);
+  BinaryNode(
+    this.op,
+    this.left,
+    this.right, {
+    this.correctCancellation = false,
+  });
+
+  /// Applies Excel's near-zero correction for a cell's final addition or subtraction.
+  final bool correctCancellation;
 
   /// op API.
   final String op;
@@ -671,8 +680,8 @@ class BinaryNode extends FormulaNode {
     }
     if (!na.isFinite || !nb.isFinite) return ctx.error('#NUM!');
     return ctx.finiteScalar(switch (op) {
-      '+' => na + nb,
-      '-' => na - nb,
+      '+' => _correctFinalCancellation(na, na + nb),
+      '-' => _correctFinalCancellation(na, na - nb),
       '*' => na * nb,
       '/' => nb == 0 ? ctx.error('#DIV/0!') : na / nb,
       '^' => math.pow(na, nb).toDouble(),
@@ -684,6 +693,21 @@ class BinaryNode extends FormulaNode {
       '>=' => na >= nb,
       _ => ctx.error('#VALUE!'),
     });
+  }
+
+  double _correctFinalCancellation(double first, double result) {
+    // Eight ulps can never reach two parts in 10^15 of a normal first
+    // operand. Use that bound to skip the bit inspection on ordinary results.
+    if (!correctCancellation ||
+        result == 0 ||
+        result.abs() >= first.abs() * 2e-15) {
+      return result;
+    }
+    final bits = ByteData(8)..setFloat64(0, first);
+    final exponent = (bits.getUint32(0) >> 20) & 0x7ff;
+    // The biased exponent determines the binary64 ulp of the first operand.
+    final eightUlps = math.pow(2.0, math.max(1, exponent) - 1072);
+    return result.abs() < eightUlps ? 0.0 : result;
   }
 
   static int _compareArrayOperands(Object? a, Object? b) {
