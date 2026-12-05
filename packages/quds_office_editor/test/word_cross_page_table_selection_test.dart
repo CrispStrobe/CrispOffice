@@ -112,11 +112,12 @@ Offset _cellPoint(
 Future<List<int>> _samples(
   WidgetTester tester,
   Key key,
-  List<Offset> points,
-) async {
+  List<Offset> points, {
+  double pixelRatio = 1,
+}) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
   return (await tester.runAsync(() async {
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
     try {
       final rgba = (await image.toByteData(
         format: ui.ImageByteFormat.rawRgba,
@@ -124,8 +125,9 @@ Future<List<int>> _samples(
       return [
         for (final point in points)
           rgba.getUint32(
-            (boundary.globalToLocal(point).dy.floor() * image.width +
-                    boundary.globalToLocal(point).dx.floor()) *
+            ((boundary.globalToLocal(point).dy * pixelRatio).floor() *
+                        image.width +
+                    (boundary.globalToLocal(point).dx * pixelRatio).floor()) *
                 4,
           ),
       ];
@@ -136,7 +138,7 @@ Future<List<int>> _samples(
 }
 
 void main() {
-  testWidgets('an imported column rule paints only inside its region', (
+  testWidgets('ODT column rule paints dashes inside its region', (
     tester,
   ) async {
     WmlParagraph paragraph(String text, {bool columnBreak = false}) =>
@@ -155,6 +157,7 @@ void main() {
             width: 3,
             color: 'C00000',
             heightPercent: 50,
+            stroke: WmlColumnSeparatorStroke.dashed,
             alignment: WmlColumnSeparatorAlignment.bottom,
           ),
           blocks: [paragraph('Left'), paragraph('Right', columnBreak: true)],
@@ -179,14 +182,18 @@ void main() {
     final taken = await _samples(tester, key, [
       for (final y in [
         rule.y - 2,
-        rule.y + rule.height / 2,
+        rule.y + .8,
+        rule.y + 1.85,
+        rule.y + 2.9,
         rule.y + rule.height + 2,
       ])
         canvas.localToGlobal(canvas.windowForPagePoint(0, Offset(x, y))),
-    ]);
+    ], pixelRatio: 3);
     expect(taken[0], isNot(0xC00000FF));
     expect(taken[1], 0xC00000FF);
     expect(taken[2], isNot(0xC00000FF));
+    expect(taken[3], 0xC00000FF);
+    expect(taken[4], isNot(0xC00000FF));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

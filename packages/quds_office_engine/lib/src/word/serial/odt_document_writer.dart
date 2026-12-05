@@ -3871,7 +3871,8 @@ class _OdtLayout {
         buffer.write(
           '><style:column-sep style:width="${width}pt" '
           'style:height="$height%" style:color="#${separator.color}" '
-          'style:style="solid" style:vertical-align="${separator.alignment.name}"/>'
+          'style:style="${separator.stroke.odfValue}" '
+          'style:vertical-align="${separator.alignment.name}"/>'
           '</style:columns>',
         );
       }
