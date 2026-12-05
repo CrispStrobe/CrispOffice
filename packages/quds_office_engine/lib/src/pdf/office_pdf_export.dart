@@ -3752,7 +3752,14 @@ abstract final class OfficePdfExport {
       if (fractionalCalibriPrintCache &&
           automaticHeight &&
           sheet.rows[row]?.nativeBaselineDescentPx == null) {
-        return (_sheetPxToPt(pixels) + 1e-9).floorToDouble();
+        final cached = (_sheetPxToPt(pixels) + 1e-9).floorToDouble();
+        if (cached >= 29) {
+          // A cached multiline row may now fit on one print line. Keep the
+          // cached height when text wraps or the row cannot be measured.
+          final refitted = refitCalibriPrintRow(row);
+          if (refitted != null && refitted <= 15) return refitted;
+        }
+        return cached;
       }
       if (nativeCalibriPrintRows && (automaticHeight || !explicitHeight)) {
         final refitted = refitCalibriPrintRow(row);

@@ -4556,6 +4556,14 @@ void main() {
     ).displayList(0).runs;
     expect(cachedRuns[1].y - cachedRuns[0].y, closeTo(29, .01));
     expect(cachedRuns[2].y - cachedRuns[1].y, closeTo(expected[1], .01));
+
+    book.firstSheet.cellA1('A1').wrapText = true;
+    book.firstSheet.cellA1('A2').wrapText = true;
+    final fittedRuns = PdfFile.open(
+      OfficePrint.workbook(book),
+    ).displayList(0).runs;
+    expect(fittedRuns[1].y - fittedRuns[0].y, closeTo(15, .01));
+    expect(book.firstSheet.hasImportedAutomaticRowHeight(0), isTrue);
   });
 
   test('fixed print rows bottom-align and clip wrapped Arial notes', () {
