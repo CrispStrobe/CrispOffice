@@ -14,8 +14,10 @@ part 'formula_lookups.dart';
 part 'formula_array_text.dart';
 part 'formula_batch_arrays.dart';
 part 'formula_batch_calendar.dart';
+part 'formula_batch_complex.dart';
 part 'formula_batch_conversion.dart';
 part 'formula_batch_database.dart';
+part 'formula_batch_distributions.dart';
 part 'formula_batch_engineering.dart';
 part 'formula_batch_finance.dart';
 part 'formula_batch_hypothesis.dart';
@@ -138,6 +140,12 @@ abstract final class FormulaFunctions {
     }
     if (_FormulaLookups.functions.contains(n)) {
       return _FormulaLookups.call(n, args, ctx);
+    }
+    if (_BatchComplex.functions.contains(n)) {
+      return _BatchComplex.call(n, args, ctx);
+    }
+    if (_BatchDistributions.functions.contains(n)) {
+      return _BatchDistributions.call(n, args, ctx);
     }
     if (_BatchDatabase.functions.contains(n)) {
       return _BatchDatabase.call(n, args, ctx);
@@ -958,7 +966,12 @@ abstract final class FormulaFunctions {
     if (function == 'VALUETOTEXT') {
       return args.isNotEmpty && isArray(args.first);
     }
+    if (_BatchComplex.functions.contains(function) &&
+        !_BatchComplex.aggregates.contains(function)) {
+      return args.any(isArray);
+    }
     if (function == 'STANDARDIZE' ||
+        _BatchDistributions.functions.contains(function) ||
         _BatchEngineering.functions.contains(function) ||
         _BatchProbability.functions.contains(function)) {
       return args.any(isArray);
