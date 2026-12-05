@@ -329,7 +329,7 @@ void main() {
       'A11': ('COUNTIF(Inputs!8:8,"o~*k")', 1),
       'A12': ('COUNTIF(Inputs!A:A,"#DIV/0!")', 1),
       'A13': ('COUNTIF(Missing!A:A,"")', '#REF!'),
-      'A14': ('SUMIF(Inputs!A:A,12)', 999),
+      'A14': ('SUMIFS(Inputs!A:A,Inputs!A:A,12)', 999),
     };
     for (final entry in examples.entries) {
       _formula(output, entry.key, entry.value.$1, 999);
@@ -427,6 +427,81 @@ void main() {
       reopened,
     ).recalculate(budget: FormulaBudget(maxRangeCells: 2));
     expect(result.value, 3);
+  });
+
+  test('SUMIF and AVERAGEIF align sparse numeric cells across sheets', () {
+    final keys = SmlWorksheet(name: 'Keys', sheetId: 1);
+    final amounts = SmlWorksheet(name: 'Amounts', sheetId: 2);
+    final checks = SmlWorksheet(name: 'Checks', sheetId: 3);
+    final book = SmlWorkbook(sheets: [keys, amounts, checks]);
+    keys
+      ..cellA1('A1').value = 'Oak'
+      ..cellA1('A2').value = '0'
+      ..cellA1('A3').value = 0
+      ..cellA1('A5').value = 'OAK'
+      ..cellA1('A1048576').value = 'oak'
+      ..cellA1('XFD8').value = 'oak';
+    _formula(keys, 'A4', '""', 999);
+    amounts
+      ..cellA1('C1').value = 4
+      ..cellA1('C2').value = 6
+      ..cellA1('C3').value = 8
+      ..cellA1('C4').value = 10
+      ..cellA1('C5').value = 0
+      ..cellA1('C6').value = 12
+      ..cellA1('C1048576').value = 2
+      ..cellA1('B17').value = 25
+      ..cellA1('XFD17').value = 17;
+    _formula(amounts, 'D1', '1/0', 999);
+    final examples = <String, (String, Object)>{
+      'A1': ('SUMIF(Keys!A:A,"oak",Amounts!C:C)', 6),
+      'A2': ('AVERAGEIF(Keys!A:A,"oak",Amounts!C1:C1048576)', 2),
+      'A3': ('SUMIF(Keys!A:A,"=",Amounts!C:C)', 12),
+      'A4': ('SUMIF(Keys!A:A,"",Amounts!C:C)', 22),
+      'A5': ('SUMIF(Keys!A:A,"<>0",Amounts!C:C)', 34),
+      'A6': ('SUMIF(Keys!A:A,"oak",Amounts!C2)', 18),
+      'A7': ('AVERAGEIF(Keys!A:A,"oak",Amounts!C2)', 9),
+      'A8': ('SUMIF(Keys!8:8,"oak",Amounts!17:17)', 17),
+      'A9': ('SUMIF(Keys!8:8,"oak",Amounts!B17)', 0),
+      'A10': ('SUMIF(Keys!A1:A5,"oak",Amounts!C:C)', 4),
+      'A11': ('SUMIF(Keys!A1:A5,"oak",Amounts!C1048576)', 2),
+      'A12': ('AVERAGEIF(Keys!A:A,"oak",Amounts!D:D)', '#DIV/0!'),
+      'A13': ('SUMIF(Keys!A:A,Keys!B1,Amounts!C:C)', 14),
+      'A14': ('AVERAGEIF(Keys!A:A,"never",Amounts!C:C)', '#DIV/0!'),
+    };
+    for (final entry in examples.entries) {
+      _formula(checks, entry.key, entry.value.$1, 999);
+    }
+    final initialCellCounts = book.sheets
+        .map((sheet) => sheet.allCells.length)
+        .toList();
+    FormulaDepGraph(
+      book,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 750));
+    for (final entry in examples.entries) {
+      expect(
+        checks.cellA1(entry.key).value,
+        entry.value.$2,
+        reason: entry.value.$1,
+      );
+    }
+    expect(
+      book.sheets.map((sheet) => sheet.allCells.length),
+      initialCellCounts,
+    );
+
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    final sum = reopened.sheets[2].cellA1('A1');
+    expect(sum.value, 6);
+    reopened.sheets[1].cellA1('C1048576').value = 3;
+    FormulaDepGraph(reopened).recalculate();
+    expect(sum.value, 7);
+    FormulaDepGraph(
+      reopened,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 2));
+    expect(sum.value, 7);
   });
 
   test('external cell caches recalculate without opening the source', () {

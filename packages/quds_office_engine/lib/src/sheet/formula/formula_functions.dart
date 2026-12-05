@@ -18,10 +18,16 @@ abstract final class FormulaFunctions {
     'COUNTBLANK',
     'COUNTIF',
     'COUNTIFS',
+    'SUMIF',
+    'AVERAGEIF',
   };
 
-  /// Whether COUNTIFS needs sparse traversal of parallel criteria ranges.
-  static bool countIfsUsesSparseRanges(List<FormulaNode> args) =>
+  /// Whether the conditional evaluator reads ranges through the sparse resolver.
+  static bool conditionalUsesSparseRanges(
+    String function,
+    List<FormulaNode> args,
+  ) =>
+      const {'COUNTIF', 'COUNTIFS', 'SUMIF', 'AVERAGEIF'}.contains(function) &&
       args.indexed.any((arg) => arg.$1.isEven && arg.$2 is WholeAxisRangeNode);
 
   /// call API.
@@ -1289,11 +1295,8 @@ abstract final class FormulaFunctions {
     if (args.length < 2 || args.length > (countOnly ? 2 : 3)) {
       return invalid;
     }
-    final first = args[0];
-    final wholeAxis = countOnly && first is WholeAxisRangeNode ? first : null;
-    final keys = wholeAxis == null
-        ? _conditionalRange(ctx, first)
-        : _onWorksheet(ctx, wholeAxis.range, wholeAxis.sheetName);
+    final sparse = conditionalUsesSparseRanges(operation, args);
+    final keys = _conditionalRange(ctx, args[0]);
     if (keys is FormulaErrorValue) return keys;
     if (keys is! ({SmlRange range, SmlWorksheet sheet})) return invalid;
     final criterion = args[1].eval(ctx);
@@ -1301,15 +1304,17 @@ abstract final class FormulaFunctions {
     if (criterion is List || criterion is FormulaSpill) {
       return const FormulaErrorValue('#VALUE!', isUnsupported: true);
     }
-    final matches = _compileCriterion(criterion ?? 0, countOnly: countOnly);
-    if (wholeAxis != null) {
-      final matchesBlank = matches(null);
-      var count = matchesBlank ? keys.range.cellCount : 0;
-      // Start with an empty range and replace only its stored cells.
-      for (final ref in ctx.storedCellsIn(keys.sheet, keys.range)) {
+    final matches = _compileCriterion(criterion ?? 0);
+    if (countOnly) {
+      final implicitBlankMatches = sparse && matches(null);
+      var count = implicitBlankMatches ? keys.range.cellCount : 0;
+      final refs = sparse
+          ? ctx.storedCellsIn(keys.sheet, keys.range)
+          : keys.range.cells;
+      for (final ref in refs) {
         final value = ctx.valueOf(ref, onSheet: keys.sheet);
         if (value is FormulaErrorValue && value.isUnsupported) return value;
-        if (matchesBlank) count--;
+        if (implicitBlankMatches) count--;
         if (matches(value)) count++;
       }
       return count.toDouble();
@@ -1318,23 +1323,35 @@ abstract final class FormulaFunctions {
     if (nums is FormulaErrorValue) return nums;
     if (nums is! ({SmlRange range, SmlWorksheet sheet})) return invalid;
 
+    // Excel uses the criteria rectangle's dimensions and the numeric range's
+    // top-left cell, clipping the resulting rectangle at the worksheet edge.
+    final colShift = nums.range.minCol - keys.range.minCol;
+    final rowShift = nums.range.minRow - keys.range.minRow;
+    final start = SmlCellRef(nums.range.minCol, nums.range.minRow);
+    if (!_validCell(start)) return const FormulaErrorValue('#REF!');
+    final targets = SmlRange(
+      start,
+      SmlCellRef(
+        math.min(16383, keys.range.maxCol + colShift),
+        math.min(1048575, keys.range.maxRow + rowShift),
+      ),
+    );
+    // An absent operand can neither add to a sum nor count in an average.
+    final refs = sparse
+        ? (ctx.storedCellsIn(nums.sheet, targets).toList()..sort((a, b) {
+            final byRow = a.row.compareTo(b.row);
+            return byRow == 0 ? a.col.compareTo(b.col) : byRow;
+          }))
+        : targets.cells;
     var count = 0;
     var total = 0.0;
-    for (final key in keys.range.cells) {
-      final value = ctx.valueOf(key, onSheet: keys.sheet);
+    for (final target in refs) {
+      final value = ctx.valueOf(
+        SmlCellRef(target.col - colShift, target.row - rowShift),
+        onSheet: keys.sheet,
+      );
       if (value is FormulaErrorValue && value.isUnsupported) return value;
       if (!matches(value)) continue;
-      if (countOnly) {
-        count++;
-        continue;
-      }
-      // Excel aligns the numeric range's upper-left cell and uses the
-      // criteria range's shape, even when a different size was supplied.
-      final target = SmlCellRef(
-        nums.range.minCol + key.col - keys.range.minCol,
-        nums.range.minRow + key.row - keys.range.minRow,
-      );
-      if (!_validCell(target)) return const FormulaErrorValue('#REF!');
       final operand = ctx.valueOf(target, onSheet: nums.sheet);
       if (operand is FormulaErrorValue) return operand;
       if (operand is num) {
@@ -1342,12 +1359,8 @@ abstract final class FormulaFunctions {
         count++;
       }
     }
-    return switch (operation) {
-      'COUNTIF' => count.toDouble(),
-      'AVERAGEIF' =>
-        count == 0 ? const FormulaErrorValue('#DIV/0!') : total / count,
-      _ => total,
-    };
+    if (operation != 'AVERAGEIF') return total;
+    return count == 0 ? const FormulaErrorValue('#DIV/0!') : total / count;
   }
 
   static Object? _conditionalAggregate(
@@ -1357,7 +1370,7 @@ abstract final class FormulaFunctions {
   }) {
     const invalid = FormulaErrorValue('#VALUE!');
     final first = sum ? 1 : 0;
-    final sparse = !sum && countIfsUsesSparseRanges(args);
+    final sparse = !sum && conditionalUsesSparseRanges('COUNTIFS', args);
     final criteriaArgs = args.length - first;
     if (criteriaArgs < 2 || criteriaArgs > 254 || criteriaArgs.isOdd) {
       return invalid;
@@ -1368,9 +1381,7 @@ abstract final class FormulaFunctions {
     for (var i = 0; i < args.length; i++) {
       final arg = args[i];
       if (i < first || (i - first).isEven) {
-        final reference = sparse && arg is WholeAxisRangeNode
-            ? _onWorksheet(ctx, arg.range, arg.sheetName)
-            : _conditionalRange(ctx, arg);
+        final reference = _conditionalRange(ctx, arg);
         if (reference is FormulaErrorValue) return reference;
         if (reference is! ({SmlRange range, SmlWorksheet sheet})) {
           return invalid;
@@ -1392,7 +1403,7 @@ abstract final class FormulaFunctions {
           // must leave any saved result of that formula intact.
           return const FormulaErrorValue('#VALUE!', isUnsupported: true);
         }
-        tests.add(_compileCriterion(criterion ?? 0, countOnly: !sum));
+        tests.add(_compileCriterion(criterion ?? 0, sumIfs: sum));
       }
     }
 
@@ -1460,6 +1471,7 @@ abstract final class FormulaFunctions {
   static Object? _conditionalRange(FormulaContext ctx, FormulaNode node) {
     switch (node) {
       case RangeNode(:final range, :final sheetName):
+      case WholeAxisRangeNode(:final range, :final sheetName):
         return _onWorksheet(ctx, range, sheetName);
       case CellNode(:final ref, :final sheetName):
         return _onWorksheet(ctx, SmlRange(ref, ref), sheetName);
@@ -1505,7 +1517,7 @@ abstract final class FormulaFunctions {
 
   static bool Function(Object?) _compileCriterion(
     Object criterion, {
-    bool countOnly = false,
+    bool sumIfs = false,
   }) {
     var op = '=';
     var text = formulaString(criterion);
@@ -1533,8 +1545,8 @@ abstract final class FormulaFunctions {
     };
 
     if (number != null && number.isFinite) {
-      if (countOnly && op == '<>') {
-        // Counting criteria coerce numeric text for equality, but not exclusion.
+      if (!sumIfs && op == '<>') {
+        // Numeric equality and exclusion handle numeric text differently.
         return (value) => value is! num || value != number;
       }
       if (!isEquality) {
@@ -1553,7 +1565,7 @@ abstract final class FormulaFunctions {
       return (value) => (op == '=') == (value == logical);
     }
     if (isEquality) {
-      if (countOnly && text.isEmpty && match != null) {
+      if (!sumIfs && text.isEmpty && match != null) {
         // Explicit operators distinguish an unused cell from empty text.
         return op == '=' ? (value) => value == null : (value) => value != null;
       }
