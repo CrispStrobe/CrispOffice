@@ -4312,7 +4312,9 @@ class WordLayoutEngine {
         : alignmentOffset;
     final tableX = (originX ?? section.margins.left) + offset;
     final borderCascade = WordTableBorderCascade(table);
-    final bool adaptPadding = table.properties.preferredWidthPercent != null;
+    final bool adaptPadding =
+        table.properties.preferredWidthPercent != null ||
+        table.properties.usesImportedCellMargins;
     // Bound unusually large imported values to the available grid and page.
     // Keep at least one fifth of the narrowest column available for content.
     final maxHalfSpacing = math.max(

@@ -3483,18 +3483,21 @@ class WordDeserializer {
       }
       final inheritedMargins = marginStyle?.cellMargins;
       final directMargins = _directCellMargins[table];
-      final margins = !_directCellMargins.containsKey(table)
+      final hasDirectMargins = _directCellMargins.containsKey(table);
+      final margins = !hasDirectMargins
           ? inheritedMargins
           : directMargins == null
           ? null
           : {...?inheritedMargins, ...directMargins};
-      if (margins != null && margins.isNotEmpty) {
-        // Native defaults for omitted edges of a supported declaration.
+      final omitted =
+          !hasDirectMargins && marginStyle?.cellMarginsDeclared != true;
+      if (margins != null || omitted) {
+        // WordprocessingML defaults apply to omitted declarations and edges.
         final insets = (
-          start: margins['start'] ?? 5.75,
-          top: margins['top'] ?? 0.0,
-          end: margins['end'] ?? 5.75,
-          bottom: margins['bottom'] ?? 0.0,
+          start: margins?['start'] ?? 5.75,
+          top: margins?['top'] ?? 0.0,
+          end: margins?['end'] ?? 5.75,
+          bottom: margins?['bottom'] ?? 0.0,
         );
         if (insets.start == insets.top &&
             insets.top == insets.end &&

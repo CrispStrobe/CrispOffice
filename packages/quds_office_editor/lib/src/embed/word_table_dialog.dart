@@ -750,7 +750,17 @@ Future<void> showWordTableLayoutDialog(
   var bandedRows = initialLook.bandedRows;
   var bandedColumns = initialLook.bandedColumns;
   var alignment = properties.alignment;
-  var margin = properties.cellMargin;
+  final padding = properties.cellInsets;
+  final uniformPadding =
+      padding.left == padding.top &&
+      padding.top == padding.right &&
+      padding.right == padding.bottom;
+  double? margin = uniformPadding ? padding.left : null;
+  final paddingHint = tr(
+    'Left ${padding.left} · Right ${padding.right} · Top ${padding.top} · Bottom ${padding.bottom}',
+    'Links ${padding.left} · Rechts ${padding.right} · Oben ${padding.top} · Unten ${padding.bottom}',
+    'يسار ${padding.left} · يمين ${padding.right} · أعلى ${padding.top} · أسفل ${padding.bottom}',
+  );
   var indent = properties.leadingIndent;
   final initialSpacing = WordTable.cellSpacingPoints(
     properties.cellSpacingTwips,
@@ -839,9 +849,11 @@ Future<void> showWordTableLayoutDialog(
           'الحشو داخل الخلية (نقطة)',
         ),
         margin,
-        (n) => margin = n!,
+        (n) => margin = n,
         min: 0,
-        max: math.max(100, margin),
+        max: math.max(100, margin ?? 0),
+        optional: !uniformPadding,
+        hint: uniformPadding ? null : paddingHint,
       ),
       _number(
         tr,
@@ -969,7 +981,8 @@ Future<void> showWordTableLayoutDialog(
     controller.applyTableLayout(
       table,
       alignment: alignment,
-      cellMargin: margin,
+      cellMargin: margin ?? properties.cellMargin,
+      replaceImportedCellMargins: !uniformPadding && margin != null,
       borders: borders,
       rightToLeft: rtl,
       width: width,

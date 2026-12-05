@@ -3771,6 +3771,7 @@ class WordEditorController extends OfficeController {
     required double cellMargin,
     required bool borders,
     required bool rightToLeft,
+    bool replaceImportedCellMargins = false,
     double? width,
     int? headerRows,
     ({double? points})? leadingIndent,
@@ -3815,6 +3816,11 @@ class WordEditorController extends OfficeController {
           ..cellMargin = cellMargin
           ..borders = borders
           ..rightToLeft = rightToLeft;
+        if (replaceImportedCellMargins) {
+          table.properties
+            ..importedCellMargins = null
+            ..writeCellMargins = true;
+        }
         if (styleLook != null) table.properties.styleLook = styleLook;
         if (relativeWidth != null || width != null) {
           if (width == null && percent != null) {

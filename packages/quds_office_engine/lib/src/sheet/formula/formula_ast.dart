@@ -221,12 +221,20 @@ class FormulaContext {
   final Map<String, Object?> lets = <String, Object?>{};
 
   /// Visits stored values and formulas without creating missing cells.
-  Iterable<SmlCellRef> storedCellsIn(SmlWorksheet sheet, SmlRange range) sync* {
+  Iterable<SmlCellRef> storedCellsIn(SmlWorksheet sheet, SmlRange range) =>
+      scanStoredCells(sheet, range, () => budget?.spendRange(1));
+
+  /// Shares sparse traversal with callers that maintain their own work budget.
+  static Iterable<SmlCellRef> scanStoredCells(
+    SmlWorksheet sheet,
+    SmlRange range,
+    void Function() visit,
+  ) sync* {
     for (final row in sheet.rows.values) {
-      budget?.spendRange(1);
+      visit();
       if (row.index < range.minRow || row.index > range.maxRow) continue;
       for (final cell in row.cells.values) {
-        budget?.spendRange(1);
+        visit();
         if (cell.ref.col >= range.minCol &&
             cell.ref.col <= range.maxCol &&
             (cell.value != null || cell.formula?.isNotEmpty == true)) {

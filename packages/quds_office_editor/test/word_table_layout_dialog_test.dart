@@ -38,6 +38,67 @@ Future<void> _editorFrames(WidgetTester tester) async {
 void main() {
   setUpAll(OfficeHostFonts.ensureRegistered);
 
+  testWidgets(
+    'Table Layout shows native insets and can replace them with 4 pt',
+    (tester) async {
+      final package = OpcPackage.create(OpcPackageKind.word);
+      package
+          .getPart('/word/document.xml')!
+          .writeText(
+            '<w:document xmlns:w="${OfficeNamespaces.w}"><w:body>'
+            '<w:tbl><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>'
+            '<w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr>'
+            '</w:tbl></w:body></w:document>',
+          );
+      final controller = WordEditorController(
+        document: WordDeserializer().read(package),
+      );
+      addTearDown(controller.dispose);
+
+      (double, double, double, double) insets(WmlTable table) {
+        final i = table.properties.cellInsets;
+        return (i.left, i.top, i.right, i.bottom);
+      }
+
+      Future<void> open() => _show(
+        tester,
+        (context) =>
+            showWordTableLayoutDialog(context, controller, _table(controller)),
+      );
+
+      Future<void> apply() async {
+        final button = find.text('Apply');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      final field = find.widgetWithText(TextFormField, 'Cell padding (pt)');
+      await tester.ensureVisible(field);
+      expect(tester.widget<TextFormField>(field).initialValue, isEmpty);
+      expect(
+        find.text('Left 5.75 · Right 5.75 · Top 0.0 · Bottom 0.0'),
+        findsOneWidget,
+      );
+      await apply();
+      expect(insets(_table(controller)), (5.75, 0, 5.75, 0));
+
+      await open();
+      await tester.ensureVisible(field);
+      await tester.enterText(field, '4');
+      await apply();
+      expect(insets(_table(controller)), (4, 4, 4, 4));
+      final saved = WordDeserializer().readBytes(controller.saveBytes());
+      expect(
+        insets(saved.sections.single.blocks.whereType<WmlTable>().single),
+        (4, 4, 4, 4),
+      );
+      controller.undo();
+      expect(insets(_table(controller)), (5.75, 0, 5.75, 0));
+    },
+  );
+
   testWidgets('Table Layout repeats source rows and edits through a copy', (
     tester,
   ) async {

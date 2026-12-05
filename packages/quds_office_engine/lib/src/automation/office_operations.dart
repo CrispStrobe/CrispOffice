@@ -309,7 +309,11 @@ final class _OfficeFormulaPreflight {
           for (final range in args.whereType<WholeAxisRangeNode>()) {
             final target = range.target(_workbook, sheet);
             if (target == null) continue;
-            for (final _ in range.storedCells(target, () => _charge(1, 1))) {
+            for (final _ in FormulaContext.scanStoredCells(
+              target,
+              range.range,
+              () => _charge(1, 1),
+            )) {
               _charge(1, 1);
             }
           }
