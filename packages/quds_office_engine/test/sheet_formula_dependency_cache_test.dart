@@ -246,6 +246,60 @@ void main() {
     expect(reopened.sheets[1].cellA1('A3').value, 18);
   });
 
+  test('blank counts distinguish empty strings from missing cells', () {
+    final inputs = SmlWorksheet(name: 'Inputs', sheetId: 1);
+    final output = SmlWorksheet(name: 'Results', sheetId: 2);
+    final book = SmlWorkbook(sheets: [inputs, output]);
+    inputs
+      ..cellA1('A1').value = 0
+      ..cellA1('A2').value = false
+      ..cellA1('A3').value = ' '
+      ..cellA1('A7').fontBold = true
+      ..cellA1('XFD8').value = 60;
+    _formula(inputs, 'A4', '""', 999);
+    _formula(inputs, 'A5', '1/0', 999);
+    _formula(inputs, 'A1048576', '2*12', 999);
+    final examples = <String, (String, Object)>{
+      'A1': ('COUNTA(Inputs!A:A)', 6),
+      'A2': ('COUNTBLANK(Inputs!A:A)', 1048571),
+      'A3': (r'COUNTBLANK(Inputs!$A:$B)', 2097147),
+      'A4': ('COUNTA(Inputs!8:8)', 1),
+      'A5': ('COUNTBLANK(Inputs!8:8)', 16383),
+      'A6': ('COUNTA(Inputs!A1:A7)', 5),
+      'A7': ('COUNTBLANK(Inputs!A1:A7)', 3),
+      'A8': ('COUNTA(Inputs!A4,Inputs!B2,Inputs!A5,"")', 3),
+      'A9': ('COUNTBLANK(Inputs!A4)', 1),
+      'A10': ('COUNTBLANK(Inputs!A5)', 0),
+      'A11': ('COUNTBLANK(Inputs!A:XFD)', 17179869178),
+      'A12': ('COUNTBLANK(Missing!A:A)', '#REF!'),
+      'A13': ('COUNTA(Inputs!A:A,Inputs!8:8,Inputs!B5)', 7),
+      'A14': ('COUNTBLANK(42)', '#VALUE!'),
+    };
+    for (final entry in examples.entries) {
+      _formula(output, entry.key, entry.value.$1, 999);
+    }
+    final before = inputs.allCells.length;
+    FormulaDepGraph(
+      book,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 300));
+    for (final entry in examples.entries) {
+      expect(
+        output.cellA1(entry.key).value,
+        entry.value.$2,
+        reason: entry.value.$1,
+      );
+    }
+    expect(inputs.allCells.length, before);
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    expect(reopened.firstSheet.cellA1('A4').value, '');
+    reopened.firstSheet.cellA1('A6').value = 7;
+    FormulaDepGraph(reopened).recalculate();
+    expect(reopened.sheets[1].cellA1('A1').value, 7);
+    expect(reopened.sheets[1].cellA1('A2').value, 1048570);
+  });
+
   test('external cell caches recalculate without opening the source', () {
     const x = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const r =

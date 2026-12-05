@@ -12,6 +12,11 @@ import 'formula_eval.dart';
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
   static const _numericAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT'};
+  static const _sparseAggregates = {
+    ..._numericAggregates,
+    'COUNTA',
+    'COUNTBLANK',
+  };
 
   /// call API.
   static Object? call(String name, List<FormulaNode> args, FormulaContext ctx) {
@@ -27,7 +32,7 @@ abstract final class FormulaFunctions {
     FormulaContext ctx,
   ) {
     final String n = stripFutureFunctionPrefix(name.toUpperCase());
-    if (!_numericAggregates.contains(n) &&
+    if (!_sparseAggregates.contains(n) &&
         args.any((arg) => arg is WholeAxisRangeNode)) {
       return ctx.error(
         '#ERROR! Unsupported whole-row or whole-column operation',
@@ -81,12 +86,13 @@ abstract final class FormulaFunctions {
     if (n == 'SUMIF' || n == 'COUNTIF' || n == 'AVERAGEIF') {
       return _conditionalSingle(ctx, args, operation: n);
     }
+    final numericOnly = _numericAggregates.contains(n);
     final List<Object?> vals = n == 'CELL'
         ? _cellArguments(args, ctx)
         : args
               .map(
                 (FormulaNode a) => a is WholeAxisRangeNode
-                    ? a.numericValues(ctx)
+                    ? a.sparseValues(ctx, numericOnly: numericOnly)
                     : a.eval(ctx),
               )
               .toList();
@@ -366,13 +372,9 @@ abstract final class FormulaFunctions {
         }
         return vals.length.isEven ? vals.last : const FormulaErrorValue('#N/A');
       case 'COUNTA':
-        return flattenValues(
-          vals,
-        ).where((Object? v) => v != null && v != '').length.toDouble();
+        return flattenValues(vals).where((v) => v != null).length.toDouble();
       case 'COUNTBLANK':
-        return flattenValues(
-          vals,
-        ).where((Object? v) => v == null || v == '').length.toDouble();
+        return _countBlank(args, vals, ctx);
       case 'CONCATENATE':
       case 'CONCAT':
         return vals.map(formulaString).join();
@@ -832,7 +834,7 @@ abstract final class FormulaFunctions {
 
     for (var i = 0; i < values.length; i++) {
       final value = values[i];
-      if (value is List || _isNumericReference(args[i], ctx)) {
+      if (value is List || _isReferenceArgument(args[i], ctx)) {
         for (final number in flattenValues(value).whereType<num>()) {
           add(number);
         }
@@ -853,7 +855,7 @@ abstract final class FormulaFunctions {
     };
   }
 
-  static bool _isNumericReference(FormulaNode node, FormulaContext ctx) {
+  static bool _isReferenceArgument(FormulaNode node, FormulaContext ctx) {
     switch (node) {
       case CellNode() ||
           ExternalCellNode() ||
@@ -869,12 +871,38 @@ abstract final class FormulaFunctions {
       case CallNode(:final name, :final args):
         return switch (stripFutureFunctionPrefix(name.toUpperCase())) {
           'OFFSET' || 'INDIRECT' => true,
-          'INDEX' => args.isNotEmpty && _isNumericReference(args.first, ctx),
+          'INDEX' => args.isNotEmpty && _isReferenceArgument(args.first, ctx),
           _ => false,
         };
       default:
         return false;
     }
+  }
+
+  static Object _countBlank(
+    List<FormulaNode> args,
+    List<Object?> values,
+    FormulaContext ctx,
+  ) {
+    if (args.length != 1) return ctx.error('#VALUE!');
+    final arg = args.single;
+    final value = values.single;
+    if (arg case WholeAxisRangeNode(:final range)) {
+      if (value is FormulaErrorValue) return value;
+      final area =
+          (range.maxRow - range.minRow + 1) * (range.maxCol - range.minCol + 1);
+      // Only occupied cells reduce the range's implicit blank count.
+      final occupied = (value as List)
+          .where((v) => v != null && v != '')
+          .length;
+      return (area - occupied).toDouble();
+    }
+    if (value is! List && !_isReferenceArgument(arg, ctx)) {
+      return ctx.error('#VALUE!');
+    }
+    return flattenValues(
+      value,
+    ).where((v) => v == null || v == '').length.toDouble();
   }
 
   static double? _n1(List<Object?> vals) =>

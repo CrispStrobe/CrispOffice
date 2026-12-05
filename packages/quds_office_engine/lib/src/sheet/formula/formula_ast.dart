@@ -478,7 +478,7 @@ class WholeAxisRangeNode extends FormulaNode {
     }
   }
 
-  Object numericValues(FormulaContext ctx) {
+  Object sparseValues(FormulaContext ctx, {required bool numericOnly}) {
     final sheet = target(ctx.workbook, ctx.sheet);
     if (sheet == null) return ctx.error('#REF!');
     final refs = storedCells(sheet, () => ctx.budget?.spendRange(1)).toList()
@@ -489,7 +489,7 @@ class WholeAxisRangeNode extends FormulaNode {
     return [
       for (final ref in refs)
         if (ctx.valueOf(ref, onSheet: sheet) case final value?
-            when value is num || value is FormulaErrorValue)
+            when !numericOnly || value is num || value is FormulaErrorValue)
           value,
     ];
   }
