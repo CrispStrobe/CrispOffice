@@ -25,6 +25,7 @@ part 'formula_batch_math.dart';
 part 'formula_batch_matrix.dart';
 part 'formula_batch_probability.dart';
 part 'formula_batch_regression.dart';
+part 'formula_batch_securities.dart';
 part 'formula_batch_special.dart';
 part 'formula_batch_statistics.dart';
 part 'formula_batch_trig.dart';
@@ -169,6 +170,9 @@ abstract final class FormulaFunctions {
     }
     if (_BatchRegression.functions.contains(n)) {
       return _BatchRegression.call(n, args, ctx);
+    }
+    if (_BatchSecurities.functions.contains(n)) {
+      return _BatchSecurities.call(n, args, ctx);
     }
     if (_BatchSpecial.functions.contains(n)) {
       return _BatchSpecial.call(n, args, ctx);
@@ -990,6 +994,7 @@ abstract final class FormulaFunctions {
     if (function == 'STANDARDIZE' ||
         _BatchDistributions.functions.contains(function) ||
         _BatchEngineering.functions.contains(function) ||
+        _BatchSecurities.functions.contains(function) ||
         _BatchProbability.functions.contains(function)) {
       return args.any(isArray);
     }

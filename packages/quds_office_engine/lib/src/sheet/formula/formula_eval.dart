@@ -424,6 +424,7 @@ class FormulaParser {
         function == null ||
         const {
           'AGGREGATE',
+          'AMORLINC',
           'ARRAYTOTEXT',
           'BASE',
           'BETA.DIST',
@@ -443,6 +444,7 @@ class FormulaParser {
           'DEC2HEX',
           'DEC2OCT',
           'DELTA',
+          'DISC',
           'DROP',
           'ERF',
           'EXPAND',
@@ -455,6 +457,7 @@ class FormulaParser {
           'HEX2OCT',
           'HLOOKUP',
           'INDEX',
+          'INTRATE',
           'IPMT',
           'LINEST',
           'LOGEST',
@@ -468,10 +471,12 @@ class FormulaParser {
           'PERCENTRANK.EXC',
           'PERCENTRANK.INC',
           'PPMT',
+          'PRICEDISC',
           'RANK.AVG',
           'RANK.EQ',
           'RANDARRAY',
           'RATE',
+          'RECEIVED',
           'REDUCE',
           'ROMAN',
           'SCAN',
@@ -487,6 +492,7 @@ class FormulaParser {
           'TRIMRANGE',
           'UNIQUE',
           'VALUETOTEXT',
+          'VDB',
           'VLOOKUP',
           'WEEKNUM',
           'WORKDAY',
@@ -497,6 +503,7 @@ class FormulaParser {
           'XLOOKUP',
           'XMATCH',
           'YEARFRAC',
+          'YIELDDISC',
           'Z.TEST',
         }.contains(function);
     if (_cur.kind != FormulaTokenKind.rparen) {
