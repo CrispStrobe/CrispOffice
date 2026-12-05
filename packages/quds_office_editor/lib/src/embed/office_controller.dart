@@ -3730,41 +3730,56 @@ class WordEditorController extends OfficeController {
       table,
       () =>
           WordTable.insertRow(table, index, copyFollowingRow: copyFollowingRow),
-      (t) => _placeCaretAfterRowEdit(t, index, 0),
+      (t) => _placeCaretAfterTableGridEdit(t, index, 0),
       changesStructure: true,
       allowsRowOmissions: true,
     );
   }
 
-  /// insertTableColumn API.
-  void insertTableColumn({required bool after, WmlTable? table, int? col}) {
-    final ({WmlTable table, int row, int col})? loc =
-        table != null && col != null
-        ? (table: table, row: 0, col: col)
-        : tableAtCaret;
-    if (loc == null) {
-      return;
-    }
-    insertTableColumnAt(loc.table, after ? loc.col + 1 : loc.col);
+  /// Inserts adjacent to the chosen physical cell.
+  void insertTableColumn({
+    required bool after,
+    WmlTable? table,
+    int? row,
+    int? col,
+  }) {
+    final target = _tableColumnTarget(table, row, col);
+    if (target == null) return;
+    insertTableColumnAt(
+      target.table,
+      after ? target.column + target.span : target.column,
+      row: target.row,
+      copyFollowingColumn: !after,
+    );
   }
 
-  /// insertTableColumnAt API.
-  void insertTableColumnAt(WmlTable table, int index) {
+  /// Inserts at a logical grid boundary.
+  void insertTableColumnAt(
+    WmlTable table,
+    int index, {
+    int? row,
+    bool copyFollowingColumn = false,
+  }) {
+    if (!WordTable.canInsertColumn(table)) return;
+    final location = tableAtCaret;
+    final targetRow =
+        row ?? (identical(location?.table, table) ? location!.row : 0);
     _mutateWordTable(
       table,
       () {
-        WordTable.insertColumn(table, index);
-        WordTable.constrainToWidth(table, _tableContentWidth);
-      },
-      (WmlTable t) {
-        final ({WmlTable table, int row, int col})? loc = tableAtCaret;
-        _placeCaretInTable(
-          t,
-          loc?.row ?? 0,
-          index.clamp(0, WordTable.columnCount(t) - 1),
+        WordTable.insertColumn(
+          table,
+          index,
+          copyFollowingColumn: copyFollowingColumn,
         );
+        if (!WordTable.hasRowOmissions(table) &&
+            table.properties.preferredWidthPercent == null) {
+          WordTable.constrainToWidth(table, _tableContentWidth);
+        }
       },
+      (t) => _placeCaretAfterTableGridEdit(t, targetRow, index),
       changesStructure: true,
+      allowsRowOmissions: true,
     );
   }
 
@@ -4493,6 +4508,10 @@ class WordEditorController extends OfficeController {
     }
     final int a = from < to ? from : to;
     final int b = from > to ? from : to;
+    final count = column
+        ? WordTable.columnCount(table, includeOmitted: true)
+        : table.rows.length;
+    if (a < 0 || b >= count) return;
     WmlParagraph? first;
     WmlParagraph? last;
     void take(WmlTableCell cell) {
@@ -4516,7 +4535,7 @@ class WordEditorController extends OfficeController {
 
     if (column) {
       for (final WmlTableRow row in table.rows) {
-        var grid = 0;
+        var grid = row.gridBefore;
         for (final WmlTableCell cell in row.cells) {
           final int span = WordTable.spanOf(cell);
           if (grid <= b && grid + span - 1 >= a) {
@@ -4533,6 +4552,14 @@ class WordEditorController extends OfficeController {
       }
     }
     if (first == null || last == null) {
+      if (column && WordTable.hasRowOmissions(table)) {
+        selectedTable = null;
+        selectedTableBand = (table: table, column: true, from: a, to: b);
+        selectedVisual = null;
+        selectedEquation = null;
+        caret.collapseSelection();
+        notifyListeners();
+      }
       return;
     }
     final List<WmlParagraph> paras = document.paragraphs.toList();
@@ -4577,33 +4604,74 @@ class WordEditorController extends OfficeController {
     _deleteTableRows(loc.table, loc.row, loc.row, column);
   }
 
-  /// deleteTableColumn API.
-  void deleteTableColumn({WmlTable? table, int? col}) {
-    if (table == null &&
-        col == null &&
-        selectedTableBand != null &&
-        selectedTableBand!.column) {
+  /// Whether the physical cell's leading grid column can be removed.
+  bool canDeleteTableColumn({WmlTable? table, int? row, int? col}) {
+    if (!config.allowsMutation) return false;
+    final band = selectedTableBand;
+    if (table == null && col == null && band != null && band.column) {
+      final from = math.min(band.from, band.to);
+      final to = math.max(band.from, band.to) + 1;
+      final count = WordTable.columnCount(band.table, includeOmitted: true);
+      return (from == 0 && to == count) ||
+          WordTable.canDeleteColumns(band.table, from, to);
+    }
+    final target = _tableColumnTarget(table, row, col);
+    return target != null &&
+        WordTable.canDeleteColumns(
+          target.table,
+          target.column,
+          target.column + 1,
+        );
+  }
+
+  ({WmlTable table, int row, int column, int span})? _tableColumnTarget(
+    WmlTable? table,
+    int? row,
+    int? col,
+  ) {
+    final caretLocation = tableAtCaret;
+    final loc = table == null
+        ? caretLocation
+        : col == null && identical(caretLocation?.table, table)
+        ? caretLocation
+        : (table: table, row: row ?? 0, col: col ?? 0);
+    if (loc == null || loc.row < 0 || loc.row >= loc.table.rows.length) {
+      return null;
+    }
+    final target = loc.table.rows[loc.row];
+    if (loc.col < 0 || loc.col >= target.cells.length) return null;
+    return (
+      table: loc.table,
+      row: loc.row,
+      column: target.gridBefore + WordTable.gridStart(target, loc.col),
+      span: WordTable.spanOf(target.cells[loc.col]),
+    );
+  }
+
+  /// Deletes the chosen logical column or the selected column band.
+  void deleteTableColumn({WmlTable? table, int? row, int? col}) {
+    if (table == null && col == null && selectedTableBand?.column == true) {
       deleteSelectedTableBand();
       return;
     }
-    final ({WmlTable table, int row, int col})? loc =
-        table != null && col != null
-        ? (table: table, row: 0, col: col)
-        : tableAtCaret;
-    if (loc == null || WordTable.columnCount(loc.table) <= 1) {
-      return;
-    }
+    final target = _tableColumnTarget(table, row, col);
+    if (target == null) return;
+    _deleteTableColumns(
+      target.table,
+      target.column,
+      target.column + 1,
+      target.row,
+    );
+  }
+
+  void _deleteTableColumns(WmlTable table, int from, int to, int row) {
+    if (!WordTable.canDeleteColumns(table, from, to)) return;
     _mutateWordTable(
-      loc.table,
-      () => WordTable.deleteColumn(loc.table, loc.col),
-      (WmlTable t) {
-        _placeCaretInTable(
-          t,
-          loc.row,
-          loc.col.clamp(0, WordTable.columnCount(t) - 1),
-        );
-      },
+      table,
+      () => WordTable.deleteColumns(table, from, to),
+      (t) => _placeCaretAfterTableGridEdit(t, row, from),
       changesStructure: true,
+      allowsRowOmissions: true,
     );
   }
 
@@ -4618,25 +4686,12 @@ class WordEditorController extends OfficeController {
     final int a = band.from < band.to ? band.from : band.to;
     final int b = band.from > band.to ? band.from : band.to;
     if (band.column) {
-      if (WordTable.hasRowOmissions(table)) return;
-      final int cols = WordTable.columnCount(table);
+      final int cols = WordTable.columnCount(table, includeOmitted: true);
       if (cols <= 0 || (a <= 0 && b >= cols - 1)) {
         deleteTable(table: table);
         return;
       }
-      _mutateWordTable(
-        table,
-        () {
-          for (int i = b; i >= a; i--) {
-            WordTable.deleteColumn(table, i);
-          }
-          selectedTableBand = null;
-        },
-        (WmlTable t) {
-          _placeCaretInTable(t, 0, a.clamp(0, WordTable.columnCount(t) - 1));
-        },
-        changesStructure: true,
-      );
+      _deleteTableColumns(table, a, b + 1, 0);
       return;
     }
     if (table.rows.isEmpty || (a <= 0 && b >= table.rows.length - 1)) {
@@ -4651,13 +4706,13 @@ class WordEditorController extends OfficeController {
     _mutateWordTable(
       table,
       () => WordTable.deleteRows(table, first, last - first + 1),
-      (t) => _placeCaretAfterRowEdit(t, first, column),
+      (t) => _placeCaretAfterTableGridEdit(t, first, column),
       changesStructure: true,
       allowsRowOmissions: true,
     );
   }
 
-  void _placeCaretAfterRowEdit(WmlTable table, int row, int column) {
+  void _placeCaretAfterTableGridEdit(WmlTable table, int row, int column) {
     selectedTable = null;
     selectedTableBand = null;
     final r = row.clamp(0, table.rows.length - 1);

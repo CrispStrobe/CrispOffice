@@ -2253,7 +2253,30 @@ final class _OdtTableBorderStyles {
           final authored = top
               ? cell.topBorderSections
               : cell.bottomBorderSections;
-          if (authored.isNotEmpty) return authored;
+          if (authored.isNotEmpty) {
+            // Covered slots consume a complete partition. An unstyled gap
+            // inherits the base stroke and still occupies its grid interval.
+            final partition = <WordTableBorderSection>[];
+            var next = 0;
+            for (final section in authored) {
+              final start = section.start.clamp(next, placement.columns);
+              final end = section.end.clamp(start, placement.columns);
+              if (end == start) continue;
+              if (start > next) {
+                partition.add((start: next, end: start, border: null));
+              }
+              partition.add((start: start, end: end, border: section.border));
+              next = end;
+            }
+            if (next < placement.columns) {
+              partition.add((
+                start: next,
+                end: placement.columns,
+                border: null,
+              ));
+            }
+            return partition;
+          }
           if (!projectConditional) return const [];
           if (!top &&
               owner != null &&

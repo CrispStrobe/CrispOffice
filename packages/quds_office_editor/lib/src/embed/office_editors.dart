@@ -1108,14 +1108,23 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         }
       case 'insertRowBelow':
         _c.insertTableRow(after: true, table: hit.table, row: hit.tableRow);
-      case 'insertColLeft':
-        _c.insertTableColumn(after: false, table: hit.table, col: hit.tableCol);
-      case 'insertColRight':
-        _c.insertTableColumn(after: true, table: hit.table, col: hit.tableCol);
+      case 'insertColLeft' || 'insertColRight':
+        _c.insertTableColumn(
+          after:
+              (id == 'insertColRight') !=
+              (hit.table?.properties.rightToLeft ?? false),
+          table: hit.table,
+          row: hit.tableRow,
+          col: hit.tableCol,
+        );
       case 'deleteRow':
         _c.deleteTableRow(table: hit.table, row: hit.tableRow);
       case 'deleteCol':
-        _c.deleteTableColumn(table: hit.table, col: hit.tableCol);
+        _c.deleteTableColumn(
+          table: hit.table,
+          row: hit.tableRow,
+          col: hit.tableCol,
+        );
       case 'deleteTable':
         _c.deleteTable(table: hit.table);
       case 'autoFitContents':

@@ -11,6 +11,7 @@ import 'word_tree.dart';
 
 part 'word_table_sort.dart';
 part 'word_table_cell_split.dart';
+part 'word_table_columns.dart';
 part 'word_table_join.dart';
 
 /// Enum WordTableAutoFit.
@@ -1150,9 +1151,47 @@ abstract final class WordTable {
     );
   }
 
-  /// insertColumn API.
-  static void insertColumn(WmlTable table, int index) {
-    _assertNoRowOmissions(table);
+  /// Whether column changes can preserve the table's modeled grid.
+  static bool canEditColumns(WmlTable table) =>
+      !_usesGridColumnEdits(table) ||
+      (table.grid.isNotEmpty &&
+          table.grid.length == columnCount(table, includeOmitted: true) &&
+          table.grid.every((width) => width.isFinite && width > 0) &&
+          _supportsTableGrid(table, allowOmissions: true) &&
+          !_hasJoinSensitiveFormulas(table));
+
+  /// Whether a new column fits the supported grid.
+  static bool canInsertColumn(WmlTable table) =>
+      canEditColumns(table) &&
+      (!_usesGridColumnEdits(table) || table.grid.length < 64);
+
+  /// Tests a complete interval before deleting any row topology.
+  static bool canDeleteColumns(WmlTable table, int from, int to) {
+    final columns = columnCount(table, includeOmitted: true);
+    return from >= 0 &&
+        to > from &&
+        to <= columns &&
+        to - from < columns &&
+        canEditColumns(table) &&
+        (!_usesGridColumnEdits(table) ||
+            table.rows.every(
+              (row) => from > row.gridBefore || to < columns - row.gridAfter,
+            ));
+  }
+
+  /// Inserts at a logical grid boundary. The adjacent slot supplies formatting.
+  static void insertColumn(
+    WmlTable table,
+    int index, {
+    bool copyFollowingColumn = false,
+  }) {
+    if (!canInsertColumn(table)) {
+      throw UnsupportedError('Cannot insert a column on this table grid');
+    }
+    if (_usesGridColumnEdits(table)) {
+      _insertGridColumn(table, index, copyFollowingColumn: copyFollowingColumn);
+      return;
+    }
     final int cols = columnCount(table);
     final int at = index.clamp(0, cols);
     final int source = at > 0 ? at - 1 : 0;
@@ -1435,19 +1474,28 @@ abstract final class WordTable {
     }
   }
 
-  /// deleteColumn API.
+  /// Deletes one logical column.
   static void deleteColumn(WmlTable table, int index) {
-    _assertNoRowOmissions(table);
-    final int cols = columnCount(table);
-    if (cols <= 1 || index < 0 || index >= cols) {
+    final columns = columnCount(table, includeOmitted: true);
+    if (columns <= 1 || index < 0 || index >= columns) return;
+    deleteColumns(table, index, index + 1);
+  }
+
+  /// Deletes the half-open logical interval while preserving every row.
+  static void deleteColumns(WmlTable table, int from, int to) {
+    if (!canDeleteColumns(table, from, to)) {
+      throw UnsupportedError('Cannot delete these columns from the table grid');
+    }
+    if (_usesGridColumnEdits(table)) {
+      _deleteGridColumns(table, from, to);
       return;
     }
-    if (index < table.grid.length) {
-      table.grid.removeAt(index);
+    if (from < table.grid.length) {
+      table.grid.removeRange(from, math.min(to, table.grid.length));
     }
-    for (final WmlTableRow row in table.rows) {
-      if (index < row.cells.length) {
-        row.cells.removeAt(index);
+    for (final row in table.rows) {
+      if (from < row.cells.length) {
+        row.cells.removeRange(from, math.min(to, row.cells.length));
       }
     }
   }

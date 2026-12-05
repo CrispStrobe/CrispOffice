@@ -351,7 +351,8 @@ abstract final class OfficeContextMenu {
         hit.table != null) {
       final table = hit.table!;
       final canEditRows = mutate && WordTable.canEditRows(table);
-      final canEditColumns = mutate && !WordTable.hasRowOmissions(table);
+      final canInsertColumn = mutate && WordTable.canInsertColumn(table);
+      final canAutoFit = mutate && !WordTable.hasRowOmissions(table);
       items.addAll(<OfficeContextAction>[
         OfficeContextAction(
           id: 'insertRowAbove',
@@ -370,13 +371,13 @@ abstract final class OfficeContextMenu {
           id: 'insertColLeft',
           label: strings.insertColumnLeft,
           icon: Icons.keyboard_arrow_left,
-          enabled: canEditColumns,
+          enabled: canInsertColumn,
         ),
         OfficeContextAction(
           id: 'insertColRight',
           label: strings.insertColumnRight,
           icon: Icons.keyboard_arrow_right,
-          enabled: canEditColumns,
+          enabled: canInsertColumn,
         ),
         OfficeContextAction(
           id: 'mergeTableCells',
@@ -395,20 +396,20 @@ abstract final class OfficeContextMenu {
           id: 'autoFitContents',
           label: strings.autoFitContents,
           icon: Icons.fit_screen,
-          enabled: canEditColumns,
+          enabled: canAutoFit,
           separatorBefore: true,
         ),
         OfficeContextAction(
           id: 'autoFitWindow',
           label: strings.autoFitWindow,
           icon: Icons.width_full,
-          enabled: canEditColumns,
+          enabled: canAutoFit,
         ),
         OfficeContextAction(
           id: 'autoFitFixed',
           label: strings.autoFitFixed,
           icon: Icons.view_week_outlined,
-          enabled: canEditColumns,
+          enabled: canAutoFit,
         ),
         OfficeContextAction(
           id: 'deleteRow',
@@ -422,7 +423,11 @@ abstract final class OfficeContextMenu {
           id: 'deleteCol',
           label: strings.deleteColumn,
           icon: Icons.view_column_outlined,
-          enabled: canEditColumns && WordTable.columnCount(table) > 1,
+          enabled: controller.canDeleteTableColumn(
+            table: table,
+            row: hit.tableRow,
+            col: hit.tableCol,
+          ),
           danger: true,
         ),
         if (hit.kind == OfficeContextKind.tableHandle)

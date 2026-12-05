@@ -808,6 +808,71 @@ void main() {
     },
   );
 
+  test(
+    'column edits resolve joined rows by logical grid and undo atomically',
+    () async {
+      final wide = _table(['Wide'], width: 180);
+      final narrow = _table(['Narrow'], width: 100);
+      for (final table in [wide, narrow]) {
+        table.properties.alignment = WmlJustification.center;
+      }
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [wide, WmlParagraph(), narrow]),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      expect(controller.joinTable(narrow, previous: true), isTrue);
+      final joined = _tables(controller.document).single;
+      final original = joined.rows.last.cells.single;
+      expect(
+        controller.canDeleteTableColumn(table: joined, row: 1, col: 0),
+        isFalse,
+      );
+      expect(joined.grid, [40, 100, 40]);
+      controller.insertTableColumn(after: false, table: joined, row: 1, col: 0);
+      expect(joined.grid, [40, 100, 100, 40]);
+      expect(joined.rows.first.cells.single.gridSpan, 4);
+      expect(joined.rows.last.cells.last, same(original));
+      expect(
+        (controller.tableAtCaret?.row, controller.tableAtCaret?.col),
+        (1, 0),
+      );
+      controller.insertText('Inserted');
+      expect(_values(joined), ['Wide', 'Inserted', 'Narrow']);
+
+      final docx = controller.saveBytes();
+      final odt = OdtDocumentWriter.writeBytes(controller.document);
+      for (final reopened in [
+        WordDeserializer().readBytes(docx),
+        await OdtDocumentReader.readBytes(odt),
+      ]) {
+        final table = _tables(reopened).single;
+        expect(_values(table), ['Wide', 'Inserted', 'Narrow']);
+        expect(table.grid, [40, 100, 100, 40]);
+        expect((table.rows.last.gridBefore, table.rows.last.gridAfter), (1, 1));
+      }
+      if (Platform.environment['CRISP_WRITER_TABLE_STRUCTURE_FIXTURE']
+          case final path?) {
+        File('$path-omitted-column-edit.docx').writeAsBytesSync(docx);
+        File('$path-omitted-column-edit.odt').writeAsBytesSync(odt);
+      }
+
+      controller.selectTableBand(joined, column: true, from: 1, to: 1);
+      expect(controller.selectedTableBand?.from, 1);
+      controller.deleteSelectedTableBand();
+      expect(joined.grid, [40, 100, 40]);
+      expect(_values(joined), ['Wide', 'Narrow']);
+      expect(joined.rows.last.cells.single, same(original));
+      controller.undo();
+      expect(_values(joined), ['Wide', 'Inserted', 'Narrow']);
+      controller.redo();
+      expect(_values(joined), ['Wide', 'Narrow']);
+    },
+  );
+
   test('unequal join rejects when the larger grid would scale to the page', () {
     final wide = _table(['Wide'], width: 550);
     final narrow = _table(['Narrow'], width: 300);
@@ -990,4 +1055,65 @@ void main() {
     expect(_values(table), ['Wide', 'Narrow']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  for (final rtl in [false, true]) {
+    testWidgets('gutter selects an entirely omitted grid column (RTL=$rtl)', (
+      tester,
+    ) async {
+      final table = _table(['Narrow'], width: 100);
+      table.grid
+        ..insert(0, 40)
+        ..add(40);
+      table.rows.single
+        ..gridBefore = 1
+        ..gridAfter = 1;
+      table.properties.rightToLeft = rtl;
+      final controller = WordEditorController(
+        document: WmlDocument(
+          sections: [
+            WmlSection(blocks: [table]),
+          ],
+        ),
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: QudsWordEditor(
+              controller: controller,
+              enableLiveProofing: false,
+            ),
+          ),
+        ),
+      );
+      await _frames(tester);
+      final canvas = tester.renderObject<RenderWordCanvas>(
+        find.byType(WordCanvas),
+      );
+      final frame = controller.documentLaidOut.pages.first.frames.firstWhere(
+        (frame) =>
+            identical(frame.table, table) &&
+            frame.kind == LaidOutBoxKind.tableCell,
+      );
+      final point = Offset(
+        rtl ? frame.tableGridLeft - 20 : frame.tableGridRight + 20,
+        frame.y - 12,
+      );
+      final gesture = await tester.startGesture(
+        canvas.localToGlobal(canvas.windowForPagePoint(0, point)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.up();
+      await _frames(tester);
+      expect(controller.selectedTableBand?.column, isTrue);
+      expect(controller.selectedTableBand?.from, 2);
+      controller.deleteSelectedTableBand();
+      expect(table.grid, [40, 100]);
+      expect(
+        (table.rows.single.gridBefore, table.rows.single.gridAfter),
+        (1, 0),
+      );
+      expect(_values(table), ['Narrow']);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 }
