@@ -1,3 +1,5 @@
+part 'formula_guide_batch_three.dart';
+
 part 'formula_guide_batch_two.dart';
 
 part 'formula_guide_batch.dart';
@@ -1200,6 +1202,7 @@ abstract final class FormulaFunctionGuide {
     ),
     ..._expandedFormulaGuide,
     ..._secondExpandedFormulaGuide,
+    ..._thirdExpandedFormulaGuide,
   ];
 
   /// byName API.

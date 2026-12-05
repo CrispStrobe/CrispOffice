@@ -25,6 +25,7 @@ part 'formula_batch_probability.dart';
 part 'formula_batch_regression.dart';
 part 'formula_batch_statistics.dart';
 part 'formula_batch_trig.dart';
+part 'formula_batch_utility.dart';
 part 'formula_batch_modern.dart';
 
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
@@ -146,6 +147,9 @@ abstract final class FormulaFunctions {
     }
     if (_BatchHypothesis.functions.contains(n)) {
       return _BatchHypothesis.call(n, args, ctx);
+    }
+    if (_BatchUtility.functions.contains(n)) {
+      return _BatchUtility.call(n, args, ctx);
     }
     if (_BatchProbability.functions.contains(n)) {
       return _BatchProbability.call(n, args, ctx);
@@ -933,6 +937,7 @@ abstract final class FormulaFunctions {
             'UNIQUE',
             'XLOOKUP',
           }.contains(stripFutureFunctionPrefix(name)) ||
+          _BatchUtility.maySpill(stripFutureFunctionPrefix(name), args) ||
           _arrayParameterMaySpill(stripFutureFunctionPrefix(name), args) ||
           _BatchFinance.maySpill(stripFutureFunctionPrefix(name), args) ||
           (const {'IF', 'IFNA', 'IFERROR', 'LET'}.contains(name) &&

@@ -423,6 +423,7 @@ class FormulaParser {
     final allowOmitted =
         function == null ||
         const {
+          'AGGREGATE',
           'ARRAYTOTEXT',
           'BASE',
           'BIN2HEX',
@@ -437,11 +438,13 @@ class FormulaParser {
           'DEC2BIN',
           'DEC2HEX',
           'DEC2OCT',
+          'DELTA',
           'DROP',
           'EXPAND',
           'FILTER',
           'FLOOR.MATH',
           'FLOOR.PRECISE',
+          'GESTEP',
           'HEX2BIN',
           'HEX2OCT',
           'HLOOKUP',
@@ -454,6 +457,8 @@ class FormulaParser {
           'NUMBERVALUE',
           'OCT2BIN',
           'OCT2HEX',
+          'PERCENTRANK.EXC',
+          'PERCENTRANK.INC',
           'PPMT',
           'RANK.AVG',
           'RANK.EQ',
