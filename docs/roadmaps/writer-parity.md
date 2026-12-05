@@ -514,6 +514,14 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   [Word legacy leading margin](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/94be0b29-8284-4099-b9c6-0df1e3988a08)
   [Word legacy trailing margin](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/58fd425e-3626-46b3-83ba-92c961d26c88)
   [Table cell margin defaults](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1)
+- DOCX row margin exceptions override the declared edges for that row.
+  Individual cell margins still take precedence. Row geometry feeds
+  pagination, AutoFit, the ruler and ODT export. DOCX preserves the
+  declarations, and native clipboard paste retains the resolved cell padding.
+  CrispOffice and LibreOffice each rendered the row-level fixture identically
+  to its per-cell equivalent. LibreOffice also rendered the original and the
+  CrispOffice-saved row-level fixture identically.
+  [Table cell margin exceptions](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1)
 - LibreOffice Writer 26.8.2.2 rendered the inherited named-style fixture with
   the same row heights as the equivalent direct declaration. It used the
   unstyled geometry for the implicit default-style fixture. The remaining

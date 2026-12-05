@@ -37,6 +37,7 @@ class _RowState {
       _heightIsExact = row.heightIsExact,
       _cellSpacingTwips = row.cellSpacingTwips,
       _tableSpacingExceptionTwips = row.tableSpacingExceptionTwips,
+      _tableMarginException = row.tableMarginException,
       _cantSplit = row.cantSplit,
       _repeatHeader = row.repeatHeader,
       _gridBefore = row.gridBefore,
@@ -48,6 +49,7 @@ class _RowState {
   final bool _heightIsExact;
   final int? _cellSpacingTwips;
   final int? _tableSpacingExceptionTwips;
+  final WmlRowCellMargins? _tableMarginException;
   final bool _cantSplit;
   final bool _repeatHeader;
   final int _gridBefore;
@@ -60,6 +62,7 @@ class _RowState {
       ..heightIsExact = _heightIsExact
       ..cellSpacingTwips = _cellSpacingTwips
       ..tableSpacingExceptionTwips = _tableSpacingExceptionTwips
+      ..tableMarginException = _tableMarginException
       ..cantSplit = _cantSplit
       ..repeatHeader = _repeatHeader
       ..gridBefore = _gridBefore

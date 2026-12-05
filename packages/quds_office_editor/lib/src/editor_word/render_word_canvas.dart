@@ -1950,6 +1950,24 @@ class RenderWordCanvas extends RenderBox
           : line?.x ?? section.margins.left;
       columnIndex = _columnIndexForX(section, probe);
     }
+    final table = cell?.table;
+    final rowIndex = cell?.tableRow;
+    var cellInsets = table?.properties.cellInsets;
+    if (table != null &&
+        cellInsets != null &&
+        rowIndex != null &&
+        rowIndex >= 0 &&
+        rowIndex < table.rows.length) {
+      final row = table.rows[rowIndex];
+      cellInsets = row.resolveCellInsets(
+        cellInsets,
+        rightToLeft: table.properties.rightToLeft,
+      );
+      final column = cell?.tableCol;
+      if (column != null && column >= 0 && column < row.cells.length) {
+        cellInsets = row.cells[column].resolveInsets(cellInsets);
+      }
+    }
     return WordRuler.paragraphContentBox(
       margins: section.margins,
       pageWidth: section.pageSize.width,
@@ -1957,7 +1975,7 @@ class RenderWordCanvas extends RenderBox
       lineBoxWidth: hasLineBox ? line.boxWidth : null,
       cellX: cell?.x,
       cellWidth: cell?.width,
-      cellInsets: cell?.table?.properties.cellInsets,
+      cellInsets: cellInsets,
       frameX: frame?.pageX(section),
       frameWidth: frame?.width,
       frameInsetLeft: frame?.insetLeft ?? LaidOutLine.framePad,
