@@ -394,7 +394,7 @@ void main() {
               ),
           ],
         ),
-      ]);
+      ], properties: WmlTableProps(separateCellBorders: true));
       expect(output.cells.map(_tableStyle).toSet(), hasLength(16));
       const sides = ['top', 'bottom', 'left', 'right'];
       for (var flags = 0; flags < 16; flags++) {

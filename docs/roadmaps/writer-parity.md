@@ -560,6 +560,18 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   both authored edges. Native `none` admits the opposing stroke while `nil`
   suppresses it.
   [Word shared-border precedence](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93)
+- Ordinary ODT export preserves a suppressed Word border when the two
+  unspaced cell edges align. It writes an explicit off value on both sides
+  of the boundary so an ODF reader does not paint the opposing stroke.
+  Left-to-right, right-to-left, and stacked cells are covered. Editable
+  Zotero export retains the authored cell properties. Shared edges across
+  differently sized merges still need segment-by-segment conversion.
+  The ODT qualification tests now distinguish inherited, disabled and
+  absent sides and verify that invalid fills cannot introduce a border.
+  In the live LibreOffice export, the suppressed edge disappeared and the
+  ordinary `none` control retained its red stroke. Both matched CrispOffice's
+  rendering of the corresponding DOCX states.
+  [ODF table border models](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=761)
 - DOCX round-trips direct table and row spacing and row-specific table
   exceptions. Inherited style spacing, row exceptions, and explicit zero
   overrides participate in deciding whether to resolve a border conflict.
