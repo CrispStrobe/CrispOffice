@@ -1553,6 +1553,7 @@ abstract final class OfficePdfExport {
         found = true;
       }
 
+      final lastFormattedRows = <int, int>{};
       for (final cell in sheet.allCells) {
         if (sheet.isColumnHidden(cell.ref.col) || rowHidden(cell.ref.row)) {
           continue;
@@ -1564,6 +1565,18 @@ abstract final class OfficePdfExport {
                     cell.borderRgb.isNotEmpty ||
                     book.styles?.bordersAt(cell.styleIndex) != null))) {
           include(cell.ref.col, cell.ref.row, cell.ref.col, cell.ref.row);
+        } else if (useGridOrigin &&
+            !fixedRows &&
+            cell.styleIndex > 0 &&
+            sheet.authoredRowHeightAttribute(cell.ref.row) != null &&
+            !sheet.hasImportedAutomaticRowHeight(cell.ref.row)) {
+          // Explicitly sized, formatted empty rows contribute to the
+          // inferred print height even when the cells paint no ink.
+          lastFormattedRows.update(
+            cell.ref.col,
+            (row) => math.max(row, cell.ref.row),
+            ifAbsent: () => cell.ref.row,
+          );
         }
       }
       for (final drawing in sheet.drawings) {
@@ -1639,6 +1652,12 @@ abstract final class OfficePdfExport {
               ? merge.r0
               : merge.r1,
         );
+      }
+      if (found) {
+        for (final MapEntry(key: col, value: row)
+            in lastFormattedRows.entries) {
+          if (col >= minCol && col <= maxCol && row > maxRow) maxRow = row;
+        }
       }
       if (!found && area == null) {
         maxCol = 4;
@@ -7421,6 +7440,29 @@ abstract final class OfficePdfExport {
                     rowOffsets[bandStartAbs - minRow],
               ),
             );
+            // The one-point native bar-chart frame is centered on its
+            // anchor. When its bottom is also a page break, the lower half
+            // of the border continues on the following sheet band.
+            if (drawing.visual.importedBarChart != null &&
+                drawing.twoCellEnd?.row == bandStartAbs &&
+                drawing.twoCellEnd?.rowEmu == 0 &&
+                (y + height - clipBandTop).abs() < 1e-6) {
+              final borderLeft = math.max(x - scale, drawingLeft - scale);
+              final borderRight = math.min(
+                x + width,
+                drawingLeft + printedWidth,
+              );
+              if (borderRight > borderLeft) {
+                sink.canvas.fillRect(
+                  borderLeft,
+                  clipBandTop,
+                  borderRight - borderLeft,
+                  scale / 2,
+                  'D9D9D9',
+                );
+              }
+              continue;
+            }
             if (clipRight <= clipLeft || clipBottom <= clipTop) continue;
             sink.canvas.save();
             sink.canvas.clipRect(

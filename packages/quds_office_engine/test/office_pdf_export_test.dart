@@ -4669,6 +4669,78 @@ void main() {
     expect(inferred.y - explicit.y, closeTo(30, 0.01));
   });
 
+  test('formatted rows retain a chart frame at an inferred print break', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2"><xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Chart bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..importManualPageBreak(3, rows: true);
+    sheet.cellA1('A1').value = 'Heading';
+    final blank = sheet.cellA1('A4')..styleIndex = 1;
+    sheet.importRowHeight(
+      3,
+      SmlWorksheet.rowHeightFromExcel(22),
+      automatic: false,
+      authoredAttribute: '22',
+    );
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 0,
+        row: 1,
+        importedEndMarker: (col: 2, row: 3, colEmu: 0, rowEmu: 0),
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.chartBar,
+          title: 'Bars',
+          importedBarChart: OfficeBarChart(
+            categories: const ['April'],
+            series: const [
+              ChartSeries(
+                name: 'Plan',
+                points: [ChartPoint(label: 'April', value: 10, x: 0)],
+              ),
+              ChartSeries(
+                name: 'Actual',
+                points: [ChartPoint(label: 'April', value: 12, x: 0)],
+              ),
+            ],
+            gapWidth: 1.5,
+            reverseCategories: true,
+            axisFormat: '0',
+            categoryGridlines: false,
+            valueGridlines: false,
+            locale: 'en_US',
+          ),
+        ),
+      ),
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    Uint8List printWorkbook() => OfficePrint.workbook(book);
+
+    final pdf = PdfFile.open(printWorkbook());
+    expect(pdf.pageCount, 2);
+    final continuation = String.fromCharCodes(
+      pdf.store.streamBytes(pdf.pageDict(1)['Contents'])!,
+    );
+    expect(
+      continuation,
+      matches(r'0\.851 0\.851 0\.851 rg\n[^\n]+ 0\.500 re\nf'),
+    );
+    expect(pdf.displayList(1).runs, isEmpty);
+
+    sheet.printArea = SmlRange.parse('A1:B3');
+    expect(_pageCount(printWorkbook()), 1);
+    sheet.printArea = null;
+    blank.styleIndex = 0;
+    expect(_pageCount(printWorkbook()), 1);
+  });
+
   test('native print uses worksheet defaults for automatic row heights', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
