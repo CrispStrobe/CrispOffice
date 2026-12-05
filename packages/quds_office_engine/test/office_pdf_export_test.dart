@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
@@ -8435,6 +8436,25 @@ void main() {
     expect(first[1].color, 0xFFCC0000);
     expect(pdf.displayList(1).ops.whereType<PdfClipPath>(), isNotEmpty);
 
+    book.firstSheet
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        marginLeftIn: .7,
+        marginRightIn: .7,
+      )
+      ..setColumnWidth(0, 800);
+    final wide = PdfFile.open(OfficePrint.workbook(book));
+    final wideOps = wide.displayList(0).ops;
+    final connector = wideOps.indexWhere(
+      (op) => op is PdfStrokePath && op.color == 0xFFCC0000,
+    );
+    expect(connector, greaterThan(0));
+    final drawingClip = wideOps.take(connector).whereType<PdfClipPath>().last;
+    expect(
+      drawingClip.points.map((point) => point.x).reduce(math.max),
+      closeTo(545, 0.25),
+    );
+
     final saved = SheetSerializer().write(book);
     expect(saved.getPart(drawingUri)!.readBytes(), original);
 
@@ -9344,6 +9364,26 @@ void main() {
     expect(
       continuedGlyphs.elementAt(10).x - continuedGlyphs.first.x,
       closeTo(70.004, .001),
+    );
+
+    sheet.cellA1('A1').fontSize = 14;
+    final headingGlyphs =
+        PdfFile.open(
+              OfficePrint.workbook(
+                SmlWorkbook(sheets: [sheet], styles: styles),
+                fonts: OfficeFontSet(
+                  primary: face,
+                  faces: [OfficeFontFace(font: face, family: 'Calibri')],
+                ),
+              ),
+            )
+            .displayList(0)
+            .ops
+            .whereType<PdfDrawText>()
+            .where((mark) => mark.text == 'A');
+    expect(
+      headingGlyphs.elementAt(10).x - headingGlyphs.first.x,
+      closeTo(90.006, .001),
     );
   });
 

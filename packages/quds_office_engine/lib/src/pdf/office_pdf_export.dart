@@ -6481,19 +6481,27 @@ abstract final class OfficePdfExport {
                               anchor < firstCol ||
                               nativeCenteredCalibriCell && splitLabel) &&
                           runX + paintedWidth > printedLeft + printedWidth;
+                  // A large heading keeps the same PDF glyph advances at
+                  // the first band edge as in the original Excel print.
+                  final clippedCalibriHeading =
+                      splitLabel &&
+                      anchor >= firstCol &&
+                      size == 14 &&
+                      runX + paintedWidth > printedLeft + printedWidth;
                   final quantizeClippedCalibriAdvances =
                       nativePlain &&
                       !rtl &&
                       scale == 1 &&
                       family == 'calibri' &&
-                      size == 11 &&
+                      (size == 11 || clippedCalibriHeading) &&
                       shown.number == null &&
                       (align == _TextAlign.auto ||
                           align == _TextAlign.left ||
                           align == _TextAlign.center &&
                               (nativeCenteredCalibriCell ||
                                   oversizedNativeBand && anchor >= firstCol)) &&
-                      (clippedCalibriCell ||
+                      (clippedCalibriHeading ||
+                          clippedCalibriCell ||
                           clippedCalibriBand ||
                           nativeCenteredCalibriCell && runX < inkLeft);
                   final alignAccountingMinus =
@@ -7774,7 +7782,14 @@ abstract final class OfficePdfExport {
             bandTop + rowOffsets[lastRow - minRow + 1] - firstOffset,
           );
           final clipLeft = nativeOrigin ? printedLeft - 1 : printedLeft;
-          final clipRight = printedLeft + printedWidth;
+          // A wide column may extend the cell grid to the printer's
+          // imageable edge. Worksheet shapes still stop at the print margin.
+          final clipRight = oversizedNativeBand
+              ? math.min(
+                  printedLeft + printedWidth,
+                  (pageW - right).roundToDouble(),
+                )
+              : printedLeft + printedWidth;
           if (clipRight <= clipLeft || bandBottom <= bandTop) return;
           final halfStroke = scale / 2;
           for (final frame in shapeFrames) {
