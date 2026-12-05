@@ -1443,10 +1443,10 @@ abstract final class FormulaFunctions {
           if (item is num) add(item);
         }
       } else {
-        final number = asFormulaNumber(value);
-        if (number == null) return ctx.error('#VALUE!');
-        if (!number.isFinite) return ctx.error('#NUM!');
-        add(number);
+        if (value is num) add(value);
+        if (value is String && double.tryParse(value) == null) {
+          return ctx.error('#VALUE!');
+        }
       }
     }
     var largest = 1;
@@ -2417,18 +2417,24 @@ abstract final class FormulaFunctions {
         endDay >= startDay
             ? endDay - startDay
             : DateTime.utc(endYear, endMonth, 0).day + endDay - startDay,
+      // Excel measures YD on the starting year's calendar. Crossing February
+      // can therefore have a different result from measuring on the end year.
       _ =>
-        endDayNumber -
-            _datedifAnniversarySerial(
-              startYear + months ~/ 12,
-              startMonth,
-              startDay,
+        _datedifCalendarSerial(
+              startYear +
+                  (endMonth < startMonth ||
+                          (endMonth == startMonth && endDay < startDay)
+                      ? 1
+                      : 0),
+              endMonth,
+              endDay,
               use1904,
-            ),
+            ) -
+            startDayNumber,
     };
   }
 
-  static int _datedifAnniversarySerial(
+  static int _datedifCalendarSerial(
     int year,
     int month,
     int day,

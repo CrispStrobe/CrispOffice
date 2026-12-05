@@ -163,6 +163,7 @@ void main() {
       final book = SmlWorkbook();
       book.firstSheet
         ..cellA1('A1').value = 'Status'
+        ..cellA1('B1').value = 'Amount'
         ..cellA1('A2').value = 'Show'
         ..cellA1('A3').value = 'Hide'
         ..cellA1('A4').value = 'Show'
@@ -206,6 +207,51 @@ void main() {
       final opaque = reload(opaqueFilter);
       expect(opaque.firstSheet.cellA1('C1').value, 43);
       expect(opaque.firstSheet.cellA1('C2').value, 2);
+
+      const tableUri = '/xl/tables/table1.xml';
+      final package = SheetSerializer().write(book, recalculate: false);
+      final table = package.createPart(
+        tableUri,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml',
+        [],
+      );
+      table.writeText('''
+<table xmlns="${OfficeNamespaces.x}" id="1" name="NativeTable"
+       displayName="NativeTable" ref="A1:B4">
+  $valueFilter
+  <tableColumns count="2"><tableColumn id="1" name="Status"/>
+    <tableColumn id="2" name="Amount"/></tableColumns>
+</table>''');
+      final relationship = package
+          .relationshipsFor(sheetUri)
+          .add(
+            type: '${OfficeNamespaces.r}/table',
+            target: '../tables/table1.xml',
+          );
+      final part = package.getPart(sheetUri)!;
+      part.writeText(
+        part.readText().replaceFirst('</worksheet>', '''
+<tableParts count="1"><tablePart xmlns:r="${OfficeNamespaces.r}"
+  r:id="${relationship.id}"/></tableParts></worksheet>'''),
+      );
+      final tableFiltered = SheetDeserializer().read(package);
+      FormulaDepGraph(tableFiltered).recalculate();
+      expect(tableFiltered.firstSheet.cellA1('C1').value, 13);
+      expect(tableFiltered.firstSheet.cellA1('C2').value, 2);
+
+      book.firstSheet
+        ..hiddenRows.remove(2)
+        ..autoFilter = SmlAutoFilter(
+          range: SmlRange.parse('A1:B4'),
+          hiddenValues: {
+            0: {'Hide'},
+          },
+        );
+      final saved = SheetSerializer().writeBytes(book);
+      final reopened = SheetDeserializer().readBytes(saved);
+      FormulaDepGraph(reopened).recalculate();
+      expect(reopened.firstSheet.cellA1('C1').value, 13);
+      expect(reopened.firstSheet.cellA1('C2').value, 2);
     },
   );
 
@@ -227,8 +273,10 @@ void main() {
       expect(evaluateFormula('MODE(A:A)', context), 1);
       expect(evaluateFormula('_xlfn.MODE.SNGL(A1:A5)', context), 1);
       expect(evaluateFormula('MODE(2,1,1,2)', context), 2);
-      expect(evaluateFormula('MODE(TRUE,1,2)', context), 1);
-      expect(evaluateFormula('MODE("2",1,2)', context), 2);
+      expect(evaluateFormula('MODE(1,2,2,1)', context), 1);
+      expect(evaluateFormula('MODE(TRUE,1,2)', context), '#N/A');
+      expect(evaluateFormula('MODE(TRUE,TRUE,2)', context), '#N/A');
+      expect(evaluateFormula('MODE("2",1,2)', context), '#N/A');
       expect(evaluateFormula('MODE(A1:A4)', context), '#N/A');
       expect(evaluateFormula('MODE(A1:B5)', context), '#DIV/0!');
       expect(evaluateFormula('MODE("#DIV/0!",1,1)', context), '#VALUE!');
@@ -243,10 +291,18 @@ void main() {
       'DATEDIF(DATE(2021,6,1),DATE(2022,8,15),"D")': 440,
       'DATEDIF(DATE(2021,6,1),DATE(2022,8,15),"YM")': 2,
       'DATEDIF(DATE(2021,6,1),DATE(2022,8,15),"YD")': 75,
+      'DATEDIF(DATE(2015,1,3),DATE(2016,7,28),"YD")': 206,
+      'DATEDIF(DATE(2016,1,21),DATE(2023,3,27),"YD")': 66,
       'DATEDIF(DATE(2021,6,1),DATE(2022,8,15),"MD")': 14,
       'DATEDIF(DATE(2024,1,31),DATE(2024,3,1),"md")': -1,
+      'DATEDIF(DATE(2024,1,31),DATE(2024,2,29),"md")': 29,
+      'DATEDIF(DATE(2020,2,29),DATE(2024,2,28),"y")': 3,
+      'DATEDIF(DATE(2020,2,29),DATE(2024,2,28),"ym")': 11,
+      'DATEDIF(DATE(2020,2,29),DATE(2024,2,28),"yd")': 365,
       'DATEDIF("1/31/2024","2/29/2024","m")': 0,
       'DATEDIF(59,61,"D")': 2,
+      'DATEDIF(59,60,"D")': 1,
+      'DATEDIF(60,61,"D")': 1,
       'DATEDIF(5,2,"d")': '#NUM!',
       'DATEDIF("bad",2,"d")': '#VALUE!',
       'DATEDIF(1,2,"w")': '#VALUE!',

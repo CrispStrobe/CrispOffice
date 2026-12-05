@@ -1655,6 +1655,8 @@ class SheetDeserializer {
         case (3, 'filter') when allowed != null:
           final value = reader.getAttribute('val');
           if (value == null) {
+            columns.remove(column);
+            allowed = null;
             opaque = true;
           } else {
             allowed.add(value.toLowerCase());
@@ -1676,10 +1678,7 @@ class SheetDeserializer {
       }
     }
     columns.removeWhere(
-      (relative, allowed) =>
-          relative < 0 ||
-          relative > range.maxCol - range.minCol ||
-          allowed.isEmpty,
+      (relative, _) => relative < 0 || relative > range.maxCol - range.minCol,
     );
     final filteredRows = <int>{};
     for (final row in sheet.hiddenRows) {
@@ -2698,7 +2697,10 @@ class SheetSerializer {
         if (native.thickTop) w.writeAttribute('thickTop', '1');
         if (native.thickBottom) w.writeAttribute('thickBot', '1');
       }
-      if (sheet.hiddenRows.contains(r)) w.writeAttribute('hidden', '1');
+      if (sheet.isRowHidden(r) ||
+          (!preserveFilter && (filter?.isRowHidden(sheet, r) ?? false))) {
+        w.writeAttribute('hidden', '1');
+      }
       final outline = sheet.rowOutlineLevels[r];
       if (outline != null && outline > 0) {
         w.writeAttribute('outlineLevel', '$outline');
@@ -2836,10 +2838,10 @@ class SheetSerializer {
               .uniqueValues(sheet, entry.key)
               .where((value) => !entry.value.contains(value))
               .toList();
-          if (visible.isEmpty) continue;
           w.writeStartElement('filterColumn');
           w.writeAttribute('colId', '${entry.key}');
           w.writeStartElement('filters');
+          if (!entry.value.contains('')) w.writeAttribute('blank', '1');
           for (final value in visible) {
             w.writeEmptyElement('filter', attributes: {'val': value});
           }
