@@ -1351,28 +1351,28 @@ class _OfficeContextOverlayState extends State<_OfficeContextOverlay> {
                             child: Stack(
                               children: <Widget>[
                                 Positioned.fill(
-                                  child: ClipRect(
-                                    child: Listener(
-                                      onPointerSignal: (PointerSignalEvent e) {
-                                        if (e is PointerScrollEvent) {
-                                          _nudge(e.scrollDelta.dy);
-                                        } else if (e
-                                            is PointerPanZoomUpdateEvent) {
-                                          _nudge(
-                                            (e as PointerPanZoomUpdateEvent)
-                                                .panDelta
-                                                .dy,
-                                          );
-                                        }
-                                      },
-                                      child: Transform.translate(
-                                        offset: Offset(0, -offset),
-                                        child: OverflowBox(
-                                          alignment: Alignment.topLeft,
-                                          minWidth: 0,
-                                          maxWidth: _width,
-                                          minHeight: 0,
-                                          maxHeight: double.infinity,
+                                  child: Listener(
+                                    behavior: HitTestBehavior.opaque,
+                                    onPointerSignal: (PointerSignalEvent e) {
+                                      if (e is PointerScrollEvent) {
+                                        _nudge(e.scrollDelta.dy);
+                                      } else if (e
+                                          is PointerPanZoomUpdateEvent) {
+                                        _nudge(
+                                          (e as PointerPanZoomUpdateEvent)
+                                              .panDelta
+                                              .dy,
+                                        );
+                                      }
+                                    },
+                                    // Keep the list's full hit-test bounds
+                                    // while the viewport clips its painting.
+                                    child: Stack(
+                                      children: [
+                                        Positioned(
+                                          left: 0,
+                                          right: 0,
+                                          top: -offset,
                                           child: Column(
                                             mainAxisSize: MainAxisSize.min,
                                             crossAxisAlignment:
@@ -1411,7 +1411,7 @@ class _OfficeContextOverlayState extends State<_OfficeContextOverlay> {
                                             ],
                                           ),
                                         ),
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 ),
