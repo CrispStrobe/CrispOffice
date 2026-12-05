@@ -92,6 +92,24 @@ class OfficeClipboardPayload {
     return OfficeClipboardPayload(kind: OfficeClipboardKind.text, plain: text);
   }
 
+  /// A table range with matching rich Word cells and a TSV representation.
+  factory OfficeClipboardPayload.fromWordTableRange(WmlTable fragment) {
+    final rows = WordTableClipboard.textRows(fragment);
+    return OfficeClipboardPayload(
+      kind: OfficeClipboardKind.richText,
+      plain: rows.map((row) => row.map(_quoteTsvField).join('\t')).join('\n'),
+      cells: [
+        for (final row in rows)
+          [
+            for (final text in row)
+              OfficeClipboardCell(value: text, text: text),
+          ],
+      ],
+      wordBlocks: [fragment],
+      wordCellRange: true,
+    );
+  }
+
   /// Builds an editable fragment from an application's clipboard representations.
   factory OfficeClipboardPayload.fromWordClipboard({
     String? plain,
@@ -106,17 +124,20 @@ class OfficeClipboardPayload {
         // Some native apps advertise a format without a usable fragment.
       }
     }
-    if (!_hasClipboardText(blocks) && rtf != null) {
+    if (!_hasClipboardContent(blocks) && rtf != null) {
       try {
         blocks = readWordRtf(rtf);
       } on Exception {
         // The plain representation remains available.
       }
     }
-    if (!_hasClipboardText(blocks)) {
+    if (!_hasClipboardContent(blocks)) {
       return OfficeClipboardPayload.fromPlain(plain ?? '');
     }
-    return OfficeClipboardPayload._fromWordBlocks(blocks, plain);
+    return switch (blocks.singleOrNull) {
+      final WmlTable table => OfficeClipboardPayload.fromWordTableRange(table),
+      _ => OfficeClipboardPayload._fromWordBlocks(blocks, plain),
+    };
   }
 
   factory OfficeClipboardPayload._fromWordBlocks(
@@ -143,12 +164,14 @@ class OfficeClipboardPayload {
     );
   }
 
-  static bool _hasClipboardText(List<WmlBlock> blocks) => blocks.any(
-    (block) => WmlClone.paragraphsOf(block).any(
-      (para) =>
-          para.text.isNotEmpty ||
-          para.inlines.any((inline) => inline is WmlBreak),
-    ),
+  static bool _hasClipboardContent(List<WmlBlock> blocks) => blocks.any(
+    (block) =>
+        block is WmlTable ||
+        WmlClone.paragraphsOf(block).any(
+          (para) =>
+              para.text.isNotEmpty ||
+              para.inlines.any((inline) => inline is WmlBreak),
+        ),
   );
 
   /// kind API.
@@ -218,6 +241,12 @@ class OfficeClipboardPayload {
   }
 }
 
+final _quotedTsvCharacters = RegExp('[\t\r\n"]');
+
+String _quoteTsvField(String text) => _quotedTsvCharacters.hasMatch(text)
+    ? '"${text.replaceAll('"', '""')}"'
+    : text;
+
 /// Process-wide clipboard: rich Office data plus optional system text.
 class OfficeClipboard {
   OfficeClipboard._();
@@ -226,6 +255,8 @@ class OfficeClipboard {
   static final OfficeClipboard instance = OfficeClipboard._();
 
   OfficeClipboardPayload? _local;
+  String? _localTableToken;
+  var _tableWriteSequence = 0;
 
   /// useSystem API.
   var useSystem = true;
@@ -238,15 +269,47 @@ class OfficeClipboard {
 
   /// write API.
   Future<void> write(OfficeClipboardPayload payload) async {
-    _local = payload;
-    if (useSystem) {
-      await Clipboard.setData(ClipboardData(text: payload.plain));
+    writeLocal(payload);
+    if (!useSystem) return;
+    if (payload.wordBlocks.singleOrNull case final WmlTable table
+        when payload.wordCellRange) {
+      if (await _writeRichTable(payload, table)) return;
+    }
+    await Clipboard.setData(ClipboardData(text: payload.plain));
+  }
+
+  Future<bool> _writeRichTable(
+    OfficeClipboardPayload payload,
+    WmlTable table,
+  ) async {
+    try {
+      final system = SystemClipboard.instance;
+      if (system == null) return false;
+      final html = writeWordClipboardTableHtml(table);
+      if (html == null) return false;
+      final token =
+          '${DateTime.now().microsecondsSinceEpoch}:${_tableWriteSequence++}';
+      final item = DataWriterItem()
+        ..add(Formats.htmlText(html))
+        ..add(Formats.plainText(payload.plain));
+      if (_tableTokenFormat.codec.encodingFormats.isNotEmpty) {
+        item.add(_tableTokenFormat(Uint8List.fromList(token.codeUnits)));
+      }
+      await system.write([item]);
+      if (identical(payload, _local)) {
+        _localTableToken = token;
+      }
+      return true;
+    } catch (_) {
+      // The platform may only offer Flutter's plain-text clipboard.
+      return false;
     }
   }
 
   /// writeLocal API.
   void writeLocal(OfficeClipboardPayload payload) {
     _local = payload;
+    _localTableToken = null;
   }
 
   /// read API.
@@ -295,6 +358,18 @@ class OfficeClipboard {
     try {
       final reader = await SystemClipboard.instance?.read();
       if (reader == null) return null;
+      final local = _local;
+      final token = _localTableToken;
+      if (local != null && token != null) {
+        final bytes = await _readFormat(reader, _tableTokenFormat);
+        if (bytes != null &&
+            bytes.length == token.length &&
+            String.fromCharCodes(bytes) == token &&
+            identical(local, _local) &&
+            token == _localTableToken) {
+          return local;
+        }
+      }
       return await readWordRepresentations(
         reader,
         includeImages: includeImages,
@@ -382,8 +457,14 @@ class OfficeClipboard {
   /// clear API.
   void clear() {
     _local = null;
+    _localTableToken = null;
   }
 }
+
+// Identify the local rich fragment even when another table has identical text.
+const _tableTokenFormat = CustomValueFormat<Uint8List>(
+  applicationId: 'org.crispoffice.writer.cell-range-token',
+);
 
 // Maintain the HTML header and ancestor styles around the selected fragment.
 const _windowsHtml = SimpleValueFormat<String>(
