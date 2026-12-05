@@ -148,6 +148,11 @@ void main() {
       eval('VDB(1000,100,8,2.1,7.15,1.3,TRUE)'),
       closeTo(408.05545654567476, 1e-12),
     );
+    expect(
+      eval('VDB(1000,100,8,4.2,7.15)'),
+      closeTo(171.66275024414062, 1e-12),
+    );
+    expect(eval('VDB(1000,0,5,3.5,4.5)'), closeTo(115.2, 1e-12));
   });
 
   test('AMORLINC prorates the first period and caps final depreciation', () {

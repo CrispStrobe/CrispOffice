@@ -213,7 +213,10 @@ abstract final class _BatchSecurities {
     final duration = end - start;
     final midpoint = life / 2;
     final fromMidpoint =
-        factor > 1 && start >= midpoint && start != start.floorToDouble();
+        factor > 1 &&
+        start >= midpoint &&
+        start != start.floorToDouble() &&
+        midpoint != midpoint.floorToDouble();
     final openingPeriod = fromMidpoint ? midpoint : start;
     final openingDepreciation = _vdbWithSwitch(
       cost,
