@@ -300,6 +300,61 @@ void main() {
     expect(reopened.sheets[1].cellA1('A2').value, 1048570);
   });
 
+  test('COUNTIF applies criteria across sparse worksheet rows and columns', () {
+    final inputs = SmlWorksheet(name: 'Inputs', sheetId: 1);
+    final output = SmlWorksheet(name: 'Results', sheetId: 2);
+    final book = SmlWorkbook(sheets: [inputs, output]);
+    inputs
+      ..cellA1('A1').value = 0
+      ..cellA1('A2').value = '0'
+      ..cellA1('A3').value = 'oak'
+      ..cellA1('A4').value = false
+      ..cellA1('A7').value = 12
+      ..cellA1('A8').value = '12'
+      ..cellA1('XFD8').value = 'O*K'
+      ..cellA1('A1048576').value = 'OAK';
+    _formula(inputs, 'A5', '""', 999);
+    _formula(inputs, 'A6', '1/0', 999);
+    final examples = <String, (String, Object)>{
+      'A1': ('COUNTIF(Inputs!A:A,"")', 1048568),
+      'A2': ('COUNTIF(Inputs!A:A,"=")', 1048567),
+      'A3': ('COUNTIF(Inputs!A:A,"<>")', 9),
+      'A4': ('COUNTIF(Inputs!A:A,Inputs!B2)', 2),
+      'A5': ('COUNTIF(Inputs!A:A,"<>0")', 1048575),
+      'A6': ('COUNTIF(Inputs!A1:A9,"<>0")', 8),
+      'A7': ('COUNTIF(Inputs!A:A,12)', 2),
+      'A8': ('COUNTIF(Inputs!A:A,"<>12")', 1048575),
+      'A9': ('COUNTIF(Inputs!A:A,"*")', 5),
+      'A10': ('COUNTIF(Inputs!A:XFD,"o?k")', 3),
+      'A11': ('COUNTIF(Inputs!8:8,"o~*k")', 1),
+      'A12': ('COUNTIF(Inputs!A:A,"#DIV/0!")', 1),
+      'A13': ('COUNTIF(Missing!A:A,"")', '#REF!'),
+      'A14': ('SUMIF(Inputs!A:A,12)', 999),
+    };
+    for (final entry in examples.entries) {
+      _formula(output, entry.key, entry.value.$1, 999);
+    }
+    final before = inputs.allCells.length;
+    FormulaDepGraph(
+      book,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 300));
+    for (final entry in examples.entries) {
+      expect(
+        output.cellA1(entry.key).value,
+        entry.value.$2,
+        reason: entry.value.$1,
+      );
+    }
+    expect(inputs.allCells.length, before);
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    reopened.firstSheet.cellA1('A2').value = 'oak';
+    FormulaDepGraph(reopened).recalculate();
+    expect(reopened.sheets[1].cellA1('A4').value, 1);
+    expect(reopened.sheets[1].cellA1('A10').value, 4);
+  });
+
   test('external cell caches recalculate without opening the source', () {
     const x = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const r =

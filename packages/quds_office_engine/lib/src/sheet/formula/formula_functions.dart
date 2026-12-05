@@ -16,6 +16,7 @@ abstract final class FormulaFunctions {
     ..._numericAggregates,
     'COUNTA',
     'COUNTBLANK',
+    'COUNTIF',
   };
 
   /// call API.
@@ -889,13 +890,11 @@ abstract final class FormulaFunctions {
     final value = values.single;
     if (arg case WholeAxisRangeNode(:final range)) {
       if (value is FormulaErrorValue) return value;
-      final area =
-          (range.maxRow - range.minRow + 1) * (range.maxCol - range.minCol + 1);
       // Only occupied cells reduce the range's implicit blank count.
       final occupied = (value as List)
           .where((v) => v != null && v != '')
           .length;
-      return (area - occupied).toDouble();
+      return (range.cellCount - occupied).toDouble();
     }
     if (value is! List && !_isReferenceArgument(arg, ctx)) {
       return ctx.error('#VALUE!');
@@ -1285,7 +1284,11 @@ abstract final class FormulaFunctions {
     if (args.length < 2 || args.length > (countOnly ? 2 : 3)) {
       return invalid;
     }
-    final keys = _conditionalRange(ctx, args[0]);
+    final first = args[0];
+    final wholeAxis = countOnly && first is WholeAxisRangeNode ? first : null;
+    final keys = wholeAxis == null
+        ? _conditionalRange(ctx, first)
+        : _onWorksheet(ctx, wholeAxis.range, wholeAxis.sheetName);
     if (keys is FormulaErrorValue) return keys;
     if (keys is! ({SmlRange range, SmlWorksheet sheet})) return invalid;
     final criterion = args[1].eval(ctx);
@@ -1293,7 +1296,22 @@ abstract final class FormulaFunctions {
     if (criterion is List || criterion is FormulaSpill) {
       return const FormulaErrorValue('#VALUE!', isUnsupported: true);
     }
-    final matches = _compileCriterion(criterion ?? 0);
+    final matches = _compileCriterion(criterion ?? 0, countIf: countOnly);
+    if (wholeAxis != null) {
+      final matchesBlank = matches(null);
+      var count = matchesBlank ? keys.range.cellCount : 0;
+      // Start with an empty range and replace only its stored cells.
+      for (final ref in wholeAxis.storedCells(
+        keys.sheet,
+        () => ctx.budget?.spendRange(1),
+      )) {
+        final value = ctx.valueOf(ref, onSheet: keys.sheet);
+        if (value is FormulaErrorValue && value.isUnsupported) return value;
+        if (matchesBlank) count--;
+        if (matches(value)) count++;
+      }
+      return count.toDouble();
+    }
     final nums = args.length == 3 ? _conditionalRange(ctx, args[2]) : keys;
     if (nums is FormulaErrorValue) return nums;
     if (nums is! ({SmlRange range, SmlWorksheet sheet})) return invalid;
@@ -1455,7 +1473,10 @@ abstract final class FormulaFunctions {
 
   static final _criteriaOperator = RegExp(r'^(<>|>=|<=|=|>|<)');
 
-  static bool Function(Object?) _compileCriterion(Object criterion) {
+  static bool Function(Object?) _compileCriterion(
+    Object criterion, {
+    bool countIf = false,
+  }) {
     var op = '=';
     var text = formulaString(criterion);
     final match = criterion is String
@@ -1482,6 +1503,10 @@ abstract final class FormulaFunctions {
     };
 
     if (number != null && number.isFinite) {
+      if (countIf && op == '<>') {
+        // COUNTIF coerces numeric text for equality, but not for exclusion.
+        return (value) => value is! num || value != number;
+      }
       if (!isEquality) {
         return (value) => value is num && ordered(value.compareTo(number));
       }
@@ -1498,6 +1523,10 @@ abstract final class FormulaFunctions {
       return (value) => (op == '=') == (value == logical);
     }
     if (isEquality) {
+      if (countIf && text.isEmpty && match != null) {
+        // Explicit operators distinguish an unused cell from empty text.
+        return op == '=' ? (value) => value == null : (value) => value != null;
+      }
       final wildcard = _criterionWildcard(lower);
       return (value) {
         final candidate = value is String

@@ -105,6 +105,9 @@ class SmlRange {
   /// maxRow API.
   int get maxRow => start.row > end.row ? start.row : end.row;
 
+  /// Number of cells in this rectangular range, including missing cells.
+  int get cellCount => (maxRow - minRow + 1) * (maxCol - minCol + 1);
+
   /// True when the range is a single cell.
   bool get isSingleCell => start.col == end.col && start.row == end.row;
 
