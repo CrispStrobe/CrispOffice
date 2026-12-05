@@ -1061,6 +1061,116 @@ void main() {
     );
   }
 
+  group('ordinary export of suppressed shared Word borders', () {
+    void check(
+      String label, {
+      bool rtl = false,
+      bool stacked = false,
+      String spelling = 'nil',
+      bool spaced = false,
+      bool separating = false,
+      bool omitted = false,
+      bool visible = false,
+    }) {
+      test(label, () async {
+        final off = stacked
+            ? WmlCellEdge.bottom
+            : rtl
+            ? WmlCellEdge.left
+            : WmlCellEdge.right;
+        final on = stacked
+            ? WmlCellEdge.top
+            : rtl
+            ? WmlCellEdge.right
+            : WmlCellEdge.left;
+        final disabled = WmlTableCell(
+          borderBottom: off == WmlCellEdge.bottom ? false : null,
+          borderLeft: off == WmlCellEdge.left ? false : null,
+          borderRight: off == WmlCellEdge.right ? false : null,
+          borders: {
+            if (spelling.isNotEmpty) off: WmlCellBorder(style: spelling),
+          },
+          blocks: [
+            WmlParagraph(inlines: [WmlRun(text: 'Disabled')]),
+          ],
+        );
+        const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 3);
+        final competing = WmlTableCell(
+          borderTop: on == WmlCellEdge.top ? true : null,
+          borderLeft: on == WmlCellEdge.left ? true : null,
+          borderRight: on == WmlCellEdge.right ? true : null,
+          borders: {on: red},
+          blocks: [
+            WmlParagraph(inlines: [WmlRun(text: 'Competing')]),
+          ],
+        );
+        final table = WmlTable(
+          grid: stacked && !omitted ? [110] : [110, 110],
+          properties: WmlTableProps(
+            rightToLeft: rtl,
+            separateCellBorders: separating,
+            borders: false,
+          ),
+          rows: [
+            WmlTableRow(
+              cells: [disabled, if (!stacked) competing],
+              cellSpacingTwips: spaced ? 60 : null,
+            ),
+            if (stacked)
+              WmlTableRow(cells: [competing], gridBefore: omitted ? 1 : 0),
+          ],
+        );
+        final document = WmlDocument(
+          sections: [
+            WmlSection(blocks: [table]),
+          ],
+        );
+        final bytes = OdtDocumentWriter.writeBytes(document);
+        final xml = OpcPackage.openBytes(
+          bytes,
+        ).getPart('/content.xml')!.readText();
+        expect(
+          xml.contains('fo:border-${on.name}="3.000pt solid #FF0000"'),
+          visible,
+        );
+        if (!visible) expect(xml, contains('fo:border-${on.name}="none"'));
+        final reopened = await OdtDocumentReader.readBytes(bytes);
+        final restored = _tables(reopened).single;
+        final saved = restored.rows.last.cells.last;
+        final restoredStroke = switch (on) {
+          WmlCellEdge.top => saved.borderTop,
+          WmlCellEdge.right => saved.borderRight,
+          WmlCellEdge.bottom => saved.borderBottom,
+          WmlCellEdge.left => saved.borderLeft,
+        };
+        expect(restoredStroke ?? restored.properties.borders, visible);
+        if (visible) {
+          expect(
+            saved.borders[on]?.color ?? restored.properties.borderColor,
+            'FF0000',
+          );
+        } else {
+          expect(saved.borders[on]?.style, 'none');
+        }
+        expect(competing.borders[on], same(red));
+      });
+    }
+
+    check('left-to-right nil');
+    check('right-to-left nil', rtl: true);
+    check('stacked nil', stacked: true);
+    check('an explicitly disabled edge', spelling: '');
+    check('none admits the other stroke', spelling: 'none', visible: true);
+    check('row spacing keeps distinct edges', spaced: true, visible: true);
+    check('separating keeps distinct edges', separating: true, visible: true);
+    check(
+      'different grid columns do not share an edge',
+      stacked: true,
+      omitted: true,
+      visible: true,
+    );
+  });
+
   test('ordinary export keeps the grid behind individual overrides', () async {
     final inherited = WmlTableCell();
     final overridden = WmlTableCell(

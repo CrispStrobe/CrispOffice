@@ -2171,6 +2171,8 @@ final class _OdtTableBorderStyles {
       (row) => WordTable.cellSpacingTwips(table, row: row) != 0,
     );
     final projectConditional = !editable && borderCascade.active;
+    final projectSuppression = !editable && !props.separateCellBorders;
+    final suppressed = <WmlTableCell, int>{};
     final continuationStyles =
         <WmlTableCell, Map<WmlCellEdge, WmlCellBorder>>{};
     final terminalStyle = <WmlTableCell, WmlCellBorder>{};
@@ -2212,6 +2214,15 @@ final class _OdtTableBorderStyles {
           styled = {...styled, WmlCellEdge.bottom: bottom};
         }
         var sides = cellSides(cell, defaults, styled);
+        if (projectSuppression && owner == null && placement.rows == 1) {
+          var mask = 0;
+          for (final (index, edge) in OdtTableBorder.edges.indexed) {
+            if (sides[index] != _off) continue;
+            final border = styled[edge] ?? cell.borders[edge];
+            if (border?.style != 'none') mask |= 1 << index;
+          }
+          if (mask != 0) suppressed[cell] = mask;
+        }
         final terminalEdge = owner == null ? placement.rows == 1 : terminal;
         List<WordTableBorderSection> sections(bool top) {
           if (placement.columns < 2 || (top ? owner != null : !terminalEdge)) {
@@ -2347,12 +2358,73 @@ final class _OdtTableBorderStyles {
         if (sides.any((side) => side != null)) styles[cell] = sides;
       }
     }
+    if (suppressed.isNotEmpty) {
+      _projectSuppressedBorders(table, placements, suppressed);
+    }
     model = props.separateCellBorders || spaced
         ? 'separating'
         : visible
         ? 'collapsing'
         : null;
     collapseUnspacedRows = spaced && !props.separateCellBorders;
+  }
+
+  // ODF collapses competing strokes by width. Project a suppressed Word
+  // boundary to both sides when the adjacent edges cover the same interval.
+  void _projectSuppressedBorders(
+    WmlTable table,
+    _OdtTableCells placements,
+    Map<WmlTableCell, int> suppressed,
+  ) {
+    final rtl = table.properties.rightToLeft;
+    final leading = rtl ? 1 : 3;
+    final trailing = rtl ? 3 : 1;
+
+    void hideOpposing(
+      WmlTableCell first,
+      int side,
+      WmlTableCell second,
+      int opposing,
+    ) {
+      if (((suppressed[first] ?? 0) & (1 << side)) == 0) return;
+      final sides = styles[second];
+      if (sides == null || sides[opposing] == null || sides[opposing] == _off) {
+        return;
+      }
+      styles[second] = List.of(sides)..[opposing] = _off;
+    }
+
+    var previous = <(BigInt, int), WmlTableCell>{};
+    for (final (rowIndex, row) in placements.rows.indexed) {
+      final sourceRow = table.rows[rowIndex];
+      final next = <(BigInt, int), WmlTableCell>{};
+      if (WordTable.cellSpacingTwips(table, row: sourceRow) == 0) {
+        var column = BigInt.from(WordTable.omittedBefore(sourceRow));
+        WmlTableCell? preceding;
+        for (final placement in row) {
+          final cell = placement.cell;
+          if (!placement.covered && placement.rows == 1) {
+            if (preceding != null) {
+              hideOpposing(preceding, trailing, cell, leading);
+              hideOpposing(cell, leading, preceding, trailing);
+            }
+            if (!coveredRuns.containsKey(cell)) {
+              final interval = (column, placement.columns);
+              if (previous[interval] case final above?) {
+                hideOpposing(above, 2, cell, 0);
+                hideOpposing(cell, 0, above, 2);
+              }
+              next[interval] = cell;
+            }
+            preceding = cell;
+          } else {
+            preceding = null;
+          }
+          column += BigInt.from(placement.columns);
+        }
+      }
+      previous = next;
+    }
   }
 
   static const _OdtBorderAttribute _off = (border: 'none', lineWidths: null);
