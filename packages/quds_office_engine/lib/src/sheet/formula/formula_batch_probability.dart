@@ -498,6 +498,10 @@ abstract final class _BatchProbability {
   // Error of the leading Stirling approximation of log Gamma(x). Move small
   // x up to the asymptotic region, then subtract the recurrence correction.
   static double _stirlingError(double x) {
+    // Recurrence below half avoids a poorly converging series as x nears zero.
+    if (x < 0.5) {
+      return _stirlingError(x + 1) + (x + 0.5) * (_log1p(x) - math.log(x)) - 1;
+    }
     var z = x;
     var adjustment = 0.0;
     while (z < 12) {
