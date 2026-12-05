@@ -376,6 +376,9 @@ abstract final class OdtDocumentWriter {
         w.writeAttribute('style:name', name);
         if (usage != null) w.writeAttribute('style:page-usage', usage);
         w.writeStartElement('page-layout-properties', prefix: 'style');
+        if (page.isLandscape) {
+          w.writeAttribute('style:print-orientation', 'landscape');
+        }
         w.writeAttribute('fo:page-width', '${page.width.toStringAsFixed(2)}pt');
         w.writeAttribute(
           'fo:page-height',

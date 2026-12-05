@@ -122,72 +122,85 @@ WmlDocument _twoColumns(WmlDocument document) {
 }
 
 void main() {
-  test('a split row continues in the next column with a repeated heading', () {
-    final original = _twoColumns(_fixture(merge: true));
-    final docx = WordSerializer().writeBytes(original);
-    for (final document in [original, WordDeserializer().readBytes(docx)]) {
-      final section = document.sections.single;
-      final layout = WordLayoutEngine(font: null).layout(document);
-      final page = layout.pages.single;
+  test(
+    'a split row continues in the next column with a repeated heading',
+    () async {
+      final original = _twoColumns(_fixture(merge: true));
+      final docx = WordSerializer().writeBytes(original);
+      final odt = OdtDocumentWriter.writeBytes(original);
       expect(
-        page.frames.where((box) => box.kind == LaidOutBoxKind.columnSep),
-        hasLength(1),
+        OpcPackage.openBytes(odt).getPart('/styles.xml')!.readText(),
+        contains('style:print-orientation="landscape"'),
       );
-      final boundary = section.columnOriginX(1);
-      final source = _body(document);
-      final lines = page.lines.where(
-        (line) => identical(line.sourceParagraph, source),
-      );
-      expect(lines.map((line) => line.text), _allLines);
-      expect(
-        lines.where((line) => line.x < boundary).map((line) => line.text),
-        _allLines.take(3),
-      );
-      expect(
-        lines.where((line) => line.x >= boundary).map((line) => line.text),
-        _allLines.skip(3),
-      );
-      final repeated = page.lines.where((line) => line.isRepeatedTableHeader);
-      expect(repeated.map((line) => line.text), ['Invoice', 'Units']);
-      expect(repeated.every((line) => line.x >= boundary), isTrue);
-      final merged = page.frames.where(
-        (box) =>
-            identical(box.table, _table(document)) &&
-            box.kind == LaidOutBoxKind.tableCell &&
-            box.tableRow == 2 &&
-            box.tableCol == 0,
-      );
-      expect(merged.map((box) => box.x), [section.columnOriginX(0), boundary]);
-      expect(page.lines.last.text, 'InvoiceAfter');
-      expect(page.lines.last.x, greaterThanOrEqualTo(boundary));
-    }
-    if (Platform.environment['CRISP_WRITER_COLUMN_ROW_FIXTURE']
-        case final prefix?) {
-      final font = SfntFont.parse(
+      for (final document in [
+        original,
+        WordDeserializer().readBytes(docx),
+        await OdtDocumentReader.readBytes(odt),
+      ]) {
+        final section = document.sections.single;
+        final layout = WordLayoutEngine(font: null).layout(document);
+        final page = layout.pages.single;
+        expect(
+          page.frames.where((box) => box.kind == LaidOutBoxKind.columnSep),
+          hasLength(section.columnSep ? 1 : 0),
+        );
+        final boundary = section.columnOriginX(1);
+        final source = _body(document);
+        final lines = page.lines.where(
+          (line) => identical(line.sourceParagraph, source),
+        );
+        expect(lines.map((line) => line.text), _allLines);
+        expect(
+          lines.where((line) => line.x < boundary).map((line) => line.text),
+          _allLines.take(3),
+        );
+        expect(
+          lines.where((line) => line.x >= boundary).map((line) => line.text),
+          _allLines.skip(3),
+        );
+        final repeated = page.lines.where((line) => line.isRepeatedTableHeader);
+        expect(repeated.map((line) => line.text), ['Invoice', 'Units']);
+        expect(repeated.every((line) => line.x >= boundary), isTrue);
+        final merged = page.frames.where(
+          (box) =>
+              identical(box.table, _table(document)) &&
+              box.kind == LaidOutBoxKind.tableCell &&
+              box.tableRow == 2 &&
+              box.tableCol == 0,
+        );
+        expect(merged.map((box) => box.x), [
+          section.columnOriginX(0),
+          boundary,
+        ]);
+        expect(page.lines.last.text, 'InvoiceAfter');
+        expect(page.lines.last.x, greaterThanOrEqualTo(boundary));
+      }
+      if (Platform.environment['CRISP_WRITER_COLUMN_ROW_FIXTURE']
+          case final prefix?) {
+        final font = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
         File(
-          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-        ).readAsBytesSync(),
-      );
-      File(
-        '$prefix-crisp.pdf',
-      ).writeAsBytesSync(OfficePdfExport.word(original, font: font));
-      File('$prefix.docx').writeAsBytesSync(docx);
-      File(
-        '$prefix.odt',
-      ).writeAsBytesSync(OdtDocumentWriter.writeBytes(original));
-      final control = _twoColumns(_fixture());
-      (_body(control).inlines.single as WmlRun).text = _allLines.join('\n');
-      File(
-        '$prefix-control.docx',
-      ).writeAsBytesSync(WordSerializer().writeBytes(control));
-      File(
-        '$prefix-control.odt',
-      ).writeAsBytesSync(OdtDocumentWriter.writeBytes(control));
-      File(
-        '$prefix-control-crisp.pdf',
-      ).writeAsBytesSync(OfficePdfExport.word(control, font: font));
-    }
-  });
+          '$prefix-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(original, font: font));
+        File('$prefix.docx').writeAsBytesSync(docx);
+        File('$prefix.odt').writeAsBytesSync(odt);
+        final control = _twoColumns(_fixture());
+        (_body(control).inlines.single as WmlRun).text = _allLines.join('\n');
+        File(
+          '$prefix-control.docx',
+        ).writeAsBytesSync(WordSerializer().writeBytes(control));
+        File(
+          '$prefix-control.odt',
+        ).writeAsBytesSync(OdtDocumentWriter.writeBytes(control));
+        File(
+          '$prefix-control-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(control, font: font));
+      }
+    },
+  );
 
   test('a late row footnote reserves room under both columns', () {
     final document = _twoColumns(_fixture(note: true));
