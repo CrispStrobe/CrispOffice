@@ -361,6 +361,220 @@ void main() {
     );
   });
 
+  group('style cell margin overrides', () {
+    String override(String region, String edges) {
+      final properties = '<w:tcPr><w:tcMar>$edges</w:tcMar></w:tcPr>';
+      return region == 'base'
+          ? properties
+          : '<w:tblStylePr w:type="$region">$properties</w:tblStylePr>';
+    }
+
+    String edge(String name, int twips) =>
+        '<w:$name w:w="$twips" w:type="dxa"/>';
+
+    test(
+      'row-wide styles cascade by region, direction, and direct formatting',
+      () async {
+        final parent = _style(
+          'Parent',
+          properties: _margins('80'),
+          extra:
+              override('base', edge('bottom', 100)) +
+              override('firstCol', edge('left', 240) + edge('top', 100)) +
+              override('firstRow', edge('top', 120) + edge('bottom', 0)) +
+              override('band1Horz', edge('end', 160)) +
+              override('band2Horz', edge('end', 180)),
+        );
+        final child = _style(
+          'Child',
+          basedOn: '<w:basedOn w:val="Parent"/>',
+          extra:
+              override('firstRow', edge('top', 160)) +
+              override('nwCell', edge('start', 320)) +
+              override('wholeTable', edge('bottom', 1000)),
+        );
+        final package = _package(
+          '<w:tblStyle w:val="Child"/><w:tblLook w:firstColumn="1" w:firstRow="1" '
+          'w:noHBand="0" w:noVBand="1"/>',
+          styles: '$parent$child',
+        );
+        final part = package.getPart('/word/document.xml')!;
+        final xml = part.readText();
+        const cell = '<w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc>';
+        final direct = cell.replaceFirst(
+          '<w:tc>',
+          '<w:tc><w:tcPr><w:tcMar>${edge('top', 0)}</w:tcMar></w:tcPr>',
+        );
+        part.writeText(
+          xml
+              .replaceFirst(
+                '<w:gridCol w:w="2400"/>',
+                '<w:gridCol w:w="2400"/>' * 2,
+              )
+              .replaceFirst(
+                '<w:tr>$cell</w:tr>',
+                '<w:tr>$direct$cell</w:tr>'
+                    '<w:tr><w:tblPrEx><w:tblCellMar>${edge('top', 200)}'
+                    '</w:tblCellMar></w:tblPrEx>$cell$cell</w:tr>'
+                    '<w:tr>$cell$cell</w:tr>',
+              ),
+        );
+        var document = WordDeserializer().read(package);
+        final styles = _stylesXml(document);
+
+        List<(double, double, double, double)> rowInsets(WmlDocument doc) {
+          final table = _table(doc);
+          final padding = WordTableRowInsets(table);
+          return List.generate(table.rows.length, (index) {
+            final i = padding.at(index);
+            return (i.left, i.top, i.right, i.bottom);
+          });
+        }
+
+        const expected = [
+          (16.0, 8.0, 4.0, 0.0),
+          (12.0, 10.0, 8.0, 5.0),
+          (12.0, 5.0, 9.0, 5.0),
+        ];
+        expect(rowInsets(document), expected);
+        final table = _table(document);
+        expect(
+          WordTable.contentFitGrid(
+            table,
+            contentWidth: 400,
+            measureBlock: (_) => 80,
+          ),
+          [101, 101],
+        );
+
+        List<double> topPadding(WmlDocument doc) {
+          final page = WordLayoutEngine(font: null).layout(doc).pages.single;
+          return [
+            for (final (index, frame) in page.frames.indexed)
+              page.lines[index].y - frame.y,
+          ];
+        }
+
+        expect(topPadding(document), [0, 8, 10, 10, 5, 5]);
+        final odt = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        );
+        expect(topPadding(odt), [0, 8, 10, 10, 5, 5]);
+        for (var cycle = 0; cycle < 3; cycle++) {
+          document = _reopen(document);
+          expect(_stylesXml(document), styles);
+          expect(rowInsets(document), expected);
+          expect(topPadding(document), [0, 8, 10, 10, 5, 5]);
+        }
+
+        final changed = _table(document).properties;
+        changed.rightToLeft = true;
+        // The first logical column is now physically right, so nwCell is inactive.
+        expect(rowInsets(document), [
+          (4.0, 8.0, 12.0, 0.0),
+          (8.0, 10.0, 12.0, 5.0),
+          (9.0, 5.0, 12.0, 5.0),
+        ]);
+        changed.styleLook = const WmlTableStyleLook(
+          firstRow: false,
+          firstColumn: false,
+          lastRow: false,
+          lastColumn: false,
+          bandedRows: true,
+          bandedColumns: false,
+        );
+        expect(rowInsets(_reopen(document)), [
+          (8.0, 4.0, 4.0, 5.0),
+          (9.0, 10.0, 4.0, 5.0),
+          (8.0, 4.0, 4.0, 5.0),
+        ]);
+      },
+    );
+
+    test(
+      'an implicit style updates when a different named style is applied',
+      () {
+        final document = _import(
+          '<w:tblLook w:firstRow="1"/>',
+          styles:
+              _style(
+                'Default',
+                properties: _margins('80'),
+                extra: override('firstRow', edge('top', 100)),
+                isDefault: true,
+              ) +
+              _style(
+                'Replacement',
+                extra: override('firstRow', edge('top', 240)),
+              ),
+        );
+        final table = _table(document);
+        expect(WordTableRowInsets(table).at(0).top, 5);
+        final reader = WordDeserializer();
+        final style = reader
+            .documentTableStyles(document)
+            .singleWhere((style) => style.id == 'Replacement');
+        reader.setDocumentTableStyle(table, style, document: document);
+        expect(WordTableRowInsets(table).at(0).top, 12);
+        expect(WordTableRowInsets(_table(_reopen(document))).at(0).top, 12);
+      },
+    );
+
+    test('a tall banded row keeps its original style when paginated', () {
+      WmlDocument fixture({required bool flattened}) {
+        final package = _package(
+          '<w:tblStyle w:val="Probe"/><w:tblLook w:firstRow="1" w:noHBand="0"/>',
+          styles: _style(
+            'Probe',
+            properties: _margins('80'),
+            extra: flattened
+                ? ''
+                : override('firstRow', edge('start', 520)) +
+                      override('band1Horz', edge('start', 340)),
+          ),
+        );
+        final part = package.getPart('/word/document.xml')!;
+        final xml = part.readText();
+        final row = xml.substring(
+          xml.indexOf('<w:tr>'),
+          xml.indexOf('</w:tbl>'),
+        );
+        String directRow(int width) => flattened
+            ? '<w:tblPrEx><w:tblCellMar>${edge('left', width)}</w:tblCellMar></w:tblPrEx>'
+            : '';
+        final header = row.replaceFirst('<w:tr>', '<w:tr>${directRow(520)}');
+        final body = row
+            .replaceFirst('<w:tr>', '<w:tr>${directRow(340)}')
+            .replaceFirst(
+              '>Cell<',
+              '>${List.filled(260, 'continuation').join(' ')}<',
+            );
+        part.writeText(xml.replaceFirst(row, '$header$body'));
+        final document = WordDeserializer().read(package);
+        document.sections.single
+          ..pageSize = const WmlPageSize(width: 310, height: 190)
+          ..margins = const WmlPageMargins(
+            top: 24,
+            bottom: 24,
+            left: 24,
+            right: 24,
+            header: 0,
+            footer: 0,
+          );
+        return document;
+      }
+
+      List<List<(double, double, double)>> position(WmlDocument doc) => [
+        for (final page in WordLayoutEngine(font: null).layout(doc).pages)
+          [for (final line in page.lines) (line.boxX, line.y, line.boxWidth)],
+      ];
+      final styled = position(fixture(flattened: false));
+      final flattened = position(fixture(flattened: true));
+      expect(styled.length, greaterThan(2));
+      expect(styled, flattened);
+    });
+  });
+
   group('table style margin inheritance', () {
     final parent = _style('Parent', properties: _margins('120'));
     final child = _style('Child', basedOn: '<w:basedOn w:val="Parent"/>');

@@ -106,6 +106,32 @@ abstract final class WordTablePropertyIo {
     },
   );
 
+  /// Cell property margins use Word's logical edges. A nil edge inherits.
+  static Map<String, double> readCellMarginOverrides(XmlElement margin) {
+    double? side(String name, [String? legacy]) {
+      final child =
+          margin.firstChild(name, namespaceUri: OfficeNamespaces.w) ??
+          (legacy == null
+              ? null
+              : margin.firstChild(legacy, namespaceUri: OfficeNamespaces.w));
+      if (child == null) return null;
+      final type = child.getAttribute('type', namespaceUri: OfficeNamespaces.w);
+      final width = int.tryParse(
+        child.getAttribute('w', namespaceUri: OfficeNamespaces.w) ?? '',
+      );
+      return (type == null || type == 'dxa') && width != null && width >= 0
+          ? twipsToPoints(width)
+          : null;
+    }
+
+    return {
+      if (side('start', 'left') case final start?) 'start': start,
+      if (side('top') case final top?) 'top': top,
+      if (side('end', 'right') case final end?) 'end': end,
+      if (side('bottom') case final bottom?) 'bottom': bottom,
+    };
+  }
+
   static void writeCellSpacing(XmlWriter writer, int twips) {
     RangeError.checkValueInInterval(twips, 0, 32767, 'cellSpacingTwips');
     writer.writeEmptyElement(

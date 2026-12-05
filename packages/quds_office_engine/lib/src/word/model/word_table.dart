@@ -13,6 +13,85 @@ part 'word_table_cell_split.dart';
 /// Enum WordTableAutoFit.
 enum WordTableAutoFit { contents, window, fixed }
 
+/// Resolves cell padding shared by each row before direct cell overrides.
+class WordTableRowInsets {
+  WordTableRowInsets(this.table, {WmlTableCellInsets? defaults})
+    : _defaults = defaults ?? table.properties.cellInsets;
+
+  final WmlTable table;
+  final WmlTableCellInsets _defaults;
+  late final int _columns = WordTable.columnCount(table, includeOmitted: true);
+  late final bool _usesColumns = table.properties.styleCellMargins.keys.any(
+    (region) => const {
+      'band1Vert',
+      'band2Vert',
+      'firstCol',
+      'lastCol',
+      'nwCell',
+      'neCell',
+      'swCell',
+      'seCell',
+    }.contains(region),
+  );
+
+  WmlTableCellInsets at(int rowIndex) {
+    final row = table.rows[rowIndex];
+    final rtl = table.properties.rightToLeft;
+    final margins = table.properties.styleCellMargins;
+    if (margins.isEmpty) {
+      return row.resolveCellInsets(_defaults, rightToLeft: rtl);
+    }
+
+    final regions = <String>{};
+    if (margins.length > 1 || !margins.containsKey('base')) {
+      var column = WordTable.omittedBefore(row);
+      for (final cell in row.cells) {
+        final span = WordTable.spanOf(cell);
+        regions.addAll(
+          WordTable.styleRegions(
+            table,
+            rowIndex,
+            column,
+            span,
+            _usesColumns ? _columns : column + span,
+          ),
+        );
+        // Row-only conditions are the same for every cell.
+        if (!_usesColumns) break;
+        column += span;
+      }
+    }
+    const precedence = [
+      'band1Horz',
+      'band2Horz',
+      'band1Vert',
+      'band2Vert',
+      'firstCol',
+      'lastCol',
+      'firstRow',
+      'lastRow',
+      'nwCell',
+      'neCell',
+      'swCell',
+      'seCell',
+    ];
+    final edges = {
+      ...?margins['base'],
+      for (final region in precedence)
+        if (regions.contains(region)) ...?margins[region],
+    };
+    final inherited = edges.isEmpty
+        ? _defaults
+        : WmlTableCellInsets(
+            left: edges[rtl ? 'end' : 'start'] ?? _defaults.left,
+            top: edges['top'] ?? _defaults.top,
+            right: edges[rtl ? 'start' : 'end'] ?? _defaults.right,
+            bottom: edges['bottom'] ?? _defaults.bottom,
+          );
+    return row.resolveCellInsets(inherited, rightToLeft: rtl);
+  }
+}
+
 /// Locate and mutate Word tables (insert / delete rows and columns).
 abstract final class WordTable {
   /// Effective native spacing after applying the row, table and style settings.
@@ -986,19 +1065,22 @@ abstract final class WordTable {
     final preferred = List<double>.filled(columns, 36);
     final spans =
         <({int start, int count, double minimum, double preferred})>[];
-    for (final row in table.rows) {
+    final rowInsets = WordTableRowInsets(table);
+    for (final (rowIndex, row) in table.rows.indexed) {
       var column = 0;
       final spacing = twipsToPoints(
         cellSpacingTwips(table, row: row).clamp(0, 32767),
       );
-      final rowInsets = row.resolveCellInsets(
-        table.properties.cellInsets,
-        rightToLeft: table.properties.rightToLeft,
-      );
+      final insets = rowInsets.at(rowIndex);
       for (final (index, cell) in row.cells.indexed) {
         final count = spanOf(cell);
         final horizontalInsets =
-            cell.resolveInsets(rowInsets).horizontal +
+            cell
+                .resolveInsets(
+                  insets,
+                  rightToLeft: table.properties.rightToLeft,
+                )
+                .horizontal +
             spacing *
                 (2 +
                     (index == 0 ? 1 : 0) +

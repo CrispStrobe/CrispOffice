@@ -72,12 +72,7 @@ _CellSplitGrid? _cellSplitGrid(
   }
   target.add(former[end]);
   if (sourceCell.padding == null) {
-    final padding = sourceRow
-        .resolveCellInsets(
-          table.properties.cellInsets,
-          rightToLeft: table.properties.rightToLeft,
-        )
-        .horizontal;
+    final padding = WordTableRowInsets(table).at(row).horizontal;
     for (var index = 1; index < target.length; index++) {
       if (target[index] - target[index - 1] <= padding) return null;
     }

@@ -1274,6 +1274,7 @@ class WordLayoutEngine {
     WmlTable table,
     List<_TallCellContent> cells,
     _TableSpacing spacing,
+    WmlTableCellInsets rowInsets,
     WordTableBorderCascade borderCascade,
     int sourceRow,
   })?
@@ -4325,6 +4326,9 @@ class WordLayoutEngine {
         ? _captureTallCells
         : null;
     final rowBorderCascade = capture?.borderCascade ?? borderCascade;
+    final rowPadding = WordTableRowInsets(table, defaults: insets);
+    WmlTableCellInsets rowInsetsOf(int index) =>
+        capture?.rowInsets ?? rowPadding.at(index);
     Map<WmlCellEdge, WmlCellBorder> styleEdges(int row, int col) =>
         rowBorderCascade.at(capture?.sourceRow ?? row, col);
     _TableSpacing spacingOf(int index) {
@@ -4362,7 +4366,7 @@ class WordLayoutEngine {
         cols,
         section,
         nextBlock: List<int>.filled(row.cells.length, 0),
-        insets: row.resolveCellInsets(insets, rightToLeft: rtl),
+        insets: rowInsetsOf(index),
         rightToLeft: rtl,
         adaptPadding: adaptPadding,
         spacing: spacingOf(index),
@@ -4449,7 +4453,7 @@ class WordLayoutEngine {
         headerLines = current.sublist(headerLineStart);
         headerFrames = currentFrames.sublist(headerFrameStart);
       }
-      final rowInsets = row.resolveCellInsets(insets, rightToLeft: rtl);
+      final rowInsets = rowInsetsOf(rowIndex);
       final rowBlocks = [
         for (final cell in row.cells)
           WordTree.visibleBlocks(cell.blocks).toList(),
@@ -4492,6 +4496,7 @@ class WordLayoutEngine {
           flow?.sectionIndex ?? 0,
           availableWidth: availableWidth,
           spacing: spacing,
+          rowInsets: rowInsets,
           borderCascade: borderCascade,
           repeatHeader: repeatHeader,
         );

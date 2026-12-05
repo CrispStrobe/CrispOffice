@@ -1546,9 +1546,9 @@ abstract final class OdtDocumentWriter {
       );
     }
     final cells = _OdtTableCells(table);
-    final inheritedInsets = table.properties.cellInsets;
+    final rowPadding = WordTableRowInsets(table);
     if (layout.zotero != null) {
-      _validateEditableTablePadding(table, cells, inheritedInsets);
+      _validateEditableTablePadding(table, cells, rowPadding);
     }
     final borders = _OdtTableBorderStyles(
       table,
@@ -1627,10 +1627,7 @@ abstract final class OdtDocumentWriter {
     );
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
-      final rowInsets = row.resolveCellInsets(
-        inheritedInsets,
-        rightToLeft: table.properties.rightToLeft,
-      );
+      final rowInsets = rowPadding.at(rowIndex);
       w.writeStartElement('table-row', prefix: 'table');
       if (layout.rowStyle(row) case final style?) {
         w.writeAttribute('table:style-name', style);
@@ -1683,10 +1680,7 @@ abstract final class OdtDocumentWriter {
                 rightToLeft: table.properties.rightToLeft,
               )
             : owner.cell.resolveInsets(
-                table.rows[owner.row].resolveCellInsets(
-                  inheritedInsets,
-                  rightToLeft: table.properties.rightToLeft,
-                ),
+                rowPadding.at(owner.row),
                 rightToLeft: table.properties.rightToLeft,
               );
         if (layout.cellStyle(
@@ -1765,7 +1759,7 @@ abstract final class OdtDocumentWriter {
   static void _validateEditableTablePadding(
     WmlTable table,
     _OdtTableCells cells,
-    WmlTableCellInsets inherited,
+    WordTableRowInsets rowPadding,
   ) {
     // Check the geometry a reader receives, including two-decimal rounding.
     // A small positive native content width must not become zero on export.
@@ -1793,10 +1787,7 @@ abstract final class OdtDocumentWriter {
         : offsets.last + (column - explicitColumns) * BigInt.from(12000);
     for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++) {
       final row = table.rows[rowIndex];
-      final rowInsets = row.resolveCellInsets(
-        inherited,
-        rightToLeft: table.properties.rightToLeft,
-      );
+      final rowInsets = rowPadding.at(rowIndex);
       var column = BigInt.from(row.gridBefore > 0 ? row.gridBefore : 0);
       for (final placement in cells.rows[rowIndex]) {
         final end = column + BigInt.from(placement.columns);
