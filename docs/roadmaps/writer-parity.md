@@ -188,8 +188,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   Ordinary ODT retains omitted slots via validated row metadata. The joined
   table can be split and rejoined. Other grid-addressed edits retain their
   existing limits for tables with omitted cells. Refinement protects active
-  AutoFit to Contents and table formulas. Unequal joins also require stable
-  absolute widths that fit the text column and compatible cell spacing.
+  AutoFit to Contents and table formulas. Absolute-width joins require both
+  tables to fit the text column when their widths differ. Percentage-width
+  tables share a proportional grid and use the larger percentage for the
+  joined table. Each source row keeps its relative position and width when
+  the page or text column changes size. The join requires compatible cell
+  spacing and a common sizing mode.
 - **Split Table** offers a copied heading, a blank heading with source cell
   formatting, a plain blank heading, or no added heading. It uses the
   contiguous repeating header rows when present, or the first source row.

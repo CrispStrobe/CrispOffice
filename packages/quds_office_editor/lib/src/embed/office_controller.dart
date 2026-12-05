@@ -3310,7 +3310,10 @@ class WordEditorController extends OfficeController {
     final joined = WmlTable(
       grid: List.of(plan.grid),
       rows: [...upper.rows, ...lower.rows],
-      properties: upper.properties.copy(),
+      properties: upper.properties.copy()
+        ..preferredWidthPercent =
+            plan.preferredWidthPercent ??
+            upper.properties.preferredWidthPercent,
     );
     final paragraphs = WordTree.paragraphs([joined]);
     final first = paragraphs.firstOrNull;
