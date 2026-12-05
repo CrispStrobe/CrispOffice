@@ -224,6 +224,13 @@ class FormulaContext {
   Iterable<SmlCellRef> storedCellsIn(SmlWorksheet sheet, SmlRange range) =>
       scanStoredCells(sheet, range, () => budget?.spendRange(1));
 
+  /// Reads stored references in the same row-major order as a dense range.
+  List<SmlCellRef> storedCellsInRowOrder(SmlWorksheet sheet, SmlRange range) =>
+      storedCellsIn(sheet, range).toList()..sort((a, b) {
+        final rowOrder = a.row.compareTo(b.row);
+        return rowOrder == 0 ? a.col.compareTo(b.col) : rowOrder;
+      });
+
   /// Shares sparse traversal with callers that maintain their own work budget.
   static Iterable<SmlCellRef> scanStoredCells(
     SmlWorksheet sheet,
@@ -487,11 +494,7 @@ class WholeAxisRangeNode extends FormulaNode {
   Object sparseValues(FormulaContext ctx, {required bool numericOnly}) {
     final sheet = target(ctx.workbook, ctx.sheet);
     if (sheet == null) return ctx.error('#REF!');
-    final refs = ctx.storedCellsIn(sheet, range).toList()
-      ..sort((a, b) {
-        final rowOrder = a.row.compareTo(b.row);
-        return rowOrder == 0 ? a.col.compareTo(b.col) : rowOrder;
-      });
+    final refs = ctx.storedCellsInRowOrder(sheet, range);
     return [
       for (final ref in refs)
         if (ctx.valueOf(ref, onSheet: sheet) case final value?

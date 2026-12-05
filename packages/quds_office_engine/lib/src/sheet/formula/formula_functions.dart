@@ -12,23 +12,35 @@ import 'formula_eval.dart';
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
   static const _numericAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT'};
-  static const _sparseAggregates = {
-    ..._numericAggregates,
-    'COUNTA',
-    'COUNTBLANK',
+  static const _sparseConditionalAggregates = {
     'COUNTIF',
     'COUNTIFS',
     'SUMIF',
+    'SUMIFS',
     'AVERAGEIF',
   };
+  static const _sparseAggregates = {
+    ..._numericAggregates,
+    ..._sparseConditionalAggregates,
+    'COUNTA',
+    'COUNTBLANK',
+  };
+
+  /// Whether this argument names a range in a conditional aggregate.
+  static bool conditionalRangeArgument(String function, int index) =>
+      function == 'SUMIFS' ? index == 0 || index.isOdd : index.isEven;
 
   /// Whether the conditional evaluator reads ranges through the sparse resolver.
   static bool conditionalUsesSparseRanges(
     String function,
     List<FormulaNode> args,
   ) =>
-      const {'COUNTIF', 'COUNTIFS', 'SUMIF', 'AVERAGEIF'}.contains(function) &&
-      args.indexed.any((arg) => arg.$1.isEven && arg.$2 is WholeAxisRangeNode);
+      _sparseConditionalAggregates.contains(function) &&
+      args.indexed.any(
+        (arg) =>
+            conditionalRangeArgument(function, arg.$1) &&
+            arg.$2 is WholeAxisRangeNode,
+      );
 
   /// call API.
   static Object? call(String name, List<FormulaNode> args, FormulaContext ctx) {
@@ -93,7 +105,7 @@ abstract final class FormulaFunctions {
       return fallback ? (args.length > 1 ? args[1].eval(ctx) : 0) : value;
     }
     if (n == 'SUMIFS' || n == 'COUNTIFS') {
-      return _conditionalAggregate(ctx, args, sum: n == 'SUMIFS');
+      return _conditionalAggregate(ctx, args, operation: n);
     }
     if (n == 'SUMIF' || n == 'COUNTIF' || n == 'AVERAGEIF') {
       return _conditionalSingle(ctx, args, operation: n);
@@ -1338,10 +1350,7 @@ abstract final class FormulaFunctions {
     );
     // An absent operand can neither add to a sum nor count in an average.
     final refs = sparse
-        ? (ctx.storedCellsIn(nums.sheet, targets).toList()..sort((a, b) {
-            final byRow = a.row.compareTo(b.row);
-            return byRow == 0 ? a.col.compareTo(b.col) : byRow;
-          }))
+        ? ctx.storedCellsInRowOrder(nums.sheet, targets)
         : targets.cells;
     var count = 0;
     var total = 0.0;
@@ -1366,11 +1375,12 @@ abstract final class FormulaFunctions {
   static Object? _conditionalAggregate(
     FormulaContext ctx,
     List<FormulaNode> args, {
-    required bool sum,
+    required String operation,
   }) {
     const invalid = FormulaErrorValue('#VALUE!');
+    final sum = operation == 'SUMIFS';
     final first = sum ? 1 : 0;
-    final sparse = !sum && conditionalUsesSparseRanges('COUNTIFS', args);
+    final sparse = conditionalUsesSparseRanges(operation, args);
     final criteriaArgs = args.length - first;
     if (criteriaArgs < 2 || criteriaArgs > 254 || criteriaArgs.isOdd) {
       return invalid;
@@ -1380,7 +1390,7 @@ abstract final class FormulaFunctions {
     final tests = <bool Function(Object?)>[];
     for (var i = 0; i < args.length; i++) {
       final arg = args[i];
-      if (i < first || (i - first).isEven) {
+      if (conditionalRangeArgument(operation, i)) {
         final reference = _conditionalRange(ctx, arg);
         if (reference is FormulaErrorValue) return reference;
         if (reference is! ({SmlRange range, SmlWorksheet sheet})) {
@@ -1397,13 +1407,18 @@ abstract final class FormulaFunctions {
         ranges.add(reference);
       } else {
         final criterion = arg.eval(ctx);
-        if (criterion is FormulaErrorValue) return criterion;
+        if (criterion is FormulaErrorValue && criterion.isUnsupported) {
+          return criterion;
+        }
         if (criterion is List || criterion is FormulaSpill) {
           // Array criteria can return spilled results. The scalar evaluator
           // must leave any saved result of that formula intact.
           return const FormulaErrorValue('#VALUE!', isUnsupported: true);
         }
-        tests.add(_compileCriterion(criterion ?? 0, sumIfs: sum));
+        final criterionValue = criterion is FormulaErrorValue
+            ? criterion.code
+            : criterion;
+        tests.add(_compileCriterion(criterionValue ?? 0));
       }
     }
 
@@ -1428,7 +1443,7 @@ abstract final class FormulaFunctions {
       return true;
     }
 
-    if (sparse) {
+    if (sparse && !sum) {
       final width = shape.maxCol - shape.minCol + 1;
       final occupied = <int>{};
       for (final reference in ranges) {
@@ -1450,20 +1465,25 @@ abstract final class FormulaFunctions {
       return count.toDouble();
     }
 
+    // Missing sum operands contribute zero. Only matching stored operands
+    // need evaluation, including formulas that can yield numbers or errors.
+    final refs = sparse
+        ? ctx.storedCellsInRowOrder(ranges.first.sheet, shape)
+        : shape.cells;
     var total = 0.0;
-    for (var row = 0; row <= shape.maxRow - shape.minRow; row++) {
-      for (var col = 0; col <= shape.maxCol - shape.minCol; col++) {
-        final match = matchesAt(col, row);
-        if (match is FormulaErrorValue) return match;
-        if (match != true) continue;
-        if (!sum) {
-          total++;
-          continue;
-        }
-        final candidate = valueAt(0, col, row);
-        if (candidate is FormulaErrorValue) return candidate;
-        if (candidate is num) total += candidate.toDouble();
+    for (final ref in refs) {
+      final col = ref.col - shape.minCol;
+      final row = ref.row - shape.minRow;
+      final match = matchesAt(col, row);
+      if (match is FormulaErrorValue) return match;
+      if (match != true) continue;
+      if (!sum) {
+        total++;
+        continue;
       }
+      final candidate = ctx.valueOf(ref, onSheet: ranges.first.sheet);
+      if (candidate is FormulaErrorValue) return candidate;
+      if (candidate is num) total += candidate.toDouble();
     }
     return total;
   }
@@ -1515,10 +1535,7 @@ abstract final class FormulaFunctions {
 
   static final _criteriaOperator = RegExp(r'^(<>|>=|<=|=|>|<)');
 
-  static bool Function(Object?) _compileCriterion(
-    Object criterion, {
-    bool sumIfs = false,
-  }) {
+  static bool Function(Object?) _compileCriterion(Object criterion) {
     var op = '=';
     var text = formulaString(criterion);
     final match = criterion is String
@@ -1545,7 +1562,7 @@ abstract final class FormulaFunctions {
     };
 
     if (number != null && number.isFinite) {
-      if (!sumIfs && op == '<>') {
+      if (op == '<>') {
         // Numeric equality and exclusion handle numeric text differently.
         return (value) => value is! num || value != number;
       }
@@ -1565,7 +1582,7 @@ abstract final class FormulaFunctions {
       return (value) => (op == '=') == (value == logical);
     }
     if (isEquality) {
-      if (!sumIfs && text.isEmpty && match != null) {
+      if (text.isEmpty && match != null) {
         // Explicit operators distinguish an unused cell from empty text.
         return op == '=' ? (value) => value == null : (value) => value != null;
       }

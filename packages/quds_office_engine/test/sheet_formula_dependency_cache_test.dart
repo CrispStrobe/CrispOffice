@@ -329,7 +329,7 @@ void main() {
       'A11': ('COUNTIF(Inputs!8:8,"o~*k")', 1),
       'A12': ('COUNTIF(Inputs!A:A,"#DIV/0!")', 1),
       'A13': ('COUNTIF(Missing!A:A,"")', '#REF!'),
-      'A14': ('SUMIFS(Inputs!A:A,Inputs!A:A,12)', 999),
+      'A14': ('AVERAGEIFS(Inputs!A:A,Inputs!A:A,12)', 999),
     };
     for (final entry in examples.entries) {
       _formula(output, entry.key, entry.value.$1, 999);
@@ -502,6 +502,92 @@ void main() {
       reopened,
     ).recalculate(budget: FormulaBudget(maxRangeCells: 2));
     expect(sum.value, 7);
+  });
+
+  test('SUMIFS sums matching sparse operands across parallel ranges', () {
+    final orders = SmlWorksheet(name: 'Orders', sheetId: 1);
+    final totals = SmlWorksheet(name: 'Totals', sheetId: 2);
+    final results = SmlWorksheet(name: 'Results', sheetId: 3);
+    final book = SmlWorkbook(sheets: [orders, totals, results]);
+    orders
+      ..cellA1('A1').value = 'Oak'
+      ..cellA1('A2').value = 'oak'
+      ..cellA1('A3').value = 'elm'
+      ..cellA1('A5').value = 'oak'
+      ..cellA1('A6').value = '0'
+      ..cellA1('A7').value = 0
+      ..cellA1('A9').value = 'oak'
+      ..cellA1('A1048576').value = 'OAK'
+      ..cellA1('A17').value = 'oak'
+      ..cellA1('XFD17').value = 'oak'
+      ..cellA1('B1').value = 1
+      ..cellA1('B2').value = 0
+      ..cellA1('B3').value = 1
+      ..cellA1('B5').value = 1
+      ..cellA1('B9').value = 1
+      ..cellA1('B1048576').value = 1;
+    totals
+      ..cellA1('C1').value = 4
+      ..cellA1('C2').value = 5
+      ..cellA1('C4').value = 8
+      ..cellA1('C5').value = true
+      ..cellA1('C9').value = '31'
+      ..cellA1('A25').value = 11
+      ..cellA1('XFD25').value = 12;
+    _formula(orders, 'A8', '1/0', 999);
+    _formula(totals, 'C3', '1/0', 999);
+    totals
+      ..cellA1('C6').value = 7
+      ..cellA1('C7').value = 8
+      ..cellA1('C8').value = 9;
+    _formula(totals, 'C1048576', '2*3', 999);
+    final examples = <String, (String, Object)>{
+      'A1': ('SUMIFS(Totals!C:C,Orders!A:A,"oak",Orders!B:B,1)', 10),
+      'A2': ('SUMIFS(Totals!C1:C1048576,Orders!A:A,"oak")', 15),
+      'A3': ('SUMIFS(Totals!C:C,Orders!A1:A1048576,"oak")', 15),
+      'A4': ('SUMIFS(Totals!C:C,Orders!A:A,"",Orders!B:B,"")', 8),
+      'A5': ('SUMIFS(Totals!C:C,Orders!A:A,"elm",Orders!B:B,0)', 0),
+      'A6': ('SUMIFS(Totals!C:C,Orders!A:A,"elm",Orders!B:B,1)', '#DIV/0!'),
+      'A7': ('SUMIFS(Totals!25:25,Orders!17:17,"o?k")', 23),
+      'A8': ('SUMIFS(Totals!C:C,Orders!A1:A10,"oak")', '#VALUE!'),
+      'A9': ('SUMIFS(Totals!C:C,Missing!A:A,"oak")', '#REF!'),
+      'A10': ('SUMIFS(Totals!C:C,Orders!A:A,Totals!C3)', 9),
+      'A11': ('SUMIFS(Totals!C6:C8,Orders!A6:A8,#DIV/0!)', 9),
+      'A12': ('SUMIFS(Totals!C6:C7,Orders!A6:A7,"<>0")', 7),
+    };
+    for (final entry in examples.entries) {
+      _formula(results, entry.key, entry.value.$1, 999);
+    }
+    final initialCellCounts = book.sheets
+        .map((sheet) => sheet.allCells.length)
+        .toList();
+    FormulaDepGraph(
+      book,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 600));
+    for (final entry in examples.entries) {
+      expect(
+        results.cellA1(entry.key).value,
+        entry.value.$2,
+        reason: entry.value.$1,
+      );
+    }
+    expect(
+      book.sheets.map((sheet) => sheet.allCells.length),
+      initialCellCounts,
+    );
+
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    final sum = reopened.sheets[2].cellA1('A1');
+    expect(sum.value, 10);
+    reopened.sheets[0].cellA1('B2').value = 1;
+    FormulaDepGraph(reopened).recalculate();
+    expect(sum.value, 15);
+    FormulaDepGraph(
+      reopened,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 2));
+    expect(sum.value, 15);
   });
 
   test('external cell caches recalculate without opening the source', () {

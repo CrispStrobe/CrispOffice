@@ -228,7 +228,11 @@ class FormulaDepGraph {
           for (final (index, arg) in args.indexed) {
             // An explicit range may match a whole column's shape. The same
             // sparse resolver reads both, so skip dense dependency expansion.
-            if (sparseConditional && index.isEven && arg is RangeNode) continue;
+            if (sparseConditional &&
+                FormulaFunctions.conditionalRangeArgument(function, index) &&
+                arg is RangeNode) {
+              continue;
+            }
             walk(arg, bindings);
           }
         case LiteralNode():
