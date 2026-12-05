@@ -2488,20 +2488,22 @@ abstract final class OfficePdfExport {
         cell.value is String &&
         isPrintFont11(cell, 'calibri') &&
         wraps(cell, cell.asString);
-    bool usesArialWrapInset(SmlCell cell, String? family) =>
+    bool usesNativeArialWrap(SmlCell cell, String? family) =>
         normalFontFamily == 'carlito' &&
         normalFont?.sizePoints == 11 &&
-        cell.fontSize == 10 &&
+        (cell.fontSize == 10 || cell.fontSize == 11) &&
         family?.trim().toLowerCase() == 'arial' &&
         (cell.horizontalAlign == SmlHAlign.general ||
             cell.horizontalAlign == SmlHAlign.left);
+    bool usesArialWrapInset(SmlCell cell, String? family) =>
+        cell.fontSize == 10 && usesNativeArialWrap(cell, family);
     // Arial uses the same whole-point advances for these math symbols and
     // the surrounding text on this grid.
     bool nativeWrappedLabel(SmlCell cell, String text, String? family) =>
         nativeWesternLabel(text) ||
         calibriMathLabel(cell, text) ||
         (authoredRows &&
-            usesArialWrapInset(cell, family) &&
+            usesNativeArialWrap(cell, family) &&
             text.runes.every(
               (cp) =>
                   _PageSink._isWinAnsi(cp) ||
@@ -2512,6 +2514,7 @@ abstract final class OfficePdfExport {
                     0x2212,
                     0x2248,
                     0x2264,
+                    0x2265,
                   }.contains(cp),
             ));
 
@@ -4048,6 +4051,22 @@ abstract final class OfficePdfExport {
             styledDefaultRowHeight ??
             normalDefaultRowHeight ??
             points.roundToDouble();
+        // A larger Arial heading grows an automatic row beyond the
+        // Normal pitch even when the file only stores the sheet default.
+        if (normalFontFamily == 'carlito' && normalFont?.sizePoints == 11) {
+          for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
+            if (cell.hasContent &&
+                book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                    'arial' &&
+                sheet.mergeAtRef(cell.ref) == null &&
+                !sheet.isColumnHidden(cell.ref.col)) {
+              height = math.max(
+                height,
+                nativeLineAdvance(cell.fontSize).toDouble(),
+              );
+            }
+          }
+        }
         if (native15PointCalibriGrid) {
           for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
             if (book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
@@ -7290,6 +7309,16 @@ abstract final class OfficePdfExport {
                           (align == _TextAlign.auto || align == _TextAlign.left)
                       ? textFormatInsets(stored, size, scale).leading
                       : 0.0;
+                  // Excel's whole-point Arial grid wraps a word at the
+                  // trailing inset. A hard hyphen may use that inset.
+                  final nativeArial11Wrap =
+                      native &&
+                      wrap &&
+                      scale == 1 &&
+                      merge == null &&
+                      rich.isEmpty &&
+                      usesNativeArialWrap(stored, family) &&
+                      stored.fontSize == 11;
                   sink.drawText(
                     shown.text,
                     x +
@@ -7312,7 +7341,8 @@ abstract final class OfficePdfExport {
                     maxWidth: textSpan - leftInset - rightInset,
                     firstLineInset: wrappedFormatInset,
                     lineBreakWidth:
-                        inheritedArialCenter ||
+                        nativeArial11Wrap ||
+                            inheritedArialCenter ||
                             borderedArialWrap ||
                             narrowArialHeading ||
                             compactCalibriCaption ||
@@ -7446,7 +7476,9 @@ abstract final class OfficePdfExport {
                     // A line ending at an authored hyphen can use the
                     // trailing inset before forcing an earlier break.
                     hardHyphenOverhang:
-                        topCalibriWrap || topCalibriNote && native
+                        nativeArial11Wrap ||
+                            topCalibriWrap ||
+                            topCalibriNote && native
                         ? (trailingNativeInset + 1) * scale
                         : clippedFixedArialLink || styledArialHeading
                         ? trailingNativeInset * scale

@@ -10028,6 +10028,102 @@ void main() {
     }
   });
 
+  group('Arial text on an imported 11-point Carlito print grid', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Carlito"/></font>
+    <font><sz val="11"/><name val="Arial"/></font>
+    <font><b/><sz val="14"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf fontId="2" xfId="0" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+
+    SmlWorkbook imported(SmlWorksheet sheet) => SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+
+    test('wraps at the trailing boundary except after a hard hyphen', () {
+      final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..printArea = SmlRange.parse('A1')
+        ..setRowHeight(0, 60);
+      sheet.cellA1('A1')
+        ..styleIndex = 1
+        ..value = 'Fixture';
+      final book = imported(sheet);
+      final metrics = FontMetrics(font: face, fontSizePoints: 11);
+      String firstLine(String text, String prefix, int padding) {
+        final width = prefix.runes.fold(
+          padding,
+          (width, cp) => width + metrics.characterWidth(cp).round(),
+        );
+        book.firstSheet
+          ..cellA1('A1').value = text
+          ..setColumnWidth(0, width * 4 / 3);
+        final runs = PdfFile.open(
+          OfficePrint.workbook(book, fonts: fonts),
+        ).displayList(0).runs;
+        return runs
+            .where((run) => run.y == runs.first.y)
+            .map((run) => run.text)
+            .join()
+            .trim();
+      }
+
+      expect(
+        firstLine('Alpha beta gamma delta', 'Alpha beta gamma', 4),
+        'Alpha beta',
+      );
+      expect(
+        firstLine('Alpha beta gamma delta', 'Alpha beta gamma', 5),
+        'Alpha beta gamma',
+      );
+      expect(
+        firstLine('Alpha beta-gamma delta', 'Alpha beta-', 2),
+        'Alpha beta-',
+      );
+      expect(firstLine('A ≥ B and C more', 'A ≥ B and C', 5), 'A ≥ B and C');
+    });
+
+    test('grows an automatic row for a larger unmerged Arial heading', () {
+      final sheet = SmlWorksheet(name: 'Heading', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+        ..printArea = SmlRange.parse('A1:A3');
+      sheet.cellA1('A1').value = 'X';
+      sheet.cellA1('A2')
+        ..styleIndex = 2
+        ..fontSize = 14
+        ..fontBold = true
+        ..value = 'Heading';
+      sheet.cellA1('A3').value = 'Y';
+      final runs = PdfFile.open(
+        OfficePrint.workbook(imported(sheet), fonts: fonts),
+      ).displayList(0).runs;
+      final before = runs.singleWhere((run) => run.text == 'X');
+      final after = runs.singleWhere((run) => run.text == 'Y');
+      expect(after.y - before.y, closeTo(14 + 18, .01));
+    });
+  });
+
   test('Carlito print grid uses a five-point inset for a final Arial line', () {
     final face = SfntFont.parse(
       File(
