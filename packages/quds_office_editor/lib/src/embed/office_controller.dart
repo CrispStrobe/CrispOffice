@@ -3940,6 +3940,9 @@ class WordEditorController extends OfficeController {
         (width != null && (!width.isFinite || width <= 0))) {
       return;
     }
+    final keepWithNextTargets = keepTogether == false
+        ? WordTable.nativeKeepChainParagraphs(table) ?? const <WmlParagraph>[]
+        : const <WmlParagraph>[];
     final refreshLook =
         table.properties.styleId != null &&
         (table.properties.rightToLeft != rightToLeft ||
@@ -3960,6 +3963,9 @@ class WordEditorController extends OfficeController {
         }
         if (styleLook != null) table.properties.styleLook = styleLook;
         if (keepTogether != null) table.properties.keepTogether = keepTogether;
+        for (final paragraph in keepWithNextTargets) {
+          paragraph.properties.keepWithNext = false;
+        }
         if (relativeWidth != null || width != null) {
           if (width == null && percent != null) {
             table.properties.contentAutoFit = false;
@@ -4007,6 +4013,7 @@ class WordEditorController extends OfficeController {
       },
       (_) {},
       refreshStyleLook: refreshLook,
+      keepWithNextTargets: keepWithNextTargets,
     );
   }
 
@@ -4901,6 +4908,7 @@ class WordEditorController extends OfficeController {
     void Function() mutate,
     void Function(WmlTable table) place, {
     List<WmlParagraph> alignmentTargets = const [],
+    List<WmlParagraph> keepWithNextTargets = const [],
     bool refreshStyleLook = false,
     bool changesStructure = false,
     bool allowsRowOmissions = false,
@@ -4980,7 +4988,12 @@ class WordEditorController extends OfficeController {
           }
           // The table snapshot keeps paragraph identity, so the next execution
           // must reapply the paragraph edits alongside the table geometry.
-          if (alignmentTargets.isNotEmpty) after = null;
+          for (final paragraph in keepWithNextTargets) {
+            paragraph.properties.keepWithNext = true;
+          }
+          if (alignmentTargets.isNotEmpty || keepWithNextTargets.isNotEmpty) {
+            after = null;
+          }
           afterUndo?.call();
         },
       ),

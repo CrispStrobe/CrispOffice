@@ -1718,6 +1718,7 @@ class WordDeserializer {
           : XmlPullReader(fragment, inheritedNamespaces: namespaces);
       replay.next();
       final node = XmlDocument.readElement(replay);
+      WordTablePropertyIo.restoreTableKeepNext(node);
       final change = node.firstChild(
         'pPrChange',
         namespaceUri: OfficeNamespaces.w,
@@ -3733,8 +3734,19 @@ class WordDeserializer {
         row.repeatHeader = _onOff(
           reader.getAttribute('val', namespaceUri: OfficeNamespaces.w),
         );
-      } else if (reader.localName == 'cantSplit') {
-        row.cantSplit = true;
+      } else if (inRowProperties &&
+          reader.depth == depth + 2 &&
+          reader.localName == 'cantSplit' &&
+          reader.namespaceUri == OfficeNamespaces.w) {
+        row.cantSplit =
+            reader.getAttribute(
+                  WordTablePropertyIo.projectedRowSplitAttribute,
+                  namespaceUri: WordTablePropertyIo.contentAutoFitNamespace,
+                ) !=
+                '1' &&
+            _onOff(
+              reader.getAttribute('val', namespaceUri: OfficeNamespaces.w),
+            );
       } else if (reader.localName == 'trHeight') {
         final String? raw = reader.getAttribute(
           'val',

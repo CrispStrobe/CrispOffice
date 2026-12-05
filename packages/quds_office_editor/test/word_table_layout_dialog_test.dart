@@ -38,6 +38,47 @@ Future<void> _editorFrames(WidgetTester tester) async {
 void main() {
   setUpAll(OfficeHostFonts.ensureRegistered);
 
+  testWidgets('Table Layout can turn off a native Word keep chain and undo', (
+    tester,
+  ) async {
+    final controller = WordEditorController()
+      ..insertTable(rows: 3, columns: 2, focusFirstCell: true);
+    addTearDown(controller.dispose);
+    final table = _table(controller);
+    for (final (index, row) in table.rows.indexed) {
+      row.cantSplit = true;
+      if (index < 2) {
+        for (final paragraph in WordTree.paragraphs(
+          row.cells.expand((cell) => cell.blocks),
+        )) {
+          paragraph.properties.keepWithNext = true;
+        }
+      }
+    }
+    expect(table.properties.keepTogether, isFalse);
+    expect(WordTable.keepsTogether(table), isTrue);
+    await _show(
+      tester,
+      (context) => showWordTableLayoutDialog(context, controller, table),
+    );
+    final checkbox = find.widgetWithText(
+      CheckboxListTile,
+      'Keep table together',
+    );
+    expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+    await tester.ensureVisible(checkbox);
+    await tester.tap(checkbox);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+    expect(WordTable.keepsTogether(table), isFalse);
+    expect(table.rows.map((row) => row.cantSplit), everyElement(isTrue));
+    controller.undo();
+    expect(WordTable.keepsTogether(table), isTrue);
+    controller.redo();
+    expect(WordTable.keepsTogether(table), isFalse);
+  });
+
   testWidgets('Table Layout keeps the table together and restores it on undo', (
     tester,
   ) async {

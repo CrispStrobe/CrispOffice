@@ -938,7 +938,8 @@ Future<void> showWordTableLayoutDialog(
   var title = properties.title;
   var description = properties.description;
   final initialHeaderRows = WordTable.headerRowCount(table);
-  var keepTogether = properties.keepTogether;
+  final initialKeepTogether = WordTable.keepsTogether(table);
+  var keepTogether = initialKeepTogether;
   int? headerRows;
   double? width;
   final accepted = await _showForm(
@@ -1157,7 +1158,7 @@ Future<void> showWordTableLayoutDialog(
       rightToLeft: rtl,
       width: width,
       headerRows: headerRows,
-      keepTogether: keepTogether,
+      keepTogether: keepTogether == initialKeepTogether ? null : keepTogether,
       leadingIndent: indent == properties.leadingIndent
           ? null
           : (points: indent),
