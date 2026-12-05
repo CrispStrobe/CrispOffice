@@ -3075,59 +3075,22 @@ class WordEditorController extends OfficeController {
   /// isInTable API.
   bool get isInTable => tableAtCaret != null;
 
-  /// tableCellRange API.
-  ({WmlTable table, int r0, int g0, int r1, int g1})? get tableCellRange {
-    if (isEditingComment) {
-      return null;
-    }
-    if (caret.isCollapsed) {
-      final ({WmlTable table, int row, int col})? loc = tableAtCaret;
-      if (loc == null) {
-        return null;
-      }
-      final ({int r0, int g0, int r1, int g1})? rect = WordTable.gridRect(
-        loc.table,
-        loc.row,
-        loc.col,
-        loc.row,
-        loc.col,
-      );
-      if (rect == null) {
-        return null;
-      }
-      return (
-        table: loc.table,
-        r0: rect.r0,
-        g0: rect.g0,
-        r1: rect.r1,
-        g1: rect.g1,
-      );
-    }
-    final ({int startPara, int startIdx, int endPara, int endIdx}) range =
-        caret.normalizedRange;
-    final ({WmlTable table, int row, int col})? a = WordTable.locationOfIndex(
-      document,
-      range.startPara,
-    );
-    final ({WmlTable table, int row, int col})? b = WordTable.locationOfIndex(
-      document,
-      range.endPara,
-    );
-    if (a == null || b == null || !identical(a.table, b.table)) {
-      return null;
-    }
-    final ({int r0, int g0, int r1, int g1})? rect = WordTable.gridRect(
-      a.table,
-      a.row,
-      a.col,
-      b.row,
-      b.col,
-    );
-    if (rect == null) {
-      return null;
-    }
-    return (table: a.table, r0: rect.r0, g0: rect.g0, r1: rect.r1, g1: rect.g1);
-  }
+  /// The logical cell range at the body caret, including a single cell.
+  WordTableCellRange? get tableCellRange =>
+      isEditingComment || isEditingHeaderFooter
+      ? null
+      : caret.tableCellRange(document, document.paragraphs.toList());
+
+  WordTableCellRange? get _spanningTableCellRange =>
+      isEditingComment ||
+          isEditingHeaderFooter ||
+          caret.selectionAnchorParagraph == caret.paragraphIndex
+      ? null
+      : caret.tableCellRange(
+          document,
+          document.paragraphs.toList(),
+          spanningOnly: true,
+        );
 
   /// canMergeTableCells API.
   bool get canMergeTableCells {
@@ -5543,21 +5506,9 @@ class WordEditorController extends OfficeController {
     return _WordBlockCover.partial;
   }
 
-  bool _isEntireDocumentSelected() {
-    if (isEditingComment) {
-      return false;
-    }
-    final List<WmlParagraph> paras = document.paragraphs.toList();
-    if (paras.isEmpty || caret.isCollapsed) {
-      return false;
-    }
-    final (:int startPara, :int startIdx, :int endPara, :int endIdx) =
-        caret.normalizedRange;
-    return startPara == 0 &&
-        startIdx <= 0 &&
-        endPara == paras.length - 1 &&
-        endIdx >= paras.last.text.length;
-  }
+  bool _isEntireDocumentSelected() =>
+      !isEditingComment &&
+      caret.coversEntireStory(document.paragraphs.toList());
 
   bool _isObjectBetweenParagraphs(WmlBlock block, int startPara, int endPara) {
     if (endPara <= startPara) {

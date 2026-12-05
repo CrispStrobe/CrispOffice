@@ -24,16 +24,7 @@ extension _WordTableClipboardEdits on WordEditorController {
             : WordTable.columnCount(band.table, includeOmitted: true) - 1,
       );
     }
-    if (caret.isCollapsed) return null;
-    final range = tableCellRange;
-    if (range == null || range.r0 == range.r1 && range.g0 == range.g1) {
-      return null;
-    }
-    // Multiple text paragraphs in one physical cell are still ordinary text.
-    final selection = caret.normalizedRange;
-    final first = WordTable.locationOfIndex(document, selection.startPara);
-    final last = WordTable.locationOfIndex(document, selection.endPara);
-    return first == last || _isEntireDocumentSelected() ? null : range;
+    return _spanningTableCellRange;
   }
 
   OfficeClipboardPayload _captureTableCells(WmlTable fragment) =>
