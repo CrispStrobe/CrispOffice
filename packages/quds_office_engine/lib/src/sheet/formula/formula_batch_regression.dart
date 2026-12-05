@@ -200,6 +200,7 @@ abstract final class _BatchRegression {
     List<FormulaNode> args,
     FormulaContext ctx, {
     required bool kurtosis,
+    bool population = false,
   }) {
     if (args.isEmpty || args.length > 255) return _valueError;
     final values = <double>[];
@@ -256,6 +257,10 @@ abstract final class _BatchRegression {
       powers += squared * (kurtosis ? squared : delta);
     }
     if (squares == 0) return _divisionError;
+    if (population) {
+      final variance = squares / n;
+      return powers / n / variance / math.sqrt(variance);
+    }
     final variance = squares / (n - 1);
     if (!kurtosis) {
       return n / (n - 1) / (n - 2) * (powers / variance / math.sqrt(variance));

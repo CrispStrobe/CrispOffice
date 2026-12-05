@@ -100,12 +100,14 @@ abstract final class _BatchFinance {
   static Object _mapScalars(
     List<Object?> values,
     FormulaContext ctx,
-    Object Function(List<double>) calculate,
-  ) {
+    Object Function(List<double>) calculate, {
+    bool rejectBooleans = false,
+  }) {
     Object apply(Iterable<Object?> arguments) {
       final numbers = <double>[];
       for (final value in arguments) {
         if (value is FormulaErrorValue) return value;
+        if (rejectBooleans && value is bool) return _valueError;
         final number = value == null ? 0.0 : asFormulaNumber(value);
         if (number == null) return _valueError;
         if (!number.isFinite) return _numError;
