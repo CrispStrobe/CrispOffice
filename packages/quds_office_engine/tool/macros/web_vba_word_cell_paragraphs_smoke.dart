@@ -5,6 +5,7 @@ import 'package:quds_office_engine/quds_office_automation.dart';
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 import 'web_vba_word_table_cells_smoke.dart' as fixture;
+import 'word_part_fidelity.dart';
 
 const _example = String.fromEnvironment('WORD_CELL_PARAGRAPHS_BAS_BASE64');
 const _w = OfficeNamespaces.w;
@@ -156,39 +157,6 @@ Object _coreMetadata(String source) {
   return _xml(root);
 }
 
-String _storyXmlWithoutRedundantNamespaces(String source) {
-  final document = XmlDocument.parse(source);
-  void visit(XmlElement element, Map<String, String> inherited) {
-    final namespaces = {...inherited};
-    element.attributes.removeWhere((attribute) {
-      final String? prefix = switch (attribute.qualifiedName) {
-        'xmlns' => '',
-        _ when attribute.prefix == 'xmlns' => attribute.localName,
-        _ => null,
-      };
-      if (prefix == null) return false;
-      if (inherited[prefix] == attribute.value) return true;
-      namespaces[prefix] = attribute.value;
-      return false;
-    });
-    for (final child in element.childElements) {
-      visit(child, namespaces);
-    }
-  }
-
-  visit(document.root!, const {});
-  return document.toXmlString();
-}
-
-Object _untouchedPart(PackagePart part) {
-  if (part.uri == '/docProps/core.xml') return _coreMetadata(part.readText());
-  return switch (part.contentType) {
-    OfficeContentTypes.wordHeader || OfficeContentTypes.wordFooter =>
-      _storyXmlWithoutRedundantNamespaces(part.readText()),
-    _ => base64Encode(part.readBytes()),
-  };
-}
-
 /// Independently snapshots unselected paragraphs, cells, table geometry,
 /// headers and opaque parts. Header and footer snapshots ignore repeated
 /// namespace declarations only when the inherited binding is identical.
@@ -215,7 +183,10 @@ String wordCellParagraphUntouched(
     'parts': {
       for (final part in package.parts)
         if (part.uri != '/word/document.xml')
-          part.uri: _untouchedPart(package.getPart(part.uri)!),
+          part.uri: wordPartFidelitySnapshot(
+            package.getPart(part.uri)!,
+            coreMetadata: _coreMetadata,
+          ),
     },
   });
 }
