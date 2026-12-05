@@ -12,6 +12,7 @@ import 'word_tree.dart';
 part 'word_table_sort.dart';
 part 'word_table_cell_split.dart';
 part 'word_table_columns.dart';
+part 'word_table_clipboard.dart';
 part 'word_table_join.dart';
 
 /// Enum WordTableAutoFit.

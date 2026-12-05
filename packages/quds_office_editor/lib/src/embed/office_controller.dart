@@ -28,6 +28,8 @@ import 'word_autocorrect.dart';
 import 'word_page_layout.dart';
 import 'word_picture_outline.dart';
 
+part 'word_table_clipboard.dart';
+
 /// The persistent review workspace shown beside (or below) a Word document.
 enum WordReviewPaneTab { proofing, changes }
 
@@ -2512,6 +2514,8 @@ class WordEditorController extends OfficeController {
     _editingComment = false;
     selectedVisual = null;
     selectedEquation = null;
+    selectedTable = null;
+    selectedTableBand = null;
     final List<WmlParagraph> paras = document.paragraphs.toList();
     if (paras.isEmpty) {
       return;
@@ -5067,6 +5071,7 @@ class WordEditorController extends OfficeController {
       selectedVisual != null ||
       (selectedFrame != null && !editingFrame) ||
       selectedTable != null ||
+      selectedTableBand != null ||
       !caret.isCollapsed;
 
   @override
@@ -5085,6 +5090,31 @@ class WordEditorController extends OfficeController {
   /// the system clipboard write is pending.
   Future<void> cutToClipboard({bool Function()? isCurrent}) async {
     if (!canCut || !(isCurrent?.call() ?? true)) {
+      return;
+    }
+    final range = this._wordTableClipboardSelection;
+    if (range != null) {
+      final targets = WordTable.cellsInGridRect(
+        range.table,
+        range.r0,
+        range.g0,
+        range.r1,
+        range.g1,
+      );
+      if (targets.isEmpty || !this._canReplaceTableCellContents(targets))
+        return;
+      final original = document;
+      final revision = contentRevision;
+      final fragment = WordTableClipboard.copy(range);
+      if (fragment == null) return;
+      await OfficeClipboard.instance.write(this._captureTableCells(fragment));
+      if ((isCurrent?.call() ?? true) &&
+          !isDisposed &&
+          identical(document, original) &&
+          revision == contentRevision &&
+          range == this._wordTableClipboardSelection) {
+        this._clearTableCells(range, targets);
+      }
       return;
     }
     await copyToClipboard();
@@ -5187,6 +5217,7 @@ class WordEditorController extends OfficeController {
     final sourceDocument = document;
     final destination = _activeParagraph;
     final selection = caret.normalizedRange;
+    final tableRange = this._wordTableClipboardSelection;
     discardLastPasteFormatting();
     final OfficeClipboardPayload captured;
     _readingWordClipboard = true;
@@ -5204,11 +5235,13 @@ class WordEditorController extends OfficeController {
         !identical(sourceDocument, document) ||
         contentRevision != revision ||
         !identical(destination, _activeParagraph) ||
-        selection != caret.normalizedRange) {
+        selection != caret.normalizedRange ||
+        tableRange != this._wordTableClipboardSelection) {
       return;
     }
     final payload = preparePayload?.call(captured) ?? captured;
     if (payload.isEmpty) return;
+    if (this._pasteTableCells(payload, mode, tableRange)) return;
     final picture = payload.visual;
     if (mode == OfficePasteMode.keepSource &&
         canImportPictures &&
@@ -5290,6 +5323,12 @@ class WordEditorController extends OfficeController {
         wordBlocks: <WmlBlock>[clone],
         paragraphs: _spansFromBlocks(<WmlBlock>[clone]),
       );
+    }
+    if (this._wordTableClipboardSelection case final range?) {
+      final fragment = WordTableClipboard.copy(range);
+      return fragment == null
+          ? OfficeClipboardPayload.empty()
+          : this._captureTableCells(fragment);
     }
     if (caret.isCollapsed) {
       return OfficeClipboardPayload.empty();

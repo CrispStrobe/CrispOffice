@@ -21,6 +21,59 @@ WmlTable _gridTable(List<double> widths) => WmlTable(
 
 void main() {
   test(
+    'cell clipboard clips a merge and promotes its owner into the fragment',
+    () {
+      final owner = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.restart;
+      (owner.blocks.single as WmlParagraph).inlines = [WmlRun(text: 'Owner')];
+      final tail = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..vMerge = WmlVMerge.cont;
+      final table = WmlTable(
+        grid: [40, 60, 80],
+        rows: [
+          WmlTableRow(gridBefore: 1, cells: [owner]),
+          WmlTableRow(cells: [WordTable.emptyCell(), tail]),
+        ],
+      );
+      final fragment = WordTableClipboard.copy((
+        table: table,
+        r0: 1,
+        g0: 0,
+        r1: 1,
+        g1: 1,
+      ))!;
+      expect(fragment.grid, [40, 60]);
+      expect(WordTableClipboard.textRows(fragment), [
+        ['', 'Owner'],
+      ]);
+      expect(fragment.rows.single.cells.last.gridSpan, 1);
+      expect(fragment.rows.single.cells.last.vMerge, WmlVMerge.none);
+      expect(table.rows.last.cells.last, same(tail));
+      expect(tail.gridSpan, 2);
+      expect(WordTableClipboard.match(fragment, table, 0, 0), isNull);
+
+      final topOnly = WordTableClipboard.copy((
+        table: table,
+        r0: 0,
+        g0: 1,
+        r1: 0,
+        g1: 2,
+      ))!;
+      expect(WordTableClipboard.match(topOnly, table, 0, 1), isNull);
+      final both = WordTableClipboard.copy((
+        table: table,
+        r0: 0,
+        g0: 1,
+        r1: 1,
+        g1: 2,
+      ))!;
+      expect(WordTableClipboard.match(both, table, 0, 1)!.length, 2);
+    },
+  );
+
+  test(
     'rectangular formatting resolves visible owners and skips omissions',
     () {
       final owner = WordTable.emptyCell()
