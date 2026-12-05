@@ -225,9 +225,9 @@ def verify_cell_clipboard(prefix, soffice):
         print(f"{extension}: LibreOffice kept the pasted rectangle and its neighboring cells.")
 
 
-def verify_html_table_clipboard(source, soffice):
+def native_writer_content(source, soffice):
     source = source.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="crisp-writer-html-table-") as directory:
+    with tempfile.TemporaryDirectory(prefix="crisp-writer-table-") as directory:
         work = Path(directory)
         subprocess.run(
             [
@@ -244,8 +244,10 @@ def verify_html_table_clipboard(source, soffice):
             timeout=120,
         )
         with ZipFile(work / f"{source.stem}.odt") as package:
-            root = ET.fromstring(package.read("content.xml"))
+            return ET.fromstring(package.read("content.xml"))
 
+def verify_html_table_clipboard(source, soffice):
+    root = native_writer_content(source, soffice)
     table_ns = "{" + NS["table"] + "}"
     style_ns = "{" + NS["style"] + "}"
     fo_ns = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}"
@@ -266,11 +268,29 @@ def verify_html_table_clipboard(source, soffice):
     print("LibreOffice kept the HTML cell text, merged grid, fill and bottom border.")
 
 
+def verify_nested_navigation(source, soffice):
+    root = native_writer_content(source, soffice)
+    ns = {**NS, "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0"}
+    body, inner = root.findall(".//table:table", NS)
+    row, = body.findall("table:table-row", NS)
+    left, middle, right = row.findall("table:table-cell", NS)
+    assert "".join(left.itertext()).strip() == "Outer first"
+    assert "".join(right.itertext()).strip() == "Outer last"
+    assert middle.find("table:table", NS) is inner
+    rows = inner.findall("table:table-header-rows/table:table-row", NS)
+    rows += inner.findall("table:table-row", NS)
+    cells = [row.findall("table:table-cell", NS) for row in rows]
+    values = [["".join(cell.itertext()).strip() for cell in row] for row in cells]
+    assert values == [["Inner first"], ["Inner last"], [""]], values
+    assert cells[1][0].find(".//text:tab", ns) is not None
+    print("LibreOffice kept the outer table, three inner rows and the in-cell tab.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
     parser.add_argument(
-        "prefix", type=Path, help="fixture output prefix, or HTML path in HTML mode"
+        "prefix", type=Path, help="fixture prefix or input file, depending on the selected mode"
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -282,7 +302,13 @@ def main():
     mode.add_argument(
         "--html-table-clipboard", action="store_true", help="validate the clipboard HTML fixture"
     )
+    mode.add_argument(
+        "--nested-navigation", action="store_true", help="validate the nested table DOCX fixture"
+    )
     args = parser.parse_args()
+    if args.nested_navigation:
+        verify_nested_navigation(args.prefix, args.soffice)
+        return
     if args.html_table_clipboard:
         verify_html_table_clipboard(args.prefix, args.soffice)
         return
