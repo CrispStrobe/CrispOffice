@@ -304,20 +304,23 @@ def verify_keep_table(prefix, soffice):
             check=True,
             timeout=120,
         )
-        expected = [
-            [[], ["InvoiceRow0", "InvoiceRow1", "InvoiceRow2"]],
-            [["InvoiceRow0", "InvoiceRow1"], ["InvoiceRow0", "InvoiceRow2"]],
-        ]
-        for source, expected_rows in zip(sources, expected, strict=True):
-            text = subprocess.check_output(
-                ["pdftotext", "-layout", str(work / f"{source.stem}.pdf"), "-"],
-                text=True,
-            )
-            pages = [page.split() for page in text.split("\f") if page.strip()]
-            actual = [[word for word in page if word.startswith("InvoiceRow")] for page in pages]
-            assert actual == expected_rows, (source.name, actual)
-            assert "BeforeThree" in pages[0] and "AfterTable" in pages[1], source
-            print(f"{source.name}: checked invoice rows on each page.")
+        verify_kept_table_pdfs([work / f"{source.stem}.pdf" for source in sources])
+
+
+def verify_kept_table_pdfs(pdfs):
+    expected = [
+        [[], ["InvoiceRow0", "InvoiceRow1", "InvoiceRow2"]],
+        [["InvoiceRow0", "InvoiceRow1"], ["InvoiceRow0", "InvoiceRow2"]],
+    ]
+    for pdf, expected_rows in zip(pdfs, expected, strict=True):
+        text = subprocess.check_output(
+            ["pdftotext", "-layout", str(pdf), "-"], text=True
+        )
+        pages = [page.split() for page in text.split("\f") if page.strip()]
+        actual = [[word for word in page if word.startswith("InvoiceRow")] for page in pages]
+        assert actual == expected_rows, (pdf.name, actual)
+        assert "BeforeThree" in pages[0] and "AfterTable" in pages[1], pdf
+        print(f"{pdf.name}: checked invoice rows on each page.")
 
 
 def main():
@@ -325,6 +328,10 @@ def main():
     parser.add_argument("--soffice", default="soffice")
     parser.add_argument(
         "prefix", type=Path, help="fixture prefix or input file, depending on the selected mode"
+    )
+    parser.add_argument(
+        "--word-keep-pdfs", nargs=2, type=Path, metavar=("KEPT", "SPLIT"),
+        help="also check PDFs exported by Microsoft Word in keep-table mode",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -345,6 +352,8 @@ def main():
     args = parser.parse_args()
     if args.keep_table:
         verify_keep_table(args.prefix, args.soffice)
+        if args.word_keep_pdfs:
+            verify_kept_table_pdfs(args.word_keep_pdfs)
         return
     if args.nested_navigation:
         verify_nested_navigation(args.prefix, args.soffice)

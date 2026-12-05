@@ -1592,7 +1592,7 @@ abstract final class OdtDocumentWriter {
             ),
         collapseUnspacedRows: borders.collapseUnspacedRows,
         contentAutoFit: props.reflowsToContents,
-        keepTogether: props.keepTogether,
+        keepTogether: WordTable.keepsTogether(table),
         rightToLeft: props.rightToLeft,
         leadingIndent: fixedGrid && WordTable.hasRowOmissions(table)
             ? props.leadingIndent

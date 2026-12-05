@@ -4385,7 +4385,9 @@ class WordLayoutEngine {
     List<LaidOutLine> headerLines = const [];
     List<LaidOutBox> headerFrames = const [];
 
-    final measuredRows = table.properties.keepTogether ? <int, double>{} : null;
+    final keepTableTogether =
+        allowBreak && flow != null && WordTable.keepsTogether(table);
+    final measuredRows = keepTableTogether ? <int, double>{} : null;
     double rowHeight(int index, {bool firstBlockOnly = false}) {
       final measure = firstBlockOnly ? null : measuredRows?[index];
       if (measure != null) return measure;
@@ -4406,7 +4408,7 @@ class WordLayoutEngine {
       return height;
     }
 
-    if (allowBreak && table.properties.keepTogether && flow != null) {
+    if (keepTableTogether) {
       final nextPage = idx + 1;
       final nextPageTop = flow.headerBodyTop(nextPage, firstInSection: false);
       final nextPageCapacity = _bodyBottom(section, nextPage) - nextPageTop;

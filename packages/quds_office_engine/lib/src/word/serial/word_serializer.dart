@@ -306,6 +306,7 @@ class WordSerializer {
     WmlBlock block,
     Map<OfficeVisual, String> imageIds, {
     WmlSection? trailingSectionBreak,
+    bool keepTableWithNext = false,
   }) {
     switch (block) {
       case WmlContentControlBlock():
@@ -320,16 +321,31 @@ class WordSerializer {
           if (trailingSectionBreak != null &&
               i == block.blocks.length - 1 &&
               child is WmlParagraph) {
-            _writeParagraph(w, child, sectionBreak: trailingSectionBreak);
+            _writeParagraph(
+              w,
+              child,
+              sectionBreak: trailingSectionBreak,
+              keepTableWithNext: keepTableWithNext,
+            );
           } else {
-            _writeBlock(w, child, imageIds);
+            _writeBlock(
+              w,
+              child,
+              imageIds,
+              keepTableWithNext: keepTableWithNext,
+            );
           }
         }
         WordContentControlIo.end(w, shell);
       case WmlParagraph():
-        _writeParagraph(w, block);
+        _writeParagraph(w, block, keepTableWithNext: keepTableWithNext);
       case WmlTable():
-        _writeTable(w, block, imageIds);
+        _writeTable(
+          w,
+          block,
+          imageIds,
+          keepWithFollowingRow: keepTableWithNext,
+        );
       case WmlFrame():
         _writeFrame(w, block, imageIds);
       case WmlVisual():
@@ -360,10 +376,14 @@ class WordSerializer {
                 ),
               ],
             ),
+            keepTableWithNext: keepTableWithNext,
           );
         }
       case WmlEquation():
         w.writeStartElement('p', prefix: 'w');
+        if (keepTableWithNext) {
+          _writePPr(w, WmlParagraphProps(), keepTableWithNext: true);
+        }
         OmmlIo.writeEquation(w, block.math);
         w.writeEndElement();
       case WmlToc():
@@ -696,6 +716,7 @@ class WordSerializer {
     bool addNoteReferenceSpace = true,
     String? noteReferencePropertiesXml,
     bool nativeTocBoundary = false,
+    bool keepTableWithNext = false,
   }) {
     final paragraphShells = <XmlElement>[
       for (final control in paragraph.contentControlWrappers)
@@ -710,6 +731,7 @@ class WordSerializer {
       w,
       properties,
       sectionBreak: sectionBreak,
+      keepTableWithNext: keepTableWithNext,
       revision: _revisionsFor(
         paragraph,
       ).where((r) => r.kind == WmlRevisionKind.paragraphFormat).firstOrNull,
@@ -1260,7 +1282,16 @@ class WordSerializer {
     WmlParagraphProps p, {
     WmlSection? sectionBreak,
     WmlRevision? revision,
+    bool keepTableWithNext = false,
   }) {
+    if (keepTableWithNext) {
+      final generated = XmlWriter();
+      _writePPr(generated, p, sectionBreak: sectionBreak, revision: revision);
+      final node = XmlDocument.parse(generated.toXml()).root!;
+      WordTablePropertyIo.projectTableKeepNext(node);
+      node.writeTo(w);
+      return;
+    }
     if (revision != null) {
       final generated = XmlWriter();
       _writePPr(generated, p, sectionBreak: sectionBreak);
@@ -1753,8 +1784,9 @@ class WordSerializer {
   void _writeTable(
     XmlWriter w,
     WmlTable table,
-    Map<OfficeVisual, String> imageIds,
-  ) {
+    Map<OfficeVisual, String> imageIds, {
+    bool keepWithFollowingRow = false,
+  }) {
     w.writeStartElement('tbl', prefix: 'w');
     if (table.properties.keepTogether) {
       w.writeNamespace('crisp', WordTablePropertyIo.contentAutoFitNamespace);
@@ -1775,7 +1807,11 @@ class WordSerializer {
       );
     }
     w.writeEndElement();
-    for (final WmlTableRow row in table.rows) {
+    for (final (rowIndex, row) in table.rows.indexed) {
+      final keepRow = table.properties.keepTogether || keepWithFollowingRow;
+      final keepWithNext =
+          keepWithFollowingRow ||
+          (table.properties.keepTogether && rowIndex < table.rows.length - 1);
       w.writeStartElement('tr', prefix: 'w');
       final spacingException = row.tableSpacingExceptionTwips;
       final marginException = row.tableMarginException;
@@ -1788,6 +1824,7 @@ class WordSerializer {
         w.writeEndElement();
       }
       if (row.cantSplit ||
+          keepRow ||
           row.repeatHeader ||
           row.cellSpacingTwips != null ||
           row.height != null ||
@@ -1808,8 +1845,20 @@ class WordSerializer {
             attributes: <String, String>{'w:val': '${row.gridAfter}'},
           );
         }
-        if (row.cantSplit) {
-          w.writeEmptyElement('cantSplit', prefix: 'w');
+        if (row.cantSplit || keepRow) {
+          w.writeEmptyElement(
+            'cantSplit',
+            prefix: 'w',
+            attributes: row.cantSplit
+                ? null
+                : {
+                    'xmlns:crisp': WordTablePropertyIo.contentAutoFitNamespace,
+                    'xmlns:mc': OfficeNamespaces.mc,
+                    'mc:Ignorable': 'crisp',
+                    'crisp:${WordTablePropertyIo.projectedRowSplitAttribute}':
+                        '1',
+                  },
+          );
         }
         if (row.height != null) {
           w.writeEmptyElement(
@@ -1986,10 +2035,10 @@ class WordSerializer {
         }
         w.writeEndElement();
         if (cell.blocks.isEmpty) {
-          _writeParagraph(w, WmlParagraph());
+          _writeParagraph(w, WmlParagraph(), keepTableWithNext: keepWithNext);
         } else {
           for (final WmlBlock block in cell.blocks) {
-            _writeBlock(w, block, imageIds);
+            _writeBlock(w, block, imageIds, keepTableWithNext: keepWithNext);
           }
         }
         w.writeEndElement();

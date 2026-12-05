@@ -221,6 +221,30 @@ abstract final class WordTable {
     caseSensitive: caseSensitive,
   );
 
+  /// True for the explicit table setting or an unbroken native Word chain.
+  static bool keepsTogether(WmlTable table) =>
+      table.properties.keepTogether || nativeKeepChainParagraphs(table) != null;
+
+  /// Recognizes the native whole-table encoding after an external DOCX save.
+  /// Require row protection and an unambiguous end inside the table. Return
+  /// only the links that must be cleared if the user turns the option off.
+  static List<WmlParagraph>? nativeKeepChainParagraphs(WmlTable table) {
+    final rows = table.rows;
+    if (rows.length < 2 || rows.any((row) => !row.cantSplit)) return null;
+    final links = <WmlParagraph>[];
+    for (final (index, row) in rows.indexed) {
+      final linked = index < rows.length - 1;
+      for (final cell in row.cells) {
+        if (cell.vMerge == WmlVMerge.cont) continue;
+        for (final paragraph in WordTree.paragraphs(cell.blocks)) {
+          if (paragraph.properties.keepWithNext != linked) return null;
+          if (linked) links.add(paragraph);
+        }
+      }
+    }
+    return links.isEmpty ? null : links;
+  }
+
   /// Only the contiguous header rows at the start of a table repeat.
   static int headerRowCount(WmlTable table) =>
       table.rows.takeWhile((row) => row.repeatHeader).length;

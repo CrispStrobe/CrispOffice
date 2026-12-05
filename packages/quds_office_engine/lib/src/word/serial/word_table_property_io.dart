@@ -10,6 +10,193 @@ abstract final class WordTablePropertyIo {
   static const contentAutoFitAttribute = 'fit-contents';
   static const keepTogetherAttribute = 'keep-together';
 
+  static const projectedRowSplitAttribute = 'projected-cant-split';
+  static const _originalKeepNextAttribute = 'original-keep-next';
+  static const _xmlns = 'http://www.w3.org/2000/xmlns/';
+
+  /// Add a native row-to-row link while retaining the authored paragraph value.
+  static void projectTableKeepNext(XmlElement paragraphProperties) {
+    var keep = _directKeepNext(paragraphProperties);
+    final nativeValue = keep?.attributes
+        .where(
+          (attribute) =>
+              attribute.localName == 'val' &&
+              (attribute.namespaceUri == OfficeNamespaces.w ||
+                  (attribute.namespaceUri.isEmpty && attribute.prefix == 'w')),
+        )
+        .firstOrNull;
+    final originalValue = nativeValue?.value;
+    if (keep != null && !_isOff(originalValue)) return;
+    if (keep == null) {
+      keep = XmlElement(
+        localName: 'keepNext',
+        prefix: 'w',
+        namespaceUri: OfficeNamespaces.w,
+        parent: paragraphProperties,
+      );
+      keep.setAttribute(
+        'w',
+        OfficeNamespaces.w,
+        prefix: 'xmlns',
+        namespaceUri: _xmlns,
+      );
+      final style = paragraphProperties.childElements
+          .where((element) => element.localName == 'pStyle' && _isWord(element))
+          .lastOrNull;
+      final index = style == null
+          ? 0
+          : paragraphProperties.children.indexOf(style) + 1;
+      paragraphProperties.children.insert(index, keep);
+    } else {
+      nativeValue!.value = '1';
+    }
+
+    final prefixes = {
+      for (final element in [paragraphProperties, keep])
+        for (final attribute in element.attributes)
+          if (attribute.prefix == 'xmlns')
+            attribute.localName
+          else
+            attribute.prefix,
+      paragraphProperties.prefix,
+      keep.prefix,
+    };
+    String prefixFor(String base) {
+      var prefix = base;
+      for (var index = 2; prefixes.contains(prefix); index++) {
+        prefix = '$base$index';
+      }
+      return prefix;
+    }
+
+    final prefix = prefixFor('crispKeep');
+    final compatibility = keep.attributes
+        .where(
+          (attribute) =>
+              attribute.localName == 'Ignorable' &&
+              attribute.namespaceUri == OfficeNamespaces.mc,
+        )
+        .firstOrNull;
+    if (compatibility == null) {
+      final compatibilityPrefix = prefixFor('mc');
+      keep.setAttribute(
+        compatibilityPrefix,
+        OfficeNamespaces.mc,
+        prefix: 'xmlns',
+        namespaceUri: _xmlns,
+      );
+      keep.setAttribute(
+        'Ignorable',
+        prefix,
+        prefix: compatibilityPrefix,
+        namespaceUri: OfficeNamespaces.mc,
+      );
+    } else {
+      compatibility.value = '${compatibility.value} $prefix';
+    }
+    keep
+      ..setAttribute(
+        prefix,
+        contentAutoFitNamespace,
+        prefix: 'xmlns',
+        namespaceUri: _xmlns,
+      )
+      ..setAttribute(
+        _originalKeepNextAttribute,
+        originalValue ?? 'absent',
+        prefix: prefix,
+        namespaceUri: contentAutoFitNamespace,
+      );
+  }
+
+  /// Undo only the projection made during export, before style resolution or
+  /// sparse-property retention records it as an authored paragraph setting.
+  static void restoreTableKeepNext(XmlElement paragraphProperties) {
+    final keep = _directKeepNext(paragraphProperties);
+    if (keep == null) return;
+    final marker = keep.attributes
+        .where(
+          (attribute) =>
+              attribute.localName == _originalKeepNextAttribute &&
+              attribute.namespaceUri == contentAutoFitNamespace,
+        )
+        .firstOrNull;
+    if (marker == null || (marker.value != 'absent' && !_isOff(marker.value))) {
+      return;
+    }
+    final nativeValue = keep.attributes
+        .where(
+          (attribute) =>
+              attribute.localName == 'val' &&
+              attribute.namespaceUri == OfficeNamespaces.w,
+        )
+        .firstOrNull;
+    final value = nativeValue?.value;
+    if (marker.value == 'absent' && !_isOff(value)) {
+      paragraphProperties.children.remove(keep);
+      return;
+    }
+    if (nativeValue == null) {
+      final wordPrefix = keep.prefix.isEmpty ? 'w' : keep.prefix;
+      if (keep.prefix.isEmpty) {
+        keep.setAttribute(
+          'w',
+          OfficeNamespaces.w,
+          prefix: 'xmlns',
+          namespaceUri: _xmlns,
+        );
+      }
+      keep.setAttribute(
+        'val',
+        marker.value,
+        prefix: wordPrefix,
+        namespaceUri: OfficeNamespaces.w,
+      );
+    } else if (!_isOff(value)) {
+      nativeValue.value = marker.value;
+    }
+    keep.attributes.remove(marker);
+    final compatibility = keep.getAttribute(
+      'Ignorable',
+      namespaceUri: OfficeNamespaces.mc,
+    );
+    if (compatibility != null) {
+      final remaining = compatibility
+          .split(RegExp(r'\s+'))
+          .where((prefix) => prefix.isNotEmpty && prefix != marker.prefix)
+          .join(' ');
+      if (remaining.isEmpty) {
+        keep.removeAttribute('Ignorable', namespaceUri: OfficeNamespaces.mc);
+      } else {
+        keep.setAttribute(
+          'Ignorable',
+          remaining,
+          namespaceUri: OfficeNamespaces.mc,
+        );
+      }
+    }
+    keep.attributes.removeWhere(
+      (attribute) =>
+          attribute.prefix == 'xmlns' &&
+          attribute.localName == marker.prefix &&
+          attribute.value == contentAutoFitNamespace,
+    );
+  }
+
+  static bool _isOff(String? value) =>
+      const {'0', 'false', 'off'}.contains(value?.toLowerCase());
+
+  static XmlElement? _directKeepNext(XmlElement paragraphProperties) =>
+      paragraphProperties.childElements
+          .where(
+            (element) => element.localName == 'keepNext' && _isWord(element),
+          )
+          .firstOrNull;
+
+  static bool _isWord(XmlElement element) =>
+      element.namespaceUri == OfficeNamespaces.w ||
+      (element.namespaceUri.isEmpty && element.prefix == 'w');
+
   static Map<String, String> values(
     WmlTableProps properties,
   ) => <String, String>{
