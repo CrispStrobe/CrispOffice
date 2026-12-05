@@ -196,7 +196,7 @@ class SmlCell {
   SmlCell({
     required this.ref,
     this.type = SmlCellType.number,
-    this.value,
+    Object? value,
     this.formula,
     this.styleIndex = 0,
     this.hasExplicitStyleIndex = false,
@@ -213,7 +213,9 @@ class SmlCell {
     this.borderWidth = 0,
     this.locked = true,
     this.hyperlink,
-  });
+    // The value setter clears ownership only for subsequent writes.
+    // ignore: prefer_initializing_formals
+  }) : _value = value;
 
   /// ref API.
   SmlCellRef ref;
@@ -222,7 +224,19 @@ class SmlCell {
   SmlCellType type;
 
   /// value API.
-  Object? value;
+  Object? _value;
+
+  Object? get value => _value;
+  set value(Object? value) {
+    _value = value;
+    spillAnchor = null;
+  }
+
+  /// Formula cell owning this generated spill value, when present.
+  SmlCellRef? spillAnchor;
+
+  /// Extent of the last successful spill anchored at this formula cell.
+  SmlRange? spillRange;
 
   /// Imported run formatting for the original cell value.
   SmlRichString? sourceRichString;

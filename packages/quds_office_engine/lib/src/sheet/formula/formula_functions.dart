@@ -10,6 +10,7 @@ import 'formula_date_input.dart';
 import 'formula_eval.dart';
 
 part 'formula_lookups.dart';
+part 'formula_array_text.dart';
 
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
@@ -121,6 +122,20 @@ abstract final class FormulaFunctions {
       return _conditionalSingle(ctx, args, operation: n);
     }
     if (n == 'SUBTOTAL') return _subtotal(args, ctx);
+    switch (n) {
+      case 'ANCHORARRAY':
+        return _anchorArray(args, ctx);
+      case 'FILTER':
+        return _filterArray(args, ctx);
+      case 'SORT':
+        return _sortArray(args, ctx);
+      case 'UNIQUE':
+        return _uniqueArray(args, ctx);
+      case 'TEXTBEFORE' || 'TEXTAFTER':
+        return _textAtDelimiter(args, ctx, after: n == 'TEXTAFTER');
+      case 'TEXTSPLIT':
+        return _splitText(args, ctx);
+    }
     final numericOnly = _numericAggregates.contains(n);
     final List<Object?> vals = n == 'CELL'
         ? _cellArguments(args, ctx)
@@ -630,12 +645,6 @@ abstract final class FormulaFunctions {
             .where((Object? v) => !skip || (v != null && v != ''))
             .map(formulaString)
             .join(delim);
-      case 'FILTER':
-        return _filter(vals);
-      case 'UNIQUE':
-        return _unique(vals);
-      case 'SORT':
-        return _sortFn(vals);
       case 'CHOOSE':
         final int i = _n1(vals)?.toInt() ?? 1;
         return (i >= 1 && i < vals.length)
@@ -798,6 +807,26 @@ abstract final class FormulaFunctions {
     ];
   }
 
+  /// True when syntax can produce a spill before dependent cells are read.
+  static bool maySpill(FormulaNode node) => switch (node) {
+    LiteralNode(value: FormulaSpill()) => true,
+    CallNode(:final name, :final args) =>
+      const {
+            'ANCHORARRAY',
+            'FILTER',
+            'INDEX',
+            'SEQUENCE',
+            'SORT',
+            'TEXTSPLIT',
+            'TRANSPOSE',
+            'UNIQUE',
+            'XLOOKUP',
+          }.contains(stripFutureFunctionPrefix(name)) ||
+          (const {'IF', 'IFNA', 'IFERROR', 'LET'}.contains(name) &&
+              args.any(maySpill)),
+    _ => false,
+  };
+
   /// Drops the `_xlfn.` / `_xlws.` prefixes Excel stores on functions added
   /// after Excel 2007 (`_xlfn.CONCAT`, `_xlfn._xlws.FILTER`). The formula text
   /// keeps them, so files round-trip unchanged.
@@ -838,9 +867,6 @@ abstract final class FormulaFunctions {
     'LENB': 'LEN',
     'REPLACEB': 'REPLACE',
     'SEARCHB': 'SEARCH',
-    'FILTER': 'FILTER',
-    'SORT': 'SORT',
-    'UNIQUE': 'UNIQUE',
   };
 
   static Object _numericAggregate(
@@ -1943,82 +1969,6 @@ abstract final class FormulaFunctions {
         ctx.lets.remove(name);
       }
     }
-  }
-
-  static Object? _filter(List<Object?> vals) {
-    if (vals.length < 2) {
-      return const FormulaErrorValue('#VALUE!');
-    }
-    final List<Object?> array = flattenValues(vals[0]);
-    final List<Object?> include = flattenValues(vals[1]);
-    if (array.isEmpty) {
-      return const FormulaErrorValue('#CALC!');
-    }
-    final List<Object?> out = <Object?>[];
-    for (int i = 0; i < array.length; i++) {
-      final Object? flag = i < include.length
-          ? include[i]
-          : (include.isEmpty ? false : include.last);
-      if (_truth(flag)) {
-        out.add(array[i]);
-      }
-    }
-    if (out.isEmpty) {
-      return const FormulaErrorValue('#CALC!');
-    }
-    if (out.length == 1) {
-      return out.first;
-    }
-    return out.map(formulaString).join(',');
-  }
-
-  static Object? _unique(List<Object?> vals) {
-    if (vals.isEmpty) {
-      return const FormulaErrorValue('#VALUE!');
-    }
-    final List<Object?> array = flattenValues(vals);
-    final List<Object?> out = <Object?>[];
-    final Set<String> seen = <String>{};
-    for (final Object? item in array) {
-      if (seen.add(formulaString(item).toLowerCase())) {
-        out.add(item);
-      }
-    }
-    if (out.isEmpty) {
-      return '';
-    }
-    if (out.length == 1) {
-      return out.first;
-    }
-    return out.map(formulaString).join(',');
-  }
-
-  static Object? _sortFn(List<Object?> vals) {
-    if (vals.isEmpty) {
-      return const FormulaErrorValue('#VALUE!');
-    }
-    final List<Object?> array = flattenValues(vals[0]);
-    final bool ascending = vals.length < 2 || _truth(vals[1]);
-    array.sort((Object? a, Object? b) {
-      final double? an = asFormulaNumber(a);
-      final double? bn = asFormulaNumber(b);
-      final int cmp;
-      if (an != null && bn != null) {
-        cmp = an.compareTo(bn);
-      } else {
-        cmp = formulaString(
-          a,
-        ).toLowerCase().compareTo(formulaString(b).toLowerCase());
-      }
-      return ascending ? cmp : -cmp;
-    });
-    if (array.isEmpty) {
-      return '';
-    }
-    if (array.length == 1) {
-      return array.first;
-    }
-    return array.map(formulaString).join(',');
   }
 
   static Object? _textFmt(List<Object?> vals, bool use1904, String locale) {

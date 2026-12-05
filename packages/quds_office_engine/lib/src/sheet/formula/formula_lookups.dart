@@ -37,7 +37,7 @@ final class _LookupGrid {
         },
       );
     }
-    final value = node.eval(ctx);
+    final value = evaluateArrayOperand(node, ctx);
     if (value is FormulaErrorValue) return value;
     if (value is FormulaSpill) {
       final width = value.rows.firstOrNull?.length ?? 0;

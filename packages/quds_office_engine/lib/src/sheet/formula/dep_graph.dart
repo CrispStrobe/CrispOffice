@@ -3,6 +3,7 @@ import '../model/sml_workbook.dart';
 import 'formula_ast.dart';
 import 'formula_eval.dart';
 import 'formula_functions.dart';
+import 'formula_spill_placement.dart';
 
 /// Dependency-aware recalculation with typed results and runtime cycle checks.
 class FormulaDepGraph {
@@ -19,6 +20,7 @@ class FormulaDepGraph {
   final SmlWorkbook workbook;
   final Map<String, Set<String>> _deps = <String, Set<String>>{};
   final Set<String> _unmodeledDependencies = <String>{};
+  final Set<String> _spillCandidates = <String>{};
 
   /// circular API.
   final Set<String> circular = <String>{};
@@ -27,6 +29,7 @@ class FormulaDepGraph {
   void rebuild() {
     _deps.clear();
     _unmodeledDependencies.clear();
+    _spillCandidates.clear();
     circular.clear();
     for (final SmlWorksheet sheet in workbook.sheets) {
       for (final SmlCell cell in sheet.allCells) {
@@ -34,7 +37,8 @@ class FormulaDepGraph {
           continue;
         }
         final String key = _key(sheet, cell.ref);
-        final dependencies = _collect(cell.formula!, sheet);
+        final dependencies = _collect(cell.formula!, sheet, key);
+        if (cell.spillRange != null) _spillCandidates.add(key);
         _deps[key] = dependencies ?? <String>{};
         if (dependencies == null) _unmodeledDependencies.add(key);
       }
@@ -60,13 +64,35 @@ class FormulaDepGraph {
     final Map<String, int> visiting = <String, int>{};
     final Map<String, Object?> results = <String, Object?>{};
     final FormulaBudget runBudget = budget ?? FormulaBudget();
+    final placements = {
+      for (final sheet in workbook.sheets) sheet: FormulaSpillPlacement(sheet),
+    };
+    final arrays = <String, FormulaSpill>{};
 
-    Object? evaluateCell(SmlWorksheet sheet, SmlCellRef ref) {
+    late Object? Function(SmlWorksheet, SmlCellRef) evaluateCell;
+
+    Object? spillAt(SmlWorksheet sheet, SmlCellRef ref) {
+      evaluateCell(sheet, ref);
+      return arrays[_key(sheet, ref)] ?? const FormulaErrorValue('#REF!');
+    }
+
+    evaluateCell = (SmlWorksheet sheet, SmlCellRef ref) {
       final key = _key(sheet, ref);
       if (results.containsKey(key)) return results[key];
+      final placement = placements[sheet]!;
+      if (placement.hasValue(ref)) return placement.valueAt(ref);
       final cell = sheet.cellOrNull(ref);
       if (cell == null) return null;
       if (cell.formula == null || cell.formula!.isEmpty) {
+        final owner = cell.spillAnchor;
+        if (owner != null) {
+          final anchor = evaluateCell(sheet, owner);
+          if (placement.hasValue(ref)) return placement.valueAt(ref);
+          // Keep the imported cache only when the producer itself stays opaque.
+          if (anchor is! FormulaErrorValue || !anchor.isUnsupported) {
+            return null;
+          }
+        }
         final value = cell.value;
         return cell.type == SmlCellType.error && value is String
             ? FormulaErrorValue(value)
@@ -90,6 +116,7 @@ class FormulaDepGraph {
                   sheet: sheet,
                   origin: ref,
                   resolveCell: evaluateCell,
+                  resolveSpill: spillAt,
                   budget: runBudget,
                 ),
               );
@@ -103,11 +130,26 @@ class FormulaDepGraph {
         visiting.remove(key);
         path.removeLast();
       }
+      if (!(keepCachedOnUnsupported &&
+          result is FormulaErrorValue &&
+          result.isUnsupported &&
+          cell.value != null)) {
+        final array = result;
+        result = placement.stage(ref, result);
+        if (array is FormulaSpill && placement.hasSpill(ref)) {
+          arrays[key] = array;
+        }
+      }
       results[key] = result;
       order.add(key);
       return result;
-    }
+    };
 
+    // Place potential spill producers before scalar consumers of spill cells.
+    for (final key in _spillCandidates) {
+      final (sheet, ref) = _parse(key);
+      evaluateCell(sheet, ref);
+    }
     for (final key in _deps.keys) {
       final (sheet, ref) = _parse(key);
       evaluateCell(sheet, ref);
@@ -125,6 +167,7 @@ class FormulaDepGraph {
           cell.value != null) {
         continue;
       }
+      placements[sheet]!.writeChildren(cell);
       cell.value = FormulaErrorValue.unwrap(result);
       cell.type = result is FormulaErrorValue
           ? SmlCellType.error
@@ -145,7 +188,7 @@ class FormulaDepGraph {
     return FormulaErrorValue(code, isUnsupported: true);
   }
 
-  Set<String>? _collect(String formula, SmlWorksheet sheet) {
+  Set<String>? _collect(String formula, SmlWorksheet sheet, String key) {
     final Set<String> out = <String>{};
     var tooLarge = false;
     void walk(FormulaNode node, [Set<String> bindings = const {}]) {
@@ -274,7 +317,9 @@ class FormulaDepGraph {
     }
 
     try {
-      walk(parseFormula(formula));
+      final node = parseFormula(formula);
+      if (FormulaFunctions.maySpill(node)) _spillCandidates.add(key);
+      walk(node);
     } on Object {
       // Never calculate against an incomplete dependency set. In particular,
       // a dynamic conditional containing an opaque name remains a cache

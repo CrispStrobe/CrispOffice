@@ -2,6 +2,7 @@ import '../model/sml_workbook.dart';
 import 'dep_graph.dart';
 import 'formula_ast.dart';
 import 'formula_functions.dart';
+import 'formula_spill_placement.dart';
 
 /// Tokenizes an Excel formula (leading `=` optional).
 class FormulaLexer {
@@ -58,7 +59,12 @@ class FormulaLexer {
         final int start = _raw;
         _i++;
         tokens.add(
-          FormulaToken(FormulaTokenKind.comma, ',', start: start, end: _raw),
+          FormulaToken(
+            FormulaTokenKind.comma,
+            String.fromCharCode(ch),
+            start: start,
+            end: _raw,
+          ),
         );
       } else {
         tokens.add(_operator());
@@ -356,6 +362,11 @@ class FormulaParser {
       if (tok.kind != FormulaTokenKind.op) {
         break;
       }
+      if (tok.lexeme == '#' && left is CellNode) {
+        _eat();
+        left = CallNode('_XLFN.ANCHORARRAY', [left]);
+        continue;
+      }
       if (tok.lexeme == '%') {
         if (60 < minBp) {
           break;
@@ -425,7 +436,22 @@ class FormulaParser {
             final function = FormulaFunctions.stripFutureFunctionPrefix(
               tok.lexeme.toUpperCase(),
             );
-            final allowOmitted = function == 'NUMBERVALUE';
+            final allowOmitted = const {
+              'FILTER',
+              'HLOOKUP',
+              'INDEX',
+              'LOOKUP',
+              'MATCH',
+              'NUMBERVALUE',
+              'SORT',
+              'TEXTAFTER',
+              'TEXTBEFORE',
+              'TEXTSPLIT',
+              'UNIQUE',
+              'VLOOKUP',
+              'XLOOKUP',
+              'XMATCH',
+            }.contains(function);
             while (true) {
               if (function == 'SUBTOTAL' &&
                   args.isNotEmpty &&
@@ -476,6 +502,7 @@ class FormulaParser {
         _eat();
         return inner;
       case FormulaTokenKind.op:
+        if (tok.lexeme == '{') return _arrayConstant();
         if (tok.lexeme == '-' || tok.lexeme == '+') {
           return UnaryNode(tok.lexeme, _expr(70));
         }
@@ -483,6 +510,41 @@ class FormulaParser {
       default:
         throw FormatException('Unexpected token ${tok.lexeme}');
     }
+  }
+
+  LiteralNode _arrayConstant() {
+    final rows = <List<Object?>>[[]];
+    while (true) {
+      final token = _eat();
+      final value = switch (token) {
+        FormulaToken(kind: FormulaTokenKind.number, :final number) => number,
+        FormulaToken(kind: FormulaTokenKind.string, :final lexeme) => lexeme,
+        FormulaToken(kind: FormulaTokenKind.error, :final lexeme) =>
+          FormulaErrorValue(lexeme),
+        FormulaToken(kind: FormulaTokenKind.boolTrue) => true,
+        FormulaToken(kind: FormulaTokenKind.boolFalse) => false,
+        FormulaToken(kind: FormulaTokenKind.op, lexeme: '+' || '-') =>
+          _signedArrayNumber(token.lexeme),
+        _ => throw const FormatException('Expected an array constant value'),
+      };
+      rows.last.add(value);
+      if (_cur.kind != FormulaTokenKind.comma) break;
+      if (_eat().lexeme == ';') rows.add([]);
+    }
+    if (_cur.lexeme != '}' ||
+        rows.any((row) => row.length != rows.first.length)) {
+      throw const FormatException('Expected a rectangular array constant');
+    }
+    _eat();
+    return LiteralNode(FormulaSpill(rows));
+  }
+
+  double _signedArrayNumber(String sign) {
+    final token = _eat();
+    if (token.kind != FormulaTokenKind.number) {
+      throw const FormatException('Expected a signed array constant number');
+    }
+    return sign == '-' ? -token.number! : token.number!;
   }
 
   static FormulaNode _cell(String lex) {
@@ -687,12 +749,9 @@ class FormulaEvaluator {
         FormulaContext(workbook: book, sheet: sheet, origin: cell.ref),
       );
       cell.formula = trimmed;
-      final scalar = result is FormulaSpill
-          ? (result.rows.isEmpty || result.rows.first.isEmpty
-                ? 0
-                : result.rows.first.first)
-          : result;
-      if (result is FormulaSpill) _writeSpill(sheet, cell.ref, result);
+      final placement = FormulaSpillPlacement(sheet);
+      final scalar = placement.stage(cell.ref, result);
+      placement.writeChildren(cell);
       cell.value = FormulaErrorValue.unwrap(scalar);
       cell.type = scalar is FormulaErrorValue
           ? SmlCellType.error
@@ -700,6 +759,11 @@ class FormulaEvaluator {
           ? SmlCellType.string
           : SmlCellType.formula;
       return;
+    }
+    if (cell.spillRange != null) {
+      final placement = FormulaSpillPlacement(sheet);
+      placement.stage(cell.ref, null);
+      placement.writeChildren(cell);
     }
     if (text.contains('\n')) {
       cell.formula = null;
@@ -735,33 +799,4 @@ class FormulaEvaluator {
   /// recalculate API.
   static List<String> recalculate(SmlWorkbook book, {FormulaBudget? budget}) =>
       FormulaDepGraph(book).recalculate(budget: budget);
-
-  static void _writeSpill(
-    SmlWorksheet sheet,
-    SmlCellRef origin,
-    FormulaSpill spill,
-  ) {
-    for (int r = 0; r < spill.rows.length; r++) {
-      for (int c = 0; c < spill.rows[r].length; c++) {
-        if (r == 0 && c == 0) {
-          continue;
-        }
-        final SmlCell target = sheet.cell(
-          SmlCellRef(origin.col + c, origin.row + r),
-        );
-        target.formula = null;
-        final Object? value = spill.rows[r][c];
-        if (value is FormulaErrorValue) {
-          target.type = SmlCellType.error;
-          target.value = value.code;
-        } else if (value is num) {
-          target.type = SmlCellType.number;
-          target.value = value;
-        } else {
-          target.type = SmlCellType.string;
-          target.value = value?.toString() ?? '';
-        }
-      }
-    }
-  }
 }

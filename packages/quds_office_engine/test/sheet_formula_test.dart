@@ -476,9 +476,22 @@ void main() {
       sheet: s,
       origin: SmlCellRef.parse('C1'),
     );
-    expect(evaluateFormula('=FILTER(A1:A3,B1:B3)', ctx), '10,10');
-    expect(evaluateFormula('=UNIQUE(A1:A3)', ctx), '10,20');
-    expect(evaluateFormula('=SORT(A3:A1)', ctx), '10,10,20');
+    expect(
+      (evaluateFormula('=FILTER(A1:A3,B1:B3)', ctx) as FormulaSpill).rows,
+      [
+        [10],
+        [10],
+      ],
+    );
+    expect((evaluateFormula('=UNIQUE(A1:A3)', ctx) as FormulaSpill).rows, [
+      [10],
+      [20],
+    ]);
+    expect((evaluateFormula('=SORT(A3:A1)', ctx) as FormulaSpill).rows, [
+      [10],
+      [10],
+      [20],
+    ]);
     expect(evaluateFormula('=LET(x,A1,x+5)', ctx), 15);
   });
 
