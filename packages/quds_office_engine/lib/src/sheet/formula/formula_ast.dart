@@ -321,6 +321,12 @@ class LiteralNode extends FormulaNode {
         return ctx.finiteScalar(ctx.lets[key]);
       }
     }
+    if (value case FormulaSpill(:final rows)) {
+      return FormulaSpill([
+        for (final row in rows)
+          [for (final item in row) ctx.finiteScalar(item)],
+      ]);
+    }
     return ctx.finiteScalar(value);
   }
 }
@@ -603,12 +609,18 @@ class BinaryNode extends FormulaNode {
               at(leftRows, leftWidth, r, c),
               at(rightRows, rightWidth, r, c),
               ctx,
+              arrayComparison: true,
             ),
         ],
     ]);
   }
 
-  Object? _evalScalar(Object? a, Object? b, FormulaContext ctx) {
+  Object? _evalScalar(
+    Object? a,
+    Object? b,
+    FormulaContext ctx, {
+    bool arrayComparison = false,
+  }) {
     final unsupported =
         FormulaErrorValue.unsupportedIn(a) ??
         FormulaErrorValue.unsupportedIn(b);
@@ -618,12 +630,24 @@ class BinaryNode extends FormulaNode {
     if (op == '&') {
       return '${_str(a)}${_str(b)}';
     }
+    if (arrayComparison &&
+        const {'=', '<>', '<', '<=', '>', '>='}.contains(op)) {
+      final cmp = _compareArrayOperands(a, b);
+      return switch (op) {
+        '=' => cmp == 0,
+        '<>' => cmp != 0,
+        '<' => cmp < 0,
+        '<=' => cmp <= 0,
+        '>' => cmp > 0,
+        _ => cmp >= 0,
+      };
+    }
     final arithmetic = const {'+', '-', '*', '/', '^'}.contains(op);
     final double? na = a == null && (arithmetic || b is! String) ? 0 : _num(a);
     final double? nb = b == null && (arithmetic || a is! String) ? 0 : _num(b);
     if (na == null || nb == null) {
       if (op == '=' || op == '<>') {
-        final bool eq = _str(a).toLowerCase() == _str(b).toLowerCase();
+        final bool eq = _str(a) == _str(b);
         return op == '=' ? eq : !eq;
       }
       return ctx.error('#VALUE!');
@@ -643,6 +667,31 @@ class BinaryNode extends FormulaNode {
       '>=' => na >= nb,
       _ => ctx.error('#VALUE!'),
     });
+  }
+
+  static int _compareArrayOperands(Object? a, Object? b) {
+    Object blankAs(Object? other) => switch (other) {
+      String() => '',
+      bool() => false,
+      _ => 0,
+    };
+    final first = a ?? blankAs(b);
+    final second = b ?? blankAs(a);
+    int order(Object value) => switch (value) {
+      num() => 0,
+      String() => 1,
+      bool() => 2,
+      _ => 3,
+    };
+    return switch ((first, second)) {
+      (final num first, final num second) =>
+        first == second ? 0 : first.compareTo(second),
+      (final String first, final String second) =>
+        first.toLowerCase().compareTo(second.toLowerCase()),
+      (final bool first, final bool second) =>
+        first == second ? 0 : (first ? 1 : -1),
+      _ => order(first).compareTo(order(second)),
+    };
   }
 }
 

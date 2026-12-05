@@ -31,10 +31,18 @@ Set<int> _readDynamicMetadata(PackagePart part) {
   }
 }
 
+final _intrinsicDynamicFormula = RegExp(
+  r'^=?\s*(?:\(\s*)*(?:_xlfn\.)?(?:_xlws\.)?'
+  r'(?:FILTER|SEQUENCE|SORT|TEXTSPLIT|UNIQUE)\s*\(',
+  caseSensitive: false,
+);
+
 SmlRange? _dynamicRange(SmlCell cell) {
-  if (cell.formula?.isNotEmpty != true) return null;
-  if (cell.spillRange != null) return cell.spillRange;
-  if (cell.type == SmlCellType.error && cell.value == '#SPILL!') {
+  final formula = cell.formula;
+  if (formula == null || formula.isEmpty) return null;
+  if (cell.spillRange case final range?) return range;
+  if (_intrinsicDynamicFormula.hasMatch(formula) ||
+      (cell.type == SmlCellType.error && cell.value == '#SPILL!')) {
     return SmlRange(cell.ref, cell.ref);
   }
   return null;
@@ -211,6 +219,7 @@ String _storedFutureFormula(String formula) {
     'SEQUENCE': '_xlfn.',
     'TEXTAFTER': '_xlfn.',
     'TEXTBEFORE': '_xlfn.',
+    'TEXTJOIN': '_xlfn.',
     'TEXTSPLIT': '_xlfn.',
     'UNIQUE': '_xlfn.',
     'XLOOKUP': '_xlfn.',

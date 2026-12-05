@@ -224,7 +224,7 @@ Object? _textAtDelimiter(
     return _invalidArrayArgument;
   }
   if (text.isEmpty) return '';
-  if (nth.abs() > text.length) return _invalidArrayArgument;
+  if (nth > text.length || nth < -text.length) return _invalidArrayArgument;
   if (separator.isEmpty) return after == (nth > 0) ? text : '';
 
   final escaped = RegExp.escape(separator);

@@ -41,6 +41,12 @@ void main() {
     expect(evaluate('=FILTER(A1:B3,{TRUE;TRUE})'), '#VALUE!');
     expect(evaluate('=FILTER(A1:B3,{TRUE;#N/A;FALSE},"fallback")'), '#N/A');
     expect(evaluate('=FILTER(A1:B3,{TRUE;"yes";FALSE})'), '#VALUE!');
+    expect(rows('=FILTER({1;2;3},{"2";2;"a"}=2)'), [
+      [2],
+    ]);
+    expect(rows('=FILTER({1;2;3},{"a";"e";"z"}>"f")'), [
+      [3],
+    ]);
     expect(rows('=FILTER(A1:B3,{TRUE;FALSE;FALSE},NA())'), [
       ['Oak', 7],
     ]);

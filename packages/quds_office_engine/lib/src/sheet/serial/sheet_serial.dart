@@ -2785,6 +2785,8 @@ class SheetSerializer {
               w.writeAttribute('xml:space', 'preserve');
             }
             w.writeText(switch (value) {
+              '#CALC!' ||
+              '#SPILL!' when cell.type == SmlCellType.error => '#VALUE!',
               bool() => value ? '1' : '0',
               String() when cell.type != SmlCellType.error =>
                 encodeSpreadsheetString(value),
@@ -2795,7 +2797,10 @@ class SheetSerializer {
         } else if (cell.type == SmlCellType.error) {
           w.writeAttribute('t', 'e');
           w.writeStartElement('v');
-          w.writeText(cell.asString);
+          final error = cell.asString;
+          w.writeText(
+            error == '#CALC!' || error == '#SPILL!' ? '#VALUE!' : error,
+          );
           w.writeEndElement();
         } else if (cell.spillAnchor != null && cell.value is String) {
           w.writeAttribute('t', 'str');
