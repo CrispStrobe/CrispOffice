@@ -967,9 +967,15 @@ abstract final class LineBreaker {
     List<ShapedGlyph> glyphs,
     int end,
     double allowance,
-  ) => allowance > 0 && end < glyphs.length && glyphs[end - 1].codePoint == 0x2d
-      ? allowance
-      : 0;
+  ) {
+    if (allowance <= 0 || end >= glyphs.length) return 0;
+    // The soft break owns the following spaces. The painted terminal
+    // glyph is still the hyphen and can use the trailing inset.
+    while (end > 0 && _isSoftTrailingSpace(glyphs[end - 1])) {
+      end--;
+    }
+    return end > 0 && glyphs[end - 1].codePoint == 0x2d ? allowance : 0;
+  }
 
   static List<int> _knuthPlass(
     List<ShapedGlyph> glyphs,

@@ -1772,15 +1772,18 @@ abstract final class OfficePdfExport {
           .toDouble();
     }
 
-    // Calibri has a native arrow glyph outside WinAnsi. Keep its rich runs
-    // and worksheet advances when the surrounding label uses this grid.
-    bool calibriArrowLabel(SmlCell cell, String text) =>
+    // Keep native worksheet advances for Calibri's arrow and minus
+    // when the rest of the text uses the same Western print metrics.
+    bool calibriMathLabel(SmlCell cell, String text) =>
         authoredRows &&
         cell.fontSize == 11 &&
         book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() ==
             'calibri' &&
-        text.contains('→') &&
-        _PageSink._winAnsiOnly(text.replaceAll('→', ''), allowTabs: true);
+        text.runes.any((rune) => rune == 0x2192 || rune == 0x2212) &&
+        _PageSink._winAnsiOnly(
+          text.replaceAll('→', '').replaceAll('−', ''),
+          allowTabs: true,
+        );
 
     bool nativeWesternLabel(String text) =>
         authoredRows && _PageSink._winAnsiOnly(text, allowTabs: true);
@@ -1882,7 +1885,7 @@ abstract final class OfficePdfExport {
     bool canUseNativeRichMetrics(SmlCell cell, String label) =>
         wraps(cell, label)
         ? _PageSink._winAnsiOnly(label, allowTabs: true) ||
-              calibriArrowLabel(cell, label)
+              calibriMathLabel(cell, label)
         : simpleInlineLabel(cell, label);
 
     final fittedHelvetica =
@@ -2477,7 +2480,7 @@ abstract final class OfficePdfExport {
     // the surrounding text on this grid.
     bool nativeWrappedLabel(SmlCell cell, String text, String? family) =>
         nativeWesternLabel(text) ||
-        calibriArrowLabel(cell, text) ||
+        calibriMathLabel(cell, text) ||
         (authoredRows &&
             usesArialWrapInset(cell, family) &&
             text.runes.every(
@@ -7267,7 +7270,19 @@ abstract final class OfficePdfExport {
                     // A line ending at an authored hyphen can use the
                     // trailing inset before forcing an earlier break.
                     hardHyphenOverhang:
-                        clippedFixedArialLink || styledArialHeading
+                        clippedFixedArialLink ||
+                            styledArialHeading ||
+                            (native15PointCalibriGrid &&
+                                scale == 1 &&
+                                native &&
+                                wrap &&
+                                (align == _TextAlign.left ||
+                                    align == _TextAlign.auto) &&
+                                textVertical == SmlVAlign.top &&
+                                family == 'calibri' &&
+                                stored.fontSize == 11 &&
+                                rich.isEmpty &&
+                                merge == null)
                         ? trailingNativeInset * scale
                         : scaledRichWrap
                         ? scale
