@@ -2108,6 +2108,16 @@ class _OdtTableCell {
 typedef _OdtBorderAttribute = ({String border, String? lineWidths});
 typedef _OdtCoveredBorderRun = ({int length, List<_OdtBorderAttribute?> sides});
 typedef _OdtBorderInterval = ({int start, int end});
+typedef _OdtVerticalBorderNeighbor = ({
+  _OdtTableCell fragment,
+  _OdtTableCell facing,
+  bool blocked,
+});
+typedef _OdtVerticalBorderChange = ({
+  _OdtBorderAttribute? before,
+  _OdtBorderAttribute? after,
+  Set<WmlTableCell>? blocked,
+});
 typedef _OdtRowBorderCell = ({
   BigInt start,
   BigInt end,
@@ -2425,10 +2435,7 @@ final class _OdtTableBorderStyles {
         (suppressed[cell] ?? 0) & (1 << side) != 0;
 
     final sideNeighbors =
-        <
-          (_OdtTableCell, int),
-          List<({WmlTableCell fragment, WmlTableCell? recipient, bool blocked})>
-        >{};
+        <(_OdtTableCell, int), List<_OdtVerticalBorderNeighbor>>{};
     void projectSide(
       _OdtTableCell source,
       int side,
@@ -2444,10 +2451,8 @@ final class _OdtTableBorderStyles {
         }
       } else {
         (sideNeighbors[(anchor, opposite)] ??= []).add((
-          fragment: target.cell,
-          recipient: source.owner == null && source.rows == 1
-              ? source.cell
-              : null,
+          fragment: target,
+          facing: source,
           blocked: blocked,
         ));
       }
@@ -2579,79 +2584,156 @@ final class _OdtTableBorderStyles {
         in changedBottoms.entries) {
       _setSide(owner.cell, 2, styles[terminal.cell]?[2]);
     }
-    final hiddenSides = <_OdtTableCell, List<int>>{};
+    if (changedTops.isNotEmpty || changedBottoms.isNotEmpty) {
+      for (final row in placements.rows) {
+        for (final placement in row) {
+          final owner = placement.owner;
+          if (owner == null) continue;
+          if (changedTops.contains(owner)) _setSide(placement.cell, 0, null);
+          final terminal = changedBottoms[owner];
+          if (terminal != null && !identical(placement, terminal)) {
+            _setSide(placement.cell, 2, null);
+          }
+        }
+      }
+    }
+    _projectVerticalSides(placements, sideNeighbors, leading, trailing);
+  }
+
+  void _projectVerticalSides(
+    _OdtTableCells placements,
+    Map<(_OdtTableCell, int), List<_OdtVerticalBorderNeighbor>> sideNeighbors,
+    int leading,
+    int trailing,
+  ) {
+    final changes = <(_OdtTableCell, int), _OdtVerticalBorderChange>{};
     for (final MapEntry(key: (anchor, side), value: neighbors)
         in sideNeighbors.entries) {
-      if (neighbors.length != anchor.rows ||
-          !neighbors.any((edge) => edge.blocked)) {
+      final blocked = {
+        for (final edge in neighbors)
+          if (edge.blocked) edge.fragment.cell,
+      };
+      if (blocked.isEmpty) continue;
+      final before = styles[anchor.cell]?[side];
+      if (blocked.length == anchor.rows) {
+        changes[(anchor, side)] = (before: before, after: _off, blocked: null);
         continue;
       }
-      if (!neighbors.every((edge) => edge.blocked)) {
-        final stroke = styles[anchor.cell]?[side];
-        if (stroke == null || stroke == _off || !_canMoveStroke(stroke)) {
-          continue;
-        }
-        final opposite = side == leading ? trailing : leading;
-        final recipients = <WmlTableCell>[];
-        var compatible = true;
-        for (final edge in neighbors) {
-          if (edge.blocked) continue;
-          final recipient = edge.recipient;
-          final ink = styles[recipient]?[opposite];
-          final current =
-              coveredRuns[edge.fragment]?.last.sides[side] ??
-              coveredTail[edge.fragment]?.last[side] ??
-              styles[edge.fragment]?[side];
-          if (recipient == null ||
-              current != stroke ||
-              (ink != null && ink != _off && ink != stroke)) {
-            compatible = false;
-            break;
-          }
-          recipients.add(recipient);
-        }
-        if (!compatible) continue;
+      final opposite = side == leading ? trailing : leading;
+      final recipients =
+          before == null ||
+              before == _off ||
+              !_canMoveStroke(before) ||
+              neighbors.length != anchor.rows
+          ? null
+          : _verticalStrokeRecipients(neighbors, before, side, opposite);
+      if (recipients != null) {
+        changes[(anchor, side)] = (before: before, after: _off, blocked: null);
         for (final recipient in recipients) {
-          _setSide(recipient, opposite, stroke);
+          changes[(recipient, opposite)] = (
+            before: styles[recipient.cell]?[opposite],
+            after: before,
+            blocked: null,
+          );
         }
+      } else {
+        changes[(anchor, side)] = (
+          before: before,
+          after: blocked.contains(anchor.cell) ? _off : before,
+          blocked: blocked,
+        );
       }
-      _setSide(anchor.cell, side, _off);
-      (hiddenSides[anchor] ??= []).add(side);
     }
-    if (changedTops.isEmpty && changedBottoms.isEmpty && hiddenSides.isEmpty) {
-      return;
-    }
+    if (changes.isEmpty) return;
     for (final row in placements.rows) {
       for (final placement in row) {
         final owner = placement.owner;
-        if (owner == null) continue;
-        if (changedTops.contains(owner)) _setSide(placement.cell, 0, null);
-        final terminal = changedBottoms[owner];
-        if (terminal != null && !identical(placement, terminal)) {
-          _setSide(placement.cell, 2, null);
-        }
-        for (final side in hiddenSides[owner] ?? const <int>[]) {
-          _setSide(placement.cell, side, null);
-          // On multi-column continuations the trailing side can be stored
-          // on the last covered slot. The new owner now supplies the off state.
-          final cell = placement.cell;
-          if (coveredRuns[cell] case final runs?) {
-            final last = runs.last;
-            if (last.sides[side] != null) {
-              runs[runs.length - 1] = (
-                length: last.length,
-                sides: List.of(last.sides)..[side] = null,
-              );
-            }
+        for (final side in [leading, trailing]) {
+          final change = changes[(owner ?? placement, side)];
+          if (change == null) continue;
+          if (owner == null) {
+            _setSide(placement.cell, side, change.after);
+            continue;
           }
-          if (coveredTail[cell] case final tail? when tail.last[side] != null) {
-            coveredTail[cell] = (
-              middle: tail.middle,
-              last: List.of(tail.last)..[side] = null,
-            );
-          }
+          final blocked = change.blocked;
+          final stroke = blocked == null
+              ? change.after
+              : blocked.contains(placement.cell)
+              ? _off
+              : _verticalStroke(placement.cell, side) ?? change.before;
+          _setContinuationSide(
+            placement,
+            side,
+            stroke == change.after ? null : stroke,
+            trailing: side == trailing,
+          );
         }
       }
+    }
+  }
+
+  // An opposing merge can carry the stroke if every row that it covers
+  // corresponds to a surviving segment and its existing ink is compatible.
+  Iterable<_OdtTableCell>? _verticalStrokeRecipients(
+    List<_OdtVerticalBorderNeighbor> neighbors,
+    _OdtBorderAttribute stroke,
+    int side,
+    int opposite,
+  ) {
+    final recipients = <_OdtTableCell, int>{};
+    for (final edge in neighbors) {
+      if (edge.blocked) continue;
+      final facing = edge.facing;
+      final recipient = facing.owner ?? facing;
+      final ink = _verticalStroke(facing.cell, opposite);
+      if (_verticalStroke(edge.fragment.cell, side) != stroke ||
+          (ink != null && ink != _off && ink != stroke)) {
+        return null;
+      }
+      recipients[recipient] = (recipients[recipient] ?? 0) + 1;
+    }
+    return recipients.entries.every((entry) => entry.key.rows == entry.value)
+        ? recipients.keys
+        : null;
+  }
+
+  _OdtBorderAttribute? _verticalStroke(WmlTableCell cell, int side) =>
+      coveredRuns[cell]?.last.sides[side] ??
+      coveredTail[cell]?.last[side] ??
+      styles[cell]?[side];
+
+  // Trailing overrides on a compound continuation belong to the final
+  // covered column, even when preceding slots share a repeated style.
+  void _setContinuationSide(
+    _OdtTableCell placement,
+    int side,
+    _OdtBorderAttribute? stroke, {
+    required bool trailing,
+  }) {
+    final cell = placement.cell;
+    if (!trailing || placement.columns == 1) {
+      _setSide(cell, side, stroke);
+      return;
+    }
+    _setSide(cell, side, null);
+    if (coveredRuns[cell] case final runs?) {
+      final last = runs.last;
+      if (last.sides[side] == stroke) return;
+      final sides = List.of(last.sides)..[side] = stroke;
+      if (last.length == 1) {
+        runs[runs.length - 1] = (length: 1, sides: sides);
+      } else {
+        runs[runs.length - 1] = (length: last.length - 1, sides: last.sides);
+        runs.add((length: 1, sides: sides));
+      }
+    } else {
+      final tail = coveredTail[cell];
+      if (tail?.last[side] == stroke) return;
+      coveredTail[cell] = (
+        middle: tail?.middle,
+        last: List.of(tail?.last ?? const [null, null, null, null])
+          ..[side] = stroke,
+      );
     }
   }
 
