@@ -4566,6 +4566,67 @@ void main() {
     expect(book.firstSheet.hasImportedAutomaticRowHeight(0), isTrue);
   });
 
+  test('wrapped text in another column band grows automatic print rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Bands', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..printArea = SmlRange.parse('A1:B4')
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95)
+      ..importColumnWidth(0, 30)
+      ..importManualPageBreak(1, rows: false)
+      ..importColumnWidth(1, 10)
+      ..importRowHeight(
+        1,
+        SmlWorksheet.rowHeightFromExcel(29.9),
+        automatic: true,
+      )
+      ..importRowHeight(
+        2,
+        SmlWorksheet.rowHeightFromExcel(29.9),
+        automatic: false,
+      );
+    for (var row = 0; row < 4; row++) {
+      sheet.cell(SmlCellRef(0, row)).value = 'Row ${row + 1}';
+    }
+    for (var row = 0; row < 3; row++) {
+      sheet.cell(SmlCellRef(1, row))
+        ..styleIndex = 1
+        ..wrapText = true
+        ..value = 'ABCD-EFGH-IJKL-MNOP';
+    }
+
+    final workbook = SmlWorkbook(sheets: [sheet], styles: styles);
+    final pdf = PdfFile.open(OfficePrint.workbook(workbook));
+    expect(pdf.pageCount, 2);
+    final runs = pdf.displayList(0).runs;
+    expect(runs.map((run) => run.text), ['Row 1', 'Row 2', 'Row 3', 'Row 4']);
+    final advances = [
+      for (var row = 0; row < 3; row++) runs[row + 1].y - runs[row].y,
+    ];
+    expect(advances[0], greaterThan(29.9));
+    expect(advances[1], closeTo(advances[0], .01));
+    expect(advances[2], closeTo(27, .01));
+    expect(sheet.rowHeights.containsKey(0), isFalse);
+    expect(
+      sheet.rowHeightAt(1),
+      closeTo(SmlWorksheet.rowHeightFromExcel(29.9), .01),
+    );
+    expect(sheet.hasImportedAutomaticRowHeight(1), isTrue);
+  });
+
   test('fixed print rows bottom-align and clip wrapped Arial notes', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -9042,6 +9103,19 @@ void main() {
         double.parse(baseline),
         closeTo(57.693 + metrics.typographicAscender.round(), .01),
       );
+
+      sheet
+        ..hasImportedWorksheetView = true
+        ..importDefaultColumnWidth(baseCharacters: 10)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95)
+        ..setColumnWidth(0, (roundedWidth(ordinary) + 4) * 4 / 3)
+        ..importRowHeight(
+          0,
+          SmlWorksheet.rowHeightFromExcel(29.9),
+          automatic: true,
+        );
+      cell.value = ordinary;
+      expect(printLines(), ['Keep the last', 'word']);
     },
   );
 

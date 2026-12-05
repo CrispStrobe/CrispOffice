@@ -3421,6 +3421,79 @@ abstract final class OfficePdfExport {
       return worksheetRunWidth(run, 1) <= available;
     }
 
+    double? fractionalCalibriWrappedHeight(int row, double cached) {
+      final source = sheet.rows[row];
+      if (source == null) return null;
+      var tallest = 1;
+      for (final cell in source.cells.values) {
+        final col = cell.ref.col;
+        if (col < minCol ||
+            col > maxCol ||
+            sheet.isColumnHidden(col) ||
+            !sheet.columnWidths.containsKey(col) ||
+            sheet.unchangedNativeColumnWidth(col) == null ||
+            const {
+              '1',
+              'true',
+            }.contains(sheet.columnProperties[col]?['bestFit']) ||
+            sheet.mergeAtRef(cell.ref) != null ||
+            !hasWrappedCalibri11(cell) ||
+            cell.richString != null ||
+            book.styles?.verticalAlignAt(cell.styleIndex) != SmlVAlign.top) {
+          continue;
+        }
+        final shown = _sheetDisplay(book, sheet, cell);
+        final text = shown.text;
+        if (text.isEmpty ||
+            !text.runes.every(
+              (cp) =>
+                  cp == 0x0a ||
+                  cp == 0x0d ||
+                  cp == 0x09 ||
+                  _PageSink._isWinAnsi(cp) ||
+                  cp >= 0x100 && cp <= 0x17f,
+            )) {
+          continue;
+        }
+        final insets = textFormatInsets(cell, cell.fontSize, 1);
+        // The fit box has a narrower pitch than the drawn column. Test
+        // both outline and whole-point advances before growing a cached row.
+        final columnWidth = colPts[col - minCol];
+        final inset = 5 + indentation(cell) + insets.leading + insets.trailing;
+        final width = columnWidth * 23 / 24 - inset;
+        int count(double width, {bool fractional = true}) =>
+            rowMeasure.lineCount(
+              text,
+              cell.fontSize,
+              maxWidth: math.max(1.0, width),
+              nativeScale: 1,
+              family: 'Calibri',
+              bold: cell.fontBold,
+              italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+              forceLayout: true,
+              preserveFinalEmptyLine: true,
+              fitWithFractionalAdvances: fractional,
+            );
+        final lines = count(width);
+        if (lines * 15 - 1 > cached && lines > tallest) {
+          // A forced split inside a single word contributes only if the
+          // word also spills out of the wider paint box.
+          final hasWordBreak = text.contains(RegExp(r'[\s-]'));
+          final roundedWidth = hasWordBreak ? width : columnWidth - inset;
+          tallest = math.max(
+            tallest,
+            math.min(lines, count(roundedWidth, fractional: false)),
+          );
+        }
+      }
+      if (tallest == 1) return null;
+      final borders = source.nativeLayout;
+      final edgeAllowance =
+          (borders?.thickTop == true ? 1 : 0) +
+          (borders?.thickBottom == true ? 1 : 0);
+      return math.min(409.5, (tallest * 15 - 1 + edgeAllowance).toDouble());
+    }
+
     final refittedCalibriRows = <int>{};
 
     double? refitCalibriPrintRow(int row) {
@@ -3762,20 +3835,20 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
-      // This imported screen cache already records the wrapped row's
-      // height. Without per-row descent data, refitting on the printer
-      // widths can change the number of lines used for pagination.
       if (fractionalCalibriPrintCache &&
-          automaticHeight &&
+          (automaticHeight || !explicitHeight) &&
           sheet.rows[row]?.nativeBaselineDescentPx == null) {
         final cached = (_sheetPxToPt(pixels) + 1e-9).floorToDouble();
-        if (cached >= 29) {
-          // A cached multiline row may now fit on one print line. Keep the
-          // cached height when text wraps or the row cannot be measured.
-          final refitted = refitCalibriPrintRow(row);
-          if (refitted != null && refitted <= 15) return refitted;
+        final wrapped = fractionalCalibriWrappedHeight(row, cached);
+        if (wrapped != null && wrapped > cached) return wrapped;
+        if (automaticHeight) {
+          if (cached >= 29) {
+            // A cached multiline row may now fit on one print line.
+            final refitted = refitCalibriPrintRow(row);
+            if (refitted != null && refitted <= 15) return refitted;
+          }
+          return cached;
         }
-        return cached;
       }
       if (nativeCalibriPrintRows && (automaticHeight || !explicitHeight)) {
         final refitted = refitCalibriPrintRow(row);
@@ -7211,7 +7284,9 @@ abstract final class OfficePdfExport {
                       family == 'calibri' &&
                       stored.fontSize == 11;
                   final topCalibriWrap =
-                      native15PointCalibriGrid &&
+                      (native15PointCalibriGrid ||
+                          fractionalCalibriPrintCache &&
+                              sheet.hasImportedAutomaticRowHeight(r)) &&
                       scale == 1 &&
                       native &&
                       wrap &&
@@ -7224,6 +7299,7 @@ abstract final class OfficePdfExport {
                   // A shallow native row can show the first strokes of
                   // the next line right up to its lower boundary.
                   final clipsCalibriAtRowEdge =
+                      native15PointCalibriGrid &&
                       topCalibriWrap &&
                       merge == null &&
                       spanH < 2 * lineAdvance;
@@ -11548,6 +11624,7 @@ class _PageSink {
     List<_SheetLabelRun> richRuns = const [],
     bool preserveFinalEmptyLine = false,
     bool fitTrailingSpaces = false,
+    bool fitWithFractionalAdvances = false,
   }) {
     if (!forceLayout &&
         richRuns.isEmpty &&
@@ -11570,6 +11647,7 @@ class _PageSink {
         nativeScale: nativeScale,
         preserveFinalEmptyLine: preserveFinalEmptyLine,
         fitTrailingSpaces: fitTrailingSpaces,
+        fitWithFractionalAdvances: fitWithFractionalAdvances,
       ).length,
     );
   }
