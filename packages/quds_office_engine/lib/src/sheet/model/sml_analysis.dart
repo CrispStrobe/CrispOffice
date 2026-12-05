@@ -51,7 +51,7 @@ class SmlNamedRange extends SmlDefinedName {
 }
 
 /// Retains native scalar or unmodeled definitions without pretending they are
-/// ordinary cell ranges. Evaluation deliberately supports only scalar literals.
+/// ordinary cell ranges. Scalars and workbook lambdas can be evaluated.
 class SmlFormulaName extends SmlDefinedName {
   SmlFormulaName({
     required super.name,

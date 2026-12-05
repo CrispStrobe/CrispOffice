@@ -379,6 +379,13 @@ class FormulaParser {
     FormulaNode left = _prefix();
     while (true) {
       final FormulaToken tok = _cur;
+      if (tok.kind == FormulaTokenKind.lparen &&
+          (left is CallNode ||
+              left is LambdaInvocationNode ||
+              left is NamedRangeNode)) {
+        left = LambdaInvocationNode(left, _arguments());
+        continue;
+      }
       if (tok.kind != FormulaTokenKind.op) {
         break;
       }
@@ -408,6 +415,94 @@ class FormulaParser {
       }
     }
     return left;
+  }
+
+  List<FormulaNode> _arguments({String? function}) {
+    _eat(); // (
+    final args = <FormulaNode>[];
+    final allowOmitted =
+        function == null ||
+        const {
+          'ARRAYTOTEXT',
+          'BASE',
+          'CEILING.MATH',
+          'CEILING.PRECISE',
+          'DAYS360',
+          'DB',
+          'DCOUNT',
+          'DCOUNTA',
+          'DDB',
+          'DEC2BIN',
+          'DEC2HEX',
+          'DEC2OCT',
+          'DROP',
+          'EXPAND',
+          'FILTER',
+          'FLOOR.MATH',
+          'FLOOR.PRECISE',
+          'HLOOKUP',
+          'INDEX',
+          'IPMT',
+          'LOOKUP',
+          'MATCH',
+          'NETWORKDAYS.INTL',
+          'NPER',
+          'NUMBERVALUE',
+          'PPMT',
+          'RANK.AVG',
+          'RANK.EQ',
+          'RANDARRAY',
+          'RATE',
+          'REDUCE',
+          'ROMAN',
+          'SCAN',
+          'SORT',
+          'SORTBY',
+          'TAKE',
+          'TEXTAFTER',
+          'TEXTBEFORE',
+          'TEXTSPLIT',
+          'TOCOL',
+          'TOROW',
+          'TRIMRANGE',
+          'UNIQUE',
+          'VALUETOTEXT',
+          'VLOOKUP',
+          'WEEKNUM',
+          'WORKDAY',
+          'WORKDAY.INTL',
+          'XIRR',
+          'WRAPCOLS',
+          'WRAPROWS',
+          'XLOOKUP',
+          'XMATCH',
+          'YEARFRAC',
+        }.contains(function);
+    if (_cur.kind != FormulaTokenKind.rparen) {
+      while (true) {
+        if (function == 'SUBTOTAL' &&
+            args.isNotEmpty &&
+            _isThreeDimensionalRef(_cur)) {
+          _eat();
+          args.add(LiteralNode(const FormulaErrorValue('#VALUE!')));
+        } else {
+          args.add(
+            allowOmitted &&
+                    (_cur.kind == FormulaTokenKind.comma ||
+                        _cur.kind == FormulaTokenKind.rparen)
+                ? LiteralNode(null)
+                : _expr(0),
+          );
+        }
+        if (_cur.kind != FormulaTokenKind.comma) break;
+        _eat();
+      }
+    }
+    if (_cur.kind != FormulaTokenKind.rparen) {
+      throw const FormatException('Missing closing function parenthesis');
+    }
+    _eat();
+    return args;
   }
 
   FormulaNode _prefix() {
@@ -450,86 +545,9 @@ class FormulaParser {
           return LiteralNode(const FormulaErrorValue('#REF!'));
         }
         if (_cur.kind == FormulaTokenKind.lparen) {
-          _eat();
-          final List<FormulaNode> args = <FormulaNode>[];
-          if (_cur.kind != FormulaTokenKind.rparen) {
-            final function = FormulaFunctions.stripFutureFunctionPrefix(
-              tok.lexeme.toUpperCase(),
-            );
-            final allowOmitted = const {
-              'BASE',
-              'CEILING.MATH',
-              'CEILING.PRECISE',
-              'DAYS360',
-              'DB',
-              'DCOUNT',
-              'DCOUNTA',
-              'DDB',
-              'DEC2BIN',
-              'DEC2HEX',
-              'DEC2OCT',
-              'DROP',
-              'EXPAND',
-              'FILTER',
-              'FLOOR.MATH',
-              'FLOOR.PRECISE',
-              'HLOOKUP',
-              'INDEX',
-              'IPMT',
-              'LOOKUP',
-              'MATCH',
-              'NETWORKDAYS.INTL',
-              'NPER',
-              'NUMBERVALUE',
-              'PPMT',
-              'RANK.AVG',
-              'RANK.EQ',
-              'RATE',
-              'ROMAN',
-              'SORT',
-              'SORTBY',
-              'TAKE',
-              'TEXTAFTER',
-              'TEXTBEFORE',
-              'TEXTSPLIT',
-              'TOCOL',
-              'TOROW',
-              'UNIQUE',
-              'VLOOKUP',
-              'WEEKNUM',
-              'WORKDAY',
-              'WORKDAY.INTL',
-              'XIRR',
-              'WRAPCOLS',
-              'WRAPROWS',
-              'XLOOKUP',
-              'XMATCH',
-              'YEARFRAC',
-            }.contains(function);
-            while (true) {
-              if (function == 'SUBTOTAL' &&
-                  args.isNotEmpty &&
-                  _isThreeDimensionalRef(_cur)) {
-                _eat();
-                args.add(LiteralNode(const FormulaErrorValue('#VALUE!')));
-              } else {
-                args.add(
-                  allowOmitted &&
-                          (_cur.kind == FormulaTokenKind.comma ||
-                              _cur.kind == FormulaTokenKind.rparen)
-                      ? LiteralNode(null)
-                      : _expr(0),
-                );
-              }
-              if (_cur.kind != FormulaTokenKind.comma) break;
-              _eat();
-            }
-          }
-          if (_cur.kind != FormulaTokenKind.rparen) {
-            throw const FormatException('Missing closing function parenthesis');
-          }
-          _eat();
-          return CallNode(tok.lexeme.toUpperCase(), args);
+          final name = tok.lexeme.toUpperCase();
+          final function = FormulaFunctions.stripFutureFunctionPrefix(name);
+          return CallNode(name, _arguments(function: function));
         }
         // Worksheet-local names have a scope owner independently of their
         // referenced sheet. Unmodeled external and 3-D references cannot
@@ -738,7 +756,8 @@ Object? evaluateFormulaForCache(String source, FormulaContext ctx) =>
       try {
         final formula = parseFormula(source);
         final result = formula.eval(ctx);
-        return result ?? (formula is CellNode ? 0.0 : null);
+        return FormulaFunctions.lambdaCellResult(result) ??
+            (formula is CellNode ? 0.0 : null);
       } on Object catch (error) {
         return FormulaErrorValue('#ERROR! $error', isUnsupported: true);
       }

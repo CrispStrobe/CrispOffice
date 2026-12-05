@@ -15,6 +15,7 @@ import '../../xml/xml_writer.dart';
 import '../formula/dep_graph.dart';
 import '../formula/formula_ast.dart';
 import '../formula/formula_eval.dart';
+import '../formula/formula_functions.dart';
 import '../formula/formula_refs.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_conditional_format.dart';
@@ -2577,7 +2578,12 @@ class SheetSerializer {
           w.writeAttribute('localSheetId', '${name.localSheetId}');
         }
         name.attributes.forEach(w.writeAttribute);
-        w.writeText(name.formula);
+        w.writeText(
+          name is SmlFormulaName &&
+                  FormulaFunctions.isLambdaDefinition(name.formula)
+              ? _storedFutureFormula(name.formula)
+              : name.formula,
+        );
         w.writeEndElement();
       }
       for (int i = 0; i < book.sheets.length; i++) {

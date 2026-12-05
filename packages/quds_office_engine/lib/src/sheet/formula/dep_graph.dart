@@ -236,8 +236,34 @@ class FormulaDepGraph {
           walk(right, bindings);
         case UnaryNode(:final FormulaNode expr):
           walk(expr, bindings);
+        case LambdaInvocationNode(:final callee, :final args):
+          walk(callee, bindings);
+          for (final arg in args) {
+            walk(arg, bindings);
+          }
         case CallNode(:final String name, :final List<FormulaNode> args):
           final function = FormulaFunctions.stripFutureFunctionPrefix(name);
+          if (function == 'LAMBDA' && args.isNotEmpty) {
+            final local = {...bindings};
+            for (final parameter in args.take(args.length - 1)) {
+              if (parameter is NamedRangeNode && parameter.sheetName == null) {
+                local.add(parameter.name.toUpperCase());
+              }
+            }
+            walk(args.last, local);
+            break;
+          }
+          if (bindings.contains(
+                FormulaFunctions.lambdaParameterName(function),
+              ) ||
+              workbook.formulaNames.any(
+                (item) =>
+                    item.name.toUpperCase() == function &&
+                    FormulaFunctions.isLambdaDefinition(item.formula),
+              )) {
+            // A runtime-resolved callable can return an array.
+            _spillCandidates.add(key);
+          }
           if (function == 'IF' && args.isNotEmpty) {
             if (args.first case LiteralNode(value: final bool condition)) {
               // A constant predicate has one reachable branch. Opaque names in

@@ -24,6 +24,7 @@ part 'formula_batch_probability.dart';
 part 'formula_batch_regression.dart';
 part 'formula_batch_statistics.dart';
 part 'formula_batch_trig.dart';
+part 'formula_batch_modern.dart';
 
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
@@ -72,11 +73,45 @@ abstract final class FormulaFunctions {
   /// These ranges are read through the runtime resolver only when needed.
   static bool usesLazyLookupRange(String operation, int index) =>
       switch (operation) {
-        'INDEX' => index == 0,
+        'INDEX' || 'TRIMRANGE' => index == 0,
         'LOOKUP' || 'XLOOKUP' => index == 1 || index == 2,
         'VLOOKUP' || 'HLOOKUP' || 'MATCH' || 'XMATCH' => index == 1,
         _ => false,
       };
+
+  /// The unprefixed name used by the in-memory binding table.
+  static String lambdaParameterName(String name) {
+    final upper = name.toUpperCase();
+    return upper.startsWith('_XLPM.') || upper.startsWith('_XLOP.')
+        ? name.substring(6)
+        : name;
+  }
+
+  /// Matches the supported function expression in an Excel defined name.
+  static bool isLambdaDefinition(String formula) =>
+      _BatchModern.isLambdaDefinition(formula);
+
+  /// Evaluates a workbook lambda in its own lexical scope.
+  static Object? namedLambda(String formula, FormulaContext ctx) =>
+      _BatchModern.withBindings(
+        ctx,
+        const {},
+        () => parseFormula(formula).eval(ctx),
+      );
+
+  /// Calls the lambda value supplied by a postfix invocation.
+  static Object? invokeLambda(
+    Object? callee,
+    List<FormulaNode> args,
+    FormulaContext ctx,
+  ) => _BatchModern.invoke(callee, args, ctx);
+
+  /// Maps internal values to the errors and numbers stored in cells.
+  static Object? lambdaCellResult(Object? value) => switch (value) {
+    _FormulaLambda() => _emptyArray,
+    _LambdaArgument.omitted => 0,
+    _ => value,
+  };
 
   /// call API.
   static Object? call(String name, List<FormulaNode> args, FormulaContext ctx) {
@@ -92,6 +127,13 @@ abstract final class FormulaFunctions {
     FormulaContext ctx,
   ) {
     final String n = stripFutureFunctionPrefix(name.toUpperCase());
+    final binding = lambdaParameterName(n);
+    if (ctx.lets[binding] case final _FormulaLambda lambda) {
+      return invokeLambda(lambda, args, ctx);
+    }
+    if (_BatchModern.functions.contains(n)) {
+      return _BatchModern.call(n, args, ctx);
+    }
     if (_FormulaLookups.functions.contains(n)) {
       return _FormulaLookups.call(n, args, ctx);
     }
@@ -130,6 +172,18 @@ abstract final class FormulaFunctions {
     }
     if (_BatchMath.functions.contains(n)) {
       return _BatchMath.call(n, args, ctx);
+    }
+    // Defined lambdas bind independently of any LET names at the call site.
+    if (ctx.workbook.formulaNames.isNotEmpty &&
+        ctx.workbook.formulaNames.any(
+          (item) =>
+              item.name.toUpperCase() == binding &&
+              isLambdaDefinition(item.formula),
+        )) {
+      final defined = ctx.workbook.definedName(binding, onSheet: ctx.sheet);
+      if (defined is SmlFormulaName && isLambdaDefinition(defined.formula)) {
+        return invokeLambda(namedLambda(defined.formula, ctx), args, ctx);
+      }
     }
     if (!_sparseAggregates.contains(n) &&
         args.any((arg) => arg is WholeAxisRangeNode)) {
@@ -859,11 +913,12 @@ abstract final class FormulaFunctions {
 
   /// True when syntax can produce a spill before dependent cells are read.
   static bool maySpill(FormulaNode node) => switch (node) {
-    LiteralNode(value: FormulaSpill()) => true,
+    LiteralNode(value: FormulaSpill()) || LambdaInvocationNode() => true,
     CallNode(:final name, :final args) =>
       const {
             ..._BatchArrays.functions,
             ..._BatchMatrix.spillFunctions,
+            ..._BatchModern.spillFunctions,
             'ANCHORARRAY',
             'FILTER',
             'INDEX',
@@ -890,6 +945,9 @@ abstract final class FormulaFunctions {
     if (function != 'CHISQ.TEST' &&
         _BatchHypothesis.functions.contains(function)) {
       return args.any(isArray);
+    }
+    if (function == 'VALUETOTEXT') {
+      return args.isNotEmpty && isArray(args.first);
     }
     if (function == 'STANDARDIZE' ||
         _BatchProbability.functions.contains(function)) {
@@ -2046,7 +2104,7 @@ abstract final class FormulaFunctions {
     if (args.length < 3 || args.length.isEven) {
       return const FormulaErrorValue('#VALUE!');
     }
-    final List<String> added = <String>[];
+    final previous = Map<String, Object?>.of(ctx.lets);
     try {
       for (int i = 0; i < args.length - 1; i += 2) {
         final FormulaNode nameNode = args[i];
@@ -2058,14 +2116,13 @@ abstract final class FormulaFunctions {
         if (name.isEmpty) {
           return const FormulaErrorValue('#VALUE!');
         }
-        ctx.lets[name] = args[i + 1].eval(ctx);
-        added.add(name);
+        ctx.lets[name] = evaluateArrayOperand(args[i + 1], ctx);
       }
-      return args.last.eval(ctx);
+      return evaluateArrayOperand(args.last, ctx);
     } finally {
-      for (final String name in added) {
-        ctx.lets.remove(name);
-      }
+      ctx.lets
+        ..clear()
+        ..addAll(previous);
     }
   }
 

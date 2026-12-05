@@ -142,9 +142,9 @@ void _writeFormulaPart(
 
 final _intrinsicDynamicFormula = RegExp(
   r'^=?\s*(?:\(\s*)*(?:_xlfn\.)?(?:_xlws\.)?'
-  r'(?:CHOOSECOLS|CHOOSEROWS|DROP|EXPAND|FILTER|FREQUENCY|HSTACK|'
-  r'MINVERSE|MMULT|MODE\.MULT|MUNIT|SEQUENCE|SORT|SORTBY|'
-  r'TAKE|TEXTSPLIT|TOCOL|TOROW|UNIQUE|VSTACK|WRAPCOLS|WRAPROWS)\s*\(',
+  r'(?:BYCOL|BYROW|CHOOSECOLS|CHOOSEROWS|DROP|EXPAND|FILTER|FREQUENCY|HSTACK|'
+  r'MAKEARRAY|MAP|MINVERSE|MMULT|MODE\.MULT|MUNIT|RANDARRAY|SCAN|SEQUENCE|SORT|SORTBY|'
+  r'TAKE|TEXTSPLIT|TOCOL|TOROW|TRIMRANGE|UNIQUE|VSTACK|WRAPCOLS|WRAPROWS)\s*\(',
   caseSensitive: false,
 );
 
@@ -266,6 +266,18 @@ int _ensureDynamicMetadata(OpcPackage package, RelationshipCollection rels) {
 /// XLSX stores future function names and spill references with Excel prefixes.
 String _storedFutureFormula(String formula) {
   const functions = {
+    'ARRAYTOTEXT': '_xlfn.',
+    'BYCOL': '_xlfn.',
+    'BYROW': '_xlfn.',
+    'ISOMITTED': '_xlfn.',
+    'LAMBDA': '_xlfn.',
+    'MAKEARRAY': '_xlfn.',
+    'MAP': '_xlfn.',
+    'RANDARRAY': '_xlfn.',
+    'REDUCE': '_xlfn.',
+    'SCAN': '_xlfn.',
+    'TRIMRANGE': '_xlfn.',
+    'VALUETOTEXT': '_xlfn.',
     'ACOT': '_xlfn.',
     'ACOTH': '_xlfn.',
     'BINOM.DIST': '_xlfn.',
@@ -343,14 +355,20 @@ String _storedFutureFormula(String formula) {
     // Serialization must preserve opaque formula text and its imported cache.
     return formula.substring(start);
   }
+  final lambdaParameters = formula.toUpperCase().contains('LAMBDA')
+      ? _lambdaParameterTokens(tokens)
+      : const <int>{};
   final result = StringBuffer();
   for (var i = 0; i < tokens.length - 1; i++) {
     final token = tokens[i];
     final next = tokens[i + 1];
-    if (next.kind == FormulaTokenKind.lparen &&
-        token.kind == FormulaTokenKind.name) {
-      final prefix = functions[token.lexeme.toUpperCase()];
-      if (prefix == null) continue;
+    final prefix = lambdaParameters.contains(i)
+        ? '_xlpm.'
+        : next.kind == FormulaTokenKind.lparen &&
+              token.kind == FormulaTokenKind.name
+        ? functions[token.lexeme.toUpperCase()]
+        : null;
+    if (prefix != null) {
       result.write(formula.substring(start, token.start));
       result.write(prefix);
       start = token.start;
@@ -367,4 +385,90 @@ String _storedFutureFormula(String formula) {
   }
   result.write(formula.substring(start));
   return result.toString();
+}
+
+/// Only rewrite lexical parameters. A worksheet name, reference or string
+/// with the same spelling outside its declaring LAMBDA remains unchanged.
+Set<int> _lambdaParameterTokens(List<FormulaToken> tokens) {
+  final delimiters = <int, int>{};
+  final openings = <int>[];
+  for (final (index, token) in tokens.indexed) {
+    switch (token.kind) {
+      case FormulaTokenKind.lparen:
+      case FormulaTokenKind.op when token.lexeme == '{':
+        openings.add(index);
+      case FormulaTokenKind.rparen:
+      case FormulaTokenKind.op when token.lexeme == '}':
+        if (openings.isEmpty) return {};
+        delimiters[openings.removeLast()] = index;
+      default:
+        break;
+    }
+  }
+  if (openings.isNotEmpty) return {};
+
+  String nameAt(int index) =>
+      FormulaFunctions.lambdaParameterName(tokens[index].lexeme).toUpperCase();
+  final marked = <int>{};
+  void mark(int index) {
+    final token = tokens[index];
+    if (token.kind == FormulaTokenKind.name &&
+        nameAt(index) == token.lexeme.toUpperCase()) {
+      marked.add(index);
+    }
+  }
+
+  final jobs = <(int, int, Set<String>)>[(0, tokens.length - 1, const {})];
+  while (jobs.isNotEmpty) {
+    final (start, end, scope) = jobs.removeLast();
+    for (var index = start; index < end; index++) {
+      if (tokens[index].kind != FormulaTokenKind.name) continue;
+      final function = FormulaFunctions.stripFutureFunctionPrefix(
+        tokens[index].lexeme.toUpperCase(),
+      );
+      final next = index + 1;
+      final close = delimiters[next];
+      if ((function == 'LAMBDA' || function == 'LET') &&
+          tokens[next].kind == FormulaTokenKind.lparen &&
+          close != null &&
+          close < end) {
+        final args = <(int, int)>[];
+        var startArgument = next + 1;
+        for (var i = startArgument; i < close; i++) {
+          final finish = delimiters[i];
+          if (finish != null) {
+            i = finish;
+          } else if (tokens[i].kind == FormulaTokenKind.comma) {
+            args.add((startArgument, i));
+            startArgument = i + 1;
+          }
+        }
+        args.add((startArgument, close));
+        final local = {...scope};
+        if (function == 'LAMBDA') {
+          for (final (begin, finish) in args.take(args.length - 1)) {
+            if (finish != begin + 1 ||
+                tokens[begin].kind != FormulaTokenKind.name) {
+              continue;
+            }
+            mark(begin);
+            local.add(nameAt(begin));
+          }
+        } else {
+          // A LET initializer sees the previous binding, and the rest of the
+          // LET sees its override. The callable's own parameters stay scoped.
+          for (var i = 0; i + 1 < args.length - 1; i += 2) {
+            final (begin, finish) = args[i + 1];
+            jobs.add((begin, finish, {...local}));
+            local.remove(nameAt(args[i].$1));
+          }
+        }
+        jobs.add((args.last.$1, args.last.$2, local));
+        index = close;
+      } else if (scope.contains(nameAt(index))) {
+        mark(index);
+      }
+    }
+  }
+  return marked;
 }

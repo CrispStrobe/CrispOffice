@@ -220,7 +220,10 @@ class FormulaContext {
   Object? finiteScalar(Object? value) =>
       value is num && !value.isFinite ? error('#NUM!') : value;
 
-  /// LET bindings (uppercase name → value).
+  /// Depth shared by calls within a formula evaluation.
+  int lambdaDepth = 0;
+
+  /// LET and LAMBDA bindings (uppercase name → value).
   final Map<String, Object?> lets = <String, Object?>{};
 
   /// Visits stored values and formulas without creating missing cells.
@@ -343,7 +346,10 @@ class FormulaSpill {
 /// Resolves a workbook defined name.
 class NamedRangeNode extends FormulaNode {
   /// NamedRangeNode API.
-  NamedRangeNode(this.name, {this.sheetName});
+  NamedRangeNode(String name, {this.sheetName})
+    : name = sheetName == null
+          ? FormulaFunctions.lambdaParameterName(name)
+          : name;
 
   /// name API.
   final String name;
@@ -392,7 +398,12 @@ class NamedRangeNode extends FormulaNode {
       }
       return ctx.error('#NAME?', unsupported: true);
     }
-    if (found is SmlFormulaName) return _scalar(found.formula, ctx);
+    if (found is SmlFormulaName) {
+      if (FormulaFunctions.isLambdaDefinition(found.formula)) {
+        return FormulaFunctions.namedLambda(found.formula, ctx);
+      }
+      return _scalar(found.formula, ctx);
+    }
     found as SmlNamedRange;
     final SmlWorksheet? sheet = ctx.workbook.sheetByName(found.sheetName);
     if (sheet == null) {
@@ -748,6 +759,22 @@ class CallNode extends FormulaNode {
   @override
   /// eval API.
   Object? eval(FormulaContext ctx) => FormulaFunctions.call(name, args, ctx);
+}
+
+/// Invokes a formula expression that evaluates to an Excel LAMBDA.
+class LambdaInvocationNode extends FormulaNode {
+  /// Stores the callee and its unevaluated arguments.
+  LambdaInvocationNode(this.callee, this.args);
+
+  /// The expression supplying the LAMBDA.
+  final FormulaNode callee;
+
+  /// Call arguments, including any explicit omitted slots.
+  final List<FormulaNode> args;
+
+  @override
+  Object? eval(FormulaContext ctx) =>
+      FormulaFunctions.invokeLambda(callee.eval(ctx), args, ctx);
 }
 
 /// asFormulaNumber helper.
