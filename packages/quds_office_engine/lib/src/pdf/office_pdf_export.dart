@@ -3361,6 +3361,16 @@ abstract final class OfficePdfExport {
       return height;
     }
 
+    final fractionalCalibriPrintCache =
+        useGridOrigin &&
+        calibri11Grid &&
+        (storedGridDefault - 14.95).abs() < 1e-8 &&
+        sheet.hasImportedWorksheetView &&
+        sheet.nativeBaseColumnWidth != null &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        options.paperOverride == null;
     final projectCachedCalibriRows =
         useGridOrigin &&
         calibri1495Grid &&
@@ -3736,6 +3746,14 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      // This imported screen cache already records the wrapped row's
+      // height. Without per-row descent data, refitting on the printer
+      // widths can change the number of lines used for pagination.
+      if (fractionalCalibriPrintCache &&
+          automaticHeight &&
+          sheet.rows[row]?.nativeBaselineDescentPx == null) {
+        return (_sheetPxToPt(pixels) + 1e-9).floorToDouble();
+      }
       if (nativeCalibriPrintRows && (automaticHeight || !explicitHeight)) {
         final refitted = refitCalibriPrintRow(row);
         if (refitted != null) {
@@ -4067,7 +4085,7 @@ abstract final class OfficePdfExport {
             }
           }
         }
-        if (native15PointCalibriGrid) {
+        if (native15PointCalibriGrid || fractionalCalibriPrintCache) {
           for (final cell in sheet.rows[row]?.cells.values ?? <SmlCell>[]) {
             if (book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
                 'arial unicode ms') {
@@ -4752,7 +4770,8 @@ abstract final class OfficePdfExport {
         (hf == null || hf.isEmpty) &&
         titleRows == null &&
         sheet.printTitleCols == null &&
-        sheet.drawings.isEmpty &&
+        nativeDrawings.length == sheet.drawings.length &&
+        sheet.drawings.every((drawing) => drawing.visual.isPicture) &&
         checkboxFrames.isEmpty &&
         pageCount > 1) {
       var lastMarkedPage = 0;
@@ -4787,6 +4806,30 @@ abstract final class OfficePdfExport {
       }
       for (final table in tables) {
         mark(table.range.maxCol, table.range.maxRow);
+      }
+      // A native picture contributes its painted extent, rather than
+      // forcing every unused band in its worksheet to be printed.
+      int lastCoveredCell(List<double> offsets, double edge) {
+        var low = 1;
+        var high = offsets.length;
+        while (low < high) {
+          final middle = (low + high) ~/ 2;
+          if (offsets[middle] < edge - 1e-8) {
+            low = middle + 1;
+          } else {
+            high = middle;
+          }
+        }
+        return (low - 1).clamp(0, offsets.length - 2);
+      }
+
+      for (final picture in nativeDrawings.values) {
+        if (picture.right > picture.x && picture.bottom > picture.y) {
+          mark(
+            minCol + lastCoveredCell(columnOffsets, picture.right),
+            minRow + lastCoveredCell(rowOffsets, picture.bottom),
+          );
+        }
       }
       for (final shape in printShapes) {
         mark(

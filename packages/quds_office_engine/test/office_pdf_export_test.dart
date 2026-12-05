@@ -141,6 +141,37 @@ void main() {
     expect(content, contains('30 0 0 -24 0 24 cm\n/Im1 Do'));
   });
 
+  test('native pictures retain their pages without trailing blank bands', () {
+    final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 400)
+      ..setColumnWidth(1, 400)
+      ..setColumnWidth(2, 400);
+    sheet.cellA1('C1').value = 'First band';
+    sheet.cellA1('A95').value = 'Last row band';
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 1,
+        row: 60,
+        importedEndMarker: (col: 2, row: 61, colEmu: 0, rowEmu: 0),
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          imageBytes: PngBytes.studioCard(width: 8, height: 8),
+        ),
+      ),
+    );
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+    expect(pdf.pageCount, 5);
+    expect(
+      List.generate(pdf.pageCount, (i) => pdf.displayList(i).plainText).last,
+      contains('First band'),
+    );
+    expect(_inflated(OfficePrint.workbook(book)).join(), contains('/Im1 Do'));
+  });
+
   for (final bool cropped in <bool>[false, true]) {
     test('PPT PDF draws the authored picture border after crop=$cropped', () {
       final OfficeVisual picture = OfficeVisual(
@@ -4511,6 +4542,20 @@ void main() {
     for (final (row, height) in expected.indexed) {
       expect(runs[row + 1].y - runs[row].y, closeTo(height, 0.01));
     }
+
+    book.firstSheet
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(29.9),
+        automatic: true,
+      );
+    final cachedRuns = PdfFile.open(
+      OfficePrint.workbook(book),
+    ).displayList(0).runs;
+    expect(cachedRuns[1].y - cachedRuns[0].y, closeTo(29, .01));
+    expect(cachedRuns[2].y - cachedRuns[1].y, closeTo(expected[1], .01));
   });
 
   test('fixed print rows bottom-align and clip wrapped Arial notes', () {
