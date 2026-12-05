@@ -30,6 +30,10 @@ and [HTML reader](html-rendering.md) describe their current implementations.
   connection. The preview holds display data and disappears as soon as the
   server reports a different UIDVALIDITY. Message actions use the newly
   verified page.
+- Manual IMAP refresh allows cached bodies to open after SELECT confirms
+  the current UIDVALIDITY, while the new headers are still being fetched.
+  Messages missing from the body cache open after refresh if their UID is
+  still verified in the same mailbox generation.
 - Native Studio groups Mail, Calendar and Tasks in one app-bar menu. Each
   view keeps its own ribbon and account selector. Account Settings lists
   configured routes and supports a startup default per service.

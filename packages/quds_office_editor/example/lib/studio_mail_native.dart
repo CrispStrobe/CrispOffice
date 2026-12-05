@@ -454,6 +454,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
   bool _submissionUncertain = false;
   bool _busy = false;
   bool _refreshingHeaders = false;
+  Completer<void>? _verifiedHeaderRefresh;
+  Object? _cacheOpenTicket;
   mail.Mailbox? _openingFolder;
   bool _dialogOpen = false;
   bool _manual = false;
@@ -483,6 +485,20 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _accountNavigationPending ||
       _draftOwnershipPending ||
       _navigationReleaseRequired;
+
+  bool get _cacheOpenBlocked =>
+      !_imapPaneActive ||
+      _dialogOpen ||
+      _mailCloseBlocked ||
+      _navigationOwnerPending ||
+      _needsRefresh ||
+      _folderPreview != null ||
+      _outboxFolder != null;
+
+  bool get _canOpenCachedDuringRefresh =>
+      _verifiedHeaderRefresh != null &&
+      _mailboxCapture != null &&
+      !_cacheOpenBlocked;
 
   @override
   void initState() {
@@ -2209,6 +2225,14 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _rememberFolderPreview(previousMailbox);
     }
     final cursor = more ? _nextHeaders : null;
+    _cacheOpenTicket = null;
+    final refreshDone =
+        refreshing &&
+            (previousMailbox?.uidValidity ?? 0) > 0 &&
+            loader is StudioMailMailboxRecords &&
+            _mailboxCapture != null
+        ? Completer<void>()
+        : null;
     setState(() {
       if (!refresh) _outboxFolder = null;
       _busy = true;
@@ -2288,6 +2312,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
               _folderPreview = null;
             });
           }
+          // SELECT must confirm the same epoch before an earlier UID can open.
+          if (refreshDone != null && !mailboxEpochChanged) {
+            setState(() => _verifiedHeaderRefresh = refreshDone);
+          }
           final page = loader is StudioMailMailboxBrowser
               ? await (loader as StudioMailMailboxBrowser).fetchHeaders(
                   observed,
@@ -2366,6 +2394,13 @@ class _StudioMailDialogState extends State<StudioMailDialog>
                 : widget.strings.mailMailboxFailed;
           }
         });
+      }
+    } finally {
+      if (refreshDone != null) {
+        if (identical(_verifiedHeaderRefresh, refreshDone)) {
+          _verifiedHeaderRefresh = null;
+        }
+        refreshDone.complete();
       }
     }
   });
@@ -2525,6 +2560,92 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     await _openMessage(header, handoffIsCurrent: current);
   }
 
+  Future<void> _openCachedWhileRefreshing(mail.MimeMessage message) async {
+    final refresh = _verifiedHeaderRefresh;
+    final mailbox = _messageMailbox;
+    final client = _client;
+    final loader = _messageLoader;
+    final capture = _mailboxCapture;
+    if (refresh == null ||
+        mailbox == null ||
+        client == null ||
+        loader is! StudioMailMailboxRecords ||
+        capture == null ||
+        _cacheOpenBlocked ||
+        !_isVerifiedHeader(message)) {
+      return;
+    }
+    final generation = _sessionGeneration;
+    final uid = message.uid;
+    if (uid == null || uid <= 0) return;
+    final uidValidity = mailbox.uidValidity;
+    final ticket = _cacheOpenTicket = Object();
+    mail.MimeMessage? currentMessage() {
+      if (!_currentSession(client, generation) ||
+          !identical(_cacheOpenTicket, ticket) ||
+          !identical(_mailboxCapture, capture) ||
+          !identical(_messageLoader, loader) ||
+          _messageMailbox?.path != mailbox.path ||
+          _mailbox?.path != mailbox.path ||
+          _messageMailbox?.uidValidity != uidValidity ||
+          _cacheOpenBlocked ||
+          (_busy && !identical(_verifiedHeaderRefresh, refresh))) {
+        return null;
+      }
+      return _messages
+          .where((row) => row.uid == uid && _isVerifiedHeader(row))
+          .firstOrNull;
+    }
+
+    MailMessage? cached;
+    try {
+      final records = loader as StudioMailMailboxRecords;
+      final header = records.observedHeader(mailbox, message);
+      final remote = header.remote;
+      if (remote is! MailImapIdentity ||
+          remote.uid != uid ||
+          remote.uidValidity != uidValidity ||
+          remote.mailbox !=
+              MailMailboxId(mailbox.path, account: records.account)) {
+        return;
+      }
+      if (header.flags?.isDraft != true) {
+        cached = await capture.loadMessage(header);
+      }
+    } on Object {
+      // The ordinary read path can retry after refresh.
+    }
+    if (cached != null) {
+      final current = currentMessage();
+      if (current != null) {
+        _displayMessage(
+          current,
+          MailParseResult(status: MailParseStatus.complete, message: cached),
+        );
+      }
+      return;
+    }
+    await refresh.future;
+    final current = currentMessage();
+    if (current != null) await _openMessage(current, reload: true);
+  }
+
+  void _displayMessage(mail.MimeMessage message, MailParseResult result) {
+    final reader = MailReaderController(
+      result: result,
+      preferHtml: false,
+      includeHeaders: false,
+      labels: StudioMailReaderLabels(widget.strings.language),
+    );
+    final previous = _reader;
+    setState(() {
+      _selected = message;
+      _reader = reader;
+      _showCompactMessage = true;
+    });
+    _retireReader(previous);
+  }
+
   Future<void> _openMessage(
     mail.MimeMessage message, {
     bool reload = false,
@@ -2540,6 +2661,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         _dialogOpen) {
       return;
     }
+    _cacheOpenTicket = null;
     final generation = _sessionGeneration;
     setState(() {
       _busy = true;
@@ -2584,19 +2706,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         setState(() => _busy = false);
         return;
       }
-      final reader = MailReaderController(
-        result: result,
-        preferHtml: false,
-        includeHeaders: false,
-        labels: StudioMailReaderLabels(widget.strings.language),
-      );
-      final previous = _reader;
-      setState(() {
-        _selected = message;
-        _reader = reader;
-        _showCompactMessage = true;
-      });
-      _retireReader(previous);
+      _displayMessage(message, result);
       if (cached == null &&
           capture != null &&
           header != null &&
@@ -5778,6 +5888,8 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       _busy = false;
       _refreshingHeaders = false;
       _openingFolder = null;
+      _verifiedHeaderRefresh = null;
+      _cacheOpenTicket = null;
       _dialogOpen = false;
       _connecting = false;
       _account = null;
@@ -8641,7 +8753,10 @@ class _StudioMailDialogState extends State<StudioMailDialog>
     for (final button in <IconButton>[
       if (compact)
         IconButton(
-          onPressed: () => setState(() => _showCompactMessage = false),
+          onPressed: () => setState(() {
+            _cacheOpenTicket = null;
+            _showCompactMessage = false;
+          }),
           tooltip: widget.strings.backToMessages,
           icon: const Icon(Icons.arrow_back),
         ),
@@ -8943,6 +9058,7 @@ class _StudioMailDialogState extends State<StudioMailDialog>
       items: items,
       selectedId: _selected == null ? null : _messageKey(_selected!),
       busy: _busy || _dialogOpen || preview != null,
+      allowOpenWhileBusy: _canOpenCachedDuringRefresh,
       supportedBulkActions: {
         if (_messageLoader is StudioMailMessageActions) ...[
           MailBulkFlagAction.markRead,
@@ -8998,7 +9114,12 @@ class _StudioMailDialogState extends State<StudioMailDialog>
         final message = _messages
             .where((message) => _messageKey(message) == id)
             .firstOrNull;
-        if (message != null) unawaited(_openMessage(message));
+        if (message == null) return;
+        unawaited(
+          _canOpenCachedDuringRefresh
+              ? _openCachedWhileRefreshing(message)
+              : _openMessage(message),
+        );
       },
     );
   }
