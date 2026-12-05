@@ -143,16 +143,11 @@ def verify_header_bands(pdf, expected):
     print(f"{pdf.name}: {bands} conditional header bands and all six cells.")
 
 
-def verify_selected_cell_layout(prefix, soffice):
-    expected = {
-        f"{col}{row}": "#228844" if col in "AB" else
-        "#f0eedd" if row == 2 else None
-        for row in (1, 2, 3) for col in "ABC"
-    }
+def native_cell_fixture(prefix, soffice):
     style_ns = "{" + NS["style"] + "}"
     table_ns = "{" + NS["table"] + "}"
     background = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}background-color"
-    with tempfile.TemporaryDirectory(prefix="crisp-writer-cell-layout-") as directory:
+    with tempfile.TemporaryDirectory(prefix="crisp-writer-cells-") as directory:
         work = Path(directory)
         for extension in ("docx", "odt"):
             source = Path(f"{prefix}.{extension}").resolve(strict=True)
@@ -184,14 +179,50 @@ def verify_selected_cell_layout(prefix, soffice):
                         fills[style.attrib[style_ns + "name"]] = (
                             None if color == "transparent" else color
                         )
-            actual = {
-                "".join(cell.itertext()).strip(): fills.get(
-                    cell.get(table_ns + "style-name")
+
+            def value(cell):
+                return (
+                    "".join(cell.itertext()).strip(),
+                    fills.get(cell.get(table_ns + "style-name")),
                 )
-                for cell in content.findall(".//table:table-cell", NS)
-            }
-            assert actual == expected, f"{extension}: incorrect cell backgrounds {actual}"
-            print(f"{extension}: LibreOffice kept the six-cell formatting rectangle.")
+
+            yield extension, [
+                [
+                    [value(cell) for cell in row.findall("table:table-cell", NS)]
+                    for row in table.findall("table:table-row", NS)
+                ]
+                for table in content.findall(".//table:table", NS)
+            ]
+
+
+def verify_selected_cell_layout(prefix, soffice):
+    expected = [
+        [
+            (f"{col}{row}", "#228844" if col in "AB" else
+             "#f0eedd" if row == 2 else None)
+            for col in "ABC"
+        ]
+        for row in (1, 2, 3)
+    ]
+    for extension, tables in native_cell_fixture(prefix, soffice):
+        assert tables == [expected], f"{extension}: incorrect cell backgrounds {tables}"
+        print(f"{extension}: LibreOffice kept the six-cell formatting rectangle.")
+
+
+def verify_cell_clipboard(prefix, soffice):
+    original = [
+        [(f"Source{col}{row}", "#228844" if row == 1 and col == "A" else None)
+         for col in "ABC"]
+        for row in (1, 2, 3)
+    ]
+    target = [
+        [("TargetA1", None), ("SourceA1", "#228844"), ("SourceB1", None)],
+        [("TargetA2", None), ("SourceA2", None), ("SourceB2", None)],
+        [("TargetA3", None), ("TargetB3", None), ("TargetC3", None)],
+    ]
+    for extension, tables in native_cell_fixture(prefix, soffice):
+        assert tables == [original, target], f"{extension}: incorrect cell paste {tables}"
+        print(f"{extension}: LibreOffice kept the pasted rectangle and its neighboring cells.")
 
 
 def main():
@@ -200,12 +231,19 @@ def main():
     parser.add_argument(
         "prefix", type=Path, help="CRISP_WRITER_TABLE_STRUCTURE_FIXTURE path"
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--cell-layout", action="store_true", help="validate the Cell Layout fixture"
+    )
+    mode.add_argument(
+        "--cell-clipboard", action="store_true", help="validate the Cell Clipboard fixture"
     )
     args = parser.parse_args()
     if args.cell_layout:
         verify_selected_cell_layout(args.prefix, args.soffice)
+        return
+    if args.cell_clipboard:
+        verify_cell_clipboard(args.prefix, args.soffice)
         return
     fixtures = [
         Path(f"{args.prefix}-{suffix}.docx").resolve(strict=True)

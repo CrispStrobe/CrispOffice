@@ -72,6 +72,7 @@ class OfficeClipboardPayload {
     List<List<OfficeClipboardCell>>? cells,
     List<WmlBlock>? wordBlocks,
     this.wordSections,
+    this.wordCellRange = false,
     this.shape,
     this.visual,
     this.slide,
@@ -164,6 +165,9 @@ class OfficeClipboardPayload {
 
   /// wordBlocks API.
   final List<WmlBlock> wordBlocks;
+
+  /// A Word table fragment copied from a logical cell selection.
+  final bool wordCellRange;
 
   /// Optional native page layout carried by the copied sections.
   final List<WmlSection>? wordSections;
