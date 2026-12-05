@@ -453,7 +453,7 @@ void main() {
                 ),
               ],
             ),
-          ]);
+          ], properties: WmlTableProps(borders: false));
           final props = output.properties(output.cells[0], 'table-cell')!;
           expect(
             props.getAttribute('background-color', namespaceUri: _foNs),
@@ -516,13 +516,16 @@ WmlTableCell _cell(String text) => WmlTableCell(blocks: [_paragraph(text)]);
   );
 }
 
-_OdtExport _table(List<WmlTableRow> rows) => _OdtExport(
-  WmlDocument(
-    sections: [
-      WmlSection(blocks: [WmlTable(rows: rows)]),
-    ],
-  ),
-);
+_OdtExport _table(List<WmlTableRow> rows, {WmlTableProps? properties}) =>
+    _OdtExport(
+      WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [WmlTable(rows: rows, properties: properties)],
+          ),
+        ],
+      ),
+    );
 
 Iterable<XmlElement> _elements(
   XmlElement root,
