@@ -295,6 +295,7 @@ abstract final class _BatchConversion {
   }
 
   static final _binaryInput = RegExp(r'^[01]{1,10}$');
+  static final _octalInput = RegExp(r'^[0-7]{1,10}$');
   static final _hexInput = RegExp(r'^[0-9A-Fa-f]{1,10}$');
 
   static Object _fromBase(Object? value, int radix, int capacity) {
@@ -303,7 +304,12 @@ abstract final class _BatchConversion {
       true => '1',
       _ => formulaString(value),
     };
-    if (!(radix == 2 ? _binaryInput : _hexInput).hasMatch(text)) {
+    final pattern = switch (radix) {
+      2 => _binaryInput,
+      8 => _octalInput,
+      _ => _hexInput,
+    };
+    if (!pattern.hasMatch(text)) {
       return _numberError;
     }
     final number = int.parse(text, radix: radix);
