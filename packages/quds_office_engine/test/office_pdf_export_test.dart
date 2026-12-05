@@ -827,6 +827,11 @@ void main() {
     expect(pieOrigin[4], lineOrigin.split(' ')[4]);
     expect(double.parse(pieOrigin[5]), closeTo(originY, .0005));
     expect(double.parse(pieOrigin[5]), closeTo(58.3178, .000005));
+    sheet.importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15);
+    expect(
+      chartOrigin.firstMatch(pageContent(printChart()))![0]!.split(' '),
+      pieOrigin,
+    );
   });
 
   test('automatic fit includes visible unwrapped text past the last cell', () {
@@ -9861,7 +9866,11 @@ void main() {
     final fonts = OfficeFontSet(
       faces: [OfficeFontFace(family: 'Calibri', font: face)],
     );
-    for (final hasView in [true, false]) {
+    for (final (hasView, defaultHeight) in [
+      (true, 14.95),
+      (false, 15.0),
+      (true, 15.0),
+    ]) {
       final workbook = SheetDeserializer().readBytes(
         SheetSerializer().writeBytes(
           SmlWorkbook(sheets: [sheet], styles: styles),
@@ -9871,7 +9880,7 @@ void main() {
         ..hasImportedWorksheetView = hasView
         ..importDefaultColumnWidth(baseCharacters: hasView ? 10 : null)
         ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
-          hasView ? 14.95 : 15,
+          defaultHeight,
         );
       imported.pageSetup!.importedWithoutPageSetup = true;
       for (final (merged, styleIndex, size, label) in [
@@ -9886,6 +9895,7 @@ void main() {
         (true, 0, 11.0, 'Δ equals −100 EUR'),
         (true, 0, 9.0, 'One last word'),
       ]) {
+        if (hasView && defaultHeight == 15 && !(merged && size == 9)) continue;
         imported.cellA1('A1')
           ..styleIndex = styleIndex
           ..fontSize = size
@@ -9912,7 +9922,7 @@ void main() {
             baselines,
             hasLength(expected),
             reason:
-                'Worksheet view: $hasView, merged: $merged, style: $styleIndex, font size: $size, clearance: $padding',
+                'Worksheet view: $hasView, height: $defaultHeight, merged: $merged, style: $styleIndex, font size: $size, clearance: $padding',
           );
           if (styleIndex == 1 && size == 10 && expected == 2) {
             expect(baselines.last - baselines.first, closeTo(14, .001));

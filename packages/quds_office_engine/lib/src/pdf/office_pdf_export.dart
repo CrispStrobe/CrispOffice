@@ -1684,6 +1684,13 @@ abstract final class OfficePdfExport {
         normalFontFamily == 'aptos narrow' && normalFont?.sizePoints == 12;
     final native15PointCalibriGrid =
         useGridOrigin && calibri11Grid && gridDefault == 15;
+    // Excel may store its default sheet grid as either 14.95 or 15 points.
+    final inferredCalibriGrid =
+        native15PointCalibriGrid &&
+        setup.importedWithoutPageSetup &&
+        sheet.hasImportedWorksheetView &&
+        sheet.nativeBaseColumnWidth != null &&
+        !sheet.importedDefaultRowHeightIsCustom;
     final arial11Grid =
         normalFontFamily == 'arial' && normalFont?.sizePoints == 11;
     final arial12Grid =
@@ -6845,7 +6852,10 @@ abstract final class OfficePdfExport {
                   // grid with one more point of trailing clearance.
                   final fixedCalibriWrap =
                       (promotesCalibriScreenGrid ||
-                          viewlessCalibriHeightCache) &&
+                          viewlessCalibriHeightCache ||
+                          (inferredCalibriGrid &&
+                              merge != null &&
+                              stored.fontSize == 9)) &&
                       scale == 1 &&
                       wrap &&
                       !rtl &&
@@ -7429,7 +7439,7 @@ abstract final class OfficePdfExport {
             // These native charts use the drawing margin before the inner
             // Calibri cell grid, including on continuation bands.
             final nativeChartMargin =
-                promotesCalibriScreenGrid &&
+                inferredCalibriGrid &&
                 nativeClipPaperHeight != null &&
                 area == null &&
                 !rtl &&
