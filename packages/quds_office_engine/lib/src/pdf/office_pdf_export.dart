@@ -3479,7 +3479,8 @@ abstract final class OfficePdfExport {
           // A forced split inside a single word contributes only if the
           // word also spills out of the wider paint box.
           final hasWordBreak = text.contains(RegExp(r'[\s-]'));
-          final roundedWidth = hasWordBreak ? width : columnWidth - inset;
+          // Leave half a point for rounding at a natural break boundary.
+          final roundedWidth = hasWordBreak ? width + .5 : columnWidth - inset;
           tallest = math.max(
             tallest,
             math.min(lines, count(roundedWidth, fractional: false)),
