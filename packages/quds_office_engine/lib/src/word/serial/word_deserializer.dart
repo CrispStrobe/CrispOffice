@@ -4436,7 +4436,6 @@ class WordDeserializer {
           final int? restartAt = paragraph.properties.listRestart;
           stack[ilvl] =
               restartAt ?? (stack[ilvl] < 0 ? level.start : stack[ilvl] + 1);
-          paragraph.properties.listRestart = null;
           for (int i = ilvl + 1; i < stack.length; i++) {
             stack[i] = -1;
           }
@@ -5326,7 +5325,9 @@ class WordDeserializer {
     WordTable.refreshCellStyleFills(table);
   }
 
-  /// Refresh the native list labels after an editor changes a paragraph style.
+  /// Refresh derived list labels after an edit.
+  ///
+  /// Pending restarts stay on the model for the numbering writer.
   void refreshNumbering(WmlDocument document) {
     final package = document.package;
     if (package == null) return;

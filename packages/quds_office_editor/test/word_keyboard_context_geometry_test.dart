@@ -485,24 +485,28 @@ void main() {
       ],
     );
     final canvas = await _mount(tester, document, CaretEngine());
-    // The current body layout omits blank paragraph lines. Do not invent an
-    // anchor from a different paragraph when that visual geometry is absent.
-    expect(canvas.contextHitForCaret(), isNull);
-    canvas.laidOut.pages.single.lines.add(
-      LaidOutLine(
-        glyphs: [],
-        x: 30,
-        y: 60,
-        width: 0,
-        height: 14,
-        pageIndex: 0,
-        justification: WmlJustification.left,
-        sourceParagraph: paragraph,
-      ),
-    );
+    final line = canvas.laidOut.pages.single.lines.single;
+    expect(line.sourceParagraph, same(paragraph));
+    expect(line.emptyCaretOffset, 0);
     final hit = canvas.contextHitForCaret()!;
     expect(hit.paragraph, same(paragraph));
     expect(hit.proofingOffset, 0);
+    canvas.laidOut.pages.single.lines
+      ..clear()
+      ..add(
+        LaidOutLine(
+          glyphs: [],
+          x: line.x,
+          y: line.y,
+          width: 0,
+          height: line.height,
+          pageIndex: 0,
+          justification: WmlJustification.left,
+          emptyCaretOffset: 0,
+          sourceParagraph: _paragraph(''),
+        ),
+      );
+    expect(canvas.contextHitForCaret(), isNull);
     canvas.laidOut = LaidOutDocument(
       pages: [],
       pageSize: document.sections.single.pageSize,
