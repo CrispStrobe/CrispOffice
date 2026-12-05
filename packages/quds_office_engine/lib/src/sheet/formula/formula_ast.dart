@@ -478,7 +478,7 @@ class WholeAxisRangeNode extends FormulaNode {
     }
   }
 
-  Object valuesForSum(FormulaContext ctx) {
+  Object numericValues(FormulaContext ctx) {
     final sheet = target(ctx.workbook, ctx.sheet);
     if (sheet == null) return ctx.error('#REF!');
     final refs = storedCells(sheet, () => ctx.budget?.spendRange(1)).toList()

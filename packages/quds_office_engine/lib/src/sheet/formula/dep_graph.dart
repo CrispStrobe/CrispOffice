@@ -184,7 +184,7 @@ class FormulaDepGraph {
             }
           }
         case WholeAxisRangeNode():
-          // SUM navigates the stored cells through the evaluation resolver.
+          // Sparse aggregates visit stored cells through the evaluation resolver.
           // That resolver evaluates dependencies and detects cycles as the
           // range is visited without adding a dense rectangle to the graph.
           break;

@@ -11,6 +11,8 @@ import 'formula_eval.dart';
 
 /// Broad catalog of spreadsheet functions (Excel-like names; not full Excel).
 abstract final class FormulaFunctions {
+  static const _numericAggregates = {'SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT'};
+
   /// call API.
   static Object? call(String name, List<FormulaNode> args, FormulaContext ctx) {
     final typed = ctx.tracksErrorTypes;
@@ -25,7 +27,8 @@ abstract final class FormulaFunctions {
     FormulaContext ctx,
   ) {
     final String n = stripFutureFunctionPrefix(name.toUpperCase());
-    if (n != 'SUM' && args.any((arg) => arg is WholeAxisRangeNode)) {
+    if (!_numericAggregates.contains(n) &&
+        args.any((arg) => arg is WholeAxisRangeNode)) {
       return ctx.error(
         '#ERROR! Unsupported whole-row or whole-column operation',
         unsupported: true,
@@ -82,8 +85,8 @@ abstract final class FormulaFunctions {
         ? _cellArguments(args, ctx)
         : args
               .map(
-                (FormulaNode a) => n == 'SUM' && a is WholeAxisRangeNode
-                    ? a.valuesForSum(ctx)
+                (FormulaNode a) => a is WholeAxisRangeNode
+                    ? a.numericValues(ctx)
                     : a.eval(ctx),
               )
               .toList();
@@ -197,14 +200,8 @@ abstract final class FormulaFunctions {
       if (errors.isNotEmpty) return errors.first;
     }
     switch (n) {
-      case 'SUM':
-        return _sum(args, vals, ctx);
-      case 'AVERAGE':
-        return _avg(vals);
-      case 'MIN':
-        return _minmax(vals, true);
-      case 'MAX':
-        return _minmax(vals, false);
+      case 'SUM' || 'AVERAGE' || 'MIN' || 'MAX' || 'COUNT':
+        return _numericAggregate(n, args, vals, ctx);
       case 'ABS':
         return _n1(vals)?.abs();
       case 'ROUND':
@@ -368,8 +365,6 @@ abstract final class FormulaFunctions {
           if (formulaString(expr) == formulaString(vals[i])) return vals[i + 1];
         }
         return vals.length.isEven ? vals.last : const FormulaErrorValue('#N/A');
-      case 'COUNT':
-        return flattenNumbers(vals).length.toDouble();
       case 'COUNTA':
         return flattenValues(
           vals,
@@ -816,31 +811,49 @@ abstract final class FormulaFunctions {
     'UNIQUE': 'UNIQUE',
   };
 
-  static Object _sum(
+  static Object _numericAggregate(
+    String operation,
     List<FormulaNode> args,
     List<Object?> values,
     FormulaContext ctx,
   ) {
-    var total = 0.0;
+    var count = 0;
+    double? result;
+    void add(num value) {
+      count++;
+      final number = value.toDouble();
+      result = switch (operation) {
+        'MIN' => math.min(result ?? number, number),
+        'MAX' => math.max(result ?? number, number),
+        'COUNT' => null,
+        _ => (result ?? 0.0) + number,
+      };
+    }
+
     for (var i = 0; i < values.length; i++) {
       final value = values[i];
-      if (value is List || _isSumReference(args[i], ctx)) {
+      if (value is List || _isNumericReference(args[i], ctx)) {
         for (final number in flattenValues(value).whereType<num>()) {
-          total += number;
+          add(number);
         }
         continue;
       }
       final number = asFormulaNumber(value);
       if (number != null) {
-        total += number;
-      } else if (value is String) {
+        add(number);
+      } else if (value is String && operation != 'COUNT') {
         return ctx.error('#VALUE!');
       }
     }
-    return total;
+    return switch (operation) {
+      'AVERAGE' when count == 0 => ctx.error('#DIV/0!'),
+      'AVERAGE' => result! / count,
+      'COUNT' => count.toDouble(),
+      _ => result ?? 0.0,
+    };
   }
 
-  static bool _isSumReference(FormulaNode node, FormulaContext ctx) {
+  static bool _isNumericReference(FormulaNode node, FormulaContext ctx) {
     switch (node) {
       case CellNode() ||
           ExternalCellNode() ||
@@ -856,29 +869,12 @@ abstract final class FormulaFunctions {
       case CallNode(:final name, :final args):
         return switch (stripFutureFunctionPrefix(name.toUpperCase())) {
           'OFFSET' || 'INDIRECT' => true,
-          'INDEX' => args.isNotEmpty && _isSumReference(args.first, ctx),
+          'INDEX' => args.isNotEmpty && _isNumericReference(args.first, ctx),
           _ => false,
         };
       default:
         return false;
     }
-  }
-
-  static Object? _avg(List<Object?> vals) {
-    final List<double> n = flattenNumbers(vals);
-    return n.isEmpty
-        ? const FormulaErrorValue('#DIV/0!')
-        : n.fold(0.0, (double s, double x) => s + x) / n.length;
-  }
-
-  static Object? _minmax(List<Object?> vals, bool min) {
-    final List<double> n = flattenNumbers(vals);
-    if (n.isEmpty) return 0;
-    var m = n.first;
-    for (final double x in n) {
-      if (min ? x < m : x > m) m = x;
-    }
-    return m;
   }
 
   static double? _n1(List<Object?> vals) =>

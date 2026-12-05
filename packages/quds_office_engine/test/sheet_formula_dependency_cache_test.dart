@@ -128,7 +128,7 @@ void main() {
     expect(result.value, 42);
   });
 
-  test('SUM coerces scalar arguments and ignores text and logical cells', () {
+  test('numeric aggregates distinguish scalar arguments from references', () {
     final book = SmlWorkbook();
     final sheet = book.firstSheet;
     sheet.cellA1('A1').value = 15;
@@ -154,6 +154,11 @@ void main() {
       'SUM("not a number")': '#VALUE!',
       'SUM(TextCell,2)': 2,
       'SUM(INDIRECT("A2"),OFFSET(A2,0,0),INDEX(A1:A3,2),2)': 2,
+      'AVERAGE(2,TRUE,"5")': 8 / 3,
+      'AVERAGE(2,"text")': '#VALUE!',
+      'MIN(A2,A3,7)': 7,
+      'MAX(A2:A3,TRUE,"4")': 4,
+      'COUNT(2,TRUE,"5",NA(),"text")': 3,
     };
     for (final entry in expectations.entries) {
       expect(
@@ -176,13 +181,69 @@ void main() {
     final graph = FormulaDepGraph(book)..recalculate();
     expect(sheet.cellA1('B1').value, '#DIV/0!');
     expect(sheet.cellA1('C1').value, '#CIRC!');
-    expect(sheet.cellA1('D1').value, 42);
+    expect(sheet.cellA1('D1').value, '#DIV/0!');
     expect(sheet.cellA1('E1').value, '#REF!');
     expect(graph.circular, contains('Data!C1'));
 
     sheet.cellA1('F1').value = 42;
     graph.recalculate(budget: FormulaBudget(maxRangeCells: 1));
     expect(sheet.cellA1('F1').value, 42);
+  });
+
+  test('numeric aggregates recalculate mixed sparse rows and columns', () {
+    final inputs = SmlWorksheet(name: 'Inputs', sheetId: 1);
+    final output = SmlWorksheet(name: 'Results', sheetId: 2);
+    final book = SmlWorkbook(sheets: [inputs, output]);
+    inputs
+      ..cellA1('A1').value = 12
+      ..cellA1('A2').value = '40'
+      ..cellA1('A3').value = true
+      ..cellA1('A4').value = 0
+      ..cellA1('A5').value = false
+      ..cellA1('XFD8').value = 60;
+    _formula(inputs, 'A1048576', 'A1*2', 999);
+    _formula(inputs, 'C1', '1/0', 999);
+    final expectations = <String, (String, Object)>{
+      'A1': ('AVERAGE(Inputs!A:A)', 12),
+      'A2': ('MIN(Inputs!A:A)', 0),
+      'A3': ('MAX(Inputs!A:A)', 24),
+      'A4': ('COUNT(Inputs!A:A)', 3),
+      'A5': ('AVERAGE(Inputs!8:8)', 60),
+      'A6': ('AVERAGE(Inputs!B:B)', '#DIV/0!'),
+      'A7': ('MIN(Inputs!B:B)', 0),
+      'A8': ('MAX(Inputs!B:B)', 0),
+      'A9': ('COUNT(Inputs!C:C)', 0),
+      'A10': ('MAX(Inputs!C:C)', '#DIV/0!'),
+      'A11': ('AVERAGE(Inputs!A2:A4,Inputs!A1)', 6),
+      'A12': ('COUNT(Inputs!A2:A3,"5",TRUE,Inputs!A4)', 3),
+      'A13': ('CONCAT(Inputs!A:A)', 999),
+    };
+    for (final entry in expectations.entries) {
+      _formula(output, entry.key, entry.value.$1, 999);
+    }
+    final before = book.sheets.map((sheet) => sheet.allCells.length).toList();
+    FormulaDepGraph(
+      book,
+    ).recalculate(budget: FormulaBudget(maxRangeCells: 300));
+    for (final entry in expectations.entries) {
+      expect(
+        output.cellA1(entry.key).value,
+        entry.value.$2,
+        reason: entry.value.$1,
+      );
+    }
+    expect(book.sheets.map((sheet) => sheet.allCells.length), before);
+    final reopened = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(book),
+    );
+    expect(reopened.firstSheet.cellA1('A3').type, SmlCellType.boolean);
+    expect(reopened.firstSheet.cellA1('A3').value, isTrue);
+    expect(reopened.firstSheet.cellA1('A5').type, SmlCellType.boolean);
+    expect(reopened.firstSheet.cellA1('A5').value, isFalse);
+    reopened.firstSheet.cellA1('A1').value = 9;
+    FormulaDepGraph(reopened).recalculate();
+    expect(reopened.sheets[1].cellA1('A1').value, 9);
+    expect(reopened.sheets[1].cellA1('A3').value, 18);
   });
 
   test('external cell caches recalculate without opening the source', () {

@@ -2662,7 +2662,7 @@ class SheetSerializer {
           w.writeStartElement('v');
           w.writeText('${sst.intern(cell.asString, rich: cell.richString)}');
           w.writeEndElement();
-        } else if (cell.type == SmlCellType.boolean) {
+        } else if (cell.type == SmlCellType.boolean || cell.value is bool) {
           w.writeAttribute('t', 'b');
           w.writeStartElement('v');
           w.writeText(cell.value == true ? '1' : '0');
