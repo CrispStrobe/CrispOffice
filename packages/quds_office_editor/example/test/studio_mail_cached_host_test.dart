@@ -1099,7 +1099,10 @@ void main() {
           () => find.text('Archive message').evaluate().isNotEmpty,
         );
         expect(tester.state(sidebar), same(sidebarState));
-        expect(tester.widget<MailMessageList>(list).onBulkAction, isNull);
+        final preview = tester.widget<MailMessageList>(list);
+        expect(preview.busy, isTrue);
+        expect(preview.bulkActionsEnabled, isFalse);
+        expect(preview.allowOpenWhileBusy, isFalse);
         expect(listElement.mounted, isTrue);
         expect(secondGate.isCompleted, isFalse);
         secondGate.complete();

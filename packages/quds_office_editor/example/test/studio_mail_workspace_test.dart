@@ -396,6 +396,79 @@ final class _BulkBrowser extends _Browser implements StudioMailMailboxRecords {
   }
 }
 
+final class _RefreshCache extends Fake
+    implements StudioMailDraftStore, StudioMailMailboxStoreOwner {
+  _RefreshCache(MailAccountId account, {required bool cacheHit})
+    : mailboxStore = _RefreshMailbox(account, cacheHit: cacheHit);
+
+  @override
+  final _RefreshMailbox mailboxStore;
+
+  @override
+  Future<StudioMailStoredDraft?> load() async => null;
+
+  @override
+  Future<void> close() async {}
+}
+
+final class _RefreshMailbox extends Fake implements StudioMailMailboxStore {
+  _RefreshMailbox(this.account, {required this.cacheHit});
+
+  @override
+  final MailAccountId account;
+  final bool cacheHit;
+  int loads = 0;
+  Completer<void>? readGate;
+  MailCachedMailboxView? view;
+
+  @override
+  Future<MailCachedMailboxView?> loadView(MailMailboxId mailbox) async =>
+      view?.mailbox.id == mailbox ? view : null;
+
+  @override
+  Future<MailCachedMailboxView> saveView(
+    MailMailbox mailbox,
+    List<MailHeaderRecord> headers, {
+    required bool hasMore,
+    required MailOperationLease lease,
+  }) async => view = MailCachedMailboxView(
+    mailbox: mailbox,
+    revision: (view?.revision ?? 0) + 1,
+    capturedAt: DateTime.utc(2026, 12, 4),
+    headers: headers,
+    hasMore: hasMore,
+  );
+
+  @override
+  Future<MailMessage?> loadMessage(MailHeaderRecord header) async {
+    loads++;
+    await readGate?.future;
+    if (!cacheHit) return null;
+    return MailMessage(
+      raw: MailBytes(Uint8List.fromList(utf8.encode('Local cached body.'))),
+      envelope: header.envelope,
+      body: const MailBody(plainText: 'Local cached body.'),
+      localId: header.id,
+      remoteIdentity: header.remote,
+    );
+  }
+
+  @override
+  Future<void> cacheMessage(
+    MailHeaderRecord header,
+    MailMessage message, {
+    required MailOperationLease lease,
+  }) async {}
+}
+
+Future<void> _waitForMailIdle(WidgetTester tester) async {
+  for (var frame = 0; frame < 60 && _bulkList(tester).busy; frame++) {
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(_bulkList(tester).busy, isFalse);
+}
+
 MailMessageList _bulkList(WidgetTester tester) =>
     tester.widget<MailMessageList>(find.byType(MailMessageList));
 
@@ -757,6 +830,139 @@ void main() {
       ]);
       expect(browser.requests.last.$2, next);
       expect(_mailList(tester).hasMore, isFalse);
+    },
+  );
+
+  for (final cacheHit in [true, false]) {
+    testWidgets('IMAP opens from cache during a verified refresh ($cacheHit)', (
+      tester,
+    ) async {
+      final browser = _BulkBrowser();
+      late _RefreshCache cache;
+      final client = await _show(
+        tester,
+        browser,
+        draftStoreFactory: (account) async =>
+            cache = _RefreshCache(account.account, cacheHit: cacheHit),
+      );
+      await _waitForMailIdle(tester);
+      final selecting = client.selectGate = Completer<void>();
+      final fetching = Completer<StudioMailHeaderPage>();
+      browser.pages = (_, _, _) => fetching.future;
+      await tester.tap(_button(_strings.refresh));
+      await _pump(tester);
+      expect(_bulkList(tester).allowOpenWhileBusy, isFalse);
+      await tester.tap(_key('imap-message-91:300'));
+      await _pump(tester);
+      expect(cache.mailboxStore.loads, 0);
+
+      selecting.complete();
+      await _pump(tester);
+      expect(_bulkList(tester).busy, isTrue);
+      expect(_bulkList(tester).allowOpenWhileBusy, isTrue);
+      await tester.tap(_key('imap-message-91:300'));
+      await _pump(tester);
+      expect(cache.mailboxStore.loads, 1);
+      expect(browser.reads, 0);
+      expect(fetching.isCompleted, isFalse);
+      expect(
+        find.byType(MailMessageView),
+        cacheHit ? findsOneWidget : findsNothing,
+      );
+      if (cacheHit) {
+        expect(
+          tester
+              .widget<MailMessageView>(find.byType(MailMessageView))
+              .controller
+              .presentation
+              .bodyText,
+          'Local cached body.',
+        );
+      }
+
+      fetching.complete(
+        StudioMailHeaderPage(messages: [_header(300, 'Newest message')]),
+      );
+      await _pump(tester);
+      await _waitForMailIdle(tester);
+      expect(find.byType(MailMessageView), findsOneWidget);
+      expect(_bulkList(tester).selectedId, 'imap-message-91:300');
+      expect(browser.reads, cacheHit ? 0 : 1);
+      expect(browser.changes, isEmpty);
+    });
+  }
+
+  testWidgets('IMAP refresh rejects cache opening after UIDVALIDITY changes', (
+    tester,
+  ) async {
+    final browser = _BulkBrowser();
+    late _RefreshCache cache;
+    final client = await _show(
+      tester,
+      browser,
+      draftStoreFactory: (account) async =>
+          cache = _RefreshCache(account.account, cacheHit: true),
+    );
+    await _waitForMailIdle(tester);
+    final fetching = Completer<StudioMailHeaderPage>();
+    client.boxes.first.uidValidity = 99;
+    browser.pages = (_, _, _) => fetching.future;
+    await tester.tap(_button(_strings.refresh));
+    await _pump(tester);
+    expect(_bulkList(tester).allowOpenWhileBusy, isFalse);
+    await tester.tap(_key('imap-message-91:300'));
+    await _pump(tester);
+    expect(cache.mailboxStore.loads, 0);
+    expect(find.byType(MailMessageView), findsNothing);
+    fetching.complete(
+      StudioMailHeaderPage(messages: [_header(300, 'Message in new epoch')]),
+    );
+    await _pump(tester);
+    await _waitForMailIdle(tester);
+    expect(_key('imap-message-99:300'), findsOneWidget);
+    expect(find.byType(MailMessageView), findsNothing);
+    expect(browser.reads, 0);
+  });
+
+  testWidgets(
+    'IMAP drops a pending cache read when a later refresh reuses a UID',
+    (tester) async {
+      final browser = _BulkBrowser();
+      late _RefreshCache cache;
+      final client = await _show(
+        tester,
+        browser,
+        draftStoreFactory: (account) async =>
+            cache = _RefreshCache(account.account, cacheHit: true),
+      );
+      await _waitForMailIdle(tester);
+      final cacheRead = cache.mailboxStore.readGate = Completer<void>();
+      final first = Completer<StudioMailHeaderPage>();
+      browser.pages = (_, _, _) => first.future;
+      await tester.tap(_button(_strings.refresh));
+      await _pump(tester);
+      await tester.tap(_key('imap-message-91:300'));
+      await _pump(tester);
+      expect(cache.mailboxStore.loads, 1);
+      first.complete(
+        StudioMailHeaderPage(messages: [_header(300, 'Newest message')]),
+      );
+      await _pump(tester);
+      await _waitForMailIdle(tester);
+
+      client.boxes.first.uidValidity = 99;
+      browser.pages = (_, _, _) async => StudioMailHeaderPage(
+        messages: [_header(300, 'Message in new epoch')],
+      );
+      await tester.tap(_button(_strings.refresh));
+      await _pump(tester);
+      await _waitForMailIdle(tester);
+      expect(_key('imap-message-99:300'), findsOneWidget);
+      cacheRead.complete();
+      await _pump(tester);
+      expect(find.byType(MailMessageView), findsNothing);
+      expect(_bulkList(tester).selectedId, isNull);
+      expect(browser.reads, 0);
     },
   );
 
