@@ -1280,7 +1280,9 @@ class WordLayoutEngine {
     Set<int> hiddenCells,
   })?
   _captureTallCells;
-  final _emptyContinuation = WmlParagraph();
+  final _emptyContinuation = WmlParagraph(
+    properties: WmlParagraphProps(spacingBefore: 0, spacingAfter: 0),
+  );
   WmlSection? _containedPhysicalSection;
   int _containedTableDepth = 0;
   // Sum of one-sided margins of all enclosing table cells. Nested tables may
@@ -4751,9 +4753,11 @@ class WordLayoutEngine {
           var cellY = cellTop;
           if (sliceStart && hiddenCells.contains(c)) {
             cellY += _estimateCellBlockHeight(
-              _emptyContinuation,
+              _continuationPlaceholder(cell),
               section,
               maxWidth: contentWidth,
+              wrapText: cell.noWrap != true,
+              fitText: cell.fitsText,
             );
           }
           final firstBlock = nextBlock[c];
@@ -5157,6 +5161,18 @@ class WordLayoutEngine {
     }
   }
 
+  WmlParagraph _continuationPlaceholder(WmlTableCell cell) {
+    final block = cell.blocks.singleOrNull;
+    if (block is WmlParagraph &&
+        block.inlines.every(
+          (inline) =>
+              inline is WmlRun && inline.text.isEmpty && !inline.isAtomic,
+        )) {
+      return block;
+    }
+    return _emptyContinuation;
+  }
+
   double _measureTableRowHeightFrom(
     WmlTableRow row,
     List<double> cols,
@@ -5195,7 +5211,7 @@ class WordLayoutEngine {
       );
       var cellY = cellInsets.top;
       final blocks = hiddenCells.contains(c)
-          ? [_emptyContinuation]
+          ? [_continuationPlaceholder(cell)]
           : WordTree.visibleBlocks(cell.blocks).toList();
       final fittedParagraph = _fittedCellParagraph(cell, blocks);
       final end = firstBlockOnly
