@@ -1171,6 +1171,239 @@ void main() {
     );
   });
 
+  group('ordinary export of suppressed merged-edge segments', () {
+    const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 3);
+    const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2);
+    const nil = WmlCellBorder(style: 'nil');
+    const off = WmlCellBorder(style: 'none');
+
+    WmlTableCell cell(
+      String label, {
+      WmlCellBorder? top,
+      WmlCellBorder? bottom,
+      int span = 1,
+    }) => WmlTableCell(
+      blocks: [
+        WmlParagraph(inlines: [WmlRun(text: label)]),
+      ],
+      borderTop: top == null ? null : top != nil && top != off,
+      borderBottom: bottom == null ? null : bottom != nil && bottom != off,
+      borders: {WmlCellEdge.top: ?top, WmlCellEdge.bottom: ?bottom},
+    )..gridSpan = span;
+
+    // Set the span before attaching sections, since resizing clears them.
+    WmlTableCell withSections(
+      WmlTableCell cell, {
+      List<WordTableBorderSection> top = const [],
+      List<WordTableBorderSection> bottom = const [],
+    }) => cell
+      ..topBorderSections = top
+      ..bottomBorderSections = bottom;
+
+    WmlDocument document(
+      List<WmlTableCell> above,
+      List<WmlTableCell> below, {
+      List<double> grid = const [70, 90, 110],
+      bool rtl = false,
+      bool spaced = false,
+      bool separating = false,
+    }) => WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlTable(
+              grid: grid,
+              properties: WmlTableProps(
+                borders: false,
+                fixedLayout: true,
+                rightToLeft: rtl,
+                separateCellBorders: separating,
+              ),
+              rows: [
+                WmlTableRow(cells: above, cellSpacingTwips: spaced ? 60 : null),
+                WmlTableRow(cells: below),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+
+    List<(String, int)> strokes(WmlDocument doc) {
+      final edges =
+          [
+            for (final page in WordLayoutEngine(font: null).layout(doc).pages)
+              for (final box in page.frames)
+                if (box.kind == LaidOutBoxKind.tableCell)
+                  for (final edge in box.tableBorderSegments())
+                    if (edge.y1 == edge.y2 &&
+                        (edge.color == red.color || edge.color == blue.color))
+                      edge,
+          ]..sort((a, b) {
+            final row = a.y1.compareTo(b.y1);
+            return row == 0 ? a.x1.compareTo(b.x1) : row;
+          });
+      return [
+        for (final edge in edges) (edge.color, (edge.x2 - edge.x1).round()),
+      ];
+    }
+
+    for (final rtl in [false, true]) {
+      for (final mergedAbove in [false, true]) {
+        test('moves two surviving strokes to smaller cells, RTL=$rtl, '
+            'span above=$mergedAbove', () async {
+          final edge = mergedAbove ? WmlCellEdge.bottom : WmlCellEdge.top;
+          final opposing = mergedAbove ? WmlCellEdge.top : WmlCellEdge.bottom;
+          final merged = cell(
+            'Span',
+            span: 3,
+            top: mergedAbove ? null : red,
+            bottom: mergedAbove ? red : null,
+          );
+          final peers = [
+            cell('Left'),
+            cell(
+              'Off',
+              top: mergedAbove ? nil : null,
+              bottom: mergedAbove ? null : nil,
+            ),
+            cell('Right'),
+          ];
+          final doc = document(
+            mergedAbove ? [merged] : peers,
+            mergedAbove ? peers : [merged],
+            rtl: rtl,
+          );
+          final bytes = OdtDocumentWriter.writeBytes(doc);
+          final reopened = await OdtDocumentReader.readBytes(bytes);
+          final table = _tables(reopened).single;
+          final owner = table.rows[mergedAbove ? 0 : 1].cells.single;
+          final recipients = table.rows[mergedAbove ? 1 : 0].cells;
+          expect(owner.borders[edge]?.style, 'none');
+          expect(
+            recipients.map((cell) {
+              final visible = mergedAbove ? cell.borderTop : cell.borderBottom;
+              return (visible ?? table.properties.borders)
+                  ? cell.borders[opposing]?.color ??
+                        table.properties.borderColor
+                  : null;
+            }),
+            ['FF0000', null, 'FF0000'],
+          );
+          expect(merged.borders[edge], same(red));
+          final expected = rtl
+              ? [('FF0000', 110), ('FF0000', 70)]
+              : [('FF0000', 70), ('FF0000', 110)];
+          expect(strokes(doc), expected);
+          expect(strokes(reopened), expected);
+          if (Platform.environment['CRISP_WRITER_MERGED_NIL_DIR']
+              case final dir? when !rtl && mergedAbove) {
+            File('$dir/merged-nil.odt').writeAsBytesSync(bytes);
+            File(
+              '$dir/crisp-merged-nil.pdf',
+            ).writeAsBytesSync(OfficePdfExport.word(doc));
+          }
+        });
+      }
+    }
+
+    test(
+      'clips overlapping spans while retaining the other split edge',
+      () async {
+        final merged = withSections(
+          cell('Span', span: 2, bottom: red),
+          top: const [
+            (start: 0, end: 1, border: blue),
+            (start: 1, end: 2, border: off),
+          ],
+        );
+        final doc = document(
+          [merged, cell('End')],
+          [cell('First'), cell('Off', span: 2, top: nil)],
+        );
+        final reopened = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(doc),
+        );
+        expect(strokes(doc), [('0000FF', 70), ('FF0000', 70)]);
+        expect(strokes(reopened), strokes(doc));
+        final owner = _tables(reopened).single.rows.first.cells.first;
+        expect(owner.topBorderSections.map((part) => part.border?.style), [
+          'single',
+          'none',
+        ]);
+        expect(owner.bottomBorderSections.map((part) => part.border?.style), [
+          'single',
+          'none',
+        ]);
+      },
+    );
+
+    test('clips just the authored nil segment on an aligned span', () async {
+      final upper = withSections(
+        cell('Partition', span: 3),
+        bottom: const [
+          (start: 0, end: 1, border: nil),
+          (start: 1, end: 2, border: off),
+          (start: 2, end: 3, border: nil),
+        ],
+      );
+      final doc = document([upper], [cell('Ink', span: 3, top: red)]);
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      expect(strokes(doc), [('FF0000', 90)]);
+      expect(strokes(reopened), strokes(doc));
+      expect(
+        strokes(
+          await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(reopened),
+          ),
+        ),
+        strokes(doc),
+      );
+    });
+
+    test('a cut in a billion-column edge stays a compact run', () {
+      const span = 1000000000;
+      final doc = document(
+        [cell('Wide', span: span, bottom: red)],
+        [cell('First'), cell('Off', top: nil, span: span)],
+        grid: const [],
+      );
+      final xml = OpcPackage.openBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      ).getPart('/content.xml')!.readText();
+      expect(xml.length, lessThan(6000));
+      expect(xml, contains('table:number-columns-repeated="${span - 1}"'));
+      expect(xml, contains('fo:border-bottom="none"'));
+      expect(xml, contains('fo:border-bottom="3.000pt solid #FF0000"'));
+    });
+
+    for (final separating in [false, true]) {
+      test('keeps the continuous border for distinct edges, '
+          'separating=$separating', () async {
+        final doc = document(
+          [cell('Span', span: 3, bottom: red)],
+          [cell('First', top: nil), cell('Second'), cell('Third')],
+          spaced: !separating,
+          separating: separating,
+        );
+        final reopened = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(doc),
+        );
+        final table = _tables(reopened).single;
+        final owner = table.rows.first.cells.single;
+        expect(
+          owner.borders[WmlCellEdge.bottom]?.color ??
+              table.properties.borderColor,
+          'FF0000',
+        );
+        expect(owner.borderBottom ?? table.properties.borders, isTrue);
+        expect(owner.bottomBorderSections, isEmpty);
+      });
+    }
+  });
+
   test('ordinary export keeps the grid behind individual overrides', () async {
     final inherited = WmlTableCell();
     final overridden = WmlTableCell(

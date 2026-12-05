@@ -2107,6 +2107,12 @@ class _OdtTableCell {
 
 typedef _OdtBorderAttribute = ({String border, String? lineWidths});
 typedef _OdtCoveredBorderRun = ({int length, List<_OdtBorderAttribute?> sides});
+typedef _OdtBorderInterval = ({int start, int end});
+typedef _OdtRowBorderCell = ({
+  BigInt start,
+  BigInt end,
+  _OdtTableCell placement,
+});
 
 /// The visible stroke and explicit off state on each physical cell side.
 final class _OdtTableBorderStyles {
@@ -2173,6 +2179,7 @@ final class _OdtTableBorderStyles {
     final projectConditional = !editable && borderCascade.active;
     final projectSuppression = !editable && !props.separateCellBorders;
     final suppressed = <WmlTableCell, int>{};
+    final splitSuppression = <(WmlTableCell, int), List<_OdtBorderInterval>>{};
     final continuationStyles =
         <WmlTableCell, Map<WmlCellEdge, WmlCellBorder>>{};
     final terminalStyle = <WmlTableCell, WmlCellBorder>{};
@@ -2214,15 +2221,6 @@ final class _OdtTableBorderStyles {
           styled = {...styled, WmlCellEdge.bottom: bottom};
         }
         var sides = cellSides(cell, defaults, styled);
-        if (projectSuppression && owner == null && placement.rows == 1) {
-          var mask = 0;
-          for (final (index, edge) in OdtTableBorder.edges.indexed) {
-            if (sides[index] != _off) continue;
-            final border = styled[edge] ?? cell.borders[edge];
-            if (border?.style != 'none') mask |= 1 << index;
-          }
-          if (mask != 0) suppressed[cell] = mask;
-        }
         final terminalEdge = owner == null ? placement.rows == 1 : terminal;
         List<WordTableBorderSection> sections(bool top) {
           if (placement.columns < 2 || (top ? owner != null : !terminalEdge)) {
@@ -2248,6 +2246,30 @@ final class _OdtTableBorderStyles {
 
         final topSections = sections(true);
         final bottomSections = sections(false);
+        if (projectSuppression && owner == null && placement.rows == 1) {
+          var mask = 0;
+          for (final (index, edge) in OdtTableBorder.edges.indexed) {
+            if (sides[index] != _off) continue;
+            final border = styled[edge] ?? cell.borders[edge];
+            if (border?.style != 'none') mask |= 1 << index;
+          }
+          for (final (side, sections) in [
+            (0, topSections),
+            (2, bottomSections),
+          ]) {
+            if (sections.isEmpty) continue;
+            mask &= ~(1 << side);
+            final intervals = [
+              for (final section in sections)
+                if (section.border?.style == 'nil')
+                  (start: section.start, end: section.end),
+            ];
+            if (intervals.isNotEmpty) {
+              splitSuppression[(cell, side)] = intervals;
+            }
+          }
+          if (mask != 0) suppressed[cell] = mask;
+        }
         if (topSections.isNotEmpty || bottomSections.isNotEmpty) {
           if (editable) {
             throw UnsupportedError(
@@ -2358,8 +2380,13 @@ final class _OdtTableBorderStyles {
         if (sides.any((side) => side != null)) styles[cell] = sides;
       }
     }
-    if (suppressed.isNotEmpty) {
-      _projectSuppressedBorders(table, placements, suppressed);
+    if (suppressed.isNotEmpty || splitSuppression.isNotEmpty) {
+      _projectSuppressedBorders(
+        table,
+        placements,
+        suppressed,
+        splitSuppression,
+      );
     }
     model = props.separateCellBorders || spaced
         ? 'separating'
@@ -2369,16 +2396,19 @@ final class _OdtTableBorderStyles {
     collapseUnspacedRows = spaced && !props.separateCellBorders;
   }
 
-  // ODF collapses competing strokes by width. Project a suppressed Word
-  // boundary to both sides when the adjacent edges cover the same interval.
+  // ODF collapses competing strokes by width. Turn off the opposing
+  // stroke for the shared portion of each suppressed Word edge.
   void _projectSuppressedBorders(
     WmlTable table,
     _OdtTableCells placements,
     Map<WmlTableCell, int> suppressed,
+    Map<(WmlTableCell, int), List<_OdtBorderInterval>> splitSuppression,
   ) {
     final rtl = table.properties.rightToLeft;
     final leading = rtl ? 1 : 3;
     final trailing = rtl ? 3 : 1;
+    bool blocks(WmlTableCell cell, int side) =>
+        (suppressed[cell] ?? 0) & (1 << side) != 0;
 
     void hideOpposing(
       WmlTableCell first,
@@ -2386,44 +2416,234 @@ final class _OdtTableBorderStyles {
       WmlTableCell second,
       int opposing,
     ) {
-      if (((suppressed[first] ?? 0) & (1 << side)) == 0) return;
       final sides = styles[second];
-      if (sides == null || sides[opposing] == null || sides[opposing] == _off) {
-        return;
+      if (blocks(first, side) &&
+          sides != null &&
+          sides[opposing] != null &&
+          sides[opposing] != _off) {
+        styles[second] = List.of(sides)..[opposing] = _off;
       }
-      styles[second] = List.of(sides)..[opposing] = _off;
     }
 
-    var previous = <(BigInt, int), WmlTableCell>{};
+    var previous = <_OdtRowBorderCell>[];
     for (final (rowIndex, row) in placements.rows.indexed) {
       final sourceRow = table.rows[rowIndex];
-      final next = <(BigInt, int), WmlTableCell>{};
+      final next = <_OdtRowBorderCell>[];
       if (WordTable.cellSpacingTwips(table, row: sourceRow) == 0) {
         var column = BigInt.from(WordTable.omittedBefore(sourceRow));
         WmlTableCell? preceding;
         for (final placement in row) {
           final cell = placement.cell;
+          final end = column + BigInt.from(placement.columns);
           if (!placement.covered && placement.rows == 1) {
             if (preceding != null) {
               hideOpposing(preceding, trailing, cell, leading);
               hideOpposing(cell, leading, preceding, trailing);
             }
-            if (!coveredRuns.containsKey(cell)) {
-              final interval = (column, placement.columns);
-              if (previous[interval] case final above?) {
-                hideOpposing(above, 2, cell, 0);
-                hideOpposing(cell, 0, above, 2);
-              }
-              next[interval] = cell;
-            }
+            next.add((start: column, end: end, placement: placement));
             preceding = cell;
           } else {
             preceding = null;
           }
-          column += BigInt.from(placement.columns);
+          column = end;
         }
       }
+
+      final cuts = <(_OdtRowBorderCell, int), List<_OdtBorderInterval>>{};
+      final neighbors = <(_OdtRowBorderCell, int), List<_OdtRowBorderCell>>{};
+      final cursors = <(WmlTableCell, int), int>{};
+
+      void recordOverlap(
+        _OdtRowBorderCell source,
+        int sourceSide,
+        _OdtRowBorderCell target,
+        int targetSide,
+        BigInt start,
+        BigInt end,
+      ) {
+        final key = (target, targetSide);
+        if (target.placement.columns > 1) {
+          (neighbors[key] ??= []).add(source);
+        }
+        final cell = source.placement.cell;
+        void cut(BigInt from, BigInt to) {
+          final interval = (
+            start: (from - target.start).toInt(),
+            end: (to - target.start).toInt(),
+          );
+          final spans = cuts[key] ??= [];
+          if (spans.isNotEmpty && spans.last.end == interval.start) {
+            spans.last = (start: spans.last.start, end: interval.end);
+          } else {
+            spans.add(interval);
+          }
+        }
+
+        if (blocks(cell, sourceSide)) {
+          cut(start, end);
+          return;
+        }
+        final sourceKey = (cell, sourceSide);
+        final segments = splitSuppression[sourceKey];
+        if (segments == null) return;
+        final localStart = (start - source.start).toInt();
+        final localEnd = (end - source.start).toInt();
+        var index = cursors[sourceKey] ?? 0;
+        while (index < segments.length && segments[index].start < localEnd) {
+          final segment = segments[index];
+          if (segment.end > localStart) {
+            cut(
+              source.start + BigInt.from(math.max(segment.start, localStart)),
+              source.start + BigInt.from(math.min(segment.end, localEnd)),
+            );
+          }
+          if (segment.end > localEnd) break;
+          index++;
+        }
+        cursors[sourceKey] = index;
+      }
+
+      var upper = 0;
+      var lower = 0;
+      while (upper < previous.length && lower < next.length) {
+        final above = previous[upper];
+        final below = next[lower];
+        final start = above.start > below.start ? above.start : below.start;
+        final end = above.end < below.end ? above.end : below.end;
+        if (start < end) {
+          recordOverlap(above, 2, below, 0, start, end);
+          recordOverlap(below, 0, above, 2, start, end);
+        }
+        if (above.end <= below.end) upper++;
+        if (below.end <= above.end) lower++;
+      }
+      for (final MapEntry(key: (target, side), value: spans) in cuts.entries) {
+        final cell = target.placement.cell;
+        if (_moveRemainingStroke(
+          target,
+          side,
+          spans,
+          neighbors[(target, side)],
+        )) {
+          continue;
+        }
+        _clipHorizontalBorder(cell, target.placement.columns, side, spans);
+      }
       previous = next;
+    }
+  }
+
+  // Some readers paint only the opening cell's stroke across a merged edge.
+  // Place its surviving stroke on smaller opposing cells when their edges tile
+  // the complete span and have compatible, uniform border styles.
+  bool _moveRemainingStroke(
+    _OdtRowBorderCell target,
+    int side,
+    List<_OdtBorderInterval> cuts,
+    List<_OdtRowBorderCell>? neighbors,
+  ) {
+    final cell = target.placement.cell;
+    final sides = styles[cell];
+    final stroke = sides?[side];
+    if (stroke == null ||
+        stroke == _off ||
+        coveredRuns[cell]?.any((run) => run.sides[side] != null) == true ||
+        neighbors == null ||
+        neighbors.length < 2) {
+      return false;
+    }
+
+    final otherSide = side == 0 ? 2 : 0;
+    final recipients = <WmlTableCell>[];
+    var column = target.start;
+    var cut = 0;
+    for (final neighbor in neighbors) {
+      if (neighbor.start != column || neighbor.end > target.end) return false;
+      final start = (neighbor.start - target.start).toInt();
+      final end = (neighbor.end - target.start).toInt();
+      column = neighbor.end;
+      while (cut < cuts.length && cuts[cut].end <= start) {
+        cut++;
+      }
+      if (cut < cuts.length && cuts[cut].start < end) {
+        if (cuts[cut].start > start || cuts[cut].end < end) return false;
+        continue;
+      }
+      final other = neighbor.placement.cell;
+      final ink = styles[other]?[otherSide];
+      if ((ink != null && ink != _off && ink != stroke) ||
+          coveredRuns[other]?.any((run) => run.sides[otherSide] != null) ==
+              true) {
+        return false;
+      }
+      recipients.add(other);
+    }
+    if (column != target.end || recipients.isEmpty) return false;
+    styles[cell] = List.of(sides!)..[side] = _off;
+    for (final recipient in recipients) {
+      styles[recipient] = List.of(
+        styles[recipient] ?? const [null, null, null, null],
+      )..[otherSide] = stroke;
+    }
+    return true;
+  }
+
+  void _clipHorizontalBorder(
+    WmlTableCell cell,
+    int columns,
+    int side,
+    List<_OdtBorderInterval> cuts,
+  ) {
+    final sides = styles[cell];
+    final base = sides?[side];
+    final cutOpening = cuts.first.start == 0;
+    final opening = cutOpening && base != null ? _off : base;
+    if (sides != null && base != opening) {
+      styles[cell] = List.of(sides)..[side] = opening;
+    }
+    if (columns == 1) return;
+    final existing = coveredRuns[cell];
+    if (existing == null && (base == null || base == _off)) return;
+    final runs = <_OdtCoveredBorderRun>[];
+    var start = 1;
+    var cutIndex = 0;
+    for (final run
+        in existing ??
+            [
+              (length: columns - 1, sides: const [null, null, null, null]),
+            ]) {
+      final end = start + run.length;
+      while (start < end) {
+        while (cutIndex < cuts.length && cuts[cutIndex].end <= start) {
+          cutIndex++;
+        }
+        final cut = cutIndex < cuts.length ? cuts[cutIndex] : null;
+        final clipped = cut != null && cut.start <= start;
+        final next = cut == null
+            ? end
+            : math.min(end, clipped ? cut.end : cut.start);
+        final ink = run.sides[side] ?? base;
+        final projected = clipped && ink != null ? _off : ink;
+        final attributes = List<_OdtBorderAttribute?>.of(run.sides)
+          ..[side] = projected == opening ? null : projected;
+        if (runs.isNotEmpty &&
+            attributes.indexed.every(
+              (attribute) => runs.last.sides[attribute.$1] == attribute.$2,
+            )) {
+          runs.last = (
+            length: runs.last.length + next - start,
+            sides: attributes,
+          );
+        } else {
+          runs.add((length: next - start, sides: attributes));
+        }
+        start = next;
+      }
+    }
+    if (runs.length == 1 && runs.single.sides.every((side) => side == null)) {
+      coveredRuns.remove(cell);
+    } else {
+      coveredRuns[cell] = runs;
     }
   }
 

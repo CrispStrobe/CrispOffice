@@ -563,10 +563,17 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
 - Ordinary ODT export preserves a suppressed Word border when the two
   unspaced cell edges align. It writes an explicit off value on both sides
   of the boundary so an ODF reader does not paint the opposing stroke.
-  Left-to-right, right-to-left, and stacked cells are covered. Editable
-  Zotero export retains the authored cell properties. Shared edges across
-  differently sized merges still need segment-by-segment conversion.
-  The ODT qualification tests now distinguish inherited, disabled and
+  Left-to-right, right-to-left, and stacked cells are covered. Borders above
+  and below single-row column spans now clip each shared segment, including
+  explicit split nil sections. When facing cells can carry the surviving
+  strokes, the writer puts them there so LibreOffice renders the gap.
+  Offset or conflicting spans use covered-cell styles, which CrispOffice
+  reads back as split edges. LibreOffice can ignore those overrides.
+  A live LibreOffice export and CrispOffice PDF had identical red extents
+  for 70 pt and 110 pt segments on either side of a 90 pt gap.
+  Shared edges on row-spanning merges remain open. Editable Zotero export
+  retains the authored cell properties.
+  The ODT qualification tests distinguish inherited, disabled and
   absent sides and verify that invalid fills cannot introduce a border.
   In the live LibreOffice export, the suppressed edge disappeared and the
   ordinary `none` control retained its red stroke. Both matched CrispOffice's
