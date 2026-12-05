@@ -3485,6 +3485,7 @@ class WordDeserializer {
         if (marginStyle?.cellMargin case final margin?) {
           table.properties.cellMargin = margin;
         }
+        table.properties.importedCellInsets = marginStyle?.cellInsets;
       }
       if (!_tablesWithOwnBorders.contains(table)) {
         if (style != null && style.bordersDeclared) {
@@ -5301,7 +5302,10 @@ class WordDeserializer {
         : WordPropertyIo.parse(source, 'tblPr');
     bool hasDirect(String name) =>
         direct?.firstChild(name, namespaceUri: OfficeNamespaces.w) != null;
-    for (final key in ['tblCellMar', 'tblBorders', 'bidiVisual']) {
+    if (source != null && !hasDirect('tblCellMar')) {
+      props.writeCellMargins = true;
+    }
+    for (final key in ['tblBorders', 'bidiVisual']) {
       if (!hasDirect(key)) props.importedValues?.remove(key);
     }
     if (props.styleId == null && !hasDirect('tblLook')) {
@@ -5832,6 +5836,7 @@ class _TableStyle {
   /// must not inherit a parent's scalar and pretend its margins are uniform.
   bool cellMarginsDeclared = false;
   double? cellMargin;
+  WmlTableCellInsets? cellInsets;
   int? cellSpacingTwips;
 
   /// Null inherits; explicit false overrides a right-to-left parent.
@@ -5872,6 +5877,9 @@ class _TableStyle {
       ..cellMargin = style.cellMarginsDeclared
           ? style.cellMargin
           : parent.cellMargin
+      ..cellInsets = style.cellMarginsDeclared
+          ? style.cellInsets
+          : parent.cellInsets
       ..cellSpacingTwips = style.cellSpacingTwips ?? parent.cellSpacingTwips
       ..rightToLeft = style.rightToLeft ?? parent.rightToLeft
       ..bordersDeclared = style.bordersDeclared || parent.bordersDeclared
@@ -6010,10 +6018,12 @@ class _TableStyle {
           reader.namespaceUri == OfficeNamespaces.w &&
           tablePropertiesDepth != null &&
           reader.depth == tablePropertiesDepth + 1) {
-        final margin = WordTablePropertyIo.uniformCellMargin(
-          XmlDocument.readElement(reader),
-        );
+        final element = XmlDocument.readElement(reader);
+        final margin = WordTablePropertyIo.uniformCellMargin(element);
         current.cellMargin = current.cellMarginsDeclared ? null : margin;
+        current.cellInsets = !current.cellMarginsDeclared && margin == null
+            ? WordTablePropertyIo.directCellInsets(element)
+            : null;
         current.cellMarginsDeclared = true;
       } else if (name == 'basedOn' &&
           reader.namespaceUri == OfficeNamespaces.w &&

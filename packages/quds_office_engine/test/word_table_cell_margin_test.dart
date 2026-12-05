@@ -300,6 +300,74 @@ void main() {
       }
     });
 
+    const asymmetric =
+        '<w:tblCellMar><w:top w:w="40" w:type="dxa"/>'
+        '<w:left w:w="108" w:type="dxa"/>'
+        '<w:bottom w:w="80" w:type="dxa"/>'
+        '<w:right w:w="144" w:type="dxa"/></w:tblCellMar>';
+
+    (double, double, double, double) insets(WmlDocument document) {
+      final padding = _table(document).properties.cellInsets;
+      return (padding.left, padding.top, padding.right, padding.bottom);
+    }
+
+    for (final named in [false, true]) {
+      test(
+        'asymmetric margins inherit from a ${named ? 'named parent' : 'default style'}',
+        () {
+          var document = _import(
+            named ? '<w:tblStyle w:val="Child"/>' : '',
+            styles:
+                '${_style('Parent', properties: asymmetric, isDefault: !named)}'
+                '${_style('Child', basedOn: '<w:basedOn w:val="Parent"/>')}',
+          );
+          final styles = _stylesXml(document);
+          for (var cycle = 0; cycle <= 3; cycle++) {
+            expect(insets(document), (5.4, 2, 7.2, 4));
+            final page = WordLayoutEngine(
+              font: null,
+            ).layout(document).pages.single;
+            final line = page.lines.single;
+            final cell = page.frames.single;
+            expect(line.boxX, closeTo(cell.x + 5.4, .001));
+            expect(line.boxWidth, closeTo(cell.width - 12.6, .001));
+            expect(line.y, closeTo(cell.y + 2, .001));
+            expect(cell.height, closeTo(line.height + 6, .001));
+            expect(_directMargins(document), isEmpty);
+            expect(_stylesXml(document), styles);
+            if (cycle < 3) {
+              _table(document).properties.alignment = WmlJustification.right;
+              document = _reopen(document);
+            }
+          }
+          _table(document).properties.cellMargin = 6;
+          expect(insets(_reopen(document)), (6, 6, 6, 6));
+        },
+      );
+    }
+
+    test('replacing a table style retains inherited physical margins', () {
+      final document = _import(
+        '',
+        styles: _style('Parent', properties: asymmetric, isDefault: true),
+      );
+      final reader = WordDeserializer();
+      final table = _table(document);
+      const preset = WordTableStylePreset.ocean;
+      reader.editTableStructure(
+        document,
+        [table],
+        [table],
+        () => reader.setTableStylePreset(table, preset),
+        preset: preset,
+      );
+      expect(insets(document), (5.4, 2, 7.2, 4));
+      final reopened = _reopen(document);
+      expect(insets(reopened), (5.4, 2, 7.2, 4));
+      expect(_directMargins(reopened), hasLength(1));
+      expect(_table(reopened).properties.styleId, preset.id);
+    });
+
     test('ambiguous default styles do not invent a scalar', () {
       final document = _import(
         '',

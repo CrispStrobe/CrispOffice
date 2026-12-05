@@ -501,10 +501,17 @@ python3 tool/office-validation/test_writer_formula_exchange_live.py \
   The geometry test checks the table against its adjacent paragraphs, and
   the image tests retain exact pixel comparison.
   [Linux visual reference provenance](../../packages/quds_office_editor/test/goldens/linux/provenance.json)
-- The selection fixture exports the same table contents and surrounding text
-  on one page in CrispOffice and LibreOffice Writer 26.8.2.2. Row height
-  still differs when the DOCX omits cell margins. Verify the Word defaults and
-  style inheritance before changing the imported fallback.
+- DOCX imports asymmetric physical cell margins from a named style, its
+  parent style or the document's default table style when the table omits
+  its own margin declaration. Unrelated saves keep the margins in the style.
+  Applying a different table style saves the existing margins as direct
+  properties so the table retains its geometry.
+  [Table cell margin defaults](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1)
+- LibreOffice Writer 26.8.2.2 rendered the inherited named-style fixture with
+  the same row heights as the equivalent direct declaration. It used the
+  unstyled geometry for the implicit default-style fixture. The remaining
+  difference when there is no margin declaration in either the table or its
+  style needs a Word reference for the built-in fallback.
 - When two opposing cell edges coincide, the editor and PDF export draw the
   winning stroke once, above both cell fills. Direct border conflicts use
   weighted style and width, then style rank and color brightness. DOCX retains

@@ -978,8 +978,11 @@ class WmlTableProps {
   String? sourcePropertiesXml;
   Map<String, String>? importedValues;
 
-  /// Supported per-edge values from a direct DOCX margin declaration.
+  /// Supported per-edge values from direct or inherited DOCX margins.
   WmlTableCellInsets? importedCellInsets;
+
+  /// Retain the current geometry as direct margins when replacing a style.
+  bool writeCellMargins = false;
 
   /// WmlTableProps API.
   WmlTableProps({
@@ -1104,6 +1107,7 @@ class WmlTableProps {
         ..styleRegionBorders = styleRegionBorders
         ..styleCellSpacingTwips = styleCellSpacingTwips
         ..importedCellInsets = importedCellInsets
+        ..writeCellMargins = writeCellMargins
         ..importedValues = importedValues == null
             ? null
             : Map<String, String>.of(importedValues!);

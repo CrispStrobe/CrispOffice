@@ -137,7 +137,10 @@ abstract final class WordTablePropertyIo {
     final XmlElement result = WordPropertyIo.parse(source, 'tblPr');
     final Map<String, String> current = values(properties);
     for (final String key in current.keys) {
-      if (current[key] == imported[key]) continue;
+      if (current[key] == imported[key] &&
+          !(key == 'tblCellMar' && properties.writeCellMargins)) {
+        continue;
+      }
       if (key == 'tblLook') {
         final look = result.firstChild(key, namespaceUri: OfficeNamespaces.w);
         if (look != null) {
@@ -350,16 +353,6 @@ abstract final class WordTablePropertyIo {
         attributes: {'w:val': 'clear', 'w:fill': fill},
       );
     }
-    final marginTwips = properties.cellMargin * 20;
-    if (!marginTwips.isFinite || marginTwips < 0 || marginTwips > 32767) {
-      throw ArgumentError.value(
-        properties.cellMargin,
-        'cellMargin',
-        'Table cell margins must be finite, nonnegative and at most 32767 twips.',
-      );
-    }
-    // Fresh native tables own their scalar value, including zero. Imported
-    // values are emitted only when changed by the sparse merge in write().
     if ((properties.reflowsToContents ? false : properties.fixedLayout)
         case final fixed?) {
       writer.writeEmptyElement(
@@ -378,7 +371,21 @@ abstract final class WordTablePropertyIo {
       );
     }
     writer.writeStartElement('tblCellMar', prefix: 'w');
-    for (final edge in const ['top', 'left', 'bottom', 'right']) {
+    final insets = properties.cellInsets;
+    for (final (edge, points) in [
+      ('top', insets.top),
+      ('left', insets.left),
+      ('bottom', insets.bottom),
+      ('right', insets.right),
+    ]) {
+      final marginTwips = points * 20;
+      if (!marginTwips.isFinite || marginTwips < 0 || marginTwips > 32767) {
+        throw ArgumentError.value(
+          points,
+          'cellMargin',
+          'Table cell margins must be finite, nonnegative and at most 32767 twips.',
+        );
+      }
       writer.writeEmptyElement(
         edge,
         prefix: 'w',
