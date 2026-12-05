@@ -83,6 +83,14 @@ abstract final class FormulaFunctionGuide {
       example: '=SUM(A1:A10)',
     ),
     FormulaFnDoc(
+      name: 'SUBTOTAL',
+      syntax: 'SUBTOTAL(function_num, ref1, [ref2], …)',
+      category: FormulaFnCategory.math,
+      en: 'Aggregates references and excludes filtered rows and other subtotals.',
+      ar: 'يحسب إجمالياً فرعياً مع استبعاد الصفوف المستبعدة بالتصفية والإجماليات الفرعية الأخرى.',
+      example: '=SUBTOTAL(109, A2:A10)',
+    ),
+    FormulaFnDoc(
       name: 'AVERAGE',
       syntax: 'AVERAGE(number1, [number2], …)',
       category: FormulaFnCategory.statistical,
@@ -336,6 +344,15 @@ abstract final class FormulaFunctionGuide {
       en: 'The middle value after sorting.',
       ar: 'القيمة الوسطى بعد الترتيب.',
       example: '=MEDIAN(1, 5, 9)',
+    ),
+    FormulaFnDoc(
+      name: 'MODE.SNGL',
+      syntax: 'MODE.SNGL(number1, [number2], …)',
+      category: FormulaFnCategory.statistical,
+      en: 'Returns the most frequently occurring number.',
+      ar: 'يعيد الرقم الأكثر تكراراً.',
+      example: '=MODE.SNGL(1, 2, 2)',
+      aliases: <String>['MODE'],
     ),
     FormulaFnDoc(
       name: 'AVEDEV',
@@ -976,6 +993,14 @@ abstract final class FormulaFunctionGuide {
       en: 'Builds a date serial from year, month, and day.',
       ar: 'يبني تاريخاً من السنة والشهر واليوم.',
       example: '=DATE(2026, 9, 5)',
+    ),
+    FormulaFnDoc(
+      name: 'DATEDIF',
+      syntax: 'DATEDIF(start_date, end_date, unit)',
+      category: FormulaFnCategory.date,
+      en: 'Returns the difference between two dates using the specified unit.',
+      ar: 'يعيد الفرق بين تاريخين بالوحدة المحددة.',
+      example: '=DATEDIF(A1, B1, "Y")',
     ),
     FormulaFnDoc(
       name: 'TODAY',

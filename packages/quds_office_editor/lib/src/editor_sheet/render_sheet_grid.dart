@@ -1363,6 +1363,10 @@ class RenderSheetGrid extends RenderBox
       } else {
         hidden.clear();
       }
+      if (workbook case final book?) {
+        FormulaEvaluator.recalculate(book);
+        SheetChartData.refreshWorkbook(book);
+      }
       return true;
     }
     final SmlDataValidation? rule = _listValidationAt(ref.col, ref.row);

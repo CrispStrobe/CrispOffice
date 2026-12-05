@@ -422,19 +422,25 @@ class FormulaParser {
           _eat();
           final List<FormulaNode> args = <FormulaNode>[];
           if (_cur.kind != FormulaTokenKind.rparen) {
-            final allowOmitted =
-                FormulaFunctions.stripFutureFunctionPrefix(
-                  tok.lexeme.toUpperCase(),
-                ) ==
-                'NUMBERVALUE';
+            final function = FormulaFunctions.stripFutureFunctionPrefix(
+              tok.lexeme.toUpperCase(),
+            );
+            final allowOmitted = function == 'NUMBERVALUE';
             while (true) {
-              args.add(
-                allowOmitted &&
-                        (_cur.kind == FormulaTokenKind.comma ||
-                            _cur.kind == FormulaTokenKind.rparen)
-                    ? LiteralNode(null)
-                    : _expr(0),
-              );
+              if (function == 'SUBTOTAL' &&
+                  args.isNotEmpty &&
+                  _isThreeDimensionalRef(_cur)) {
+                _eat();
+                args.add(LiteralNode(const FormulaErrorValue('#VALUE!')));
+              } else {
+                args.add(
+                  allowOmitted &&
+                          (_cur.kind == FormulaTokenKind.comma ||
+                              _cur.kind == FormulaTokenKind.rparen)
+                      ? LiteralNode(null)
+                      : _expr(0),
+                );
+              }
               if (_cur.kind != FormulaTokenKind.comma) break;
               _eat();
             }
@@ -555,6 +561,18 @@ class FormulaParser {
   }
 
   static final _externalSheet = RegExp(r'^\[([1-9][0-9]*)\]([^\[\]:]+)$');
+
+  static bool _isThreeDimensionalRef(FormulaToken token) {
+    if (token.kind != FormulaTokenKind.cell &&
+        token.kind != FormulaTokenKind.range &&
+        token.kind != FormulaTokenKind.wholeAxisRange) {
+      return false;
+    }
+    final bang = token.lexeme.lastIndexOf('!');
+    if (bang < 0) return false;
+    final qualifier = token.lexeme.substring(0, bang);
+    return qualifier.contains(':') && !qualifier.contains('[');
+  }
 
   static String _unquoteSheet(String raw) =>
       raw.length >= 2 && raw.startsWith("'") && raw.endsWith("'")

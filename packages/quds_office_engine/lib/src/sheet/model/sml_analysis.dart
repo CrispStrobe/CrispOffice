@@ -468,6 +468,29 @@ class SmlAutoFilter {
       _importedRange = range;
 
   final SmlRange? _importedRange;
+  final Set<int> _importedFilteredRows = <int>{};
+  bool _hasOpaqueImportedCriteria = false;
+
+  /// Records visibility in an XLSX file. Excel saves a single hidden bit for a
+  /// row, so the criteria are needed to distinguish filtering from manual hiding.
+  void recordImportedVisibility(Set<int> filteredRows, {required bool opaque}) {
+    _importedFilteredRows.addAll(filteredRows);
+    _hasOpaqueImportedCriteria = opaque;
+  }
+
+  /// Whether a row is filtered. Null means native criteria and manual hiding
+  /// cannot be distinguished from the saved worksheet state.
+  bool? isRowExcludedFromSubtotal(SmlWorksheet sheet, int row) {
+    if (!retainsNativeSettings) return isRowHidden(sheet, row);
+    if (_importedFilteredRows.contains(row)) return true;
+    if (_hasOpaqueImportedCriteria &&
+        row > range.minRow &&
+        row <= range.maxRow &&
+        sheet.isRowHidden(row)) {
+      return null;
+    }
+    return false;
+  }
 
   /// Use the native filter until the range or criteria are edited.
   bool get retainsNativeSettings =>

@@ -48,7 +48,7 @@ void main() {
       origin: SmlCellRef.parse('B1'),
     );
     expect(
-      FormulaErrorValue.unwrap(evaluateFormula('=SUBTOTAL(9,A1:A2)', ctx)),
+      FormulaErrorValue.unwrap(evaluateFormula('=AGGREGATE(9,0,A1:A2)', ctx)),
       '#NAME?',
     );
     expect(

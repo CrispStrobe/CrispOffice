@@ -607,10 +607,7 @@ class SheetDeserializer {
           reader.depth == 2 &&
           reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'autoFilter') {
-        final String? ref = reader.getAttribute('ref');
-        if (ref != null && ref.isNotEmpty) {
-          sheet.autoFilter = SmlAutoFilter.imported(SmlRange.parse(ref));
-        }
+        sheet.autoFilter = _readNativeAutoFilter(reader, sheet);
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'sheetProtection') {
@@ -1594,6 +1591,77 @@ class SheetDeserializer {
     );
   }
 
+  static SmlAutoFilter? _readNativeAutoFilter(
+    XmlPullReader reader,
+    SmlWorksheet sheet,
+  ) {
+    final ref = reader.getAttribute('ref');
+    if (ref == null || ref.isEmpty) return null;
+    final range = SmlRange.parse(ref);
+    final filter = SmlAutoFilter.imported(range);
+    if (reader.isEmptyElement) return filter;
+    final depth = reader.depth;
+    final columns = <int, Set<String>>{};
+    int? column;
+    Set<String>? allowed;
+    var opaque = false;
+    while (reader.next() && reader.depth >= depth) {
+      if (reader.eventType != XmlEventType.startElement ||
+          reader.namespaceUri != OfficeNamespaces.x) {
+        continue;
+      }
+      switch ((reader.depth - depth, reader.localName)) {
+        case (1, 'filterColumn'):
+          column = int.tryParse(reader.getAttribute('colId') ?? '');
+          allowed = null;
+        case (2, 'filters') when column != null:
+          allowed = columns.putIfAbsent(column, () => <String>{});
+          if (_readBoolean(reader.getAttribute('blank'))) allowed.add('');
+        case (3, 'filter') when allowed != null:
+          final value = reader.getAttribute('val');
+          if (value == null) {
+            opaque = true;
+          } else {
+            allowed.add(value.toLowerCase());
+          }
+        case (
+          2,
+          'customFilters' ||
+              'dynamicFilter' ||
+              'top10' ||
+              'colorFilter' ||
+              'iconFilter',
+        ):
+          opaque = true;
+        case (3, 'dateGroupItem') when column != null:
+          // A date group and discrete values are alternatives within one column.
+          columns.remove(column);
+          allowed = null;
+          opaque = true;
+      }
+    }
+    columns.removeWhere(
+      (relative, allowed) =>
+          relative < 0 ||
+          relative > range.maxCol - range.minCol ||
+          allowed.isEmpty,
+    );
+    final filteredRows = <int>{};
+    for (final row in sheet.hiddenRows) {
+      if (row <= range.minRow || row > range.maxRow) continue;
+      for (final entry in columns.entries) {
+        final ref = SmlCellRef(range.minCol + entry.key, row);
+        final text = sheet.cellOrNull(ref)?.asString.toLowerCase() ?? '';
+        if (!entry.value.contains(text)) {
+          filteredRows.add(row);
+          break;
+        }
+      }
+    }
+    filter.recordImportedVisibility(filteredRows, opaque: opaque);
+    return filter;
+  }
+
   static void _readSheetExtras(
     SmlWorksheet sheet,
     OpcPackage package,
@@ -1601,6 +1669,25 @@ class SheetDeserializer {
   ) {
     final comments = _sheetCommentsPart(sheet, package, sheetUri);
     if (comments != null) sheet.comments.addAll(_readComments(comments).notes);
+    final relationships = package.relationshipsFor(sheetUri);
+    for (final relation in relationships.byType(
+      '${OfficeNamespaces.r}/table',
+    )) {
+      if (relation.targetMode != RelationshipTargetMode.internal) continue;
+      final part = package.getPart(relationships.resolve(relation));
+      if (part == null) continue;
+      final reader = XmlPullReader(part.readText());
+      while (reader.next()) {
+        if (reader.eventType == XmlEventType.startElement &&
+            reader.depth == 2 &&
+            reader.namespaceUri == OfficeNamespaces.x &&
+            reader.localName == 'autoFilter') {
+          final filter = _readNativeAutoFilter(reader, sheet);
+          if (filter != null) sheet.importedTableFilters.add(filter);
+          break;
+        }
+      }
+    }
     final PackagePart? tables = package.getPart(
       '/xl/tables${sheet.sheetId}.xml',
     );

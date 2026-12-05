@@ -16521,12 +16521,14 @@ class SheetEditorController extends OfficeController {
     if (hide != null) {
       filter.hiddenValues[relativeCol] = hide;
     }
+    recalculateWorkbook();
     notifyListeners();
   }
 
   /// clearFilter API.
   void clearFilter() {
     sheet.autoFilter = null;
+    recalculateWorkbook();
     notifyListeners();
   }
 
@@ -16669,6 +16671,7 @@ class SheetEditorController extends OfficeController {
     } else {
       hidden.add(value);
     }
+    recalculateWorkbook();
     notifyListeners();
   }
 
