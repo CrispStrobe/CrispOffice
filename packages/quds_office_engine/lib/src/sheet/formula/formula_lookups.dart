@@ -335,8 +335,9 @@ abstract final class _FormulaLookups {
     final type = _type(a).compareTo(_type(b));
     if (type != 0) return type;
     if (a is num && b is num) return a == b ? 0 : a.compareTo(b);
-    if (a is String && b is String)
+    if (a is String && b is String) {
       return a.toLowerCase().compareTo(b.toLowerCase());
+    }
     if (a is bool && b is bool) return a == b ? 0 : (a ? 1 : -1);
     return 0;
   }
