@@ -17,6 +17,7 @@ part 'formula_batch_calendar.dart';
 part 'formula_batch_conversion.dart';
 part 'formula_batch_database.dart';
 part 'formula_batch_finance.dart';
+part 'formula_batch_hypothesis.dart';
 part 'formula_batch_math.dart';
 part 'formula_batch_matrix.dart';
 part 'formula_batch_probability.dart';
@@ -96,6 +97,9 @@ abstract final class FormulaFunctions {
     }
     if (_BatchDatabase.functions.contains(n)) {
       return _BatchDatabase.call(n, args, ctx);
+    }
+    if (_BatchHypothesis.functions.contains(n)) {
+      return _BatchHypothesis.call(n, args, ctx);
     }
     if (_BatchProbability.functions.contains(n)) {
       return _BatchProbability.call(n, args, ctx);
@@ -882,6 +886,11 @@ abstract final class FormulaFunctions {
         parameter is RangeNode ||
         parameter is NamedRangeNode ||
         maySpill(parameter);
+    if (function == 'T.TEST') return args.skip(2).any(isArray);
+    if (function != 'CHISQ.TEST' &&
+        _BatchHypothesis.functions.contains(function)) {
+      return args.any(isArray);
+    }
     if (function == 'STANDARDIZE' ||
         _BatchProbability.functions.contains(function)) {
       return args.any(isArray);
