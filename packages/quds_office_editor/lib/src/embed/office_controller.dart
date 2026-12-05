@@ -3306,16 +3306,41 @@ class WordEditorController extends OfficeController {
     final original = target.blocks.sublist(target.start, target.end);
     final upper = original.first as WmlTable;
     final lower = original.last as WmlTable;
-    final joined = _tableWithRows(upper, [...upper.rows, ...lower.rows]);
+    final plan = target.plan;
+    final joined = WmlTable(
+      grid: List.of(plan.grid),
+      rows: [...upper.rows, ...lower.rows],
+      properties: upper.properties.copy(),
+    );
     final paragraphs = WordTree.paragraphs([joined]);
     final first = paragraphs.firstOrNull;
     if (first == null) return false;
     final active = document.paragraphs.elementAtOrNull(
       documentCaret.paragraphIndex,
     );
-    _replaceTableStructure(target.blocks, target.start, original, [
-      joined,
-    ], paragraphs.contains(active) ? active! : first);
+    final originalGrids = plan.requiresRefinement
+        ? [
+            WordTableHistoryState.capture(upper),
+            WordTableHistoryState.capture(lower),
+          ]
+        : const <WordTableHistoryState>[];
+    _replaceTableStructure(
+      target.blocks,
+      target.start,
+      original,
+      [joined],
+      paragraphs.contains(active) ? active! : first,
+      prepare: plan.requiresRefinement
+          ? () => plan.refineRows(upper, lower)
+          : null,
+      restore: originalGrids.isEmpty
+          ? null
+          : () {
+              for (final state in originalGrids) {
+                state.restore();
+              }
+            },
+    );
     return true;
   }
 
@@ -3470,10 +3495,8 @@ class WordEditorController extends OfficeController {
     return null;
   }
 
-  ({List<WmlBlock> blocks, int start, int end})? _tableJoinTarget(
-    WmlTable table, {
-    required bool previous,
-  }) {
+  ({List<WmlBlock> blocks, int start, int end, WordTableJoinPlan plan})?
+  _tableJoinTarget(WmlTable table, {required bool previous}) {
     final position = _bodyTablePosition(table);
     if (position == null) return null;
     final blocks = position.blocks;
@@ -3484,16 +3507,18 @@ class WordEditorController extends OfficeController {
       if (!_isPlainTableSeparator(gap)) return null;
       neighbor += step;
     }
-    if (neighbor < 0 ||
-        neighbor >= blocks.length ||
-        blocks[neighbor] is! WmlTable ||
-        !WordTable.canJoin(table, blocks[neighbor] as WmlTable)) {
-      return null;
-    }
+    if (neighbor < 0 || neighbor >= blocks.length) return null;
+    final other = blocks[neighbor];
+    if (other is! WmlTable) return null;
+    final plan = previous
+        ? WordTable.joinPlan(other, table)
+        : WordTable.joinPlan(table, other);
+    if (plan == null) return null;
     return (
       blocks: blocks,
       start: math.min(neighbor, position.index),
       end: math.max(neighbor, position.index) + 1,
+      plan: plan,
     );
   }
 
@@ -3539,8 +3564,10 @@ class WordEditorController extends OfficeController {
     int index,
     List<WmlBlock> original,
     List<WmlBlock> replacement,
-    WmlParagraph target,
-  ) {
+    WmlParagraph target, {
+    void Function()? prepare,
+    void Function()? restore,
+  }) {
     // Resolve legacy revision indexes before adding or removing a paragraph.
     WordRevisions.resolveParagraphs(document, document.revisions);
     final active = document.paragraphs.elementAtOrNull(
@@ -3551,12 +3578,16 @@ class WordEditorController extends OfficeController {
       List<WmlBlock> from,
       List<WmlBlock> to,
       WmlParagraph paragraph,
+      void Function()? edit,
     ) {
       WordDeserializer().editTableStructure(
         document,
         from.whereType<WmlTable>().toList(),
         to.whereType<WmlTable>().toList(),
-        () => parent.replaceRange(index, index + from.length, to),
+        () {
+          edit?.call();
+          parent.replaceRange(index, index + from.length, to);
+        },
       );
       final indexOfParagraph = document.paragraphs.toList().indexOf(paragraph);
       if (indexOfParagraph >= 0) {
@@ -3575,8 +3606,8 @@ class WordEditorController extends OfficeController {
 
     commands.commit(
       _CallbackCommand(
-        executeFn: () => replace(original, replacement, target),
-        undoFn: () => replace(replacement, original, active ?? target),
+        executeFn: () => replace(original, replacement, target, prepare),
+        undoFn: () => replace(replacement, original, active ?? target, restore),
       ),
     );
     _refreshListLabels();

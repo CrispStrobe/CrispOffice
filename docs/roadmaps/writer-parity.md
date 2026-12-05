@@ -37,7 +37,7 @@ implementation and its evidence land.
 
 | Group | Baseline and remaining work | Acceptance fixture |
 | --- | --- | --- |
-| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Add joins across different grids and rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
+| T1 Table operations | Conversion, table and cell splitting, table joining, and stable row sorting are implemented for the cases below. Extend joins to unequal table widths, and add rectangular multi-cell formatting and clipboard. Cover keyboard navigation in nested tables. | Mixed-format cells, empty cells, uneven rows, reverse selections and undo/redo |
 | T2 Table pagination | Leading header rows and ODT row keep-together exchange implemented. Keep whole table together, extend row splitting and merged cell continuation, and verify multi-cell selection across pages. | Multipage invoice with several headers, wrapped rows, a tall row and a vertical merge |
 | T3 Table appearance and data | DOCX fit-to-cell, conditional style controls, live shading and text updates, accessibility metadata, and DOCX/ODT relative widths are implemented. ODT retains exact and minimum row heights. Add cell text orientation, table-style authoring, theme and border cascade, spacing between cells, wrapping around floating tables, remaining size rules, and advanced formulas | DOCX and ODT with style overrides, RTL, precision and cross-page PDF output |
 | L1 Paragraph and character authoring | Audit style management and shortcuts, native list templates and restarts, outline lists, indentation and tabs, text columns, drop caps, borders, spacing, hyphenation and widow/orphan controls, typography and direct-format clearing | Mixed language thesis, pasted lists and styles, tabbed content, printer output |
@@ -179,11 +179,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   the tables so both survive a DOCX save. Layout and cell context menus expose
   the command. Existing leading header rows keep their designations.
 - **Join with Previous Table** and **Join with Next Table** combine neighboring
-  tables in the same section when their grids and table properties match.
-  They accept a single plain empty separator. Both operations are undoable
-  and protect vertical merge chains, bookmarks, tracked text, and meaningful
-  separators. Different effective style flags, spacing, width, indent, or
-  accessibility text prevent a join that would discard those settings.
+  tables in the same section when their table properties and total widths
+  match. Different column layouts share a grid containing both tables'
+  boundaries at native DOCX precision. Original cells keep their widths,
+  vertical merges, border segments, and paragraph identities. Both operations
+  are undoable, accept a plain empty separator, and protect bookmarks and
+  tracked text. Unequal total widths remain open. Grid refinement is
+  unavailable for active AutoFit to Contents or table formulas because the
+  rendered widths or formula coordinates can change.
 - **Split Table** offers a copied heading, a blank heading with source cell
   formatting, a plain blank heading, or no added heading. It uses the
   contiguous repeating header rows when present, or the first source row.
@@ -198,7 +201,9 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   joined file as one table. Both retained the four source rows in order and
   the repeating heading. LibreOffice also rendered two conditional heading
   bands for the styled ODT split and one band after rejoining. The copied
-  heading fixture reopened with a repeating Stock row in each table.
+  heading fixture reopened with a repeating Stock row in each table. The
+  joined-grid fixture also reopened in LibreOffice with its 60/120 pt upper
+  cells and 30/60/90 pt lower cells on one 30/30/30/90 pt grid.
 
 Run the following from the repository root to verify the saved fixtures in
 installed LibreOffice Writer.

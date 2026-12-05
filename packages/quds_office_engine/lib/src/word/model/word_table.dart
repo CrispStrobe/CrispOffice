@@ -9,6 +9,7 @@ import 'word_tree.dart';
 
 part 'word_table_sort.dart';
 part 'word_table_cell_split.dart';
+part 'word_table_join.dart';
 
 /// Enum WordTableAutoFit.
 enum WordTableAutoFit { contents, window, fixed }
@@ -326,25 +327,37 @@ abstract final class WordTable {
   }
 
   /// Whether both tables can share one native grid and table-property set.
-  static bool canJoin(WmlTable first, WmlTable second) {
+  static bool canJoin(WmlTable first, WmlTable second) =>
+      joinPlan(first, second) != null;
+
+  /// Uses the union of both grids' boundaries without changing row widths.
+  static WordTableJoinPlan? joinPlan(WmlTable first, WmlTable second) {
     if (identical(first, second) ||
         _isFloatingForStructure(first) ||
         _isFloatingForStructure(second) ||
         !_sameJoinProperties(first.properties, second.properties) ||
         first.grid.isEmpty ||
-        first.grid.length != second.grid.length) {
-      return false;
+        second.grid.isEmpty ||
+        first.grid.length != columnCount(first) ||
+        second.grid.length != columnCount(second) ||
+        !first.grid.every((width) => width.isFinite && width > 0) ||
+        !second.grid.every((width) => width.isFinite && width > 0) ||
+        !supportsGridAddressing(first) ||
+        !supportsGridAddressing(second)) {
+      return null;
     }
-    for (var column = 0; column < first.grid.length; column++) {
-      final width = first.grid[column];
-      if (!width.isFinite || width <= 0 || width != second.grid[column]) {
-        return false;
-      }
+    if (first.grid.length == second.grid.length &&
+        first.grid.indexed.every(
+          (entry) => entry.$2 == second.grid[entry.$1],
+        )) {
+      return WordTableJoinPlan._(first.grid);
     }
-    return first.grid.length == columnCount(first) &&
-        second.grid.length == columnCount(second) &&
-        supportsGridAddressing(first) &&
-        supportsGridAddressing(second);
+    if (first.properties.reflowsToContents ||
+        _hasJoinSensitiveFormulas(first) ||
+        _hasJoinSensitiveFormulas(second)) {
+      return null;
+    }
+    return _commonJoinGrid(first, second);
   }
 
   static bool _isFloatingForStructure(WmlTable table) =>

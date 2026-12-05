@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 NS = {
     "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
+    "style": "urn:oasis:names:tc:opendocument:xmlns:style:1.0",
 }
 
 
@@ -35,6 +36,45 @@ def verify_tables(path, expected, expected_headers=None):
     if actual_headers != expected_headers:
         raise AssertionError(f"{path.name} has incorrect repeating headers: {actual_headers!r}")
     print(f"{path.name}: {len(tables)} table(s) with the expected rows and headers.")
+
+
+def verify_refined_join(path):
+    with ZipFile(path) as package:
+        root = ET.fromstring(package.read("content.xml"))
+    tables = root.findall(".//table:table", NS)
+    assert len(tables) == 1, f"{path.name}: expected one joined table"
+    table_ns = "{" + NS["table"] + "}"
+    style_ns = "{" + NS["style"] + "}"
+    widths = {}
+    for style in root.findall(".//style:style", NS):
+        properties = style.find("style:table-column-properties", NS)
+        if properties is None:
+            continue
+        length = properties.attrib[style_ns + "column-width"]
+        point_width = float(length[:-2]) * {"pt": 1, "in": 72}[length[-2:]]
+        widths[style.attrib[style_ns + "name"]] = point_width
+    columns = [
+        widths[column.attrib[table_ns + "style-name"]]
+        for column in tables[0].findall("table:table-column", NS)
+        for _ in range(int(column.get(table_ns + "number-columns-repeated", "1")))
+    ]
+    assert len(columns) == 4 and all(
+        abs(actual - expected) < 0.02
+        for actual, expected in zip(columns, [30, 30, 30, 90])
+    ), f"{path.name}: incorrect common grid {columns!r}"
+    rows = [
+        row.findall("table:table-cell", NS)
+        for row in tables[0].findall("table:table-row", NS)
+    ]
+    assert [["".join(cell.itertext()) for cell in row] for row in rows] == [
+        ["Upper A", "Upper B"],
+        ["Lower A", "Lower B", "Lower C"],
+    ], f"{path.name}: incorrect joined rows"
+    assert [
+        [int(cell.get(table_ns + "number-columns-spanned", "1")) for cell in row]
+        for row in rows
+    ] == [[2, 2], [1, 2, 1]], f"{path.name}: incorrect cell spans"
+    print(f"{path.name}: joined grid and all five original cell extents match.")
 
 
 def verify_header_bands(pdf, expected):
@@ -68,7 +108,7 @@ def main():
     args = parser.parse_args()
     fixtures = [
         Path(f"{args.prefix}-{suffix}.docx").resolve(strict=True)
-        for suffix in ("split", "joined", "copied-heading")
+        for suffix in ("split", "joined", "copied-heading", "refined-join")
     ]
     styled = [
         Path(f"{args.prefix}-styled-{suffix}.odt").resolve(strict=True)
@@ -101,6 +141,8 @@ def main():
             [["Stock", "Apples"], ["Stock", "Pears", "Plums"]],
             ["Stock", "Stock"],
         )
+        verify_refined_join(work / f"{fixtures[3].stem}.odt")
+        verify_refined_join(Path(f"{args.prefix}-refined-join.odt").resolve(strict=True))
         subprocess.run(
             [
                 args.soffice,

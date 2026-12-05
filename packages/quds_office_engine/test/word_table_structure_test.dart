@@ -10,6 +10,15 @@ WmlTable _table() => WmlTable(
   ],
 );
 
+WmlTable _gridTable(List<double> widths) => WmlTable(
+  grid: widths,
+  rows: [
+    WmlTableRow(
+      cells: [for (final width in widths) WordTable.emptyCell()..width = width],
+    ),
+  ],
+);
+
 void main() {
   test('split boundaries preserve vertical merge chains', () {
     final table = _table();
@@ -116,6 +125,80 @@ void main() {
       WordTable.splitHeadingChoices(table, 2),
       isNot(contains(WordTableSplitHeading.copy)),
     );
+  });
+
+  test(
+    'grid union retains row geometry, border sections and vertical owners',
+    () {
+      const red = WmlCellBorder(style: 'single', color: 'FF0000', width: 3);
+      const blue = WmlCellBorder(style: 'single', color: '0000FF', width: 2);
+      final upper = _gridTable([60, 120]);
+      final wide = WordTable.emptyCell()
+        ..gridSpan = 2
+        ..width = 180
+        ..bottomBorderSections = const [
+          (start: 0, end: 1, border: red),
+          (start: 1, end: 2, border: blue),
+        ];
+      upper.rows.add(WmlTableRow(cells: [wide]));
+      final lower = _gridTable([30, 60, 90]);
+      final head = lower.rows.single.cells[1]..vMerge = WmlVMerge.restart;
+      final another = _gridTable([30, 60, 90]).rows.single;
+      final tail = another.cells[1]..vMerge = WmlVMerge.cont;
+      lower.rows.add(another);
+      expect(WordTable.canJoin(upper, lower), isTrue);
+      final plan = WordTable.joinPlan(upper, lower)!;
+      expect(plan.grid, [30, 30, 30, 90]);
+      expect(upper.rows.first.cells.map((cell) => cell.gridSpan), [1, 1]);
+      plan.refineRows(upper, lower);
+      final joined = WmlTable(
+        grid: List.of(plan.grid),
+        rows: [...upper.rows, ...lower.rows],
+      );
+      expect(joined.rows.map((row) => row.cells.map((cell) => cell.gridSpan)), [
+        [2, 2],
+        [4],
+        [1, 2, 1],
+        [1, 2, 1],
+      ]);
+      expect(wide.bottomBorderSections, [
+        (start: 0, end: 2, border: red),
+        (start: 2, end: 4, border: blue),
+      ]);
+      expect(head.width, 60);
+      expect(tail.width, 60);
+      expect(WordTable.supportsGridAddressing(joined), isTrue);
+      expect(WordTable.cellAtGrid(joined, 3, 2)?.cell, same(head));
+    },
+  );
+
+  test('grid union follows serialized twips', () {
+    final upper = _gridTable([60.0000000001, 119.9999999999]);
+    final lower = _gridTable([60, 60, 60]);
+    final plan = WordTable.joinPlan(upper, lower)!;
+    expect(plan.grid, [60, 60, 60]);
+  });
+
+  test('grid refinement protects width, formulas, and column bounds', () {
+    final upper = _gridTable([60, 120]);
+    final lower = _gridTable([30, 60, 80]);
+    expect(WordTable.joinPlan(upper, lower), isNull);
+    lower.grid[2] = 90;
+    lower.rows.single.cells.first.blocks = [
+      WmlParagraph(
+        inlines: [WmlRun(text: '2', fieldInstruction: '=SUM(A1)')],
+      ),
+    ];
+    expect(WordTable.joinPlan(upper, lower), isNull);
+    lower.rows.single.cells.first.blocks = [WmlParagraph()];
+    lower.properties.contentAutoFit = true;
+    upper.properties.contentAutoFit = true;
+    expect(WordTable.joinPlan(upper, lower), isNull);
+    final even = _gridTable(List.filled(64, 2));
+    final odd = _gridTable([1, 3, ...List.filled(62, 2)]);
+    expect(WordTable.joinPlan(even, odd), isNull);
+    final incomplete = _gridTable([60, 120])..grid.removeLast();
+    expect(WordTable.joinPlan(incomplete, _gridTable([60])), isNull);
   });
 
   test('join requires the same complete grid and native table properties', () {

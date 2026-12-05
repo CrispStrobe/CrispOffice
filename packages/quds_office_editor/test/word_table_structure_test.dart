@@ -438,6 +438,110 @@ void main() {
     expect(controller.tableAtCaret?.row, 1);
   });
 
+  test(
+    'joining unequal grids keeps row positions and restores both grids on undo',
+    () async {
+      WmlTable table(List<double> grid, List<String> labels) => WmlTable(
+        grid: grid,
+        rows: [
+          WmlTableRow(
+            cells: [
+              for (final (index, label) in labels.indexed)
+                WmlTableCell(
+                  width: grid[index],
+                  blocks: [
+                    WmlParagraph(inlines: [WmlRun(text: label)]),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      );
+      final upper = table([60, 120], ['Upper A', 'Upper B']);
+      final lower = table([30, 60, 90], ['Lower A', 'Lower B', 'Lower C']);
+      final gap = WmlParagraph();
+      final document = WmlDocument(
+        sections: [
+          WmlSection(blocks: [upper, gap, lower]),
+        ],
+      );
+      final controller = WordEditorController(document: document);
+      addTearDown(controller.dispose);
+      final selected = _cellParagraph(lower.rows.single.cells[1]);
+      List<(double, double)> cellGeometry() => [
+        for (final page in controller.documentLaidOut.pages)
+          for (final frame in page.frames)
+            if (frame.kind == LaidOutBoxKind.tableCell) (frame.x, frame.width),
+      ];
+      final originalGeometry = cellGeometry();
+      controller.documentCaret
+        ..paragraphIndex = document.paragraphs.toList().indexOf(selected)
+        ..logicalIndex = 3
+        ..collapseSelection();
+
+      expect(controller.canJoinTable(lower, previous: true), isTrue);
+      expect(controller.canJoinTable(upper, previous: false), isTrue);
+      expect(controller.joinTable(lower, previous: true), isTrue);
+      final joined = _tables(document).single;
+      expect(joined.grid, [30, 30, 30, 90]);
+      expect(joined.rows.map((row) => row.cells.map((cell) => cell.gridSpan)), [
+        [2, 2],
+        [1, 2, 1],
+      ]);
+      expect(joined.rows[0], same(upper.rows.first));
+      expect(joined.rows[1], same(lower.rows.first));
+      expect(cellGeometry(), originalGeometry);
+      expect(controller.documentCaret.logicalIndex, 3);
+      expect(
+        document.paragraphs.elementAt(controller.documentCaret.paragraphIndex),
+        same(selected),
+      );
+      expect(controller.tableAtCaret?.table, same(joined));
+
+      controller.undo();
+      expect(document.sections.single.blocks, [upper, gap, lower]);
+      expect(upper.grid, [60, 120]);
+      expect(lower.grid, [30, 60, 90]);
+      expect(upper.rows.single.cells.map((cell) => cell.gridSpan), [1, 1]);
+      expect(lower.rows.single.cells.map((cell) => cell.gridSpan), [1, 1, 1]);
+      expect(controller.tableAtCaret?.table, same(lower));
+      controller.redo();
+      expect(_tables(document).single, same(joined));
+
+      final bytes = controller.saveBytes();
+      for (final reopened in [
+        WordDeserializer().readBytes(bytes),
+        await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        ),
+      ]) {
+        final result = _tables(reopened).single;
+        expect(result.grid, [30, 30, 30, 90]);
+        expect(
+          result.rows.map((row) => row.cells.map((cell) => cell.gridSpan)),
+          [
+            [2, 2],
+            [1, 2, 1],
+          ],
+        );
+        expect(_values(result), [
+          'Upper A',
+          'Upper B',
+          'Lower A',
+          'Lower B',
+          'Lower C',
+        ]);
+      }
+      if (Platform.environment['CRISP_WRITER_TABLE_STRUCTURE_FIXTURE']
+          case final path?) {
+        File('$path-refined-join.docx').writeAsBytesSync(bytes);
+        File(
+          '$path-refined-join.odt',
+        ).writeAsBytesSync(OdtDocumentWriter.writeBytes(document));
+      }
+    },
+  );
+
   test('joining protects meaningful separators and incompatible tables', () {
     final upper = _table(['Upper']);
     final lower = _table(['Lower'], width: 149);
