@@ -1154,12 +1154,27 @@ final class WmlSectionSource {
 /// Vertical alignment of a shortened text-column separator.
 enum WmlColumnSeparatorAlignment { top, middle, bottom }
 
-/// A solid column separator in points and percent of the column region.
+/// Native ODT column separator strokes and their dash lengths in points.
+enum WmlColumnSeparatorStroke {
+  solid('solid', []),
+  // These lengths are independent of the width of the rule.
+  dotted('dotted', [0.1, 0.2]),
+  dashed('dashed', [1.6, 0.5]),
+  dotDashed('dot-dashed', [0.1, 0.5, 1.6, 0.5]);
+
+  const WmlColumnSeparatorStroke(this.odfValue, this.dash);
+
+  final String odfValue;
+  final List<double> dash;
+}
+
+/// A column separator in points and percent of the column region.
 typedef WmlColumnSeparator = ({
   double width,
   String color,
   double heightPercent,
   WmlColumnSeparatorAlignment alignment,
+  WmlColumnSeparatorStroke stroke,
 });
 
 /// Class WmlSection.
@@ -1230,6 +1245,7 @@ class WmlSection {
     width: 0.7,
     color: 'B0B0B0',
     heightPercent: 100,
+    stroke: WmlColumnSeparatorStroke.solid,
     alignment: WmlColumnSeparatorAlignment.top,
   );
 

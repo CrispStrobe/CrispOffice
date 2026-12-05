@@ -468,6 +468,16 @@ class LaidOutBox {
     this.isRepeatedTableHeader = false,
   });
 
+  /// Nonempty for patterned column separators only. The pairs alternate
+  /// painted and empty lengths in layout points.
+  List<double> get columnSeparatorDash => kind == LaidOutBoxKind.columnSep
+      ? WmlColumnSeparatorStroke.values
+                .where((style) => style.odfValue == strokePattern)
+                .firstOrNull
+                ?.dash ??
+            const []
+      : const [];
+
   /// x API.
   double x;
 
@@ -1174,6 +1184,7 @@ class _Flow {
           height: height,
           fillColor: style.color,
           strokeColor: legacyPageRule ? style.color : '',
+          strokePattern: style.stroke.odfValue,
           kind: LaidOutBoxKind.columnSep,
         ),
       );

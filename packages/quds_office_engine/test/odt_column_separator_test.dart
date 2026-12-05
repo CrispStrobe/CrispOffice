@@ -7,6 +7,7 @@ const _redRule = (
   width: 2.0,
   color: 'C00000',
   heightPercent: 50.0,
+  stroke: WmlColumnSeparatorStroke.solid,
   alignment: WmlColumnSeparatorAlignment.middle,
 );
 
@@ -117,6 +118,43 @@ void main() {
     },
   );
 
+  for (final stroke in WmlColumnSeparatorStroke.values.skip(1)) {
+    test('${stroke.odfValue} preserves the dash pattern through ODT', () async {
+      final original = _document();
+      final style = (
+        width: _redRule.width,
+        color: _redRule.color,
+        heightPercent: 100.0,
+        alignment: WmlColumnSeparatorAlignment.top,
+        stroke: stroke,
+      );
+      original.sections[1].columnSeparatorStyle = style;
+      final odt = OdtDocumentWriter.writeBytes(original);
+      final document = await OdtDocumentReader.readBytes(odt);
+      expect(document.sections[1].columnSeparatorStyle, style);
+      final page = WordLayoutEngine(font: null).layout(document).pages.single;
+      final rule = page.frames.singleWhere(
+        (f) => f.kind == LaidOutBoxKind.columnSep,
+      );
+      expect(rule.columnSeparatorDash, stroke.dash);
+      expect(rule.height, closeTo(36, .01));
+
+      if (Platform.environment['CRISP_WRITER_COLUMN_RULE_FIXTURE']
+          case final prefix?) {
+        final font = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
+        final name = '$prefix-${stroke.odfValue}';
+        File('$name.odt').writeAsBytesSync(odt);
+        File(
+          '$name-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
+      }
+    });
+  }
+
   if (Platform.environment['CRISP_WRITER_COLUMN_RULE_RESAVED']
       case final filename?) {
     test('reopens the rule from LibreOffice Writer', () async {
@@ -129,5 +167,26 @@ void main() {
       expect(style.color, _redRule.color);
       expect(style.alignment, _redRule.alignment);
     });
+  }
+  if (Platform.environment['CRISP_WRITER_COLUMN_PATTERN_RESAVED']
+      case final directory?) {
+    for (final stroke in [
+      WmlColumnSeparatorStroke.dotted,
+      WmlColumnSeparatorStroke.dashed,
+    ]) {
+      test(
+        'reopens the ${stroke.odfValue} rule from LibreOffice Writer',
+        () async {
+          final bytes = File(
+            '$directory/rule-${stroke.odfValue}.odt',
+          ).readAsBytesSync();
+          final document = await OdtDocumentReader.readBytes(bytes);
+          final rule = document.sections[1].columnSeparatorStyle!;
+          expect(rule.stroke, stroke);
+          expect(rule.width, closeTo(2, .08));
+          expect(rule.color, _redRule.color);
+        },
+      );
+    }
   }
 }

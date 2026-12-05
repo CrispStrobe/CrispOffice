@@ -264,9 +264,9 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   supported column geometry and paragraph column breaks.
 - Landscape exports declare their orientation. An empty background-image
   reset from LibreOffice preserves the table cell's solid fill on import.
-  Protected, hidden, linked and nested column sections, unequal columns
-  and patterned separator rules remain outside this import path. Native
-  column balancing is open and can change the split point between editors.
+  Protected, hidden, linked and nested column sections and unequal widths
+  remain outside this import path. Native column balancing is open and can
+  change the split point between editors.
   [ODF 1.3 column geometry](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column)
 - LibreOffice Writer 26.8.2.2 resaved the two-column invoice as ODT, and
   CrispOffice reopened all seven lines on one page. To repeat, generate
@@ -278,13 +278,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 
 ### L2 ODT column rules
 
-- A solid rule in an ODT text section retains its color, width, height
-  percentage and vertical alignment through ODT save and reopen. The editor
-  and PDF export use the same laid-out geometry. A continuous section's rule
-  stops above the following full-width content.
+- Solid, dotted, dashed and dot-dashed rules in ODT text sections retain
+  their color, width, height percentage and vertical alignment through ODT
+  save and reopen. The editor and PDF export use the same layout geometry.
+  A continuous section's rule stops above the following full-width content.
 - DOCX carries the standard separator switch. The ODT-specific styling
-  needs ODT to survive a round trip. Patterned rules, page-style column
-  separators, and column balancing remain open.
+  needs ODT to survive a round trip. Page-style column separators and column
+  balancing remain open.
   [ODF 1.3 column separator](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column-sep)
 - LibreOffice Writer 26.8.2.2 resaved a centered red rule and CrispOffice
   recovered its geometry and color. The two PDF exports agreed within
@@ -293,6 +293,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test/odt_column_separator_test.dart`. Run
   `tool/office-validation/test_writer_column_separator_live.py` with that prefix
   to compare the exports.
+- Add `--patterns` to verify the dotted, dashed and dot-dashed fixtures.
+  CrispOffice and LibreOffice Writer produced 120 dots and 18 dashes in the
+  respective dotted and dashed fixtures, and LibreOffice retained both
+  patterns on ODT resave. LibreOffice 26.8.2.2 rendered and resaved the
+  dot-dashed rule as solid. CrispOffice kept the alternating pattern.
+  To replay the dotted and dashed reopens, put the LibreOffice-resaved
+  `rule-dotted.odt` and `rule-dashed.odt` in the directory named by
+  `CRISP_WRITER_COLUMN_PATTERN_RESAVED` when running the engine test.
 
 ### T2 cell selection across pages
 

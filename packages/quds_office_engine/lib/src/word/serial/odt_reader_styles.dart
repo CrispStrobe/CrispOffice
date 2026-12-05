@@ -1032,7 +1032,10 @@ final class OdtReaderStyles {
       throw UnsupportedError('ODT column separator has content.');
     }
     final style = _attr(element, _style, 'style') ?? 'solid';
-    if (style != 'solid' && style != 'none') {
+    final stroke = WmlColumnSeparatorStroke.values
+        .where((value) => value.odfValue == style)
+        .firstOrNull;
+    if (stroke == null && style != 'none') {
       throw UnsupportedError('Unsupported ODT column separator stroke.');
     }
     final width = lengthPoints(_attr(element, _style, 'width') ?? '0.5pt');
@@ -1052,12 +1055,13 @@ final class OdtReaderStyles {
       ),
     };
     final color = _color(_attr(element, _style, 'color') ?? '#000000');
-    return style == 'none' || width == 0 || height == 0
+    return stroke == null || width == 0 || height == 0
         ? null
         : (
             width: width,
             color: color,
             heightPercent: height,
+            stroke: stroke,
             alignment: alignment,
           );
   }

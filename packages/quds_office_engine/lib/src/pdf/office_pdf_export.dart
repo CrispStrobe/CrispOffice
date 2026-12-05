@@ -940,6 +940,22 @@ abstract final class OfficePdfExport {
     if (frame.kind == LaidOutBoxKind.tocEntry) {
       return;
     }
+    final dash = frame.columnSeparatorDash;
+    final color = frame.fillColor;
+    if (dash.isNotEmpty && color != null) {
+      final center = frame.x + frame.width / 2;
+      sink.canvas
+        ..save()
+        ..setStrokeColor(color)
+        ..setLineWidth(frame.width)
+        ..setLineCap(0)
+        ..setDash(dash)
+        ..moveTo(center, frame.y)
+        ..lineTo(center, frame.y + frame.height)
+        ..stroke()
+        ..restore();
+      return;
+    }
     if (frame.fillColor != null && frame.fillColor!.isNotEmpty) {
       sink.canvas.fillRect(
         frame.x,
