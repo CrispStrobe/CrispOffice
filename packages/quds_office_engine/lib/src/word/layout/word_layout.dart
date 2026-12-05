@@ -2574,26 +2574,35 @@ class WordLayoutEngine {
         case WmlOpaqueBlock():
           break;
         case WmlParagraph():
-          if (block.properties.pageBreakBefore) {
+          final pageBreakBefore = block.properties.pageBreakBefore;
+          final columnBreakBefore =
+              !pageBreakBefore &&
+              (block.properties.columnBreakBefore ||
+                  _hasBreak(block, WmlBreakType.column));
+          if (pageBreakBefore) {
             flow.breakPage();
             adjacentParagraph = null;
-          } else if (block.properties.columnBreakBefore ||
-              _hasBreak(block, WmlBreakType.column)) {
+          } else if (columnBreakBefore) {
             flow.nextColumn();
             adjacentParagraph = null;
-          } else if (_hasBreak(block, WmlBreakType.page)) {
+          }
+          if (_hasBreak(block, WmlBreakType.page)) {
             adjacentParagraph = null;
-            // An authored break ends even a blank page. Word preserves the
-            // blank pages between consecutive hard breaks.
-            if (block.inlines
-                    .where((inline) => inline is! WmlBookmarkBoundary)
-                    .singleOrNull
-                is WmlBreak) {
+            // A standalone manual break still ends the page when a
+            // paragraph property has already moved it to an empty page.
+            final content = block.inlines.where(
+              (inline) =>
+                  inline is! WmlBookmarkBoundary &&
+                  !(inline is WmlRun &&
+                      inline.text.isEmpty &&
+                      !inline.isAtomic),
+            );
+            if (content.singleOrNull is WmlBreak) {
               flow.flushPage();
               paragraphIndex++;
               break;
             }
-            flow.breakPage();
+            if (!pageBreakBefore && !columnBreakBefore) flow.breakPage();
           }
           if (block.properties.keepWithNext && bi > keepGroupEnd) {
             keepGroupEnd = bi;

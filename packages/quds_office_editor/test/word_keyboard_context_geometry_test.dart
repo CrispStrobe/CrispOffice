@@ -475,6 +475,49 @@ void main() {
     },
   );
 
+  testWidgets('a click on an intentional blank page targets its paragraph', (
+    tester,
+  ) async {
+    WmlParagraph hardBreak() =>
+        WmlParagraph(inlines: [WmlBreak(WmlBreakType.page)]);
+    final blank = _paragraph('');
+    final document = WmlDocument(
+      sections: [
+        _section([
+          _paragraph('Before'),
+          hardBreak(),
+          blank,
+          hardBreak(),
+          _paragraph('After'),
+        ]),
+      ],
+    );
+    final layout = _layout(document);
+    final caret = CaretEngine();
+    final canvas = await _mount(
+      tester,
+      document,
+      caret,
+      layout: layout,
+      viewport: VirtualViewport(
+        origin: Offset(0, layout.pageStackTop(1, 96 / 72)),
+      ),
+    );
+    expect(layout.pages, hasLength(3));
+    final line = layout.pages[1].lines.single;
+    await tester.tapAt(
+      canvas.localToGlobal(
+        canvas.windowForPagePoint(
+          1,
+          Offset(line.x + 15, line.y + line.height / 2),
+        ),
+      ),
+    );
+    expect(caret.paragraphIndex, 2);
+    expect(caret.logicalIndex, 0);
+    expect(canvas.contextHitForCaret()?.paragraph, same(blank));
+  });
+
   testWidgets('empty paragraphs need an identity-bound layout line for a hit', (
     tester,
   ) async {
