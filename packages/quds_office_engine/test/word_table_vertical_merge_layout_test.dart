@@ -71,6 +71,65 @@ void _expectOnce(LaidOutDocument layout, WmlParagraph paragraph) {
 }
 
 void main() {
+  for (final tall in [false, true]) {
+    test(
+      'covered paragraphs stay hidden without shifting visible indices, tall=$tall',
+      () {
+        final table = _table(rows: 2);
+        final row = table.rows.last..cantSplit = false;
+        final neighbor = row.cells.last;
+        if (tall) {
+          neighbor.blocks.addAll([
+            for (var index = 0; index < 38; index++)
+              _paragraph('Visible row $index'),
+          ]);
+        }
+        final doc = _document(table);
+        final after = _paragraph('After table');
+        doc.sections.single.blocks.add(after);
+        final engine = WordLayoutEngine(font: null);
+        final pageCount = engine.layout(doc).pages.length;
+        final stored = [
+          for (var index = 0; index < 20; index++) _paragraph('Stored $index'),
+        ];
+        row.cells.first.blocks = stored;
+        final layout = engine.layout(doc);
+        expect(layout.pages.length, pageCount);
+        if (tall) expect(pageCount, greaterThan(1));
+        final lines = layout.pages.expand((page) => page.lines);
+        expect(
+          lines.any((line) => stored.contains(line.sourceParagraph)),
+          isFalse,
+        );
+        final paragraphs = doc.paragraphs.toList();
+        for (final visible in [
+          ...neighbor.blocks.cast<WmlParagraph>(),
+          after,
+        ]) {
+          _expectOnce(layout, visible);
+          expect(
+            lines
+                .where((line) => identical(line.sourceParagraph, visible))
+                .map((line) => line.paragraphIndex),
+            everyElement(paragraphs.indexOf(visible)),
+          );
+        }
+        WordTable.unmerge(table, 1, 0);
+        _expectOnce(engine.layout(doc), stored.first);
+      },
+    );
+  }
+
+  test('an orphan continuation keeps its visible content', () {
+    final table = _table(rows: 1);
+    final orphan = table.rows.single.cells.first..vMerge = WmlVMerge.cont;
+    final paragraph = orphan.blocks.single as WmlParagraph;
+    _expectOnce(
+      WordLayoutEngine(font: null).layout(_document(table)),
+      paragraph,
+    );
+  });
+
   test(
     'continuation borders on later pages keep the terminal edge distinct',
     () {

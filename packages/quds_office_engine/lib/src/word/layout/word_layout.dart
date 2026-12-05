@@ -1277,8 +1277,12 @@ class WordLayoutEngine {
     WmlTableCellInsets rowInsets,
     WordTableBorderCascade borderCascade,
     int sourceRow,
+    Set<int> hiddenCells,
   })?
   _captureTallCells;
+  final _emptyContinuation = WmlParagraph(
+    properties: WmlParagraphProps(spacingBefore: 0, spacingAfter: 0),
+  );
   WmlSection? _containedPhysicalSection;
   int _containedTableDepth = 0;
   // Sum of one-sided margins of all enclosing table cells. Nested tables may
@@ -4328,6 +4332,20 @@ class WordLayoutEngine {
         ? _captureTallCells
         : null;
     final rowBorderCascade = capture?.borderCascade ?? borderCascade;
+    final mergeOrigins = capture == null
+        ? _verticalMergeOrigins(table)
+        : const <(int, int), _VerticalMergeOrigin>{};
+    Set<int> hiddenCellsIn(int index) {
+      if (capture != null) return capture.hiddenCells;
+      if (mergeOrigins.isEmpty) return const {};
+      return {
+        for (final (col, cell) in table.rows[index].cells.indexed)
+          if (cell.vMerge == WmlVMerge.cont &&
+              mergeOrigins.containsKey((index, col)))
+            col,
+      };
+    }
+
     final rowPadding = WordTableRowInsets(table, defaults: insets);
     WmlTableCellInsets rowInsetsOf(int index) =>
         capture?.rowInsets ?? rowPadding.at(index);
@@ -4372,6 +4390,7 @@ class WordLayoutEngine {
         rightToLeft: rtl,
         adaptPadding: adaptPadding,
         spacing: spacingOf(index),
+        hiddenCells: hiddenCellsIn(index),
         firstBlockOnly: firstBlockOnly,
       );
     }
@@ -4456,15 +4475,25 @@ class WordLayoutEngine {
         headerFrames = currentFrames.sublist(headerFrameStart);
       }
       final rowInsets = rowInsetsOf(rowIndex);
+      final hiddenCells = hiddenCellsIn(rowIndex);
       final rowBlocks = [
-        for (final cell in row.cells)
-          WordTree.visibleBlocks(cell.blocks).toList(),
+        for (final (col, cell) in row.cells.indexed)
+          hiddenCells.contains(col)
+              ? const <WmlBlock>[]
+              : WordTree.visibleBlocks(cell.blocks).toList(),
       ];
       final cellParagraphStarts = <int>[];
       final blockParagraphOffsets = <List<int>>[];
       var rowParagraphEnd = para;
-      for (final blocks in rowBlocks) {
+      for (final (col, blocks) in rowBlocks.indexed) {
         cellParagraphStarts.add(rowParagraphEnd);
+        if (hiddenCells.contains(col)) {
+          // Keep the stored source paragraph indices so the next visible
+          // cell and any following block still resolve to their own text.
+          rowParagraphEnd += WordTree.paragraphs(row.cells[col].blocks).length;
+          blockParagraphOffsets.add(const [0]);
+          continue;
+        }
         final offsets = <int>[0];
         for (final block in blocks) {
           final count = WordTree.paragraphs([block]).length;
@@ -4500,6 +4529,7 @@ class WordLayoutEngine {
           spacing: spacing,
           rowInsets: rowInsets,
           borderCascade: borderCascade,
+          hiddenCells: hiddenCells,
           repeatHeader: repeatHeader,
         );
         cursorY = laid.y;
@@ -4522,8 +4552,8 @@ class WordLayoutEngine {
         }
 
         final Set<int> rowNotes = <int>{
-          for (final WmlTableCell cell in row.cells)
-            for (final WmlBlock block in cell.blocks)
+          for (final blocks in rowBlocks)
+            for (final WmlBlock block in blocks)
               for (final WmlParagraph p in WmlClone.paragraphsOf(block))
                 for (final WmlRun run in p.inlines.whereType<WmlRun>())
                   if (run.noteRefId != null && !run.noteRefEndnote)
@@ -4539,6 +4569,7 @@ class WordLayoutEngine {
             rightToLeft: rtl,
             adaptPadding: adaptPadding,
             spacing: spacing,
+            hiddenCells: hiddenCells,
           );
           while (cursorY + rowHeight + _minimumNotes(rowNotes, section, idx) >
                   _bodyBottom(section, idx) &&
@@ -4614,6 +4645,7 @@ class WordLayoutEngine {
             rightToLeft: rtl,
             adaptPadding: adaptPadding,
             spacing: spacing,
+            hiddenCells: hiddenCells,
           );
           if (cursorY + estimated > pageBottom) {
             pages.add(
@@ -4654,6 +4686,7 @@ class WordLayoutEngine {
                   rightToLeft: rtl,
                   adaptPadding: adaptPadding,
                   spacing: spacing,
+                  hiddenCells: hiddenCells,
                   firstBlockOnly: true,
                 )
               : fullRowHeight;
@@ -4718,6 +4751,15 @@ class WordLayoutEngine {
           var cellPara = cellParaStart + blockParagraphOffsets[c][nextBlock[c]];
           final cellTop = rowStartY + spacing.top + cellInsets.top;
           var cellY = cellTop;
+          if (sliceStart && hiddenCells.contains(c)) {
+            cellY += _estimateCellBlockHeight(
+              _continuationPlaceholder(cell),
+              section,
+              maxWidth: contentWidth,
+              wrapText: cell.noWrap != true,
+              fitText: cell.fitsText,
+            );
+          }
           final firstBlock = nextBlock[c];
           final blocks = rowBlocks[c];
           final fittedParagraph = _fittedCellParagraph(cell, blocks);
@@ -5010,7 +5052,7 @@ class WordLayoutEngine {
       currentFrames.skip(pages.length == firstPage ? firstFrame : 0),
     ];
     if (capture == null) {
-      _applyVerticalMerges(table, tablePages, borderCascade);
+      _applyVerticalMerges(table, tablePages, borderCascade, mergeOrigins);
       _resolveSharedCellBorders(table, tablePages, borderCascade, cols);
     }
     return (y: cursorY, pageIndex: idx);
@@ -5119,6 +5161,18 @@ class WordLayoutEngine {
     }
   }
 
+  WmlParagraph _continuationPlaceholder(WmlTableCell cell) {
+    final block = cell.blocks.singleOrNull;
+    if (block is WmlParagraph &&
+        block.inlines.every(
+          (inline) =>
+              inline is WmlRun && inline.text.isEmpty && !inline.isAtomic,
+        )) {
+      return block;
+    }
+    return _emptyContinuation;
+  }
+
   double _measureTableRowHeightFrom(
     WmlTableRow row,
     List<double> cols,
@@ -5128,6 +5182,7 @@ class WordLayoutEngine {
     required bool rightToLeft,
     required bool adaptPadding,
     required _TableSpacing spacing,
+    required Set<int> hiddenCells,
     bool firstBlockOnly = false,
   }) {
     final rowSpacing = spacing.vertical;
@@ -5155,7 +5210,9 @@ class WordLayoutEngine {
         cellInsets.horizontal,
       );
       var cellY = cellInsets.top;
-      final blocks = WordTree.visibleBlocks(cell.blocks).toList();
+      final blocks = hiddenCells.contains(c)
+          ? [_continuationPlaceholder(cell)]
+          : WordTree.visibleBlocks(cell.blocks).toList();
       final fittedParagraph = _fittedCellParagraph(cell, blocks);
       final end = firstBlockOnly
           ? math.min(blocks.length, nextBlock[c] + 1)
@@ -5316,17 +5373,13 @@ class WordLayoutEngine {
     return frames;
   }
 
-  void _applyVerticalMerges(
+  static Map<(int, int), _VerticalMergeOrigin> _verticalMergeOrigins(
     WmlTable table,
-    List<Iterable<LaidOutBox>> pageFrames,
-    WordTableBorderCascade borderCascade,
   ) {
     // Resolve chains once by exact logical start and span. An orphan, shifted
     // continuation or mismatched native span cannot consume a neighboring cell.
-    final origins =
-        <(int, int), ({int row, int col, int grid, WmlTableCell cell})>{};
-    final finalRows = <WmlTableCell, int>{};
-    var above = <int, ({int row, int col, int grid, WmlTableCell cell})>{};
+    final origins = <(int, int), _VerticalMergeOrigin>{};
+    var above = <int, _VerticalMergeOrigin>{};
     for (var r = 0; r < table.rows.length; r++) {
       final row = table.rows[r];
       final omitted = row.gridBefore + row.gridAfter;
@@ -5341,12 +5394,11 @@ class WordLayoutEngine {
         above = {};
         continue;
       }
-      final current =
-          <int, ({int row, int col, int grid, WmlTableCell cell})>{};
+      final current = <int, _VerticalMergeOrigin>{};
       var grid = WordTable.omittedBefore(row);
       for (var c = 0; c < row.cells.length; c++) {
         final cell = row.cells[c];
-        ({int row, int col, int grid, WmlTableCell cell})? origin;
+        _VerticalMergeOrigin? origin;
         if (cell.gridSpan > 0 && cell.vMerge == WmlVMerge.restart) {
           origin = (row: r, col: c, grid: grid, cell: cell);
         } else if (cell.gridSpan > 0 && cell.vMerge == WmlVMerge.cont) {
@@ -5357,14 +5409,25 @@ class WordLayoutEngine {
         }
         if (origin != null) {
           origins[(r, c)] = origin;
-          finalRows[origin.cell] = r;
           current[grid] = origin;
         }
         grid += WordTable.spanOf(cell);
       }
       above = current;
     }
+    return origins;
+  }
+
+  void _applyVerticalMerges(
+    WmlTable table,
+    List<Iterable<LaidOutBox>> pageFrames,
+    WordTableBorderCascade borderCascade,
+    Map<(int, int), _VerticalMergeOrigin> origins,
+  ) {
     if (origins.isEmpty) return;
+    final finalRows = {
+      for (final entry in origins.entries) entry.value.cell: entry.key.$1,
+    };
 
     final pages = [
       for (final frames in pageFrames)

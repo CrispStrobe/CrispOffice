@@ -1,5 +1,12 @@
 part of 'word_layout.dart';
 
+typedef _VerticalMergeOrigin = ({
+  int row,
+  int col,
+  int grid,
+  WmlTableCell cell,
+});
+
 class _TableSpacing {
   const _TableSpacing({
     required this.half,
@@ -77,6 +84,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   required _TableSpacing spacing,
   required WmlTableCellInsets rowInsets,
   required WordTableBorderCascade borderCascade,
+  required Set<int> hiddenCells,
   required double Function(int page, double top, double bodyHeight)
   repeatHeader,
 }) {
@@ -134,6 +142,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
           rowInsets: rowInsets,
           borderCascade: borderCascade,
           sourceRow: rowIndex,
+          hiddenCells: hiddenCells,
         )
         .._inheritedNoteNumbering = owner._noteNumbering
         .._containedPhysicalSection = owner._containedPhysicalSection ?? section

@@ -252,7 +252,8 @@ python3 tool/office-validation/test_writer_table_sort_live.py \
   divides individual row heights when more rows are needed. Neighboring
   merges keep their total extent, and refined grid columns retain existing
   border segments. The first new cell keeps the original owner content,
-  with any stored continuation content retained in its physical row in DOCX.
+  with supported continuation content retained in its physical row in
+  DOCX and ordinary ODT.
   [LibreOffice cell splitting](https://help.libreoffice.org/latest/en-US/text/swriter/guide/table_cellmerge.html)
   · [ONLYOFFICE tables](https://helpcenter.onlyoffice.com/docs/userguides/document-editor/operations-on-objects/insert-tables)
 - 32 engine tests, 21 editor tests and three Studio ribbon tests passed.
@@ -1110,6 +1111,24 @@ PDF with `test/odt_table_borders_test.dart` and
 `tool/office-validation/test_writer_shared_borders_live.py --odt-patterned`.
 Save a LibreOffice copy to a separate folder and set
 `CRISP_WRITER_PATTERN_BORDER_RESAVED` to replay the import.
+
+### Stored content in ODT vertical continuations
+
+- Ordinary ODT import preserves formatted text, lists, embedded pictures,
+  and bounded nested tables on the leading covered slot of a vertical
+  continuation. The content stays in the corresponding native cell in DOCX
+  and ODT, remains outside visible layout while merged, and becomes editable
+  after unmerging. Tall-row pagination keeps the paragraph positions of
+  following visible cells.
+- Covered slots farther across a span, repeated populated slots, and active
+  fields or notes inside a continuation remain unsupported. ODF defines
+  covered cells separately from their visible merge owner.
+  [ODF covered cells](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part3-schema.html#element-table_covered-table-cell)
+- A fixture with styled text and a nested table survives CrispOffice ODT
+  and DOCX reopen. CrispOffice and LibreOffice omit the stored content from
+  PDF. LibreOffice 26.8.2.2 dropped it when converting the fixture to DOCX.
+  Set `CRISP_WRITER_COVERED_CONTENT_DIR` when running
+  `test/odt_merged_table_zotero_test.dart` to generate the ODT and PDF.
 
 ### ODT covered-cell runs and continuation borders
 
