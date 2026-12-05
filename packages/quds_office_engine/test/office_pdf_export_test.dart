@@ -8725,6 +8725,39 @@ void main() {
       sheet.setColumnWidth(0, (roundedWidth(ordinary) + 4) * 4 / 3);
       cell.value = '$ordinary for now';
       expect(printLines(), ['Keep the last', 'word for now']);
+
+      // The trailing inset belongs to the whole merge, even when the
+      // printer clips that merge into more than one horizontal page.
+      sheet
+        ..setColumnWidth(0, (roundedWidth(ordinary) - 8) * 4 / 3)
+        ..setColumnWidth(1, 12 * 4 / 3)
+        ..merges.add(SmlMerge.parse('A1:B1'))
+        ..importManualPageBreak(1, rows: false);
+      expect(_pageCount(OfficePrint.workbook(book, fonts: fonts)), 2);
+      expect(printLines(), ['Keep the last', 'word for now']);
+
+      sheet.merges.clear();
+      sheet.setColumnWidth(0, (roundedWidth(firstLine) + 10) * 4 / 3);
+      cell
+        ..wrapText = false
+        ..value = firstLine;
+      expect(printLines(), [firstLine]);
+
+      sheet
+        ..setColumnWidth(0, (roundedWidth('AB') + 5) * 4 / 3)
+        ..setRowHeight(0, SmlWorksheet.rowHeightFromExcel(22));
+      cell
+        ..wrapText = true
+        ..value = 'AB CD';
+      final shallow = _inflated(OfficePrint.workbook(book, fonts: fonts)).first;
+      expect(shallow, matches(r' 21(?:\.000)? re\nW n'));
+      final baseline = RegExp(
+        r'1 0 0 -1 [\d.]+ ([\d.]+) Tm',
+      ).firstMatch(shallow)![1]!;
+      expect(
+        double.parse(baseline),
+        closeTo(57.693 + metrics.typographicAscender.round(), .01),
+      );
     },
   );
 

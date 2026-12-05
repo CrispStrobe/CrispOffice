@@ -1792,14 +1792,15 @@ abstract final class OfficePdfExport {
         !wraps(cell, text) &&
         !text.contains('\r') &&
         !text.contains('\u00ad') &&
-        text.runes.every(
-          (cp) =>
-              _PageSink._isWinAnsi(cp) ||
-              cp == 0x202f || // Narrow nonbreaking space.
-              cp == 0x0394 || // Greek capital delta.
-              cp == 0x2212 || // Mathematical minus.
-              (cp >= 0x25a0 && cp <= 0x25ff),
-        );
+        (calibriMathLabel(cell, text) ||
+            text.runes.every(
+              (cp) =>
+                  _PageSink._isWinAnsi(cp) ||
+                  cp == 0x202f || // Narrow nonbreaking space.
+                  cp == 0x0394 || // Greek capital delta.
+                  cp == 0x2212 || // Mathematical minus.
+                  (cp >= 0x25a0 && cp <= 0x25ff),
+            ));
 
     bool isFranklinGothicBook(String? family) =>
         family?.trim().toLowerCase() == 'franklin gothic book';
@@ -6973,6 +6974,23 @@ abstract final class OfficePdfExport {
                       textVertical == SmlVAlign.center &&
                       family == 'calibri' &&
                       stored.fontSize == 11;
+                  final topCalibriWrap =
+                      native15PointCalibriGrid &&
+                      scale == 1 &&
+                      native &&
+                      wrap &&
+                      (align == _TextAlign.left || align == _TextAlign.auto) &&
+                      textVertical == SmlVAlign.top &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      rich.isEmpty &&
+                      (merge == null || splitMerge && merge.r0 == merge.r1);
+                  // A shallow native row can show the first strokes of
+                  // the next line right up to its lower boundary.
+                  final clipsCalibriAtRowEdge =
+                      topCalibriWrap &&
+                      merge == null &&
+                      spanH < 2 * lineAdvance;
                   final compactInkLeft = math.max(printedLeft, x);
                   if (clippedCompactCalibriCenter) {
                     sink.canvas.clipRect(
@@ -6995,6 +7013,7 @@ abstract final class OfficePdfExport {
                       cellRight,
                       includeBottomInset:
                           clippedFixedArialLink ||
+                          clipsCalibriAtRowEdge ||
                           (fitTrailingSpaces && textVertical == SmlVAlign.top),
                     );
                   }
@@ -7127,17 +7146,6 @@ abstract final class OfficePdfExport {
                       stored.fontBold;
                   // The leading spacer in an accounting text section
                   // belongs to the opening line, not to continuation lines.
-                  final topCalibriWrap =
-                      native15PointCalibriGrid &&
-                      scale == 1 &&
-                      native &&
-                      wrap &&
-                      (align == _TextAlign.left || align == _TextAlign.auto) &&
-                      textVertical == SmlVAlign.top &&
-                      family == 'calibri' &&
-                      stored.fontSize == 11 &&
-                      rich.isEmpty &&
-                      merge == null;
                   final wrappedFormatInset =
                       bandWrappedArial &&
                           (align == _TextAlign.auto || align == _TextAlign.left)
@@ -7217,6 +7225,7 @@ abstract final class OfficePdfExport {
                         : wrap
                         ? lineAdvance
                         : null,
+                    roundTopAscent: clipsCalibriAtRowEdge,
                     firstLineBaseline: clippedCompactCalibriCenter
                         ? y.roundToDouble() + 10
                         : nativeCompactCalibriCenter
@@ -10331,6 +10340,7 @@ class _PageSink {
     String? family,
     int? baseLevel,
     double? lineAdvance,
+    bool roundTopAscent = false,
     double? firstLineBaseline,
     double? proseScriptAscent,
     double? lineBreakWidth,
@@ -10492,6 +10502,8 @@ class _PageSink {
             cellBox.alignment == SmlVAlign.top) {
           // Use the whole-point first baseline before applying print zoom.
           ascent = (ascent / nativeScale).ceil() * nativeScale;
+        } else if (roundTopAscent) {
+          ascent = ascent.roundToDouble();
         }
         final available =
             cellBox.height -
