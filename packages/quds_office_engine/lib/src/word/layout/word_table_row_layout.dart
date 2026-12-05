@@ -61,11 +61,9 @@ class _TallCellContent {
 
 typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
 
-// A row taller than a page cannot be kept as an indivisible paragraph. Shape
-// its cells once, then slice at complete line boundaries. Note references are
-// collected from each actual slice, so a late reference cannot place its note
-// on an earlier page of the same row.
-({double y, int pageIndex}) _layoutTallTableRow(
+// Shape a row once when it needs multiple page slices. Keep complete text
+// lines on each page and place notes from the slice that owns the reference.
+({double y, int pageIndex}) _layoutSplitTableRow(
   WordLayoutEngine owner,
   WmlTable table,
   int rowIndex,
@@ -159,7 +157,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   final top = frames.map((f) => f.y).reduce(math.min) - spacing.top;
   final bottom =
       frames.map((f) => f.y + f.height).reduce(math.max) + spacing.bottom;
-  final story = _NoteStory(lines, frames, bottom);
+  final story = _NoteStory(lines, frames, bottom, respectKeepLines: true);
   final wholeRow = _TallCellContent(
     lines,
     frames,
@@ -175,18 +173,26 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
   var starts = [top];
   var cursor = y;
   var page = pageIndex;
-  var repeated = false;
+  cursor = repeatHeader(page, cursor, 12);
+  var repeated = cursor > y;
   final emittedFrames = <WmlFrame>{};
   final emittedVisuals = <WmlVisual>{};
 
-  List<_TallCellSlice> slicesFor(double available) => [
+  List<_TallCellSlice> slicesFor(
+    double available, {
+    required bool allowParagraphFallback,
+  }) => [
     for (var c = 0; c < sources.length; c++)
       (
         content: sources[c],
         start: starts[c],
         end: independent
             ? sources[c].cut(starts[c], available)
-            : story.cut(starts[c], available),
+            : story.cut(
+                starts[c],
+                available,
+                allowParagraphFallback: allowParagraphFallback,
+              ),
       ),
   ];
 
@@ -291,7 +297,7 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
     current.clear();
     currentFrames.clear();
     page++;
-    final top = owner._tablePageTop(section);
+    final top = owner._tablePageTop(section, page);
     cursor = repeatHeader(page, top, 12);
     repeated = cursor > top;
   }
@@ -302,13 +308,21 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
 
   while (hasRemaining()) {
     final available = owner._bodyBottom(section, page) - cursor;
-    var slices = slicesFor(available);
+    final freshPage =
+        current.isEmpty &&
+        currentFrames.isEmpty &&
+        owner._noteReserve(page) == 0 &&
+        cursor <= owner._tablePageTop(section, page) + 0.01;
+    var slices = slicesFor(available, allowParagraphFallback: freshPage);
     var ids = notesThrough(slices);
     var height = sliceHeight(slices);
     while (height > 0.01) {
       final minimum = owner._minimumNotes(ids, section, page);
       if (height + minimum <= available + 0.01) break;
-      slices = slicesFor(available - minimum);
+      slices = slicesFor(
+        available - minimum,
+        allowParagraphFallback: freshPage,
+      );
       ids = notesThrough(slices);
       height = sliceHeight(slices);
     }
@@ -317,14 +331,11 @@ typedef _TallCellSlice = ({_TallCellContent content, double start, double end});
       if (repeated) {
         current.clear();
         currentFrames.clear();
-        cursor = owner._tablePageTop(section);
+        cursor = owner._tablePageTop(section, page);
         repeated = false;
         continue;
       }
-      if (current.isEmpty &&
-          currentFrames.isEmpty &&
-          owner._noteReserve(page) == 0 &&
-          cursor <= owner._tablePageTop(section) + 0.01) {
+      if (freshPage) {
         if (independent || cells.isEmpty) {
           throw StateError('A table line and its note cannot fit the page');
         }

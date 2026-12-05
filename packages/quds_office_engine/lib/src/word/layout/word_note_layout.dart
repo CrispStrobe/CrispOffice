@@ -3,12 +3,37 @@ part of 'word_layout.dart';
 /// A shaped note story in local coordinates. Cut points never split a text
 /// line or picture; table borders are clipped at a continuation boundary.
 class _NoteStory {
-  _NoteStory(this.lines, this.frames, this.height)
-    : _widowControlledParagraphs = _groupWidowControlledLines(lines);
+  _NoteStory(
+    this.lines,
+    this.frames,
+    this.height, {
+    this.respectKeepLines = false,
+  }) : _widowControlledParagraphs = _groupWidowControlledLines(lines);
   final List<LaidOutLine> lines;
   final List<LaidOutBox> frames;
   final double height;
+  final bool respectKeepLines;
   final List<List<LaidOutLine>> _widowControlledParagraphs;
+
+  late final List<({double top, double bottom})> _keepLineSpans =
+      _groupKeepLines();
+
+  List<({double top, double bottom})> _groupKeepLines() {
+    final spans = <WmlParagraph, ({double top, double bottom})>{};
+    for (final line in lines) {
+      final paragraph = line.sourceParagraph;
+      if (paragraph == null || !paragraph.properties.keepTogether) continue;
+      final previous = spans[paragraph];
+      final bottom = line.y + line.height;
+      spans[paragraph] = previous == null
+          ? (top: line.y, bottom: bottom)
+          : (
+              top: math.min(previous.top, line.y),
+              bottom: math.max(previous.bottom, bottom),
+            );
+    }
+    return spans.values.toList();
+  }
 
   static List<List<LaidOutLine>> _groupWidowControlledLines(
     List<LaidOutLine> lines,
@@ -233,7 +258,11 @@ class _NoteStory {
     return cuts;
   }
 
-  double cut(double start, double available) {
+  double cut(
+    double start,
+    double available, {
+    bool allowParagraphFallback = true,
+  }) {
     final limit = math.min(height, start + available) + 0.01;
     final cuts = _cutBoundaries;
     var low = 0;
@@ -247,19 +276,25 @@ class _NoteStory {
       }
     }
 
-    // Prefer the latest widow-safe cut. If none exists, use the latest cut
-    // that fits so a cramped page can still place a line beside its reference.
+    // Prefer a boundary honoring paragraph pagination. A fresh page can
+    // use the latest fitting cut if an indivisible paragraph is too tall.
     final lastFitting = low == 0 ? start : cuts[low - 1];
     if (lastFitting <= start + 0.01) return start;
     for (var i = low - 1; i >= 0 && cuts[i] > start + 0.01; i--) {
       final end = cuts[i];
+      if (respectKeepLines &&
+          _keepLineSpans.any(
+            (span) => span.top < end - 0.01 && span.bottom > end + 0.01,
+          )) {
+        continue;
+      }
       if (!_widowControlledParagraphs.any(
         (paragraph) => _leavesSingleLine(paragraph, start, end),
       )) {
         return end;
       }
     }
-    return lastFitting;
+    return allowParagraphFallback ? lastFitting : start;
   }
 
   static bool _leavesSingleLine(

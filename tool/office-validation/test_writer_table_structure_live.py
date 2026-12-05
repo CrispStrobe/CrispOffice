@@ -339,6 +339,59 @@ def verify_kept_table_pdfs(pdfs):
         print(f"{pdf.name}: checked invoice rows on each page.")
 
 
+def verify_row_split_pdf(pdf, *, kept=False, first_page_words=3):
+    text = subprocess.check_output(
+        ["pdftotext", "-layout", str(pdf), "-"], text=True
+    )
+    pages = [page.split() for page in text.split("\f") if page.strip()]
+    row_lines = [
+        [word for word in page if word.startswith("BreakLine")]
+        for page in pages
+    ]
+    expected = [f"BreakLine{line}" for line in range(1, 8)]
+    assert [word for page in row_lines for word in page] == expected, (pdf, row_lines)
+    if kept:
+        assert row_lines[:2] == [[], expected], (pdf, row_lines)
+    elif first_page_words is None:
+        assert len(row_lines) >= 2 and row_lines[0] and row_lines[1], (pdf, row_lines)
+    else:
+        assert row_lines[:2] == [expected[:first_page_words], expected[first_page_words:]], (
+            pdf, row_lines
+        )
+    assert all("InvoiceHeading" in page for page in pages[:2]), pdf
+    assert sum(page.count("Peer") for page in pages) == 1, pdf
+    assert "InvoiceAfter" in pages[-1], pdf
+    print(f"{pdf.name}: verified row sequence with page word counts {[len(page) for page in row_lines]}.")
+
+
+def verify_remaining_row(prefix, soffice):
+    verify_row_split_pdf(Path(f"{prefix}-crisp.pdf"))
+    with tempfile.TemporaryDirectory(prefix="crisp-writer-remaining-row-") as directory:
+        work = Path(directory)
+        for extension in ("docx", "odt"):
+            out = work / extension
+            out.mkdir()
+            source = Path(f"{prefix}.{extension}").resolve(strict=True)
+            kept = Path(f"{prefix}-kept.{extension}").resolve(strict=True)
+            subprocess.run(
+                [
+                    soffice,
+                    f"-env:UserInstallation={(work / 'profile').as_uri()}",
+                    "--headless",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    str(out),
+                    str(source),
+                    str(kept),
+                ],
+                check=True,
+                timeout=120,
+            )
+            verify_row_split_pdf(out / f"{source.stem}.pdf")
+            verify_row_split_pdf(out / f"{kept.stem}.pdf", kept=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -348,6 +401,10 @@ def main():
     parser.add_argument(
         "--word-keep-pdfs", nargs=2, type=Path, metavar=("KEPT", "SPLIT"),
         help="also check PDFs exported by Microsoft Word in keep-table mode",
+    )
+    parser.add_argument(
+        "--word-row-pdfs", nargs=2, type=Path, metavar=("SPLIT", "KEPT"),
+        help="also check Microsoft Word PDFs in remaining-row mode",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -368,7 +425,17 @@ def main():
     mode.add_argument(
         "--cross-page-cells", action="store_true", help="validate a selection across repeated table headers"
     )
+    mode.add_argument(
+        "--remaining-row", action="store_true", help="validate partial-page row continuation"
+    )
     args = parser.parse_args()
+    if args.remaining_row:
+        verify_remaining_row(args.prefix, args.soffice)
+        if args.word_row_pdfs:
+            split, kept = args.word_row_pdfs
+            verify_row_split_pdf(split, first_page_words=None)
+            verify_row_split_pdf(kept, kept=True)
+        return
     if args.cross_page_cells:
         verify_cross_page_cells(args.prefix, args.soffice)
         return
