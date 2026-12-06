@@ -12445,8 +12445,7 @@ void main() {
     expect(firstLine.last.x - firstLine.first.x, closeTo(expectedWidth, .001));
   });
 
-  test('Consolas worksheet heights project onto the print grid', () {
-    final styles = SmlStyleSheet.parse('''
+  final consolasPrintStyles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="2">
     <font><sz val="11"/><name val="Calibri"/></font>
@@ -12461,6 +12460,8 @@ void main() {
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
+
+  test('Consolas worksheet heights project onto the print grid', () {
     final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
       ..pageSetup = SmlPageSetup(
         paperSize: 9,
@@ -12493,7 +12494,7 @@ void main() {
         ..wrapText = true
         ..value = 'X';
     }
-    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final book = SmlWorkbook(sheets: [sheet], styles: consolasPrintStyles);
     final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
     final baselines = [
       for (final op in pdf.displayList(0).ops.whereType<PdfDrawText>())
@@ -12504,6 +12505,54 @@ void main() {
     expect(baselines[2] - baselines[1], closeTo(14, .001));
     expect(baselines[3] - baselines[2], closeTo(382, .001));
     expect(baselines[4] - baselines[3], closeTo(239, .001));
+  });
+
+  test('Consolas print wrap uses the trailing inset after a hard hyphen', () {
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..printArea = SmlRange.parse('A1')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14);
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(64),
+      automatic: true,
+    );
+    sheet.row(0).nativeBaselineDescentPx = .2;
+    final cell = sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 11
+      ..wrapText = true;
+    final book = SmlWorkbook(sheets: [sheet], styles: consolasPrintStyles);
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationMono-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Consolas')],
+    );
+    String firstLine(String text, int width) {
+      cell.value = text;
+      sheet.setColumnWidth(0, width * 4 / 3);
+      final runs = PdfFile.open(
+        OfficePrint.workbook(book, fonts: fonts),
+      ).displayList(0).runs;
+      return runs
+          .where((run) => run.y == runs.first.y)
+          .map((run) => run.text)
+          .join()
+          .trimRight();
+    }
+
+    final glyphWidth = FontMetrics(
+      font: face,
+      fontSizePoints: 11,
+    ).characterWidth(0x2d).round();
+    final prefixWidth = 'Alpha beta-'.length * glyphWidth;
+    expect(firstLine('Alpha beta-gamma', prefixWidth + 1), 'Alpha beta-');
+    expect(firstLine('Alpha beta-gamma', prefixWidth), 'Alpha');
+    expect(firstLine('Alpha betas gamma', prefixWidth + 1), 'Alpha');
   });
 
   test('Calibri 11 wraps refit automatic rows on Calibri 10 print grids', () {

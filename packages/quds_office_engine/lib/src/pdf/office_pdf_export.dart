@@ -8591,6 +8591,12 @@ abstract final class OfficePdfExport {
                       rich.every(
                         (run) => run.size == size && run.baselineOffset == 0,
                       );
+                  final nativeConsolasWrap =
+                      nativeConsolasPrintRows &&
+                      native &&
+                      wrap &&
+                      rich.isEmpty &&
+                      isPrintFont11(stored, 'consolas');
                   sink.drawText(
                     shown.text,
                     x +
@@ -8796,7 +8802,8 @@ abstract final class OfficePdfExport {
                         refittedWholeLineWrap ||
                             nativeArial11Wrap ||
                             topCalibriWrap ||
-                            topCalibriNote && native
+                            topCalibriNote && native ||
+                            nativeConsolasWrap
                         ? (trailingNativeInset + 1) * scale
                         : clippedFixedArialLink || styledArialHeading
                         ? trailingNativeInset * scale
