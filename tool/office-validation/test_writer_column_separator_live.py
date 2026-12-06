@@ -284,6 +284,11 @@ def verify_section_balance(args, work):
             )),
         }],
     }
+    for mode in ("leading", "middle", "trailing", "moved-mark"):
+        word_sets[f"inline-page-{mode}"] = [
+            {"Intro"},
+            {f"Body{index}" for index in range(1, 8 if mode == "moved-mark" else 9)},
+        ]
     for suffix, words in word_sets.items():
         stem = f"{args.prefix}-{suffix}"
         source = Path(f"{stem}.odt").resolve(strict=True)

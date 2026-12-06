@@ -463,9 +463,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   Leading, middle, repeated and trailing column breaks retain their
   layout after ODT reopen. Live LibreOffice fixtures compare page and
   column placement and the coordinates of the surrounding text.
+- ODT writes hard inline page breaks in body text as native paragraph
+  break properties. Text across a break becomes separate ODT paragraphs
+  and retains its run formatting, list ownership and bookmark boundaries.
+  A trailing break uses break-after when the paragraph has no break-before.
+  When both properties would be needed, the trailing break uses an empty
+  break-before paragraph. A moved paragraph mark remains a blank paragraph
+  after the break. Live LibreOffice comparisons cover leading, middle and
+  trailing breaks and the moved mark.
 - Balancing carried-over row fragments, continuations inside vertical
-  merges, footnotes and wrapped objects remains open. Hard inline
-  page-break exchange through ODT remains open.
+  merges, footnotes and wrapped objects remains open. Hard breaks in
+  auxiliary stories and across editable Zotero field ranges remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)
