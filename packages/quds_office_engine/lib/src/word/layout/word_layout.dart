@@ -5057,9 +5057,14 @@ class WordLayoutEngine {
     // A balancing pass may reflow complete rows and repeated headers, but
     // must not invent cell continuations just to fit a shorter trial column.
     final balanceRows = allowBreak && flow?.columnLimit != null;
+    final keepTableTogether =
+        allowBreak && flow != null && WordTable.keepsTogether(table);
+    final trackContinuation =
+        flow?.trackContinuedTables == true && !keepTableTogether;
     // Any live vertical merge closes the boundary before its continuation.
     // Overlapping merges therefore keep their entire chain of rows together.
-    final joinedRows = balanceRows && mergeOrigins.isNotEmpty
+    final joinedRows =
+        (balanceRows || trackContinuation) && mergeOrigins.isNotEmpty
         ? {
             for (final entry in mergeOrigins.entries)
               if (entry.key.$1 != entry.value.row) entry.key.$1,
@@ -5078,8 +5083,6 @@ class WordLayoutEngine {
     var headerLines = resume?.headerLines ?? const <LaidOutLine>[];
     var headerFrames = resume?.headerFrames ?? const <LaidOutBox>[];
 
-    final keepTableTogether =
-        allowBreak && flow != null && WordTable.keepsTogether(table);
     final measuredRows = balanceRows
         ? flow?.trialTableRowHeights?.putIfAbsent(table, () => <int, double>{})
         : keepTableTogether
@@ -5239,15 +5242,12 @@ class WordLayoutEngine {
       return top + headerHeight;
     }
 
-    final trackContinuation =
-        flow?.trackContinuedTables == true &&
-        !keepTableTogether &&
-        mergeOrigins.isEmpty;
     void rememberContinuation(int row, int entryPage) {
       if (!trackContinuation ||
           idx == entryPage ||
           row == 0 ||
-          row < headerCount) {
+          row < headerCount ||
+          joinedRows.contains(row)) {
         return;
       }
       // A split row may advance without putting down any of its content,
@@ -6243,16 +6243,16 @@ class WordLayoutEngine {
     final lastSlices = <(int, int), LaidOutBox>{};
     for (final frames in pages) {
       for (final box in frames) {
-        if (box.isRepeatedTableHeader) continue;
         final origin = origins[(box.tableRow, box.tableCol)];
-        if (origin != null) {
+        if (origin == null) continue;
+        if (!box.isRepeatedTableHeader) {
           final position = (box.tableRow!, box.tableCol!);
           firstSlices.putIfAbsent(position, () => box);
           lastSlices[position] = box;
         }
-        if (origin != null &&
-            box.tableRow == origin.row &&
-            box.tableCol == origin.col) {
+        if (box.tableRow == origin.row && box.tableCol == origin.col) {
+          // A resumed table only has copies of its original header, but
+          // each copy still contains the complete merge and its owner.
           masters.putIfAbsent(origin.cell, () => box);
         }
       }

@@ -174,6 +174,16 @@ def verify_widow_control(args, work):
     print("Both formats match with widow control enabled and disabled.", flush=True)
 
 
+def merged_table_page(left_rows, right_rows, covered_rows):
+    return {
+        (f"{side}{row}", right_column)
+        for right_column, rows in ((False, left_rows), (True, right_rows))
+        for row in rows
+        for side in ("Left", "Right")
+        if side == "Right" or row not in covered_rows
+    }
+
+
 def verify_section_balance(args, work):
     word_sets = {
         "on": [{"Before", "One", "Two", "Three", "Four", "Five", "Six", "After"}],
@@ -212,6 +222,14 @@ def verify_section_balance(args, work):
                 *((word, True) for word in ("Row0", "Row23", "Row24", "After")),
             },
         ],
+        "continued-merged-table": [
+            merged_table_page(range(10), (0, *range(10, 19)), {3}),
+            merged_table_page((0, *range(19, 23)), (0, 23, 24), {21, 24}) | {("After", True)},
+        ],
+        "continued-merged-header-table": [
+            merged_table_page(range(10), (0, 1, *range(10, 18)), {1, 3}),
+            merged_table_page((0, 1, *range(18, 22)), (0, 1, 22, 23, 24), {1, 21, 24}) | {("After", True)},
+        ],
         "nested-table": [{
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2", "Row3")),
             *((word, True) for word in ("Row0", "Nested1", "Nested2", "CellEnd", "End")),
@@ -229,12 +247,14 @@ def verify_section_balance(args, work):
         stem = f"{args.prefix}-{suffix}"
         source = Path(f"{stem}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
-        # LibreOffice shifts the table text at borders, accumulating up to
-        # 2.5 pt through the inner table and its enclosing row.
-        tolerance = 0.51 if suffix.endswith("-table") else 0.5
-        if suffix == "nested-table":
-            tolerance = 2.51
-        repeated_header = suffix in ("split-table", "merged-table", "nested-table", "continued-table")
+        # LibreOffice text positions differ around some table borders.
+        tolerance = {"nested-table": 2.51, "continued-merged-header-table": 1.01}.get(
+            suffix, 0.51 if suffix.endswith("-table") else 0.5,
+        )
+        repeated_header = suffix in (
+            "split-table", "merged-table", "nested-table", "continued-table",
+            "continued-merged-table", "continued-merged-header-table",
+        )
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
             work / f"{source.stem}.pdf",
