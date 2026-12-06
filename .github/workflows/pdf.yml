@@ -57,6 +57,7 @@ jobs:
           test/pdf_security_test.dart
           test/pdf_tounicode_multirange_test.dart
           test/pdf_xref_and_indexed_image_test.dart
+          test/bounded_cfb_reader_test.dart
 
       - name: Test PDF engine
         if: steps.changes.outputs.pdf == 'true'
@@ -70,6 +71,7 @@ jobs:
           test/pdf_security_test.dart
           test/pdf_tounicode_multirange_test.dart
           test/pdf_xref_and_indexed_image_test.dart
+          test/bounded_cfb_reader_test.dart
 
       - name: Analyze PDF editor
         if: steps.changes.outputs.pdf == 'true'
