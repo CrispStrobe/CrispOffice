@@ -4019,6 +4019,71 @@ void main() {
     expect(secondWords[1].y, closeTo(firstLetters.last.y, .01));
   });
 
+  test('whole-point Arial notes reserve break spaces between ruled rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <borders count="3">
+    <border/><border><bottom style="medium"/></border><border><top style="medium"/></border>
+  </borders>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="4">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" borderId="1" applyBorder="1"/>
+    <xf fontId="0" xfId="0" borderId="2" applyBorder="1"/>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+
+    for (final (ruled, firstLine) in [(false, 'AAA B C'), (true, 'AAA B')]) {
+      final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
+        ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+        ..printArea = SmlRange.parse('A1:A3')
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
+        ..importColumnWidth(0, 45 / 6)
+        ..importRowHeight(
+          1,
+          SmlWorksheet.rowHeightFromExcel(40),
+          automatic: false,
+        );
+      sheet.cellA1('A1')
+        ..value = 'X'
+        ..styleIndex = ruled ? 1 : 0
+        ..fontSize = 10;
+      sheet.cellA1('A3')
+        ..value = 'Y'
+        ..styleIndex = ruled ? 2 : 0
+        ..fontSize = 10;
+      sheet.row(1).nativeBaselineDescentPx = .2;
+      sheet.cellA1('A2')
+        ..value = 'AAA B C D'
+        ..styleIndex = 3
+        ..fontSize = 10
+        ..wrapText = true;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+      final line = pdf
+          .displayList(0)
+          .runs
+          .singleWhere((run) => run.text.startsWith('AAA'));
+      expect(line.text.trimRight(), firstLine);
+    }
+  });
+
   test('scaled bordered Arial captions reserve the trailing grid point', () {
     final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">

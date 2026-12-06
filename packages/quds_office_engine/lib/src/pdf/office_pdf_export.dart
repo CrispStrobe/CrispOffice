@@ -7346,6 +7346,24 @@ abstract final class OfficePdfExport {
                       sheet.rowHeights.containsKey(r) &&
                       !sheet.hasImportedAutomaticRowHeight(r);
                   final topRule = styles?.bordersAt(stored.styleIndex)?.top;
+                  // Ruled headings above and below a fixed note reserve
+                  // its trailing break space even on a whole-point grid.
+                  final above = sheet.rows[r - 1]?.cells[c];
+                  final below = sheet.rows[r + 1]?.cells[c];
+                  final borderedNote =
+                      fixedScaledArialBottom &&
+                      topRule == null &&
+                      above != null &&
+                      below != null &&
+                      (styles
+                                  ?.bordersAt(above.styleIndex)
+                                  ?.bottom
+                                  ?.widthPoints ??
+                              0) >=
+                          1.5 &&
+                      (styles?.bordersAt(below.styleIndex)?.top?.widthPoints ??
+                              0) >=
+                          1.5;
                   final cappedCalibriLeadingBlank =
                       spanH < 409.5 &&
                       merge == null &&
@@ -8101,7 +8119,8 @@ abstract final class OfficePdfExport {
                         styles?.isJustifiedAt(stored.styleIndex) == true,
                     keepUnicodeHyphens: nativeUnicodeHyphenLabel,
                     fitTrailingSpaces:
-                        fixedScaledArialBottom ||
+                        (fixedScaledArialBottom &&
+                            (gridDefault != 13 || borderedNote)) ||
                         fitTrailingSpaces ||
                         fitCalibriBreakSpace ||
                         calibriLeadingBreak,
