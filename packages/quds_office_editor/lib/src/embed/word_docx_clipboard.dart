@@ -266,7 +266,7 @@ class _ClipboardBody {
       if (++_runs > 20000) {
         throw const FormatException('Word clipboard run limit');
       }
-      if (inline is WmlBreak) {
+      if (inline is WmlBreak && inline is! WmlRun) {
         inlines.add(WmlBreak(inline.type));
       } else if (inline is WmlRun) {
         final text = inline.text;
@@ -303,17 +303,46 @@ class _ClipboardBody {
   }
 
   Future<WmlTable> _table(WmlTable source, int depth) async {
+    final rowPadding = WordTableRowInsets(source);
+    final rowInsets = List.generate(source.rows.length, rowPadding.at);
+    final rtl = source.properties.rightToLeft;
+    final defaultMargin = source.properties.cellMargin;
+    // The portable fragment keeps resolved geometry as cell formatting.
+    WmlCellPadding? portablePadding(int rowIndex, WmlTableCell cell) {
+      final padding = cell.resolveInsets(rowInsets[rowIndex], rightToLeft: rtl);
+      final portable = (
+        left: padding.left == defaultMargin ? null : padding.left,
+        top: padding.top == defaultMargin ? null : padding.top,
+        right: padding.right == defaultMargin ? null : padding.right,
+        bottom: padding.bottom == defaultMargin ? null : padding.bottom,
+      );
+      if (portable.left == null &&
+          portable.top == null &&
+          portable.right == null &&
+          portable.bottom == null) {
+        return null;
+      }
+      return portable;
+    }
+
     return WmlTable(
       grid: List.of(source.grid),
       properties: source.properties.copy()
         ..sourcePropertiesXml = null
         ..importedValues = null
-        ..styleId = null,
+        ..styleId = null
+        ..styleCellMargins = const {}
+        ..cellSpacingTwips =
+            source.properties.cellSpacingTwips ??
+            source.properties.styleCellSpacingTwips
+        ..styleCellSpacingTwips = null,
       rows: [
-        for (final row in source.rows)
+        for (final (rowIndex, row) in source.rows.indexed)
           WmlTableRow(
             height: row.height,
             heightIsExact: row.heightIsExact,
+            cellSpacingTwips: row.cellSpacingTwips,
+            tableSpacingExceptionTwips: row.tableSpacingExceptionTwips,
             cantSplit: row.cantSplit,
             gridBefore: row.gridBefore,
             gridAfter: row.gridAfter,
@@ -324,6 +353,7 @@ class _ClipboardBody {
                   vMerge: cell.vMerge,
                   width: cell.width,
                   fillColor: cell.fillColor,
+                  padding: portablePadding(rowIndex, cell),
                   borderTop: cell.borderTop,
                   borderBottom: cell.borderBottom,
                   borderLeft: cell.borderLeft,

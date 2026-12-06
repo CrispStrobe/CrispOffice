@@ -51,12 +51,14 @@ final class _Provider extends Fake
   final fetchedIdentities = <MailRemoteIdentity>[];
   final commands = <MailOperation>[];
   bool paginate = false;
+  bool includeArchive = false;
   bool supportsDelete = false;
   int disposals = 0;
   int bodyVersion = 1;
   String bodyFiller = '';
   _MessageMismatch? messageMismatch;
   Completer<MailResult<MailMessage>>? bodyGate;
+  Completer<void>? headersGate;
 
   MailMailboxId box(String value) => MailMailboxId(value, account: account);
   MailRemoteIdentity remote(int id, {String? folder}) =>
@@ -76,7 +78,11 @@ final class _Provider extends Fake
     id: MailMessageId('provider-$id'),
     remote: remote(id, folder: folder),
     envelope: MailEnvelope(
-      subject: id == 2 ? 'Message two' : 'Message one',
+      subject: switch (id) {
+        3 => 'Archive message',
+        2 => 'Message two',
+        _ => 'Message one',
+      },
       from: [const MailAddress('writer@example.test')],
     ),
     flags: id == 2 ? const MailMessageFlags(isRead: true) : null,
@@ -136,7 +142,11 @@ final class _Provider extends Fake
   @override
   Future<MailResult<List<MailMailbox>>> listMailboxes(
     MailOperationLease lease,
-  ) async => MailSuccess([MailMailbox(id: box('inbox'), displayName: 'Inbox')]);
+  ) async => MailSuccess([
+    MailMailbox(id: box('inbox'), displayName: 'Inbox'),
+    if (includeArchive)
+      MailMailbox(id: box('archive'), displayName: 'Archive fixture'),
+  ]);
 
   @override
   Future<MailResult<MailHeaderPage>> fetchHeaders(
@@ -146,6 +156,13 @@ final class _Provider extends Fake
     required MailOperationLease lease,
   }) async {
     headerReads++;
+    await headersGate?.future;
+    lease.checkCurrent();
+    if (mailbox.value == 'Archive fixture' || mailbox.value == 'archive') {
+      return MailSuccess(
+        MailHeaderPage(messages: [header(3, folder: mailbox.value)]),
+      );
+    }
     return MailSuccess(
       MailHeaderPage(
         messages: [
@@ -215,9 +232,18 @@ final class _Client extends Fake implements mail.MailClient {
     pathSeparator: '/',
     uidValidity: 41,
   );
+  final archive = mail.Mailbox(
+    encodedName: 'Archive fixture',
+    encodedPath: 'Archive fixture',
+    flags: <mail.MailboxFlag>[],
+    pathSeparator: '/',
+    uidValidity: 41,
+  );
   int disconnects = 0;
+  bool includeArchive = false;
+  mail.Mailbox? _selected;
   @override
-  mail.Mailbox get selectedMailbox => inbox;
+  mail.Mailbox get selectedMailbox => _selected ?? inbox;
   @override
   Future<void> connect({
     Duration timeout = const Duration(seconds: 20),
@@ -227,13 +253,13 @@ final class _Client extends Fake implements mail.MailClient {
   @override
   Future<List<mail.Mailbox>> listMailboxes({
     List<mail.MailboxFlag>? order,
-  }) async => [inbox];
+  }) async => [inbox, if (includeArchive) archive];
   @override
   Future<mail.Mailbox> selectMailbox(
     mail.Mailbox mailbox, {
     bool enableCondStore = false,
     mail.QResyncParameters? qresync,
-  }) async => inbox;
+  }) async => _selected = mailbox;
 }
 
 /// Forward to the real file store and observe its completed close, without
@@ -353,9 +379,21 @@ final class _ForeignCache extends Fake implements StudioMailMailboxStore {
 
 /// Real persistence and events, with cancellation held at the host boundary.
 final class _WatchProbe extends Fake
-    implements StudioMailMailboxStore, StudioMailMailboxWatchStore {
+    implements
+        StudioMailMailboxStore,
+        StudioMailMailboxWatchStore,
+        StudioMailCacheManagerStore {
   _WatchProbe(this.delegate);
-  final StudioMailMailboxStore delegate;
+  final SqliteStudioMailMailboxStore delegate;
+  @override
+  Future<MailCachePolicy> loadCachePolicy() => delegate.loadCachePolicy();
+  @override
+  Future<MailCacheUsage> loadCacheUsage() => delegate.loadCacheUsage();
+  @override
+  Future<void> saveCachePolicy(MailCachePolicy policy) =>
+      delegate.saveCachePolicy(policy);
+  @override
+  Future<int> evictCachedBodies() => delegate.evictCachedBodies();
   Completer<void>? cancelGate;
   int watches = 0;
   int emissions = 0;
@@ -389,7 +427,7 @@ final class _WatchProbe extends Fake
   Future<MailCacheCleanupReport> clearCache() => delegate.clearCache();
   @override
   Stream<MailResult<List<MailCachedMailboxSummary>>> watchViews() =>
-      (delegate as StudioMailMailboxWatchStore).watchViews();
+      delegate.watchViews();
   @override
   Stream<MailResult<MailCachedMailboxView?>> watchView(MailMailboxId mailbox) {
     watches++;
@@ -398,7 +436,7 @@ final class _WatchProbe extends Fake
     controller = StreamController<MailResult<MailCachedMailboxView?>>(
       sync: true,
       onListen: () {
-        subscription = (delegate as StudioMailMailboxWatchStore)
+        subscription = delegate
             .watchView(mailbox)
             .listen(
               (value) {
@@ -495,6 +533,19 @@ final class _Stores {
               },
             )
             as SqliteStudioMailDraftStore;
+    if (owners.isEmpty) {
+      // These scenarios control explicit reads and commits. Background
+      // downloads would race their barriers and populate the cache early.
+      final policy = await delegate.mailboxStore.loadCachePolicy();
+      await delegate.mailboxStore.saveCachePolicy(
+        MailCachePolicy(
+          maxMessages: policy.maxMessages,
+          maxBytes: policy.maxBytes,
+          retainBodies: policy.retainBodies,
+          automaticDownload: false,
+        ),
+      );
+    }
     final owner = _Owner(
       delegate,
       watchProbe: observeWatches ? _WatchProbe(delegate.mailboxStore) : null,
@@ -543,6 +594,7 @@ final class _Harness {
   _Provider create(MailAccountId account) {
     if (provider?.account != account) {
       provider = _Provider(account, kind)
+        ..includeArchive = client.includeArchive
         ..paginate = paginate
         ..supportsDelete = supportsDelete;
       providerCreations++;
@@ -704,7 +756,17 @@ Future<void> _showHost(WidgetTester tester, _Harness harness) async {
     await tester.ensureVisible(_key('cloud-connect'));
     await tester.tap(_key('cloud-connect'));
   }
-  await _until(tester, () => _listReady(tester));
+  // The cache-first startup list is read-only and can be ready before the
+  // provider-backed list and its session have finished loading.
+  await _until(
+    tester,
+    () =>
+        _listReady(tester) &&
+        tester
+                .widget<MailMessageList>(find.byType(MailMessageList))
+                .onBulkAction !=
+            null,
+  );
   expect(
     harness.stores.owners,
     isNotEmpty,
@@ -721,6 +783,16 @@ Future<void> _tapMessage(WidgetTester tester, String subject) async {
   );
   await tester.ensureVisible(row);
   await tester.tap(row);
+  await tester.pump();
+}
+
+Future<void> _reloadMessage(WidgetTester tester) async {
+  final action = find.byKey(const ValueKey('studio-mail-reload-message'));
+  if (action.evaluate().isEmpty) {
+    await tester.tap(find.byKey(const ValueKey('mail-reader-more')));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(action);
   await tester.pump();
 }
 
@@ -894,7 +966,7 @@ Future<void> _recoverUnsavedEditor(
   final body = editor.document.paragraphs
       .map((paragraph) => paragraph.text)
       .join('\n');
-  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(seconds: 20));
   await _until(
     tester,
     () => find.text(_strings.mailDraftSaveFailed).evaluate().isNotEmpty,
@@ -969,6 +1041,119 @@ Future<void> _recoverUnsavedEditor(
 
 void main() {
   for (final kind in _providers) {
+    testWidgets(
+      '${kind.name} switches folders in place once the new rows are ready',
+      (tester) async {
+        final harness = await _fixture(tester, kind);
+        harness.client.includeArchive = true;
+        await _showHost(tester, harness);
+        await _tapMessage(tester, 'Message two');
+        await _until(tester, () => _listReady(tester));
+        final original = _readMessage(tester);
+        final folder = find.widgetWithText(ListTile, 'Archive fixture');
+        final sidebar = find
+            .ancestor(of: folder, matching: find.byType(Scrollable))
+            .first;
+        final sidebarState = tester.state(sidebar);
+        final list = find.byType(MailMessageList);
+        final listElement = tester.element(list);
+        final before = harness.provider!.headerReads;
+        final gate = harness.provider!.headersGate = Completer<void>();
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+
+        await tester.tap(folder);
+        await _until(tester, () => harness.provider!.headerReads > before);
+        expect(tester.state(sidebar), same(sidebarState));
+        expect(tester.element(list), same(listElement));
+        expect(tester.widget<MailMessageList>(list).busy, isTrue);
+        expect(_readMessage(tester), same(original));
+        expect(find.text('Message two'), findsWidgets);
+
+        gate.complete();
+        await _until(tester, () => _listReady(tester));
+        expect(tester.state(sidebar), same(sidebarState));
+        expect(tester.element(list), same(listElement));
+        expect(tester.widget<MailMessageList>(list).selectedId, isNull);
+        expect(find.text('Archive message'), findsOneWidget);
+        expect(find.byType(MailMessageView), findsNothing);
+        // On a return visit, the retained headers replace the message area
+        // while the request is held, with the same folder sidebar and live list.
+        final inbox = find.widgetWithText(ListTile, 'Inbox');
+        await tester.tap(inbox);
+        await _until(
+          tester,
+          () =>
+              _listReady(tester) &&
+              tester.element(list) == listElement &&
+              find.text('Message two').evaluate().isNotEmpty,
+        );
+        final secondGate = harness.provider!.headersGate = Completer<void>();
+        addTearDown(() {
+          if (!secondGate.isCompleted) secondGate.complete();
+        });
+        await tester.tap(folder);
+        await _until(
+          tester,
+          () => find.text('Archive message').evaluate().isNotEmpty,
+        );
+        expect(tester.state(sidebar), same(sidebarState));
+        final preview = tester.widget<MailMessageList>(list);
+        expect(preview.busy, isTrue);
+        expect(preview.bulkActionsEnabled, isFalse);
+        expect(preview.allowOpenWhileBusy, isFalse);
+        expect(listElement.mounted, isTrue);
+        expect(secondGate.isCompleted, isFalse);
+        secondGate.complete();
+        await _until(
+          tester,
+          () =>
+              list.evaluate().length == 1 &&
+              tester.element(list) == listElement &&
+              _listReady(tester),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '${kind.name} retains the list and open message while a refresh is blocked',
+      (tester) async {
+        final harness = await _fixture(tester, kind);
+        await _showHost(tester, harness);
+        final provider = harness.provider!;
+        await _tapMessage(tester, 'Message two');
+        await _until(tester, () => _listReady(tester));
+        final original = _readMessage(tester);
+        final bodyReads = provider.bodyReads;
+        final headerReads = provider.headerReads;
+        final gate = Completer<void>();
+        provider.headersGate = gate;
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+        await tester.tap(find.byTooltip(_strings.refresh));
+        await _until(tester, () => provider.headerReads > headerReads);
+
+        final list = tester.widget<MailMessageList>(
+          find.byType(MailMessageList),
+        );
+        expect(list.items.map((row) => row.subject), [
+          'Message two',
+          'Message one',
+        ]);
+        expect(_readMessage(tester), same(original));
+        expect(provider.bodyReads, bodyReads);
+
+        gate.complete();
+        await _until(tester, () => _listReady(tester));
+        expect(_readMessage(tester), same(original));
+        await _disconnect(tester, harness);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets(
       '${kind.name} repository observations supersede only changed confirmed bits',
       (tester) async {
@@ -1401,7 +1586,7 @@ void main() {
     );
 
     testWidgets(
-      '${kind.name} awaits repository cancellation before refresh and owner close',
+      '${kind.name} drains the repository watch before replacing it or closing its owner',
       (tester) async {
         final harness = await _fixture(tester, kind);
         harness.stores.observeWatches = true;
@@ -1413,7 +1598,8 @@ void main() {
         final before = harness.provider!.headerReads;
         await tester.tap(find.byTooltip(_strings.refresh));
         await _until(tester, () => probe.cancellations == 1);
-        expect(harness.provider!.headerReads, before);
+        expect(harness.provider!.headerReads, before + 1);
+        expect(probe.watches, 1);
         expect(probe.completedCancellations, 0);
         expect(owner.closed, isFalse);
         gate.complete();
@@ -1527,7 +1713,7 @@ void main() {
           harness.provider!
             ..bodyVersion = 2
             ..messageMismatch = mismatch;
-          await _tapMessage(tester, 'Message two');
+          await _reloadMessage(tester);
           await _until(tester, () => _listReady(tester));
           expect(
             _readMessage(tester).raw.copyBytes(),
@@ -1555,9 +1741,17 @@ void main() {
         await _tapMessage(tester, 'Message two');
         await _until(tester, () => _listReady(tester));
         final original = _readMessage(tester).raw.copyBytes();
-        harness.provider!.bodyVersion = 2;
-        harness.stores.failNextCommit = true;
+        // A normal reopen reads locally even when the server has a new body.
+        final provider = harness.provider!;
+        final bodyReads = provider.bodyReads;
+        provider.bodyVersion = 2;
         await _tapMessage(tester, 'Message two');
+        await _until(tester, () => _listReady(tester));
+        expect(_readMessage(tester).raw.copyBytes(), original);
+        expect(provider.bodyReads, bodyReads);
+
+        harness.stores.failNextCommit = true;
+        await _reloadMessage(tester);
         await _until(tester, () => _listReady(tester));
         expect(_readMessage(tester).body.plainText, contains('Body version 2'));
         expect(find.text(_strings.mailCacheSaveFailed), findsOneWidget);
@@ -1657,12 +1851,12 @@ void main() {
         await _refresh(tester, harness);
         expect(find.text(_strings.mailCacheSaveFailed), findsNothing);
         harness.stores.failNextCommit = true;
-        await _tapMessage(tester, 'Message two');
+        await _reloadMessage(tester);
         await _until(tester, () => _listReady(tester));
         expect(find.text(_strings.mailCacheSaveFailed), findsOneWidget);
         await _refresh(tester, harness);
         expect(find.text(_strings.mailCacheSaveFailed), findsOneWidget);
-        await _tapMessage(tester, 'Message two');
+        await _reloadMessage(tester);
         await _until(tester, () => _listReady(tester));
         expect(find.text(_strings.mailCacheSaveFailed), findsNothing);
         expect(tester.takeException(), isNull);

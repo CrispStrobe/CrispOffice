@@ -1025,7 +1025,7 @@ void main() {
           isCurrentOutbox = dialog.isCurrent;
           retainedRunner = dialog.runSubmission!;
           retainedSend = tester
-              .widget<FilledButton>(_action('send', frozen!))
+              .widget<FilledButton>(_action('send', frozen))
               .onPressed!;
           retainedSend();
           await _pump(tester);

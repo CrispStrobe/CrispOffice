@@ -144,6 +144,11 @@ abstract interface class MailCloudProvider
   void dispose();
 }
 
+/// Resolves the Inbox without relying on a localized display name.
+abstract interface class MailCloudInboxResolver {
+  Future<MailResult<MailMailboxId?>> resolveInbox(MailOperationLease lease);
+}
+
 final class MailCloudLimits {
   const MailCloudLimits({
     this.maxPageSize = 100,

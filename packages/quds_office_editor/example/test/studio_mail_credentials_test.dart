@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:enough_mail/enough_mail.dart' as mail;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quds_office_studio/credentials/secure_storage_service.dart';
 import 'package:quds_office_studio/studio_mail_credentials.dart';
 import 'package:quds_office_studio/studio_mail_message_loader.dart';
 import 'package:quds_office_studio/studio_mail_native.dart';
@@ -711,6 +713,63 @@ const _credentials = StudioMailCredentials(
 );
 
 void _registerPlatformCredentialTests() {
+  test(
+    'ad-hoc macOS falls back only for a missing keychain entitlement',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel(
+        'plugins.it_nomads.com/flutter_secure_storage',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final records = <String, String>{};
+      var denial = -34018;
+      var loginWrites = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map;
+        final options = args['options'] as Map;
+        final key = args['key'] as String;
+        if (options['useDataProtectionKeyChain'] == 'true') {
+          throw PlatformException(
+            code: 'Unexpected security result code',
+            details: denial,
+          );
+        }
+        switch (call.method) {
+          case 'write':
+            loginWrites++;
+            records[key] = args['value'] as String;
+            return null;
+          case 'read':
+            return records[key];
+          case 'delete':
+            records.remove(key);
+            return null;
+          default:
+            throw StateError('Unexpected keychain operation');
+        }
+      });
+      final first = await PlatformSecureStorage.openMacKeychain();
+      expect(first.credentialStoreName, 'macOS login Keychain');
+      await first.write('fixture', 'synthetic secret');
+      final reopened = await PlatformSecureStorage.openMacKeychain();
+      expect(await reopened.read('fixture'), 'synthetic secret');
+      expect(records.keys, ['fixture']);
+
+      denial = -25308;
+      final before = loginWrites;
+      await expectLater(
+        PlatformSecureStorage.openMacKeychain(),
+        throwsA(
+          isA<PlatformException>().having((e) => e.details, 'status', denial),
+        ),
+      );
+      expect(loginWrites, before);
+    },
+  );
+
   group('platform keychain boundary', () {
     const channel = MethodChannel(
       'plugins.it_nomads.com/flutter_secure_storage',

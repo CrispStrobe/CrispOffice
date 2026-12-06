@@ -4,7 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'studio_strings.dart';
 
-/// The version and build number of the running app bundle.
+/// The version, build number, and optional source revision of the running app.
 ///
 /// On macOS/iOS these are `CFBundleShortVersionString`/`CFBundleVersion`, on
 /// Android `versionName`/`versionCode`, and on the web Flutter's
@@ -12,10 +12,16 @@ import 'studio_strings.dart';
 /// `--build-name`/`--build-number` passed to `flutter build`.
 @immutable
 class StudioAppVersion {
-  const StudioAppVersion(this.version, this.build);
+  const StudioAppVersion(this.version, this.build, {this.revision = ''});
 
   final String version;
   final String build;
+  final String revision;
+
+  String get buildId {
+    if (build.isEmpty) return revision;
+    return revision.isEmpty ? build : '$build ($revision)';
+  }
 
   /// `1.2.3 (45)`, or just the version when there is no distinct build.
   String get label =>
@@ -25,10 +31,11 @@ class StudioAppVersion {
   bool operator ==(Object other) =>
       other is StudioAppVersion &&
       other.version == version &&
-      other.build == build;
+      other.build == build &&
+      other.revision == revision;
 
   @override
-  int get hashCode => Object.hash(version, build);
+  int get hashCode => Object.hash(version, build, revision);
 }
 
 /// Reads the version from the app bundle. Returns null when the platform
@@ -37,7 +44,11 @@ Future<StudioAppVersion?> loadStudioAppVersion() async {
   try {
     final info = await PackageInfo.fromPlatform();
     if (info.version.isEmpty) return null;
-    return StudioAppVersion(info.version, info.buildNumber);
+    return StudioAppVersion(
+      info.version,
+      info.buildNumber,
+      revision: const String.fromEnvironment('CRISPOFFICE_BUILD_REVISION'),
+    );
   } catch (_) {
     return null;
   }
@@ -122,6 +133,8 @@ class _StudioAboutDialogState extends State<StudioAboutDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final version = _version;
+    final buildId = version?.buildId ?? '';
     return AlertDialog(
       title: Row(
         children: <Widget>[
@@ -158,12 +171,18 @@ class _StudioAboutDialogState extends State<StudioAboutDialog> {
                     ),
                     const SizedBox(height: 4),
                     SelectableText(
-                      _version == null
+                      version == null
                           ? ''
-                          : '${strings.aboutVersion} ${_version!.label}',
+                          : '${strings.aboutVersion} ${version.version}',
                       key: const ValueKey<String>('studio-about-version'),
                       style: theme.textTheme.bodySmall,
                     ),
+                    if (buildId.isNotEmpty)
+                      SelectableText(
+                        '${strings.aboutBuildId} $buildId',
+                        key: const ValueKey<String>('studio-about-build-id'),
+                        style: theme.textTheme.bodySmall,
+                      ),
                     const SizedBox(height: 14),
                     Text(
                       strings.aboutDescription,

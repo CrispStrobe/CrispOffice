@@ -13,6 +13,24 @@ extension StudioMailRichStrings on StudioStrings {
     'Formatieren Sie Text und Absätze oder fügen Sie einen Link ein. Beim Senden ist eine Klartextfassung enthalten.',
     'نسّق النص والفقرات أو أضف رابطًا. تُرفق نسخة نصية عادية عند الإرسال.',
   );
+  String get mailComposeFormat =>
+      _richText('Message format', 'Nachrichtenformat', 'تنسيق الرسالة');
+  String get mailFormatPlain => _richText('Plain text', 'Klartext', 'نص عادي');
+  String get mailFormatRtf =>
+      _richText('Rich text (RTF)', 'Rich Text (RTF)', 'نص منسق (RTF)');
+  String get mailFormatToPlain => _richText(
+    'Switch to plain text?',
+    'Auf Klartext umstellen?',
+    'التبديل إلى النص العادي؟',
+  );
+  String get mailFormatToPlainDetails => _richText(
+    'The message text is kept. Its formatting will be removed.',
+    'Der Nachrichtentext bleibt erhalten. Die Formatierung wird entfernt.',
+    'يبقى نص الرسالة وتُزال تنسيقاته.',
+  );
+  String get mailRichColor => _richText('Text color', 'Textfarbe', 'لون النص');
+  String get mailRichFontSize =>
+      _richText('Text size', 'Schriftgröße', 'حجم النص');
   String get mailRichBold => _richText('Bold', 'Fett', 'غامق');
   String get mailRichItalic => _richText('Italic', 'Kursiv', 'مائل');
   String get mailRichUnderline =>
@@ -61,9 +79,9 @@ extension StudioMailRichStrings on StudioStrings {
     'تغيّرت الرسالة أو التحديد. حدد النص مجددًا قبل إضافة الرابط.',
   );
   String get mailRichUnsupported => _richText(
-    'This message cannot be saved with its current formatting or size. Undo the last change or paste as plain text. Mail supports bold, italic, underline, strikethrough, links, alignment and paragraph direction; lists, tables and inline objects are not supported yet.',
-    'Diese Nachricht kann mit ihrer aktuellen Formatierung oder Größe nicht gespeichert werden. Machen Sie die letzte Änderung rückgängig oder fügen Sie Klartext ein. Mail unterstützt Fett, Kursiv, Unterstreichen, Durchstreichen, Links, Ausrichtung und Absatzrichtung; Listen, Tabellen und eingebettete Objekte werden noch nicht unterstützt.',
-    'لا يمكن حفظ الرسالة بتنسيقها أو حجمها الحالي. تراجع عن آخر تغيير أو الصق كنص عادي. يدعم البريد الغامق والمائل والتسطير ويتوسطه خط والروابط والمحاذاة واتجاه الفقرة؛ القوائم والجداول والعناصر المضمنة غير مدعومة بعد.',
+    'This message cannot be saved with its current formatting or size. Undo the last change or paste as plain text. Mail supports bold, italic, underline, strikethrough, links, text color and size, alignment and paragraph direction; lists, tables and inline objects are not supported yet.',
+    'Diese Nachricht kann mit ihrer aktuellen Formatierung oder Größe nicht gespeichert werden. Machen Sie die letzte Änderung rückgängig oder fügen Sie Klartext ein. Mail unterstützt Fett, Kursiv, Unterstreichen, Durchstreichen, Links, Textfarbe und Schriftgröße, Ausrichtung und Absatzrichtung; Listen, Tabellen und eingebettete Objekte werden noch nicht unterstützt.',
+    'لا يمكن حفظ الرسالة بتنسيقها أو حجمها الحالي. تراجع عن آخر تغيير أو الصق كنص عادي. يدعم البريد الغامق والمائل والتسطير ويتوسطه خط والروابط ولون النص وحجمه والمحاذاة واتجاه الفقرة؛ القوائم والجداول والعناصر المضمنة غير مدعومة بعد.',
   );
   String get mailRichConflict => _richText(
     'The saved text and formatting disagree. The saved plain text is shown. Close without saving to retain the original draft for recovery.',

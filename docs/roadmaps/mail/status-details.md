@@ -583,7 +583,8 @@ reply-thread metadata and immutable attachment bytes. The optional typed editor
 payload is backward compatible with existing stored drafts; no database schema
 reset or dependency change is required.
 
-Edits autosave after 500 ms, with visible pending/saved/failure feedback. Close
+Drafts autosave at 20-second intervals while dirty, with separate pending,
+saving, saved and failure states. Close
 and Send wait for the latest revision. Storage failure keeps the composer open
 and blocks sending; an explicit confirmed unsaved close remains possible. A
 possible-submission marker commits before transport invocation. Interrupted or
@@ -638,7 +639,7 @@ Read limits, quotas, session leases, cancellation, redacted structured logs,
 corruption handling and real process-crash tests are part of this increment.
 The [local validation record](../../validation/mail-archive-search-20261119/README.md)
 binds the fresh checks to their source and runtime. Full MailStore parity,
-PST/MSG ingestion, general PDF/Office attachment extraction, automatic schedules,
+PST/MSG ingestion, OCR for scanned PDFs and images, automatic schedules,
 recursive collection and enterprise retention/legal-hold/access controls remain
 open. Browser archive persistence and live account interoperability are separate
 qualification boundaries.

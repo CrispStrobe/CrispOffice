@@ -76,6 +76,7 @@ final class ApiMailCloudProvider
         MailFlagObserver,
         MailMembershipObserver,
         MailArchiveDestinationResolver,
+        MailCloudInboxResolver,
         MailProviderSearch {
   ApiMailCloudProvider({
     required this.configuration,
@@ -581,6 +582,24 @@ final class ApiMailCloudProvider
   }
 
   @override
+  Future<MailResult<MailMailboxId?>> resolveInbox(MailOperationLease lease) =>
+      _run(lease, MailCloudOperation.listMailboxes, (operation) async {
+        if (_gmail) return MailMailboxId('INBOX', account: account);
+        try {
+          final folder = await _json(
+            operation,
+            'GET',
+            _graphUri(['mailFolders', 'inbox'], {r'$select': 'id'}),
+            responseLimit: limits.maxHeaderBytes,
+          );
+          return MailMailboxId(_text(folder['id']), account: account);
+        } on _ResponseFailure catch (error) {
+          if (error.status == 404) return null;
+          rethrow;
+        }
+      });
+
+  @override
   Future<MailResult<List<MailMailbox>>> listMailboxes(
     MailOperationLease lease,
   ) => _run(lease, MailCloudOperation.listMailboxes, (operation) async {
@@ -597,6 +616,7 @@ final class ApiMailCloudProvider
             id: MailMailboxId(id, account: account),
             displayName: _text(label['name']),
             isLabel: true,
+            isInbox: id == 'INBOX',
           ),
         );
         if (result.length > limits.maxMailboxes) {
@@ -1192,10 +1212,17 @@ final class ApiMailCloudProvider
     return _run(lease, MailCloudOperation.fetchMessage, (operation) async {
       Uint8List bytes;
       if (_gmail) {
+        final rawLimit =
+            ((math.min(budget.maxRawBytes, limits.maxResponseBytes) + 2) ~/ 3) *
+            4;
         final data = await _json(
           operation,
           'GET',
           _gmailUri(['messages', remote.value], {'format': 'raw'}),
+          responseLimit: math.min(
+            rawLimit + limits.maxHeaderBytes,
+            limits.maxResponseBytes,
+          ),
         );
         if (_text(data['id']) != remote.value) {
           _fail(MailProblemCode.providerFailure);

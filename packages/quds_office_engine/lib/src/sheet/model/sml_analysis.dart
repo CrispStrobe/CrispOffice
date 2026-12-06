@@ -51,7 +51,7 @@ class SmlNamedRange extends SmlDefinedName {
 }
 
 /// Retains native scalar or unmodeled definitions without pretending they are
-/// ordinary cell ranges. Evaluation deliberately supports only scalar literals.
+/// ordinary cell ranges. Scalars and workbook lambdas can be evaluated.
 class SmlFormulaName extends SmlDefinedName {
   SmlFormulaName({
     required super.name,
@@ -358,6 +358,7 @@ class SmlConditionalRule {
     this.priority,
     this.stopIfTrue = false,
     this.useCombinedFormulaAnchor = false,
+    this.importedTextCriterion,
     this.dxfId,
   }) : additionalRanges = List.unmodifiable(additionalRanges),
        colorScaleStops = colorScaleStops ?? <SmlColorScaleStop>[];
@@ -401,6 +402,32 @@ class SmlConditionalRule {
     return 'LEN(TRIM(${formulaAnchor.a1}))$comparison';
   }
 
+  /// The original XLSX text criterion. A null value denotes a new text rule.
+  final String? importedTextCriterion;
+
+  /// Whether this rule matches a text fragment, prefix or suffix.
+  bool get isTextTest =>
+      kind == SmlConditionalKind.contains ||
+      kind == SmlConditionalKind.beginsWith ||
+      kind == SmlConditionalKind.endsWith;
+
+  /// Preserves a native predicate, including its absence, until the text changes.
+  String get textTestFormula {
+    if (importedTextCriterion == formula) return formula2;
+    final cell = formulaAnchor.a1;
+    String quote(String text) => '"${text.replaceAll('"', '""')}"';
+    final needle = quote(formula);
+    final searchNeedle = quote(
+      formula.replaceAllMapped(RegExp(r'[~*?]'), (match) => '~${match[0]}'),
+    );
+    return switch (kind) {
+      SmlConditionalKind.contains => 'ISNUMBER(SEARCH($searchNeedle,$cell))',
+      SmlConditionalKind.beginsWith => 'LEFT($cell,LEN($needle))=$needle',
+      SmlConditionalKind.endsWith => 'RIGHT($cell,LEN($needle))=$needle',
+      _ => throw StateError('Expected a text rule'),
+    };
+  }
+
   /// Whether this rule applies at [ref].
   bool appliesTo(SmlCellRef ref) =>
       range.containsRef(ref) ||
@@ -412,7 +439,7 @@ class SmlConditionalRule {
   /// formula API.
   String formula;
 
-  /// formula2 API. The upper bound for between/notBetween rules.
+  /// Upper bound for between/notBetween, or the original XLSX text predicate.
   String formula2;
 
   /// fillRgb API.
@@ -468,6 +495,29 @@ class SmlAutoFilter {
       _importedRange = range;
 
   final SmlRange? _importedRange;
+  final Set<int> _importedFilteredRows = <int>{};
+  bool _hasOpaqueImportedCriteria = false;
+
+  /// Records visibility in an XLSX file. Excel saves a single hidden bit for a
+  /// row, so the criteria are needed to distinguish filtering from manual hiding.
+  void recordImportedVisibility(Set<int> filteredRows, {required bool opaque}) {
+    _importedFilteredRows.addAll(filteredRows);
+    _hasOpaqueImportedCriteria = opaque;
+  }
+
+  /// Whether a row is filtered. Null means native criteria and manual hiding
+  /// cannot be distinguished from the saved worksheet state.
+  bool? isRowExcludedFromSubtotal(SmlWorksheet sheet, int row) {
+    if (!retainsNativeSettings) return isRowHidden(sheet, row);
+    if (_importedFilteredRows.contains(row)) return true;
+    if (_hasOpaqueImportedCriteria &&
+        row > range.minRow &&
+        row <= range.maxRow &&
+        sheet.isRowHidden(row)) {
+      return null;
+    }
+    return false;
+  }
 
   /// Use the native filter until the range or criteria are edited.
   bool get retainsNativeSettings =>

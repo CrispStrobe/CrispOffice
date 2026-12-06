@@ -310,6 +310,30 @@ extension MailCachedMailboxViews on SqliteMailRepository {
   }
 
   /// Returns the complete retained window or null when it has never been saved.
+  /// IDs still missing a complete body in one exact captured browse window.
+  /// The revision fence prevents a replacement window from widening work.
+  Future<MailResult<Set<MailMessageId>>> missingMailboxViewBodies(
+    MailMailboxId mailbox, {
+    required int revision,
+  }) => _run(() async {
+    final account = mailbox.account;
+    await _account(account);
+    _id(mailbox.value);
+    final rows = await _rows(
+      'SELECT v.message FROM mailbox_view_members v '
+      'JOIN mailbox_views w ON w.account=v.account AND w.mailbox=v.mailbox '
+      'WHERE v.account=? AND v.mailbox=? AND w.revision=? '
+      'AND NOT EXISTS (SELECT 1 FROM cached_messages c '
+      'WHERE c.account=v.account AND c.message=v.message) '
+      'ORDER BY v.position LIMIT ?',
+      [account.value, mailbox.value, revision, _viewHeaderLimit + 1],
+    );
+    if (rows.length > _viewHeaderLimit) {
+      SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
+    }
+    return {for (final row in rows) MailMessageId(row.read<String>('message'))};
+  });
+
   Future<MailResult<MailCachedMailboxView?>> loadMailboxView(
     MailMailboxId mailbox,
   ) => _run(() => _db.transaction(() => _loadMailboxView(mailbox)));
@@ -429,6 +453,13 @@ extension MailCachedMailboxViews on SqliteMailRepository {
             mailbox.isLabel ? 1 : 0,
           ],
         );
+        if (mailbox.isInbox) {
+          await _db.customStatement(
+            'INSERT INTO saved_inbox(account,mailbox) VALUES(?,?) '
+            'ON CONFLICT(account) DO UPDATE SET mailbox=excluded.mailbox',
+            [account.value, mailbox.id.value],
+          );
+        }
         for (final (header, remote, envelope) in encoded) {
           final conflicts = await _rows(
             'SELECT id,remote FROM messages WHERE account=? AND (id=? OR remote=?)',

@@ -94,6 +94,7 @@ final class NativeMailEwsProvider
   Set<MailProviderSearchField> get searchFields => const {
     MailProviderSearchField.body,
     MailProviderSearchField.subject,
+    MailProviderSearchField.any,
   };
 
   @override
@@ -301,12 +302,14 @@ final class NativeMailEwsProvider
         id: MailMailboxId(inbox.id, account: account),
         displayName: inbox.displayName,
         isInbox: true,
+        totalCount: inbox.totalCount,
       ),
       for (final folder in folders)
         if (folder.isMailFolder && folder.id != inbox.id)
           MailMailbox(
             id: MailMailboxId(folder.id, account: account),
             displayName: folder.displayName,
+            totalCount: folder.totalCount,
           ),
     ];
     if (mailboxes.length > limits.maxMailboxes) {
@@ -792,6 +795,7 @@ final class NativeMailEwsProvider
       return MailSubmissionResult(
         attemptId: attemptId,
         outcome: MailSubmissionOutcome.accepted,
+        sentCopySaved: true,
       );
     }
     final problem = (result as MailFailure<MailUnit>).problem;

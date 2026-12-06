@@ -19,6 +19,13 @@ is maintained in the CrispCloud repository
 
 ## Open engine/editor work
 
+### Documents Editor workflow parity
+
+The [Writer parity roadmap](roadmaps/writer-parity.md) tracks authoring,
+layout, accessibility, interchange and collaboration gaps against LibreOffice
+Writer and ONLYOFFICE. Use that roadmap for the editable DOCX and ODT workflows,
+including the ODT format items below.
+
 ### Proofing and automatic German hyphenation
 
 The accepted [PROOFING.md](PROOFING.md) roadmap covers a real spelling provider,
@@ -91,8 +98,10 @@ Position/crop/caption/linked/vector media are not modeled.
 
 ### 7. ODF serialization
 
-ODT and ODP are intentionally read-only in the host. Ordinary ODS Save writes a
-new XLSX copy; the host also exposes an explicit **Export as ODS** action.
+In standalone Studio, editing imported ODT produces a new DOCX on ordinary
+Save. A separate **Export Zotero ODT** action covers the supported authoring
+subset. In-place native ODT and ODP preservation remain open. Ordinary ODS
+Save writes a new XLSX copy, and the host exposes **Export as ODS**.
 `OdsSheetWriter` exports the modeled workbook subset (values, formulas, styles,
 number formats, merges, geometry, hidden state, comments, links, names, print
 areas/titles, autofilter ranges and predicates, pictures, conditional formats,

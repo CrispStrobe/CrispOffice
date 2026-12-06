@@ -16,11 +16,15 @@ final class StudioDownloadStrings {
   };
 
   String get title => _t('Downloads', 'Downloads', 'التنزيلات');
-  String get linkSafety => _t('Link-safety data', 'Daten zur Link-Sicherheit', 'بيانات أمان الروابط');
+  String get linkSafety => _t(
+    'Link-safety data',
+    'Daten zur Link-Sicherheit',
+    'بيانات أمان الروابط',
+  );
   String get intro => _t(
-    'Manage optional language, font and link-safety downloads on this device.',
-    'Optionale Sprachpakete, Schriften und Link-Sicherheitsdaten auf diesem Gerät verwalten.',
-    'أدِر تنزيلات اللغات والخطوط وبيانات أمان الروابط الاختيارية على هذا الجهاز.',
+    'Review language, font and OCR packages before installing.',
+    'Sprach-, Schrift- und OCR-Pakete vor der Installation prüfen.',
+    'راجع حزم اللغات والخطوط والتعرّف الضوئي قبل التثبيت.',
   );
   String summary(int installed, int total, String size) =>
       '${studioPackagesInstalled(language, installed, total)} · '
@@ -66,6 +70,8 @@ final class StudioDownloadStrings {
   String get repair => _t('Repair…', 'Reparieren…', 'إصلاح…');
   String get details => _t('Details…', 'Details…', 'التفاصيل…');
   String get remove => _t('Remove', 'Entfernen', 'إزالة');
+  String get useForMailOcr =>
+      _t('Use for Mail', 'Für Mail nutzen', 'استخدام للبريد');
   String get cancel => _t('Cancel', 'Abbrechen', 'إلغاء');
   String get fontsUnavailable => _t(
     'Font pack status is not available on this platform.',
@@ -98,6 +104,11 @@ final class StudioDownloadStrings {
     'en' => _t('English', 'Englisch', 'الإنجليزية'),
     'fr' => _t('French', 'Französisch', 'الفرنسية'),
     studioFontGroup => _t('Fonts', 'Schriften', 'الخطوط'),
+    studioOcrGroup => _t(
+      'Text recognition',
+      'Texterkennung',
+      'التعرّف على النص',
+    ),
     _ => code,
   };
 
@@ -128,6 +139,11 @@ final class StudioDownloadStrings {
       'نموذج أسماء الأعلام',
     ),
     StudioDownloadKind.fonts => _t('Font pack', 'Schriftpaket', 'حزمة خطوط'),
+    StudioDownloadKind.ocr => _t(
+      'OCR model',
+      'OCR-Modell',
+      'نموذج التعرّف الضوئي',
+    ),
   };
 
   String note(StudioDownloadNote note) => switch (note) {
@@ -165,7 +181,9 @@ final class StudioDownloadStrings {
       'غير مثبّت',
     ),
     StudioDownloadState.installed =>
-      item.exactSizeOnDisk
+      item.active
+          ? _t('In use · $size', 'In Gebrauch · $size', 'قيد الاستخدام · $size')
+          : item.exactSizeOnDisk
           ? _t('Installed · $size', 'Installiert · $size', 'مثبّت · $size')
           : _t('Installed', 'Installiert', 'مثبّت'),
     StudioDownloadState.downloading => () {

@@ -47,6 +47,99 @@ Iterable<String> _fetches(ImapFixture fixture) =>
 
 void main() {
   test(
+    'bounded discovery checkpoints sparse windows under the UID quota',
+    () async {
+      final fixture = ImapFixture(
+        uidNext: 10,
+        messages: {1: _message(), 2: _message(), 7: _message(), 9: _message()},
+      );
+      MailProvider provider() => fixture.provider(
+        limits: const MailTransportLimits(
+          maxDiscoveredUids: 3,
+          boundedSyncDiscovery: true,
+        ),
+      );
+      final first = _page(await _pull(fixture, provider: provider()));
+      expect(_uids(first), [1, 2]);
+      expect(first.imapRange!.lastUid, 3);
+
+      final gap = _page(
+        await _pull(fixture, provider: provider(), cursor: first.next),
+      );
+      expect(_uids(gap), isEmpty);
+      expect(gap.imapRange!.firstUid, 4);
+      expect(gap.imapRange!.lastUid, 6);
+      expect(gap.hasMore, isTrue);
+
+      final last = _page(
+        await _pull(fixture, provider: provider(), cursor: gap.next),
+      );
+      expect(_uids(last), [7, 9]);
+      expect(last.hasMore, isFalse);
+      expect(
+        fixture.commands.where((command) => command.startsWith('UID SEARCH')),
+        ['UID SEARCH UID 1:3', 'UID SEARCH UID 4:6', 'UID SEARCH UID 7:9'],
+      );
+    },
+  );
+
+  test(
+    'bounded discovery progresses beyond the production SEARCH quota',
+    () async {
+      final message = _message();
+      final fixture = ImapFixture(
+        uidNext: 10002,
+        messages: {for (var uid = 1; uid <= 10001; uid++) uid: message},
+      );
+      final provider = fixture.provider(
+        limits: const MailTransportLimits(boundedSyncDiscovery: true),
+      );
+      final page = _page(await _pull(fixture, provider: provider, limit: 24));
+      expect(_uids(page), List.generate(24, (index) => index + 1));
+      expect(page.imapRange!.lastUid, 24);
+      expect(page.hasMore, isTrue);
+      expect(fixture.commands, contains('UID SEARCH UID 1:2048'));
+    },
+  );
+
+  test('bounded sync leaves ordinary header enumeration unchanged', () async {
+    final message = _message();
+    final fixture = ImapFixture(
+      uidNext: 15001,
+      messages: {for (var uid = 12001; uid <= 15000; uid++) uid: message},
+    );
+    final provider = fixture.provider(
+      limits: const MailTransportLimits(boundedSyncDiscovery: true),
+    );
+    final sync = _page(await _pull(fixture, provider: provider));
+    expect(sync.upserts, isEmpty);
+    expect(sync.imapRange!.lastUid, 2048);
+    final headers = await provider.fetchHeaders(
+      fixture.mailbox,
+      limit: 2,
+      lease: _lease(fixture),
+    );
+    final page = (headers as MailSuccess<MailHeaderPage>).value;
+    expect(
+      page.messages.map((record) => (record.remote as MailImapIdentity).uid),
+      [12001, 12002],
+    );
+  });
+
+  test('bounded sync can cross large gaps in a small mail folder', () async {
+    final fixture = ImapFixture(
+      uidNext: 0xffffffff,
+      messages: {1: _message(), 0xfffffffe: _message()},
+    );
+    final provider = fixture.provider(
+      limits: const MailTransportLimits(boundedSyncDiscovery: true),
+    );
+    final page = _page(await _pull(fixture, provider: provider));
+    expect(_uids(page), [1, 0xfffffffe]);
+    expect(page.hasMore, isFalse);
+  });
+
+  test(
     'sparse unordered discovery pages near the 32-bit UID ceiling',
     () async {
       final fixture = ImapFixture(

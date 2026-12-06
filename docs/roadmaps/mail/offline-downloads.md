@@ -8,26 +8,81 @@ Microsoft 365 share the same download runner and owned local cache.
 
 ## User workflow
 
-1. Connect to an account, select a folder and open **Synchronized mail**.
-2. Start or continue header synchronization as needed. Opening the dialog and
-   selecting messages still read local state only.
-3. Choose **Download this page** to retain content for its current page of up
-   to 100 headers. This includes rows hidden by loaded-page filters; the scope
-   text states that explicitly. Alternatively, open a header without a saved
-   body and choose **Download for offline reading** for that message alone.
-4. Read the request's downloaded, already-saved and remaining counts. **Stop**
-   cancels cooperatively. Completed transactions remain saved. Close cancels and
-   drains active work before releasing the repository owner.
-5. Start the download again to continue. Exact identities already in the cache
-   are skipped, including after disconnect/restart. **Cached mail →
-   Synchronized mail** can then read the saved bodies and attachments without
-   credentials or a provider.
+1. Connect an account, select a folder and open **Offline mail**. Use **Save
+   message list** to keep subjects, senders and dates or **Update saved list**
+   to refresh them. Opening the dialog or selecting an existing copy reads
+   local state only.
+2. Choose **Download messages on this page** for bodies and attachments, or
+   **Download this message** when the selected message has no offline copy.
+   The **About offline mail** button explains the scope, limits and how to
+   continue.
+3. Read the downloaded, already saved and remaining counts. Close the dialog
+   or press **Esc** to return to the mailbox while explicit downloads continue.
+   Each account keeps one pending page or message. **Stop** removes the pending
+   request and keeps saved messages. **Resume download** retries a paused
+   request. A reconnect or restart resumes saved requests after sign-in.
+4. Open **Offline settings and storage** for the selected account's copy
+   policy and storage caps. From **Cached mail**, existing downloaded bodies
+   and attachments remain accessible without credentials or a provider.
 
-The selected reader refreshes from the local cache after a download. Download
-controls are absent in the credential-free offline route. English, German and
-Arabic labels explain header-only messages, limits, progress and recovery.
-Neither reading cached mail nor downloading content marks messages as read,
-submits messages, replays journaled commands or advances a sync cursor.
+Ordinary inbox refresh belongs in the live workspace. While the provider checks
+for changes, keep the current folder tree, list, selection and already opened
+body on screen. Show refresh activity near the list and preserve the last valid
+view if a request fails. Neither reading an offline copy nor downloading one
+marks the message as read.
+
+Offline mail reports how many entries in the saved folder list have a locally
+readable message. Coverage counts refer to the committed list and its exact
+message identities. New cached copies preserve the inert RTF alternative
+alongside plain text and HTML when the message contains it.
+
+IMAP, Exchange EWS, Gmail and Microsoft 365 let each folder inherit the
+Inbox default, use manual downloads, or download from the last 30, 90 or 365
+days or all dates.
+Rules survive restart and share the account's enable switches and quotas.
+A configured rule considers the captured browse window (up to 1,000 loaded
+headers), skips existing bodies, and makes at most 12 small requests per pass.
+The age filters use the sent date. Undated messages are eligible under All
+dates. Larger messages can be opened or explicitly downloaded. A rule applies
+on the next connected browse or refresh of that folder. Automatic downloads
+respect server retry delays and pause briefly after a network failure.
+The connected Exchange and cloud workspace can continue the next batch from
+its current captured window after a successful Inbox check, even when the
+Inbox has no new headers. Gmail and Microsoft 365 use a separate read
+connection under the connected account's OAuth session. Account settings
+show the last verified Inbox check per account, including after reconnect,
+and indicate a failed check without losing that timestamp.
+
+The live message-list footer shares space with the load-more control. It
+shows explicit download progress, automatic caching, or a retry deadline.
+When idle it shows readable bodies over headers in the synchronized folder,
+with exact counts in the tooltip. Live header fetches take priority in the
+same footer.
+
+For an explicit date range or All dates, IMAP, Exchange EWS, Gmail and
+Microsoft 365 discover older messages after a successful Inbox check or
+same-folder refresh. Each pass handles the open folder and up to one other
+configured folder. The other folders take turns and can be downloaded even
+when they have never been opened in the current connection. Saved rules apply
+to folders in the connected account's mailbox list.
+
+Each folder pass can commit up to 24 headers and try up to four missing bodies.
+The date range controls which bodies are downloaded. The sync checkpoint and
+body scan position resume after reconnect or restart. Completed bodies are
+skipped, and changing a folder's age rule resets its body scan position.
+Switching folder or opening the explicit Offline Mail workflow retires the
+current history pass. The browse window and open reader keep their own state.
+IMAP history opens a separate connection for each request and checkpoints
+bounded UID ranges, including empty ranges in sparse folders. The transport
+checks UIDVALIDITY before reading bodies and reconciles a changed generation
+through the existing sync store. Recent IMAP messages still get the normal
+saved-window prefetch when opening or refreshing a folder.
+
+Explicit requests save only the account, synchronized folder and bounded
+list of local message IDs. On resume, the app resolves those IDs in the
+current synchronized membership and skips intact cached bodies. The
+connected account owns the read connection and the job. A stopped request
+cannot save a late response.
 
 ## Bounded and recoverable behavior
 
@@ -87,19 +142,25 @@ records the exact source checkpoints, captured branch intake and executed
 tests. Live-provider credentials and installed-device acceptance remain separate
 qualification work; deterministic provider seams do not establish them.
 
-This delivers explicit foreground retention, not background synchronization or
-full Outlook/Thunderbird/eM Client parity. Continue in this order:
+Connected Mail offers [indexed search across saved folders](indexed-search.md).
+It reports index coverage separately from matches and links each result to its
+observed folders and retained content.
+
+The implemented paths cover local browsing, explicit offline downloads and
+bounded Inbox downloads while using the app. Continue with these acceptance
+items:
 
 1. Consolidate the separate foreground/synchronized paths into the reusable
    `QudsMailWorkspace`, retaining current account/folder authority, selection,
    error states and reader/composer ownership.
-2. Add durable retention policy and restart scheduling with rate limits/backoff,
-   per-folder coverage and explicit network/storage budgets.
-3. Add account/folder-wide indexed queries with coverage and deduplication,
-   then a unified inbox and conversations.
-4. Extend the existing command journal to move/archive/delete with
+2. Extend the [Unified Inbox](account-workspace-and-images.md#4-unified-inbox-and-everyday-parity)
+   from globally paged saved Inbox history and loaded cross-account
+   conversations, exact account handoff, and direct read and flag actions to
+   source-scoped membership commands. Extend indexed words to
+   attachment text and multi-account search.
+3. Extend the existing command journal to move/archive/delete with
    provider-specific destinations and uncertain-outcome recovery.
-5. Continue server Drafts conflicts, signatures/templates, rich composition,
+4. Continue server Drafts conflicts, signatures/templates, rich composition,
    undo/delayed sending, rules/categories and Office attachment workflows.
 
 Offline retained content is a deliberate prerequisite: Thunderbird distinguishes

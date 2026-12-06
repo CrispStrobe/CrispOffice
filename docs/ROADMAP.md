@@ -8,9 +8,12 @@ and detailed acceptance notes are preserved in
 
 | Workstream | Current focus |
 | --- | --- |
-| **Mail** | Live-provider qualification for native IMAP, EWS, Gmail and Microsoft 365; encrypted/local store parity; unified cached search and conversation indexing |
+| **Mail** | [Mail workspace, remembered sign-in and image rendering](roadmaps/mail/account-workspace-and-images.md); live-provider qualification; durable search and conversations |
 | **Proofing** | Installed-desktop and browser acceptance for thesaurus, Arabic providers and optional native models; broader German/English quality review |
 | **Office fidelity** | Close documented ODF and legacy gaps; preserve unknown structures only where the model supports them; keep vendor comparisons reproducible |
+| **Documents Editor** | Follow the [Writer workflow parity roadmap](roadmaps/writer-parity.md), starting with table editing and DOCX/ODT interchange |
+| **Office workspace** | [Multiple documents and windows](roadmaps/office-document-workspace.md). Extract per-file sessions, then ship tabs and qualify native macOS windows. |
+| **PDF** | [Document surgery and conformance](PDF.md). Studio supports tagged reading order, reading-order copy, and PDF/A and PDF/UA inspection alongside visual page assembly, forms, layers, and protected PDF opening. On macOS, reviewed page, selection, and search marks produce an image-only redacted copy. Protected PDF printing supports approved page ranges and a 150 DPI raster spool for low-resolution permission. macOS Studio verifies eligible detached signatures for current and linked earlier revisions and reports offline certificate trust. Signature review reports bounded DocMDP and FieldMDP findings. Continue with broader modification review and trusted timestamps, tag authoring and repair, vector-preserving redaction, and physical print qualification. |
 | **Typing performance** | Keep layout, selection, proofing and paint work bounded during active typing; validate release/AOT builds on real documents |
 | **Zotero** | Installed Zotero/Word interop, ODT edge cases and bibliography layout regressions |
 | **Security** | Close the parser, decompression, PDF and signature gaps in the [security register](security-gaps-2026-11.md); keep fuzz reproducers as regressions |
@@ -60,6 +63,8 @@ and detailed acceptance notes are preserved in
 - [Standards coverage](STANDARDS.md)
 - [Mission](MISSION.md)
 - [Office remaining gaps](office-remaining-gaps.md)
+- [Writer workflow parity](roadmaps/writer-parity.md)
+- [Office document workspace](roadmaps/office-document-workspace.md)
 - [Proofing](PROOFING.md)
 - [Mail status](roadmaps/mail/status.md)
 - [VBA parity](VBA_PARITY_ROADMAP.md)

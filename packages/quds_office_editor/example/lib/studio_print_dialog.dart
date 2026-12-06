@@ -8,6 +8,15 @@ import 'package:quds_office_editor/quds_office_editor.dart';
 typedef StudioPrintTranslation =
     String Function(String en, String de, String ar);
 
+/// Prepares a print-only raster job for the selected pages of an open PDF.
+typedef StudioPrepareRestrictedPrint =
+    Future<StudioPrintResult?> Function({
+      required PdfFile file,
+      required List<int> indices,
+      required bool Function() shouldContinue,
+      required ValueChanged<int> onPage,
+    });
+
 enum _Paper {
   original(null),
   a4((width: 595.28, height: 841.89)),
@@ -133,16 +142,23 @@ _Rendered _placeLayout(({_Rendered original, _Layout layout}) request) {
 _Rendered _renderLayout(({StudioPrintSource source, _Layout layout}) request) =>
     request.source._render(request.layout);
 
-PdfDisplayList _previewPage(({PdfFile file, int index}) request) =>
-    request.file.displayList(request.index);
+PdfDisplayList _previewPage(
+  ({PdfFile file, int index, bool restrictedPrint}) request,
+) => request.restrictedPrint
+    ? request.file.printDisplayList(request.index)
+    : request.file.displayList(request.index);
 
-Uint8List _extractRange(({PdfFile file, int from, int to}) request) =>
-    request.file.extractPages(
-      List<int>.generate(
-        request.to - request.from + 1,
-        (i) => request.from + i,
-      ),
-    );
+Uint8List _extractRange(
+  ({PdfFile file, int from, int to, bool printing}) request,
+) {
+  final indices = List<int>.generate(
+    request.to - request.from + 1,
+    (i) => request.from + i,
+  );
+  return request.printing
+      ? request.file.printPages(indices)
+      : request.file.extractPages(indices);
+}
 
 class StudioPrintResult {
   const StudioPrintResult(this.bytes, this.width, this.height);
@@ -158,11 +174,13 @@ class StudioPrintDialog extends StatefulWidget {
     required this.source,
     required this.printing,
     required this.t,
+    this.prepareRestrictedPrint,
   });
 
   final StudioPrintSource source;
   final bool printing;
   final StudioPrintTranslation t;
+  final StudioPrepareRestrictedPrint? prepareRestrictedPrint;
 
   @override
   State<StudioPrintDialog> createState() => _StudioPrintDialogState();
@@ -201,9 +219,57 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
   var _busy = false;
   var _failed = false;
   var _submitting = false;
+  var _stopping = false;
+  var _completedPages = 0;
+  var _jobPageCount = 0;
+  String? _jobMessage;
   Timer? _debounce;
 
   String _t(String en, String de, String ar) => widget.t(en, de, ar);
+  PdfFile? get _sourcePdf => _rendered?.file ?? widget.source.openPdf;
+  bool get _lockedLayout => _sourcePdf?.encrypted ?? false;
+  bool get _restrictedPrint =>
+      widget.printing &&
+      _sourcePdf?.printQuality == PdfPrintQuality.lowResolution;
+
+  String? get _outputRestriction {
+    final file = _sourcePdf;
+    if (file == null) return null;
+    if (!widget.printing) {
+      return file.encrypted
+          ? _t(
+              'Use Save As to keep the PDF encrypted.',
+              'Verwenden Sie „Speichern unter“, um die PDF-Verschlüsselung zu behalten.',
+              'استخدم «حفظ باسم» للاحتفاظ بتشفير ملف PDF.',
+            )
+          : null;
+    }
+    return switch (file.printQuality) {
+      PdfPrintQuality.denied => _t(
+        'This PDF does not allow printing.',
+        'Diese PDF-Datei erlaubt keinen Druck.',
+        'لا يسمح ملف PDF هذا بالطباعة.',
+      ),
+      PdfPrintQuality.lowResolution
+          when widget.prepareRestrictedPrint == null =>
+        _t(
+          'Low-resolution printing is unavailable here.',
+          'Drucken mit niedriger Auflösung ist hier nicht verfügbar.',
+          'الطباعة بدقة منخفضة غير متاحة هنا.',
+        ),
+      _ => null,
+    };
+  }
+
+  bool get _routeActive =>
+      mounted && ModalRoute.of(context)?.isCurrent != false;
+
+  String get _stoppedMessage => _t(
+    'Print preparation stopped.',
+    'Druckvorbereitung gestoppt.',
+    'توقف تجهيز الطباعة.',
+  );
+
   int get _count => _rendered?.file.pageCount ?? 0;
   int? get _scalePercent => int.tryParse(_percent.text.trim());
   bool get _validScale =>
@@ -259,6 +325,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
     setState(() {
       update();
       _failed = false;
+      _jobMessage = null;
     });
     if (typing) {
       _debounce = Timer(const Duration(milliseconds: 250), _refresh);
@@ -268,7 +335,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
   }
 
   Future<void> _refresh() async {
-    if (_busy || !_validScale) return;
+    if (_busy || !_validScale || _outputRestriction != null) return;
     final requested = _layout;
     setState(() => _busy = true);
     try {
@@ -278,12 +345,14 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
       if (!mounted || requested != _layout) return;
       _rendered = rendered;
       _renderedLayout = requested;
+      if (_outputRestriction != null) return;
       final range = _range;
       _page = _page.clamp(range?.first ?? 0, range?.last ?? _count - 1);
       final page = _page;
       final preview = await compute(_previewPage, (
         file: rendered.file,
         index: page,
+        restrictedPrint: _restrictedPrint,
       ), debugLabel: 'Render print preview page');
       if (mounted && requested == _layout && page == _page) {
         setState(() => _preview = preview);
@@ -296,6 +365,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
         if (requested != _layout && _debounce?.isActive != true) {
           unawaited(_refresh());
         } else if (!_failed &&
+            _outputRestriction == null &&
             _validScale &&
             requested == _layout &&
             _preview?.page.index != _page) {
@@ -313,6 +383,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
         layout: layout,
       ), debugLabel: 'Paginate workbook');
     }
+    if (source.lockedLayout) return _base ??= source._render(_original);
     final _Rendered original =
         _base ??
         await compute(_renderLayout, (
@@ -321,7 +392,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
         ), debugLabel: 'Prepare source pages');
     if (!mounted) return original;
     _base = original;
-    if (layout == _original || source.lockedLayout) return original;
+    if (layout == _original || original.file.encrypted) return original;
     return compute(_placeLayout, (
       original: original,
       layout: layout,
@@ -331,6 +402,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
   void _changeRange(VoidCallback change) {
     setState(() {
       change();
+      _jobMessage = null;
       final range = _range;
       if (range != null) _page = _page.clamp(range.first, range.last);
     });
@@ -341,34 +413,81 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
     final rendered = _rendered;
     final range = _range;
     if (!_ready || rendered == null || range == null) return;
-    setState(() => _submitting = true);
+    final restricted = _restrictedPrint;
+    final navigator = Navigator.of(context);
+    setState(() {
+      _submitting = true;
+      _stopping = false;
+      _jobMessage = null;
+      _completedPages = 0;
+      _jobPageCount = range.last - range.first + 1;
+    });
+
     try {
-      final bytes = range.first == 0 && range.last == _count - 1
-          ? rendered.bytes
-          : await compute(_extractRange, (
+      final result = restricted
+          ? await widget.prepareRestrictedPrint!(
               file: rendered.file,
-              from: range.first,
-              to: range.last,
-            ), debugLabel: 'Select output pages');
-      if (!mounted) return;
-      final page = rendered.file.pageAt(range.first);
-      Navigator.of(
-        context,
-      ).pop(StudioPrintResult(bytes, page.width, page.height));
+              indices: List.generate(_jobPageCount, (i) => range.first + i),
+              shouldContinue: () => _routeActive && !_stopping,
+              onPage: (completed) {
+                if (!_routeActive || _stopping) return;
+                setState(
+                  () => _completedPages = completed.clamp(0, _jobPageCount),
+                );
+              },
+            )
+          : await _prepareOutput(rendered, range);
+      if (!_routeActive) return;
+      if (_stopping || result == null) {
+        setState(() => _jobMessage = _stoppedMessage);
+      } else {
+        navigator.pop(result);
+      }
     } on Object {
-      if (mounted) {
+      if (_routeActive) {
+        setState(() {
+          _jobMessage = _stopping
+              ? _stoppedMessage
+              : _t(
+                  'Could not prepare the selected output. Try again.',
+                  'Die gewählte Ausgabe konnte nicht vorbereitet werden. Versuchen Sie es erneut.',
+                  'تعذّر تجهيز الإخراج المحدد. حاول مرة أخرى.',
+                );
+        });
+      }
+    } finally {
+      if (_routeActive) {
         setState(() {
           _submitting = false;
-          _failed = true;
+          _stopping = false;
         });
       }
     }
+  }
+
+  Future<StudioPrintResult> _prepareOutput(
+    _Rendered rendered,
+    ({int first, int last}) range,
+  ) async {
+    final file = rendered.file;
+    final bytes =
+        !file.encrypted && range.first == 0 && range.last == _count - 1
+        ? rendered.bytes
+        : await compute(_extractRange, (
+            file: file,
+            from: range.first,
+            to: range.last,
+            printing: widget.printing,
+          ), debugLabel: 'Select output pages');
+    final page = file.pageAt(range.first);
+    return StudioPrintResult(bytes, page.width, page.height);
   }
 
   bool get _ready =>
       !_submitting &&
       !_busy &&
       !_failed &&
+      _outputRestriction == null &&
       _validScale &&
       _renderedLayout == _layout &&
       _range != null &&
@@ -407,7 +526,13 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
           isExpanded: true,
           items: [
             for (final entry in choices.entries)
-              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+              DropdownMenuItem(
+                value: entry.key,
+                child: Tooltip(
+                  message: entry.value,
+                  child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                ),
+              ),
           ],
           onChanged: _submitting ? null : (next) => change(next as T),
         ),
@@ -427,25 +552,115 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
     onChanged: (_) => update(),
   );
 
+  ({String paper, String orientation, String margins, String scaling})?
+  _wordDefaults() {
+    final doc = widget.source.document;
+    if (doc is! WmlDocument || doc.sections.isEmpty) return null;
+    final original = _base?.file;
+    final sourcePage = original?.pageAt(_page.clamp(0, original.pageCount - 1));
+    final size = sourcePage == null
+        ? doc.sections.first.pageSize
+        : WmlPageSize(width: sourcePage.width, height: sourcePage.height);
+    if (!size.width.isFinite ||
+        !size.height.isFinite ||
+        size.width < 1 ||
+        size.height < 1) {
+      return null;
+    }
+    String mm(double points) => (points * 25.4 / 72).toStringAsFixed(1);
+    final portrait = size.portrait;
+    final name = switch (portrait) {
+      final size when size.matches(WmlPageSize.a4()) => 'A4',
+      final size when size.matches(WmlPageSize.a3()) => 'A3',
+      final size when size.matches(WmlPageSize.letter()) => 'US Letter',
+      final size when size.matches(WmlPageSize.legal()) => 'US Legal',
+      _ => null,
+    };
+    final dimensions = '${mm(size.width)} × ${mm(size.height)} mm';
+    final margins = <String>{
+      for (final section in doc.sections)
+        if (section.margins.top == section.margins.right &&
+            section.margins.top == section.margins.bottom &&
+            section.margins.top == section.margins.left)
+          _t(
+            '${mm(section.margins.top)} mm on each side',
+            '${mm(section.margins.top)} mm rundum',
+            '${mm(section.margins.top)} مم من كل جهة',
+          )
+        else
+          _t(
+            'T ${mm(section.margins.top)} · R ${mm(section.margins.right)} · B ${mm(section.margins.bottom)} · L ${mm(section.margins.left)} mm',
+            'O ${mm(section.margins.top)} · R ${mm(section.margins.right)} · U ${mm(section.margins.bottom)} · L ${mm(section.margins.left)} mm',
+            'أعلى ${mm(section.margins.top)} · يمين ${mm(section.margins.right)} · أسفل ${mm(section.margins.bottom)} · يسار ${mm(section.margins.left)} مم',
+          ),
+    };
+    // These are the defaults for the page shown in the preview. Orientation
+    // and scale overrides are applied to the already formatted source page.
+    final paper = _paper.points;
+    final w = paper?.width ?? size.width;
+    final h = paper?.height ?? size.height;
+    final landscape = _landscape ?? size.isLandscape;
+    final width = landscape ? math.max(w, h) : math.min(w, h);
+    final height = landscape ? math.min(w, h) : math.max(w, h);
+    final inset = (_margin ?? 0).clamp(0.0, math.min(width, height) / 2 - 0.5);
+    final scale = math.min(
+      1.0,
+      math.min(
+        (width - 2 * inset) / size.width,
+        (height - 2 * inset) / size.height,
+      ),
+    );
+    final percent = (scale * 100).round();
+    return (
+      paper: name == null ? dimensions : '$name · $dimensions',
+      orientation: size.isLandscape
+          ? _t('Landscape', 'Querformat', 'أفقي')
+          : _t('Portrait', 'Hochformat', 'عمودي'),
+      margins: margins.join(' / '),
+      scaling: percent == 100
+          ? _t(
+              'Actual size (100%)',
+              'Originalgröße (100 %)',
+              'الحجم الفعلي (100٪)',
+            )
+          : _t(
+              'Shrink to fit ($percent%)',
+              'Einpassen ($percent %)',
+              'ملاءمة ($percent٪)',
+            ),
+    );
+  }
+
   Widget _settings() {
     final original = _t(
       'Document settings',
       'Dokumenteinstellungen',
       'إعدادات المستند',
     );
-    final locked = widget.source.lockedLayout;
+    final defaults = _wordDefaults();
+    final locked = _lockedLayout;
+    final restricted = _restrictedPrint;
+    final allowed = _outputRestriction == null;
     return ListView(
       primary: false,
       padding: const EdgeInsets.all(16),
       children: [
-        if (locked)
+        if (allowed && locked) ...[
           Text(
-            _t(
-              'This PDF is protected. Output uses the original page layout and range.',
-              'Diese PDF-Datei ist geschützt. Ausgabe mit ursprünglichem Seitenlayout und Seitenbereich.',
-              'ملف PDF محمي. يستخدم الإخراج تخطيط الصفحات ونطاقها الأصليين.',
-            ),
+            restricted
+                ? _t(
+                    'This PDF allows image-only printing at up to ${PdfLowResolutionPrint.maxDpi} DPI. Pages retain their original layout.',
+                    'Diese PDF-Datei erlaubt nur den Druck als Bild mit bis zu ${PdfLowResolutionPrint.maxDpi} dpi. Das ursprüngliche Seitenlayout bleibt erhalten.',
+                    'يسمح ملف PDF هذا بالطباعة على شكل صور بدقة تصل إلى ${PdfLowResolutionPrint.maxDpi} نقطة في البوصة. تحتفظ الصفحات بتخطيطها الأصلي.',
+                  )
+                : _t(
+                    'This PDF is protected. Printing uses the original page layout.',
+                    'Diese PDF-Datei ist geschützt. Beim Drucken wird das ursprüngliche Seitenlayout verwendet.',
+                    'ملف PDF محمي. تستخدم الطباعة تخطيط الصفحات الأصلي.',
+                  ),
           ),
+          const SizedBox(height: 12),
+        ],
         if (!locked) ...[
           if (widget.source.isSheet) ...[
             _choice(
@@ -464,7 +679,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             const SizedBox(height: 12),
           ],
           _choice(_t('Paper size', 'Papierformat', 'حجم الورق'), _paper, {
-            _Paper.original: original,
+            _Paper.original: defaults?.paper ?? original,
             _Paper.a4: 'A4',
             _Paper.a3: 'A3',
             _Paper.letter: _t('US Letter', 'US Letter', 'أمريكي Letter'),
@@ -475,7 +690,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             _t('Orientation', 'Ausrichtung', 'الاتجاه'),
             (_landscape,),
             {
-              (null,): original,
+              (null,): defaults?.orientation ?? original,
               (false,): _t('Portrait', 'Hochformat', 'عمودي'),
               (true,): _t('Landscape', 'Querformat', 'أفقي'),
             },
@@ -486,7 +701,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             _t('Margins', 'Seitenränder', 'الهوامش'),
             (_margin,),
             {
-              (null,): original,
+              (null,): defaults?.margins ?? original,
               (0.0,): _t('None', 'Keine', 'بدون'),
               (18.0,): _t('Narrow (6 mm)', 'Schmal (6 mm)', 'ضيقة (6 مم)'),
               (36.0,): _t('Medium (13 mm)', 'Mittel (13 mm)', 'متوسطة (13 مم)'),
@@ -496,7 +711,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
           ),
           const SizedBox(height: 12),
           _choice(_t('Scaling', 'Skalierung', 'التحجيم'), _scale, {
-            _Scale.original: original,
+            _Scale.original: defaults?.scaling ?? original,
             _Scale.actual: _t(
               'Actual size (100%)',
               'Originalgröße (100 %)',
@@ -564,6 +779,8 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             ),
             const SizedBox(height: 12),
           ],
+        ],
+        if (allowed) ...[
           _choice(
             _t('Pages', 'Seiten', 'الصفحات'),
             _selectedPages,
@@ -633,6 +850,7 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
     final preview = _preview;
     final pending = _busy || _renderedLayout != _layout;
     final failed = _failed || preview?.error != null;
+    final restriction = _outputRestriction;
     return Column(
       children: [
         Expanded(
@@ -667,28 +885,32 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
                           ),
                         ),
                       ),
-                    if (pending && _validScale && !failed)
+                    if (pending &&
+                        _validScale &&
+                        !failed &&
+                        restriction == null)
                       const Align(
                         alignment: Alignment.topCenter,
                         child: LinearProgressIndicator(),
                       ),
-                    if (!_validScale || failed)
+                    if (!_validScale || failed || restriction != null)
                       Center(
                         child: Card(
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Text(
-                              !_validScale
-                                  ? _t(
-                                      'Enter a scale from 10 to 400%.',
-                                      'Geben Sie 10 bis 400 % ein.',
-                                      'أدخل مقياسًا بين 10 و400٪.',
-                                    )
-                                  : _t(
-                                      'Could not prepare the selected output.',
-                                      'Die gewählte Ausgabe konnte nicht vorbereitet werden.',
-                                      'تعذر تجهيز الإخراج المحدد.',
-                                    ),
+                              restriction ??
+                                  (!_validScale
+                                      ? _t(
+                                          'Enter a scale from 10 to 400%.',
+                                          'Geben Sie 10 bis 400 % ein.',
+                                          'أدخل مقياسًا بين 10 و400٪.',
+                                        )
+                                      : _t(
+                                          'Could not prepare the selected output.',
+                                          'Die gewählte Ausgabe konnte nicht vorbereitet werden.',
+                                          'تعذر تجهيز الإخراج المحدد.',
+                                        )),
                             ),
                           ),
                         ),
@@ -699,6 +921,22 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
             ),
           ),
         ),
+        if (_submitting && _restrictedPrint) ...[
+          LinearProgressIndicator(value: _completedPages / _jobPageCount),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _stopping
+                  ? _t('Stopping…', 'Wird gestoppt…', 'جارٍ الإيقاف…')
+                  : _t(
+                      'Preparing pages $_completedPages / $_jobPageCount',
+                      'Seiten werden vorbereitet: $_completedPages / $_jobPageCount',
+                      'جارٍ تجهيز الصفحات $_completedPages / $_jobPageCount',
+                    ),
+            ),
+          ),
+        ] else if (_jobMessage case final message?)
+          Semantics(liveRegion: true, child: Text(message)),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -768,15 +1006,23 @@ class _StudioPrintDialogState extends State<StudioPrintDialog> {
         ),
       ),
       actions: [
-        if (!widget.source.lockedLayout)
+        if (!_lockedLayout && _outputRestriction == null)
           TextButton(
             onPressed: _submitting ? null : _reset,
             child: Text(_t('Reset', 'Zurücksetzen', 'إعادة تعيين')),
           ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(_t('Cancel', 'Abbrechen', 'إلغاء')),
-        ),
+        if (_submitting && _restrictedPrint)
+          TextButton(
+            onPressed: _stopping
+                ? null
+                : () => setState(() => _stopping = true),
+            child: Text(_t('Stop', 'Stopp', 'إيقاف')),
+          )
+        else
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(_t('Cancel', 'Abbrechen', 'إلغاء')),
+          ),
         FilledButton(
           autofocus: true,
           onPressed: _ready ? _submit : null,

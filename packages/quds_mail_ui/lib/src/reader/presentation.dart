@@ -107,7 +107,9 @@ MailReaderPresentation buildMailPresentation(
   MailReadBudget budget = const MailReadBudget(),
   MailReaderLabels labels = const MailReaderLabels(),
   bool preferHtml = true,
+  bool preferRtf = false,
   bool includeHeaders = true,
+  bool includeAttachmentSummary = true,
   bool externalImagePlaceholders = true,
   Iterable<MailInlineImage> externalImages = const [],
 }) {
@@ -230,7 +232,11 @@ MailReaderPresentation buildMailPresentation(
   }
   final body = message.body;
   var bodyBytes = 0;
-  for (final text in [body.plainText, body.html]) {
+  for (final text in [
+    body.plainText,
+    body.html,
+    if (body.rtfHtml != body.html) body.rtfHtml,
+  ]) {
     if (text == null) continue;
     final bytes = _utf8Length(text, budget.maxBodyBytes);
     bodyBytes += bytes;
@@ -252,7 +258,13 @@ MailReaderPresentation buildMailPresentation(
       );
     }
   }
-  final useHtml = body.html != null && (preferHtml || body.plainText == null);
+  final useRtf = preferRtf && body.rtfHtml != null;
+  final selectedMarkup = useRtf
+      ? body.rtfHtml
+      : preferHtml || body.plainText == null
+      ? body.html ?? body.rtfHtml
+      : null;
+  final useHtml = selectedMarkup != null;
   final builder = _Projection(
     budget,
     message.attachments,
@@ -297,12 +309,12 @@ MailReaderPresentation buildMailPresentation(
     }
     final bodyStart = builder.text.length;
     if (useHtml) {
-      builder.html(body.html!);
+      builder.html(selectedMarkup);
     } else {
-      builder.plainText(body.plainText ?? labels.noBody);
+      builder.plainBody(body.plainText ?? labels.noBody);
     }
     final bodyEnd = builder.text.length;
-    if (message.attachments.isNotEmpty) {
+    if (includeAttachmentSummary && message.attachments.isNotEmpty) {
       builder.add('\n${labels.attachments}:\n', bold: true);
       for (final attachment in message.attachments) {
         builder.add(
@@ -326,7 +338,7 @@ MailReaderPresentation buildMailPresentation(
     diagnostics.addAll(builder.diagnostics);
     String? safeHtml;
     if (useHtml) {
-      final safe = sanitizeMailHtml(body.html!, budget: budget);
+      final safe = sanitizeMailHtml(selectedMarkup, budget: budget);
       safeHtml = safe.html;
       diagnostics.addAll(safe.diagnostics);
     }
@@ -340,7 +352,9 @@ MailReaderPresentation buildMailPresentation(
       usedHtml: useHtml,
       safeHtml: safeHtml,
       blockedResourceCount: builder.blocked,
-      remoteImageUrls: builder.remoteImageUrls,
+      remoteImageUrls: !useRtf && externalImagePlaceholders
+          ? builder.remoteImageUrls
+          : const [],
     );
   } on _AdmissionFailure catch (failure) {
     return reject(
@@ -648,28 +662,43 @@ final class _Projection {
     whitespaceAtEnd = _space(value.codeUnitAt(value.length - 1));
   }
 
-  // Limit the number of actionable spans and corresponding accessibility rows.
-  static final _webLink = RegExp(
-    r"""\bhttps?://[^\s<>"']+""",
+  static final _plainUrl = RegExp(
+    r"""\b(?:https?://|mailto:)[^\s<>"'\u202a-\u202e\u2066-\u2069]+""",
     caseSensitive: false,
   );
+  static final _sentencePunctuation = RegExp(r'[.,;!?:]+$');
 
-  void plainText(String value) {
-    var cursor = 0;
-    for (final match in _webLink.allMatches(value).take(256)) {
-      var end = match.end;
-      if (end - match.start > 8192) continue;
-      while (end > match.start && '.,;:!?'.contains(value[end - 1])) {
-        end--;
+  void plainBody(String value) {
+    var start = 0;
+    var added = 0;
+    for (final match in _plainUrl.allMatches(value)) {
+      final token = match[0]!;
+      if (token.length > 8192) continue;
+      var candidate = token.replaceFirst(_sentencePunctuation, '');
+      // A closing bracket can be URL content, as in a Wikipedia title or
+      // an IPv6 host. Trim it only when the text has no matching opener.
+      for (final (open, close) in const [('(', ')'), ('[', ']'), ('{', '}')]) {
+        final excess =
+            close.allMatches(candidate).length -
+            open.allMatches(candidate).length;
+        if (excess > 0) {
+          for (
+            var index = 0;
+            index < excess && candidate.endsWith(close);
+            index++
+          ) {
+            candidate = candidate.substring(0, candidate.length - 1);
+          }
+        }
       }
-      final candidate = value.substring(match.start, end);
       final target = approvedMailLink(candidate);
       if (target == null) continue;
-      add(value.substring(cursor, match.start));
+      add(value.substring(start, match.start));
       add(candidate, link: target);
-      cursor = end;
+      start = match.start + candidate.length;
+      if (++added >= 256 || added >= budget.maxHtmlNodes) break;
     }
-    add(value.substring(cursor));
+    add(value.substring(start));
   }
 
   void node() {

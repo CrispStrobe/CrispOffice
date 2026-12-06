@@ -5,6 +5,10 @@ import 'secure_storage_service.dart';
 import 'credential_storage_diagnostics.dart';
 import 'macos_keychain_lock_settings.dart';
 
+import 'keychain_interaction.dart';
+
+export 'keychain_interaction.dart';
+
 /// An explicitly selected macOS file-based keychain. Every native operation is
 /// scoped to [path]; failure never retries in the user's default keychain.
 class MacOsCustomKeychainStorage extends SecureStorage
@@ -34,6 +38,13 @@ class MacOsCustomKeychainStorage extends SecureStorage
     _unlockFailureStack = null;
   }
 
+  /// An explicit user action can unlock the retained handle without replacing it.
+  Future<void> unlock() async {
+    _arguments();
+    allowUnlockRetry();
+    await _unlockSelectedKeychain();
+  }
+
   Future<void> _unlockSelectedKeychain() async {
     if (_unlockFailure != null) {
       Error.throwWithStackTrace(_unlockFailure!, _unlockFailureStack!);
@@ -59,7 +70,10 @@ class MacOsCustomKeychainStorage extends SecureStorage
     } on PlatformException catch (error) {
       // This native error is raised before the operation touches any item.
       // Other errors, including permission failures, never trigger a retry.
-      if (error.code != 'custom_keychain_locked') rethrow;
+      if (error.code != 'custom_keychain_locked' ||
+          !studioKeychainPromptsAllowed) {
+        rethrow;
+      }
       await _unlockSelectedKeychain();
       return operation();
     }
@@ -83,7 +97,10 @@ class MacOsCustomKeychainStorage extends SecureStorage
     }
     allowUnlockRetry();
     await _withUnlock(
-      () => _channel.invokeMethod<void>('initialize', {'path': path}),
+      () => _channel.invokeMethod<void>('initialize', {
+        'path': path,
+        if (!studioKeychainPromptsAllowed) 'allowPrompt': false,
+      }),
     );
     _initialized = true;
   }
@@ -96,7 +113,11 @@ class MacOsCustomKeychainStorage extends SecureStorage
     if (key != null && key.isEmpty) {
       throw ArgumentError.value(key, 'key', 'A credential key is required.');
     }
-    return {'path': path, 'key': ?key};
+    return {
+      'path': path,
+      'key': ?key,
+      if (!studioKeychainPromptsAllowed) 'allowPrompt': false,
+    };
   }
 
   /// Merely viewing settings does not request an unlock. An explicit retry may.

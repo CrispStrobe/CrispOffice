@@ -120,7 +120,35 @@ void main() {
       expect(word.canUndo, isFalse);
       expect(word.isDirty, isFalse);
 
-      await tester.tap(_switcher(_strings.mail));
+      final language = find.byKey(const ValueKey('studio-language-dropdown'));
+      await tester.tap(language);
+      await _frames(tester);
+      for (final name in ['English', 'Deutsch', 'العربية']) {
+        expect(
+          find.widgetWithText(CheckedPopupMenuItem<StudioLanguage>, name),
+          findsOneWidget,
+        );
+      }
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<StudioLanguage>, 'Deutsch'),
+      );
+      await _frames(tester);
+      expect(
+        tester.widget<PopupMenuButton<StudioLanguage>>(language).initialValue,
+        StudioLanguage.de,
+      );
+      await tester.tap(language);
+      await _frames(tester);
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<StudioLanguage>, 'English'),
+      );
+      await _frames(tester);
+
+      await tester.tap(find.byKey(const ValueKey('studio-organizer-menu')));
+      await _frames(tester);
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<int>, _strings.mail),
+      );
       await _frames(tester);
       expect(find.byKey(_mailTarget), findsOneWidget);
       expect(find.byType(QudsWordEditor), findsNothing);

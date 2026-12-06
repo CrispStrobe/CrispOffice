@@ -12,6 +12,44 @@ extension StudioMailCachedSearchStrings on StudioStrings {
     'Gespeicherte E-Mails suchen',
     'البحث في البريد المحفوظ',
   );
+  String get mailIndexedSearch => _text(
+    'Search indexed mail',
+    'Indizierte E-Mails suchen',
+    'البحث في البريد المفهرس',
+  );
+  String get mailIndexedAllFolders => _text(
+    'All saved folders',
+    'Alle gespeicherten Ordner',
+    'كل المجلدات المحفوظة',
+  );
+  String get mailIndexedCurrentFolder =>
+      _text('Current folder', 'Aktueller Ordner', 'المجلد الحالي');
+  String get mailIndexedChooseResult => _text(
+    'Select a result to read it.',
+    'Wählen Sie einen Treffer zum Lesen aus.',
+    'اختر نتيجة لقراءتها.',
+  );
+  String get mailIndexedSearchChanged => _text(
+    'Saved mail changed. Search again to refresh the results.',
+    'Gespeicherte E-Mails wurden geändert. Suchen Sie erneut, um die Treffer zu aktualisieren.',
+    'تغيّر البريد المحفوظ. ابحث مجددًا لتحديث النتائج.',
+  );
+  String get mailIndexedSearchHelp => _text(
+    'Matches all entered words in indexed headers and saved plain-text message bodies.',
+    'Sucht alle eingegebenen Wörter in indizierten Kopfzeilen und gespeicherten Klartext-Nachrichten.',
+    'يطابق كل الكلمات المدخلة في رؤوس الرسائل المفهرسة ومتون الرسائل النصية المحفوظة.',
+  );
+  String mailIndexedCoverage(
+    int matches,
+    int indexed,
+    int saved,
+    int bodies,
+  ) => _text(
+    '$matches matches · $indexed/$saved saved messages indexed · $bodies saved bodies',
+    '$matches Treffer · $indexed/$saved gespeicherte E-Mails indiziert · $bodies gespeicherte Nachrichtentexte',
+    '$matches نتيجة · $indexed/$saved رسالة محفوظة مفهرسة · $bodies متن رسالة محفوظ',
+  );
+
   String get mailCachedSearchScope => _text(
     'Accounts to search',
     'Zu durchsuchende Konten',
@@ -87,13 +125,13 @@ extension StudioMailCachedSearchStrings on StudioStrings {
     'مساعدة البحث ونطاقه',
   );
   String get mailCachedSearchAbout => _text(
-    'Search message headers saved on this device across accounts and folders. Use body: to search retained plain-text bodies. Results depend on what has been saved; attachments are not searched.',
-    'Durchsuchen Sie auf diesem Gerät gespeicherte Nachrichtenköpfe über Konten und Ordner hinweg. Mit body: durchsuchen Sie gespeicherte Nur-Text-Inhalte. Ergebnisse hängen vom gespeicherten Bestand ab; Anhänge werden nicht durchsucht.',
-    'ابحث في رؤوس الرسائل المحفوظة على هذا الجهاز عبر الحسابات والمجلدات. استخدم body: للبحث في نصوص الرسائل النصية المحفوظة. تعتمد النتائج على البريد المحفوظ؛ لا يشمل البحث المرفقات.',
+    'Search message headers saved on this device across accounts and folders. Use body: to search retained plain-text bodies. Use filename: for attachment names and attachment: for names and supported text. Only downloaded messages are covered.',
+    'Durchsuchen Sie auf diesem Gerät gespeicherte Nachrichtenköpfe über Konten und Ordner hinweg. Mit body: durchsuchen Sie gespeicherte Nur-Text-Inhalte. Mit filename: suchen Sie nach Dateinamen und mit attachment: nach Namen und unterstützten Textinhalten. Die Suche erfasst heruntergeladene Nachrichten.',
+    'ابحث في رؤوس الرسائل المحفوظة على هذا الجهاز عبر الحسابات والمجلدات. استخدم body: للبحث في نصوص الرسائل النصية المحفوظة. استخدم filename: لأسماء المرفقات وattachment: للأسماء والنصوص المدعومة. يشمل البحث الرسائل التي تم تنزيلها فقط.',
   );
   String get mailCachedSearchGrammar => _text(
-    'Use spaces or AND to require both terms, OR for alternatives, and NOT or - to exclude a term. Parentheses group conditions. Search from:, to:, cc:, recipient:, participant:, subject:, body:, tag:, is:read, is:unread, is:flagged, is:unflagged, or before:, after:, on: with YYYY-MM-DD dates. recipient: searches To/Cc; participant: searches From/To/Cc. Both match names and addresses and exclude Bcc. body: searches only retained plain-text bodies; tag: matches one local tag. Quote phrases. Missing dates and flags remain unknown when negated. Limits: 1,024 characters, 32 terms, 32 operators and 8 nested groups.',
-    'Leerzeichen oder AND verlangen beide Begriffe, OR erlaubt Alternativen, NOT oder - schließt einen Begriff aus. Klammern gruppieren Bedingungen. Felder: from:, to:, cc:, recipient:, participant:, subject:, body:, tag:, is:read, is:unread, is:flagged, is:unflagged sowie before:, after:, on: mit Datum im Format YYYY-MM-DD. recipient: durchsucht An/Cc; participant: durchsucht Absender/An/Cc. Beide berücksichtigen Namen und Adressen; Bcc bleibt ausgeschlossen. body: durchsucht nur gespeicherte Nur-Text-Inhalte; tag: trifft genau ein lokales Tag. Wortgruppen in Anführungszeichen setzen. Fehlende Datums- und Statuswerte bleiben auch bei Verneinung unbekannt. Grenzen: 1.024 Zeichen, 32 Begriffe, 32 Operatoren und 8 Klammerebenen.',
+    'Use spaces or AND to require both terms, OR for alternatives, and NOT or - to exclude a term. Parentheses group conditions. Search from:, to:, cc:, recipient:, participant:, subject:, body:, filename:, attachment:, tag:, is:read, is:unread, is:flagged, is:unflagged, or before:, after:, on: with YYYY-MM-DD dates. recipient: searches To/Cc; participant: searches From/To/Cc. Both match names and addresses and exclude Bcc. body: searches saved message text; filename: searches attachment names; attachment: also searches supported text inside attachments. Quote phrases. Missing dates and flags remain unknown when negated. Limits: 1,024 characters, 32 terms, 32 operators and 8 nested groups.',
+    'Leerzeichen oder AND verlangen beide Begriffe, OR erlaubt Alternativen, NOT oder - schließt einen Begriff aus. Klammern gruppieren Bedingungen. Felder: from:, to:, cc:, recipient:, participant:, subject:, body:, filename:, attachment:, tag:, is:read, is:unread, is:flagged, is:unflagged sowie before:, after:, on: mit Datum im Format YYYY-MM-DD. recipient: durchsucht An/Cc; participant: durchsucht Absender/An/Cc. Beide berücksichtigen Namen und Adressen; Bcc bleibt ausgeschlossen. body: durchsucht gespeicherten Nachrichtentext; filename: sucht in Dateinamen; attachment: berücksichtigt auch unterstützte Textinhalte. Wortgruppen in Anführungszeichen setzen. Fehlende Datums- und Statuswerte bleiben auch bei Verneinung unbekannt. Grenzen: 1.024 Zeichen, 32 Begriffe, 32 Operatoren und 8 Klammerebenen.',
     'تتطلب المسافات أو \u2066AND\u2069 تحقق المصطلحين؛ استخدم \u2066OR\u2069 للبدائل و\u2066NOT\u2069 أو \u2066-\u2069 للاستبعاد. تجمع الأقواس الشروط. الحقول: \u2066from:\u2069 و\u2066to:\u2069 و\u2066cc:\u2069 و\u2066recipient:\u2069 و\u2066participant:\u2069 و\u2066subject:\u2069 و\u2066body:\u2069 و\u2066tag:\u2069 و\u2066is:read\u2069 و\u2066is:unread\u2069 و\u2066is:flagged\u2069 و\u2066is:unflagged\u2069، أو \u2066before:\u2069 و\u2066after:\u2069 و\u2066on:\u2069 مع تاريخ بصيغة \u2066YYYY-MM-DD\u2069. يبحث \u2066recipient:\u2069 في المستلم وCc، ويبحث \u2066participant:\u2069 في المرسل والمستلم وCc. يشمل كلاهما الأسماء والعناوين ويستثني Bcc. يبحث \u2066body:\u2069 في نصوص الرسائل النصية المحفوظة فقط. ضع العبارات بين علامتي اقتباس. تظل التواريخ والحالات المفقودة مجهولة عند النفي. الحدود: 1024 حرفًا و32 مصطلحًا و32 عاملًا و8 مستويات من الأقواس.',
   );
   String get mailCachedSearchReady => _text(

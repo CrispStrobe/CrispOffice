@@ -148,6 +148,7 @@ class StudioCommandMenu extends StatelessWidget {
     required this.foreground,
     required this.commands,
     this.currentValue,
+    this.menuHeader,
   });
 
   final IconData icon;
@@ -156,6 +157,7 @@ class StudioCommandMenu extends StatelessWidget {
   final Color foreground;
   final List<StudioCmd> commands;
   final String? currentValue;
+  final Widget Function(MenuController controller)? menuHeader;
 
   @override
   Widget build(BuildContext context) {
@@ -170,6 +172,7 @@ class StudioCommandMenu extends StatelessWidget {
       // clicked action in the same gesture.
       consumeOutsideTap: false,
       menuChildren: <Widget>[
+        if (menuHeader case final header?) _StudioMenuHeader(builder: header),
         for (var index = 0; index < commands.length; index++)
           Tooltip(
             message: commands[index].tooltip ?? commands[index].label,
@@ -178,7 +181,7 @@ class StudioCommandMenu extends StatelessWidget {
               child: MenuItemButton(
                 // Move keyboard focus into the submenu so its Escape and arrow-key
                 // shortcuts take precedence over document/workspace shortcuts.
-                autofocus: index == firstEnabled,
+                autofocus: menuHeader == null && index == firstEnabled,
                 leadingIcon: Icon(commands[index].icon, size: 19),
                 trailingIcon: commands[index].selected
                     ? const Icon(Icons.check, size: 18)
@@ -202,6 +205,16 @@ class StudioCommandMenu extends StatelessWidget {
       ),
     );
   }
+}
+
+class _StudioMenuHeader extends StatelessWidget {
+  const _StudioMenuHeader({required this.builder});
+
+  final Widget Function(MenuController controller) builder;
+
+  @override
+  Widget build(BuildContext context) =>
+      builder(MenuController.maybeOf(context)!);
 }
 
 /// Icon-only ribbon button, matching the dense Office Home toolbar.

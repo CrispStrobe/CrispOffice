@@ -54,6 +54,7 @@ StudioMailDraft applyStudioMailDefaultSignature(
       subject: draft.subject,
       body: draft.body,
       richBody: draft.richBody,
+      format: draft.format,
       sender: sender,
       thread: draft.thread,
       attachments: draft.attachments,
@@ -81,6 +82,7 @@ StudioMailDraft applyStudioMailDefaultSignature(
     richBody: draft.richBody == null
         ? null
         : _signatureRichBody(draft.richBody!, prefix, suffix),
+    format: draft.format,
     sender: sender,
     thread: draft.thread,
     attachments: draft.attachments,

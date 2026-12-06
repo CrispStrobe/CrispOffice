@@ -4,7 +4,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -14,6 +13,9 @@ import 'package:quds_mail_store/quds_mail_archive_native.dart';
 import 'package:test/test.dart';
 
 import '../tool/archive_restore_crash_fixture.dart' as fixture;
+import 'support/native_crash_fixture.dart';
+
+final _crashFixture = NativeCrashFixture('archive_restore_crash_fixture');
 
 T _value<T>(MailResult<T> result) {
   expect(result, isA<MailSuccess<T>>());
@@ -90,6 +92,7 @@ List<String> _originKeys(List<MailArchiveOrigin> origins) =>
       ..sort();
 
 void main() {
+  tearDownAll(_crashFixture.close);
   late Directory root;
   late Directory package;
   late List<MailBytes> originals;
@@ -449,20 +452,13 @@ void main() {
   test(
     'SIGKILL preserves a receipt, resumes unfinished originals and verifies reruns',
     () async {
-      final library = await Isolate.resolvePackageUri(
-        Uri.parse('package:quds_mail_store/quds_mail_store.dart'),
-      );
-      final packageRoot = File.fromUri(library!).parent.parent;
       final destination = await Directory(
         p.join(root.path, 'crash-target'),
       ).create();
-      final dart = p.join(p.dirname(Platform.resolvedExecutable), 'dart');
-      final process = await Process.start(dart, [
-        'run',
-        p.join(packageRoot.path, 'tool/archive_restore_crash_fixture.dart'),
+      final process = await _crashFixture.start([
         package.path,
         destination.path,
-      ], workingDirectory: packageRoot.path);
+      ]);
       final ready = Completer<int>();
       final errors = StringBuffer();
       final stderr = process.stderr
@@ -489,7 +485,11 @@ void main() {
       int? child;
       SqliteMailArchive? recovered;
       try {
-        child = await ready.future.timeout(const Duration(seconds: 45));
+        child = await ready.future.timeout(
+          const Duration(seconds: 45),
+          onTimeout: () =>
+              throw TestFailure('No archive restore barrier. stderr: $errors'),
+        );
         _failure(
           await openNativeMailArchive(
             appDirectory: destination,
@@ -500,7 +500,7 @@ void main() {
         expect(Process.killPid(child, ProcessSignal.sigkill), isTrue);
         expect(
           await process.exitCode.timeout(const Duration(seconds: 10)),
-          isNot(0),
+          -ProcessSignal.sigkill.signalNumber,
         );
         child = null;
         final opened = _value(
@@ -565,6 +565,7 @@ void main() {
         await stderr.cancel();
       }
     },
-    timeout: const Timeout(Duration(seconds: 75)),
+    timeout: nativeCrashTestTimeout,
+    skip: Platform.isWindows ? 'Requires POSIX SIGKILL.' : false,
   );
 }

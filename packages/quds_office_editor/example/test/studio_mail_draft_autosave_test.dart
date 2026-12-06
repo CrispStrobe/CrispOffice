@@ -11,6 +11,114 @@ import 'package:quds_office_studio/studio_strings.dart';
 const _strings = StudioStrings(StudioLanguage.en);
 
 void main() {
+  testWidgets('the X closes an empty composer without a write', (tester) async {
+    var writes = 0;
+    await _open(
+      tester,
+      save: (_) async => writes++,
+      discard: () async => writes++,
+    );
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    expect(find.byType(StudioMailComposeDialog), findsNothing);
+    expect(writes, 0);
+  });
+
+  testWidgets('discard waits for an active autosave before clearing', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final actions = <String>[];
+    StudioMailDraft? durable;
+    await _open(
+      tester,
+      save: (draft) async {
+        actions.add('save');
+        await gate.future;
+        durable = draft;
+      },
+      discard: () async {
+        expect(durable?.body, 'Keep until discard is confirmed');
+        actions.add('discard');
+        durable = null;
+      },
+    );
+    _body(tester).insertText('Keep until discard is confirmed');
+    await tester.pump(const Duration(seconds: 20));
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    expect(find.text(_strings.mailComposeDiscardExplanation), findsOneWidget);
+    await _tap(tester, _confirmDiscard);
+    await _routePump(tester);
+    expect(actions, ['save']);
+    expect(find.byType(StudioMailComposeDialog), findsOneWidget);
+    gate.complete();
+    await _routePump(tester);
+    expect(actions, ['save', 'discard']);
+    expect(durable, isNull);
+    expect(find.byType(StudioMailComposeDialog), findsNothing);
+    await tester.pump(const Duration(seconds: 21));
+    expect(actions, ['save', 'discard']);
+  });
+
+  testWidgets('cancel and failed deletion leave the editor intact', (
+    tester,
+  ) async {
+    var attempts = 0;
+    await _open(
+      tester,
+      save: (_) async {},
+      discard: () async {
+        attempts++;
+        throw StateError('private delete failure');
+      },
+    );
+    final editor = _body(tester)..insertText('Keep my edits');
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    await _tap(tester, find.widgetWithText(TextButton, _strings.cancel));
+    await _routePump(tester);
+    expect(attempts, 0);
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    await _tap(tester, _confirmDiscard);
+    await _routePump(tester);
+    expect(attempts, 1);
+    expect(_body(tester), same(editor));
+    expect(editor.document.paragraphs.single.text, 'Keep my edits');
+    expect(find.text(_strings.mailComposeDiscardFailed), findsOneWidget);
+    expect(find.textContaining('private delete failure'), findsNothing);
+    await _close(tester);
+  });
+
+  testWidgets('discard preserves the durable record of an uncertain send', (
+    tester,
+  ) async {
+    var writes = 0;
+    await _open(
+      tester,
+      initial: const StudioMailDraft(
+        to: 'reader@example.test',
+        subject: '',
+        body: 'Saved',
+      ),
+      uncertain: true,
+      save: (_) async => writes++,
+      discard: () async => writes++,
+    );
+    _body(tester).insertText(' newer edits');
+    await _tap(tester, _discardButton);
+    await _routePump(tester);
+    expect(
+      find.text(_strings.mailDraftCloseUnsavedExplanation),
+      findsOneWidget,
+    );
+    await _tap(tester, _confirmDiscard);
+    await _routePump(tester);
+    expect(find.byType(StudioMailComposeDialog), findsNothing);
+    expect(writes, 0);
+  });
+
   testWidgets('compose body autofocuses and keeps a caret after Enter', (
     tester,
   ) async {
@@ -35,36 +143,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'debounced autosave preserves incomplete recipients and Word edits',
-    (tester) async {
-      final saved = <StudioMailDraft>[];
-      await _open(tester, save: (draft) async => saved.add(draft));
-      await tester.enterText(_field(_strings.to), 'Alice <unfinished');
-      await tester.tap(find.text(_strings.mailCopyRecipients));
-      await tester.pump();
-      await tester.enterText(_field(_strings.mailCc), 'team@');
-      await tester.enterText(_field(_strings.mailBcc), 'private@');
-      await tester.enterText(_field(_strings.subject), 'Unfinished subject');
-      _body(tester).insertText('Work in progress مرحبا');
+  testWidgets('autosave keeps its 20-second deadline while editing continues', (
+    tester,
+  ) async {
+    final saved = <StudioMailDraft>[];
+    await _open(tester, save: (draft) async => saved.add(draft));
+    await tester.enterText(_field(_strings.to), 'Alice <unfinished');
+    await tester.pump(const Duration(seconds: 10));
+    expect(saved, isEmpty);
+    expect(find.text(_strings.mailDraftPending), findsOneWidget);
+    await tester.tap(find.text(_strings.mailCopyRecipients));
+    await tester.pump();
+    await tester.enterText(_field(_strings.mailCc), 'team@');
+    await tester.enterText(_field(_strings.mailBcc), 'private@');
+    await tester.enterText(_field(_strings.subject), 'Unfinished subject');
+    _body(tester).insertText('Work in progress مرحبا');
 
-      await tester.pump(const Duration(milliseconds: 499));
-      expect(saved, isEmpty);
-      await tester.pump(const Duration(milliseconds: 1));
-      await tester.pump();
-      expect(saved, hasLength(1));
-      expect(saved.single.to, 'Alice <unfinished');
-      expect(saved.single.cc, 'team@');
-      expect(saved.single.bcc, 'private@');
-      expect(saved.single.subject, 'Unfinished subject');
-      expect(saved.single.body, 'Work in progress مرحبا');
-      expect(saved.single.problem, StudioMailDraftProblem.recipient);
-      expect(find.text(_strings.mailDraftSaved), findsOneWidget);
-      await _close(tester);
-      expect(saved, hasLength(1));
-      expect(tester.takeException(), isNull);
-    },
-  );
+    await tester.pump(const Duration(milliseconds: 9999));
+    expect(saved, isEmpty);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    expect(saved, hasLength(1));
+    expect(saved.single.to, 'Alice <unfinished');
+    expect(saved.single.cc, 'team@');
+    expect(saved.single.bcc, 'private@');
+    expect(saved.single.subject, 'Unfinished subject');
+    expect(saved.single.body, 'Work in progress مرحبا');
+    expect(saved.single.problem, StudioMailDraftProblem.recipient);
+    expect(find.text(_strings.mailDraftSaved), findsOneWidget);
+    await tester.pump(const Duration(seconds: 45));
+    expect(saved, hasLength(1));
+    _body(tester).insertText(' second interval');
+    await tester.pump(const Duration(seconds: 19));
+    expect(saved, hasLength(1));
+    _body(tester).insertText(' last edit');
+    await tester.pump(const Duration(seconds: 21));
+    expect(saved, hasLength(2));
+    expect(saved.last.body, 'Work in progress مرحبا second interval last edit');
+    await _close(tester);
+    expect(saved, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'save and close flushes latest text before allowing the route to pop',
@@ -96,7 +215,7 @@ void main() {
       expect(returned, isTrue);
       expect(result, isNull);
       expect(find.byType(StudioMailComposeDialog), findsNothing);
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 21));
       expect(saved, hasLength(1));
       expect(tester.takeException(), isNull);
     },
@@ -127,7 +246,7 @@ void main() {
         );
         await tester.enterText(_field(_strings.to), 'recipient@example.test');
         _body(tester).insertText('Preserve this work');
-        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 20));
         await tester.pump();
         expect(attempts, 1);
         expect(find.text(_strings.mailDraftSaveFailed), findsOneWidget);
@@ -213,7 +332,7 @@ void main() {
       expect(result, isNull);
       expect(body.isDisposed, isTrue);
       expect(find.byType(StudioMailComposeDialog), findsNothing);
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 21));
       expect(attempts, 1);
       expect(tester.takeException(), isNull);
     },
@@ -238,17 +357,21 @@ void main() {
     );
     await tester.enterText(_field(_strings.to), 'reader@example.test');
     _body(tester).insertText('first');
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 20));
     expect(saved, hasLength(1));
+    expect(find.text(_strings.mailDraftSaving), findsOneWidget);
     expect(saved.single.body, 'first');
 
     await tester.enterText(_field(_strings.subject), 'newest subject');
     _body(tester).insertText(' and newest');
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 20));
     expect(saved, hasLength(1));
     first.complete();
     await tester.pump();
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 19999));
+    expect(saved, hasLength(1));
+    expect(find.text(_strings.mailDraftPending), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1));
     expect(saved, hasLength(2));
     expect(saved.first.body, 'first');
     expect(saved.last.body, 'first and newest');
@@ -260,7 +383,7 @@ void main() {
   });
 
   testWidgets(
-    'Send waits for durable latest revision and cancels late autosave',
+    'Send joins an active autosave and immediately flushes newer edits',
     (tester) async {
       final gate = Completer<void>();
       final saved = <StudioMailDraft>[];
@@ -276,6 +399,8 @@ void main() {
       await tester.enterText(_field(_strings.to), 'recipient@example.test');
       final body = _body(tester);
       body.insertText('Before send');
+      await tester.pump(const Duration(seconds: 20));
+      expect(saved.single.body, 'Before send');
       await _tap(tester, find.widgetWithText(FilledButton, _strings.send));
       expect(sent, isNull);
       expect(saved, hasLength(1));
@@ -379,7 +504,7 @@ void main() {
         initial: initial,
         save: (draft) async => saved.add(draft),
       );
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(seconds: 20));
       await tester.pump();
       expect(saved, hasLength(1));
       bytes.fillRange(0, bytes.length, 42);
@@ -387,7 +512,7 @@ void main() {
         tester,
         find.byKey(const ValueKey('studio-mail-remove-attachment-0')),
       );
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(seconds: 20));
       await tester.pump();
       expect(saved, hasLength(2));
       expect(saved.first.attachments.items.single.content.bytes, [0, 128, 255]);
@@ -399,6 +524,13 @@ void main() {
   );
 }
 
+final _discardButton = find.byKey(
+  const ValueKey('studio-mail-compose-discard'),
+);
+final _confirmDiscard = find.byKey(
+  const ValueKey('studio-mail-compose-confirm-discard'),
+);
+
 Finder _field(String label) => find.byWidgetPredicate(
   (widget) => widget is TextField && widget.decoration?.labelText == label,
 );
@@ -409,6 +541,8 @@ WordEditorController _body(WidgetTester tester) =>
 Future<void> _open(
   WidgetTester tester, {
   required Future<void> Function(StudioMailDraft) save,
+  Future<void> Function()? discard,
+  bool uncertain = false,
   ValueChanged<StudioMailDraft?>? result,
   StudioMailDraft? initial,
 }) async {
@@ -428,6 +562,8 @@ Future<void> _open(
                   from: 'writer@example.test',
                   initialDraft: initial,
                   onSaveDraft: save,
+                  onDiscardDraft: discard,
+                  previousSubmissionUncertain: uncertain,
                 ),
               );
               result?.call(draft);

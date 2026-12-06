@@ -123,6 +123,53 @@ void main() {
   });
 
   test(
+    'saved folder pages combine browse and sync in exact date order',
+    () async {
+      MailHeaderRecord dated(String id, DateTime date) => _header(id).copyWith(
+        envelope: MailEnvelope(subject: id, sentAt: date),
+      );
+
+      final extended = dated('extended', DateTime.utc(10002, 2));
+      final tieA = dated('tie-a', DateTime.utc(2026, 12, 3, 0, 0, 0, 1, 1));
+      final tieB = dated('tie-b', DateTime.utc(2026, 12, 3, 0, 0, 0, 1, 1));
+      final millis = dated('millis', DateTime.utc(2026, 12, 3, 0, 0, 0, 1));
+      final historical = dated('historical', DateTime.utc(-700, 1));
+      await view(_inbox, [tieB, millis, extended]);
+      await sync(_inbox, [historical, _header('undated'), tieB, tieA]);
+      await sync(_archive, [dated('archive-only', DateTime.utc(2026, 12, 4))]);
+      probe.bodyRead = false;
+      final ids = <String>[];
+      MailSavedFolderHeaderCursor? cursor;
+      do {
+        final page = _value(
+          await store.listSavedFolderHeaders(_inbox, cursor: cursor, limit: 2),
+        );
+        ids.addAll(page.headers.map((header) => header.id.value));
+        cursor = page.next;
+        if (cursor != null) {
+          _problem(
+            await store.listSavedFolderHeaders(_archive, cursor: cursor),
+            MailProblemCode.conflict,
+          );
+        }
+      } while (cursor != null);
+      expect(ids, [
+        'extended',
+        'tie-a',
+        'tie-b',
+        'millis',
+        'historical',
+        'undated',
+      ]);
+      expect(probe.bodyRead, isFalse);
+      expect(
+        _value(await store.listSavedFolderHeaders(_other)).headers,
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'published string scope preserves unavailable failure and rejects two scope inputs',
     () async {
       await view(_inbox, [_header('a')]);

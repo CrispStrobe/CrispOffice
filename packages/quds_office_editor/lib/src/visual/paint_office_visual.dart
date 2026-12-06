@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -33,7 +34,7 @@ class VisualImageCache {
   /// Optional bounded converter supplied by the embedding app for metafiles.
   static FutureOr<Uint8List?> Function(Uint8List bytes)? metafileAsSvg;
 
-  final Map<Uint8List, ui.Image> _ready = Map<Uint8List, ui.Image>.identity();
+  final _ready = LinkedHashMap<Uint8List, ui.Image>.identity();
   final Set<Uint8List> _loading = Set<Uint8List>.identity();
   final Set<Uint8List> _failed = Set<Uint8List>.identity();
   static final _svgElement = RegExp(r'<(?:[\w.-]+:)?svg[\s/>]');
@@ -47,11 +48,35 @@ class VisualImageCache {
     return image;
   }
 
+  /// Keep an already decoded picture without initiating another codec job.
+  /// The original handle remains owned by the caller.
+  void prime(Uint8List bytes, ui.Image image) {
+    final decodedSize = _decodedSize(image);
+    final budget = decodedByteBudget;
+    if (_disposed ||
+        _ready.containsKey(bytes) ||
+        _loading.contains(bytes) ||
+        (budget != null && decodedSize > budget - _decodedBytes)) {
+      return;
+    }
+    _failed.remove(bytes);
+    _ready[bytes] = image.clone();
+    _decodedBytes += decodedSize;
+  }
+
   /// Release offscreen images after painting. All images drawn in the current
   /// frame stay resident even if a large page temporarily exceeds the budget.
   void endFrame() {
     final budget = decodedByteBudget;
     if (budget == null) return;
+    // Move the just-painted images to the end so this removes older
+    // offscreen pixels first when scrolling back and forth.
+    if (_ready.length > 1) {
+      for (final key in _painted) {
+        final image = _ready.remove(key);
+        if (image != null) _ready[key] = image;
+      }
+    }
     if (_decodedBytes > budget) {
       for (final key in _ready.keys.toList()) {
         if (_decodedBytes <= budget) break;
@@ -235,6 +260,23 @@ class VisualImageCache {
 
 /// Class PaintOfficeVisual.
 abstract final class PaintOfficeVisual {
+  static const double pictureOverscan = 24;
+
+  /// Rotated pictures and shadows can reach beyond the authored rectangle.
+  static bool hasBoundedPicturePaint(OfficeVisual visual) =>
+      visual.isPicture &&
+      !visual.picture.shadow &&
+      visual.picture.rotationDeg.abs() <= 0.05;
+
+  /// Whether a picture and its border are wholly outside the visible area.
+  static bool pictureOutsideViewport(
+    OfficeVisual visual,
+    Rect picture,
+    Rect viewport,
+  ) =>
+      hasBoundedPicturePaint(visual) &&
+      !viewport.inflate(pictureOverscan).overlaps(picture);
+
   /// paint API.
   static void paint(
     Canvas canvas,
@@ -497,6 +539,74 @@ abstract final class PaintOfficeVisual {
     OfficeVisual visual,
     String fontFamily,
   ) {
+    if (visual.importedBarChart != null) {
+      final layout = OfficeBarLayout(
+        visual,
+        rect.width,
+        rect.height,
+        measure: (text, size, bold, family) =>
+            _measureChartText(text, size, bold, family ?? fontFamily),
+      );
+      canvas.save();
+      canvas.translate(rect.left, rect.top);
+      final frame = Offset.zero & rect.size;
+      canvas.clipRect(frame);
+      canvas.drawRect(frame, Paint()..color = const Color(0xFFFFFFFF));
+      canvas.drawRect(
+        frame.deflate(.5),
+        Paint()
+          ..color = const Color(0xFFD9D9D9)
+          ..style = PaintingStyle.stroke,
+      );
+      final grid = Paint();
+      for (final line in layout.gridlines) {
+        final stroke = line.stroke;
+        grid
+          ..color = _hex(stroke?.color ?? 'D9D9D9')
+          ..strokeWidth = stroke?.width ?? .75;
+        final start = Offset(line.x1, line.y1);
+        final end = Offset(line.x2, line.y2);
+        if (stroke != null && stroke.dashed && stroke.width >= .25) {
+          final delta = end - start;
+          final span = delta.distance;
+          if (span == 0) continue;
+          final direction = delta / span;
+          for (var offset = 0.0; offset < span; offset += stroke.width * 7) {
+            canvas.drawLine(
+              start + direction * offset,
+              start + direction * math.min(span, offset + stroke.width * 4),
+              grid,
+            );
+          }
+        } else {
+          canvas.drawLine(start, end, grid);
+        }
+      }
+      for (final bar in layout.bars) {
+        canvas.drawRect(
+          Rect.fromLTWH(bar.x, bar.y, bar.width, bar.height),
+          Paint()..color = _hex(bar.color),
+        );
+      }
+      for (final label in layout.labels) {
+        final family = label.family ?? fontFamily;
+        final width =
+            _measureChartText(label.text, label.size, label.bold, family) + 1;
+        final left = math.max(0.0, label.x - label.alignment * width);
+        _label(
+          canvas,
+          Rect.fromLTWH(left, label.y - label.size, width, label.size * 2),
+          label.text,
+          fontSize: label.size,
+          fontFamily: family,
+          color: const Color(0xFF595959),
+          bold: label.bold,
+          align: TextAlign.left,
+        );
+      }
+      canvas.restore();
+      return;
+    }
     _frame(canvas, rect, visual, fontFamily);
     final Rect plot = _plot(rect, visual);
     final List<ChartPoint> pts = visual.points;
@@ -557,7 +667,7 @@ abstract final class PaintOfficeVisual {
         canvas,
         Rect.fromLTWH(
           rect.left + 10,
-          rect.top + 3 + index * layout.titleSize,
+          rect.top + visual.chartTitleLineTop(index, layout.titleSize),
           rect.width - 20,
           layout.titleSize + 5,
         ),
@@ -591,6 +701,11 @@ abstract final class PaintOfficeVisual {
         label.text,
         fontSize: visual.chart.dataLabelSize ?? 9,
         fontFamily: visual.chart.dataLabelFamily ?? fontFamily,
+        color: _hex(
+          visual.chart.dataLabelColor ??
+              (visual.chart.spreadsheetPieLayout ? '000000' : '222222'),
+        ),
+        bold: visual.chart.dataLabelBold,
       );
     }
     for (final entry in layout.legend) {
@@ -697,7 +812,7 @@ abstract final class PaintOfficeVisual {
         canvas,
         Rect.fromLTWH(
           rect.left + 10,
-          rect.top + 3 + index * titleSize,
+          rect.top + visual.chartTitleLineTop(index, titleSize),
           rect.width - 20,
           titleSize + 5,
         ),
@@ -790,16 +905,19 @@ abstract final class PaintOfficeVisual {
           fontSize: axisSize,
         );
       }
+      final overlayBaseline = legendLayout.categoryTitleBaselineFromBottom;
       _label(
         canvas,
         Rect.fromLTWH(
           plot.left,
-          plot.bottom +
-              (insets == null
-                  ? 12
-                  : chart.labelsAtZero && signed
-                  ? 2.5
-                  : 22.5),
+          overlayBaseline != null
+              ? rect.bottom + overlayBaseline - 9
+              : plot.bottom +
+                    (insets == null
+                        ? 12
+                        : chart.labelsAtZero && signed
+                        ? 2.5
+                        : 22.5),
           plot.width,
           12,
         ),
@@ -831,19 +949,14 @@ abstract final class PaintOfficeVisual {
     for (final (seriesIndex, series) in chart.series.indexed) {
       final color = _hex(series.color ?? series.points.first.color);
       final path = Path();
-      int? previous;
-      final markers = <Offset>[];
-      for (final point in series.points) {
-        final index = point.x!.toInt();
-        final offset = Offset(category(index), ordinate(point.value));
-        if (previous == null || (!chart.connectGaps && index != previous + 1)) {
-          path.moveTo(offset.dx, offset.dy);
-        } else {
-          path.lineTo(offset.dx, offset.dy);
-        }
-        markers.add(offset);
-        previous = index;
-      }
+      chart.traceSeries(
+        seriesIndex,
+        category: category,
+        ordinate: ordinate,
+        moveTo: path.moveTo,
+        lineTo: path.lineTo,
+        curveTo: path.cubicTo,
+      );
       final width = chart.lineWidth(seriesIndex, 1.6);
       if (width > 0) {
         canvas.drawPath(
@@ -858,7 +971,10 @@ abstract final class PaintOfficeVisual {
       if (diameter > 0) {
         canvas.drawPoints(
           ui.PointMode.points,
-          markers,
+          [
+            for (final point in series.points)
+              Offset(category(point.x!.toInt()), ordinate(point.value)),
+          ],
           Paint()
             ..color = color
             ..strokeCap = StrokeCap.round
@@ -870,22 +986,50 @@ abstract final class PaintOfficeVisual {
     if (visual.chart.showDataLabels) {
       for (final (index, series) in chart.series.indexed) {
         for (final point in series.points) {
-          final label = chart.pointLabel(index, point.value);
+          final categoryIndex = point.x!.toInt();
+          final label = chart.pointLabel(
+            index,
+            point.value,
+            categoryIndex: categoryIndex,
+          );
           if (label.isEmpty) continue;
-          final px = category(point.x!.toInt());
-          final style = chart.pointLabelStyle(index);
+          final px = category(categoryIndex);
+          final style = chart.pointLabelStyle(
+            index,
+            categoryIndex: categoryIndex,
+          );
           final width = math.max(
             56.0,
             label.runes.length * style.size.toDouble(),
           );
           final height = style.size + 4;
+          final worksheet = insets != null;
+          final gap = worksheet ? chart.markerSize(index) / 2 + 5 : 3.0;
+          final position = chart.pointLabelPosition(index);
+          final offset = switch (position) {
+            LineLabelPosition.above => -gap - height,
+            LineLabelPosition.below => gap,
+            _ => .5 - height / 2,
+          };
+          final advance = switch (position) {
+            LineLabelPosition.left || LineLabelPosition.right => measure(
+              label,
+              style.size,
+              style.bold,
+              style.family,
+            ),
+            _ => 0.0,
+          };
+          final left = chart.pointLabelLeft(
+            index,
+            advance,
+            worksheet: worksheet,
+          );
           _label(
             canvas,
             Rect.fromLTWH(
-              px - width / 2,
-              ordinate(point.value) -
-                  (insets == null ? 3 : chart.markerSize(index) / 2 + 5) -
-                  height,
+              px + left - (width - advance) / 2,
+              ordinate(point.value) + offset,
               width,
               height,
             ),

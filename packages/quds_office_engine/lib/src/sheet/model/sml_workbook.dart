@@ -105,6 +105,9 @@ class SmlRange {
   /// maxRow API.
   int get maxRow => start.row > end.row ? start.row : end.row;
 
+  /// Number of cells in this rectangular range, including missing cells.
+  int get cellCount => (maxRow - minRow + 1) * (maxCol - minCol + 1);
+
   /// True when the range is a single cell.
   bool get isSingleCell => start.col == end.col && start.row == end.row;
 
@@ -193,7 +196,7 @@ class SmlCell {
   SmlCell({
     required this.ref,
     this.type = SmlCellType.number,
-    this.value,
+    Object? value,
     this.formula,
     this.styleIndex = 0,
     this.hasExplicitStyleIndex = false,
@@ -210,7 +213,9 @@ class SmlCell {
     this.borderWidth = 0,
     this.locked = true,
     this.hyperlink,
-  });
+    // The value setter clears ownership only for subsequent writes.
+    // ignore: prefer_initializing_formals
+  }) : _value = value;
 
   /// ref API.
   SmlCellRef ref;
@@ -219,7 +224,39 @@ class SmlCell {
   SmlCellType type;
 
   /// value API.
-  Object? value;
+  Object? _value;
+
+  Object? get value => _value;
+  set value(Object? value) {
+    _value = value;
+    spillAnchor = null;
+  }
+
+  /// Formula cell owning this generated spill value, when present.
+  SmlCellRef? spillAnchor;
+
+  SmlRange? _spillRange;
+  ({int columns, int rows})? _blockedSpillSize;
+  String? _spillFormula;
+
+  /// Extent of the previous spill, retained until recalculation cleans it up.
+  SmlRange? get spillRange => _spillRange;
+  set spillRange(SmlRange? range) {
+    _spillRange = range;
+    _spillFormula = formula;
+  }
+
+  /// Extent valid for the currently authored formula.
+  SmlRange? get currentSpillRange =>
+      _spillFormula == formula ? _spillRange : null;
+
+  /// Requested dimensions of the current formula's blocked spill.
+  ({int columns, int rows})? get blockedSpillSize =>
+      _spillFormula == formula ? _blockedSpillSize : null;
+  set blockedSpillSize(({int columns, int rows})? size) {
+    _blockedSpillSize = size;
+    _spillFormula = formula;
+  }
 
   /// Imported run formatting for the original cell value.
   SmlRichString? sourceRichString;
@@ -232,6 +269,9 @@ class SmlCell {
 
   /// formula API.
   String? formula;
+
+  /// Excel evaluation mode for an IFNA formula, valid while its text matches.
+  ({String formula, bool scalar})? excelIfNaMode;
 
   /// Metadata retained for an imported array formula occupying one cell.
   ({
@@ -438,12 +478,15 @@ enum SmlPageOrientation { portrait, landscape }
 
 /// Worksheet print page setup retained across ODS and XLSX round-trips.
 class SmlPageSetup {
+  static const _a4WidthIn = 210 / 25.4;
+  static const _a4HeightIn = 297 / 25.4;
+
   /// SmlPageSetup API.
   SmlPageSetup({
     this.orientation = SmlPageOrientation.portrait,
     this.paperSize = 9,
-    this.paperWidthIn = 8.2677,
-    this.paperHeightIn = 11.6929,
+    this.paperWidthIn = _a4WidthIn,
+    this.paperHeightIn = _a4HeightIn,
     this.marginLeftIn = 0.7874,
     this.marginRightIn = 0.7874,
     this.marginTopIn = 0.7874,
@@ -565,7 +608,7 @@ class SmlPageSetup {
       3 => (11.0, 17.0),
       5 => (8.5, 14.0),
       8 => (11.69, 16.54),
-      9 => (8.2677, 11.6929),
+      9 => (_a4WidthIn, _a4HeightIn),
       11 => (5.83, 8.27),
       12 => (9.84, 13.9),
       13 => (6.93, 9.84),
@@ -732,6 +775,7 @@ class SmlWorksheet {
             rule.kind.name,
             rewrite?.call(rule.formula) ?? rule.formula,
             rewrite?.call(rule.formula2) ?? rule.formula2,
+            rule.importedTextCriterion,
             rule.rank,
             rule.priority,
             rule.stopIfTrue,
@@ -1131,6 +1175,24 @@ class SmlWorksheet {
 
   /// autoFilter API.
   SmlAutoFilter? autoFilter;
+
+  bool _importedFilterMode = false;
+  SmlAutoFilter? _filterWithImportedMode;
+
+  /// Remembers the XLSX worksheet's saved filter state alongside its filter.
+  void rememberImportedFilterMode() {
+    _importedFilterMode = true;
+    _filterWithImportedMode = autoFilter;
+  }
+
+  /// The worksheet is still using its saved Excel filtering state.
+  bool get retainsImportedFilterMode =>
+      _importedFilterMode &&
+      identical(_filterWithImportedMode, autoFilter) &&
+      (autoFilter?.retainsNativeSettings ?? true);
+
+  /// Saved filter visibility from native XLSX table parts.
+  final List<SmlAutoFilter> importedTableFilters = <SmlAutoFilter>[];
 
   /// printArea API.
   SmlRange? printArea;

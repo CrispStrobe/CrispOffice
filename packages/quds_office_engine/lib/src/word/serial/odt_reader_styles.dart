@@ -3,6 +3,7 @@ import '../../xml/xml_node.dart';
 import '../model/wml_document.dart';
 import '../model/word_notes.dart';
 import '../model/word_proofing_language.dart';
+import '../model/word_table_formulas.dart';
 import '../properties/wml_properties.dart';
 import 'odt_note_start_convention.dart';
 import 'odt_reader_text_style.dart';
@@ -12,6 +13,7 @@ const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _svg = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
 const _xml = 'http://www.w3.org/XML/1998/namespace';
 const _draw = 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0';
+const _number = WordTableOdtFormulas.numberNamespace;
 const _loext =
     'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0';
 
@@ -32,6 +34,70 @@ final class OdtReaderNoteConfiguration {
       : WordNoteNumbering.formatLabel(start + ordinal - 1, nativeFormat);
 }
 
+/// Native ODT columns used in a section or page layout.
+final class OdtSectionColumns {
+  OdtSectionColumns._(
+    this.count,
+    this._gap,
+    this._explicit,
+    this.separator, {
+    this.balance,
+  });
+
+  final int count;
+  final double _gap;
+  final List<WmlTextColumn> _explicit;
+  final WmlColumnSeparator? separator;
+  final bool? balance;
+
+  ({double gap, List<WmlTextColumn> columns}) geometryFor(double width) {
+    if (_explicit.isEmpty) {
+      if (count > 1 && (width - _gap * (count - 1)) / count < 12) {
+        throw const FormatException('ODT columns are too narrow.');
+      }
+      return (gap: _gap, columns: const []);
+    }
+    // Explicit indents define the gutters even when a column-gap attribute is
+    // present. LibreOffice rounds the relative widths and absolute indents.
+    const tolerance = 0.1;
+    if (_explicit.first.startIndent > tolerance ||
+        _explicit.last.endIndent > tolerance) {
+      throw UnsupportedError('ODT columns have outer indents.');
+    }
+    final total = _explicit.fold(
+      0,
+      (sum, column) => sum + column.relativeWidth,
+    );
+    var gaps = 0.0;
+    for (var index = 1; index < count; index++) {
+      gaps += _explicit[index - 1].endIndent + _explicit[index].startIndent;
+    }
+    final gap = count > 1 ? gaps / (count - 1) : _gap;
+    final equalWidth = (width - gaps) / count;
+    var uniform = true;
+    for (final (index, column) in _explicit.indexed) {
+      final actual =
+          width * column.relativeWidth / total -
+          column.startIndent -
+          column.endIndent;
+      if (count > 1 && actual < 12) {
+        throw const FormatException('ODT columns are too narrow.');
+      }
+      if ((actual - equalWidth).abs() > tolerance ||
+          (index > 0 &&
+              (_explicit[index - 1].endIndent + column.startIndent - gap)
+                      .abs() >
+                  tolerance)) {
+        uniform = false;
+      }
+    }
+    return (
+      gap: gap,
+      columns: uniform ? const [] : List.unmodifiable(_explicit),
+    );
+  }
+}
+
 /// Resolves the bounded style subset supported by the rich ODT reader.
 ///
 /// Formatting is flattened into model properties, without creating dangling
@@ -50,6 +116,8 @@ final class OdtReaderStyles {
   final _fonts = <String, String>{};
   final _unsupportedFonts = <String>{};
   final _lists = <String, XmlElement>{};
+  final _numbers = <String, XmlElement>{};
+  final _ambiguousNumbers = <String>{};
   final _masters = <String, XmlElement>{};
   final _layouts = <String, XmlElement>{};
   final _noteConfigurations = <XmlElement>[];
@@ -63,6 +131,123 @@ final class OdtReaderStyles {
   bool hasParagraphStyle(String name) => _styles.containsKey('paragraph/$name');
 
   bool hasTextStyle(String name) => _styles.containsKey('text/$name');
+
+  /// Writer attaches this general number format to recalculated table cells.
+  void validateGeneralNumberStyle(String? name) {
+    if (formulaNumberStyle(name) != null) {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+  }
+
+  /// Returns a supported formula format or null for Writer's general style.
+  OdtFormulaNumberStyle? formulaNumberStyle(String? name) {
+    if (name == null) return null;
+    final definition = _numbers[name];
+    if (definition == null || _ambiguousNumbers.contains(name)) {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+    final elements = definition.childElements.take(4).toList();
+    final number = elements.firstOrNull;
+    final suffix = _formulaNumberSuffix(definition.localName, elements);
+    if (suffix == null ||
+        number == null ||
+        number.namespaceUri != _number ||
+        number.localName != 'number' ||
+        number.childElements.isNotEmpty ||
+        number.text.trim().isNotEmpty) {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+    _checkAttributes(definition, {
+      _style: {'name'},
+      _number: {'language', 'country', 'rfc-language-tag'},
+    });
+    _checkAttributes(number, {
+      _number: {
+        'min-integer-digits',
+        'decimal-places',
+        'min-decimal-places',
+        'grouping',
+      },
+    });
+    final integers = int.tryParse(
+      _attr(number, _number, 'min-integer-digits') ?? '',
+    );
+    final decimals = _attr(number, _number, 'decimal-places');
+    final minimum = _attr(number, _number, 'min-decimal-places');
+    final grouping = _attr(number, _number, 'grouping');
+    final language = _attr(definition, _number, 'language');
+    final country = _attr(definition, _number, 'country');
+    final tag = _attr(definition, _number, 'rfc-language-tag')?.toLowerCase();
+    if (suffix.isEmpty &&
+        integers == 1 &&
+        decimals == null &&
+        minimum == null &&
+        grouping == null &&
+        language == null &&
+        country == null &&
+        tag == null) {
+      return null;
+    }
+    final places = int.tryParse(decimals ?? '');
+    final grouped = grouping == 'true' || grouping == '1';
+    if (integers == null ||
+        integers < 1 ||
+        integers > 8 ||
+        places == null ||
+        places < 0 ||
+        places > 8 ||
+        (minimum != null && int.tryParse(minimum) != places) ||
+        (grouping != null &&
+            !const {'true', '1', 'false', '0'}.contains(grouping)) ||
+        (grouped && integers != 1)) {
+      throw UnsupportedError('Unsupported ODT table number format.');
+    }
+    final locale = switch ((language, country, tag)) {
+      ('de', 'DE', null) ||
+      (null, null, 'de-de') ||
+      ('de', 'DE', 'de-de') => true,
+      ('en', 'US', null) ||
+      (null, null, 'en-us') ||
+      ('en', 'US', 'en-us') => false,
+      // Ungrouped integers use the same formatting in either locale.
+      (null, null, null) when places == 0 && !grouped => false,
+      _ => throw UnsupportedError('Unsupported ODT table number locale.'),
+    };
+    return (
+      decimalComma: locale,
+      grouped: grouped,
+      integerDigits: integers,
+      decimalPlaces: places,
+      suffix: suffix,
+    );
+  }
+
+  static String? _formulaNumberSuffix(String kind, List<XmlElement> children) {
+    if (kind == 'number-style' && children.length == 1) return '';
+    if (kind == 'percentage-style' && children.length == 2) {
+      final symbol = _numberSuffixText(children.last, 'text');
+      return symbol == '%' || symbol == ' %' ? symbol : null;
+    }
+    if (kind != 'currency-style' ||
+        children.length < 2 ||
+        children.length > 3) {
+      return null;
+    }
+    final symbol = _numberSuffixText(children.last, 'currency-symbol');
+    if (!WordTableOdtFormulas.currencyCodes.containsKey(symbol)) return null;
+    if (children.length == 2) return symbol;
+    return _numberSuffixText(children[1], 'text') == ' ' ? ' $symbol' : null;
+  }
+
+  static String? _numberSuffixText(XmlElement element, String name) {
+    if (element.namespaceUri != _number ||
+        element.localName != name ||
+        element.childElements.isNotEmpty) {
+      return null;
+    }
+    _checkAttributes(element, const {});
+    return element.text;
+  }
 
   /// Returns default and named ancestor definitions, in inheritance order.
   /// The immutable list refers to the caller's already bounded input DOM.
@@ -588,6 +773,19 @@ final class OdtReaderStyles {
     }
     final keep = take(_fo, 'keep-together');
     if (keep != null) result.keepTogether = _autoAlways(keep);
+    final widows = take(_fo, 'widows');
+    final orphans = take(_fo, 'orphans');
+    if (widows != null || orphans != null) {
+      final top = int.tryParse(widows ?? '2');
+      final bottom = int.tryParse(orphans ?? '2');
+      if (top == null || top < 0 || bottom == null || bottom < 0) {
+        throw const FormatException('Invalid ODT widow or orphan count.');
+      }
+      if (top > 2 || bottom > 2 || (top == 2) != (bottom == 2)) {
+        throw UnsupportedError('ODT widow and orphan counts: $top, $bottom.');
+      }
+      result.widowControl = top == 2;
+    }
     final next = take(_fo, 'keep-with-next');
     if (next != null && next != 'auto') {
       throw UnsupportedError('ODT keep-with-next.');
@@ -744,15 +942,12 @@ final class OdtReaderStyles {
     }
   }
 
-  /// Qualifies a native bibliography's section wrapper before flattening it.
-  ///
-  /// LibreOffice assigns even an ordinary Zotero TextSection an automatic
-  /// section style. Only effective properties with no nested-region layout or
-  /// protection effect are admitted. Page geometry is not a substitute for
-  /// section-local margins, columns, background or note configuration.
-  void validateBibliographySection(String? styleName) {
+  ({XmlElement? columns, bool? balance}) _sectionColumnsProperties(
+    String? styleName, {
+    required bool bibliography,
+  }) {
     if (styleName != null && styleName.isEmpty) {
-      throw const FormatException('Empty ODT bibliography section style.');
+      throw const FormatException('Empty ODT section style.');
     }
     final values = <String, String>{};
     XmlElement? columns;
@@ -765,9 +960,7 @@ final class OdtReaderStyles {
       _mergeProperties(values, properties);
       for (final child in properties.childElements) {
         if (child.namespaceUri != _style || child.localName != 'columns') {
-          throw UnsupportedError(
-            'Unsupported ODT bibliography section content.',
-          );
+          throw UnsupportedError('Unsupported ODT section content.');
         }
       }
       final ownColumns = _singleChild(properties, _style, 'columns');
@@ -779,26 +972,159 @@ final class OdtReaderStyles {
       if (value != null && _boolean(value)) {
         // ODF 1.3 20.265: editable means EditInReadonly, not IsProtected.
         // Neither an editing exception nor actual protection is represented.
-        throw UnsupportedError(
-          'Active ODT bibliography section setting: $name',
-        );
+        throw UnsupportedError('Active ODT section setting: $name');
       }
     }
     for (final name in ['margin-left', 'margin-right']) {
       final value = take(_fo, name);
       if (value != null && lengthPoints(value, allowNegative: true) != 0) {
-        throw UnsupportedError(
-          'ODT bibliography section margins are not supported.',
-        );
+        throw UnsupportedError('ODT section margins are not supported.');
       }
     }
     final background = take(_fo, 'background-color');
     if (background != null && background != 'transparent') {
-      throw UnsupportedError(
-        'ODT bibliography section backgrounds are not supported.',
-      );
+      throw UnsupportedError('ODT section backgrounds are not supported.');
     }
-    _requireEmpty(values, 'bibliography section');
+    bool? balance;
+    if (!bibliography) {
+      final fillSequentially = take(
+        odfTextNamespace,
+        'dont-balance-text-columns',
+      );
+      balance = fillSequentially == null || !_boolean(fillSequentially);
+      final writingMode = take(_style, 'writing-mode');
+      if (writingMode != null &&
+          !{'lr-tb', 'lr', 'page'}.contains(writingMode)) {
+        throw UnsupportedError('Unsupported ODT section column direction.');
+      }
+    }
+    _requireEmpty(values, 'section');
+    return (columns: columns, balance: balance);
+  }
+
+  /// Resolves column geometry for an ordinary, unprotected body section.
+  OdtSectionColumns sectionColumns(String? styleName) {
+    final (:columns, :balance) = _sectionColumnsProperties(
+      styleName,
+      bibliography: false,
+    );
+    if (columns == null) {
+      throw UnsupportedError('ODT text section has no column layout.');
+    }
+    final layout = _parseColumns(columns, balance: balance);
+    if (layout.count < 2) {
+      throw UnsupportedError('ODT text sections require multiple columns.');
+    }
+    return layout;
+  }
+
+  static OdtSectionColumns _parseColumns(XmlElement columns, {bool? balance}) {
+    _checkAttributes(columns, {
+      _fo: {'column-count', 'column-gap'},
+    });
+    final count = int.tryParse(_attr(columns, _fo, 'column-count') ?? '1');
+    if (count == null || count < 1 || count > 16) {
+      throw const FormatException('Invalid ODT column count.');
+    }
+    final rawGap = _attr(columns, _fo, 'column-gap');
+    final gap = rawGap == null ? 0.0 : lengthPoints(rawGap);
+    final explicit = <WmlTextColumn>[];
+    final separator = _singleChild(columns, _style, 'column-sep');
+    for (final column in columns.childElements) {
+      if (identical(column, separator)) continue;
+      if (explicit.length >= count) {
+        throw const FormatException('ODT column count does not match.');
+      }
+      if (column.namespaceUri != _style ||
+          column.localName != 'column' ||
+          column.childElements.isNotEmpty ||
+          column.text.trim().isNotEmpty) {
+        throw UnsupportedError('Unsupported ODT column content.');
+      }
+      _checkAttributes(column, {
+        _style: {'rel-width'},
+        _fo: {'start-indent', 'end-indent'},
+      });
+      final relative = _attr(column, _style, 'rel-width')?.trim() ?? '';
+      final match = RegExp(r'^([0-9]+)\*$').firstMatch(relative);
+      final width = match == null ? null : int.tryParse(match[1]!);
+      if (width == null || width < 1 || width > 1000000000) {
+        throw const FormatException('Invalid ODT relative column width.');
+      }
+      final start = _attr(column, _fo, 'start-indent');
+      final end = _attr(column, _fo, 'end-indent');
+      explicit.add((
+        relativeWidth: width,
+        startIndent: start == null ? 0 : lengthPoints(start),
+        endIndent: end == null ? 0 : lengthPoints(end),
+      ));
+    }
+    if (explicit.isNotEmpty && explicit.length != count) {
+      throw const FormatException('ODT column count does not match.');
+    }
+    return OdtSectionColumns._(
+      count,
+      gap,
+      explicit,
+      separator == null ? null : _columnSeparator(separator),
+      balance: balance,
+    );
+  }
+
+  static WmlColumnSeparator? _columnSeparator(XmlElement element) {
+    _checkAttributes(element, {
+      _style: {'width', 'height', 'color', 'style', 'vertical-align'},
+    });
+    if (element.childElements.isNotEmpty || element.text.trim().isNotEmpty) {
+      throw UnsupportedError('ODT column separator has content.');
+    }
+    final style = _attr(element, _style, 'style') ?? 'solid';
+    final stroke = WmlColumnSeparatorStroke.values
+        .where((value) => value.odfValue == style)
+        .firstOrNull;
+    if (stroke == null && style != 'none') {
+      throw UnsupportedError('Unsupported ODT column separator stroke.');
+    }
+    final width = lengthPoints(_attr(element, _style, 'width') ?? '0.5pt');
+    final percent = (_attr(element, _style, 'height') ?? '100%').trim();
+    final height = percent.endsWith('%')
+        ? double.tryParse(percent.substring(0, percent.length - 1))
+        : null;
+    if (height == null || !height.isFinite || height < 0 || height > 100) {
+      throw const FormatException('Invalid ODT column separator height.');
+    }
+    final alignment = switch (_attr(element, _style, 'vertical-align')) {
+      null || 'top' => WmlColumnSeparatorAlignment.top,
+      'middle' => WmlColumnSeparatorAlignment.middle,
+      'bottom' => WmlColumnSeparatorAlignment.bottom,
+      _ => throw UnsupportedError(
+        'Unsupported ODT column separator alignment.',
+      ),
+    };
+    final color = _color(_attr(element, _style, 'color') ?? '#000000');
+    return stroke == null || width == 0 || height == 0
+        ? null
+        : (
+            width: width,
+            color: color,
+            heightPercent: height,
+            stroke: stroke,
+            alignment: alignment,
+          );
+  }
+
+  /// Qualifies a native bibliography's section wrapper before flattening it.
+  ///
+  /// LibreOffice assigns even an ordinary Zotero TextSection an automatic
+  /// section style. Only effective properties with no nested-region layout or
+  /// protection effect are admitted. Page geometry is not a substitute for
+  /// section-local margins, columns, background or note configuration.
+  void validateBibliographySection(String? styleName) {
+    final columns = _sectionColumnsProperties(
+      styleName,
+      bibliography: true,
+    ).columns;
+
     if (columns == null) return;
     _checkAttributes(columns, {
       _fo: {'column-count', 'column-gap'},
@@ -878,7 +1204,11 @@ final class OdtReaderStyles {
         candidate.margins.top,
         candidate.margins.bottom,
         candidate.columnCount,
-        candidate.columnSpace,
+        if (candidate.columnCount > 1) ...[
+          candidate.columnSpace,
+          candidate.columnSeparatorStyle,
+          ...candidate.textColumns,
+        ],
         if (hasFootnotes) ...[
           separator?.beforeSpacing,
           separator?.thickness,
@@ -908,6 +1238,10 @@ final class OdtReaderStyles {
       section.margins = resolved.margins;
       section.columnCount = resolved.columnCount;
       section.columnSpace = resolved.columnSpace;
+      section.textColumns = resolved.textColumns;
+      section.columnSep = resolved.columnSep;
+      section.columnSeparatorStyle = resolved.columnSeparatorStyle;
+      section.columnsFromPageStyle = resolved.columnsFromPageStyle;
     }
     // Dormant presets outside the single native geometry retain the existing
     // validation-only behavior. Fully supported uniform presets survive even
@@ -1011,6 +1345,9 @@ final class OdtReaderStyles {
             throw const FormatException('ODT default style has no family.');
           }
           _insert(_defaults, family, definition);
+        } else if (definition.namespaceUri == _number && name != null) {
+          if (_numbers.containsKey(name)) _ambiguousNumbers.add(name);
+          _numbers[name] = definition;
         } else if (definition.namespaceUri == odfTextNamespace &&
             definition.localName == 'list-style') {
           if (name == null) {
@@ -1063,6 +1400,7 @@ final class OdtReaderStyles {
         'parent-style-name',
         'class',
         'auto-update',
+        if (family == 'table-cell') 'data-style-name',
         if (family == 'paragraph') ...{
           'next-style-name',
           'default-outline-level',
@@ -1665,19 +2003,16 @@ final class OdtReaderStyles {
       if (child.namespaceUri != _style || child.localName != 'columns') {
         throw UnsupportedError('Unsupported ODT page-layout content.');
       }
-      _checkAttributes(child, {
-        _fo: {'column-count', 'column-gap'},
-      });
-      if (child.childElements.isNotEmpty) {
-        throw UnsupportedError('Unequal ODT columns.');
+      final columns = _parseColumns(child);
+      result.columnCount = columns.count;
+      final geometry = columns.geometryFor(result.contentWidth);
+      result.columnSpace = geometry.gap;
+      result.textColumns = geometry.columns;
+      if (columns.count > 1) {
+        result.columnsFromPageStyle = true;
+        result.columnSep = columns.separator != null;
+        result.columnSeparatorStyle = columns.separator;
       }
-      final count = int.tryParse(_attr(child, _fo, 'column-count') ?? '1');
-      if (count == null || count < 1 || count > 16) {
-        throw const FormatException('Invalid ODT page column count.');
-      }
-      result.columnCount = count;
-      final gap = _attr(child, _fo, 'column-gap');
-      if (gap != null) result.columnSpace = lengthPoints(gap);
     }
     if (hasFootnotes &&
         separator != null &&

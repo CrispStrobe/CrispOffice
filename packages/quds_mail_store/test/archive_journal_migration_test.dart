@@ -212,6 +212,39 @@ Map<String, List<Map<String, Object?>>> _snapshot(sqlite.Database db) => {
     ],
 };
 
+const _addedTables = {
+  'account_archive_settings',
+  'message_tags',
+  'mail_rules',
+  'account_sender_identities',
+  'account_message_templates',
+  'cached_attachment_search',
+  'account_attachment_ocr',
+  'cached_attachment_ocr',
+  'account_cache_policy',
+  'cached_message_rtf',
+  'folder_offline_policy',
+  'folder_offline_scan',
+  'offline_download_request',
+  'saved_inbox',
+};
+
+Map<String, List<Map<String, Object?>>> _releasedSnapshot(sqlite.Database db) {
+  final snapshot = _snapshot(db);
+  for (final table in _addedTables) {
+    expect(snapshot.remove(table), isEmpty, reason: 'New table $table');
+  }
+  return snapshot;
+}
+
+Iterable<Map<String, Object?>> _releasedSchema(sqlite.Database db) =>
+    _schema(db).where(
+      (row) =>
+          !_addedTables.contains(row['tbl_name']) &&
+          row['name'] != 'expire_cached_attachment_ocr' &&
+          row['name'] != 'sqlite_sequence',
+    );
+
 List<Map<String, Object?>> _schema(sqlite.Database db) => [
   for (final row in db.select(
     'SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name',
@@ -332,26 +365,8 @@ void main() {
         final after = sqlite.sqlite3.open(file.path);
         try {
           expect(after.userVersion, 22);
-          expect(
-            _schema(after).where(
-              (row) =>
-                  row['tbl_name'] != 'account_archive_settings' &&
-                  row['tbl_name'] != 'message_tags' &&
-                  row['tbl_name'] != 'mail_rules' &&
-                  row['tbl_name'] != 'account_sender_identities' &&
-                  row['tbl_name'] != 'account_message_templates',
-            ),
-            beforeSchema,
-          );
-          expect(
-            _snapshot(after)
-              ..remove('account_archive_settings')
-              ..remove('message_tags')
-              ..remove('mail_rules')
-              ..remove('account_sender_identities')
-              ..remove('account_message_templates'),
-            before,
-          );
+          expect(_releasedSchema(after), beforeSchema);
+          expect(_releasedSnapshot(after), before);
           expect(
             after.select('SELECT * FROM account_archive_settings'),
             isEmpty,
@@ -424,26 +439,8 @@ void main() {
           final migrated = sqlite.sqlite3.open(file.path);
           try {
             expect(migrated.userVersion, 22);
-            expect(
-              _snapshot(migrated)
-                ..remove('account_archive_settings')
-                ..remove('message_tags')
-                ..remove('mail_rules')
-                ..remove('account_sender_identities')
-                ..remove('account_message_templates'),
-              before,
-            );
-            expect(
-              _schema(migrated).where(
-                (row) =>
-                    row['tbl_name'] != 'account_archive_settings' &&
-                    row['tbl_name'] != 'message_tags' &&
-                    row['tbl_name'] != 'mail_rules' &&
-                    row['tbl_name'] != 'account_sender_identities' &&
-                    row['tbl_name'] != 'account_message_templates',
-              ),
-              schema,
-            );
+            expect(_releasedSnapshot(migrated), before);
+            expect(_releasedSchema(migrated), schema);
             expect(migrated.select('PRAGMA foreign_key_check'), isEmpty);
           } finally {
             migrated.close();

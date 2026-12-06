@@ -216,7 +216,7 @@ void main() {
     await _tap(tester, _key('use-template'));
     await _tap(tester, find.text('Empty body').last);
     await _tap(tester, _key('template-replace-confirm'));
-    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(seconds: 20));
     await _pump(tester);
     expect(saves.last.body, isEmpty);
     expect(saves.last.to, isEmpty);
@@ -343,7 +343,7 @@ void main() {
       await _tap(tester, _key('use-template'));
       await _tap(tester, find.text('Weekly update').last);
       await _tap(tester, _key('template-replace-confirm'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 20));
       await _pump(tester);
       expect(saved.last.to, _template.to);
       expect(saved.last.cc, _template.cc);

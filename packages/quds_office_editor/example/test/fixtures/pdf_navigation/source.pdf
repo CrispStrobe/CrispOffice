@@ -1,0 +1,122 @@
+%PDF-1.7
+%ÐÔÅØ
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Outlines 11 0 R /Names << /Dests 17 0 R >> /PageLabels 18 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 4 /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /Contents 8 0 R /Annots [20 0 R 21 0 R] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /CropBox [20 30 570 700] /Rotate 90 /Contents 9 0 R >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /Contents 10 0 R >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /Contents 22 0 R >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+8 0 obj
+<< /Length 324 >>
+stream
+BT /F1 25 Tf 1 0 0 1 44 730 Tm (CrispOffice PDF navigation fixture) Tj ET
+BT /F1 17 Tf 1 0 0 1 44 690 Tm (Page i - cover) Tj ET
+0.88 0.94 1 rg 44 625 270 28 re f 44 560 270 28 re f
+0 0.24 0.58 rg
+BT /F1 17 Tf 1 0 0 1 50 633 Tm (Jump to named rotated section) Tj ET
+BT /F1 17 Tf 1 0 0 1 50 568 Tm (Fit marked rectangle) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Length 286 >>
+stream
+BT /F1 17 Tf 1 0 0 1 44 668 Tm (Page ii - cropped and rotated) Tj ET
+0.89 0.96 0.89 rg 62 420 258 112 re f
+0 0.25 0 rg
+BT /F1 17 Tf 1 0 0 1 72 507 Tm (Named destination starts here) Tj ET
+0.2 0.38 0.6 RG 2 w 82 440 190 44 re S
+BT /F1 17 Tf 1 0 0 1 90 456 Tm (Fit rectangle target) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Length 135 >>
+stream
+BT /F1 25 Tf 1 0 0 1 44 730 Tm (Page Section-1) Tj ET
+BT /F1 17 Tf 1 0 0 1 44 690 Tm (Go To by physical page 3 selects this page) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Outlines /First 12 0 R /Last 16 0 R /Count 2 >>
+endobj
+12 0 obj
+<< /Title (Contents) /Parent 11 0 R /First 13 0 R /Last 15 0 R /Next 16 0 R /Count -3 >>
+endobj
+13 0 obj
+<< /Title (Named section) /Parent 12 0 R /Dest (Named section) /Next 14 0 R >>
+endobj
+14 0 obj
+<< /Title (Fit rectangle) /Parent 12 0 R /Prev 13 0 R /Dest (Fit region) /Next 15 0 R >>
+endobj
+15 0 obj
+<< /Title (Final page) /Parent 12 0 R /Prev 14 0 R /Dest (Fit final page) >>
+endobj
+16 0 obj
+<< /Title (Back to cover) /Parent 11 0 R /Prev 12 0 R /Dest [3 0 R /Fit] >>
+endobj
+17 0 obj
+<< /Names [(Fit final page) [6 0 R /Fit] (Fit region) [4 0 R /FitR 80 436 278 488] (Named section) << /D [4 0 R /XYZ 72 510 1.5] >>] >>
+endobj
+18 0 obj
+<< /Kids [19 0 R] >>
+endobj
+19 0 obj
+<< /Limits [0 3] /Nums [0 << /S /r >> 2 << /P (Section-) /S /D >> 3 << /P (3) >>] >>
+endobj
+20 0 obj
+<< /Type /Annot /Subtype /Link /Rect [44 625 314 653] /Border [0 0 0] /Dest (Named section) >>
+endobj
+21 0 obj
+<< /Type /Annot /Subtype /Link /Rect [44 560 314 588] /Border [0 0 0] /A << /S /GoTo /D (Fit region) >> >>
+endobj
+22 0 obj
+<< /Length 132 >>
+stream
+BT /F1 25 Tf 1 0 0 1 44 730 Tm (Page 3 - final page) Tj ET
+BT /F1 17 Tf 1 0 0 1 44 690 Tm (Go To by label 3 selects this page) Tj ET
+endstream
+endobj
+xref
+0 23
+0000000000 65535 f 
+0000000015 00000 n 
+0000000127 00000 n 
+0000000265 00000 n 
+0000000352 00000 n 
+0000000451 00000 n 
+0000000515 00000 n 
+0000000579 00000 n 
+0000000649 00000 n 
+0000001024 00000 n 
+0000001361 00000 n 
+0000001548 00000 n 
+0000001622 00000 n 
+0000001727 00000 n 
+0000001822 00000 n 
+0000001927 00000 n 
+0000002020 00000 n 
+0000002112 00000 n 
+0000002264 00000 n 
+0000002301 00000 n 
+0000002402 00000 n 
+0000002513 00000 n 
+0000002636 00000 n 
+trailer
+<< /Size 23 /Root 1 0 R >>
+startxref
+2820
+%%EOF

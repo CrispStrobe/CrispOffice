@@ -16,6 +16,20 @@ Studio opts into `MailMessageView(richHtml: true)`. The reader then uses a
 bounded Flutter HTML renderer for the admitted HTML body. The existing text
 projection and source views remain available through **Show plain text**.
 
+Standalone `text/rtf` and `application/rtf` body parts can supply formatted mail
+and a plain-text fallback. Existing HTML takes precedence, and a supplied
+plain-text alternative remains the source for quotes. The projection preserves
+basic text and paragraph styles. Standard RTF tables use the same inert grid
+renderer as HTML mail. Rows can supply their dimensions before or after their
+cells or inherit them from the previous row. The reader uses authored column
+widths as layout hints within the reading pane and preserves header cells,
+cell alignment, solid fills and supported cell borders. It builds a common grid
+from cell boundaries across rows and preserves horizontal and vertical merges.
+Nested tables, inconsistent merge continuations and grids with more than 64
+columns fall back to a text projection with cell and row separators.
+Images and embedded objects are ignored. Unsupported or oversized RTF remains
+available as an attachment, and the original message bytes are preserved.
+
 The rich view is not a browser and has no network port:
 
 - scripts, stylesheets with external resources, forms, frames, objects, SVG,
@@ -45,18 +59,28 @@ Safe `<style>` blocks are retained when they contain no external resource.
 
 ## Interaction
 
-- Links call the same host approval path as the text reader.
+- Web links in connected mail, saved mail and cached readers go through Studio's
+  offline link checker. For a mismatched anchor, the warning shows the displayed
+  hostname and the destination hostname. Cancel leaves the link unopened.
+  Open anyway passes the checked URI to the system browser. The checker uses
+  local rules and datasets available under Downloads → Link-safety data.
+  Mailto links use the system mail handler. Recognized plain-text addresses
+  retain the original text for selection and copying.
 - Inline CID images render from validated static PNG/JPEG bytes.
-- Explicitly loaded remote images appear inline through the existing
-  `data-mail-remote` key; before that they show a clickable **Load external
-  image** placeholder. The same load action remains available from the reader
-  actions.
+- Explicitly loaded remote images appear at the original image position.
+  A failed placeholder shows a bounded reason and offers to retry that image.
+  Moving to plain text cancels the formatted view’s outstanding load.
+  Use **Load external image** for that URL or **Load all external images**
+  for the remaining URLs in the open message. Inline images stay alongside
+  text, and pixel dimensions, percentage width limits and centered blocks
+  preserve aspect ratio within the available width.
 - Tables are forced to the available reader width with safe auto layout so
   fixed-width transactional-mail tables cannot collapse into letter-wide
   columns.
-- Rich mode uses Flutter `SelectionArea` for copying; the text mode keeps the
-  explicit find, select-all and copy controls. Find is intentionally not
-  highlighted over the rich layout.
+- The rich selection region owns the reader viewport so dragging at an edge
+  scrolls and extends the selection. Plain text supports the same mouse
+  interaction and keeps the existing find, select-all and copy controls.
+  Both views support Shift-click. Find highlights are available in plain text.
 
 ## Verification
 

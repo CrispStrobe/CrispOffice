@@ -17,8 +17,8 @@ operator names are the same in every language.
 
 | Query | Meaning |
 | --- | --- |
-| `quarterly report` | Both terms occur somewhere in the subject or sender |
-| `"quarterly report"` | The complete phrase occurs in the subject or sender |
+| `quarterly report` | Both terms occur in the subject, From, To or Cc |
+| `"quarterly report"` | The complete phrase occurs in one of the subject, From, To or Cc fields |
 | `from:alice subject:"quarterly report"` | Sender contains Alice and subject contains the phrase |
 | `to:team@example.test cc:reviewer` | Visible To and Cc header groups contain those values |
 | `recipient:alice@example.test` | The value occurs in public To or Cc headers |
@@ -79,6 +79,12 @@ callbacks cannot activate hidden rows, invalid-query results or a later scope
 with overlapping row IDs; disposed callbacks are ignored. Only an explicit
 valid row activation opens a body. Help preserves the originating language
 direction and text scale, including narrow Arabic layouts.
+
+On connected Exchange accounts, pressing Enter or selecting **Search on
+server** runs the typed phrase against the selected folder's Exchange index.
+This searches the subject, body, From, To and Cc, including older mail beyond
+the loaded page. The loaded filter remains immediate. **Indexed search** checks
+retained headers and the full text of bodies saved on this device.
 
 ## Implementation
 

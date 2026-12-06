@@ -28,6 +28,94 @@ void main() {
   });
   tearDown(() async => directory.delete(recursive: true));
 
+  test(
+    'existing-only Inbox reads preserve the role and cursor across owners',
+    () async {
+      final missing = await openNativeMailStore(
+        appDirectory: directory,
+        profile: profile,
+        existingOnly: true,
+      );
+      expect(_code(missing), MailProblemCode.unavailable);
+      expect(await directory.list().isEmpty, isTrue);
+      final first = _value(
+        await openNativeMailStore(appDirectory: directory, profile: profile),
+      );
+      final account = MailAccountId('profile-account', profile: profile);
+      final inbox = MailMailboxId('opaque-inbox', account: account);
+      final other = MailMailboxId('archive', account: account);
+      final session = MailAccountSession(account);
+      final MailSavedFolderHeaderCursor cursor;
+      try {
+        _value(
+          await first.createAccount(
+            MailStoreAccount(
+              id: account,
+              provider: MailProviderKind.ews,
+              displayName: 'Work',
+            ),
+          ),
+        );
+        MailHeaderRecord record(String id) => MailHeaderRecord(
+          id: MailMessageId(id),
+          remote: MailOpaqueIdentity(
+            account: account,
+            provider: MailProviderKind.ews,
+            value: id,
+          ),
+          envelope: MailEnvelope(subject: id),
+        );
+        _value(
+          await first.saveMailboxView(
+            MailMailbox(id: inbox, displayName: 'Localized', isInbox: true),
+            [record('a'), record('b')],
+            expectedRevision: null,
+            hasMore: false,
+            lease: session.begin(),
+          ),
+        );
+        _value(
+          await first.saveMailboxView(
+            MailMailbox(id: other, displayName: 'Inbox'),
+            [record('archived')],
+            expectedRevision: null,
+            hasMore: false,
+            lease: session.begin(),
+          ),
+        );
+        final page = _value(
+          await first.listSavedFolderHeaders(inbox, limit: 1),
+        );
+        expect(page.headers.single.id.value, 'a');
+        cursor = page.next!;
+      } finally {
+        session.dispose();
+        await first.close();
+      }
+      final reopened = _value(
+        await openNativeMailStore(
+          appDirectory: directory,
+          profile: profile,
+          existingOnly: true,
+        ),
+      );
+      try {
+        expect(_value(await reopened.savedInbox(account)), inbox);
+        final page = _value(
+          await reopened.listSavedFolderHeaders(inbox, cursor: cursor),
+        );
+        expect(page.headers.single.id.value, 'b');
+        expect(page.next, isNull);
+        expect(
+          _code(await reopened.listSavedFolderHeaders(other, cursor: cursor)),
+          MailProblemCode.conflict,
+        );
+      } finally {
+        await reopened.close();
+      }
+    },
+  );
+
   test('native committed accounts survive close and reopen', () async {
     final first = _value(
       await openNativeMailStore(appDirectory: directory, profile: profile),

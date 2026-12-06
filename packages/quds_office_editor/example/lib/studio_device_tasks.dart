@@ -43,6 +43,7 @@ Future<void> createStudioFollowUpTask(
   required String title,
   String? notes,
   TaskDateValue? due,
+  StudioLanguage language = StudioLanguage.en,
   Future<Database> Function() openDatabase = openStudioTasksDatabase,
 }) async {
   final draft = TaskFields(
@@ -52,7 +53,12 @@ Future<void> createStudioFollowUpTask(
   );
   final fields = await showDialog<TaskFields>(
     context: context,
-    builder: (_) => StudioTaskFieldsDialog(draft: draft),
+    builder: (_) => Directionality(
+      textDirection: language == StudioLanguage.ar
+          ? TextDirection.rtl
+          : TextDirection.ltr,
+      child: StudioTaskFieldsDialog(draft: draft, language: language),
+    ),
   );
   if (fields == null || !context.mounted) return;
 
@@ -70,13 +76,19 @@ Future<void> createStudioFollowUpTask(
 
   if (saved) studioDeviceTaskChanges.value++;
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          saved ? 'Task saved on this device.' : 'Could not save the task.',
-        ),
-      ),
-    );
+    final message = switch (language) {
+      StudioLanguage.en =>
+        saved ? 'Task saved on this device.' : 'Could not save the task.',
+      StudioLanguage.de =>
+        saved
+            ? 'Aufgabe auf diesem Gerät gespeichert.'
+            : 'Die Aufgabe konnte nicht gespeichert werden.',
+      StudioLanguage.ar =>
+        saved ? 'تم حفظ المهمة على هذا الجهاز.' : 'تعذر حفظ المهمة.',
+    };
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -93,7 +105,9 @@ final class StudioMailFollowUpButton extends StatelessWidget {
   final Iterable<String> senders;
 
   @override
-  Widget build(BuildContext context) => IconButton(
+  Widget build(BuildContext context) => button(context);
+
+  IconButton button(BuildContext context) => IconButton(
     tooltip: strings.mailFollowUpTask,
     icon: const Icon(Icons.add_task_outlined),
     onPressed: subject == null

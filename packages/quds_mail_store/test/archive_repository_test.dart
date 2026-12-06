@@ -9,6 +9,8 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show PdfCanvas, PdfDocument, PdfPage;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
@@ -264,6 +266,33 @@ void main() {
     expect(await find('acontent:hiddenattachmentneedle'), isEmpty);
     expect(saved.entry.attachmentTextIndexed, 0);
     expect(saved.entry.attachmentTextSkipped, 1);
+  });
+
+  test('PDF attachment text respects archive opt-in', () async {
+    final canvas = PdfCanvas(612, 792)
+      ..showLatin(
+        x: 20,
+        y: 30,
+        fontSize: 12,
+        text: 'Warehouse reconciliation',
+        color: '000000',
+      )
+      ..endText();
+    final pdf = PdfDocument()
+      ..addPage(PdfPage(width: 612, height: 792, content: canvas.toStream()));
+    final pdfPart = MailAttachment(
+      partPath: '2',
+      displayName: 'warehouse.pdf',
+      mediaType: 'application/pdf',
+      content: MailBytes(pdf.save()),
+    );
+    final indexed = message('pdf indexed', attachments: [pdfPart]);
+    final unindexed = message('pdf names only', attachments: [pdfPart]);
+    final saved = await add(indexed, text: true);
+    await add(unindexed);
+    expect(saved.entry.attachmentTextIndexed, 1);
+    expect(await find('acontent:reconciliation'), [saved.entry.id]);
+    expect(await find('attachment:warehouse'), hasLength(2));
   });
 
   for (final type in [

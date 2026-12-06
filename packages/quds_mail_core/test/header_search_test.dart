@@ -100,11 +100,11 @@ void main() {
       },
     );
 
-    test('unqualified terms search only subject and sender', () {
+    test('unqualified terms search subject, sender and visible recipients', () {
       expect(_matches('quarterly'), isTrue);
       expect(_matches('example.test'), isTrue);
-      expect(_matches('review'), isFalse);
-      expect(_matches('finance'), isFalse);
+      expect(_matches('review'), isTrue);
+      expect(_matches('finance'), isTrue);
       expect(_matches('not-present'), isFalse);
     });
 
@@ -319,7 +319,7 @@ void main() {
     });
 
     test('unknown fields cannot become silent literal searches', () {
-      for (final field in ['bcc', 'has', 'attachment', 'sender', 'wat']) {
+      for (final field in ['bcc', 'has', 'sender', 'wat']) {
         expect(
           () => MailHeaderSearchQuery.parse('$field:value'),
           throwsA(_error(MailHeaderSearchError.unknownField, offset: 0)),

@@ -91,6 +91,50 @@ class StudioMailReaderLabels extends MailReaderLabels {
   String get loadExternalImage =>
       _t('Load external image', 'Externes Bild laden', 'تحميل الصورة الخارجية');
   @override
+  String get retryExternalImage => _t(
+    'Retry external image',
+    'Externes Bild erneut laden',
+    'إعادة تحميل الصورة الخارجية',
+  );
+
+  @override
+  String externalImageFailure(MailRemoteImageFailure failure) =>
+      switch (failure) {
+        MailRemoteImageFailure.unavailable => _t(
+          'Image unavailable',
+          'Bild nicht verfügbar',
+          'الصورة غير متاحة',
+        ),
+        MailRemoteImageFailure.timedOut => _t(
+          'Image request timed out',
+          'Zeitlimit beim Laden des Bildes erreicht',
+          'انتهت مهلة تحميل الصورة',
+        ),
+        MailRemoteImageFailure.unsupported => _t(
+          'Unsupported or damaged image',
+          'Nicht unterstütztes oder beschädigtes Bild',
+          'الصورة غير مدعومة أو تالفة',
+        ),
+        MailRemoteImageFailure.limitExceeded => _t(
+          'Image exceeds the reader limits',
+          'Bild überschreitet die Anzeigegrenzen',
+          'تتجاوز الصورة حدود العرض',
+        ),
+        MailRemoteImageFailure.redirectBlocked => _t(
+          'Image redirect blocked',
+          'Bildweiterleitung blockiert',
+          'تم حظر إعادة توجيه الصورة',
+        ),
+      };
+
+  @override
+  String get loadAllExternalImages => _t(
+    'Load all external images',
+    'Alle externen Bilder laden',
+    'تحميل كل الصور الخارجية',
+  );
+
+  @override
   String get loadingExternalImages =>
       _t('Loading images…', 'Bilder werden geladen…', 'جارٍ تحميل الصور…');
   @override
@@ -177,6 +221,22 @@ class StudioMailReaderLabels extends MailReaderLabels {
   };
 
   @override
+  String get linkDenied => _t(
+    'This link is blocked.',
+    'Dieser Link ist gesperrt.',
+    'هذا الرابط محظور.',
+  );
+  @override
+  String get linkOpenFailed => _t(
+    'Could not open this link.',
+    'Dieser Link konnte nicht geöffnet werden.',
+    'تعذّر فتح هذا الرابط.',
+  );
+  @override
+  String openLink(String target) =>
+      _t('Open link: $target', 'Link öffnen: $target', 'فتح الرابط: $target');
+
+  @override
   String get displayUnavailable => _t(
     'Message display unavailable',
     'Nachricht kann nicht angezeigt werden',
@@ -206,11 +266,25 @@ class StudioMailReaderLabels extends MailReaderLabels {
   String get copyHeaders =>
       _t('Copy headers', 'Kopfzeilen kopieren', 'نسخ الرؤوس');
   @override
+  String get copyAddress =>
+      _t('Copy address', 'Adresse kopieren', 'نسخ العنوان');
+
+  @override
+  String get copyAllAddresses => _t('Copy all', 'Alle kopieren', 'نسخ الكل');
+
+  @override
   String get headersUnavailable => _t(
     'Raw headers are unavailable for this message.',
     'Die Rohkopfzeilen dieser Nachricht sind nicht verfügbar.',
     'الرؤوس الخام غير متاحة لهذه الرسالة.',
   );
+  @override
+  String get messageFormat =>
+      _t('Message format', 'Nachrichtenformat', 'تنسيق الرسالة');
+
+  @override
+  String get plainTextFormat => _t('Plain text', 'Klartext', 'نص عادي');
+
   @override
   String get showPlainText =>
       _t('Show plain text', 'Als Text anzeigen', 'عرض النص العادي');
@@ -244,6 +318,31 @@ class StudioMailReaderLabels extends MailReaderLabels {
   @override
   String get nextMatch =>
       _t('Next match (F3)', 'Nächster Treffer (F3)', 'النتيجة التالية (F3)');
+  @override
+  String get openAttachment =>
+      _t('Open attachment', 'Anhang öffnen', 'فتح المرفق');
+
+  @override
+  String attachmentSaveResult(int saved, int total) => _t(
+    '$saved of $total attachments saved.',
+    '$saved von $total Anhängen gespeichert.',
+    'تم حفظ $saved من $total من المرفقات.',
+  );
+
+  @override
+  String get attachmentOpenFailed => _t(
+    'The attachment could not be opened.',
+    'Der Anhang konnte nicht geöffnet werden.',
+    'تعذر فتح المرفق.',
+  );
+
+  @override
+  String get saveAttachment =>
+      _t('Save attachment', 'Anhang speichern', 'حفظ المرفق');
+
+  @override
+  String get saveAllAttachments => _t('Save all', 'Alle speichern', 'حفظ الكل');
+
   @override
   String get openReadOnly =>
       _t('Open read only', 'Schreibgeschützt öffnen', 'فتح للقراءة فقط');

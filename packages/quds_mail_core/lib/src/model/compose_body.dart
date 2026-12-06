@@ -1,3 +1,6 @@
+/// User-selected delivery format. Plain text keeps its Unicode content.
+enum MailComposeFormat { plain, rtf, html }
+
 /// Alignment supported by the bounded Mail authoring format.
 enum MailComposeAlignment { left, center, right, justify }
 
@@ -12,9 +15,16 @@ final class MailComposeRun {
     bool strike = false,
     String? link,
     bool? linkBlue,
+    int? colorRgb,
+    int? fontSizeHalfPoints,
   }) {
     _textBytes(text, limit: MailComposeBody.maxPlainTextBytes);
     if (link != null && !isSupportedLink(link)) _invalid();
+    if (colorRgb != null && (colorRgb < 0 || colorRgb > 0xffffff)) _invalid();
+    if (fontSizeHalfPoints != null &&
+        (fontSizeHalfPoints < minFontSize || fontSizeHalfPoints > maxFontSize)) {
+      _invalid();
+    }
     return MailComposeRun._(
       text,
       bold,
@@ -22,7 +32,8 @@ final class MailComposeRun {
       underline,
       strike,
       link,
-      linkBlue ?? (link != null),
+      colorRgb ?? ((linkBlue ?? (link != null)) ? linkBlueRgb : null),
+      fontSizeHalfPoints,
     );
   }
 
@@ -33,7 +44,8 @@ final class MailComposeRun {
     this.underline,
     this.strike,
     this.link,
-    this.linkBlue,
+    this.colorRgb,
+    this.fontSizeHalfPoints,
   );
 
   final String text;
@@ -43,10 +55,15 @@ final class MailComposeRun {
   final bool strike;
   final String? link;
 
-  /// The editor's one fixed hyperlink blue, including inherited unlinked text
-  /// after Enter. This is not an arbitrary color or style admission surface.
-  /// Links default to blue; an explicit false retains authored ordinary color.
-  final bool linkBlue;
+  /// An optional authored opaque sRGB foreground.
+  final int? colorRgb;
+  final int? fontSizeHalfPoints;
+
+  static const minFontSize = 16;
+  static const maxFontSize = 144;
+
+  /// Whether this span has the traditional Word hyperlink color.
+  bool get linkBlue => colorRgb == linkBlueRgb;
 
   static const linkBlueRgb = 0x0563c1;
 
@@ -62,8 +79,9 @@ final class MailComposeRun {
       for (var i = 0; i < value.length; i++) {
         if (value.codeUnitAt(i) != 0x25) continue;
         if (i + 2 >= value.length ||
-            !RegExp(r'^[0-9a-fA-F]{2}$')
-                .hasMatch(value.substring(i + 1, i + 3))) {
+            !RegExp(
+              r'^[0-9a-fA-F]{2}$',
+            ).hasMatch(value.substring(i + 1, i + 3))) {
           return false;
         }
         i += 2;
@@ -100,7 +118,13 @@ final class MailComposeRun {
   }
 
   bool get hasFormatting =>
-      bold || italic || underline || strike || link != null || linkBlue;
+      bold ||
+      italic ||
+      underline ||
+      strike ||
+      link != null ||
+      colorRgb != null ||
+      fontSizeHalfPoints != null;
 
   bool _sameFormat(MailComposeRun other) =>
       bold == other.bold &&
@@ -108,10 +132,19 @@ final class MailComposeRun {
       underline == other.underline &&
       strike == other.strike &&
       link == other.link &&
-      linkBlue == other.linkBlue;
+      colorRgb == other.colorRgb &&
+      fontSizeHalfPoints == other.fontSizeHalfPoints;
 
-  MailComposeRun _withText(String value) =>
-      MailComposeRun._(value, bold, italic, underline, strike, link, linkBlue);
+  MailComposeRun _withText(String value) => MailComposeRun._(
+    value,
+    bold,
+    italic,
+    underline,
+    strike,
+    link,
+    colorRgb,
+    fontSizeHalfPoints,
+  );
 
   @override
   String toString() => 'MailComposeRun(redacted)';
@@ -272,7 +305,10 @@ const _root = '<div data-crispoffice-mail="1">';
 const _paragraphStart = '<p style="margin:0;white-space:pre-wrap;text-align:';
 
 String _style(MailComposeRun run) => <String>[
-  if (run.linkBlue) 'color:#0563C1',
+  if (run.colorRgb case final rgb?)
+    'color:#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}',
+  if (run.fontSizeHalfPoints case final size?)
+    'font-size:${size ~/ 2}${size.isOdd ? '.5' : ''}pt',
   if (run.bold) 'font-weight:bold',
   if (run.italic) 'font-style:italic',
   if (run.underline || run.strike)
@@ -442,7 +478,9 @@ final class _ComposeHtmlReader {
           underline: style.contains('underline'),
           strike: style.contains('line-through'),
           link: link,
-          linkBlue: style.contains('color:#0563C1'),
+          linkBlue: false,
+          colorRgb: _readColor(style),
+          fontSizeHalfPoints: _readFontSize(style),
         );
         if (_style(run) != style) _invalid();
         runs.add(run);
@@ -459,6 +497,23 @@ final class _ComposeHtmlReader {
     if (position != source.length) _invalid();
     return MailComposeBody(paragraphs: paragraphs);
   }
+}
+
+final _canonicalColor = RegExp(r'^color:#([0-9A-F]{6})(?:;|$)');
+
+int? _readColor(String style) {
+  final value = _canonicalColor.firstMatch(style)?.group(1);
+  return value == null ? null : int.parse(value, radix: 16);
+}
+
+final _canonicalFontSize = RegExp(
+  r'(?:^|;)font-size:([0-9]{1,2})(\.5)?pt(?:;|$)',
+);
+
+int? _readFontSize(String style) {
+  final match = _canonicalFontSize.firstMatch(style);
+  if (match == null) return null;
+  return int.parse(match.group(1)!) * 2 + (match.group(2) == null ? 0 : 1);
 }
 
 String _decode(String value) {

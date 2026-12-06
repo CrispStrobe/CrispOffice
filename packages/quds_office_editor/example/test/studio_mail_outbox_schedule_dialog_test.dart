@@ -144,6 +144,7 @@ final class _Fixture {
     Size size = const Size(1200, 950),
     StudioMailOutboxStore? adapter,
     ValueNotifier<StudioMailOutboxStore>? owner,
+    ValueNotifier<bool>? visibility,
   }) async {
     final selection = owner ?? ValueNotifier(adapter ?? store);
     if (owner == null) addTearDown(selection.dispose);
@@ -164,28 +165,41 @@ final class _Fixture {
               onPressed: () => showDialog<void>(
                 context: context,
                 barrierDismissible: false,
-                builder: (_) => ValueListenableBuilder<StudioMailOutboxStore>(
-                  valueListenable: selection,
-                  builder: (context, selected, _) => StudioMailOutboxDialog(
-                    strings: strings,
-                    store: selected,
-                    clock: () => clock.now,
-                    elapsed: () => clock.elapsed,
-                    isCurrent: () => current,
-                    submit: (message, {required attemptId}) async {
-                      submissions++;
-                      expectSync(message.wire.bytes, entry.prepared.wire.bytes);
-                      expectSync(
-                        message.envelope.recipients,
-                        entry.prepared.envelope.recipients,
-                      );
-                      return MailSubmissionResult(
-                        attemptId: attemptId,
-                        outcome: MailSubmissionOutcome.accepted,
-                      );
-                    },
-                  ),
-                ),
+                builder: (_) {
+                  final outbox = ValueListenableBuilder<StudioMailOutboxStore>(
+                    valueListenable: selection,
+                    builder: (context, selected, _) => StudioMailOutboxDialog(
+                      strings: strings,
+                      store: selected,
+                      clock: () => clock.now,
+                      elapsed: () => clock.elapsed,
+                      isCurrent: () => current,
+                      submit: (message, {required attemptId}) async {
+                        submissions++;
+                        expectSync(
+                          message.wire.bytes,
+                          entry.prepared.wire.bytes,
+                        );
+                        expectSync(
+                          message.envelope.recipients,
+                          entry.prepared.envelope.recipients,
+                        );
+                        return MailSubmissionResult(
+                          attemptId: attemptId,
+                          outcome: MailSubmissionOutcome.accepted,
+                        );
+                      },
+                    ),
+                  );
+                  return visibility == null
+                      ? outbox
+                      : ValueListenableBuilder<bool>(
+                          valueListenable: visibility,
+                          child: outbox,
+                          builder: (_, visible, child) =>
+                              TickerMode(enabled: visible, child: child!),
+                        );
+                },
               ),
               child: const Text('Open scheduled Outbox'),
             ),
@@ -265,6 +279,32 @@ void main() {
     expect((await fixture.saved(tester)).attemptNumber, 0);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'hiding an inbox pauses its armed Outbox without replay on return',
+    (tester) async {
+      final fixture = await _fixture(tester);
+      final visible = ValueNotifier(true);
+      addTearDown(visible.dispose);
+      await fixture.show(tester, visibility: visible);
+      await _tap(tester, _action('delay', fixture.entry));
+      final scheduled = await fixture.saved(tester);
+      expect(scheduled.sendNotBefore, isNotNull);
+      visible.value = false;
+      await tester.pump();
+      await fixture.clock.advance(tester, const Duration(minutes: 1));
+      expect(fixture.submissions, 0);
+
+      visible.value = true;
+      await tester.pump();
+      await fixture.clock.advance(tester, const Duration(seconds: 2));
+      expect(fixture.submissions, 0);
+      expect(find.text(_strings.mailSchedulePaused), findsOneWidget);
+      final retained = await fixture.saved(tester);
+      expect(retained.sendNotBefore, scheduled.sendNotBefore);
+      expect(retained.attemptNumber, 0);
+    },
+  );
 
   testWidgets('a due undo-delay entry is submitted exactly once', (
     tester,

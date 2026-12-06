@@ -173,16 +173,101 @@ void main() {
     StudioWindow.fullscreen = false;
   });
 
-  test('Zotero copy names select ODT without changing the source name', () {
-    expect(StudioFiles.zoteroOdtExportName(' Research.docx '), 'Research.odt');
-    expect(StudioFiles.zoteroOdtExportName('Research.DOCM'), 'Research.odt');
-    expect(
-      StudioFiles.zoteroOdtExportName('chapter.revised.odt'),
-      'chapter.revised.odt',
+  test(
+    'ODT copy names use the ODT extension without changing the source name',
+    () {
+      expect(StudioFiles.odtExportName(' Research.docx '), 'Research.odt');
+      expect(StudioFiles.odtExportName('Research.DOCM'), 'Research.odt');
+      expect(
+        StudioFiles.odtExportName('chapter.revised.odt'),
+        'chapter.revised.odt',
+      );
+      expect(StudioFiles.odtExportName('Research'), 'Research.odt');
+      expect(StudioFiles.odtExportName(''), 'Document1.odt');
+    },
+  );
+
+  testWidgets('ordinary ODT export keeps split borders, widths, and spacing', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('odt-border-export-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final copy = File('${directory.path}/table.odt');
+    FilePicker.platform = _Picker()..savePath = '${directory.path}/table';
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          blocks: [
+            WmlTable(
+              grid: [80, 90],
+              properties: WmlTableProps(borders: false, cellSpacingTwips: 100),
+              rows: [
+                WmlTableRow(
+                  cells: [
+                    WmlTableCell(
+                      gridSpan: 2,
+                      vMerge: WmlVMerge.restart,
+                      blocks: [WmlParagraph()],
+                    ),
+                  ],
+                ),
+                WmlTableRow(
+                  cellSpacingTwips: 0,
+                  cells: [
+                    WmlTableCell(
+                      gridSpan: 2,
+                      vMerge: WmlVMerge.cont,
+                      bottomBorderSections: const [
+                        (
+                          start: 0,
+                          end: 1,
+                          border: WmlCellBorder(
+                            style: 'single',
+                            color: 'FF0000',
+                            width: 0.34,
+                          ),
+                        ),
+                        (
+                          start: 1,
+                          end: 2,
+                          border: WmlCellBorder(
+                            style: 'single',
+                            color: '0000FF',
+                            width: 1.07,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
     );
-    expect(StudioFiles.zoteroOdtExportName('Research'), 'Research.odt');
-    expect(StudioFiles.zoteroOdtExportName(''), 'Document1.odt');
-  });
+    final word = await _studio(tester, document: document);
+    final revision = word.contentRevision;
+    _action(tester, 'export-odt').onSelected!();
+    await _waitFor(
+      tester,
+      () => copy.existsSync() && _action(tester, 'save').onSelected != null,
+    );
+    final loaded = WordEditorController();
+    addTearDown(loaded.dispose);
+    await tester.runAsync(() => loaded.loadBytesAsync(copy.readAsBytesSync()));
+    final table = loaded.document.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    expect(table.properties.cellSpacingTwips, 100);
+    expect(table.rows.last.cellSpacingTwips, 0);
+    final strokes = table.rows.last.cells.single.bottomBorderSections;
+    expect(
+      strokes.map((segment) => (segment.border?.color, segment.border?.width)),
+      [('FF0000', 0.34), ('0000FF', 1.07)],
+    );
+    expect(word.contentRevision, revision);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('exports an active Zotero copy and keeps normal save as DOCX', (
     tester,

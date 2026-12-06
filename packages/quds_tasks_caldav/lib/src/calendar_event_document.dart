@@ -9,6 +9,7 @@ final class CalDavEventFields {
     required this.end,
     this.location,
     this.description,
+    this.categories,
   });
 
   factory CalDavEventFields.fromEvent(CalDavEvent event) => CalDavEventFields(
@@ -17,6 +18,7 @@ final class CalDavEventFields {
     end: event.end,
     location: event.location,
     description: event.description,
+    categories: event.categories,
   );
 
   final String title;
@@ -24,6 +26,9 @@ final class CalDavEventFields {
   final CalDavDateValue? end;
   final String? location;
   final String? description;
+
+  /// Null leaves category properties untouched. An empty list clears them.
+  final List<String>? categories;
 
   void _validate() {
     if (title.trim().isEmpty ||
@@ -34,12 +39,27 @@ final class CalDavEventFields {
                 end!.value.compareTo(start.value) <= 0))) {
       throw ArgumentError('Invalid calendar appointment bounds or title.');
     }
+    final values = categories;
+    if (values != null &&
+        (values.length > 32 ||
+            values.any(
+              (value) =>
+                  value.trim().isEmpty ||
+                  value.length > 255 ||
+                  value.contains(RegExp(r'[\x00-\x1f\x7f]')),
+            ))) {
+      throw ArgumentError('Invalid calendar appointment categories.');
+    }
   }
 
   Map<String, String?> _contentLines() => {
     'SUMMARY': 'SUMMARY:${_encodeText(title)}',
     'DTSTART': start.contentLine('DTSTART'),
     'DTEND': end?.contentLine('DTEND'),
+    if (categories case final values?)
+      'CATEGORIES': values.isEmpty
+          ? null
+          : 'CATEGORIES:${values.map(_encodeText).join(',')}',
     'LOCATION': location == null ? null : 'LOCATION:${_encodeText(location!)}',
     'DESCRIPTION': description == null
         ? null
@@ -54,6 +74,7 @@ final class CalDavEventDocument {
     this._lines,
     this._end,
     this._indexes,
+    this._categoryIndexes,
   );
 
   factory CalDavEventDocument.parse(String source) {
@@ -72,6 +93,7 @@ final class CalDavEventDocument {
     }
     final lines = _readLines(source);
     final indexes = <String, int>{};
+    final categoryIndexes = <int>[];
     var depth = 0;
     var end = -1;
     var inEvent = false;
@@ -109,6 +131,10 @@ final class CalDavEventDocument {
               'Resource contains scheduling or duration data.',
             );
           }
+          if (inEvent && depth == 2 && property.name == 'CATEGORIES') {
+            indexes.putIfAbsent('CATEGORIES', () => index);
+            categoryIndexes.add(index);
+          }
           if (inEvent &&
               depth == 2 &&
               const {
@@ -127,13 +153,14 @@ final class CalDavEventDocument {
           }
       }
     }
-    return CalDavEventDocument._(event, lines, end, indexes);
+    return CalDavEventDocument._(event, lines, end, indexes, categoryIndexes);
   }
 
   final CalDavEvent event;
   final List<_Line> _lines;
   final int _end;
   final Map<String, int> _indexes;
+  final List<int> _categoryIndexes;
 
   static String create({
     required String uid,
@@ -170,6 +197,8 @@ final class CalDavEventDocument {
     }
     final replacements = {
       for (final field in changes.entries) ?_indexes[field.key]: field.value,
+      if (changes.containsKey('CATEGORIES'))
+        for (final index in _categoryIndexes.skip(1)) index: null,
     };
     final output = StringBuffer();
     for (var index = 0; index < _lines.length; index++) {

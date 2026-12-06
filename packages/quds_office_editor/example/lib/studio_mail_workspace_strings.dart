@@ -55,11 +55,23 @@ extension StudioMailWorkspaceStrings on StudioStrings {
     ),
     loadMore: ewsLoadMore,
     loading: _text('Loading…', 'Wird geladen…', 'جارٍ التحميل…'),
+    checkingInbox: _text(
+      'Checking for new mail…',
+      'Posteingang wird geprüft…',
+      'جارٍ التحقق من البريد الجديد…',
+    ),
+    fetchingOlder: _text(
+      'Fetching older mail',
+      'Ältere E-Mails werden abgerufen',
+      'جارٍ جلب البريد الأقدم',
+    ),
     loadedScope: _text(
       'Search, filters and sorting apply only to loaded headers in this folder.',
       'Suche, Filter und Sortierung gelten nur für geladene Nachrichtenköpfe dieses Ordners.',
       'ينطبق البحث والترشيح والترتيب على الترويسات المحمّلة في هذا المجلد فقط.',
     ),
+    folderTotal: (total) =>
+        _text('$total in folder', '$total im Ordner', '$total في المجلد'),
     count: (shown, loaded) => _text(
       '$shown shown · $loaded loaded',
       '$shown angezeigt · $loaded geladen',
@@ -73,7 +85,7 @@ extension StudioMailWorkspaceStrings on StudioStrings {
       'البحث في البريد',
     ),
     searchHelpText: _text(
-      'Words match the subject or sender. Separate terms or use AND to '
+      'Words match the subject, From, To or Cc. Separate terms or use AND to '
           'require all. Use OR for alternatives, and NOT or a leading - '
           'to exclude matches. NOT applies before AND, then OR; parentheses '
           'group conditions. Use double quotes for a phrase or literal '
@@ -96,7 +108,7 @@ extension StudioMailWorkspaceStrings on StudioStrings {
           'mail. Use Archive search for collected message content. '
           'Limits: 1,024 characters, 32 terms, 32 explicit operators and '
           '8 nested groups. Wildcards are not supported.',
-      'Wörter suchen im Betreff oder Absender. Leerzeichen oder AND '
+      'Wörter suchen in Betreff, Von, An oder Cc. Leerzeichen oder AND '
           'verlangen alle Bedingungen. OR erlaubt Alternativen; NOT oder '
           'ein vorangestelltes - schließt Treffer aus. NOT gilt vor AND, '
           'danach OR; Klammern gruppieren Bedingungen. Doppelte '
@@ -122,7 +134,7 @@ extension StudioMailWorkspaceStrings on StudioStrings {
           'Inhalte finden Sie mit der Archivsuche. Grenzen: 1.024 Zeichen, '
           '32 Begriffe, 32 ausdrückliche Operatoren und 8 verschachtelte '
           'Gruppen. Platzhalter werden nicht unterstützt.',
-      'تطابق الكلمات الموضوع أو المرسل. تفصل المسافات أو AND بين الشروط '
+      'تطابق الكلمات الموضوع أو المرسل أو المستلمين في إلى ونسخة. تفصل المسافات أو AND بين الشروط '
           'المطلوب تطابقها جميعًا. استخدم OR للبدائل، وNOT أو - في البداية '
           'لاستبعاد التطابقات. تُطبّق NOT قبل AND ثم OR؛ وتجمع الأقواس '
           'الشروط. استخدم علامتي اقتباس مزدوجتين لعبارة أو لاسم عامل '
@@ -168,6 +180,7 @@ extension StudioMailWorkspaceStrings on StudioStrings {
       'Angezeigte auswählen',
       'تحديد المعروضة',
     ),
+    selectShort: _text('Select', 'Auswählen', 'تحديد'),
     clearSelection: _text(
       'Clear selection',
       'Auswahl aufheben',

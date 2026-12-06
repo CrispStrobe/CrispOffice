@@ -221,7 +221,9 @@ final class NativeStudioMailMessageLoader
     mail.MailAccount account, {
     StudioMailProviderFactory? providerFactory,
     MailReadBudget budget = const MailReadBudget(),
-    MailTransportLimits limits = const MailTransportLimits(),
+    MailTransportLimits limits = const MailTransportLimits(
+      boundedSyncDiscovery: true,
+    ),
     MailAccountId? persistentAccount,
   }) {
     final incoming = account.incoming;
@@ -316,11 +318,7 @@ final class NativeStudioMailMessageLoader
     final operation = _MessageOperation();
     _active = operation;
     try {
-      final provider = _providerFactory(
-        configuration: _configuration,
-        credentialStore: _credentials,
-        limits: limits,
-      );
+      final provider = openOfflineProvider();
       return await const MailSyncRunner().run(
         provider: provider,
         repository: repository,
@@ -351,11 +349,7 @@ final class NativeStudioMailMessageLoader
     final operation = _MessageOperation();
     _active = operation;
     try {
-      final provider = _providerFactory(
-        configuration: _configuration,
-        credentialStore: _credentials,
-        limits: limits,
-      );
+      final provider = openOfflineProvider();
       return await MailBodyDownloadRunner(
         provider: provider,
         cache: cache,
@@ -386,15 +380,39 @@ final class NativeStudioMailMessageLoader
     return record;
   }
 
+  /// Creates an independent Inbox probe with the same provider configuration.
+  NativeStudioMailMessageLoader openInboxProbe(mail.MailAccount mailAccount) =>
+      NativeStudioMailMessageLoader(
+        mailAccount,
+        providerFactory: _providerFactory,
+        budget: budget,
+        limits: limits,
+        persistentAccount: account,
+      );
+
+  /// Uses the current account credentials on an independent native reader.
+  MailProvider openOfflineProvider() {
+    if (_session.isDisposed) {
+      throw const StudioMailMessageLoadException(
+        MailProblemCode.staleOperation,
+      );
+    }
+    return _providerFactory(
+      configuration: _configuration,
+      credentialStore: _credentials,
+      limits: limits,
+    );
+  }
+
   Future<MailResult<MailMessage>> fetchForBodyCache(
     MailRemoteIdentity identity,
     MailReadBudget budget,
     MailOperationLease lease,
-  ) => _providerFactory(
-    configuration: _configuration,
-    credentialStore: _credentials,
-    limits: limits,
-  ).fetchMessage(identity, budget: budget, lease: lease);
+  ) => openOfflineProvider().fetchMessage(
+    identity,
+    budget: budget,
+    lease: lease,
+  );
 
   static MailProvider _createProvider({
     required MailImapConfiguration configuration,

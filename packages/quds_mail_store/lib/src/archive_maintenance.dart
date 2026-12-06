@@ -277,7 +277,8 @@ extension MailArchiveMaintenance on SqliteMailArchive {
                 }
                 final enabled =
                     indexAttachmentText ?? row.read<int>('text_enabled') != 0;
-                final projection = _projection(message, enabled);
+                final projection = await _projection(message, enabled);
+                cancellation?.throwIfCancelled();
                 _projectionSize(projection);
                 final hash = SqliteMailArchive._metadataHash(
                   projection.envelope,

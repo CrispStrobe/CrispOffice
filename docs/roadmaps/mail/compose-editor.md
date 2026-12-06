@@ -7,13 +7,20 @@ draft, undo, IME, signature, Quick Text and recovery contracts. The Mail host us
 matching plain/HTML alternatives. Its existing editing behavior is retained:
 
 - the body editor autofocuses when the composer opens;
-- the caret is placed at the end of the existing draft;
+- a new reply or forward opens with the caret above its quote. A reopened
+  draft opens at the end;
 - the caret is visible and retains focus after Enter creates a new paragraph;
 - the body page reflows to the available composer width without replacing the
   controller, input connection, selection or undo history;
 - plain-text reading and quotation normalize CRLF and bare CR to LF while the
   original bytes remain available through Raw Source/export.
 
+
+**View original message** in a new reply or forward opens the source body
+in a read-only dialog. The preview uses the existing bounded HTML renderer
+for tables and embedded images, and keeps remote resources and links inert.
+It uses the original message already in memory. The editor selection and
+the outgoing quote stay intact when the preview closes.
 ## Earlier editor verification — 22 November 2026
 
 - `studio_mail_draft_autosave_test.dart` now checks autofocus, a visible caret,

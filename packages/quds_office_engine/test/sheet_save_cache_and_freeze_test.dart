@@ -105,6 +105,21 @@ void main() {
     expect(edited.getPart(uri)!.readText(), isNot(contains('cm="1"')));
   });
 
+  test('saving retains opaque formula text and its cache', () {
+    final book = SmlWorkbook();
+    const formula = 'TEXTBEFORE(1E+,",")';
+    book.firstSheet.cellA1('A1')
+      ..formula = formula
+      ..value = 37;
+    final saved = SheetSerializer().writeBytes(book, recalculate: false);
+    final reopened = SheetDeserializer()
+        .readBytes(saved)
+        .firstSheet
+        .cellA1('A1');
+    expect(reopened.formula, formula);
+    expect(reopened.value, 37);
+  });
+
   test('cached formula strings round-trip spreadsheet escapes', () {
     const text = 'left\r\nright\u0001_x000D_😀';
     final book = SmlWorkbook();

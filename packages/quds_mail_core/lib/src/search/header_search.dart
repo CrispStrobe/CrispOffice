@@ -14,6 +14,8 @@ final class MailHeaderSearchDocument {
     this.to = '',
     this.cc = '',
     this.body = '',
+    this.attachmentNames = '',
+    this.attachmentText = '',
     this.tags = const [],
     this.date,
     this.isRead,
@@ -25,6 +27,8 @@ final class MailHeaderSearchDocument {
   final String to;
   final String cc;
   final String body;
+  final String attachmentNames;
+  final String attachmentText;
 
   /// Local mail tags. Matching is exact and case-insensitive after the host
   /// supplies normalized display values.
@@ -43,7 +47,7 @@ final class MailHeaderSearchDocument {
 /// their contents and follow an operator directly, as in `NOT(a OR b)`.
 ///
 /// Bare text and quoted phrases match case-insensitive substrings of the
-/// subject or sender. The fields `from`, `subject`, `to` and `cc` restrict that
+/// subject, sender, To or Cc. The fields `from`, `subject`, `to` and `cc` restrict that
 /// match to one header group. Field names are case-insensitive and require an
 /// adjacent value, for example `from:alice subject:"quarterly report"`.
 /// `recipient` matches To or Cc; `participant` matches From, To or Cc.
@@ -69,6 +73,8 @@ final class MailHeaderSearchQuery {
     this._expression,
     this._termCount, {
     required this.searchesBody,
+    required this.searchesAttachments,
+    required this.searchesAttachmentContents,
     required this.searchesTags,
   });
 
@@ -98,6 +104,12 @@ final class MailHeaderSearchQuery {
   /// True when the expression contains a `body:` term. Hosts use this to decide
   /// whether retained body text must be supplied to [matches].
   final bool searchesBody;
+
+  /// An explicit attachment or filename predicate.
+  final bool searchesAttachments;
+
+  /// An explicit predicate that also consults extracted attachment text.
+  final bool searchesAttachmentContents;
 
   /// True when the expression contains a `tag:` term.
   final bool searchesTags;
@@ -152,6 +164,8 @@ enum _TextField {
   recipient,
   participant,
   body,
+  attachment,
+  filename,
   tag,
 }
 
@@ -167,6 +181,8 @@ final class _SearchDocumentView {
   late final String to = source.to.toLowerCase();
   late final String cc = source.cc.toLowerCase();
   late final String body = source.body.toLowerCase();
+  late final String attachmentNames = source.attachmentNames.toLowerCase();
+  late final String attachmentText = source.attachmentText.toLowerCase();
   late final Set<String> tags = {
     for (final tag in source.tags) tag.toLowerCase(),
   };
@@ -196,7 +212,10 @@ final class _TextTerm extends _HeaderSearchTerm {
   @override
   bool matches(_SearchDocumentView document) => switch (field) {
     _TextField.any =>
-      document.subject.contains(value) || document.sender.contains(value),
+      document.subject.contains(value) ||
+          document.sender.contains(value) ||
+          document.to.contains(value) ||
+          document.cc.contains(value),
     _TextField.subject => document.subject.contains(value),
     _TextField.sender => document.sender.contains(value),
     _TextField.to => document.to.contains(value),
@@ -208,6 +227,10 @@ final class _TextTerm extends _HeaderSearchTerm {
           document.to.contains(value) ||
           document.cc.contains(value),
     _TextField.body => document.body.contains(value),
+    _TextField.attachment =>
+      document.attachmentNames.contains(value) ||
+          document.attachmentText.contains(value),
+    _TextField.filename => document.attachmentNames.contains(value),
     _TextField.tag => document.tags.any((tag) => tag.toLowerCase() == value),
   };
 }
@@ -283,6 +306,8 @@ final class _HeaderSearchParser {
   int _termCount = 0;
   int _operatorCount = 0;
   bool _searchesBody = false;
+  bool _searchesAttachments = false;
+  bool _searchesAttachmentContents = false;
   bool _searchesTags = false;
 
   MailHeaderSearchQuery parse() {
@@ -292,6 +317,8 @@ final class _HeaderSearchParser {
         null,
         0,
         searchesBody: false,
+        searchesAttachments: false,
+        searchesAttachmentContents: false,
         searchesTags: false,
       );
     }
@@ -302,6 +329,8 @@ final class _HeaderSearchParser {
       expression,
       _termCount,
       searchesBody: _searchesBody,
+      searchesAttachments: _searchesAttachments,
+      searchesAttachmentContents: _searchesAttachmentContents,
       searchesTags: _searchesTags,
     );
   }
@@ -432,6 +461,8 @@ final class _HeaderSearchParser {
       'recipient',
       'participant',
       'body',
+      'attachment',
+      'filename',
       'tag',
       'is',
       'before',
@@ -466,6 +497,8 @@ final class _HeaderSearchParser {
       'recipient' => _TextTerm(_TextField.recipient, normalized),
       'participant' => _TextTerm(_TextField.participant, normalized),
       'body' => _bodyTerm(normalized),
+      'attachment' => _attachmentTerm(normalized, includeContent: true),
+      'filename' => _attachmentTerm(normalized, includeContent: false),
       'tag' => _tagTerm(normalized),
       'is' => switch (normalized) {
         'read' => const _FlagTerm(read: true, value: true),
@@ -487,6 +520,18 @@ final class _HeaderSearchParser {
   _HeaderSearchTerm _bodyTerm(String value) {
     _searchesBody = true;
     return _TextTerm(_TextField.body, value);
+  }
+
+  _HeaderSearchTerm _attachmentTerm(
+    String value, {
+    required bool includeContent,
+  }) {
+    _searchesAttachments = true;
+    _searchesAttachmentContents |= includeContent;
+    return _TextTerm(
+      includeContent ? _TextField.attachment : _TextField.filename,
+      value,
+    );
   }
 
   _HeaderSearchTerm _tagTerm(String value) {

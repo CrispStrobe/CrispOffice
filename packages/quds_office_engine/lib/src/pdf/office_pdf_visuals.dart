@@ -41,6 +41,9 @@ abstract final class OfficePdfVisuals {
     String Function()? nextImageName,
     ChartTextMeasure? measureChartText,
     PdfChartText? drawChartText,
+    String? axisLocale,
+    ({double x, double y})? worksheetPageOrigin,
+    bool interpolatePictureAlpha = false,
   }) {
     switch (visual.kind) {
       case OfficeVisualKind.picture:
@@ -54,11 +57,89 @@ abstract final class OfficePdfVisuals {
           images,
           drawText,
           nextImageName,
+          interpolatePictureAlpha,
         );
       case OfficeVisualKind.chartColumn:
         _column(canvas, x, y, width, height, visual, drawText);
       case OfficeVisualKind.chartBar:
-        _bar(canvas, x, y, width, height, visual, drawText);
+        if (visual.importedBarChart == null) {
+          _bar(canvas, x, y, width, height, visual, drawText);
+        } else {
+          final layout = OfficeBarLayout(
+            visual,
+            width,
+            height,
+            measure: measureChartText,
+            locale: axisLocale,
+            snapBars: true,
+          );
+          canvas.save();
+          canvas.clipRect(x, y, width, height);
+          canvas.fillRect(x, y, width, height, 'FFFFFF');
+          _chartBorder(canvas, x, y, width, height, inset: true);
+          for (final line in layout.gridlines) {
+            final stroke = line.stroke;
+            canvas.setLineWidth(
+              stroke == null
+                  ? .75
+                  : math.max(1.0, stroke.width.roundToDouble()),
+            );
+            canvas.setStrokeColor(stroke?.color ?? 'D9D9D9');
+            if (stroke != null && stroke.dashed) {
+              canvas.setDash([stroke.width * 4, stroke.width * 3]);
+            } else {
+              canvas.resetDash();
+            }
+            canvas.moveTo(x + line.x1, y + line.y1);
+            canvas.lineTo(x + line.x2, y + line.y2);
+            canvas.stroke();
+          }
+          canvas.resetDash();
+          String? fill;
+          for (final bar in layout.bars) {
+            if (fill != bar.color) {
+              if (fill != null) canvas.fill();
+              fill = bar.color;
+              canvas.setFillColor(fill);
+            }
+            final left = x + bar.x;
+            final right = left + bar.width;
+            final top = y + bar.y;
+            final bottom = top + bar.height;
+            canvas.moveTo(right, bottom);
+            canvas.lineTo(left, bottom);
+            canvas.lineTo(left, top);
+            canvas.lineTo(right, top);
+            canvas.closePath();
+          }
+          if (fill != null) canvas.fill();
+          for (final label in layout.labels) {
+            final advance =
+                measureChartText?.call(
+                  label.text,
+                  label.size,
+                  label.bold,
+                  label.family,
+                ) ??
+                label.text.runes.length * label.size * .5;
+            final left = x + math.max(0, label.x - label.alignment * advance);
+            final baseline = y + label.y + label.size * .32;
+            if (drawChartText case final styled?) {
+              styled(
+                label.text,
+                left,
+                baseline,
+                label.size,
+                '000000',
+                label.bold,
+                label.family,
+              );
+            } else {
+              drawText(label.text, left, baseline, label.size, '000000');
+            }
+          }
+          canvas.restore();
+        }
       case OfficeVisualKind.chartPie:
         _pie(
           canvas,
@@ -84,6 +165,8 @@ abstract final class OfficePdfVisuals {
           drawChartText,
           images,
           nextImageName,
+          axisLocale,
+          worksheetPageOrigin,
         );
       case OfficeVisualKind.diagramProcess:
         _process(canvas, x, y, width, height, visual, drawText);
@@ -129,6 +212,7 @@ abstract final class OfficePdfVisuals {
     List<PdfEmbeddedImage> images,
     void Function(String, double, double, double, String) drawText,
     String Function()? nextImageName,
+    bool interpolateAlpha,
   ) {
     final Uint8List? bytes = visual.imageBytes;
     if (bytes == null) {
@@ -165,6 +249,7 @@ abstract final class OfficePdfVisuals {
         bytes: raster.jpegBytes ?? raster.rgb,
         jpeg: raster.isJpeg,
         maskBytes: raster.alpha,
+        interpolate: interpolateAlpha && raster.alpha != null,
       ),
     );
     final PictureAdjust adj = visual.picture;
@@ -307,7 +392,7 @@ abstract final class OfficePdfVisuals {
       chartText(
         title,
         x + math.max(10, (w - advance) / 2),
-        y + size * (index + 1) + 3,
+        y + visual.chartTitleLineTop(index, size) + size,
         size,
         '222222',
         bold,
@@ -317,18 +402,29 @@ abstract final class OfficePdfVisuals {
     final cx = x + layout.cx;
     final cy = y + layout.cy;
     final radius = layout.radius;
+    final worksheet = visual.chart.spreadsheetPieLayout;
+    // Keep adjoining slice edges on the same subpoint coordinates.
+    final pathPrecision = worksheet ? 5 : 3;
+    // The title painter can leave a text object open. The slices are paths.
+    canvas.endText();
     for (final slice in layout.slices) {
       if (slice.sweep == 0) continue;
       canvas.setFillColor(slice.point.color);
-      canvas.moveTo(cx, cy);
-      canvas.lineTo(
-        cx + radius * math.cos(slice.start),
-        cy + radius * math.sin(slice.start),
-      );
-      final segments = (slice.sweep / (math.pi / 2)).ceil();
+      final startX = cx + radius * math.cos(slice.start);
+      final startY = cy + radius * math.sin(slice.start);
+      if (worksheet) {
+        canvas.moveTo(startX, startY, precision: pathPrecision);
+      } else {
+        canvas.moveTo(cx, cy);
+        canvas.lineTo(startX, startY);
+      }
+      const quarterTurn = math.pi / 2;
+      final segments = (slice.sweep / quarterTurn).ceil();
+      // Excel draws complete quarter arcs before the final partial arc.
+      final step = worksheet ? quarterTurn : slice.sweep / segments;
       for (var i = 0; i < segments; i++) {
-        final start = slice.start + i * slice.sweep / segments;
-        final end = slice.start + (i + 1) * slice.sweep / segments;
+        final start = slice.start + i * step;
+        final end = slice.start + math.min((i + 1) * step, slice.sweep);
         final t = 4 / 3 * math.tan((end - start) / 4);
         final sx = math.cos(start);
         final sy = math.sin(start);
@@ -341,8 +437,10 @@ abstract final class OfficePdfVisuals {
           cy + radius * (ey - t * ex),
           cx + radius * ex,
           cy + radius * ey,
+          precision: pathPrecision,
         );
       }
+      if (worksheet) canvas.lineTo(cx, cy, precision: pathPrecision);
       canvas.closePath();
       canvas.fill();
     }
@@ -353,8 +451,9 @@ abstract final class OfficePdfVisuals {
         x + label.x - label.width / 2,
         y + label.y + size / 3,
         size,
-        '222222',
-        false,
+        visual.chart.dataLabelColor ??
+            (visual.chart.spreadsheetPieLayout ? '000000' : '222222'),
+        visual.chart.dataLabelBold,
         visual.chart.dataLabelFamily,
       );
     }
@@ -415,6 +514,8 @@ abstract final class OfficePdfVisuals {
     PdfChartText? styled,
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
+    String? axisLocale,
+    ({double x, double y})? worksheetPageOrigin,
   ) {
     final imported = visual.importedLineChart;
     if (imported != null && w >= 90 && h >= 70) {
@@ -431,6 +532,8 @@ abstract final class OfficePdfVisuals {
         styled,
         images,
         nextImageName,
+        axisLocale,
+        worksheetPageOrigin,
       );
       return;
     }
@@ -444,6 +547,7 @@ abstract final class OfficePdfVisuals {
       1,
       (double m, ChartPoint p) => math.max(m, p.value),
     );
+    canvas.endText();
     canvas.setStrokeColor(pts.first.color);
     canvas.setLineWidth(1.4);
     for (int i = 0; i < pts.length; i++) {
@@ -473,6 +577,8 @@ abstract final class OfficePdfVisuals {
     PdfChartText? styled,
     List<PdfEmbeddedImage> images,
     String Function()? nextImageName,
+    String? axisLocale,
+    ({double x, double y})? worksheetPageOrigin,
   ) {
     canvas.fillRect(x, y, w, h, 'FFFFFF');
     _chartBorder(
@@ -505,7 +611,7 @@ abstract final class OfficePdfVisuals {
       chartText(
         title,
         x + math.max(10, (w - advance) / 2),
-        y + titleSize * (index + 1) + 3,
+        y + visual.chartTitleLineTop(index, titleSize) + titleSize,
         titleSize,
         '222222',
         bold,
@@ -533,7 +639,7 @@ abstract final class OfficePdfVisuals {
       titleHeight: titleSize * titleLines.length,
       legendHeight: legend.height,
       widestAxisLabel: ticks
-          .map((value) => axisWidth(chart.axisLabel(value)))
+          .map((value) => axisWidth(chart.axisLabel(value, locale: axisLocale)))
           .reduce(math.max),
       signed: signed,
     );
@@ -555,10 +661,17 @@ abstract final class OfficePdfVisuals {
     double ordinate(double value) =>
         bottom - OfficeLineChart.valueFraction(value, limits) * plotH;
 
+    final pageOrigin = worksheetPageOrigin;
+    double pageAlignedY(double value) => pageOrigin == null
+        ? value
+        : (pageOrigin.y + value).roundToDouble() - pageOrigin.y;
+
+    canvas.endText();
     canvas.setLineWidth(insets == null ? .5 : 1);
     for (final (tick, value) in ticks.indexed) {
       final py = ordinate(value);
       if (visual.chart.showGridlines || (tick == 0 && visual.chart.showAxes)) {
+        canvas.endText();
         canvas.setStrokeColor(
           insets != null
               ? '878787'
@@ -566,12 +679,18 @@ abstract final class OfficePdfVisuals {
               ? '808080'
               : 'D0D0D0',
         );
-        canvas.moveTo(left, py);
-        canvas.lineTo(left + plotW, py);
+        // Native worksheet printing aligns interior gridlines to page
+        // points. The plot bounds and a signed zero axis retain their geometry.
+        final gridY =
+            tick > 0 && tick < ticks.length - 1 && !(signed && value == 0)
+            ? pageAlignedY(py)
+            : py;
+        canvas.moveTo(left, gridY);
+        canvas.lineTo(left + plotW, gridY);
         canvas.stroke();
       }
       if (visual.chart.showAxes) {
-        final label = chart.axisLabel(value);
+        final label = chart.axisLabel(value, locale: axisLocale);
         chartText(
           label,
           left -
@@ -586,6 +705,7 @@ abstract final class OfficePdfVisuals {
       }
     }
     if (insets != null) {
+      canvas.endText();
       canvas.setStrokeColor('878787');
       canvas.moveTo(left, top);
       canvas.lineTo(left, bottom);
@@ -609,6 +729,7 @@ abstract final class OfficePdfVisuals {
         );
       }
       final title = visual.chart.categoryTitle;
+      final overlayBaseline = legendLayout.categoryTitleBaselineFromBottom;
       chartText(
         title,
         left +
@@ -618,12 +739,14 @@ abstract final class OfficePdfVisuals {
                         : (measure?.call(title, axisSize, true, axisFamily) ??
                               axisWidth(title)))) /
                 2,
-        bottom +
-            (insets == null
-                ? 21
-                : chart.labelsAtZero && signed
-                ? 11.5
-                : 31.5),
+        overlayBaseline != null
+            ? y + h + overlayBaseline
+            : bottom +
+                  (insets == null
+                      ? 21
+                      : chart.labelsAtZero && signed
+                      ? 11.5
+                      : 31.5),
         insets == null ? 7 : axisSize,
         '444444',
         insets != null,
@@ -654,26 +777,27 @@ abstract final class OfficePdfVisuals {
     }
     canvas.save();
     canvas.clipRect(left - 3, top - 3, plotW + 6, plotH + 6);
+    if (insets != null) {
+      canvas.setLineCap(1);
+      canvas.setLineJoin(1);
+    }
     final markerImages = <(int, String), String>{};
     for (final (seriesIndex, series) in chart.series.indexed) {
       final color = series.color ?? series.points.first.color;
       canvas.setStrokeColor(color);
       final width = chart.lineWidth(seriesIndex, 1.5);
       if (width > 0) {
-        canvas.setLineWidth(width);
-        int? previous;
-        for (final point in series.points) {
-          final index = point.x!.toInt();
-          final px = category(index);
-          final py = ordinate(point.value);
-          if (previous == null ||
-              (!chart.connectGaps && index != previous + 1)) {
-            canvas.moveTo(px, py);
-          } else {
-            canvas.lineTo(px, py);
-          }
-          previous = index;
-        }
+        canvas.setLineWidth(
+          insets == null ? width : math.max(1.0, width.roundToDouble()),
+        );
+        chart.traceSeries(
+          seriesIndex,
+          category: category,
+          ordinate: ordinate,
+          moveTo: canvas.moveTo,
+          lineTo: canvas.lineTo,
+          curveTo: canvas.curveTo,
+        );
         canvas.stroke();
       }
       final diameter = chart.markerSize(seriesIndex);
@@ -709,15 +833,16 @@ abstract final class OfficePdfVisuals {
           canvas.fill();
         } else {
           final side = diameter + 2;
-          // Worksheet marker artwork is registered half a sample above
-          // the vector series line in the native print coordinate system.
-          canvas.drawImage(
-            image,
-            px - side / 2,
-            py - side / 2 - .5,
-            side,
-            side,
-          );
+          final origin = pageOrigin;
+          // On the unscaled native grid the bitmap lands on whole printer
+          // points. Keep the half-sample offset from the vector line.
+          final left = origin == null
+              ? px - side / 2
+              : (origin.x + px - side / 2 - .5).roundToDouble() - origin.x;
+          final top = origin == null
+              ? py - side / 2 - .5
+              : (origin.y + py - side / 2 - .5).roundToDouble() - origin.y;
+          canvas.drawImage(image, left, top, side, side);
         }
       }
     }
@@ -725,18 +850,32 @@ abstract final class OfficePdfVisuals {
     if (visual.chart.showDataLabels) {
       for (final (index, series) in chart.series.indexed) {
         for (final point in series.points) {
-          final label = chart.pointLabel(index, point.value);
+          final categoryIndex = point.x!.toInt();
+          final label = chart.pointLabel(
+            index,
+            point.value,
+            categoryIndex: categoryIndex,
+          );
           if (label.isEmpty) continue;
-          final px = category(point.x!.toInt());
-          final style = chart.pointLabelStyle(index);
+          final px = category(categoryIndex);
+          final style = chart.pointLabelStyle(
+            index,
+            categoryIndex: categoryIndex,
+          );
           final advance =
               measure?.call(label, style.size, style.bold, style.family) ??
               label.runes.length * style.size * .515;
+          final worksheet = insets != null;
+          final gap = worksheet ? chart.markerSize(index) / 2 + 6 : 4.0;
+          final baselineOffset = switch (chart.pointLabelPosition(index)) {
+            LineLabelPosition.above => -gap,
+            LineLabelPosition.below => gap + style.size * .8,
+            _ => style.size * .4,
+          };
           chartText(
             label,
-            px - advance / 2,
-            ordinate(point.value) -
-                (insets == null ? 4 : chart.markerSize(index) / 2 + 6),
+            px + chart.pointLabelLeft(index, advance, worksheet: worksheet),
+            pageAlignedY(ordinate(point.value) + baselineOffset),
             style.size,
             style.color,
             style.bold,

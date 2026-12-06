@@ -11,6 +11,12 @@ final class CalDavEvent {
     this.description,
     this.recurrenceId,
     this.categories = const [],
+    this.organizer,
+    this.attendees = const [],
+    this.status,
+    this.isRecurring = false,
+    this.hasDuration = false,
+    this.isMeeting = false,
   });
 
   final String uid;
@@ -21,6 +27,30 @@ final class CalDavEvent {
   final String? description;
   final CalDavDateValue? recurrenceId;
   final List<String> categories;
+  final CalDavCalendarParticipant? organizer;
+  final List<CalDavCalendarParticipant> attendees;
+  final String? status;
+
+  final bool isRecurring;
+  final bool hasDuration;
+  final bool isMeeting;
+}
+
+/// A read-only organizer or attendee from the iCalendar resource.
+final class CalDavCalendarParticipant {
+  const CalDavCalendarParticipant(
+    this.address, {
+    this.name,
+    this.participationStatus,
+  });
+
+  final String address;
+  final String? name;
+  final String? participationStatus;
+
+  String get label => name == null || name!.isEmpty || name == address
+      ? address
+      : '$name ($address)';
 }
 
 final class CalDavAgenda {
@@ -51,6 +81,7 @@ CalDavAgenda readCalDavAgenda(
   var properties = <String, _Property>{};
   var recurrence = <_Property>[];
   var categories = <String>{};
+  var attendees = <_Property>[];
   var roots = 0;
   var versions = 0;
   const fields = {
@@ -85,6 +116,7 @@ CalDavAgenda readCalDavAgenda(
             properties = {};
             recurrence = [];
             categories = {};
+            attendees = [];
           }
           stack.add(component);
         } else {
@@ -97,6 +129,7 @@ CalDavAgenda readCalDavAgenda(
                 properties,
                 recurrence,
                 List.unmodifiable(categories),
+                attendees,
               ),
             );
           }
@@ -125,6 +158,10 @@ CalDavAgenda readCalDavAgenda(
               final category = _decodeText(match[0]!).trim();
               if (category.isNotEmpty) categories.add(category);
             }
+          } else if (property.name == 'ORGANIZER') {
+            properties.putIfAbsent('ORGANIZER', () => property);
+          } else if (property.name == 'ATTENDEE') {
+            if (attendees.length < 128) attendees.add(property);
           } else if (fields.contains(property.name)) {
             if (properties.containsKey(property.name)) {
               throw const FormatException('Duplicate VEVENT property.');
@@ -185,10 +222,16 @@ CalDavAgenda readCalDavAgenda(
 }
 
 final class _AgendaComponent {
-  const _AgendaComponent(this.properties, this.recurrence, this.categories);
+  const _AgendaComponent(
+    this.properties,
+    this.recurrence,
+    this.categories,
+    this.attendees,
+  );
 
   final Map<String, _Property> properties;
   final List<_Property> recurrence;
+  final List<_Property> attendees;
   final List<String> categories;
 
   String? get uid => _eventText(properties['UID']);
@@ -208,6 +251,23 @@ CalDavDateValue? _eventDate(_Property? property, [String? value]) =>
         valueType: property.parameter('VALUE'),
         timeZone: property.parameter('TZID'),
       );
+
+CalDavCalendarParticipant? _eventParticipant(_Property? property) {
+  var address = property?.value.trim();
+  if (address == null || address.isEmpty || address.length > 1024) return null;
+  if (address.toLowerCase().startsWith('mailto:')) {
+    address = address.substring(7);
+  }
+  try {
+    return CalDavCalendarParticipant(
+      address,
+      name: property!.parameter('CN'),
+      participationStatus: property.parameter('PARTSTAT'),
+    );
+  } on FormatException {
+    return CalDavCalendarParticipant(address);
+  }
+}
 
 CalDavEvent _readEvent(_AgendaComponent component) {
   final properties = component.properties;
@@ -235,5 +295,15 @@ CalDavEvent _readEvent(_AgendaComponent component) {
     description: text('DESCRIPTION'),
     recurrenceId: date('RECURRENCE-ID'),
     categories: component.categories,
+    organizer: _eventParticipant(properties['ORGANIZER']),
+    attendees: List.unmodifiable(
+      component.attendees.map(_eventParticipant).nonNulls,
+    ),
+    status: text('STATUS'),
+    isRecurring:
+        component.recurrence.isNotEmpty || component.recurrenceId != null,
+    hasDuration: properties.containsKey('DURATION'),
+    isMeeting:
+        properties.containsKey('ORGANIZER') || component.attendees.isNotEmpty,
   );
 }

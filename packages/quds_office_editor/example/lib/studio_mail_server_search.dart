@@ -5,7 +5,7 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 
 /// Fields accepted by the bounded provider-side search. Body search is executed
 /// by the IMAP server; the client never downloads every body to filter locally.
-enum StudioMailServerSearchField { body, subject, from, to }
+enum StudioMailServerSearchField { any, body, subject, from, to }
 
 /// Bound on the provider's internal received date. The whole selected folder is
 /// still searched; this narrows the provider-side snapshot.
@@ -87,6 +87,9 @@ Future<StudioMailServerSearchResult> studioMailServerSearch({
         StudioMailServerSearchField.subject => mail.SearchQueryType.subject,
         StudioMailServerSearchField.from => mail.SearchQueryType.from,
         StudioMailServerSearchField.to => mail.SearchQueryType.to,
+        StudioMailServerSearchField.any => throw UnsupportedError(
+          'Whole-message search requires a supporting provider.',
+        ),
       },
       since: since,
       pageSize: limit,

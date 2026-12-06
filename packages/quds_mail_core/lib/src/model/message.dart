@@ -81,11 +81,18 @@ final class MailBody {
     this.html,
     this.plainPartPath,
     this.htmlPartPath,
+    this.rtfHtml,
+    this.rtfPartPath,
   });
   final String? plainText;
   final String? html;
   final String? plainPartPath;
   final String? htmlPartPath;
+
+  /// Bounded and inert HTML projected from an RTF body alternative.
+  /// The original RTF bytes remain available only in the raw message.
+  final String? rtfHtml;
+  final String? rtfPartPath;
 }
 
 /// A bounded decoded attachment snapshot, never a writable path to its source.

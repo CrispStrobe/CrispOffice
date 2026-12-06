@@ -151,6 +151,30 @@ void _expectSelected(WidgetTester tester, int count) {
 }
 
 void main() {
+  testWidgets('large folder totals keep exact counts in hover text', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        MailMessageList(
+          items: _items,
+          strings: _strings,
+          folderTotal: 1250000,
+          onOpen: (_) {},
+          onBulkAction: (_, _) {},
+        ),
+      ),
+    );
+    expect(find.text('1.2M'), findsOneWidget);
+    expect(find.byTooltip(RegExp(r'1250000 in folder')), findsOneWidget);
+    expect(find.text('Select'), findsOneWidget);
+    expect(find.text('Clear selection'), findsNothing);
+    expect(
+      tester.widget<IconButton>(_key('mail-list-clear-selection')).tooltip,
+      'Clear selection',
+    );
+  });
+
   testWidgets('cached hosts have no mutable bulk controls', (tester) async {
     await tester.pumpWidget(_app(_list()));
     expect(find.byType(Checkbox), findsNothing);
@@ -411,7 +435,7 @@ void main() {
           .onPressed!;
       await _selectAll(tester);
       final oldClear = tester
-          .widget<TextButton>(_key('mail-list-clear-selection'))
+          .widget<IconButton>(_key('mail-list-clear-selection'))
           .onPressed!;
       await tester.enterText(_key('mail-list-search'), 'project');
       await tester.pumpAndSettle();
@@ -445,7 +469,7 @@ void main() {
         isNull,
       );
       expect(
-        tester.widget<TextButton>(_key('mail-list-clear-selection')).onPressed,
+        tester.widget<IconButton>(_key('mail-list-clear-selection')).onPressed,
         isNull,
       );
       await _focusList(tester);
@@ -576,7 +600,7 @@ void main() {
     final oldAction = _freezeAction(tester, MailBulkFlagAction.flag);
     final oldCheck = tester.widget<Checkbox>(_check('z')).onChanged!;
     final oldClear = tester
-        .widget<TextButton>(_key('mail-list-clear-selection'))
+        .widget<IconButton>(_key('mail-list-clear-selection'))
         .onPressed!;
     await tester.pumpWidget(_app(const SizedBox.shrink()));
     oldAction();

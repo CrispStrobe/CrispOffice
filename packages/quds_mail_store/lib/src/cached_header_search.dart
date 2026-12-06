@@ -12,15 +12,21 @@ final class MailCachedHeaderSearchCursor {
     this._account,
     this._query,
     this._mailboxScope,
-    this._afterId,
-  );
+    this._indexedWords,
+    this._afterId, {
+    this._indexedCoverage,
+    this._indexedMatches,
+  });
 
   final Object _owner;
   final Object _revision;
   final MailAccountId _account;
   final String _query;
   final String? _mailboxScope;
+  final bool _indexedWords;
   final String _afterId;
+  final MailIndexedSearchCoverage? _indexedCoverage;
+  final int? _indexedMatches;
 
   @override
   String toString() => 'MailCachedHeaderSearchCursor(redacted)';
@@ -41,14 +47,20 @@ final class MailCachedHeaderSearchHit {
   final bool hasCachedBody;
 }
 
+/// Distinct saved messages and indexed entries within the exact query scope.
+typedef MailIndexedSearchCoverage = ({
+  int savedHeaders,
+  int indexedHeaders,
+  int cachedBodies,
+});
+
 /// One bounded scan over an account's saved browse/synchronization memberships.
 ///
-/// [scannedCount] counts candidates inspected in this call, not all matches.
-/// [totalCount] is the number of distinct eligible saved headers. Empty [hits]
-/// with a non-null [nextCursor] still requires continuation. A null cursor means
-/// all local candidates have been inspected, never that all server mail exists
-/// locally. Coverage lists retain independent browse and synchronization times
-/// and provider continuation; legacy memberships can lack either checkpoint.
+/// [scannedCount] counts candidates inspected in this call. For indexed word
+/// searches [totalCount] counts distinct matches, and [indexedCoverage] reports
+/// the saved corpus. For Boolean searches [totalCount] counts all eligible saved
+/// headers, including nonmatches, and the checkpoint lists describe coverage.
+/// A null cursor means all local candidates have been inspected.
 final class MailCachedHeaderSearchPage {
   MailCachedHeaderSearchPage({
     required List<MailCachedHeaderSearchHit> hits,
@@ -58,6 +70,7 @@ final class MailCachedHeaderSearchPage {
     required List<MailCachedMailboxSummary> browsed,
     required List<MailMailboxSyncSummary> synchronized,
     List<MailMailboxId> missingMailboxIds = const [],
+    this.indexedCoverage,
   }) : hits = List.unmodifiable(hits),
        browsed = List.unmodifiable(browsed),
        synchronized = List.unmodifiable(synchronized),
@@ -66,6 +79,7 @@ final class MailCachedHeaderSearchPage {
   final List<MailCachedHeaderSearchHit> hits;
   final int scannedCount;
   final int totalCount;
+  final MailIndexedSearchCoverage? indexedCoverage;
   final MailCachedHeaderSearchCursor? nextCursor;
   final List<MailCachedMailboxSummary> browsed;
   final List<MailMailboxSyncSummary> synchronized;
@@ -206,11 +220,15 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
   /// fails the account query. [mailboxIds] additionally reports missing folders
   /// as explicit coverage while retaining hits in present selected folders.
   /// Supply only one of the two scope parameters.
+  /// Use [indexedWords] for a literal whole-word query over the existing
+  /// header/plain-text FTS index. Its paging count describes distinct matches.
+  /// [MailCachedHeaderSearchPage.indexedCoverage] describes the saved scope.
   Future<MailResult<MailCachedHeaderSearchPage>> searchCachedHeaders(
     MailAccountId account,
     String query, {
     List<MailMailboxId>? mailboxIds,
     List<String>? folderIds,
+    bool indexedWords = false,
     MailCachedHeaderSearchCursor? cursor,
     int limit = 100,
     int scanLimit = 500,
@@ -249,12 +267,30 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
     // At most 403 parameters, bounded by the published 200-folder contract.
     // Both membership sources use the same canonical exact folder set.
     final scopeArguments = <Object?>[...?selected, ...?selected];
-    final MailHeaderSearchQuery parsed;
-    try {
-      parsed = MailHeaderSearchQuery.parse(query);
-    } on MailHeaderSearchException {
-      SqliteMailRepository._fail(MailProblemCode.invalidInput);
+    final MailHeaderSearchQuery? parsed;
+    String? match;
+    if (indexedWords) {
+      match = _mailFtsLiteralMatch(query);
+      if (match == null) {
+        SqliteMailRepository._fail(MailProblemCode.invalidInput);
+      }
+      parsed = null;
+    } else {
+      try {
+        parsed = MailHeaderSearchQuery.parse(query);
+      } on MailHeaderSearchException {
+        SqliteMailRepository._fail(MailProblemCode.invalidInput);
+      }
     }
+    final matchScope = match == null
+        ? ''
+        : ' AND m.id IN (SELECT message FROM mail_fts '
+              'WHERE mail_fts MATCH ? AND account=?)';
+    final searchArguments = [
+      account.value,
+      ...scopeArguments,
+      if (match != null) ...[match, account.value],
+    ];
     return _db.transaction(() async {
       final accountRow = await _account(account);
       final revision = _cachedSearchRevision;
@@ -263,19 +299,25 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
               !identical(cursor._revision, revision) ||
               cursor._account != account ||
               cursor._query != query ||
-              cursor._mailboxScope != scopeKey)) {
+              cursor._mailboxScope != scopeKey ||
+              cursor._indexedWords != indexedWords)) {
         SqliteMailRepository._fail(MailProblemCode.conflict);
       }
-      final allBrowsed = switch (await listMailboxViews(account)) {
-        MailSuccess<List<MailCachedMailboxSummary>>(:final value) => value,
-        MailFailure<List<MailCachedMailboxSummary>>(:final problem) =>
-          SqliteMailRepository._fail(problem.code),
-      };
-      final allSynchronized = switch (await listSyncMailboxes(account)) {
-        MailSuccess<List<MailMailboxSyncSummary>>(:final value) => value,
-        MailFailure<List<MailMailboxSyncSummary>>(:final problem) =>
-          SqliteMailRepository._fail(problem.code),
-      };
+      final allBrowsed = indexedWords
+          ? const <MailCachedMailboxSummary>[]
+          : switch (await listMailboxViews(account)) {
+              MailSuccess<List<MailCachedMailboxSummary>>(:final value) =>
+                value,
+              MailFailure<List<MailCachedMailboxSummary>>(:final problem) =>
+                SqliteMailRepository._fail(problem.code),
+            };
+      final allSynchronized = indexedWords
+          ? const <MailMailboxSyncSummary>[]
+          : switch (await listSyncMailboxes(account)) {
+              MailSuccess<List<MailMailboxSyncSummary>>(:final value) => value,
+              MailFailure<List<MailMailboxSyncSummary>>(:final problem) =>
+                SqliteMailRepository._fail(problem.code),
+            };
       final selectedSet = selected?.toSet();
       final browsed = selectedSet == null
           ? allBrowsed
@@ -315,22 +357,25 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
         SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
       }
       await _checkCachedSearchMemberships(account, mailboxIds: selected);
-      final total = (await _rows(
-        'SELECT count(*) AS n FROM messages m WHERE m.account=? AND $eligible',
-        [account.value, ...scopeArguments],
-      )).single.read<int>('n');
+      // A verified, unchanged cursor already has exact indexed totals. Long
+      // result sets can page without re-counting the account for every batch.
+      final coverage = indexedWords
+          ? cursor?._indexedCoverage ??
+                await _indexedSearchCoverage(account, eligible, scopeArguments)
+          : null;
+      final total =
+          cursor?._indexedMatches ??
+          (await _rows(
+            'SELECT count(*) AS n FROM messages m WHERE m.account=? AND $eligible$matchScope',
+            searchArguments,
+          )).single.read<int>('n');
       if (total > limits.maxMessagesPerAccount) {
         SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
       }
       final after = cursor?._afterId;
       final where =
-          'm.account=? AND $eligible${after == null ? '' : ' AND m.id>?'}';
-      final arguments = <Object?>[
-        account.value,
-        ...scopeArguments,
-        ?after,
-        scanLimit,
-      ];
+          'm.account=? AND $eligible$matchScope${after == null ? '' : ' AND m.id>?'}';
+      final arguments = <Object?>[...searchArguments, ?after, scanLimit];
       final candidates =
           'SELECT m.id,m.remote,m.envelope,m.flags,m.conversation FROM messages m '
           'WHERE $where ORDER BY m.id LIMIT ?';
@@ -355,8 +400,15 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
       }
       final hits = <MailCachedHeaderSearchHit>[];
       var scanned = 0;
+      var legacyAttachmentReads = 0;
+      final includeOcr =
+          (parsed?.searchesAttachmentContents ?? false) &&
+          await _attachmentOcrIsEnabled(account);
       String? last;
       for (final row in await _rows(candidates, arguments)) {
+        // Indexed records are cheap. Bound raw attachment reads for older
+        // caches separately and continue at the last inspected message.
+        if (legacyAttachmentReads == 32) break;
         metadataUnits +=
             row.read<String>('id').length +
             row.read<String>('remote').length +
@@ -398,16 +450,41 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
         }
         scanned++;
         last = header.id.value;
-        final body = parsed.searchesBody
-            ? (await _cachedPlain(account, header.id) ?? '')
-            : '';
-        final tags = parsed.searchesTags
-            ? await _messageTagNames(account, header.id)
-            : const <String>[];
-        if (!parsed.matches(
-          _cachedSearchDocument(header, body: body, tags: tags),
-        )) {
-          continue;
+        if (parsed case final booleanQuery?) {
+          final body = booleanQuery.searchesBody
+              ? (await _cachedPlain(account, header.id) ?? '')
+              : '';
+          final tags = booleanQuery.searchesTags
+              ? await _messageTagNames(account, header.id)
+              : const <String>[];
+          var attachment = booleanQuery.searchesAttachments
+              ? await _cachedAttachmentsForSearch(
+                  account,
+                  header.id,
+                  includeContent: booleanQuery.searchesAttachmentContents,
+                )
+              : (names: '', content: '', readLegacy: false);
+          if (attachment.readLegacy) legacyAttachmentReads++;
+          if (includeOcr) {
+            final ocr = await _cachedAttachmentOcrText(account, header.id);
+            if (ocr.isNotEmpty) {
+              attachment = (
+                names: attachment.names,
+                content: '${attachment.content}\n$ocr',
+                readLegacy: attachment.readLegacy,
+              );
+            }
+          }
+          if (!booleanQuery.matches(
+            _cachedSearchDocument(
+              header,
+              body: body,
+              tags: tags,
+              attachment: attachment,
+            ),
+          )) {
+            continue;
+          }
         }
         final folders = await _cachedSearchFolders(
           account,
@@ -452,14 +529,15 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
           last != null &&
           (await _rows(
                 'SELECT EXISTS(SELECT 1 FROM messages m '
-                'WHERE m.account=? AND $eligible AND m.id>?) AS present',
-                [account.value, ...scopeArguments, last],
+                'WHERE m.account=? AND $eligible$matchScope AND m.id>?) AS present',
+                [...searchArguments, last],
               )).single.read<int>('present') ==
               1;
       return MailCachedHeaderSearchPage(
         hits: hits,
         scannedCount: scanned,
         totalCount: total,
+        indexedCoverage: coverage,
         nextCursor: hasMore
             ? MailCachedHeaderSearchCursor._(
                 _cachedSearchOwner,
@@ -467,7 +545,10 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
                 account,
                 query,
                 scopeKey,
+                indexedWords,
                 last,
+                indexedCoverage: coverage,
+                indexedMatches: indexedWords ? total : null,
               )
             : null,
         browsed: browsed,
@@ -477,10 +558,39 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
     });
   });
 
+  Future<MailIndexedSearchCoverage> _indexedSearchCoverage(
+    MailAccountId account,
+    String eligible,
+    List<Object?> scopeArguments,
+  ) async {
+    final row = (await _rows(
+      'SELECT count(*) AS saved, count(i.message) AS indexed, '
+      'count(c.message) AS cached FROM messages m '
+      'LEFT JOIN index_state i ON i.account=m.account AND i.message=m.id '
+      'LEFT JOIN cached_messages c ON c.account=m.account AND c.message=m.id '
+      'WHERE m.account=? AND $eligible',
+      [account.value, ...scopeArguments],
+    )).single;
+    final saved = row.read<int>('saved');
+    if (saved > limits.maxMessagesPerAccount) {
+      SqliteMailRepository._fail(MailProblemCode.quotaExceeded);
+    }
+    return (
+      savedHeaders: saved,
+      indexedHeaders: row.read<int>('indexed'),
+      cachedBodies: row.read<int>('cached'),
+    );
+  }
+
   static MailHeaderSearchDocument _cachedSearchDocument(
     MailHeaderRecord header, {
     String body = '',
     List<String> tags = const [],
+    _AttachmentProjection attachment = const (
+      names: '',
+      content: '',
+      readLegacy: false,
+    ),
   }) {
     String addresses(List<MailAddress> values) => values
         .map((value) => '${value.displayName ?? ''} ${value.address}')
@@ -491,6 +601,8 @@ extension MailCachedHeaderSearch on SqliteMailRepository {
       to: addresses(header.envelope.to),
       cc: addresses(header.envelope.cc),
       body: body,
+      attachmentNames: attachment.names,
+      attachmentText: attachment.content,
       tags: tags,
       date: header.envelope.sentAt,
       isRead: header.flags?.isRead,

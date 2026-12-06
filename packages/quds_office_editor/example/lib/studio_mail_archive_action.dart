@@ -34,12 +34,14 @@ class StudioArchiveMessageButton extends StatefulWidget {
     required this.message,
     required this.origin,
     this.writer,
+    this.buttonBuilder,
   });
 
   final StudioStrings strings;
   final MailMessage? message;
   final MailArchiveOrigin origin;
   final StudioMailArchiveWriter? writer;
+  final Widget Function(IconButton button)? buttonBuilder;
 
   @override
   State<StudioArchiveMessageButton> createState() =>
@@ -131,19 +133,22 @@ class _StudioArchiveMessageButtonState
   }
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    key: const ValueKey('archive-current-message'),
-    tooltip: widget.strings.archiveCurrentMessage,
-    onPressed: widget.message == null || _pending ? null : _archive,
-    icon: _pending
-        ? SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              semanticsLabel: widget.strings.archiveWorking,
-            ),
-          )
-        : const Icon(Icons.archive_outlined),
-  );
+  Widget build(BuildContext context) {
+    final button = IconButton(
+      key: const ValueKey('archive-current-message'),
+      tooltip: widget.strings.archiveCurrentMessage,
+      onPressed: widget.message == null || _pending ? null : _archive,
+      icon: _pending
+          ? SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                semanticsLabel: widget.strings.archiveWorking,
+              ),
+            )
+          : const Icon(Icons.archive_outlined),
+    );
+    return widget.buttonBuilder?.call(button) ?? button;
+  }
 }

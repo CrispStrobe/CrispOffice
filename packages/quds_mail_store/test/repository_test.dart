@@ -131,6 +131,271 @@ void main() {
   tearDown(() async => store.close());
 
   test(
+    'automatic offline folder discovery lists only explicit account rules',
+    () async {
+      const policy = MailCachePolicy(maxMessages: 300, maxBytes: 1024 * 1024);
+      final archive = MailMailboxId('archive', account: account);
+      final old = MailMailboxId('old', account: account);
+      final otherAccount = MailAccountId('different', profile: profile);
+      final foreign = MailMailboxId('inbox', account: otherAccount);
+      value(
+        await store.createAccount(
+          MailStoreAccount(
+            id: otherAccount,
+            provider: MailProviderKind.imap,
+            displayName: 'Second test account',
+          ),
+        ),
+      );
+      Future<void> rule(MailMailboxId id, MailFolderOfflinePolicy mode) async {
+        value(
+          await store.saveCachePolicy(
+            id.account,
+            policy,
+            folder: (mailbox: id, policy: mode),
+          ),
+        );
+      }
+
+      expect(value(await store.listAutomaticOfflineFolders(account)), isEmpty);
+      await rule(mailbox, MailFolderOfflinePolicy.days30);
+      await rule(archive, MailFolderOfflinePolicy.allDates);
+      await rule(old, MailFolderOfflinePolicy.manual);
+      await rule(foreign, MailFolderOfflinePolicy.days90);
+      expect(value(await store.listAutomaticOfflineFolders(account)), [
+        archive,
+        mailbox,
+      ]);
+      expect(value(await store.listAutomaticOfflineFolders(otherAccount)), [
+        foreign,
+      ]);
+      await rule(mailbox, MailFolderOfflinePolicy.accountDefault);
+      expect(value(await store.listAutomaticOfflineFolders(account)), [
+        archive,
+      ]);
+    },
+  );
+
+  test('offline history scan position resets only on a changed rule', () async {
+    const policy = MailCachePolicy(maxMessages: 300, maxBytes: 1024 * 1024);
+    Future<void> setRule(MailFolderOfflinePolicy rule) async {
+      value(
+        await store.saveCachePolicy(
+          account,
+          policy,
+          folder: (mailbox: mailbox, policy: rule),
+        ),
+      );
+    }
+
+    await setRule(MailFolderOfflinePolicy.days90);
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+    value(
+      await store.saveOfflineScanOffset(
+        mailbox,
+        7,
+        expectedRule: MailFolderOfflinePolicy.days90,
+        lease: session.begin(),
+      ),
+    );
+    await setRule(MailFolderOfflinePolicy.days90);
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 7);
+    await setRule(MailFolderOfflinePolicy.allDates);
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+    value(
+      await store.saveOfflineScanOffset(
+        mailbox,
+        8,
+        expectedRule: MailFolderOfflinePolicy.days90,
+        lease: session.begin(),
+      ),
+    );
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+    final cancellation = MailCancellationSource();
+    final stale = session.begin(cancellation: cancellation.token);
+    cancellation.cancel(MailCancellationReason.accountChanged);
+    final result = await store.saveOfflineScanOffset(
+      mailbox,
+      8,
+      expectedRule: MailFolderOfflinePolicy.allDates,
+      lease: stale,
+    );
+    expect(result, isA<MailFailure<MailUnit>>());
+    expect(value(await store.loadOfflineScanOffset(mailbox)), 0);
+  });
+
+  test(
+    'folder offline rules save atomically and coverage counts cached bodies',
+    () async {
+      const policy = MailCachePolicy(maxMessages: 300, maxBytes: 1024 * 1024);
+      final archive = MailMailboxId('archive', account: account);
+      expect(
+        value(await store.loadFolderOfflinePolicy(mailbox)),
+        MailFolderOfflinePolicy.accountDefault,
+      );
+      value(
+        await store.saveCachePolicy(
+          account,
+          policy,
+          folder: (mailbox: mailbox, policy: MailFolderOfflinePolicy.days90),
+        ),
+      );
+      expect(
+        value(await store.loadFolderOfflinePolicy(mailbox)),
+        MailFolderOfflinePolicy.days90,
+      );
+      expect(
+        value(await store.loadFolderOfflinePolicy(archive)),
+        MailFolderOfflinePolicy.accountDefault,
+      );
+
+      final foreign = MailMailboxId(
+        'inbox',
+        account: MailAccountId('foreign', profile: profile),
+      );
+      problem(
+        await store.saveCachePolicy(
+          account,
+          const MailCachePolicy(maxMessages: 400, maxBytes: 1024 * 1024),
+          folder: (mailbox: foreign, policy: MailFolderOfflinePolicy.allDates),
+        ),
+        MailProblemCode.invalidInput,
+      );
+      expect(value(await store.loadCachePolicy(account)).maxMessages, 300);
+
+      final first = header(1);
+      value(
+        await store.commitSyncPage(
+          page('c1', upserts: [first, header(2)]),
+          expectedCursor: null,
+          lease: session.begin(),
+        ),
+      );
+      expect(value(await store.loadFolderOfflineCoverage(mailbox)), (
+        headers: 2,
+        readable: 0,
+      ));
+      value(
+        await store.cacheMessage(
+          account,
+          first.id,
+          MailMessage(
+            raw: bytes('offline example'),
+            envelope: first.envelope,
+            body: const MailBody(plainText: 'offline example'),
+            attachments: const [],
+            localId: first.id,
+            remoteIdentity: first.remote,
+          ),
+        ),
+      );
+      expect(value(await store.loadFolderOfflineCoverage(mailbox)), (
+        headers: 2,
+        readable: 1,
+      ));
+      expect(value(await store.loadFolderOfflineCoverage(archive)), (
+        headers: 0,
+        readable: 0,
+      ));
+
+      value(
+        await store.saveCachePolicy(
+          account,
+          policy,
+          folder: (
+            mailbox: mailbox,
+            policy: MailFolderOfflinePolicy.accountDefault,
+          ),
+        ),
+      );
+      expect(
+        value(await store.loadFolderOfflinePolicy(mailbox)),
+        MailFolderOfflinePolicy.accountDefault,
+      );
+      expect(value(await store.loadFolderOfflineCoverage(mailbox)), (
+        headers: 2,
+        readable: 1,
+      ));
+    },
+  );
+
+  test(
+    'offline RTF survives cache reads and is cleared by plain replacement',
+    () async {
+      final first = header(1);
+      value(
+        await store.commitSyncPage(
+          page('c1'),
+          expectedCursor: null,
+          lease: session.begin(),
+        ),
+      );
+      Future<MailMessage> saveBody(MailBody body) async {
+        value(
+          await store.cacheMessage(
+            account,
+            first.id,
+            MailMessage(
+              raw: bytes('fixture bytes'),
+              envelope: first.envelope,
+              body: body,
+              attachments: const [],
+              localId: first.id,
+              remoteIdentity: first.remote,
+            ),
+          ),
+        );
+        return value<MailMessage?>(
+          await store.loadCachedMessage(account, first.id),
+        )!;
+      }
+
+      const plain = MailBody(
+        plainText: 'Text',
+        html: '<b>HTML</b>',
+        htmlPartPath: '2',
+      );
+      await saveBody(plain);
+      final originalSize = value(await store.loadCacheUsage(account)).bytes;
+      final distinct = await saveBody(
+        const MailBody(
+          plainText: 'Text',
+          html: '<b>HTML</b>',
+          htmlPartPath: '2',
+          rtfHtml: '<i>RTF</i>',
+          rtfPartPath: '3',
+        ),
+      );
+      expect(distinct.body.htmlPartPath, '2');
+      expect(distinct.body.rtfPartPath, '3');
+      expect(distinct.body.rtfHtml, '<i>RTF</i>');
+      expect(
+        value(await store.loadCacheUsage(account)).bytes,
+        originalSize + '<i>RTF</i>'.length + 1,
+      );
+
+      final shared = await saveBody(
+        const MailBody(
+          plainText: 'Text',
+          html: '<b>HTML</b>',
+          htmlPartPath: '2',
+          rtfHtml: '<b>HTML</b>',
+          rtfPartPath: '2',
+        ),
+      );
+      expect(shared.body.rtfHtml, shared.body.html);
+      expect(
+        value(await store.loadCacheUsage(account)).bytes,
+        originalSize + 1,
+      );
+      final replaced = await saveBody(plain);
+      expect(replaced.body.rtfHtml, isNull);
+      expect(replaced.body.rtfPartPath, isNull);
+      expect(value(await store.loadCacheUsage(account)).bytes, originalSize);
+    },
+  );
+
+  test(
     'observed flags persist while an omitted snapshot preserves them',
     () async {
       const observed = MailMessageFlags(isRead: true, isFlagged: true);

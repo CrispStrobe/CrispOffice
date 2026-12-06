@@ -268,6 +268,13 @@ void main() {
       await _frames(tester);
 
       await _tab(tester, 'layout');
+      await _menu(tester, 'columns', 'More Columns…');
+      expect(_key('studio-page-layout-dialog'), findsOneWidget);
+      expect(_key('page-layout-columns'), findsOneWidget);
+      expect(_key('page-layout-left'), findsNothing);
+      await tester.tap(_key('page-layout-cancel'));
+      await _frames(tester);
+
       await _menu(tester, 'paragraph', 'Paragraph…');
       expect(_key('studio-paragraph-dialog'), findsOneWidget);
       await tester.tap(_key('paragraph-cancel'));

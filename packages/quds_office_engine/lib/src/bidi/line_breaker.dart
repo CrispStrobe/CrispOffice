@@ -77,6 +77,19 @@ class ShapedGlyph {
 
   /// Added to the baseline before painting (font space, positive is up).
   final double paintDy;
+
+  ShapedGlyph _shiftSource(int delta) => ShapedGlyph(
+    codePoint: codePoint,
+    glyphId: glyphId,
+    advance: advance,
+    logicalIndex: logicalIndex + delta,
+    level: level,
+    isSpace: isSpace,
+    paintDx: paintDx,
+    paintDy: paintDy,
+    isDiscretionaryHyphen: isDiscretionaryHyphen,
+    sourceLength: sourceLength,
+  );
 }
 
 /// Offset applied after the base advance so a combining mark sits on it.
@@ -125,22 +138,43 @@ abstract final class LineBreaker {
     /// to the original metrics. Overflow is repaired before visual reordering.
     List<ShapedGlyph> Function(List<ShapedGlyph> glyphs)? measureLine,
     Iterable<int> hyphenationOffsets = const [],
+
+    /// UTF-16 position of this fragment in its source paragraph. Per-glyph
+    /// callbacks, [PreparedLineBreaker.breakNext], and its result use source
+    /// offsets. Hyphenation offsets remain relative to [text].
+    int sourceOffset = 0,
   }) {
-    final logical = _logicalGlyphs(
-      text,
-      baseLevel,
-      widthAt ?? (cp, _) => widthOf(cp),
-      glyphIdAt ?? (cp, _) => glyphIdOf(cp),
-    );
-    final shaped = ligate == null ? logical : ligate(logical);
+    final localWidth = sourceOffset == 0
+        ? widthAt ?? (int cp, int _) => widthOf(cp)
+        : (int cp, int index) =>
+              widthAt?.call(cp, index + sourceOffset) ?? widthOf(cp);
+    final localGlyphId = sourceOffset == 0
+        ? glyphIdAt ?? (int cp, int _) => glyphIdOf(cp)
+        : (int cp, int index) =>
+              glyphIdAt?.call(cp, index + sourceOffset) ?? glyphIdOf(cp);
+    List<ShapedGlyph> Function(List<ShapedGlyph>)? localMeasure(
+      List<ShapedGlyph> Function(List<ShapedGlyph>)? callback,
+    ) {
+      if (sourceOffset == 0 || callback == null) return callback;
+      return (glyphs) => [
+        for (final glyph in callback([
+          for (final glyph in glyphs) glyph._shiftSource(sourceOffset),
+        ]))
+          glyph._shiftSource(-sourceOffset),
+      ];
+    }
+
+    final logical = _logicalGlyphs(text, baseLevel, localWidth, localGlyphId);
+    final shape = localMeasure(ligate);
+    final shaped = shape == null ? logical : shape(logical);
     final clusterStarts = GraphemeBoundaries(text);
     final hyphens = _hyphenGlyphs(
       text,
       shaped,
       hyphenationOffsets,
       clusterStarts,
-      widthAt ?? (cp, _) => widthOf(cp),
-      glyphIdAt ?? (cp, _) => glyphIdOf(cp),
+      localWidth,
+      localGlyphId,
     );
     return PreparedLineBreaker._(
       text,
@@ -148,13 +182,19 @@ abstract final class LineBreaker {
       spaceStretch,
       spaceShrink,
       justify,
-      markAttachOf,
+      sourceOffset == 0 || markAttachOf == null
+          ? markAttachOf
+          : (base, mark) => markAttachOf(
+              base._shiftSource(sourceOffset),
+              mark._shiftSource(sourceOffset),
+            ),
       hyphens,
       _BreakControls.fromText(text, shaped),
       clusterStarts,
-      measureLine,
+      localMeasure(measureLine),
       breakLongWords,
       balanceLines,
+      sourceOffset,
     );
   }
 
@@ -967,9 +1007,15 @@ abstract final class LineBreaker {
     List<ShapedGlyph> glyphs,
     int end,
     double allowance,
-  ) => allowance > 0 && end < glyphs.length && glyphs[end - 1].codePoint == 0x2d
-      ? allowance
-      : 0;
+  ) {
+    if (allowance <= 0 || end >= glyphs.length) return 0;
+    // The soft break owns the following spaces. The painted terminal
+    // glyph is still the hyphen and can use the trailing inset.
+    while (end > 0 && _isSoftTrailingSpace(glyphs[end - 1])) {
+      end--;
+    }
+    return end > 0 && glyphs[end - 1].codePoint == 0x2d ? allowance : 0;
+  }
 
   static List<int> _knuthPlass(
     List<ShapedGlyph> glyphs,
@@ -1359,6 +1405,11 @@ class _LineMeasurements {
   }
 }
 
+class _PreparedBreakPlan {
+  double? width;
+  final offsets = <int, int>{};
+}
+
 /// A paragraph whose shaping is stable while available line widths vary.
 ///
 /// [breakNext] is side-effect free: pagination can retry the same source offset
@@ -1377,9 +1428,11 @@ class PreparedLineBreaker {
     this._measureLine,
     this._breakLongWords,
     this._balanceLines,
+    this._sourceOffset,
   );
 
   final String _text;
+  final int _sourceOffset;
   final List<ShapedGlyph> _logical;
   final double _stretch;
   final double _shrink;
@@ -1398,18 +1451,26 @@ class PreparedLineBreaker {
     _markAttach,
     _measureLine,
   );
-  double? _plannedWidth;
-  final Map<int, int> _plannedBreaks = {};
+  var _plan = _PreparedBreakPlan();
+  _PreparedBreakPlan? _lookaheadPlan;
   int _scannedFrom = 0;
   int _scannedHardEnd = -1;
 
   /// Return one line and the exact UTF-16 offset consumed, including a hard
   /// break or soft trailing spaces. A CRLF is one hard break; blank lines remain.
+  /// Use [lookahead] to probe another width without evicting the active plan.
   ({BrokenLine line, int nextOffset}) breakNext({
     required int start,
     required double maxWidth,
+    bool lookahead = false,
   }) {
-    RangeError.checkValueInInterval(start, 0, _text.length, 'start');
+    RangeError.checkValueInInterval(
+      start,
+      _sourceOffset,
+      _sourceOffset + _text.length,
+      'start',
+    );
+    start -= _sourceOffset;
     if (!maxWidth.isFinite || maxWidth <= 0) {
       throw ArgumentError.value(maxWidth, 'maxWidth', 'Must be positive');
     }
@@ -1449,19 +1510,32 @@ class PreparedLineBreaker {
         line: BrokenLine(
           glyphs: const [],
           width: 0,
-          logicalStart: start,
-          logicalEnd: start,
+          logicalStart: start + _sourceOffset,
+          logicalEnd: start + _sourceOffset,
           justificationRatio: 0,
         ),
-        nextOffset: chunkEnd,
+        nextOffset: chunkEnd + _sourceOffset,
       );
     }
     final chunkLength = hard - from;
-    if (_plannedWidth != maxWidth) {
-      _plannedWidth = maxWidth;
-      _plannedBreaks.clear();
+    final preview = _lookaheadPlan;
+    if (!lookahead &&
+        _plan.width != maxWidth &&
+        preview != null &&
+        preview.width == maxWidth &&
+        preview.offsets.containsKey(from)) {
+      // The selected boundary already has a plan at the new column width.
+      _lookaheadPlan = _plan;
+      _plan = preview;
     }
-    if (!_plannedBreaks.containsKey(from)) {
+    final plan = lookahead && _plan.width != maxWidth
+        ? _lookaheadPlan ??= _PreparedBreakPlan()
+        : _plan;
+    if (plan.width != maxWidth) {
+      plan.width = maxWidth;
+      plan.offsets.clear();
+    }
+    if (!plan.offsets.containsKey(from)) {
       final chunk = _logical.sublist(from, hard);
       var points = _balanceLines
           ? LineBreaker._knuthPlass(
@@ -1507,10 +1581,10 @@ class PreparedLineBreaker {
       // The optimal suffix remains valid until the available width changes.
       // Reuse it instead of recomputing a whole paragraph for every line.
       for (var i = 0; i + 1 < points.length; i++) {
-        _plannedBreaks[from + points[i]] = from + points[i + 1];
+        plan.offsets[from + points[i]] = from + points[i + 1];
       }
     }
-    final consumed = _plannedBreaks[from]! - from;
+    final consumed = plan.offsets[from]! - from;
     final measured = _measurements.at(from, from + consumed);
     final painted = measured.paintedTo - from;
     final glyphs = measured.glyphs;
@@ -1537,15 +1611,19 @@ class PreparedLineBreaker {
     }
     return (
       line: BrokenLine(
-        glyphs: glyphs,
+        glyphs: _sourceOffset == 0
+            ? glyphs
+            : [for (final glyph in glyphs) glyph._shiftSource(_sourceOffset)],
         width: width,
-        logicalStart: painted == 0 ? start : logicalStart,
-        logicalEnd: logicalEnd,
+        logicalStart: (painted == 0 ? start : logicalStart) + _sourceOffset,
+        logicalEnd: logicalEnd + _sourceOffset,
         justificationRatio: ratio,
       ),
-      nextOffset: consumed < chunkLength
-          ? _logical[from + consumed].logicalIndex
-          : chunkEnd,
+      nextOffset:
+          (consumed < chunkLength
+              ? _logical[from + consumed].logicalIndex
+              : chunkEnd) +
+          _sourceOffset,
     );
   }
 }

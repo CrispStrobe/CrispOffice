@@ -49,12 +49,14 @@ final class EwsFolder {
     required this.displayName,
     required this.folderClass,
     required this.isMailFolder,
+    this.totalCount,
   });
   final String id;
   final String changeKey;
   final String displayName;
   final String? folderClass;
   final bool isMailFolder;
+  final int? totalCount;
 }
 
 final class EwsFolderPage {
@@ -186,7 +188,11 @@ final class EwsSoap {
         builder.element(
           't:AdditionalProperties',
           nest: () {
-            for (final name in ['folder:DisplayName', 'folder:FolderClass']) {
+            for (final name in [
+              'folder:DisplayName',
+              'folder:FolderClass',
+              'folder:TotalCount',
+            ]) {
               builder.element('t:FieldURI', attributes: {'FieldURI': name});
             }
           },
@@ -253,6 +259,9 @@ final class EwsSoap {
     );
   }, attributes: const {'Traversal': 'Deep'});
 
+  static bool supportsIndexedSearchLiteral(String query) =>
+      !query.contains(RegExp(r'["\*?]'));
+
   String findItems(
     String folderId, {
     required int offset,
@@ -273,10 +282,12 @@ final class EwsSoap {
         'BasePoint': 'Beginning',
       },
     );
-    if (search != null) {
-      if (!search.isValid || search.mailbox.value != folderId) {
-        throw const EwsException(MailProblemCode.invalidInput);
-      }
+    if (search != null &&
+        (!search.isValid || search.mailbox.value != folderId)) {
+      throw const EwsException(MailProblemCode.invalidInput);
+    }
+    final indexed = search?.field == MailProviderSearchField.any;
+    if (search != null && !indexed) {
       final field = switch (search.field) {
         MailProviderSearchField.body => 'item:Body',
         MailProviderSearchField.subject => 'item:Subject',
@@ -353,6 +364,19 @@ final class EwsSoap {
         _folderId(builder, folderId);
       },
     );
+    if (indexed && search != null) {
+      if (search.receivedAfter != null ||
+          search.receivedBefore != null ||
+          !supportsIndexedSearchLiteral(search.query)) {
+        throw const EwsException(MailProblemCode.unsupported);
+      }
+      final phrase = '"${search.query.trim()}"';
+      final query = [
+        for (final field in ['subject', 'body', 'from', 'to', 'cc'])
+          '$field:$phrase',
+      ].join(' OR ');
+      builder.element('m:QueryString', nest: query);
+    }
   }, attributes: const {'Traversal': 'Shallow'});
 
   String syncFolderItems(
@@ -616,12 +640,16 @@ final class EwsSoap {
       if (!ids.add(id.id)) _invalid();
       final budget = _HeaderBudget(limits.maxHeaderBytes);
       final folderClass = _optionalText(folder, 'FolderClass', budget);
+      final total = _optionalText(folder, 'TotalCount', budget);
+      final totalCount = total == null ? null : int.tryParse(total);
+      if (total != null && (totalCount == null || totalCount < 0)) _invalid();
       result.add(
         EwsFolder(
           id: id.id,
           changeKey: id.changeKey,
           displayName: _text(_one(folder, 'DisplayName', _types), budget),
           folderClass: folderClass,
+          totalCount: totalCount,
           // Search folders cannot be consumed by SyncFolderItems; the strongly
           // typed calendar/contact/task folders are separate provider features.
           isMailFolder:

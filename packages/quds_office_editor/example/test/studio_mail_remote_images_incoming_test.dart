@@ -268,6 +268,11 @@ void main() {
           (_) => _response(body.stream, status: status, mediaType: mediaType),
         );
         expect(await harness.loader.loadInto(reader, isCurrent: () => true), 0);
+        expect(reader.remoteImageFailures, {
+          Uri.parse(_url): status == 404
+              ? MailRemoteImageFailure.unavailable
+              : MailRemoteImageFailure.unsupported,
+        });
         expect(cancelled, isTrue);
         harness.expectClosed();
         await body.close();
@@ -284,6 +289,9 @@ void main() {
       final harness = _Harness((_) => _response(Stream.value(_png)));
       expect(await harness.loader.loadInto(reader, isCurrent: () => true), 0);
       expect(reader.presentation, same(before));
+      expect(reader.remoteImageFailures, {
+        Uri.parse(_url): MailRemoteImageFailure.limitExceeded,
+      });
       harness.expectClosed();
     },
   );
@@ -367,6 +375,8 @@ void main() {
       gate.complete(_response(body.stream));
       expect(await loading, 0);
       expect(reader.presentation, same(retained));
+      expect(reader.remoteImageFailures, isEmpty);
+      await Future<void>.delayed(Duration.zero);
       expect(cancelled, isTrue);
       harness.expectClosed();
       await body.close();
@@ -404,6 +414,9 @@ void main() {
     expect(listened, isTrue);
     expect(completed, isTrue);
     expect(await loading, 0);
+    expect(reader.remoteImageFailures, {
+      Uri.parse(_url): MailRemoteImageFailure.timedOut,
+    });
     expect(cancelled, isTrue);
     harness.expectClosed();
     await body.close();

@@ -1,10 +1,284 @@
 import Cocoa
 import FlutterMacOS
+import LocalAuthentication
 import Security
 
 @main
 class AppDelegate: FlutterAppDelegate {
   private var terminationPending = false
+  private let mailOcrWorker = MailOcrProcess()
+  private let mailOcrQueue = DispatchQueue(label: "com.crispoffice.mail-ocr", qos: .utility)
+  private var mailOcrChannel: FlutterMethodChannel?
+  private var mailOcrJob: MailOcrJob?
+  private var pdfArchiveChannel: FlutterMethodChannel?
+  private let pdfArchiveQueue = DispatchQueue(label: "com.crispoffice.pdf-archive", qos: .utility)
+  private var pdfSignatureChannel: FlutterMethodChannel?
+  private let pdfSignatureQueue = DispatchQueue(label: "com.crispoffice.pdf-signatures", qos: .utility)
+
+  private var documentPrintChannel: FlutterMethodChannel?
+  private var activeDocumentPrint: NSPrintOperation?
+  private var documentPrintResult: FlutterResult?
+
+  func registerDocumentPrintChannel(binaryMessenger: FlutterBinaryMessenger, window: NSWindow) {
+    guard documentPrintChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/document_print", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self, weak window] call, result in
+      guard call.method == "printPdf" else { return result(FlutterMethodNotImplemented) }
+      guard let self, let window, self.activeDocumentPrint == nil,
+            let args = call.arguments as? [String: Any],
+            let bytes = (args["pdf"] as? FlutterStandardTypedData)?.data,
+            let operation = StudioDocumentPrint.operation(
+              pdf: bytes, name: args["name"] as? String ?? "CrispOffice"
+            ) else {
+        return result(FlutterError(code: "printUnavailable", message: nil, details: nil))
+      }
+      operation.printInfo.jobDisposition = .spool
+      operation.printInfo.dictionary().removeObject(forKey: NSPrintInfo.AttributeKey.jobSavingURL)
+      operation.showsPrintPanel = true
+      self.activeDocumentPrint = operation
+      self.documentPrintResult = result
+      operation.runModal(
+        for: window, delegate: self,
+        didRun: #selector(self.documentPrintFinished(_:success:contextInfo:)),
+        contextInfo: nil)
+    }
+    documentPrintChannel = channel
+  }
+
+  @objc private func documentPrintFinished(
+    _ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeRawPointer?
+  ) {
+    guard activeDocumentPrint === operation else { return }
+    let result = documentPrintResult
+    documentPrintResult = nil
+    activeDocumentPrint = nil
+    result?(success)
+  }
+
+  func registerPdfSignatureChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard pdfSignatureChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/pdf_signatures", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "verifyDetached" else { return result(FlutterMethodNotImplemented) }
+      guard let self, let args = call.arguments as? [String: FlutterStandardTypedData],
+            let cms = args["cms"]?.data, let signed = args["signed"]?.data,
+            cms.count <= 1024 * 1024, signed.count <= 64 * 1024 * 1024
+      else { return result(PdfSignatureVerifier.Result.unavailable.rawValue) }
+      self.pdfSignatureQueue.async {
+        let status = autoreleasepool { PdfSignatureVerifier.verify(cms: cms, detached: signed) }
+        DispatchQueue.main.async { result(status.rawValue) }
+      }
+    }
+    pdfSignatureChannel = channel
+  }
+
+  func registerPdfArchiveChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard pdfArchiveChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/pdf_archive", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "renderPage" || call.method == "readOutline"
+              || call.method == "renderRedactedPage" else {
+        return result(FlutterMethodNotImplemented)
+      }
+      guard let self,
+            let args = call.arguments as? [String: Any],
+            let path = args["path"] as? String else {
+        return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
+                                   message: nil, details: nil))
+      }
+      let operation: @Sendable () throws -> Any
+      if call.method == "readOutline" {
+        operation = { try PdfArchiveRenderer.readOutline(at: path).map(\.channelValue) }
+      } else if call.method == "renderRedactedPage" {
+        guard let pageIndex = args["pageIndex"] as? Int,
+              args["dpi"] == nil || args["dpi"] is Double,
+              let regions = try? PdfArchiveRenderer.redactionRegions(from: args["regions"]) else {
+          return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
+                                     message: nil, details: nil))
+        }
+        let dpi = args["dpi"] as? Double ?? 150
+        operation = {
+          let page = try PdfArchiveRenderer.renderRedactedPage(
+            at: path, pageIndex: pageIndex, dpi: dpi, regions: regions)
+          return [
+            "png": FlutterStandardTypedData(bytes: page.png),
+            "width": page.width, "height": page.height, "pageCount": page.pageCount,
+            "maskCount": page.maskCount, "geometry": page.geometry
+          ] as [String: Any]
+        }
+      } else {
+        guard let pageIndex = args["pageIndex"] as? Int,
+              args["dpi"] == nil || args["dpi"] is Double,
+              args["includeText"] == nil || args["includeText"] is Bool,
+              args["includeLinks"] == nil || args["includeLinks"] is Bool else {
+          return result(FlutterError(code: PdfArchiveRenderer.Failure.invalidRequest.rawValue,
+                                     message: nil, details: nil))
+        }
+        let dpi = args["dpi"] as? Double ?? 150
+        let includeText = args["includeText"] as? Bool ?? false
+        let includeLinks = args["includeLinks"] as? Bool ?? false
+        operation = {
+          let page = try PdfArchiveRenderer.renderPage(
+            at: path, pageIndex: pageIndex, dpi: dpi, includeText: includeText,
+            includeLinks: includeLinks)
+          var response: [String: Any] = [
+            "png": FlutterStandardTypedData(bytes: page.png),
+            "width": page.width, "height": page.height,
+            "pageCount": page.pageCount,
+            "textLines": page.textLines.map(\.channelValue),
+            "links": page.links.map(\.channelValue)
+          ]
+          if let label = page.label { response["label"] = label }
+          return response
+        }
+      }
+      self.pdfArchiveQueue.async {
+        let response: Any = autoreleasepool {
+          do {
+            return try operation()
+          } catch {
+            let failure = error as? PdfArchiveRenderer.Failure ?? .rendering
+            return FlutterError(code: failure.rawValue, message: nil, details: nil)
+          }
+        }
+        DispatchQueue.main.async { result(response) }
+      }
+    }
+    pdfArchiveChannel = channel
+  }
+
+  func registerMailOcrChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard mailOcrChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/mail_ocr", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(nil) }
+      switch call.method {
+      case "available":
+        result(self.mailOcrWorker.available)
+      case "cancel":
+        if let job = self.mailOcrJob, job.id == (call.arguments as? Int) { job.cancel() }
+        result(nil)
+      case "unload":
+        self.mailOcrQueue.async {
+          self.mailOcrWorker.unload()
+          DispatchQueue.main.async { result(nil) }
+        }
+      case "recognize":
+        guard self.mailOcrJob == nil,
+              let args = call.arguments as? [String: Any],
+              let id = args["job"] as? Int,
+              let model = args["model"] as? String,
+              let pdf = args["pdf"] as? Bool,
+              let bytes = (args["bytes"] as? FlutterStandardTypedData)?.data,
+              bytes.count <= MailOcrProtocol.maxBytes else { return result(nil) }
+        let job = MailOcrJob(id: id)
+        let request = MailOcrRequest(model: model, pdf: pdf,
+          detector: args["detector"] as? String, tesseract: args["tesseract"] as? Bool,
+          visualRtl: args["visualRtl"] as? Bool,
+          pdfPath: args["pdfPath"] as? String, pdfPage: args["pdfPage"] as? Int,
+          forceRaster: args["forceRaster"] as? Bool,
+          includeTextTables: args["includeTextTables"] as? Bool)
+        self.mailOcrJob = job
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 180) {
+          job.cancel()
+        }
+        self.mailOcrQueue.async {
+          let text = self.mailOcrWorker.text(from: bytes, request: request, job: job)
+          DispatchQueue.main.async {
+            self.mailOcrJob = nil
+            result(text)
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    mailOcrChannel = channel
+  }
+
+  private var mailCacheKeychainChannel: FlutterMethodChannel?
+  private let mailCacheKeychainQueue = DispatchQueue(label: "com.crispoffice.mail-cache-keychain")
+
+  func registerMailCacheKeychainChannel(binaryMessenger: FlutterBinaryMessenger) {
+    guard mailCacheKeychainChannel == nil else { return }
+    let channel = FlutterMethodChannel(
+      name: "com.crispoffice/mail_cache_keychain", binaryMessenger: binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "load" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let self,
+            let args = call.arguments as? [String: Any],
+            let profile = args["profile"] as? String,
+            profile.utf8.count == 64,
+            profile.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+            let create = args["createIfMissing"] as? Bool else {
+        result(FlutterError(code: "mail_cache_key_invalid", message: nil, details: nil))
+        return
+      }
+      self.mailCacheKeychainQueue.async {
+        let response = AppDelegate.loadMailCacheKey(profile: profile, create: create)
+        DispatchQueue.main.async { result(response) }
+      }
+    }
+    mailCacheKeychainChannel = channel
+  }
+
+  private static func loadMailCacheKey(profile: String, create: Bool) -> Any? {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    let attributes: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.crispstrobe.crispoffice.mail-cache-key.v1",
+      kSecAttrAccount as String: profile,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecAttrSynchronizable as String: false,
+      kSecUseAuthenticationContext as String: context,
+    ]
+    var read = attributes
+    read[kSecReturnData as String] = true
+    read[kSecMatchLimit as String] = kSecMatchLimitOne
+    func unavailable() -> FlutterError {
+      FlutterError(code: "mail_cache_key_unavailable", message: nil, details: nil)
+    }
+
+    var stored: CFTypeRef?
+    let initial = SecItemCopyMatching(read as CFDictionary, &stored)
+    if initial == errSecSuccess {
+      guard let key = stored as? Data, key.count == 32 else { return unavailable() }
+      return FlutterStandardTypedData(bytes: key)
+    }
+    guard initial == errSecItemNotFound else { return unavailable() }
+    guard create else { return nil }
+
+    var key = Data(count: 32)
+    defer { key.resetBytes(in: 0..<key.count) }
+    guard key.withUnsafeMutableBytes({ bytes in
+      SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
+    }) == errSecSuccess else { return unavailable() }
+    var insert = attributes
+    insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    insert[kSecValueData as String] = key
+    let write = SecItemAdd(insert as CFDictionary, nil)
+    insert.removeValue(forKey: kSecValueData as String)
+    // An independent app process may have created the key first. Always read
+    // the canonical item back, and never replace the winner's key.
+    guard write == errSecSuccess || write == errSecDuplicateItem else {
+      return unavailable()
+    }
+    stored = nil
+    guard SecItemCopyMatching(read as CFDictionary, &stored) == errSecSuccess,
+          let verified = stored as? Data, verified.count == 32,
+          write == errSecDuplicateItem || verified == key else {
+      return unavailable()
+    }
+    return FlutterStandardTypedData(bytes: verified)
+  }
 
   private var fontCatalogChannel: FlutterMethodChannel?
 
@@ -92,6 +366,7 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    mailOcrJob?.cancel()
     if terminationPending { return .terminateLater }
     guard let controller = mainFlutterWindow?.contentViewController as? FlutterViewController else {
       return .terminateNow
@@ -176,61 +451,82 @@ class AppDelegate: FlutterAppDelegate {
         }
         return
       }
+      if call.method == "readSystemQuietly" || call.method == "verifySystemQuietly" {
+        guard let key = arguments["key"] as? String, !key.isEmpty,
+              let dataProtection = arguments["dataProtection"] as? Bool else {
+          result(FlutterError(code: "system_keychain_invalid_query",
+                              message: "Invalid system keychain query.", details: nil))
+          return
+        }
+        do {
+          result(try readSystemKeychainQuietly(
+            key: key, dataProtection: dataProtection, probe: call.method == "verifySystemQuietly"))
+        } catch let failure as CustomKeychainStoreError {
+          result(FlutterError(code: failure.code, message: failure.message,
+                              details: failure.status.map { Int($0) }))
+        } catch {
+          result(self.customKeychainFailure(error))
+        }
+        return
+      }
       guard let path = arguments["path"] as? String else {
         result(FlutterError(code: "custom_keychain_invalid_path",
                             message: "A keychain path is required.", details: nil))
         return
       }
+      let allowPrompt = arguments["allowPrompt"] as? Bool ?? true
       do {
-        switch call.method {
-        case "initialize":
-          try self.customKeychainStore.initialize(path: path)
-          result(nil)
-        case "unlock":
-          try self.customKeychainStore.unlock(path: path)
-          result(nil)
-        case "readLockSettings":
-          result(try self.customKeychainStore.readLockSettings(path: path))
-        case "writeLockSettings":
-          guard let sleep = arguments["lockOnSleep"] as? Bool,
-                let inactivity = arguments["lockAfterInactivity"] as? Bool,
-                let seconds = arguments["idleSeconds"] as? Int else {
-            throw CustomKeychainStoreError(
-              code: "custom_keychain_invalid_settings",
-              message: "Keychain lock settings are required.", status: nil)
-          }
-          result(try self.customKeychainStore.writeLockSettings(
-            path: path, lockOnSleep: sleep, lockAfterInactivity: inactivity, idleSeconds: seconds))
-        case "read", "write", "delete", "containsKey":
-          guard let key = arguments["key"] as? String else {
-            throw CustomKeychainStoreError(
-              code: "custom_keychain_invalid_key", message: "A credential key is required.",
-              status: nil)
-          }
+        try withLegacyKeychainInteraction(allowed: allowPrompt) {
           switch call.method {
-          case "read":
-            result(try self.customKeychainStore.read(path: path, key: key))
-          case "write":
-            guard let value = arguments["value"] as? String else {
+          case "initialize":
+            try self.customKeychainStore.initialize(path: path, probeWrites: allowPrompt)
+            result(nil)
+          case "unlock":
+            try self.customKeychainStore.unlock(path: path)
+            result(nil)
+          case "readLockSettings":
+            result(try self.customKeychainStore.readLockSettings(path: path))
+          case "writeLockSettings":
+            guard let sleep = arguments["lockOnSleep"] as? Bool,
+                  let inactivity = arguments["lockAfterInactivity"] as? Bool,
+                  let seconds = arguments["idleSeconds"] as? Int else {
               throw CustomKeychainStoreError(
-                code: "custom_keychain_invalid_value", message: "A credential value is required.",
+                code: "custom_keychain_invalid_settings",
+                message: "Keychain lock settings are required.", status: nil)
+            }
+            result(try self.customKeychainStore.writeLockSettings(
+              path: path, lockOnSleep: sleep, lockAfterInactivity: inactivity, idleSeconds: seconds))
+          case "read", "write", "delete", "containsKey":
+            guard let key = arguments["key"] as? String else {
+              throw CustomKeychainStoreError(
+                code: "custom_keychain_invalid_key", message: "A credential key is required.",
                 status: nil)
             }
-            try self.customKeychainStore.write(path: path, key: key, value: value)
-            result(nil)
-          case "delete":
-            try self.customKeychainStore.delete(path: path, key: key)
+            switch call.method {
+            case "read":
+              result(try self.customKeychainStore.read(path: path, key: key))
+            case "write":
+              guard let value = arguments["value"] as? String else {
+                throw CustomKeychainStoreError(
+                  code: "custom_keychain_invalid_value", message: "A credential value is required.",
+                  status: nil)
+              }
+              try self.customKeychainStore.write(path: path, key: key, value: value)
+              result(nil)
+            case "delete":
+              try self.customKeychainStore.delete(path: path, key: key)
+              result(nil)
+            default:
+              result(try self.customKeychainStore.containsKey(path: path, key: key))
+            }
+          case "readAll":
+            result(try self.customKeychainStore.readAll(path: path))
+          case "deleteAll":
+            try self.customKeychainStore.deleteAll(path: path)
             result(nil)
           default:
-            result(try self.customKeychainStore.containsKey(path: path, key: key))
+            result(FlutterMethodNotImplemented)
           }
-        case "readAll":
-          result(try self.customKeychainStore.readAll(path: path))
-        case "deleteAll":
-          try self.customKeychainStore.deleteAll(path: path)
-          result(nil)
-        default:
-          result(FlutterMethodNotImplemented)
         }
       } catch {
         result(self.customKeychainFailure(error))
@@ -797,8 +1093,10 @@ final class CustomKeychainStore {
     }
   }
 
-  func initialize(path: String) throws {
-    try withKeychain(path: path) { try probe($0) }
+  func initialize(path: String, probeWrites: Bool = true) throws {
+    try withKeychain(path: path) { keychain in
+      if probeWrites { try probe(keychain) }
+    }
   }
 
   /// macOS persists these settings on the selected keychain, for every app
@@ -974,5 +1272,66 @@ final class CustomKeychainStore {
       }
       return values
     }
+  }
+}
+
+
+// Only legacy file keychains need the process's interaction flag. Restore it
+// before returning to AppKit. Data Protection queries use their own LAContext.
+private func withLegacyKeychainInteraction<T>(
+  allowed: Bool, operation: () throws -> T
+) throws -> T {
+  if allowed { return try operation() }
+  var previous: DarwinBoolean = false
+  let read = SecKeychainGetUserInteractionAllowed(&previous)
+  guard read == errSecSuccess else { throw quietKeychainError(read) }
+  let changed = SecKeychainSetUserInteractionAllowed(false)
+  guard changed == errSecSuccess else { throw quietKeychainError(changed) }
+  defer { _ = SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+  return try operation()
+}
+
+private func quietKeychainError(_ status: OSStatus) -> CustomKeychainStoreError {
+  CustomKeychainStoreError(
+    code: "quiet_keychain_unavailable",
+    message: "The saved credential is unavailable without an explicit unlock.",
+    status: status)
+}
+
+private func readSystemKeychainQuietly(
+  key: String, dataProtection: Bool, probe: Bool
+) throws -> String? {
+  let context = LAContext()
+  context.interactionNotAllowed = true
+  // Match flutter_secure_storage's existing macOS item namespace.
+  let query: [CFString: Any] = [
+    kSecClass: kSecClassGenericPassword,
+    kSecAttrAccount: key,
+    kSecAttrService: "flutter_secure_storage_service",
+    kSecAttrAccessible: kSecAttrAccessibleWhenUnlocked,
+    kSecAttrSynchronizable: false,
+    kSecUseDataProtectionKeychain: dataProtection,
+  ]
+  return try withLegacyKeychainInteraction(allowed: dataProtection) {
+    var attributes = query
+    if dataProtection { attributes[kSecUseAuthenticationContext] = context }
+    if probe {
+      var newItem = attributes
+      newItem[kSecValueData] = Data("ok".utf8)
+      let added = SecItemAdd(newItem as CFDictionary, nil)
+      guard added == errSecSuccess else { throw quietKeychainError(added) }
+      let removed = SecItemDelete(attributes as CFDictionary)
+      guard removed == errSecSuccess else { throw quietKeychainError(removed) }
+      return nil
+    }
+    attributes[kSecReturnData] = true
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(attributes as CFDictionary, &item)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess else { throw quietKeychainError(status) }
+    guard let bytes = item as? Data, let value = String(data: bytes, encoding: .utf8) else {
+      throw quietKeychainError(errSecDecode)
+    }
+    return value
   }
 }

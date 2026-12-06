@@ -262,8 +262,8 @@ void main() {
 
   test('paragraph marks cannot conceal unsupported imported styling', () {
     for (final mark in [
-      WmlRunProps(color: 'FF0000'),
-      WmlRunProps(fontSizeHalfPoints: 48),
+      WmlRunProps(color: 'url'),
+      WmlRunProps(fontSizeHalfPoints: 188),
       WmlRunProps(styleId: 'Imported'),
       WmlRunProps(underline: WmlUnderline.wavy),
     ]) {
@@ -318,12 +318,9 @@ void main() {
       }
       (paragraph.inlines.single as WmlRun).properties.bold = true;
       expect(
-        studioMailOptionalRichBodyFromDocument(document)!
-            .paragraphs
-            .single
-            .runs
-            .single
-            .bold,
+        studioMailOptionalRichBodyFromDocument(
+          document,
+        )!.paragraphs.single.runs.single.bold,
         isTrue,
       );
     }
@@ -400,13 +397,13 @@ void main() {
       text: 'highlight',
       properties: WmlRunProps(highlight: 'FFFF00'),
     ),
-    'red': WmlRun(
+    'invalid color': WmlRun(
       text: 'red',
-      properties: WmlRunProps(color: 'FF0000'),
+      properties: WmlRunProps(color: 'invalid'),
     ),
     'font size': WmlRun(
       text: 'size',
-      properties: WmlRunProps(fontSizeHalfPoints: 48),
+      properties: WmlRunProps(fontSizeHalfPoints: 188),
     ),
     'caps': WmlRun(text: 'caps', properties: WmlRunProps(allCaps: true)),
     'super': WmlRun(
@@ -501,4 +498,3 @@ void main() {
     },
   );
 }
-

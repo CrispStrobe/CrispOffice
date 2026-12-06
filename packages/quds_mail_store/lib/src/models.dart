@@ -41,6 +41,52 @@ final class MailStoreLimits {
       maxSearchResults > 0;
 }
 
+/// Retention controls for complete messages in one account's offline cache.
+final class MailCachePolicy {
+  const MailCachePolicy({
+    required this.maxMessages,
+    required this.maxBytes,
+    this.retainBodies = true,
+    this.automaticDownload = true,
+  });
+
+  final bool retainBodies;
+  final bool automaticDownload;
+  final int maxMessages;
+  final int maxBytes;
+}
+
+/// Overrides automatic body downloads for one folder. Account storage switches
+/// and quotas still apply. The date window refers to the message's sent date.
+enum MailFolderOfflinePolicy {
+  accountDefault(null),
+  manual(null),
+  days30(30),
+  days90(90),
+  days365(365),
+  allDates(null);
+
+  const MailFolderOfflinePolicy(this.maxAgeDays);
+  final int? maxAgeDays;
+}
+
+/// Complete local bodies among the headers in the saved folder list.
+typedef MailFolderOfflineCoverage = ({int headers, int readable});
+
+/// Logical bytes attributable to the cache. SQLite pages and other account
+/// data (including drafts and the Outbox) are outside this figure.
+final class MailCacheUsage {
+  const MailCacheUsage({
+    required this.messages,
+    required this.bytes,
+    required this.attachmentIndexBytes,
+  });
+
+  final int messages;
+  final int bytes;
+  final int attachmentIndexBytes;
+}
+
 enum MailStoredAccountState { active, loggedOut, removed }
 
 /// Non-secret route observed during a successful foreground connection.
@@ -217,6 +263,19 @@ final class MailMailboxSyncSnapshot {
   DateTime get updatedAt => summary.updatedAt;
   bool get hasMore => summary.hasMore;
   int get headerCount => summary.headerCount;
+}
+
+/// A persisted explicit download request in a synchronized folder.
+final class MailOfflineDownloadRequest {
+  MailOfflineDownloadRequest({
+    required this.id,
+    required this.mailbox,
+    required List<MailMessageId> messages,
+  }) : messages = List.unmodifiable(messages);
+
+  final int id;
+  final MailMailboxId mailbox;
+  final List<MailMessageId> messages;
 }
 
 /// The result of one bounded local mailbox-cache cleanup transaction.

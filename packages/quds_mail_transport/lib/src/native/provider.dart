@@ -432,6 +432,20 @@ final class NativeMailImapProvider
     MailCursor? cursor,
     required int limit,
     required MailOperationLease lease,
+  }) => _pullChanges(
+    mailbox,
+    cursor: cursor,
+    limit: limit,
+    lease: lease,
+    boundedDiscovery: limits.boundedSyncDiscovery,
+  );
+
+  Future<MailResult<MailSyncPage>> _pullChanges(
+    MailMailboxId mailbox, {
+    MailCursor? cursor,
+    required int limit,
+    required MailOperationLease lease,
+    required bool boundedDiscovery,
   }) async {
     if (!_mailboxValid(mailbox) || limit < 1 || limit > limits.maxPageSize) {
       return _failure(MailProblemCode.invalidInput);
@@ -465,13 +479,21 @@ final class NativeMailImapProvider
         // A contradictory SELECT cannot authorize deletion of the old range.
         throw const _Failure(MailProblemCode.providerFailure);
       }
-      var last = ceiling;
+      var searchCeiling = ceiling;
+      if (boundedDiscovery && first <= ceiling) {
+        final width = math.min<int>(_searchWindowSize(ceiling), 2048);
+        final count = selected.messagesExists;
+        if (count == 0 || count > width) {
+          searchCeiling = math.min<int>(ceiling, first + width - 1);
+        }
+      }
+      var last = searchCeiling;
       final upserts = <MailHeaderRecord>[];
       MailImapSyncRange? range;
       if (first <= ceiling) {
         final discovered = await client.uidSearchRaw(
           firstUid: first,
-          lastUid: ceiling,
+          lastUid: searchCeiling,
           maxUids: limits.maxDiscoveredUids,
           responseTimeout: limits.operationTimeout,
         );
@@ -528,11 +550,12 @@ final class NativeMailImapProvider
     required int limit,
     required MailOperationLease lease,
   }) async {
-    final result = await pullChanges(
+    final result = await _pullChanges(
       mailbox,
       cursor: cursor,
       limit: limit,
       lease: lease,
+      boundedDiscovery: false,
     );
     return switch (result) {
       MailFailure<MailSyncPage>(:final problem) => MailFailure(problem),
@@ -543,6 +566,22 @@ final class NativeMailImapProvider
         ),
       ),
     };
+  }
+
+  int _searchWindowSize(int ceiling) {
+    // Budget one separator per UID plus framing for SEARCH and its completion.
+    // Leave half the aggregate budget for authentication, SELECT and headers.
+    final uidTokenBytes = ceiling.toString().length + 1;
+    return math.max(
+      1,
+      math.min(
+        limits.maxDiscoveredUids,
+        math.min(
+          (limits.maxProtocolLineBytes - 32) ~/ uidTokenBytes,
+          (limits.maxResponseBytes ~/ 2 - 64) ~/ uidTokenBytes,
+        ),
+      ),
+    );
   }
 
   @override
@@ -585,24 +624,7 @@ final class NativeMailImapProvider
       }
       final ceiling = previous?.nextCeiling ?? initialCeiling;
       if (ceiling == 0) return MailHeaderPage(messages: const []);
-      // Bound the widest possible dense SEARCH line before asking the server
-      // for it. A token has at most this ceiling's digits plus one separator;
-      // fixed slack covers SEARCH framing and its tagged completion response.
-      // Use at most half the connection's aggregate byte budget for SEARCH to
-      // retain headroom for authentication, SELECT and headers. The underlying
-      // hard quota remains authoritative for unusually large control replies
-      // or headers; this estimate never relaxes that connection-wide bound.
-      final uidTokenBytes = ceiling.toString().length + 1;
-      final windowSize = math.max(
-        1,
-        math.min(
-          limits.maxDiscoveredUids,
-          math.min(
-            (limits.maxProtocolLineBytes - 32) ~/ uidTokenBytes,
-            (limits.maxResponseBytes ~/ 2 - 64) ~/ uidTokenBytes,
-          ),
-        ),
-      );
+      final windowSize = _searchWindowSize(ceiling);
       // SELECT's count is only an optimization; the strict parser still
       // enforces every count and byte budget if that hint is inaccurate. The
       // library also uses zero for an unobserved count, so only a positive,

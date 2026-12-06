@@ -454,12 +454,30 @@ class WmlHyperlink {
   }
 }
 
-/// Class WmlBreak.
-class WmlBreak extends WmlInline {
-  /// WmlBreak API.
-  WmlBreak(this.type);
+/// An inline manual line, page, or column break.
+sealed class WmlBreak extends WmlInline {
+  /// Line breaks use an editable newline. Page and column breaks have no
+  /// character offset.
+  factory WmlBreak(WmlBreakType type) =>
+      type == WmlBreakType.textWrapping ? _WmlTextBreak() : _WmlFlowBreak(type);
 
-  /// type API.
+  WmlBreak._();
+
+  /// The authored break type.
+  WmlBreakType get type;
+}
+
+final class _WmlTextBreak extends WmlRun implements WmlBreak {
+  _WmlTextBreak() : super(text: '\n');
+
+  @override
+  WmlBreakType get type => WmlBreakType.textWrapping;
+}
+
+final class _WmlFlowBreak extends WmlBreak {
+  _WmlFlowBreak(this.type) : super._();
+
+  @override
   final WmlBreakType type;
 }
 
@@ -530,22 +548,67 @@ class WmlParagraph extends WmlBlock {
 }
 
 /// Class WmlTableCell.
+enum WmlCellVerticalAlignment { top, center, bottom }
+
+enum WmlCellEdge { top, left, bottom, right }
+
+typedef WmlCellPadding = ({
+  double? left,
+  double? top,
+  double? right,
+  double? bottom,
+});
+
+/// Imported cell margin XML and the table direction at import.
+typedef WmlSourceCellMargins = ({String xml, bool rightToLeft});
+
+/// Direct WordprocessingML border ink. Native style names can round-trip
+/// even when the renderer approximates them with a solid line.
+class WmlCellBorder {
+  const WmlCellBorder({
+    required this.style,
+    this.color,
+    this.width,
+    this.nativeAttributes,
+  });
+
+  final String style;
+  final String? color;
+  final double? width;
+  final Map<String, String>? nativeAttributes;
+}
+
+typedef WordTableBorderSection = ({int start, int end, WmlCellBorder? border});
+
 class WmlTableCell {
   /// WmlTableCell API.
   WmlTableCell({
     List<WmlBlock>? blocks,
     List<WmlContentControlData>? contentControlWrappers,
-    this.gridSpan = 1,
+    this._gridSpan = 1,
     this.vMerge = WmlVMerge.none,
     this.width,
     this.sourceWidthXml,
     this.sourceWidthPoints,
-    this.fillColor,
+    String? fillColor,
+    this.importedStyleFill,
     this.borderTop,
     this.borderBottom,
     this.borderLeft,
     this.borderRight,
-  }) : blocks = blocks ?? <WmlBlock>[],
+    this.verticalAlignment,
+    this.noWrap,
+    this._padding,
+    this.sourceCellMargins,
+    this.borders = const {},
+    this.topBorderSections = const [],
+    this.bottomBorderSections = const [],
+    this.nativeTextDirection,
+    this.nativeFitText,
+    this.nativeShadingXml,
+    this.sourceFillColor,
+  }) : directFillColor = fillColor,
+       blocks = blocks ?? <WmlBlock>[],
        contentControlWrappers =
            contentControlWrappers ?? <WmlContentControlData>[];
 
@@ -555,8 +618,16 @@ class WmlTableCell {
   /// Native cell-level content controls, ordered outermost first.
   final List<WmlContentControlData> contentControlWrappers;
 
-  /// gridSpan API.
-  int gridSpan;
+  int _gridSpan;
+
+  int get gridSpan => _gridSpan;
+  set gridSpan(int value) {
+    if (_gridSpan != value) {
+      topBorderSections = const [];
+      bottomBorderSections = const [];
+    }
+    _gridSpan = value;
+  }
 
   /// vMerge API.
   WmlVMerge vMerge;
@@ -571,8 +642,15 @@ class WmlTableCell {
   /// Point projection at import, used to detect an explicit width change.
   double? sourceWidthPoints;
 
-  /// fillColor API.
-  String? fillColor;
+  /// Direct, authored cell fill. A table style is exported separately.
+  String? directFillColor;
+
+  /// Style projection for callers inspecting an imported cell in isolation.
+  /// Layout resolves conditional styles against the current row and column.
+  String? importedStyleFill;
+
+  String? get fillColor => directFillColor ?? importedStyleFill;
+  set fillColor(String? value) => directFillColor = value;
 
   /// `null` inherits table grid; `false` is `w:val="nil"` / none.
   bool? borderTop;
@@ -585,7 +663,75 @@ class WmlTableCell {
 
   /// borderRight API.
   bool? borderRight;
+
+  WmlCellVerticalAlignment? verticalAlignment;
+  bool? noWrap;
+  WmlCellPadding? _padding;
+
+  /// Authored physical padding, measured in the import direction for DOCX.
+  WmlCellPadding? get padding => _padding;
+
+  set padding(WmlCellPadding? value) {
+    _padding = value;
+    sourceCellMargins = null;
+  }
+
+  /// Native declarations to write until the cell padding is edited.
+  WmlSourceCellMargins? sourceCellMargins;
+
+  WmlCellPadding? paddingForDirection(bool rightToLeft) {
+    final padding = _padding;
+    final source = sourceCellMargins;
+    if (padding == null ||
+        source == null ||
+        source.rightToLeft == rightToLeft) {
+      return padding;
+    }
+    return (
+      left: padding.right,
+      top: padding.top,
+      right: padding.left,
+      bottom: padding.bottom,
+    );
+  }
+
+  Map<WmlCellEdge, WmlCellBorder> borders;
+
+  /// Authored strokes along the top edge, in logical column order.
+  List<WordTableBorderSection> topBorderSections;
+
+  /// Authored strokes along the bottom edge, in logical column order.
+  List<WordTableBorderSection> bottomBorderSections;
+
+  /// Native settings retained for Word when its text flow is unsupported here.
+  String? nativeTextDirection;
+
+  /// Direct DOCX fit setting. Null leaves the setting unspecified.
+  String? nativeFitText;
+
+  bool get fitsText => const {'1', 'true', 'on'}.contains(nativeFitText);
+  String? nativeShadingXml;
+  String? sourceFillColor;
+
+  WmlTableCellInsets resolveInsets(
+    WmlTableCellInsets inherited, {
+    bool? rightToLeft,
+  }) {
+    final direct = rightToLeft == null
+        ? _padding
+        : paddingForDirection(rightToLeft);
+    if (direct == null) return inherited;
+    return WmlTableCellInsets(
+      left: direct.left ?? inherited.left,
+      top: direct.top ?? inherited.top,
+      right: direct.right ?? inherited.right,
+      bottom: direct.bottom ?? inherited.bottom,
+    );
+  }
 }
+
+/// Native row padding with the original DOCX declarations.
+typedef WmlRowCellMargins = ({String xml, Map<String, double>? edges});
 
 /// Class WmlTableRow.
 class WmlTableRow {
@@ -593,8 +739,12 @@ class WmlTableRow {
   WmlTableRow({
     List<WmlTableCell>? cells,
     this.cantSplit = false,
+    this.repeatHeader = false,
     this.height,
     this.heightIsExact = false,
+    this.cellSpacingTwips,
+    this.tableSpacingExceptionTwips,
+    this.tableMarginException,
     this.gridBefore = 0,
     this.gridAfter = 0,
   }) : cells = cells ?? <WmlTableCell>[];
@@ -605,11 +755,38 @@ class WmlTableRow {
   /// cantSplit API.
   bool cantSplit;
 
+  /// Whether the row is designated as a table header. Only the leading
+  /// contiguous designated rows repeat on continuation pages.
+  bool repeatHeader;
+
   /// height API.
   double? height;
 
   /// Whether the authored height limits the row as well as sizing it.
   bool heightIsExact;
+
+  /// Direct spacing override in the native row properties.
+  int? cellSpacingTwips;
+
+  /// Row-specific table property exception, below the direct row override.
+  int? tableSpacingExceptionTwips;
+
+  /// Row-specific padding between the table and individual cell declarations.
+  WmlRowCellMargins? tableMarginException;
+
+  WmlTableCellInsets resolveCellInsets(
+    WmlTableCellInsets inherited, {
+    required bool rightToLeft,
+  }) {
+    final edges = tableMarginException?.edges;
+    if (edges == null || edges.isEmpty) return inherited;
+    return WmlTableCellInsets(
+      left: edges[rightToLeft ? 'end' : 'start'] ?? inherited.left,
+      top: edges['top'] ?? inherited.top,
+      right: edges[rightToLeft ? 'start' : 'end'] ?? inherited.right,
+      bottom: edges['bottom'] ?? inherited.bottom,
+    );
+  }
 
   double? get exactHeight {
     final value = height;
@@ -621,7 +798,7 @@ class WmlTableRow {
   /// Native grid columns omitted before/after this row's physical cells.
   ///
   /// These are preserved without synthesizing editable cells. Grid surgery and
-  /// grid-addressed edits reject this topology until layout supports omissions.
+  /// grid-addressed edits require a complete grid with editable cells.
   int gridBefore;
   int gridAfter;
 }
@@ -974,6 +1151,39 @@ final class WmlSectionSource {
   final Map<String, String> values;
 }
 
+/// Vertical alignment of a shortened text-column separator.
+enum WmlColumnSeparatorAlignment { top, middle, bottom }
+
+/// Native ODT column separator strokes and their dash lengths in points.
+enum WmlColumnSeparatorStroke {
+  solid('solid', []),
+  // These lengths are independent of the width of the rule.
+  dotted('dotted', [0.1, 0.2]),
+  dashed('dashed', [1.6, 0.5]),
+  dotDashed('dot-dashed', [0.1, 0.5, 1.6, 0.5]);
+
+  const WmlColumnSeparatorStroke(this.odfValue, this.dash);
+
+  final String odfValue;
+  final List<double> dash;
+}
+
+/// A column separator in points and percent of the column region.
+typedef WmlColumnSeparator = ({
+  double width,
+  String color,
+  double heightPercent,
+  WmlColumnSeparatorAlignment alignment,
+  WmlColumnSeparatorStroke stroke,
+});
+
+/// A column's relative share of the text area, including its gutter insets.
+typedef WmlTextColumn = ({
+  int relativeWidth,
+  double startIndent,
+  double endIndent,
+});
+
 /// Class WmlSection.
 class WmlSection {
   /// WmlSection API.
@@ -983,7 +1193,11 @@ class WmlSection {
     this.margins = const WmlPageMargins(),
     this.columnCount = 1,
     this.columnSpace = 36,
+    this.textColumns = const [],
     this.columnSep = false,
+    this.columnSeparatorStyle,
+    this.columnsFromPageStyle = false,
+    this.balanceColumns,
     this.breakKind = WmlSectionBreakKind.nextPage,
     this.differentFirstPage = false,
     this.differentOddEven = false,
@@ -1031,8 +1245,35 @@ class WmlSection {
   /// columnSpace API.
   double columnSpace;
 
+  /// Authored column widths and insets. Empty uses the equal-width settings.
+  List<WmlTextColumn> textColumns;
+
+  List<WmlTextColumn> get explicitColumns =>
+      textColumns.length == resolvedColumnCount && resolvedColumnCount > 1
+      ? textColumns
+      : const [];
+
   /// columnSep API.
   bool columnSep;
+
+  /// Appearance imported from formats with styled column separators.
+  WmlColumnSeparator? columnSeparatorStyle;
+
+  /// ODT page-layout columns use the page body rather than the height of
+  /// a text section and export as part of the page style.
+  bool columnsFromPageStyle;
+
+  /// Whether a text section should distribute its final text across columns.
+  /// Null leaves the setting unspecified by the source.
+  bool? balanceColumns;
+
+  static const WmlColumnSeparator defaultColumnSeparator = (
+    width: 0.7,
+    color: 'B0B0B0',
+    heightPercent: 100,
+    stroke: WmlColumnSeparatorStroke.solid,
+    alignment: WmlColumnSeparatorAlignment.top,
+  );
 
   /// breakKind API.
   WmlSectionBreakKind breakKind;
@@ -1167,13 +1408,57 @@ class WmlSection {
     return ((contentWidth - columnSpace * (n - 1)) / n).clamp(12, contentWidth);
   }
 
+  double _relativeColumnUnit(List<WmlTextColumn> columns) =>
+      contentWidth /
+      columns.fold(0, (total, column) => total + column.relativeWidth);
+
+  double columnWidthAt(int index) {
+    final columns = explicitColumns;
+    if (columns.isEmpty) return columnWidth;
+    final column = columns[index];
+    return (_relativeColumnUnit(columns) * column.relativeWidth -
+            column.startIndent -
+            column.endIndent)
+        .clamp(12, contentWidth);
+  }
+
+  double get narrowestColumnWidth {
+    var width = columnWidthAt(0);
+    for (var index = 1; index < explicitColumns.length; index++) {
+      final next = columnWidthAt(index);
+      if (next < width) width = next;
+    }
+    return width;
+  }
+
+  double columnGapBefore(int index) {
+    final columns = explicitColumns;
+    return columns.isEmpty
+        ? columnSpace
+        : columns[index - 1].endIndent + columns[index].startIndent;
+  }
+
   /// columnOriginX API.
-  double columnOriginX(int index) =>
-      margins.left + index * (columnWidth + columnSpace);
+  double columnOriginX(int index) {
+    final columns = explicitColumns;
+    if (columns.isEmpty) {
+      return margins.left + index * (columnWidth + columnSpace);
+    }
+    var units = 0;
+    for (var previous = 0; previous < index; previous++) {
+      units += columns[previous].relativeWidth;
+    }
+    return margins.left +
+        units * _relativeColumnUnit(columns) +
+        columns[index].startIndent;
+  }
 }
 
 /// What a restricted document still allows.
 enum WmlRestrictMode { readOnly, comments, forms, trackedChanges, none }
+
+/// Optional WordprocessingML decimal and argument symbols for field codes.
+typedef WmlFieldNumberSeparators = ({String? decimal, String? list});
 
 /// Class WmlDocument.
 class WmlDocument {
@@ -1193,7 +1478,9 @@ class WmlDocument {
     this.proofingLanguage,
     this.autoHyphenation = false,
     this.defaultTabStop,
+    this.fieldNumberSeparators,
     this.sourceNoSpaceRaiseLower = false,
+    this.sourceSplitPageBreakAndParagraphMark = false,
     this.watermark = '',
     this.restrictEditing = false,
     this.restrictMode = WmlRestrictMode.readOnly,
@@ -1286,10 +1573,18 @@ class WmlDocument {
   /// Authored default tab interval in points. Null uses Word’s half inch.
   double? defaultTabStop;
 
+  /// Native `w:decimalSymbol` and `w:listSeparator` document settings.
+  WmlFieldNumberSeparators? fieldNumberSeparators;
+
   /// Imported `w:compat/w:noSpaceRaiseLower`: retain the paragraph's ordinary
   /// line height when raised/lowered text extends beyond it. This read-only
   /// layout snapshot is preserved in the original settings part on save.
   bool sourceNoSpaceRaiseLower;
+
+  /// Imported `w:compat/w:splitPgBreakAndParaMark` moves the paragraph
+  /// mark onto the next page after a trailing manual page break.
+  /// The original settings part preserves the source on save.
+  bool sourceSplitPageBreakAndParagraphMark;
 
   /// Diagonal / stamp watermark text painted by hosts.
   String watermark;

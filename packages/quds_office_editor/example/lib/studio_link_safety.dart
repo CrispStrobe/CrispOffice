@@ -8,12 +8,12 @@ import 'studio_mail_reader_labels.dart';
 
 /// Mail may dispatch only explicit web-link taps. Remote resources still use
 /// the reader's independent, opt-in image loader.
-final class _StudioMailLinkPolicy implements MailExternalResourcePolicy {
-  const _StudioMailLinkPolicy();
+final class StudioMailLinkPolicy implements MailExternalResourcePolicy {
+  const StudioMailLinkPolicy();
 
   @override
   Future<MailResourceDecision> openLink(Uri target) async =>
-      target.isScheme('https') || target.isScheme('http')
+      approvedMailLink(target.toString()) != null
       ? MailResourceDecision.allow
       : MailResourceDecision.deny;
 
@@ -25,6 +25,24 @@ final class _StudioMailLinkPolicy implements MailExternalResourcePolicy {
 Future<void> launchStudioLink(Uri checked) async {
   final opened = await launchUrl(checked, mode: LaunchMode.externalApplication);
   if (!opened) throw StateError('No application could open this link.');
+}
+
+Future<Uri?> reviewStudioMailLink(
+  BuildContext context,
+  MailReaderController controller,
+  Uri target,
+  String? displayedText,
+) async {
+  if (target.isScheme('mailto')) return target;
+  final labels = controller.labels;
+  return LinkSafetyGuard.approve(
+    context,
+    target.toString(),
+    displayedText: displayedText,
+    languageCode: labels is StudioMailReaderLabels
+        ? labels.language.name
+        : null,
+  );
 }
 
 class StudioGuardedMailView extends StatelessWidget {
@@ -47,21 +65,14 @@ class StudioGuardedMailView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final labels = controller.labels;
     return MailMessageView(
       controller: controller,
       compact: compact,
       richHtml: true,
       textDirection: textDirection,
-      externalResources: const _StudioMailLinkPolicy(),
-      reviewLink: (target, label) => LinkSafetyGuard.approve(
-        context,
-        target.toString(),
-        displayedText: label,
-        languageCode: labels is StudioMailReaderLabels
-            ? labels.language.name
-            : null,
-      ),
+      externalResources: const StudioMailLinkPolicy(),
+      reviewLink: (target, label) =>
+          reviewStudioMailLink(context, controller, target, label),
       onOpenApprovedLink: openLink,
       onLoadRemoteImages: onLoadRemoteImages,
       remoteImagesLoading: remoteImagesLoading,

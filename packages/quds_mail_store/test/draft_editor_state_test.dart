@@ -36,6 +36,20 @@ void main() {
     },
   );
 
+  test('draft body format survives durable editor state', () {
+    for (final format in MailComposeFormat.values) {
+      final stored = MailStoreCodec.encodeDraft(
+        _draft(MailDraftEditorState(to: 'unfinished@', format: format)),
+      );
+      expect(_object(stored.data)['version'], 3);
+      final restored = _decode(stored.data);
+      expect(restored.editorState?.format, format);
+      expect(restored.editorState?.to, 'unfinished@');
+      expect(MailStoreCodec.decodeDraftBody(stored.data).plainText, 'body');
+      expect(MailStoreCodec.encodeDraft(restored).data, stored.data);
+    }
+  });
+
   test('editor fields are validated even for a body-only projection', () {
     final payload = MailStoreCodec.encodeDraft(_draft(MailDraftEditorState()));
     for (final mutate in <void Function(Map<String, Object?>)>[

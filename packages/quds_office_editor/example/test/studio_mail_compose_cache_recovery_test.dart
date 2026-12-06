@@ -126,7 +126,7 @@ Future<void> _editAndFail(
   await tester.enterText(_field(_strings.to), 'reader@example.test');
   await tester.enterText(_field(_strings.subject), 'Unfinished subject');
   _body(tester).insertText(body);
-  await tester.pump(const Duration(milliseconds: 500));
+  await tester.pump(const Duration(seconds: 20));
   await tester.pump();
   expect(find.text(_strings.mailDraftSaveFailed), findsOneWidget);
 }
@@ -485,7 +485,7 @@ void main() {
         );
         await tester.enterText(_field(strings.subject), 'Unsaved');
         _body(tester).insertText('Keep this مرحبًا');
-        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(seconds: 20));
         await tester.pump();
         await _tap(tester, _clear);
         expect(
@@ -594,7 +594,7 @@ void main() {
     await tester.enterText(_field(_strings.subject), 'Retain exact work');
     final text = 'x' * 5000;
     final body = _body(tester)..insertText(text);
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 20));
     await _until(
       tester,
       () => find.text(_strings.mailDraftSaveFailed).evaluate().isNotEmpty,

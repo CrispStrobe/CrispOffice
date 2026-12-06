@@ -19,6 +19,7 @@ class StudioMailCloudDialog extends StatelessWidget {
     required this.service,
     this.authorizer,
     this.providerFactory,
+    this.offlineProviderFactory,
     this.openBrowser,
     this.initialClientId,
     this.archiveWriter,
@@ -35,6 +36,7 @@ class StudioMailCloudDialog extends StatelessWidget {
   final MailCloudService service;
   final StudioCloudAuthorizer? authorizer;
   final StudioCloudProviderFactory? providerFactory;
+  final StudioCloudProviderFactory? offlineProviderFactory;
   final Future<bool> Function(Uri)? openBrowser;
   final String? initialClientId;
   final StudioMailArchiveWriter? archiveWriter;
@@ -52,6 +54,7 @@ class StudioMailCloudDialog extends StatelessWidget {
     service: service,
     cloudAuthorizer: authorizer,
     cloudProviderFactory: providerFactory,
+    offlineCloudProviderFactory: offlineProviderFactory,
     openBrowser: openBrowser,
     initialClientId: initialClientId,
     archiveWriter: archiveWriter,

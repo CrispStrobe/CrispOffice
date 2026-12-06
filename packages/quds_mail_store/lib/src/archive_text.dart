@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:quds_office_engine/pdf_file.dart'
+    show PdfFile, PdfOpenException;
+import 'package:quds_office_engine/quds_office_engine.dart'
+    show isSearchableOfficeDocument, officeSearchText;
+
 /// Indexing projection only. This never renders HTML, opens a URL, follows a
 /// reference, or executes an attachment. Input work is bounded by the caller.
 String archiveHtmlText(String input) {
@@ -142,3 +147,76 @@ String archiveTextPrefix(String input, int limit) {
   }
   return input.substring(0, end);
 }
+
+/// Tests a normalized MIME type and filename for a supported text extractor.
+bool canExtractMailAttachmentText(String type, String name) {
+  if (const {
+    'text/plain',
+    'text/csv',
+    'text/tab-separated-values',
+    'text/markdown',
+    'text/html',
+    'text/xml',
+    'application/xml',
+    'application/json',
+  }.contains(type)) {
+    return true;
+  }
+  return isMailPdfAttachment(type, name) ||
+      _isOfficeAttachment(type, name) ||
+      (type == 'application/octet-stream' &&
+          RegExp(
+            r'\.(?:txt|csv|tsv|md|json|xml)$',
+            caseSensitive: false,
+          ).hasMatch(name));
+}
+
+/// Recognizes PDF MIME parts, including PDF files sent as generic binary data.
+bool isMailPdfAttachment(String type, String name) =>
+    type == 'application/pdf' ||
+    (type == 'application/octet-stream' && name.toLowerCase().endsWith('.pdf'));
+
+bool _isOfficeAttachment(String type, String name) =>
+    isSearchableOfficeDocument(name) &&
+    (type == 'application/octet-stream' ||
+        type.startsWith('application/vnd.openxmlformats-officedocument.') ||
+        type.startsWith('application/vnd.oasis.opendocument.') ||
+        type.endsWith('.macroenabled.12'));
+
+/// Extracts bounded inert text without opening files or loading resources.
+Future<String?> extractMailAttachmentText(
+  String type,
+  String name,
+  Uint8List bytes, {
+  int maxBytes = 256 * 1024,
+}) async {
+  if (bytes.length > maxBytes || !canExtractMailAttachmentText(type, name)) {
+    return null;
+  }
+  try {
+    if (isMailPdfAttachment(type, name)) {
+      final text = PdfFile.searchText(bytes, maxTextCodeUnits: maxBytes);
+      return text.trim().isEmpty ? null : text;
+    }
+    if (_isOfficeAttachment(type, name)) {
+      return await officeSearchText(
+        bytes,
+        name,
+        maxBytes,
+        maxEntries: 2048,
+        maxXmlDepth: 64,
+      );
+    }
+    final decoded = decodeArchiveTextAttachment(bytes);
+    if (_attachmentControl.hasMatch(decoded)) return null;
+    return type == 'text/html' ? archiveHtmlText(decoded) : decoded;
+  } on PdfOpenException {
+    return null;
+  } on ArgumentError {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
+final _attachmentControl = RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f]');

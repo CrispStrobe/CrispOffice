@@ -1,9 +1,26 @@
 import 'package:quds_mail_core/quds_mail_core.dart';
+import 'package:quds_office_editor/quds_office_editor.dart'
+    show OfficeClipboardKind, OfficeClipboardPayload, OfficeClipboardSpan;
 import 'package:quds_office_engine/quds_office_engine.dart';
 
 /// Captures only the explicitly supported Mail authoring surface. Unsupported
 /// objects, document stories and formatting fail instead of being flattened or
 /// silently removed. The mutable Word document is never retained by the result.
+/// Import physical mail lines as separate editable paragraphs so a long quote
+/// does not make each keystroke reshape the entire quoted message.
+WmlDocument studioMailPlainDocument(String text) {
+  final lines = text
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .split('\n');
+  final document = WmlDocument.empty(text: lines.first);
+  final blocks = document.sections.single.blocks;
+  for (final line in lines.skip(1)) {
+    blocks.add(WmlDocument.empty(text: line).sections.single.blocks.single);
+  }
+  return document;
+}
+
 MailComposeBody studioMailRichBodyFromDocument(WmlDocument document) {
   final blocks = _checkedBlocks(document);
   if (blocks.length > MailComposeBody.maxParagraphs) _unsupported();
@@ -76,7 +93,8 @@ MailComposeBody? studioMailOptionalRichBodyFromDocument(WmlDocument document) {
                   format.italic ||
                   format.underline != WmlUnderline.none ||
                   format.strike ||
-                  format.color.toUpperCase() == WordLink.color));
+                  _rgb(format.color) != 0 ||
+                  format.fontSizeHalfPoints != 22));
     }
     if (emptyTypingMark) {
       formatted |= _composeRun('', props.importedParagraphMark!).hasFormatting;
@@ -93,7 +111,11 @@ MailComposeRun _composeRun(String text, WmlRunProps format, {String? link}) =>
       underline: format.underline == WmlUnderline.single,
       strike: format.strike,
       link: link,
-      linkBlue: format.color.toUpperCase() == WordLink.color,
+      linkBlue: false,
+      colorRgb: _rgb(format.color) == 0 ? null : _rgb(format.color),
+      fontSizeHalfPoints: format.fontSizeHalfPoints == 22
+          ? null
+          : format.fontSizeHalfPoints,
     );
 
 List<WmlBlock> _checkedBlocks(WmlDocument document) {
@@ -304,7 +326,8 @@ WmlDocument studioMailDocumentFromRichBody(MailComposeBody body) => WmlDocument(
                         ? WmlUnderline.single
                         : WmlUnderline.none,
                     strike: run.strike,
-                    color: run.linkBlue ? WordLink.color : '000000',
+                    color: studioMailHexColor(run.colorRgb ?? 0),
+                    fontSizeHalfPoints: run.fontSizeHalfPoints ?? 22,
                   ),
                   hyperlink: run.link == null
                       ? null
@@ -367,10 +390,10 @@ void _checkRun(WmlRunProps props) {
       props.styleId != null ||
       props.allCaps ||
       props.smallCaps ||
-      (props.color.toUpperCase() != '000000' &&
-          props.color.toUpperCase() != WordLink.color) ||
+      _rgb(props.color) == null ||
       props.highlight != null ||
-      props.fontSizeHalfPoints != 22 ||
+      props.fontSizeHalfPoints < MailComposeRun.minFontSize ||
+      props.fontSizeHalfPoints > MailComposeRun.maxFontSize ||
       props.kerningHalfPoints != 1 ||
       props.asciiFont != 'Arial' ||
       props.csFont != 'Arial' ||
@@ -380,6 +403,98 @@ void _checkRun(WmlRunProps props) {
           props.underline != WmlUnderline.single)) {
     _unsupported();
   }
+}
+
+final _hexColor = RegExp(r'^[0-9a-fA-F]{6}$');
+
+int? _rgb(String value) =>
+    _hexColor.hasMatch(value) ? int.parse(value, radix: 16) : null;
+
+String studioMailHexColor(int rgb) =>
+    rgb.toRadixString(16).padLeft(6, '0').toUpperCase();
+
+WmlRunProps _clipboardFormatting(WmlRunProps source) => WmlRunProps(
+  bold: source.bold,
+  italic: source.italic,
+  underline: source.underline == WmlUnderline.none
+      ? WmlUnderline.none
+      : WmlUnderline.single,
+  strike: source.strike,
+  color: studioMailHexColor(_rgb(source.color) ?? 0),
+  fontSizeHalfPoints: source.fontSizeHalfPoints.clamp(
+    MailComposeRun.minFontSize,
+    MailComposeRun.maxFontSize,
+  ),
+);
+
+/// Copy only the formatting Mail can save and transmit. Typical HTML or RTF
+/// carries families and paragraph metrics that are irrelevant in this editor.
+OfficeClipboardPayload studioMailClipboardPayload(
+  OfficeClipboardPayload payload,
+) {
+  if (payload.hasWordBlocks) {
+    final blocks = <WmlParagraph>[];
+    for (final block in payload.wordBlocks) {
+      if (block is! WmlParagraph) {
+        return OfficeClipboardPayload.fromPlain(payload.plain);
+      }
+      final inlines = <WmlRun>[];
+      for (final inline in block.inlines) {
+        if (inline is WmlRun && !inline.isAtomic) {
+          final url = inline.hyperlink?.url;
+          inlines.add(
+            WmlRun(
+              text: inline.text,
+              properties: _clipboardFormatting(inline.properties),
+              hyperlink: url != null && MailComposeRun.isSupportedLink(url)
+                  ? WmlHyperlink(url: url)
+                  : null,
+            ),
+          );
+        } else if (inline is WmlBreak &&
+            inline.type == WmlBreakType.textWrapping) {
+          inlines.add(WmlRun(text: '\n'));
+        } else {
+          return OfficeClipboardPayload.fromPlain(payload.plain);
+        }
+      }
+      final source = block.properties;
+      blocks.add(
+        WmlParagraph(
+          properties: WmlParagraphProps(
+            justification: source.justification == WmlJustification.distributed
+                ? WmlJustification.left
+                : source.justification,
+            explicitJustification: source.explicitJustification,
+            rightToLeft: source.rightToLeft,
+          ),
+          inlines: inlines,
+        ),
+      );
+    }
+    return OfficeClipboardPayload(
+      kind: OfficeClipboardKind.richText,
+      plain: payload.plain,
+      wordBlocks: blocks,
+    );
+  }
+  if (payload.hasRichText) {
+    return OfficeClipboardPayload(
+      kind: OfficeClipboardKind.richText,
+      plain: payload.plain,
+      paragraphs: [
+        for (final paragraph in payload.paragraphs)
+          [
+            for (final run in paragraph)
+              OfficeClipboardSpan(
+                text: run.text,
+                props: _clipboardFormatting(run.props),
+              ),
+          ],
+      ],
+    );
+  }
+  return OfficeClipboardPayload.fromPlain(payload.plain);
 }
 
 Never _unsupported() =>

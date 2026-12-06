@@ -8,6 +8,8 @@ import 'presentation.dart';
 
 enum MailReaderMode { full, preview }
 
+enum MailReaderContentMode { plain, html, rtf }
+
 /// Decoded-message operations shared by compact and full reader hosts.
 ///
 /// Only rendering state is mutable. Source and attachment snapshots retain their
@@ -26,15 +28,9 @@ final class MailReaderController extends ChangeNotifier {
                ? const MailReadBudget.preview()
                : const MailReadBudget()),
        _result = result,
-       _preferHtml = preferHtml,
+       _requestedContent = preferHtml ? MailReaderContentMode.html : null,
        _includeHeaders = includeHeaders {
-    _presentation = buildMailPresentation(
-      result,
-      budget: this.budget,
-      preferHtml: preferHtml,
-      includeHeaders: includeHeaders,
-      labels: labels,
-    );
+    _presentation = _buildPresentation();
   }
 
   factory MailReaderController.fromBytes(
@@ -69,61 +65,112 @@ final class MailReaderController extends ChangeNotifier {
   final MailReaderLabels labels;
   MailParseResult _result;
   late MailReaderPresentation _presentation;
-  bool _preferHtml;
+  MailReaderContentMode? _requestedContent;
   bool _includeHeaders;
   bool _disposed = false;
   int _revision = 0;
   TextSelection _selection = const TextSelection.collapsed(offset: 0);
   List<TextRange> _matches = const [];
+  List<int> _attachmentMatches = const [];
+  int? _selectedAttachment;
   String _query = '';
   bool _caseSensitive = false;
   bool _moreMatches = false;
   int _activeMatch = -1;
   final Map<String, MailInlineImage> _externalImages = {};
+  Map<Uri, MailRemoteImageFailure> _remoteImageFailures = const {};
+  Map<Uri, MailRemoteImageFailure> get remoteImageFailures =>
+      _remoteImageFailures;
 
   MailParseResult get result => _result;
   MailReaderPresentation get presentation => _presentation;
   String get decodedText => _presentation.text;
   TextSelection get selection => _selection;
   List<TextRange> get searchMatches => _matches;
+  List<int> get attachmentSearchMatches => _attachmentMatches;
+  int get searchMatchCount => _matches.length + _attachmentMatches.length;
+  int? get activeSearchAttachment => _selectedAttachment;
   String get searchQuery => _query;
   bool get searchHasMore => _moreMatches;
   int get activeSearchMatch => _activeMatch;
-  bool get preferHtml => _preferHtml;
+  bool get preferHtml => contentMode == MailReaderContentMode.html;
+  List<MailReaderContentMode> get availableContentModes {
+    final body = _result.message?.body;
+    return [
+      MailReaderContentMode.plain,
+      if (body?.html != null &&
+          (body!.rtfHtml != body.html || body.htmlPartPath != body.rtfPartPath))
+        MailReaderContentMode.html,
+      if (body?.rtfHtml != null) MailReaderContentMode.rtf,
+    ];
+  }
+
+  MailReaderContentMode get contentMode {
+    final available = availableContentModes;
+    final requested = _requestedContent;
+    if (requested != null && available.contains(requested)) return requested;
+    // Prefer a supplied plain-text alternative by default. HTML-only mail
+    // still opens in HTML unless the user explicitly chooses Plain text.
+    if (requested == null && _result.message?.body.plainText != null) {
+      return MailReaderContentMode.plain;
+    }
+    if (available.contains(MailReaderContentMode.html)) {
+      return MailReaderContentMode.html;
+    }
+    return available.last;
+  }
+
+  MailReaderPresentation _buildPresentation({
+    Iterable<MailInlineImage>? images,
+  }) {
+    final mode = contentMode;
+    return buildMailPresentation(
+      _result,
+      budget: budget,
+      preferHtml: mode == MailReaderContentMode.html,
+      preferRtf: mode == MailReaderContentMode.rtf,
+      includeHeaders: _includeHeaders,
+      includeAttachmentSummary: false,
+      externalImagePlaceholders: mode == MailReaderContentMode.html,
+      labels: labels,
+      externalImages: mode == MailReaderContentMode.html
+          ? images ?? _externalImages.values
+          : const [],
+    );
+  }
+
   bool get isDisposed => _disposed;
   int get revision => _revision;
-  String get selectedText => _selection.textInside(decodedText);
+  String get selectedText {
+    final attachment = _selectedAttachment;
+    if (attachment != null) {
+      return _result.message!.attachments[attachment].displayName;
+    }
+    return _selection.textInside(decodedText);
+  }
 
   /// Replace the entire saved-message identity and invalidate pending UI actions.
   void replaceResult(MailParseResult value) {
     if (_disposed) return;
     _result = value;
     _externalImages.clear();
+    _remoteImageFailures = const {};
     _revision++;
-    _presentation = buildMailPresentation(
-      value,
-      budget: budget,
-      preferHtml: _preferHtml,
-      includeHeaders: _includeHeaders,
-      labels: labels,
-    );
+    _presentation = _buildPresentation();
     _selection = const TextSelection.collapsed(offset: 0);
     _runSearch();
     notifyListeners();
   }
 
-  void setPreferHtml(bool value) {
-    if (_disposed || _preferHtml == value) return;
-    _preferHtml = value;
+  void setPreferHtml(bool value) => setContentMode(
+    value ? MailReaderContentMode.html : MailReaderContentMode.plain,
+  );
+
+  void setContentMode(MailReaderContentMode value) {
+    if (_disposed || _requestedContent == value) return;
+    _requestedContent = value;
     _revision++;
-    _presentation = buildMailPresentation(
-      _result,
-      budget: budget,
-      preferHtml: value,
-      includeHeaders: _includeHeaders,
-      labels: labels,
-      externalImages: _externalImages.values,
-    );
+    _presentation = _buildPresentation();
     _selection = const TextSelection.collapsed(offset: 0);
     _runSearch();
     notifyListeners();
@@ -159,14 +206,7 @@ final class MailReaderController extends ChangeNotifier {
         )) {
       return 0;
     }
-    final rebuilt = buildMailPresentation(
-      _result,
-      budget: budget,
-      preferHtml: _preferHtml,
-      includeHeaders: _includeHeaders,
-      labels: labels,
-      externalImages: candidates.values,
-    );
+    final rebuilt = _buildPresentation(images: candidates.values);
     if (rebuilt.rejected) return 0;
     final admitted = {
       for (final image in rebuilt.images)
@@ -186,6 +226,25 @@ final class MailReaderController extends ChangeNotifier {
     _revision++;
     notifyListeners();
     return count;
+  }
+
+  /// Keep failures only for the current message's authorized placeholders.
+  /// The same URL can appear more than once in the message.
+  void reportRemoteImageFailures(
+    Map<Uri, MailRemoteImageFailure> failures, {
+    required MailParseResult expectedResult,
+  }) {
+    if (_disposed || !identical(expectedResult, _result)) return;
+    final remaining = _presentation.remoteImageUrls;
+    final updated = {
+      for (final entry in _remoteImageFailures.entries)
+        if (remaining.contains(entry.key)) entry.key: entry.value,
+      for (final entry in failures.entries)
+        if (remaining.contains(entry.key)) entry.key: entry.value,
+    };
+    if (mapEquals(_remoteImageFailures, updated)) return;
+    _remoteImageFailures = Map.unmodifiable(updated);
+    notifyListeners();
   }
 
   /// Offsets use UTF-16 like Flutter. Selection snaps to grapheme boundaries.
@@ -212,7 +271,8 @@ final class MailReaderController extends ChangeNotifier {
           ? snappedEnd
           : snappedStart,
     );
-    if (selection == _selection) return;
+    if (selection == _selection && _selectedAttachment == null) return;
+    _selectedAttachment = null;
     _selection = selection;
     notifyListeners();
   }
@@ -234,7 +294,7 @@ final class MailReaderController extends ChangeNotifier {
     select(TextSelection(baseOffset: start, extentOffset: end));
   }
 
-  /// Searches the exact displayed decoded projection; raw MIME is unchanged.
+  /// Searches the displayed decoded projection and visible attachment names.
   /// Up to 1,000 matches are retained. [searchHasMore] reports the explicit cap.
   void search(String query, {bool caseSensitive = false}) {
     if (_disposed) return;
@@ -249,9 +309,11 @@ final class MailReaderController extends ChangeNotifier {
 
   void _runSearch() {
     _activeMatch = -1;
+    _selectedAttachment = null;
     _moreMatches = false;
     if (_query.isEmpty) {
       _matches = const [];
+      _attachmentMatches = const [];
       return;
     }
     final expression = RegExp(
@@ -267,14 +329,36 @@ final class MailReaderController extends ChangeNotifier {
       }
       matches.add(TextRange(start: match.start, end: match.end));
     }
+    final attachments = <int>[];
+    final message = _result.message;
+    if (!_presentation.rejected && message != null) {
+      for (final (index, attachment) in message.attachments.indexed) {
+        if (!expression.hasMatch(attachment.displayName)) continue;
+        if (matches.length + attachments.length == 1000) {
+          _moreMatches = true;
+          break;
+        }
+        attachments.add(index);
+      }
+    }
     _matches = List.unmodifiable(matches);
+    _attachmentMatches = List.unmodifiable(attachments);
   }
 
+  /// Advances to a match. Only a text match has an offset in [decodedText];
+  /// a filename match instead sets [activeSearchAttachment].
   TextRange? nextSearchMatch({bool backwards = false}) {
-    if (_disposed || _matches.isEmpty) return null;
+    final count = searchMatchCount;
+    if (_disposed || count == 0) return null;
     _activeMatch = backwards
-        ? (_activeMatch <= 0 ? _matches.length - 1 : _activeMatch - 1)
-        : (_activeMatch + 1) % _matches.length;
+        ? (_activeMatch <= 0 ? count - 1 : _activeMatch - 1)
+        : (_activeMatch + 1) % count;
+    if (_activeMatch >= _matches.length) {
+      _selectedAttachment = _attachmentMatches[_activeMatch - _matches.length];
+      _selection = const TextSelection.collapsed(offset: 0);
+      notifyListeners();
+      return null;
+    }
     final range = _matches[_activeMatch];
     select(TextSelection(baseOffset: range.start, extentOffset: range.end));
     // select may be unchanged, but the current result indicator still changes.

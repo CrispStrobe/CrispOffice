@@ -59,6 +59,7 @@ final class StudioMailDraft {
     required this.subject,
     required this.body,
     this.richBody,
+    this.format,
     this.cc = '',
     this.bcc = '',
     this.sender,
@@ -75,6 +76,7 @@ final class StudioMailDraft {
   /// Optional authored formatting. Both alternatives must describe exactly the
   /// same text; a stale rich snapshot must never be submitted or saved.
   final MailComposeBody? richBody;
+  final MailComposeFormat? format;
   final StudioMailSender? sender;
   final StudioMailThread thread;
   final StudioMailAttachments attachments;

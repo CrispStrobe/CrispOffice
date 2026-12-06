@@ -14,6 +14,8 @@ import 'package:quds_mail_core/quds_mail_core.dart';
 import 'package:quds_mail_store/quds_mail_store.dart';
 import 'package:quds_mail_ui/quds_mail_ui.dart';
 import 'package:quds_office_studio/studio_mail_mailbox_store.dart';
+import 'package:quds_office_studio/studio_mail_cache_manager.dart';
+import 'package:quds_office_studio/studio_mail_cache_first.dart';
 import 'package:quds_office_studio/studio_mail_sync_dialog.dart';
 import 'package:quds_office_studio/studio_mail_sync_strings.dart';
 import 'package:quds_office_studio/studio_strings.dart';
@@ -405,7 +407,209 @@ void _openFirst(WidgetTester tester) {
   list.onOpen(list.items.first.id);
 }
 
+final class _CacheStore extends _Store implements StudioMailCacheManagerStore {
+  MailCachePolicy policy = const MailCachePolicy(
+    maxMessages: 100000,
+    maxBytes: 1024 * 1024 * 1024,
+  );
+
+  @override
+  Future<MailCachedMailboxView?> loadView(MailMailboxId mailbox) async =>
+      MailCachedMailboxView(
+        mailbox: _inbox,
+        revision: 1,
+        capturedAt: _savedAt,
+        headers: headers[mailbox] ?? const [],
+        hasMore: false,
+      );
+
+  @override
+  Future<MailCachePolicy> loadCachePolicy() async => policy;
+
+  @override
+  Future<MailCacheUsage> loadCacheUsage() async => MailCacheUsage(
+    messages: bodies.length,
+    bytes: bodies.length * 4096,
+    attachmentIndexBytes: bodies.length * 128,
+  );
+
+  @override
+  Future<void> saveCachePolicy(MailCachePolicy value) async => policy = value;
+
+  @override
+  Future<int> evictCachedBodies() async {
+    final count = bodies.length;
+    bodies.clear();
+    return count;
+  }
+}
+
+final class _FolderCacheStore extends _CacheStore
+    implements StudioMailFolderOfflineStore {
+  MailFolderOfflinePolicy rule = MailFolderOfflinePolicy.accountDefault;
+
+  @override
+  Future<MailFolderOfflinePolicy> loadFolderOfflinePolicy(
+    MailMailboxId mailbox,
+  ) async => rule;
+
+  @override
+  Future<MailFolderOfflineCoverage> loadFolderOfflineCoverage(
+    MailMailboxId mailbox,
+  ) async {
+    final entries = headers[mailbox] ?? const [];
+    return (
+      headers: entries.length,
+      readable: entries.where((entry) => bodies.containsKey(entry.id)).length,
+    );
+  }
+
+  @override
+  Future<void> saveFolderOfflineSettings(
+    MailCachePolicy accountPolicy,
+    MailMailboxId mailbox,
+    MailFolderOfflinePolicy folderPolicy, {
+    bool? attachmentOcr,
+  }) async {
+    await saveCachePolicy(accountPolicy);
+    rule = folderPolicy;
+  }
+}
+
 void main() {
+  testWidgets(
+    'German offline mail shows body coverage and saves the folder rule',
+    (tester) async {
+      final first = _header(1);
+      final store = _FolderCacheStore()
+        ..save([first, _header(2)])
+        ..bodies[first.id] = _message(first);
+      await _show(tester, store, language: StudioLanguage.de);
+      expect(find.text('1/2 offline lesbar'), findsOneWidget);
+      await tester.tap(_key('studio-mail-cache-manager'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kontostandard'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Letzte 90 Tage').last);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          FilledButton,
+          const StudioStrings(StudioLanguage.de).save,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(store.rule, MailFolderOfflinePolicy.days90);
+      expect(find.byType(StudioMailCacheManager), findsNothing);
+    },
+  );
+
+  testWidgets('shows a cached reader throughout a delayed live refresh', (
+    tester,
+  ) async {
+    final header = _header(1);
+    final store = _CacheStore()
+      ..save([header])
+      ..bodies[header.id] = _message(header);
+    final awaitingLive = ValueNotifier(true);
+    addTearDown(awaitingLive.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: awaitingLive,
+            builder: (context, pending, _) => StudioMailCacheFirstView(
+              store: store,
+              mailbox: _inbox.id,
+              refreshing: pending,
+              strings: const StudioStrings(StudioLanguage.en),
+              child: const Text('Live folder'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _pump(tester);
+    final cachedList = tester.widget<MailMessageList>(
+      find.byType(MailMessageList),
+    );
+    expect(cachedList.items.single.id, header.id.value);
+    expect(cachedList.onBulkAction, isNull);
+    cachedList.onOpen(header.id.value);
+    await _pump(tester);
+    final reader = find.byType(MailMessageView);
+    expect(reader, findsOneWidget);
+    expect(
+      tester.widget<MailMessageView>(reader).controller.result.message?.localId,
+      header.id,
+    );
+    expect(awaitingLive.value, isTrue);
+    awaitingLive.value = false;
+    await _pump(tester);
+    expect(reader, findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('studio-mail-refresh-cache-back')),
+    );
+    await _pump(tester);
+    expect(find.text('Live folder'), findsOneWidget);
+  });
+
+  testWidgets(
+    'sync cache manager applies per-account limits and clears offline copies',
+    (tester) async {
+      final header = _header(1);
+      final store = _CacheStore()
+        ..save([header])
+        ..bodies[header.id] = _message(header);
+      await _show(tester, store);
+      final manager = find.byKey(const ValueKey('studio-mail-cache-manager'));
+      await tester.tap(manager);
+      await _pump(tester);
+      expect(find.text('Cached messages · 1'), findsOneWidget);
+      await tester.tap(find.text('Clear cache…'));
+      await _pump(tester);
+      await tester.tap(find.text('Clear'));
+      await _pump(tester);
+      expect(find.text('Cached messages · 0'), findsOneWidget);
+      expect(store.headers[_inbox.id], [header]);
+
+      final count = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.labelText == 'Maximum messages',
+      );
+      await tester.enterText(count, '22000');
+      await tester.tap(find.text('Download while browsing'));
+      await _pump(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(store.policy.maxMessages, 22000);
+      expect(store.policy.automaticDownload, isFalse);
+      expect(find.byType(StudioMailCacheManager), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('cache settings support Escape and default Save', (tester) async {
+    final store = _CacheStore()..save([_header(1)]);
+    await _show(tester, store);
+    final manager = find.byKey(const ValueKey('studio-mail-cache-manager'));
+    await tester.tap(manager);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailCacheManager), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailCacheManager), findsNothing);
+    expect(manager, findsOneWidget);
+
+    await tester.tap(manager);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailCacheManager), findsNothing);
+    expect(manager, findsOneWidget);
+  });
+
   MailBodyDownloadReport downloaded(
     int total, {
     int? saved,
@@ -672,15 +876,79 @@ void main() {
     );
   }
 
+  testWidgets('German offline actions explain their scope and Enter closes', (
+    tester,
+  ) async {
+    const strings = StudioStrings(StudioLanguage.de);
+    final store = _Store()..save([_header(1)], hasMore: false);
+    await _show(
+      tester,
+      store,
+      language: StudioLanguage.de,
+      size: const Size(390, 844),
+      scale: 1.3,
+      run: idleSync,
+      download:
+          ({
+            required headers,
+            required cancellation,
+            required onProgress,
+          }) async => downloaded(headers.length),
+    );
+    expect(find.text('Offline-E-Mails'), findsOneWidget);
+    expect(find.text('Gespeicherte Liste aktualisieren'), findsOneWidget);
+    expect(find.text('E-Mails dieser Seite laden'), findsOneWidget);
+    expect(find.text(strings.mailDownloadScope), findsNothing);
+    await tester.tap(_key('studio-mail-sync-help'));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.mailDownloadScope), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text(strings.mailDownloadScope), findsNothing);
+    expect(find.byType(StudioMailSyncDialog), findsOneWidget);
+    await tester.tap(_key('studio-mail-sync-close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailSyncDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unsaved German offline folder defaults to harmless Close', (
+    tester,
+  ) async {
+    var started = false;
+    await _show(
+      tester,
+      _Store(),
+      language: StudioLanguage.de,
+      run: ({required cancellation, required onProgress}) {
+        started = true;
+        return idleSync(cancellation: cancellation, onProgress: onProgress);
+      },
+    );
+    expect(find.text('Nachrichtenliste speichern'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(StudioMailSyncDialog), findsNothing);
+    expect(started, isFalse);
+  });
+
   testWidgets('offline catalog reads only saved headers and reports scope', (
     tester,
   ) async {
     final store = _Store()..save([_header(1), _header(2)]);
     await _show(tester, store);
     expect(find.text(_strings.mailSyncOffline), findsOneWidget);
-    expect(find.text(_strings.mailSyncScope), findsOneWidget);
+    expect(find.text(_strings.mailSyncScope), findsNothing);
     expect(find.text(_strings.mailSyncSaved(_savedAt, 2)), findsOneWidget);
     expect(find.text(_strings.mailSyncPartial), findsOneWidget);
+    await tester.tap(_key('studio-mail-sync-help'));
+    await tester.pumpAndSettle();
+    expect(find.text(_strings.mailSyncScope), findsOneWidget);
+    expect(find.text(_strings.mailSyncReconnect), findsOneWidget);
+    expect(find.text(_strings.mailDownloadScope), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text(_strings.mailSyncScope), findsNothing);
     expect(_key('studio-mail-sync-start'), findsNothing);
     expect(_key('studio-mail-download-page'), findsNothing);
     expect(_key('studio-mail-download-message'), findsNothing);
@@ -860,36 +1128,43 @@ void main() {
     expect(find.text(_strings.mailSyncContinue), findsOneWidget);
   });
 
-  testWidgets('close cancels and drains run before releasing the caller', (
-    tester,
-  ) async {
-    final store = _Store()..save([_header(1)]);
-    final completion = Completer<MailSyncRunReport>();
-    MailCancellationToken? token;
-    var closed = false;
-    await _show(
-      tester,
-      store,
-      onClosed: () => closed = true,
-      run: ({required cancellation, required onProgress}) {
-        token = cancellation;
-        return completion.future;
+  for (final keyboard in [false, true]) {
+    testWidgets(
+      'close cancels and drains an active run (keyboard: $keyboard)',
+      (tester) async {
+        final store = _Store()..save([_header(1)]);
+        final completion = Completer<MailSyncRunReport>();
+        MailCancellationToken? token;
+        var closed = false;
+        await _show(
+          tester,
+          store,
+          onClosed: () => closed = true,
+          run: ({required cancellation, required onProgress}) {
+            token = cancellation;
+            return completion.future;
+          },
+        );
+        await tester.tap(_key('studio-mail-sync-start'));
+        await _pump(tester);
+        if (keyboard) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        } else {
+          await tester.tap(_key('studio-mail-sync-close'));
+        }
+        await _pump(tester);
+        expect(token!.isCancelled, isTrue);
+        expect(closed, isFalse);
+        expect(find.byType(StudioMailSyncDialog), findsOneWidget);
+        completion.complete(_report(MailSyncRunStatus.cancelled));
+        await _pump(tester);
+        expect(closed, isTrue);
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioMailSyncDialog), findsNothing);
+        expect(store.cancellations, 2);
       },
     );
-    await tester.tap(_key('studio-mail-sync-start'));
-    await _pump(tester);
-    await tester.tap(_key('studio-mail-sync-close'));
-    await _pump(tester);
-    expect(token!.isCancelled, isTrue);
-    expect(closed, isFalse);
-    expect(find.byType(StudioMailSyncDialog), findsOneWidget);
-    completion.complete(_report(MailSyncRunStatus.cancelled));
-    await _pump(tester);
-    expect(closed, isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byType(StudioMailSyncDialog), findsNothing);
-    expect(store.cancellations, 2);
-  });
+  }
 
   testWidgets('close drains initial read and repository stream cancellation', (
     tester,

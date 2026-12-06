@@ -1,10 +1,13 @@
 import 'package:flutter/widgets.dart';
 
+import 'studio_strings.dart';
+
 Widget buildStudioCalendar(
   String title,
   WidgetBuilder chromeBuilder,
   VoidCallback openConnections, {
   bool active = true,
+  StudioLanguage language = StudioLanguage.en,
   required bool compactRibbon,
   required bool showCommandLabels,
   required bool showGroupLabels,

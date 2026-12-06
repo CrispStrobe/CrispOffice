@@ -24,6 +24,11 @@ extension StudioMailServerSearchStrings on StudioStrings {
       _t('Folder: $folder', 'Ordner: $folder', 'المجلد: $folder');
   String get mailServerSearchNoSubject =>
       _t('(no subject)', '(kein Betreff)', '(بلا موضوع)');
+  String get mailServerSearchAnywhere => _t(
+    'Message and addresses',
+    'Nachricht und Adressen',
+    'الرسالة والعناوين',
+  );
   String get mailServerSearchBody =>
       _t('Message body', 'Nachrichtentext', 'نص الرسالة');
   String get mailServerSearchSubject => _t('Subject', 'Betreff', 'الموضوع');

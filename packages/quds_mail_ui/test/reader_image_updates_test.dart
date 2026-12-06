@@ -118,6 +118,31 @@ void main() {
     },
   );
 
+  test('HTML-only mail keeps image controls until Plain text is chosen', () {
+    final controller = MailReaderController(
+      result: mailFixture(
+        html:
+            '<p>Hello</p><img src="https://images.example.test/one.png" alt="Remote">',
+      ),
+      preferHtml: false,
+    );
+    addTearDown(controller.dispose);
+    expect(controller.contentMode, MailReaderContentMode.html);
+    expect(
+      controller.decodedText,
+      contains('[External image blocked: Remote]'),
+    );
+    expect(controller.addImages([_image('one')]), 1);
+
+    controller.setContentMode(MailReaderContentMode.plain);
+    expect(controller.decodedText, contains('Hello'));
+    expect(controller.presentation.images, isEmpty);
+    expect(controller.presentation.remoteImageUrls, isEmpty);
+    expect(controller.addImages([_image('two')]), 0);
+    controller.setContentMode(MailReaderContentMode.html);
+    expect(controller.presentation.images, hasLength(1));
+  });
+
   test('a local image can exhaust the shared budget before a remote action', () {
     final controller = MailReaderController(
       result: mailFixture(

@@ -71,6 +71,8 @@ final class StudioCalendarGrid extends StatefulWidget {
     required this.openEvent,
     required this.openDay,
     this.createEvent,
+    this.selectedDay,
+    this.selectDay,
     this.appearanceOf,
   });
 
@@ -81,6 +83,8 @@ final class StudioCalendarGrid extends StatefulWidget {
   final ValueChanged<CalDavEvent> openEvent;
   final ValueChanged<DateTime> openDay;
   final ValueChanged<DateTime>? createEvent;
+  final DateTime? selectedDay;
+  final ValueChanged<DateTime>? selectDay;
   final ({String label, Color color})? Function(CalDavEvent)? appearanceOf;
 
   @override
@@ -357,34 +361,54 @@ final class _StudioCalendarGridState extends State<StudioCalendarGrid> {
   Widget _monthCell(DateTime day, DateTime today) {
     final scheme = Theme.of(context).colorScheme;
     final locale = MaterialLocalizations.of(context);
+    final select = widget.selectDay;
+    final date = widget.selectedDay;
+    final selected = date != null && _civil(date) == day;
+    final inMonth = day.month == widget.start.month;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: day == today ? scheme.surfaceContainerHighest : scheme.surface,
+        color: selected
+            ? scheme.secondaryContainer
+            : day == today
+            ? scheme.surfaceContainerHighest
+            : scheme.surface,
         border: BorderDirectional(
           end: BorderSide(color: scheme.outlineVariant),
           bottom: BorderSide(color: scheme.outlineVariant),
         ),
       ),
-      child: day.month != widget.start.month
-          ? const SizedBox.expand()
-          : Align(
-              alignment: AlignmentDirectional.topStart,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 3, top: 2),
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(28, 24),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: () => widget.openDay(day),
-                  child: Text(
-                    locale.formatDecimal(day.day),
-                    semanticsLabel: locale.formatFullDate(day),
+      child: GestureDetector(
+        key: ValueKey(('calendar-month-day', day.year, day.month, day.day)),
+        behavior: HitTestBehavior.opaque,
+        onTap: !inMonth || select == null ? null : () => select(day),
+        onDoubleTap: !inMonth || select == null
+            ? null
+            : () => widget.openDay(day),
+        excludeFromSemantics: true,
+        child: !inMonth
+            ? const SizedBox.expand()
+            : Align(
+                alignment: AlignmentDirectional.topStart,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 3, top: 2),
+                  child: Semantics(
+                    selected: selected,
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(28, 24),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => (select ?? widget.openDay)(day),
+                      child: Text(
+                        locale.formatDecimal(day.day),
+                        semanticsLabel: locale.formatFullDate(day),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
+      ),
     );
   }
 

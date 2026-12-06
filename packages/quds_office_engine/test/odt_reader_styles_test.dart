@@ -688,11 +688,31 @@ ${_paragraphStyle('Child', '', parent: 'Parent', text: 'fo:font-style="italic"')
       expect(tab.leader, WmlTabLeader.dot);
     });
 
+    test('resolves symmetric widow and orphan control after inheritance', () {
+      final styles = OdtReaderStyles(
+        _content(
+          _paragraphStyle('P', 'fo:orphans="0"', parent: 'SingleLines') +
+              _paragraphStyle('Q', 'fo:orphans="2"'),
+        ),
+        styles: _styles(_paragraphStyle('SingleLines', 'fo:widows="1"')),
+      );
+      expect(styles.paragraphProperties('P').widowControl, isFalse);
+      expect(styles.paragraphProperties('Q').widowControl, isTrue);
+      expect(styles.paragraphProperties(null).widowControl, isNull);
+      expect(
+        () => OdtReaderStyles(
+          _content(_paragraphStyle('P', 'fo:widows="-1"')),
+        ).paragraphProperties('P'),
+        throwsFormatException,
+      );
+    });
+
     test('rejects unmodeled active pagination controls', () {
       for (final attribute in [
         'fo:keep-with-next="always"',
         'fo:break-after="page"',
-        'fo:orphans="2"',
+        'fo:orphans="3"',
+        'fo:orphans="2" fo:widows="1"',
         'style:writing-mode="tb-rl"',
       ]) {
         expect(
@@ -780,6 +800,35 @@ ${_paragraphStyle('Child', '', parent: 'Parent', text: 'fo:font-style="italic"')
       final before = section.pageSize;
       expect(() => styles.applyPageLayout(section), throwsUnsupportedError);
       expect(section.pageSize, same(before));
+    });
+
+    test('page rules participate in applied master compatibility', () {
+      String masterLayout(String name, String color) =>
+          '''
+<style:page-layout style:name="$name">
+  <style:page-layout-properties>
+    <style:columns fo:column-count="2" fo:column-gap="24pt">
+      <style:column-sep style:width="1pt" style:color="#$color"/>
+    </style:columns>
+  </style:page-layout-properties>
+</style:page-layout>''';
+      final styles = OdtReaderStyles(
+        _content(
+          '${_paragraphStyle('A', '', extra: 'style:master-page-name="M1"')}${_paragraphStyle('B', '', extra: 'style:master-page-name="M2"')}',
+        ),
+        styles: _styles(
+          '',
+          automatic:
+              '${masterLayout('P1', '112233')}${masterLayout('P2', '445566')}',
+          masters: '${_master('M1', 'P1')}${_master('M2', 'P2')}',
+        ),
+      );
+      styles.paragraphProperties('A');
+      styles.paragraphProperties('B');
+      final section = WmlSection();
+      expect(() => styles.applyPageLayout(section), throwsUnsupportedError);
+      expect(section.columnsFromPageStyle, isFalse);
+      expect(section.columnSeparatorStyle, isNull);
     });
 
     test('rejects used header content and missing masters', () {

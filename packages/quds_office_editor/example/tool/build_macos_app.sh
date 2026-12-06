@@ -57,6 +57,9 @@
 # different toolchain yields different bytes, which Studio treats as an
 # unqualified build (analysis only, no grammar suggestions).
 #
+# --mail-encryption enables the SQLCipher and private Keychain packaging gate.
+# See docs/roadmaps/mail/cached-body-search.md for the workspace setup.
+#
 # Flutter 3.47.8 or newer must be on PATH. Rust/Cargo is needed only for
 # Harper, CMake and Git only for spaCy. Cargo's build directory defaults to
 # $HOME/.cache/shared-cargo-target (override with CARGO_TARGET_DIR).
@@ -110,10 +113,13 @@ SPACY_PIN_UNSIGNED_SHA256=f62d2a0cf457a0ac577f45eceba93d8d5f2f450d4fd5a191f0cec6
 
 REBUILD_SPACY=0
 SIGN_MODE=adhoc
+MAIL_ENCRYPTION=0
+MAIL_ENCRYPTION_VERIFIER="$EXAMPLE/tool/verify_macos_mail_encryption.py"
 FLUTTER_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rebuild-spacy) REBUILD_SPACY=1 ;;
+    --mail-encryption) MAIL_ENCRYPTION=1 ;;
     --sign) SIGN_MODE="${2:-}"; shift ;;
     --sign=*) SIGN_MODE="${1#--sign=}" ;;
     *) FLUTTER_ARGS+=("$1") ;;
@@ -124,6 +130,19 @@ case "$SIGN_MODE" in
   adhoc|appstore|developer-id) ;;
   *) echo "--sign must be adhoc, appstore or developer-id" >&2; exit 64 ;;
 esac
+if [[ "$MAIL_ENCRYPTION" == 1 ]]; then
+  [[ "$SIGN_MODE" != adhoc ]] || {
+    echo "--mail-encryption requires --sign appstore or --sign developer-id" >&2; exit 64;
+  }
+  /usr/bin/ruby --disable-gems -ryaml -e '
+    pubspec = YAML.safe_load(File.read(ARGV.fetch(0)))
+    exit(pubspec.dig("hooks", "user_defines", "sqlite3", "source") == "sqlcipher")
+  ' "$PACKAGES/../pubspec.yaml" || {
+    echo "--mail-encryption requires hooks.user_defines.sqlite3.source: sqlcipher in the workspace pubspec.yaml" >&2
+    exit 64
+  }
+  FLUTTER_ARGS+=("--dart-define=CRISPOFFICE_MAIL_ENCRYPTION=true")
+fi
 
 # Downloads the pinned library once into the build directory and verifies
 # its digest and length; prints its path.
@@ -251,7 +270,12 @@ fi
 
 log "flutter build macos --$BUILD_MODE"
 cd "$EXAMPLE"
+if build_revision="$(git rev-parse --verify --short=12 HEAD 2>/dev/null)"; then
+  FLUTTER_ARGS+=("--dart-define=CRISPOFFICE_BUILD_REVISION=$build_revision")
+fi
 flutter build macos "--$BUILD_MODE" ${FLUTTER_ARGS[@]+"${FLUTTER_ARGS[@]}"}
+python3 "$MAIL_ENCRYPTION_VERIFIER" flags \
+  "$EXAMPLE/macos/Flutter/ephemeral/Flutter-Generated.xcconfig" "$MAIL_ENCRYPTION"
 [[ -d "$APP" ]] || { echo "missing $APP" >&2; exit 1; }
 
 FRAMEWORKS="$APP/Contents/Frameworks"
@@ -266,6 +290,13 @@ python3 "$PACKAGES/quds_arabic_morph/tool/build.py" --native --jobs "$JOBS" \
 python3 "$PACKAGES/quds_language_id/tool/build.py" --native --jobs "$JOBS" \
   --install-native "$FRAMEWORKS" --install-licenses "$RESOURCES/language-id-licenses" >/dev/null
 LIBRARIES=(libquds_proofing_hunspell.dylib libquds_arabic_morph.dylib libquds_language_id.dylib)
+OCR_LIBRARIES=()
+if [[ "$(uname -m)" == arm64 ]] &&
+   lipo "$APP/Contents/MacOS/CrispOffice" -verify_arch arm64; then
+  bash "$EXAMPLE/tool/install_macos_ocr_runtime.sh" "$APP" "$EXAMPLE/build/crispembed-ocr"
+  OCR_LIBRARIES=(libcrispembed.dylib libggml.dylib libggml-base.dylib libggml-cpu.dylib libggml-blas.dylib libggml-metal.dylib)
+  LIBRARIES+=("${OCR_LIBRARIES[@]}")
+fi
 if [[ "${QUDS_SKIP_HARPER:-0}" != 1 ]]; then
   # Harper's installer puts its notices next to the library; keep code and
   # notices apart in the bundle (Frameworks may hold only code).
@@ -362,6 +393,10 @@ for library in "${LIBRARIES[@]}"; do
   fi
   codesign "${SIGN_ARGS[@]}" "$FRAMEWORKS/$library"
 done
+if [[ -x "$SIGNED_APP/Contents/Helpers/CrispOfficeOCR" ]]; then
+  codesign "${SIGN_ARGS[@]}" --entitlements "$EXAMPLE/tool/mail-ocr-helper.entitlements" \
+    "$SIGNED_APP/Contents/Helpers/CrispOfficeOCR"
+fi
 if [[ "$SIGN_MODE" != adhoc ]]; then
   # Flutter and plugin frameworks carry Xcode's ad hoc signature; inside out.
   while IFS= read -r framework; do
@@ -520,9 +555,14 @@ for library in "${LIBRARIES[@]}"; do
   # older systems the app claims to support (the host SDK leaks in when a
   # build does not pin its deployment target).
   verify_library_minimum_os "$path" "$APP_MINIMUM_OS" || exit 1
-  # Only system libraries (or the library itself) may be referenced.
+  # CrispEmbed uses its sibling ggml libraries. Other plugins are self-contained.
   foreign="$(otool -L "$path" | tail -n +2 | awk '{print $1}' \
     | grep -v -e '^/usr/lib/' -e '^/System/' -e "$library\$" || true)"
+  if [[ " ${OCR_LIBRARIES[*]:-} " == *" $library "* ]]; then
+    for bundled in "${OCR_LIBRARIES[@]}"; do
+      foreign="$(grep -Fvx "@rpath/$bundled" <<<"$foreign" || true)"
+    done
+  fi
   [[ -z "$foreign" ]] || { echo "$library links outside the system: $foreign" >&2; exit 1; }
   python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$path"
   echo "ok  $library"
@@ -544,6 +584,11 @@ if [[ "$SIGN_MODE" != adhoc ]]; then
     || { echo "hardened runtime missing" >&2; exit 1; }
   version="$(plutil -extract CFBundleShortVersionString raw -o - "$SIGNED_APP/Contents/Info.plist")"
   build="$(plutil -extract CFBundleVersion raw -o - "$SIGNED_APP/Contents/Info.plist")"
+fi
+
+if [[ "$MAIL_ENCRYPTION" == 1 ]]; then
+  log "Verify Mail encryption package"
+  python3 "$MAIL_ENCRYPTION_VERIFIER" bundle "$SIGNED_APP" "$TEAM_ID"
 fi
 
 if [[ "$SIGN_MODE" == appstore ]]; then

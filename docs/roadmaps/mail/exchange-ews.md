@@ -19,10 +19,18 @@ refresh and authorization UI belong to that host. No Entra tenant, Microsoft 365
 account, Graph endpoint, IMAP/SMTP service or hosted Quds relay is required for
 the default on-premises path.
 
-The Studio host keeps its credentials and draft in memory for the foreground
-session. It does not yet persist these through the durable mail repository or
-provide an OS credential vault. The shared provider supports those host-owned
-ports independently. Closing the session invalidates pending work.
+Credentials are session-only by default. Select **Remember this Exchange
+password** before signing in to save it after verification. **Credential
+storage** chooses the system store, custom macOS keychain, encrypted vault or
+session-only memory. On a later visit, choose the Exchange account, select the
+same authentication method, and use **Connect with saved password**. **Forget
+saved password** clears that account and authentication method in the selected
+store. It preserves the account shortcut, drafts and server mail.
+
+Passwords stay in the selected credential backend. Drafts and retained mail
+use their account-scoped repository. Closing a connection invalidates its
+pending work. See the [Mail workspace roadmap](account-workspace-and-images.md)
+for simultaneous inboxes and provider qualification.
 
 For a read-only endpoint check, after resolving the workspace with the pinned
 Flutter SDK, run from `packages/quds_mail_transport`:
@@ -49,15 +57,17 @@ calendar and appointment folders. Exchange expands
 recurring events for the visible date range. Refresh reloads the selected
 calendars, including when CalDAV calendars are selected alongside them.
 
-CrispOffice can create, edit and reschedule standalone timed appointments.
+CrispOffice can create timed and all-day appointments, edit individual
+recurring occurrences and edit meetings on the organizer’s Exchange calendar.
+Select a day in the month grid to use that date for **New event**.
 It checks folder membership and the current Exchange ChangeKey before editing
 and requests conditional updates without meeting notifications. Enable
 **Allow deleting Exchange appointments** in the Exchange connection to offer
 deletion. It moves an appointment to Deleted Items. Check that your server
 enforces the ChangeKey on DeleteItem before enabling this option. A concurrent
 edit can otherwise race with the move. Ambiguous results require a refresh
-before retrying. Existing all-day events, recurring appointments and meetings
-can be viewed.
+before retrying. Attendee copies remain read-only. Whole-series edits and
+attendee notifications need separate calendar actions.
 For all-day events Exchange returns as UTC instants away from midnight, the
 adapter derives the dates in the device time zone. These dates can differ
 from the original event dates when viewed from a different zone.

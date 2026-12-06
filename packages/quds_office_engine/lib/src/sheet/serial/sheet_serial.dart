@@ -15,6 +15,7 @@ import '../../xml/xml_writer.dart';
 import '../formula/dep_graph.dart';
 import '../formula/formula_ast.dart';
 import '../formula/formula_eval.dart';
+import '../formula/formula_functions.dart';
 import '../formula/formula_refs.dart';
 import '../model/sml_analysis.dart';
 import '../model/sml_conditional_format.dart';
@@ -24,7 +25,9 @@ import '../shared_strings.dart';
 import '../styles/sml_styles.dart';
 import 'sheet_drawing_io.dart';
 
+part 'sheet_dynamic_arrays.dart';
 part 'sheet_package_fidelity.dart';
+part 'sheet_rich_array_errors.dart';
 part 'sheet_strict_import.dart';
 
 // Native files store automatic heights as high as 409.6 points. A
@@ -167,6 +170,12 @@ class SheetDeserializer {
     final RelationshipCollection rels = package.relationshipsFor(
       '/xl/workbook.xml',
     );
+    final metadata = _readFormulaPart(_sheetMetadataPart(package, rels));
+    final dynamicMetadata = _dynamicMetadataIndexes(metadata).toSet();
+    final richArrayErrors = _ArrayErrorMetadata(
+      package,
+      rels,
+    ).errorsByValueIndex(metadata);
     final XmlPullReader reader = XmlPullReader(workbookXml);
     var foundWorkbookView = false;
     while (reader.next()) {
@@ -217,6 +226,8 @@ class SheetDeserializer {
               uri,
               styles,
               uses1904Dates: book.uses1904Dates,
+              dynamicMetadata: dynamicMetadata,
+              richArrayErrors: richArrayErrors,
             );
           }
         }
@@ -499,6 +510,8 @@ class SheetDeserializer {
     String sheetUri,
     SmlStyleSheet? styles, {
     required bool uses1904Dates,
+    required Set<int> dynamicMetadata,
+    required Map<int, _RichArrayError> richArrayErrors,
   }) {
     final XmlPullReader reader = XmlPullReader(
       xml,
@@ -507,6 +520,8 @@ class SheetDeserializer {
     SmlCell? current;
     String? valueType;
     int? cellMetadataIndex;
+    _RichArrayError? richArrayError;
+    final spillAnchors = <SmlCell>[];
     // `t="shared"` masters by `si`: formula text and the cell it is written for.
     final Map<String, ({String formula, SmlCellRef anchor})> shared =
         <String, ({String formula, SmlCellRef anchor})>{};
@@ -519,6 +534,7 @@ class SheetDeserializer {
     var conditionalColorIndex = 0;
     var readingView = false;
     var foundView = false;
+    var filterMode = false;
     String? drawingRelationshipId;
     SmlCellRef? viewCell(String? address) {
       if (address == null || address.length > 16) return null;
@@ -606,11 +622,14 @@ class SheetDeserializer {
       if (reader.eventType == XmlEventType.startElement &&
           reader.depth == 2 &&
           reader.namespaceUri == OfficeNamespaces.x &&
+          reader.localName == 'sheetPr') {
+        filterMode = _readBoolean(reader.getAttribute('filterMode'));
+      }
+      if (reader.eventType == XmlEventType.startElement &&
+          reader.depth == 2 &&
+          reader.namespaceUri == OfficeNamespaces.x &&
           reader.localName == 'autoFilter') {
-        final String? ref = reader.getAttribute('ref');
-        if (ref != null && ref.isNotEmpty) {
-          sheet.autoFilter = SmlAutoFilter.imported(SmlRange.parse(ref));
-        }
+        sheet.autoFilter = _readNativeAutoFilter(reader, sheet);
       }
       if (reader.eventType == XmlEventType.startElement &&
           reader.localName == 'sheetProtection') {
@@ -716,7 +735,7 @@ class SheetDeserializer {
           reader.localName == 'formula' &&
           conditionalRule != null) {
         final text = _readText(reader);
-        if (conditionalRule.formula.isEmpty) {
+        if (!conditionalRule.isTextTest && conditionalRule.formula.isEmpty) {
           conditionalRule.formula = text;
         } else if (conditionalRule.formula2.isEmpty) {
           conditionalRule.formula2 = text;
@@ -830,6 +849,10 @@ class SheetDeserializer {
           formula: type == 'timePeriod'
               ? (reader.getAttribute('timePeriod') ?? '')
               : text,
+          importedTextCriterion:
+              const {'containsText', 'beginsWith', 'endsWith'}.contains(type)
+              ? text
+              : null,
           rank: int.tryParse(reader.getAttribute('rank') ?? '') ?? 10,
           priority: int.tryParse(reader.getAttribute('priority') ?? ''),
           stopIfTrue: _readBoolean(reader.getAttribute('stopIfTrue')),
@@ -1206,6 +1229,9 @@ class SheetDeserializer {
         final int s = int.parse(nativeStyle ?? '0');
         current = sheet.cellA1(ref);
         cellMetadataIndex = int.tryParse(reader.getAttribute('cm') ?? '');
+        richArrayError = t == 'e'
+            ? richArrayErrors[int.tryParse(reader.getAttribute('vm') ?? '')]
+            : null;
         current.styleIndex = s;
         current.hasExplicitStyleIndex = nativeStyle != null;
         current.horizontalAlign = styles?.alignAt(s) ?? SmlHAlign.general;
@@ -1303,6 +1329,25 @@ class SheetDeserializer {
             }
           }
           if (formula != null && formula.isNotEmpty) {
+            current.formula = formula;
+            if (formulaKind != 'array' &&
+                !dynamicMetadata.contains(cellMetadataIndex) &&
+                _ifNaCall.hasMatch(formula)) {
+              current.excelIfNaMode = (formula: formula, scalar: true);
+            }
+            if (dynamicMetadata.contains(cellMetadataIndex)) {
+              final range =
+                  _nativeFormulaRange(arrayRange, current.ref) ??
+                  _nativeFormulaRange(
+                    arrayRange,
+                    current.ref,
+                    singleCell: true,
+                  );
+              if (range != null) {
+                current.spillRange = range;
+                spillAnchors.add(current);
+              }
+            }
             if (arrayRange != null &&
                 _nativeFormulaRange(
                       arrayRange,
@@ -1326,7 +1371,6 @@ class SheetDeserializer {
                     : _readBoolean(calculation),
               );
             }
-            current.formula = formula;
             current.type = valueType == 'e'
                 ? SmlCellType.error
                 : valueType == 'str' || valueType == 's'
@@ -1349,7 +1393,14 @@ class SheetDeserializer {
             valueType == 'e') {
           current.value = valueType == 'str'
               ? decodeSpreadsheetString(text)
-              : text;
+              : richArrayError?.code ?? text;
+          if (richArrayError case (
+            code: '#SPILL!',
+            :final columns,
+            :final rows,
+          ) when dynamicMetadata.contains(cellMetadataIndex)) {
+            current.blockedSpillSize = (columns: columns, rows: rows);
+          }
         } else {
           current.value = double.tryParse(text) ?? text;
         }
@@ -1380,6 +1431,20 @@ class SheetDeserializer {
         if (target != null) sheet.cell(ref).hyperlink = target;
       }
     }
+    for (final anchor in spillAnchors) {
+      final range = anchor.spillRange!;
+      if (range.isSingleCell) continue;
+      for (final row in sheet.rows.values) {
+        if (row.index < range.minRow || row.index > range.maxRow) continue;
+        for (final child in row.cells.values) {
+          if (child.formula == null &&
+              range.containsRef(child.ref) &&
+              child.spillAnchor == null) {
+            child.spillAnchor = anchor.ref;
+          }
+        }
+      }
+    }
     final primaryPane = sheet.importedViewActivePane ?? 'topLeft';
     sheet.importedViewSelection =
         sheet.importedPaneSelections[primaryPane] ??
@@ -1394,8 +1459,10 @@ class SheetDeserializer {
       package,
       sheetUri,
       relationshipId: drawingRelationshipId,
+      themeTextFamily: styles?.themeFontFamilies['minor'],
       themeColors: styles?.themeColors ?? const [],
     );
+    if (filterMode) sheet.rememberImportedFilterMode();
     _readSheetExtras(sheet, package, sheetUri);
     sheet.sourceValidationState = sheet.validationState();
     sheet.sourceConditionalFormatState = sheet.conditionalFormatState();
@@ -1593,6 +1660,76 @@ class SheetDeserializer {
     );
   }
 
+  static SmlAutoFilter? _readNativeAutoFilter(
+    XmlPullReader reader,
+    SmlWorksheet sheet,
+  ) {
+    final ref = reader.getAttribute('ref');
+    if (ref == null || ref.isEmpty) return null;
+    final range = SmlRange.parse(ref);
+    final filter = SmlAutoFilter.imported(range);
+    if (reader.isEmptyElement) return filter;
+    final depth = reader.depth;
+    final columns = <int, Set<String>>{};
+    int? column;
+    Set<String>? allowed;
+    var opaque = false;
+    while (reader.next() && reader.depth >= depth) {
+      if (reader.eventType != XmlEventType.startElement ||
+          reader.namespaceUri != OfficeNamespaces.x) {
+        continue;
+      }
+      switch ((reader.depth - depth, reader.localName)) {
+        case (1, 'filterColumn'):
+          column = int.tryParse(reader.getAttribute('colId') ?? '');
+          allowed = null;
+        case (2, 'filters') when column != null:
+          allowed = columns.putIfAbsent(column, () => <String>{});
+          if (_readBoolean(reader.getAttribute('blank'))) allowed.add('');
+        case (3, 'filter') when allowed != null:
+          final value = reader.getAttribute('val');
+          if (value == null) {
+            columns.remove(column);
+            allowed = null;
+            opaque = true;
+          } else {
+            allowed.add(value.toLowerCase());
+          }
+        case (
+          2,
+          'customFilters' ||
+              'dynamicFilter' ||
+              'top10' ||
+              'colorFilter' ||
+              'iconFilter',
+        ):
+          opaque = true;
+        case (3, 'dateGroupItem') when column != null:
+          // A date group and discrete values are alternatives within one column.
+          columns.remove(column);
+          allowed = null;
+          opaque = true;
+      }
+    }
+    columns.removeWhere(
+      (relative, _) => relative < 0 || relative > range.maxCol - range.minCol,
+    );
+    final filteredRows = <int>{};
+    for (final row in sheet.hiddenRows) {
+      if (row <= range.minRow || row > range.maxRow) continue;
+      for (final entry in columns.entries) {
+        final ref = SmlCellRef(range.minCol + entry.key, row);
+        final text = sheet.cellOrNull(ref)?.asString.toLowerCase() ?? '';
+        if (!entry.value.contains(text)) {
+          filteredRows.add(row);
+          break;
+        }
+      }
+    }
+    filter.recordImportedVisibility(filteredRows, opaque: opaque);
+    return filter;
+  }
+
   static void _readSheetExtras(
     SmlWorksheet sheet,
     OpcPackage package,
@@ -1600,6 +1737,25 @@ class SheetDeserializer {
   ) {
     final comments = _sheetCommentsPart(sheet, package, sheetUri);
     if (comments != null) sheet.comments.addAll(_readComments(comments).notes);
+    final relationships = package.relationshipsFor(sheetUri);
+    for (final relation in relationships.byType(
+      '${OfficeNamespaces.r}/table',
+    )) {
+      if (relation.targetMode != RelationshipTargetMode.internal) continue;
+      final part = package.getPart(relationships.resolve(relation));
+      if (part == null) continue;
+      final reader = XmlPullReader(part.readText());
+      while (reader.next()) {
+        if (reader.eventType == XmlEventType.startElement &&
+            reader.depth == 2 &&
+            reader.namespaceUri == OfficeNamespaces.x &&
+            reader.localName == 'autoFilter') {
+          final filter = _readNativeAutoFilter(reader, sheet);
+          if (filter != null) sheet.importedTableFilters.add(filter);
+          break;
+        }
+      }
+    }
     final PackagePart? tables = package.getPart(
       '/xl/tables${sheet.sheetId}.xml',
     );
@@ -1762,6 +1918,16 @@ class SheetSerializer {
     final RelationshipCollection rels = package.relationshipsFor(
       '/xl/workbook.xml',
     );
+    final hasSpills = book.sheets.any(
+      (sheet) => sheet.allCells.any((cell) => _dynamicRange(cell) != null),
+    );
+    final dynamicMetadataIndex = hasSpills
+        ? _ensureDynamicMetadata(package, rels)
+        : null;
+    final richErrorIndexes = _ArrayErrorMetadata(
+      package,
+      rels,
+    ).write(package, rels, book.sheets.expand((sheet) => sheet.allCells));
     final List<String> sheetIds = [];
     final Set<String> used = {};
     for (int i = 0; i < book.sheets.length; i++) {
@@ -1802,7 +1968,16 @@ class SheetSerializer {
       );
       package
           .getPart(uri)!
-          .writeText(_sheetXml(book.sheets[i], sst, package, uri));
+          .writeText(
+            _sheetXml(
+              book.sheets[i],
+              sst,
+              package,
+              uri,
+              dynamicMetadataIndex,
+              richErrorIndexes,
+            ),
+          );
       // The native rule XML now represents this state, not the state originally
       // imported. Reverting a later color/formula edit must regenerate it
       // instead of preserving a previous save's stale rule or dxfId.
@@ -2412,7 +2587,12 @@ class SheetSerializer {
           w.writeAttribute('localSheetId', '${name.localSheetId}');
         }
         name.attributes.forEach(w.writeAttribute);
-        w.writeText(name.formula);
+        w.writeText(
+          name is SmlFormulaName &&
+                  FormulaFunctions.isLambdaDefinition(name.formula)
+              ? _storedFutureFormula(name.formula)
+              : name.formula,
+        );
         w.writeEndElement();
       }
       for (int i = 0; i < book.sheets.length; i++) {
@@ -2487,6 +2667,8 @@ class SheetSerializer {
     SharedStringTable sst,
     OpcPackage package,
     String sheetUri,
+    int? dynamicMetadataIndex,
+    Map<SmlCell, int> richErrorIndexes,
   ) {
     final sourceXml = package.getPart(sheetUri)?.readText();
     final drawingId = SheetDrawingIo.drawingRelationshipId(
@@ -2525,8 +2707,10 @@ class SheetSerializer {
     }
     final writeFitToPage = sheet.pageSetup?.fitToPage == true;
     final tabColor = sheet.tabColorRgb;
-    if (tabColor != null || writeFitToPage) {
+    final filterMode = sheet.retainsImportedFilterMode;
+    if (tabColor != null || writeFitToPage || filterMode) {
       w.writeStartElement('sheetPr');
+      if (filterMode) w.writeAttribute('filterMode', '1');
       if (tabColor != null) {
         w.writeEmptyElement('tabColor', attributes: {'rgb': 'FF$tabColor'});
       }
@@ -2566,7 +2750,10 @@ class SheetSerializer {
         if (native.thickTop) w.writeAttribute('thickTop', '1');
         if (native.thickBottom) w.writeAttribute('thickBot', '1');
       }
-      if (sheet.hiddenRows.contains(r)) w.writeAttribute('hidden', '1');
+      if (sheet.isRowHidden(r) ||
+          (!preserveFilter && (filter?.isRowHidden(sheet, r) ?? false))) {
+        w.writeAttribute('hidden', '1');
+      }
       final outline = sheet.rowOutlineLevels[r];
       if (outline != null && outline > 0) {
         w.writeAttribute('outlineLevel', '$outline');
@@ -2587,6 +2774,9 @@ class SheetSerializer {
         final SmlCell cell = row.cells[c]!;
         w.writeStartElement('c');
         w.writeAttribute('r', cell.ref.a1);
+        if (richErrorIndexes[cell] case final metadata?) {
+          w.writeAttribute('vm', '$metadata');
+        }
         if (cell.styleIndex != 0 || cell.hasExplicitStyleIndex) {
           w.writeAttribute('s', '${cell.styleIndex}');
         }
@@ -2608,9 +2798,11 @@ class SheetSerializer {
                   sourceArray?.address == cell.ref.a1
               ? sourceArray
               : null;
-          if (array?.metadataIndex case final index?) {
-            w.writeAttribute('cm', '$index');
-          }
+          final dynamicRange = shared == null ? _dynamicRange(cell) : null;
+          final metadata = dynamicRange == null
+              ? array?.metadataIndex
+              : dynamicMetadataIndex;
+          if (metadata != null) w.writeAttribute('cm', '$metadata');
           if (shared != null && shared.range == null) {
             w.writeEmptyElement(
               'f',
@@ -2622,19 +2814,28 @@ class SheetSerializer {
               w.writeAttribute('t', 'shared');
               w.writeAttribute('si', '${shared.index}');
               w.writeAttribute('ref', shared.range!);
-            } else if (array != null) {
+            } else if (dynamicRange != null || array != null) {
               w.writeAttribute('t', 'array');
-              w.writeAttribute('ref', array.range);
-              if (array.alwaysCalculateArray case final flag?) {
+              w.writeAttribute(
+                'ref',
+                dynamicRange == null
+                    ? array!.range
+                    : dynamicRange.isSingleCell
+                    ? dynamicRange.start.a1
+                    : '${dynamicRange.start.a1}:${dynamicRange.end.a1}',
+              );
+              final hasBlockedSpill = cell.blockedSpillSize != null;
+              if ((array?.alwaysCalculateArray ??
+                      (hasBlockedSpill ? true : null))
+                  case final flag?) {
                 w.writeAttribute('aca', flag ? '1' : '0');
               }
-              if (array.calculate case final flag?) {
+              if ((array?.calculate ?? (hasBlockedSpill ? true : null))
+                  case final flag?) {
                 w.writeAttribute('ca', flag ? '1' : '0');
               }
             }
-            w.writeText(
-              formula.startsWith('=') ? formula.substring(1) : formula,
-            );
+            w.writeText(_storedFutureFormula(formula));
             w.writeEndElement();
           }
           final value = cell.value;
@@ -2644,6 +2845,8 @@ class SheetSerializer {
               w.writeAttribute('xml:space', 'preserve');
             }
             w.writeText(switch (value) {
+              '#CALC!' ||
+              '#SPILL!' when cell.type == SmlCellType.error => '#VALUE!',
               bool() => value ? '1' : '0',
               String() when cell.type != SmlCellType.error =>
                 encodeSpreadsheetString(value),
@@ -2654,14 +2857,25 @@ class SheetSerializer {
         } else if (cell.type == SmlCellType.error) {
           w.writeAttribute('t', 'e');
           w.writeStartElement('v');
-          w.writeText(cell.asString);
+          final error = cell.asString;
+          w.writeText(
+            error == '#CALC!' || error == '#SPILL!' ? '#VALUE!' : error,
+          );
+          w.writeEndElement();
+        } else if (cell.spillAnchor != null && cell.value is String) {
+          w.writeAttribute('t', 'str');
+          w.writeStartElement('v');
+          if (cell.asString.trim() != cell.asString) {
+            w.writeAttribute('xml:space', 'preserve');
+          }
+          w.writeText(encodeSpreadsheetString(cell.asString));
           w.writeEndElement();
         } else if (cell.type == SmlCellType.string || cell.value is String) {
           w.writeAttribute('t', 's');
           w.writeStartElement('v');
           w.writeText('${sst.intern(cell.asString, rich: cell.richString)}');
           w.writeEndElement();
-        } else if (cell.type == SmlCellType.boolean) {
+        } else if (cell.type == SmlCellType.boolean || cell.value is bool) {
           w.writeAttribute('t', 'b');
           w.writeStartElement('v');
           w.writeText(cell.value == true ? '1' : '0');
@@ -2689,10 +2903,10 @@ class SheetSerializer {
               .uniqueValues(sheet, entry.key)
               .where((value) => !entry.value.contains(value))
               .toList();
-          if (visible.isEmpty) continue;
           w.writeStartElement('filterColumn');
           w.writeAttribute('colId', '${entry.key}');
           w.writeStartElement('filters');
+          if (!entry.value.contains('')) w.writeAttribute('blank', '1');
           for (final value in visible) {
             w.writeEmptyElement('filter', attributes: {'val': value});
           }
@@ -2927,10 +3141,14 @@ class SheetSerializer {
         } else if (rule.dxfId case final dxfId?) {
           w.writeAttribute('dxfId', '$dxfId');
         }
-        if (rule.kind != SmlConditionalKind.contains &&
-            rule.kind != SmlConditionalKind.beginsWith &&
-            rule.kind != SmlConditionalKind.endsWith &&
-            rule.kind != SmlConditionalKind.duplicate &&
+        if (rule.isTextTest) {
+          final predicate = rule.textTestFormula;
+          if (predicate.isNotEmpty) {
+            w.writeStartElement('formula');
+            w.writeText(predicate);
+            w.writeEndElement();
+          }
+        } else if (rule.kind != SmlConditionalKind.duplicate &&
             rule.kind != SmlConditionalKind.top &&
             rule.kind != SmlConditionalKind.bottom &&
             rule.kind != SmlConditionalKind.topPercent &&
@@ -3002,7 +3220,7 @@ class SheetSerializer {
       );
     }
     w.writeEndElement();
-    final hasHyperlinks =
+    final updateWorksheet =
         sourceXml != null ||
         sheet.allCells.any((cell) => cell.hyperlink?.isNotEmpty == true);
     return _preserveSheetParts(
@@ -3024,12 +3242,26 @@ class SheetSerializer {
         if (!preserveOpaqueDrawing) 'drawing',
       },
       _worksheetOrder,
-      update: hasHyperlinks
-          ? (root) => _updateWorksheetHyperlinks(
-              root,
-              sheet,
-              package.relationshipsFor(sheetUri),
-            )
+      update: updateWorksheet
+          ? (root) {
+              if (!filterMode) {
+                final properties = root.firstChild(
+                  'sheetPr',
+                  namespaceUri: OfficeNamespaces.x,
+                );
+                if (properties != null &&
+                    SheetDeserializer._readBoolean(
+                      properties.getAttribute('filterMode'),
+                    )) {
+                  properties.removeAttribute('filterMode');
+                }
+              }
+              _updateWorksheetHyperlinks(
+                root,
+                sheet,
+                package.relationshipsFor(sheetUri),
+              );
+            }
           : null,
     );
   }

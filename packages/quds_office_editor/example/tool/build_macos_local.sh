@@ -32,6 +32,11 @@ done < <(find "$APP/Contents" -type f -name '*.dylib' -print0)
 while IFS= read -r -d '' framework; do
   codesign --force --sign "$IDENTITY" --timestamp=none "$framework"
 done < <(find "$APP/Contents/Frameworks" -type d -name '*.framework' -depth -print0)
+if [[ -x "$APP/Contents/Helpers/CrispOfficeOCR" ]]; then
+  codesign --force --sign "$IDENTITY" --timestamp=none \
+    --entitlements "$EXAMPLE/tool/mail-ocr-helper.entitlements" \
+    "$APP/Contents/Helpers/CrispOfficeOCR"
+fi
 # Signing changes the library bytes, not its qualified native code.
 if [[ -f "$APP/Contents/Resources/spacy-native.json" ]]; then
   code="$(cd "$EXAMPLE/../../quds_proofing_spacy" && dart run tool/macho_code_digest.dart "$APP/Contents/Frameworks/libcrispembed-spacy.dylib")"
