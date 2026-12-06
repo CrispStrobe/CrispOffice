@@ -1484,6 +1484,205 @@ void main() {
     ]);
   });
 
+  for (final unequal in [false, true]) {
+    test('balances after inline page breaks with unequal widths=$unequal', () {
+      const prefix = 'First 🍀';
+      const middle = 'Second';
+      const suffix = 'Third';
+      final paragraph = _p(prefix)
+        ..inlines.addAll([
+          WmlBreak(WmlBreakType.page),
+          WmlRun(text: middle),
+          WmlBreak(WmlBreakType.page),
+          WmlRun(text: suffix)..properties.color = '225588',
+        ]);
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [
+              paragraph,
+              for (var index = 1; index <= 7; index++) _p('Body$index'),
+            ],
+            continuous: false,
+            balance: true,
+            widths: unequal
+                ? const [
+                    (relativeWidth: 170, startIndent: 0, endIndent: 20),
+                    (relativeWidth: 250, startIndent: 0, endIndent: 0),
+                  ]
+                : const [],
+          ),
+        ],
+      );
+      final layout = WordLayoutEngine(font: null).layout(doc);
+      expect(layout.pages, hasLength(3));
+      expect(layout.pages[0].lines.single.text, prefix);
+      expect(layout.pages[1].lines.single.text, middle);
+      final lines = layout.pages.last.lines;
+      final right = doc.sections.single.columnOriginX(1);
+      expect(lines.map((line) => (line.text, line.x)), [
+        (suffix, 30.0),
+        for (var index = 1; index <= 7; index++)
+          ('Body$index', index <= 3 ? 30.0 : right),
+      ]);
+      expect(lines.first.paragraphIndex, 0);
+      expect(lines.first.sourceParagraph, same(paragraph));
+      expect(lines.first.isParagraphStart, isFalse);
+      expect(
+        lines.first.glyphs.first.glyph.logicalIndex,
+        prefix.length + middle.length,
+      );
+      expect(
+        lines.first.glyphs.map((glyph) => glyph.color),
+        everyElement('225588'),
+      );
+    });
+  }
+
+  test(
+    'balances a fragment continued onto a later page after an inline break',
+    () {
+      const prefix = 'Intro 🍀';
+      final suffix = List.generate(28, (index) => 'Line$index').join('\n');
+      final paragraph = _p(prefix)
+        ..inlines.addAll([WmlBreak(WmlBreakType.page), WmlRun(text: suffix)]);
+      final doc = WmlDocument(
+        sections: [
+          _section([paragraph], continuous: false, balance: true),
+        ],
+      );
+      final engine = WordLayoutEngine(font: null);
+      final pages = engine.layout(doc).pages;
+      expect(pages, hasLength(3));
+      expect(pages.last.lines.map((line) => (line.text, line.x)), [
+        for (var index = 20; index < 28; index++)
+          ('Line$index', index < 24 ? 30.0 : 250.0),
+      ]);
+      for (final (index, line) in pages.last.lines.indexed) {
+        expect(line.sourceParagraph, same(paragraph));
+        expect(line.isParagraphStart, isFalse);
+        expect(
+          line.glyphs.first.glyph.logicalIndex,
+          prefix.length + suffix.indexOf('Line${index + 20}'),
+        );
+      }
+      doc.sections.single.balanceColumns = false;
+      final sequential = engine.layout(doc).pages;
+      expect(
+        pages.take(2).map(_linePositions),
+        sequential.take(2).map(_linePositions),
+      );
+    },
+  );
+
+  test('balances after a leading inline page break opens the last page', () {
+    final paragraph = _p('Body1')
+      ..properties.columnBreakBefore = true
+      ..inlines.insert(0, WmlBreak(WmlBreakType.page));
+    final doc = WmlDocument(
+      sections: [
+        _section(
+          [
+            _p('Before'),
+            paragraph,
+            for (var index = 2; index <= 8; index++) _p('Body$index'),
+          ],
+          continuous: false,
+          balance: true,
+        ),
+      ],
+    );
+    final pages = WordLayoutEngine(font: null).layout(doc).pages;
+    expect(pages, hasLength(2));
+    expect(pages.first.lines.single.text, 'Before');
+    expect(pages.last.lines.map((line) => (line.text, line.x)), [
+      for (var index = 1; index <= 8; index++)
+        ('Body$index', index <= 4 ? 30.0 : 250.0),
+    ]);
+  });
+
+  for (final moveMark in [false, true]) {
+    test(
+      'balances after a trailing inline page break with moved mark=$moveMark',
+      () {
+        final paragraph = _p('Before')
+          ..inlines.add(WmlBreak(WmlBreakType.page));
+        final doc = WmlDocument(
+          sections: [
+            _section(
+              [
+                paragraph,
+                for (var index = 1; index <= (moveMark ? 7 : 8); index++)
+                  _p('Body$index'),
+              ],
+              continuous: false,
+              balance: true,
+            ),
+          ],
+        )..sourceSplitPageBreakAndParagraphMark = moveMark;
+        final pages = WordLayoutEngine(font: null).layout(doc).pages;
+        expect(pages, hasLength(2));
+        expect(pages.first.lines.single.text, 'Before');
+        final lines = pages.last.lines;
+        expect(lines.map((line) => (line.text, line.x)), [
+          if (moveMark) ('', 30.0),
+          for (var index = 1; index <= (moveMark ? 7 : 8); index++)
+            ('Body$index', index <= (moveMark ? 3 : 4) ? 30.0 : 250.0),
+        ]);
+        if (moveMark) {
+          expect(lines.first.sourceParagraph, same(paragraph));
+          expect(lines.first.emptyCaretOffset, 'Before'.length);
+          expect(lines.first.isParagraphStart, isFalse);
+        }
+      },
+    );
+  }
+
+  test(
+    'balances a leading inline column break before and after ODT reopen',
+    () async {
+      final paragraph = _p('Body1')
+        ..inlines.insert(0, WmlBreak(WmlBreakType.column));
+      final doc = WmlDocument(
+        sections: [
+          _section(
+              [
+                _p('Intro1'),
+                _p('Intro2'),
+                paragraph,
+                for (var index = 2; index <= 8; index++) _p('Body$index'),
+              ],
+              continuous: false,
+              balance: true,
+            )
+            ..pageSize = const WmlPageSize(width: 490, height: 228)
+            ..columnCount = 3,
+          _section([_p('After')])
+            ..pageSize = const WmlPageSize(width: 490, height: 228),
+        ],
+      );
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      expect(
+        reopened.paragraphs.elementAt(2).properties.columnBreakBefore,
+        isTrue,
+      );
+      for (final source in [doc, reopened]) {
+        final page = WordLayoutEngine(font: null).layout(source).pages.single;
+        expect(page.lines.map((line) => (line.text, line.x)), [
+          ('Intro1', 30.0),
+          ('Intro2', 30.0),
+          for (var index = 1; index <= 8; index++)
+            ('Body$index', index <= 4 ? 180.0 : 330.0),
+          ('After', 30.0),
+        ]);
+        expect(page.lines.last.y, 96);
+      }
+      _writeFixture('leading-inline-column', doc);
+    },
+  );
+
   test('an authored column break takes precedence over keep with next', () {
     final heading = _p('First')..properties.keepWithNext = true;
     final manual = _p('Manual')..properties.columnBreakBefore = true;
