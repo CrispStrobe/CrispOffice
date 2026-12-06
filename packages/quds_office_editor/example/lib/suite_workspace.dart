@@ -3753,7 +3753,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     commands: commands,
   );
 
-  Future<void> _openPageLayout() async {
+  Future<void> _openPageLayout({bool showColumns = false}) async {
     if (!_canMutate ||
         _app != SuiteApp.word ||
         !(ModalRoute.isCurrentOf(context) ?? true)) {
@@ -3764,6 +3764,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       controller: _word,
       language: _language,
       unit: _lengthUnit,
+      showColumns: showColumns,
     );
   }
 
@@ -3846,11 +3847,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               Icons.view_column,
               _t('Four', 'Vier', 'أربعة'),
               _canMutate ? () => _word.setSectionColumns(4, sep: true) : null,
-              selected: _word.sectionAtCaret.columnCount == 4,
+              selected:
+                  _word.sectionAtCaret.columnCount == 4 &&
+                  _word.sectionAtCaret.explicitColumns.isEmpty,
+            ),
+          );
+          commands.add(
+            _cmd(
+              Icons.tune,
+              _t('More Columns…', 'Weitere Spalten…', 'مزيد من الأعمدة…'),
+              _canMutate ? () => _openPageLayout(showColumns: true) : null,
             ),
           );
         }
-        if (const {'margins', 'size', 'columns', 'header'}.contains(group.id)) {
+        if (const {'margins', 'size', 'header'}.contains(group.id)) {
           commands.add(
             _cmd(
               Icons.tune,
@@ -6784,7 +6794,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     final WmlParagraphProps para = _activeParagraph.properties;
     final WmlPageMargins margins = _word.pageMargins;
     final WmlPageSize size = _word.pageSize;
-    final int columns = _word.sectionAtCaret.columnCount;
+    final section = _word.sectionAtCaret;
+    final int columns = section.explicitColumns.isEmpty
+        ? section.columnCount
+        : 0;
     return <StudioRibbonGroup>[
       if (_word.isInTable || _word.selectedTable != null)
         StudioRibbonGroup(

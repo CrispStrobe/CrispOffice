@@ -11,6 +11,7 @@ Future<bool> showStudioPageLayoutDialog({
   required WordEditorController controller,
   required StudioLanguage language,
   OfficeLengthUnit? unit,
+  bool showColumns = false,
 }) async {
   // Record existing note typing before focus leaves its editor. The layout
   // target must describe the revision after that independent edit boundary.
@@ -23,12 +24,26 @@ Future<bool> showStudioPageLayoutDialog({
           target: target,
           language: language,
           unit: unit ?? controller.config.lengthUnit,
+          showColumns: showColumns,
         ),
       ) ??
       false;
 }
 
 enum _Metric { width, height, top, bottom, left, right, header, footer, gap }
+
+class _Measurement {
+  final controller = TextEditingController();
+  double exact = 0;
+  String displayed = '';
+  String? error;
+
+  void set(double points, String text) {
+    exact = points;
+    displayed = text;
+    if (controller.text != text) controller.text = text;
+  }
+}
 
 /// Host chrome only; the document remains unchanged until Apply succeeds.
 class StudioPageLayoutDialog extends StatefulWidget {
@@ -38,12 +53,14 @@ class StudioPageLayoutDialog extends StatefulWidget {
     required this.target,
     required this.language,
     required this.unit,
+    this.showColumns = false,
   });
 
   final WordEditorController controller;
   final WordPageLayoutTarget target;
   final StudioLanguage language;
   final OfficeLengthUnit unit;
+  final bool showColumns;
 
   @override
   State<StudioPageLayoutDialog> createState() => _StudioPageLayoutDialogState();
@@ -61,11 +78,14 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
   WordPageLayoutScope _scope = WordPageLayoutScope.currentSection;
   bool _customPaper = false;
   late WordPageLayoutSettings _preview = _initial;
-  final Map<_Metric, TextEditingController> _fields =
-      <_Metric, TextEditingController>{};
-  final Map<_Metric, double> _exact = <_Metric, double>{};
-  final Map<_Metric, String> _displayed = <_Metric, String>{};
-  final Map<_Metric, String> _fieldErrors = <_Metric, String>{};
+  final _fields = {for (final metric in _Metric.values) metric: _Measurement()};
+  // The ODT reader accepts up to 16 columns. Also show larger imported DOCX counts.
+  static const _maxNewColumns = 16;
+  final _columnWidths = <_Measurement>[];
+  final _columnGaps = <_Measurement>[];
+  late bool _customColumns = _initial.textColumns.isNotEmpty;
+  late bool _preserveImportedColumns = _customColumns;
+  late int _customFieldCount = _customColumns ? _initial.columnCount : 0;
   String? _error;
 
   String _t(String en, String de, String ar) => switch (widget.language) {
@@ -77,7 +97,7 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
   @override
   void initState() {
     super.initState();
-    _exact.addAll(<_Metric, double>{
+    final values = <_Metric, double>{
       _Metric.width: _initial.pageSize.width,
       _Metric.height: _initial.pageSize.height,
       _Metric.top: _initial.margins.top,
@@ -87,18 +107,23 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
       _Metric.header: _initial.margins.header,
       _Metric.footer: _initial.margins.footer,
       _Metric.gap: _initial.columnSpace,
-    });
-    for (final metric in _Metric.values) {
-      final text = _format(_exact[metric]!);
-      _displayed[metric] = text;
-      _fields[metric] = TextEditingController(text: text);
+    };
+    for (final entry in values.entries) {
+      _setMetric(entry.key, entry.value);
     }
+    if (_customColumns) _populateCustomColumns(_initial);
+  }
+
+  Iterable<_Measurement> get _allFields sync* {
+    yield* _fields.values;
+    yield* _columnWidths;
+    yield* _columnGaps;
   }
 
   @override
   void dispose() {
-    for (final controller in _fields.values) {
-      controller.dispose();
+    for (final field in _allFields) {
+      field.controller.dispose();
     }
     super.dispose();
   }
@@ -111,79 +136,122 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
     return value == '-0' ? '0' : value;
   }
 
-  double? _value(_Metric metric) {
-    final text = _fields[metric]!.text;
+  double? _value(_Metric metric) => _read(_fields[metric]!);
+
+  double? _read(_Measurement field) {
+    final text = field.controller.text;
     // Merely opening the dialog or changing units must not round document data.
-    if (text == _displayed[metric]) return _exact[metric];
+    if (text == field.displayed) return field.exact;
     final normalized = text
         .replaceAllMapped(RegExp('[٠-٩۰-۹]'), (match) {
           final code = match[0]!.codeUnitAt(0);
           return '${code >= 0x6f0 ? code - 0x6f0 : code - 0x660}';
         })
         .replaceAll('٫', '.');
-    return _unit.parsePoints(normalized);
+    final value = _unit.parsePoints(normalized);
+    return value != null && value.isFinite ? value : null;
   }
 
-  Map<_Metric, double>? _readNumbers({bool report = false}) {
-    final values = <_Metric, double>{};
-    if (report) _fieldErrors.clear();
-    for (final metric in _Metric.values) {
-      final value = _value(metric);
-      if (value == null || !value.isFinite) {
-        if (report) {
-          _fieldErrors[metric] = _t(
-            'Enter a number, optionally followed by mm, cm, in or pt.',
-            'Zahl eingeben, optional mit mm, cm, in oder pt.',
-            'أدخل رقماً، ويمكن إتباعه بـ mm أو cm أو in أو pt.',
-          );
-        }
-      } else {
-        values[metric] = value;
+  Map<_Measurement, double>? _readNumbers({bool report = false}) {
+    final active = [
+      for (final entry in _fields.entries)
+        if (!_customColumns || entry.key != _Metric.gap) entry.value,
+      if (_customColumns) ...[
+        ..._columnWidths.take(_columns - 1),
+        ..._columnGaps.take(_columns - 1),
+      ],
+    ];
+    final values = <_Measurement, double>{};
+    for (final field in active) {
+      final value = _read(field);
+      if (report) {
+        field.error = value != null
+            ? null
+            : _t(
+                'Enter a number, optionally followed by mm, cm, in or pt.',
+                'Zahl eingeben, optional mit mm, cm, in oder pt.',
+                'أدخل رقماً، ويمكن إتباعه بـ mm أو cm أو in أو pt.',
+              );
       }
+      if (value != null) values[field] = value;
     }
-    return values.length == _Metric.values.length ? values : null;
+    return values.length == active.length ? values : null;
   }
 
   WordPageLayoutSettings? _draft({bool report = false}) {
     final values = _readNumbers(report: report);
     if (values == null) return null;
-    return WordPageLayoutSettings(
+    double number(_Metric metric) => values[_fields[metric]]!;
+    final draft = WordPageLayoutSettings(
       pageSize: WmlPageSize(
-        width: values[_Metric.width]!,
-        height: values[_Metric.height]!,
+        width: number(_Metric.width),
+        height: number(_Metric.height),
       ),
       margins: WmlPageMargins(
-        top: values[_Metric.top]!,
-        bottom: values[_Metric.bottom]!,
-        left: values[_Metric.left]!,
-        right: values[_Metric.right]!,
-        header: values[_Metric.header]!,
-        footer: values[_Metric.footer]!,
+        top: number(_Metric.top),
+        bottom: number(_Metric.bottom),
+        left: number(_Metric.left),
+        right: number(_Metric.right),
+        header: number(_Metric.header),
+        footer: number(_Metric.footer),
       ),
       columnCount: _columns,
-      columnSpace: values[_Metric.gap]!,
+      columnSpace: _customColumns ? _initial.columnSpace : number(_Metric.gap),
       columnSeparator: _separator,
       sectionStart: _sectionStart,
       differentFirstPage: _differentFirstPage,
       differentOddEven: _differentOddEven,
       lineNumbers: _lineNumbers,
     );
+    if (!_customColumns) return draft;
+    if (_preserveImportedColumns) {
+      return draft.copyWith(textColumns: _initial.textColumns);
+    }
+    final custom = draft.withCustomColumnWidths(
+      [for (final field in _columnWidths.take(_columns - 1)) values[field]!],
+      [for (final field in _columnGaps.take(_columns - 1)) values[field]!],
+    );
+    if (custom == null && report) {
+      _error = _t(
+        'Use nonnegative gaps and leave at least 12 pt in every column.',
+        'Abstände dürfen nicht negativ sein. Jede Spalte braucht mindestens 12 pt.',
+        'استخدم مسافات غير سالبة واترك 12 نقطة على الأقل لكل عمود.',
+      );
+    }
+    return custom;
   }
 
   void _changed(VoidCallback update) {
     setState(() {
       update();
       _error = null;
-      _fieldErrors.clear();
+      for (final field in _allFields) {
+        field.error = null;
+      }
       final draft = _draft();
-      if (draft != null && draft.validationIssue == null) _preview = draft;
+      if (draft != null && draft.validationIssue == null) {
+        _preview = draft;
+        if (_customColumns && _preserveImportedColumns) {
+          _populateCustomColumns(draft);
+        }
+      }
     });
   }
 
-  void _setMetric(_Metric metric, double points) {
-    _exact[metric] = points;
-    _displayed[metric] = _format(points);
-    _fields[metric]!.text = _displayed[metric]!;
+  void _setMetric(_Metric metric, double points) =>
+      _fields[metric]!.set(points, _format(points));
+
+  void _populateCustomColumns(WordPageLayoutSettings draft) {
+    final dimensions = draft.columnDimensions;
+    while (_columnWidths.length < dimensions.length - 1) {
+      _columnWidths.add(_Measurement());
+      _columnGaps.add(_Measurement());
+    }
+    for (var index = 0; index < dimensions.length - 1; index++) {
+      final column = dimensions[index];
+      _columnWidths[index].set(column.width, _format(column.width));
+      _columnGaps[index].set(column.gapAfter, _format(column.gapAfter));
+    }
   }
 
   void _changeUnit(OfficeLengthUnit unit) {
@@ -193,9 +261,12 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
       return;
     }
     _changed(() {
+      // The hidden equal-width spacing still needs to retain its unit.
+      final gap = _customColumns ? _value(_Metric.gap) : null;
       _unit = unit;
+      if (gap != null) _setMetric(_Metric.gap, gap);
       for (final entry in values.entries) {
-        _setMetric(entry.key, entry.value);
+        entry.key.set(entry.value, _format(entry.value));
       }
     });
   }
@@ -228,9 +299,9 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
       'يجب ألا تكون مسافات الرأس والتذييل سالبة، وأن تقع داخل الصفحة.',
     ),
     WordPageLayoutIssue.columnCount => _t(
-      'Choose between one and four equal-width columns.',
-      'Wählen Sie zwischen einer und vier gleich breiten Spalten.',
-      'اختر من عمود واحد إلى أربعة أعمدة متساوية العرض.',
+      'Choose a supported column count.',
+      'Wählen Sie eine unterstützte Spaltenanzahl.',
+      'اختر عدداً مدعوماً من الأعمدة.',
     ),
     WordPageLayoutIssue.columnSpace => _t(
       'Column spacing cannot be negative.',
@@ -245,9 +316,10 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
   };
 
   void _apply() {
+    _error = null;
     final draft = _draft(report: true);
     if (draft == null) {
-      setState(() => _error = _numberError);
+      setState(() => _error ??= _numberError);
       return;
     }
     final issue = draft.validationIssue;
@@ -294,6 +366,7 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
         : TextDirection.ltr,
     child: DefaultTabController(
       length: 4,
+      initialIndex: widget.showColumns ? 3 : 0,
       child: Dialog(
         key: const ValueKey('studio-page-layout-dialog'),
         insetPadding: const EdgeInsets.all(16),
@@ -527,35 +600,45 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
     ),
   );
 
-  Widget _number(_Metric metric, String label, {bool enabled = true}) =>
-      TextField(
-        key: ValueKey('page-layout-${metric.name}'),
-        controller: _fields[metric],
-        enabled: enabled,
-        textDirection: TextDirection.ltr,
-        keyboardType: const TextInputType.numberWithOptions(
-          decimal: true,
-          signed: true,
-        ),
-        decoration: InputDecoration(
-          labelText: label,
-          suffixText:
-              RegExp(
-                r'(mm|cm|inches|inch|in|pt|["″])\s*$',
-                caseSensitive: false,
-              ).hasMatch(_fields[metric]!.text)
-              ? null
-              : _unit.suffix,
-          border: const OutlineInputBorder(),
-          errorText: _fieldErrors[metric],
-          errorMaxLines: 3,
-        ),
-        onChanged: (_) => _changed(() {
-          if (metric == _Metric.width || metric == _Metric.height) {
-            _customPaper = true;
-          }
-        }),
-      );
+  Widget _number(_Metric metric, String label) => _measurement(
+    metric.name,
+    _fields[metric]!,
+    label,
+    onChanged: () {
+      if (metric == _Metric.width || metric == _Metric.height) {
+        _customPaper = true;
+      }
+    },
+  );
+
+  Widget _measurement(
+    String id,
+    _Measurement field,
+    String label, {
+    required VoidCallback onChanged,
+  }) => TextField(
+    key: ValueKey('page-layout-$id'),
+    controller: field.controller,
+    textDirection: TextDirection.ltr,
+    keyboardType: const TextInputType.numberWithOptions(
+      decimal: true,
+      signed: true,
+    ),
+    decoration: InputDecoration(
+      labelText: label,
+      suffixText:
+          RegExp(
+            r'(mm|cm|inches|inch|in|pt|["″])\s*$',
+            caseSensitive: false,
+          ).hasMatch(field.controller.text)
+          ? null
+          : _unit.suffix,
+      border: const OutlineInputBorder(),
+      errorText: field.error,
+      errorMaxLines: 3,
+    ),
+    onChanged: (_) => _changed(onChanged),
+  );
 
   Widget _paired(List<Widget> children) => LayoutBuilder(
     builder: (context, constraints) {
@@ -771,23 +854,83 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
     ],
   );
 
+  void _seedCustomColumns() {
+    _customFieldCount = _columns;
+    _preserveImportedColumns = false;
+    final maxGap = math.max(
+      0.0,
+      (_preview.contentWidth - _columns * 12) / (_columns - 1),
+    );
+    final gap = (_value(_Metric.gap) ?? _initial.columnSpace).clamp(
+      0.0,
+      maxGap,
+    );
+    _populateCustomColumns(
+      _preview.copyWith(
+        columnCount: _columns,
+        columnSpace: gap,
+        textColumns: const [],
+      ),
+    );
+  }
+
   Widget _columnFields() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
       _dropdown<int>(
         id: 'columns',
-        label: _t(
-          'Equal-width columns',
-          'Gleich breite Spalten',
-          'أعمدة متساوية العرض',
-        ),
+        label: _t('Number of columns', 'Spaltenanzahl', 'عدد الأعمدة'),
         value: _columns,
-        values: <int>[1, 2, 3, 4, if (_columns < 1 || _columns > 4) _columns],
+        values: <int>[
+          for (var count = 1; count <= _maxNewColumns; count++) count,
+          if (_initial.columnCount < 1 || _initial.columnCount > _maxNewColumns)
+            _initial.columnCount,
+        ],
         labelOf: (count) => '$count',
-        onChanged: (value) => _changed(() => _columns = value),
+        onChanged: (value) => _changed(() {
+          if (_columns == value) return;
+          _columns = value;
+          if (value < 2 || value > WordPageLayoutSettings.maxColumns) {
+            _customColumns = false;
+          }
+          if (_customColumns && _customFieldCount != value) {
+            _seedCustomColumns();
+          }
+        }),
       ),
-      const SizedBox(height: 16),
-      _number(_Metric.gap, _t('Spacing', 'Abstand', 'التباعد')),
+      if (_columns > 1 && _columns <= WordPageLayoutSettings.maxColumns)
+        CheckboxListTile(
+          key: const ValueKey('page-layout-equal-width'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            _t(
+              'Equal column widths',
+              'Gleiche Spaltenbreiten',
+              'عرض الأعمدة متساوٍ',
+            ),
+          ),
+          value: !_customColumns,
+          onChanged: (equal) => _changed(() {
+            _customColumns = !equal!;
+            if (_customColumns && _customFieldCount != _columns) {
+              _seedCustomColumns();
+            }
+          }),
+        ),
+      const SizedBox(height: 8),
+      if (_customColumns)
+        ..._customColumnFields()
+      else ...[
+        _number(_Metric.gap, _t('Spacing', 'Abstand', 'التباعد')),
+        const SizedBox(height: 8),
+        Text(
+          _t(
+            'Column width: ${_format(_preview.columnWidth)} ${_unit.suffix}',
+            'Spaltenbreite: ${_format(_preview.columnWidth)} ${_unit.suffix}',
+            'عرض العمود: ${_format(_preview.columnWidth)} ${_unit.suffix}',
+          ),
+        ),
+      ],
       const SizedBox(height: 8),
       CheckboxListTile(
         key: const ValueKey('page-layout-column-separator'),
@@ -800,16 +943,54 @@ class _StudioPageLayoutDialogState extends State<StudioPageLayoutDialog> {
             ? (value) => _changed(() => _separator = value!)
             : null,
       ),
-      const SizedBox(height: 12),
-      Text(
-        _t(
-          'Column width: ${_format(_preview.columnWidth)} ${_unit.suffix}',
-          'Spaltenbreite: ${_format(_preview.columnWidth)} ${_unit.suffix}',
-          'عرض العمود: ${_format(_preview.columnWidth)} ${_unit.suffix}',
-        ),
-      ),
     ],
   );
+
+  List<Widget> _customColumnFields() {
+    final lastWidth = _draft()?.columnDimensions.last.width;
+    void edit() => _preserveImportedColumns = false;
+    return [
+      for (var index = 0; index < _columns - 1; index++) ...[
+        _paired([
+          _measurement(
+            'column-width-$index',
+            _columnWidths[index],
+            _t(
+              'Column ${index + 1} width',
+              'Breite Spalte ${index + 1}',
+              'عرض العمود ${index + 1}',
+            ),
+            onChanged: edit,
+          ),
+          _measurement(
+            'column-gap-$index',
+            _columnGaps[index],
+            _t(
+              'Gap after column ${index + 1}',
+              'Abstand nach Spalte ${index + 1}',
+              'المسافة بعد العمود ${index + 1}',
+            ),
+            onChanged: edit,
+          ),
+        ]),
+        const SizedBox(height: 12),
+      ],
+      InputDecorator(
+        key: const ValueKey('page-layout-remaining-column-width'),
+        decoration: InputDecoration(
+          labelText: _t(
+            'Last column width (remaining space)',
+            'Breite der letzten Spalte (Restbreite)',
+            'عرض العمود الأخير (المساحة المتبقية)',
+          ),
+          border: const OutlineInputBorder(),
+        ),
+        child: Text(
+          lastWidth == null ? '—' : '${_format(lastWidth)} ${_unit.suffix}',
+        ),
+      ),
+    ];
+  }
 
   Widget _previewPanel({required bool compact}) {
     final palette = Theme.of(context).colorScheme;
@@ -923,24 +1104,26 @@ class _PagePreviewPainter extends CustomPainter {
     final line = Paint()
       ..color = palette.onSurfaceVariant.withValues(alpha: 0.55)
       ..strokeWidth = 0.7;
-    final columns = layout.columnCount;
-    final columnWidth = layout.columnWidth * scale;
-    final gap = layout.columnSpace * scale;
-    for (var column = 0; column < columns; column++) {
-      final left = body.left + column * (columnWidth + gap);
+    var left =
+        body.left + (layout.textColumns.firstOrNull?.startIndent ?? 0) * scale;
+    final columns = layout.columnDimensions;
+    for (final (column, dimension) in columns.indexed) {
+      final columnWidth = dimension.width * scale;
+      final gap = dimension.gapAfter * scale;
       var index = 0;
       for (var y = body.top + 5; y < body.bottom - 3; y += 5) {
         final fraction = index++ % 5 == 4 ? 0.68 : 0.94;
         canvas.drawLine(
-          Offset(left + 2, y),
+          Offset(left, y),
           Offset(left + columnWidth * fraction, y),
           line,
         );
       }
-      if (layout.columnSeparator && column < columns - 1) {
+      if (layout.columnSeparator && column < columns.length - 1) {
         final x = left + columnWidth + gap / 2;
         canvas.drawLine(Offset(x, body.top), Offset(x, body.bottom), line);
       }
+      left += columnWidth + gap;
     }
     final accent = Paint()
       ..color = palette.primary.withValues(alpha: 0.6)

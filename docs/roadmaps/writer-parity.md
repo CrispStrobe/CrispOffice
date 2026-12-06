@@ -328,8 +328,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 - Paper and margin changes retain the column proportions. Changing the
   column count or spacing switches to uniform columns, with undo restoring
   the imported widths. Continued tables use a grid sized to fit the
-  narrowest column. Per-column authoring, balancing, and widow and orphan
-  control across unequal columns remain open.
+  narrowest column. Balancing and widow and orphan control across unequal
+  columns remain open.
 - LibreOffice Writer 26.8.2.2 placed all three columns within 0.5 pt of
   CrispOffice in both formats. CrispOffice also reopened the
   LibreOffice-resaved ODT with the same widths and gutters.
@@ -341,6 +341,22 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   Pass a LibreOffice-resaved ODT as `CRISP_WRITER_UNEQUAL_COLUMN_RESAVED`
   to exercise native reimport.
   [ODF 1.3 column geometry](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column)
+
+### L2 custom column widths in Page Layout
+
+- Open **Layout → Columns → More Columns** and disable **Equal column
+  widths** to set each width and following gap. The last column fills the remaining text area.
+  The preview reflects the draft. Apply validates the complete layout and
+  records one undo step. Switching measurements retains precise values,
+  and changing paper or margins alone preserves imported proportions.
+- The dialog offers up to 16 new columns and retains higher counts
+  supported by the DOCX reader. The ODT reader accepts up to 16 columns.
+- Studio widget tests exercise keyboard Apply, invalid drafts, unit
+  changes, undo and redo, and an ODT and DOCX round trip. Set
+  `CRISP_WRITER_COLUMN_DIALOG_FIXTURE` to an absolute output prefix for
+  `test/studio_page_layout_dialog_test.dart`. The authored layout's text
+  positions agree within 0.5 pt in CrispOffice and LibreOffice using
+  `tool/office-validation/test_writer_column_separator_live.py --unequal-columns`.
 
 ### T2 cell selection across pages
 
