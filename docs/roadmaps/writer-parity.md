@@ -486,9 +486,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   owners are on different pages. Two LibreOffice fixtures match the page
   and column breaks and text coordinates within 0.51 pt, or 1.01 pt for
   the fixture with a merged repeated header.
-- Balancing a carried merge group that spans the final page's columns,
-  split rows inside vertical merges, and sections with footnotes or
-  wrapped objects remains open. Hard breaks in auxiliary stories and
+- When that carried merge group needs several columns, balancing can
+  split it between complete rows. Each fragment retains the same source
+  cell and shading. Repeated headers and earlier pages retain their
+  layout. With two equal-width columns, balancing prefers an earlier
+  cut when both candidates have the same maximum height. Two LibreOffice
+  fixtures match the page and column breaks and text positions within
+  1.01 pt. An engine test also covers a merge spanning three columns.
+- Balancing split rows inside vertical merges and sections with footnotes
+  or wrapped objects remains open. Hard breaks in auxiliary stories and
   across editable Zotero field ranges remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.

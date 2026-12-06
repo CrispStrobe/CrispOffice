@@ -1063,37 +1063,223 @@ void main() {
     },
   );
 
-  test(
-    'keeps the original layout when the remaining merge cannot fit in one column',
-    () {
-      final doc = _continuedMergeDocument(crossesPage: true);
-      final table = doc.sections.single.blocks.whereType<WmlTable>().single;
-      for (var row = 20; row < 35; row++) {
-        final cells = [
-          WmlTableCell(
-            vMerge: row <= 32 ? WmlVMerge.cont : WmlVMerge.none,
-            blocks: [if (row > 32) _p('Left$row')],
-          ),
-          WmlTableCell(blocks: [_p('Right$row')]),
-        ];
-        final replacement = WmlTableRow(
-          height: 18,
-          heightIsExact: true,
-          cells: cells,
+  for (final mergedHeader in [false, true]) {
+    test(
+      'rebalances a carried merge across the final columns with merged header=$mergedHeader',
+      () async {
+        final original = _continuedMergeDocument(
+          crossesPage: true,
+          mergedHeader: mergedHeader,
         );
-        if (row < table.rows.length) {
-          table.rows[row] = replacement;
-        } else {
-          table.rows.add(replacement);
+        final sourceTable = original.sections.single.blocks
+            .whereType<WmlTable>()
+            .single;
+        final ownerRow = mergedHeader ? 17 : 18;
+        final mergeEnd = mergedHeader ? 28 : 30;
+        final count = mergeEnd + 3;
+        for (var row = ownerRow + 2; row < count; row++) {
+          final replacement = WmlTableRow(
+            height: 18,
+            heightIsExact: true,
+            cells: [
+              WmlTableCell(
+                vMerge: row <= mergeEnd ? WmlVMerge.cont : WmlVMerge.none,
+                blocks: [if (row > mergeEnd) _p('Left$row')],
+              ),
+              WmlTableCell(blocks: [_p('Right$row')]),
+            ],
+          );
+          if (row < sourceTable.rows.length) {
+            sourceTable.rows[row] = replacement;
+          } else {
+            sourceTable.rows.add(replacement);
+          }
         }
-      }
-      final balanced = WordLayoutEngine(font: null).layout(doc);
-      expect(balanced.pages, hasLength(2));
-      doc.sections.single.balanceColumns = false;
-      final sequential = WordLayoutEngine(font: null).layout(doc);
+        final doc = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(original),
+        );
+        final table = doc.sections.single.blocks.whereType<WmlTable>().single;
+        final engine = WordLayoutEngine(font: null);
+        final pages = engine.layout(doc).pages;
+        expect(pages, hasLength(2));
+        final split = mergedHeader ? 25 : 26;
+        final last = pages.last;
+        expect(
+          last.lines
+              .where((line) => !line.isRepeatedTableHeader)
+              .map((line) => (line.text, line.x >= 200)),
+          [
+            for (var row = ownerRow + 1; row < count; row++) ...[
+              if (row > mergeEnd) ('Left$row', row >= split),
+              ('Right$row', row >= split),
+            ],
+            ('After', true),
+          ],
+        );
+        final carried = last.frames.where(
+          (frame) =>
+              identical(frame.table, table) &&
+              frame.tableRow == ownerRow &&
+              frame.tableCol == 0,
+        );
+        final owner = pages.first.lines.singleWhere(
+          (line) => identical(
+            line.sourceParagraph,
+            table.rows[ownerRow].cells.first.blocks.single,
+          ),
+        );
+        expect(
+          carried.map(
+            (frame) => (
+              frame.x,
+              frame.height,
+              frame.tableRowGeometry?.row,
+              frame.fillColor,
+              frame.paragraphIndex,
+              frame.paragraphEnd,
+            ),
+          ),
+          [
+            (
+              30.0,
+              (split - ownerRow - 1) * 18.0,
+              ownerRow + 1,
+              'D9E8FA',
+              owner.paragraphIndex,
+              owner.paragraphIndex,
+            ),
+            (
+              250.0,
+              (mergeEnd + 1 - split) * 18.0,
+              split,
+              'D9E8FA',
+              owner.paragraphIndex,
+              owner.paragraphIndex,
+            ),
+          ],
+        );
+        expect(
+          last.lines.any(
+            (line) => identical(line.sourceParagraph, owner.sourceParagraph),
+          ),
+          isFalse,
+        );
+        doc.sections.single.balanceColumns = false;
+        final sequential = engine.layout(doc).pages;
+        expect(_linePositions(pages.first), _linePositions(sequential.first));
+        expect(_linePositions(last), isNot(_linePositions(sequential.last)));
+        doc.sections.single.balanceColumns = true;
+        _writeFixture(
+          mergedHeader ? 'spanning-merge-header-table' : 'spanning-merge-table',
+          doc,
+        );
+      },
+    );
+  }
+
+  test(
+    'a carried merge retains one cell owner across three balanced columns',
+    () {
+      const ownerRow = 27;
+      const mergeEnd = 44;
+      final table = WmlTable(
+        grid: [75, 75],
+        properties: WmlTableProps(cellMargin: 0),
+        rows: [
+          for (var row = 0; row < 48; row++)
+            WmlTableRow(
+              height: 18,
+              heightIsExact: true,
+              repeatHeader: row == 0,
+              cells: [
+                WmlTableCell(
+                  vMerge: row == ownerRow
+                      ? WmlVMerge.restart
+                      : row > ownerRow && row <= mergeEnd
+                      ? WmlVMerge.cont
+                      : WmlVMerge.none,
+                  fillColor: row == ownerRow ? 'D9E8FA' : null,
+                  blocks: [
+                    if (row <= ownerRow || row > mergeEnd) _p('Left$row'),
+                  ],
+                ),
+                WmlTableCell(blocks: [_p('Right$row')]),
+              ],
+            ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          _section([table, _p('After')], continuous: false, balance: true)
+            ..pageSize = const WmlPageSize(width: 640, height: 230)
+            ..columnCount = 3,
+        ],
+      );
+      final pages = WordLayoutEngine(font: null).layout(doc).pages;
+      expect(pages, hasLength(2));
+      final master = pages.first.lines.singleWhere(
+        (line) => line.text == 'Left$ownerRow',
+      );
+      final last = pages.last;
+      final carried = last.frames.where(
+        (frame) =>
+            identical(frame.table, table) &&
+            frame.tableRow == ownerRow &&
+            frame.tableCol == 0,
+      );
       expect(
-        wordLayoutFingerprint(balanced),
-        wordLayoutFingerprint(sequential),
+        carried.map(
+          (frame) => (
+            frame.x,
+            frame.height,
+            frame.tableRowGeometry?.row,
+            frame.fillColor,
+            frame.paragraphIndex,
+            frame.paragraphEnd,
+          ),
+        ),
+        [
+          (
+            30.0,
+            126.0,
+            28,
+            'D9E8FA',
+            master.paragraphIndex,
+            master.paragraphIndex,
+          ),
+          (
+            230.0,
+            126.0,
+            35,
+            'D9E8FA',
+            master.paragraphIndex,
+            master.paragraphIndex,
+          ),
+          (
+            430.0,
+            54.0,
+            42,
+            'D9E8FA',
+            master.paragraphIndex,
+            master.paragraphIndex,
+          ),
+        ],
+      );
+      expect(
+        last.lines
+            .where(
+              (line) =>
+                  line.text.startsWith('Right') && !line.isRepeatedTableHeader,
+            )
+            .map((line) => (line.text, line.x)),
+        [
+          for (var row = 28; row < 48; row++)
+            ('Right$row', 105.0 + ((row - 28) ~/ 7) * 200),
+        ],
+      );
+      expect(
+        last.lines.where((line) => line.isRepeatedTableHeader),
+        hasLength(6),
       );
     },
   );
