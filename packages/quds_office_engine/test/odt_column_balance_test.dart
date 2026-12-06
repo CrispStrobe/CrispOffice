@@ -167,7 +167,7 @@ void main() {
     },
   );
 
-  test('balances around fixed square and top-bottom text frames', () {
+  test('balances around fixed square and top-bottom text frames', () async {
     for (final wrap in [WmlFrameWrap.square, WmlFrameWrap.topBottom]) {
       final frame = WmlFrame(
         anchor: WmlFrameAnchor.margin,
@@ -176,6 +176,10 @@ void main() {
         width: 72,
         height: 36,
         wrap: wrap,
+        insetLeft: 8,
+        insetTop: 6,
+        insetRight: 7,
+        insetBottom: 4,
         blocks: [_p('Caption')],
       );
       final body = [for (var index = 1; index <= 8; index++) _p('Body$index')];
@@ -212,6 +216,20 @@ void main() {
         expect(balanced[1].y, 60);
       }
       section.balanceColumns = true;
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(document),
+      );
+      final reopenedFrame = reopened.sections.single.blocks.first as WmlFrame;
+      expect(reopenedFrame.anchor, frame.anchor);
+      expect(reopenedFrame.wrap, frame.wrap);
+      expect(reopenedFrame.insetLeft, frame.insetLeft);
+      expect(reopenedFrame.insetTop, frame.insetTop);
+      expect(
+        _linePositions(
+          WordLayoutEngine(font: null).layout(reopened).pages.single,
+        ),
+        balanced,
+      );
       _writeFixture('fixed-frame-${wrap.name}', document);
     }
   });
