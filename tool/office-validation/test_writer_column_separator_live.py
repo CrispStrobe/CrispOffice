@@ -447,12 +447,12 @@ def verify_balanced_frames(args, work):
         print(f"ODT {wrap} frame body positions agree within 1.1 pt.", flush=True)
 
 
-def verify_balanced_pictures(args):
+def verify_balanced_pictures(args, anchor):
     for wrap, beside_x, left_count in (
         ("square", 108, 4), ("tight", 90, 4), ("through", 90, 4),
         ("topAndBottom", 30, 3),
     ):
-        pdf = Path(f"{args.prefix}-floating-picture-{wrap}-crisp.pdf")
+        pdf = Path(f"{args.prefix}-{anchor}-picture-{wrap}-crisp.pdf")
         markup = subprocess.check_output(
             [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
         )
@@ -488,14 +488,14 @@ def verify_balanced_pictures(args):
         xs, ys = zip(*points)
         bounds = min(xs), min(ys), max(xs), max(ys)
         assert all(abs(a - b) <= 1 for a, b in zip(bounds, (30, 24, 101, 59))), (pdf, bounds)
-        print(f"CrispOffice PDF preserves the {wrap} picture anchor and balanced text.", flush=True)
+        print(f"CrispOffice PDF preserves the {wrap} {anchor} picture anchor and balanced text.", flush=True)
 
 
-def verify_exported_floating_pictures(args, work):
+def verify_exported_balanced_pictures(args, work, anchor, tolerance):
     for wrap, left_count in (
         ("square", 4), ("tight", 4), ("through", 4), ("topAndBottom", 3),
     ):
-        stem = f"{args.prefix}-floating-picture-{wrap}"
+        stem = f"{args.prefix}-{anchor}-picture-{wrap}"
         source = Path(f"{stem}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
         positions = []
@@ -517,9 +517,9 @@ def verify_exported_floating_pictures(args, work):
             x, y = positions[0][word]
             native_x, native_y = positions[1][word]
             assert (native_x < 200) == (i <= left_count), (wrap, word, native_x)
-            assert abs(x - native_x) <= 0.3, (wrap, word, x, native_x)
-            assert abs(y - native_y) <= 1.1, (wrap, word, y, native_y)
-        print(f"LibreOffice matches the {wrap} ODT picture's text positions within 1.1 pt.", flush=True)
+            assert abs(x - native_x) <= min(0.3, tolerance), (wrap, word, x, native_x)
+            assert abs(y - native_y) <= tolerance, (wrap, word, y, native_y)
+        print(f"LibreOffice matches the {wrap} {anchor} ODT picture's text positions within {tolerance} pt.", flush=True)
 
 
 def verify_floating_picture_spacing(args, work):
@@ -575,8 +575,9 @@ def main():
             verify_section_balance(args, work)
             verify_balanced_footnotes(args, work)
             verify_balanced_frames(args, work)
-            verify_balanced_pictures(args)
-            verify_exported_floating_pictures(args, work)
+            for anchor, tolerance in (("floating", 1.1), ("shared", 0.2)):
+                verify_balanced_pictures(args, anchor)
+                verify_exported_balanced_pictures(args, work, anchor, tolerance)
             verify_floating_picture_spacing(args, work)
             return
         source = Path(f"{args.prefix}.odt").resolve(strict=True)

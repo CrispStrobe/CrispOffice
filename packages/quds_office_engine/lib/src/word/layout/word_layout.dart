@@ -2676,7 +2676,11 @@ class WordLayoutEngine {
               _wrapsPicture(block.visual) ||
                   block.visual.isPicture &&
                       block.visual.picture.wrap == PictureWrap.topAndBottom,
-            _ => _canBalanceColumnBlock(block, allowAuthoredBreaks: true),
+            _ => _canBalanceColumnBlock(
+              block,
+              allowAuthoredBreaks: true,
+              allowParagraphPictures: true,
+            ),
           },
         );
     flow.trackContinuedTables = canBalance;
@@ -2971,12 +2975,14 @@ class WordLayoutEngine {
   static bool _canBalanceColumnBlock(
     WmlBlock block, {
     bool allowAuthoredBreaks = false,
+    bool allowParagraphPictures = false,
   }) {
     if (block is! WmlTable) {
       return _canMeasureKeepParagraph(
         block,
         allowAuthoredBreaks: allowAuthoredBreaks,
         allowFootnoteReferences: true,
+        allowParagraphPictures: allowParagraphPictures,
       );
     }
     return block.rows.isNotEmpty &&
@@ -3127,16 +3133,8 @@ class WordLayoutEngine {
         _AdjacentWordParagraph? previous;
         var keepGroupEnd = -1;
         var paragraphIndex = firstParagraph;
-        var placedDrawings = 0;
         for (final (index, block) in blocks.indexed) {
           if (block is WmlFrame || block is WmlVisual) {
-            // Replay only drawings on this page, in their original order.
-            final drawing = block is WmlVisual ? block.visual : block;
-            if (placedDrawings == pageDrawings.length ||
-                !identical(drawing, pageDrawings[placedDrawings])) {
-              return null;
-            }
-            placedDrawings++;
             if (block is WmlFrame) {
               paragraphIndex = _layoutFrame(
                 block,
@@ -3225,11 +3223,23 @@ class WordLayoutEngine {
             previous = _afterParagraph(props);
           }
         }
-        if (placedDrawings != pageDrawings.length) return null;
       } on _ColumnTrialOverflow {
         return null;
       }
       trial.currentFrames.removeRange(0, prefixWrap.length);
+      // A shared anchor is placed while painting its paragraph. Compare the
+      // resulting drawing order so trials cannot move one to a different page
+      // or recreate the anchor of a paragraph continuing from another page.
+      final drawings = trial.currentFrames
+          .map((box) => box.frame ?? box.visual)
+          .nonNulls
+          .iterator;
+      for (final drawing in pageDrawings) {
+        if (!drawings.moveNext() || !identical(drawing, drawings.current)) {
+          return null;
+        }
+      }
+      if (drawings.moveNext()) return null;
       // The layout keeps a line taller than an empty column visible.
       // Such a trial does not fit the requested height.
       if (_occupiedBodyBottom(top, trial.current, trial.currentFrames) >
@@ -3392,6 +3402,7 @@ class WordLayoutEngine {
     WmlBlock block, {
     bool allowAuthoredBreaks = false,
     bool allowFootnoteReferences = false,
+    bool allowParagraphPictures = false,
   }) =>
       block is WmlParagraph &&
       (allowAuthoredBreaks ||
@@ -3402,7 +3413,9 @@ class WordLayoutEngine {
       (allowAuthoredBreaks || !_hasBreak(block, WmlBreakType.column)) &&
       !block.inlines.whereType<WmlRun>().any(
         (run) =>
-            run.inlineVisual != null ||
+            (run.inlineVisual != null &&
+                !(allowParagraphPictures &&
+                    run.paragraphAnchoredPicture != null)) ||
             (run.noteRefId != null &&
                 (!allowFootnoteReferences || run.noteRefEndnote)),
       );

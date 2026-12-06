@@ -547,8 +547,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   paragraph. Page-relative foreground and background pictures retain the
   same owner. Tests cover CrispOffice and LibreOffice resaves and preserve
   the standalone representation for a paragraph containing only drawings.
-  Column balancing around shared anchors, other DOCX anchor references,
-  and shared anchors inside tables, lists or auxiliary stories remain open.
+  Column balancing moves shared picture anchors with their paragraphs
+  and paints each picture only on its original page. Square, Tight, Through,
+  and Top and Bottom wrapping fixtures preserve the picture in PDF and
+  match LibreOffice body text positions within 0.2 pt. Tests cover a
+  picture changing columns and a paragraph continuing onto another page.
+  Other DOCX anchor references and shared anchors inside tables, lists or
+  auxiliary stories remain open.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that
