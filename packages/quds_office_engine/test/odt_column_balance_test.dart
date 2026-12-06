@@ -31,7 +31,11 @@ WmlSection _section(
   blocks: blocks,
 );
 
-void _writeFixture(String name, WmlDocument document) {
+void _writeFixture(
+  String name,
+  WmlDocument document, {
+  bool editableNotes = false,
+}) {
   final prefix = Platform.environment['CRISP_WRITER_COLUMN_BALANCE_FIXTURE'];
   if (prefix == null) return;
   final font = SfntFont.parse(
@@ -40,7 +44,11 @@ void _writeFixture(String name, WmlDocument document) {
     ).readAsBytesSync(),
   );
   final stem = '$prefix-$name';
-  File('$stem.odt').writeAsBytesSync(OdtDocumentWriter.writeBytes(document));
+  File('$stem.odt').writeAsBytesSync(
+    editableNotes
+        ? OdtDocumentWriter.writeEditableZoteroBytes(document)
+        : OdtDocumentWriter.writeBytes(document),
+  );
   File(
     '$stem-crisp.pdf',
   ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
@@ -2694,6 +2702,142 @@ void main() {
             .type,
         WmlBreakType.page,
       );
+    },
+  );
+
+  test(
+    'balances body text while keeping two footnotes on their reference page',
+    () async {
+      final body = List.generate(8, (index) => _p('Body${index + 1}'));
+      final original = WmlDocument(
+        sections: [_section(body, balance: true, continuous: false)],
+      );
+      WordNotes.insert(original, body[0], endnote: false, text: 'AlphaNote');
+      WordNotes.insert(original, body[5], endnote: false, text: 'BetaNote');
+      final doc = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeEditableZoteroBytes(original),
+      );
+      final engine = WordLayoutEngine(font: null);
+      final balanced = engine.layout(doc).pages.single;
+      expect(balanced.lines.map((line) => (line.paragraphIndex, line.x)), [
+        for (var index = 0; index < 8; index++)
+          (index, index < 4 ? 30.0 : 250.0),
+      ]);
+      expect(balanced.notes.map((line) => line.text), [
+        contains('AlphaNote'),
+        contains('BetaNote'),
+      ]);
+      doc.sections.single.balanceColumns = false;
+      final sequential = engine.layout(doc).pages.single;
+      expect(
+        balanced.notes.map((line) => (line.text, line.x, line.y)),
+        sequential.notes.map((line) => (line.text, line.x, line.y)),
+      );
+      final separator = balanced.frames.singleWhere(
+        (frame) => frame.kind == LaidOutBoxKind.footnote,
+      );
+      expect(
+        balanced.lines.every((line) => line.y + line.height < separator.y),
+        isTrue,
+      );
+      doc.sections.single.balanceColumns = true;
+      _writeFixture('body-footnotes', doc, editableNotes: true);
+    },
+  );
+
+  test(
+    'rebalancing can keep a long footnote continuation on its original page',
+    () {
+      final body = List.generate(4, (index) => _p('Body${index + 1}'));
+      final doc = WmlDocument(
+        sections: [_section(body, balance: true, continuous: false)],
+      );
+      WordNotes.insert(
+        doc,
+        body.last,
+        endnote: false,
+        text: List.generate(18, (index) => 'Note${index + 1}').join('\n'),
+      );
+      final engine = WordLayoutEngine(font: null);
+      final pages = engine.layout(doc).pages;
+      expect(pages.length, greaterThan(1));
+      expect(pages.first.lines.map((line) => line.x), [30, 30, 250, 250]);
+      expect(pages.last.notes, isNotEmpty);
+      doc.sections.single.balanceColumns = false;
+      final sequential = engine.layout(doc).pages;
+      expect(pages, hasLength(sequential.length));
+      for (final (index, page) in pages.indexed) {
+        expect(
+          page.notes.map((line) => (line.text, line.x, line.y)),
+          sequential[index].notes.map((line) => (line.text, line.x, line.y)),
+        );
+      }
+      expect(_linePositions(pages.last), _linePositions(sequential.last));
+    },
+  );
+
+  for (final keepTogether in [false, true]) {
+    test(
+      'a table footnote stays reserved when keep together is $keepTogether',
+      () {
+        final table = _keptTable(rows: 1)
+          ..properties.keepTogether = keepTogether;
+        final cell =
+            table.rows.single.cells.single.blocks.single as WmlParagraph;
+        final doc = WmlDocument(
+          sections: [
+            _section(
+              [table, for (var index = 1; index < 8; index++) _p('Body$index')],
+              continuous: false,
+              balance: true,
+            ),
+          ],
+        );
+        WordNotes.insert(doc, cell, endnote: false, text: 'TableNote');
+        final engine = WordLayoutEngine(font: null);
+        final balanced = engine.layout(doc).pages.single;
+        expect(balanced.lines.map((line) => (line.paragraphIndex, line.x)), [
+          for (var index = 0; index < 8; index++)
+            (index, index < 4 ? 30.0 : 250.0),
+        ]);
+        expect(balanced.lines.first.sourceParagraph, same(cell));
+        expect(balanced.notes.single.text, contains('TableNote'));
+        doc.sections.single.balanceColumns = false;
+        final sequential = engine.layout(doc).pages.single;
+        expect(balanced.notes.single.y, sequential.notes.single.y);
+      },
+    );
+  }
+
+  test(
+    'a footnote in an earlier section does not disable column balancing',
+    () {
+      final intro = _p('Intro');
+      final doc = WmlDocument(
+        sections: [
+          _section([intro], continuous: false),
+          _section(
+            List.generate(8, (index) => _p('Body${index + 1}')),
+            continuous: false,
+            balance: true,
+          ),
+        ],
+      );
+      WordNotes.insert(doc, intro, endnote: false, text: 'EarlierNote');
+      final pages = WordLayoutEngine(font: null).layout(doc).pages;
+      expect(pages, hasLength(2));
+      expect(pages.first.notes.single.text, contains('EarlierNote'));
+      expect(pages.last.notes, isEmpty);
+      expect(pages.last.lines.map((line) => line.x), [
+        30,
+        30,
+        30,
+        30,
+        250,
+        250,
+        250,
+        250,
+      ]);
     },
   );
 

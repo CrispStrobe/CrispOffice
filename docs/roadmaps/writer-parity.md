@@ -500,9 +500,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   the opening slice, and a shared repeated-header border can still paint
   above a continuation. Two LibreOffice fixtures match page and column
   breaks and text positions within 1.01 pt.
-- Balancing sections with footnotes or wrapped objects remains open.
-  Hard breaks in auxiliary stories and across editable Zotero field
-  ranges remain open.
+- Final-page balancing can redistribute body and table text with
+  footnote references while retaining the page's reserved note area
+  and reference order. Tests cover two notes, a note continued onto
+  later pages, and an earlier section with notes. The editable ODT
+  fixture keeps both notes on their reference page in CrispOffice and
+  LibreOffice. LibreOffice distributes the fixture's body text
+  differently across the columns.
+- Balancing around wrapped objects and importing fixed-label footnotes
+  from ordinary ODT exports remain open. Hard breaks in auxiliary
+  stories and across editable Zotero field ranges remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)

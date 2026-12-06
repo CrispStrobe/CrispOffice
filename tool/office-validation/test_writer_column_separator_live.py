@@ -382,6 +382,38 @@ def verify_section_balance(args, work):
         print(f"ODT {suffix} section text positions agree within {tolerance:g} pt.", flush=True)
 
 
+def verify_balanced_footnotes(args, work):
+    stem = f"{args.prefix}-body-footnotes"
+    source = Path(f"{stem}.odt").resolve(strict=True)
+    convert(args.soffice, work, source)
+    for index, pdf in enumerate((Path(f"{stem}-crisp.pdf"), work / f"{source.stem}.pdf")):
+        markup = subprocess.check_output(
+            [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+        )
+        page, = ElementTree.fromstring(markup).findall(".//{*}page")
+        words = page.findall(".//{*}word")
+        body = [word for word in words if word.text.startswith("Body")]
+        assert sorted(word.text for word in body) == [f"Body{i}" for i in range(1, 9)]
+        note_words = [word for word in words if word.text in {"AlphaNote", "BetaNote"}]
+        assert [word.text for word in note_words] == ["AlphaNote", "BetaNote"]
+        note_top = min(float(word.attrib["yMin"]) for word in note_words)
+        assert all(float(word.attrib["yMax"]) < note_top for word in body)
+        for label in ("1", "2"):
+            marks = [word for word in words if word.text == label]
+            assert len(marks) == 2, (pdf, label)
+            mark = min(marks, key=lambda word: float(word.attrib["yMin"]))
+            reference_text = "Body1" if label == "1" else "Body6"
+            reference = next(word for word in body if word.text == reference_text)
+            marker_top = float(mark.attrib["yMin"])
+            assert float(reference.attrib["yMin"]) <= marker_top < float(reference.attrib["yMax"])
+            assert abs(float(mark.attrib["xMin"]) - float(reference.attrib["xMax"])) < 1
+        # Writer currently distributes the body differently in LibreOffice.
+        if index == 0:
+            left = [word.text for word in body if float(word.attrib["xMin"]) < 200]
+            assert left == ["Body1", "Body2", "Body3", "Body4"], left
+    print("Both readers keep the two footnotes on their reference page in order.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -403,6 +435,7 @@ def main():
             return
         if args.section_balance:
             verify_section_balance(args, work)
+            verify_balanced_footnotes(args, work)
             return
         source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
