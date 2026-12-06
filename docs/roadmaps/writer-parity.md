@@ -493,9 +493,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   cut when both candidates have the same maximum height. Two LibreOffice
   fixtures match the page and column breaks and text positions within
   1.01 pt. An engine test also covers a merge spanning three columns.
-- Balancing split rows inside vertical merges and sections with footnotes
-  or wrapped objects remains open. Hard breaks in auxiliary stories and
-  across editable Zotero field ranges remain open.
+- When the final page starts inside a split row of a vertical merge,
+  balancing can retain the first-column row fragment or replay its text
+  from the saved cell offsets across several columns. The merged cell
+  keeps its original owner and shading. An authored top border stays on
+  the opening slice, and a shared repeated-header border can still paint
+  above a continuation. Two LibreOffice fixtures match page and column
+  breaks and text positions within 1.01 pt.
+- Balancing sections with footnotes or wrapped objects remains open.
+  Hard breaks in auxiliary stories and across editable Zotero field
+  ranges remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)

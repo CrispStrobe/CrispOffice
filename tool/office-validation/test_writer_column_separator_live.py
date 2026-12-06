@@ -287,6 +287,31 @@ def verify_section_balance(args, work):
             merged_table_page(range(10), (0, 1, *range(10, 18)), {1, 3}),
             merged_table_page((0, 1, *range(18, 25)), (0, 1, *range(25, 31)), {1, *range(18, 29)}) | {("After", True)},
         ],
+        "retained-merge-row-table": [
+            {
+                *merged_table_page((0, 1), (0,), set()),
+                *((f"Line{line}", False) for line in range(8)),
+                *((f"Line{line}", True) for line in range(8, 17)),
+            },
+            {
+                *merged_table_page((0, 3, 4), (0, *range(5, 9)), {3}),
+                *((f"Line{line}", False) for line in range(17, 20)),
+                ("After", True),
+            },
+        ],
+        "replayed-merge-row-table": [
+            {
+                *merged_table_page((0, 1), (0,), set()),
+                *((f"Line{line}", False) for line in range(8)),
+                *((f"Line{line}", True) for line in range(8, 17)),
+            },
+            {
+                *merged_table_page((0,), (0, 3, 4), {3}),
+                *((f"Line{line}", False) for line in range(17, 25)),
+                *((f"Line{line}", True) for line in range(25, 30)),
+                ("After", True),
+            },
+        ],
         "nested-table": [{
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2", "Row3")),
             *((word, True) for word in ("Row0", "Nested1", "Nested2", "CellEnd", "End")),
@@ -329,6 +354,8 @@ def verify_section_balance(args, work):
             "page-inside-merge-header-table": 1.01,
             "spanning-merge-table": 1.01,
             "spanning-merge-header-table": 1.01,
+            "retained-merge-row-table": 1.01,
+            "replayed-merge-row-table": 1.01,
             "row-fragment-table": 1.01,
             "row-fragment-tie-table": 1.01,
             "spanning-row-fragment-table": 1.01,
@@ -339,6 +366,7 @@ def verify_section_balance(args, work):
             "continued-merged-table", "continued-merged-header-table",
             "page-inside-merge-table", "page-inside-merge-header-table",
             "spanning-merge-table", "spanning-merge-header-table",
+            "retained-merge-row-table", "replayed-merge-row-table",
             "row-fragment-table", "row-fragment-tie-table",
             "spanning-row-fragment-table", "spanning-row-header-fragment-table",
         )
