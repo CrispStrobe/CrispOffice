@@ -3437,7 +3437,6 @@ abstract final class OfficePdfExport {
         if (col < minCol ||
             col > maxCol ||
             sheet.isColumnHidden(col) ||
-            !sheet.columnWidths.containsKey(col) ||
             sheet.unchangedNativeColumnWidth(col) == null ||
             const {
               '1',
@@ -3462,12 +3461,47 @@ abstract final class OfficePdfExport {
             )) {
           continue;
         }
+        final inheritedWidth = !sheet.columnWidths.containsKey(col);
+        var bareHost = false;
+        var queryUrl = false;
+        if (inheritedWidth) {
+          if (cached < 29) continue;
+          if (!text.contains(' ')) {
+            bareHost = RegExp(
+              r'^www\.[a-z0-9.-]+$',
+              caseSensitive: false,
+            ).hasMatch(text);
+            final uri = Uri.tryParse(text);
+            queryUrl =
+                uri != null &&
+                (uri.scheme == 'https' || uri.scheme == 'http') &&
+                uri.host.isNotEmpty &&
+                uri.hasQuery;
+            if (!bareHost && !queryUrl) continue;
+          }
+        }
         final insets = textFormatInsets(cell, cell.fontSize, 1);
-        // The fit box has a narrower pitch than the drawn column. Test
-        // both outline and whole-point advances before growing a cached row.
+        // Bare host names use the wider paint box. Prose and URLs with
+        // query delimiters fit against the narrower automatic-height grid.
         final columnWidth = colPts[col - minCol];
         final inset = 5 + indentation(cell) + insets.leading + insets.trailing;
-        final width = columnWidth * 23 / 24 - inset;
+        final firstHyphen = bareHost && cell.hyperlink != null
+            ? text.indexOf('-')
+            : -1;
+        final forcesHostBreak =
+            firstHyphen >= 0 &&
+            worksheetRunWidth(
+                  plainLabelRun(
+                    cell,
+                    text.substring(0, firstHyphen + 1),
+                    cell.fontSize,
+                    shown.color,
+                  ),
+                  1,
+                ) >
+                columnWidth;
+        final width =
+            columnWidth * (bareHost && !forcesHostBreak ? 1 : 23 / 24) - inset;
         int count(double width, {bool fractional = true}) =>
             rowMeasure.lineCount(
               text,
@@ -3481,11 +3515,17 @@ abstract final class OfficePdfExport {
               preserveFinalEmptyLine: true,
               fitWithFractionalAdvances: fractional,
             );
-        final lines = count(width);
+        final unstoredMailLink =
+            !sheet.rowHeights.containsKey(row) &&
+            text.contains('-') &&
+            cell.hyperlink?.toLowerCase().startsWith('mailto:') == true;
+        final lines = unstoredMailLink
+            ? count(width + .5, fractional: false)
+            : count(width);
         if (lines * 15 - 1 > cached && lines > tallest) {
           // A forced split inside a single word contributes only if the
           // word also spills out of the wider paint box.
-          final hasWordBreak = text.contains(RegExp(r'[\s@-]'));
+          final hasWordBreak = queryUrl || text.contains(RegExp(r'[\s@-]'));
           // Leave half a point for rounding at a natural break boundary.
           final roundedWidth = hasWordBreak ? width + .5 : columnWidth - inset;
           tallest = math.max(
@@ -6330,7 +6370,15 @@ abstract final class OfficePdfExport {
                         separator,
                         // Wrapped General cells allow more fitting
                         // clearance without moving the right-aligned ink.
-                        fitWrappedGeneral ? available - 4 * scale : available,
+                        fitWrappedGeneral ||
+                                fractionalCalibriPrintCache &&
+                                    !sheet.columnWidths.containsKey(c) &&
+                                    sheet.unchangedNativeColumnWidth(c) !=
+                                        null &&
+                                    family == 'calibri' &&
+                                    stored.fontSize == 11
+                            ? available - 4 * scale
+                            : available,
                         (candidate) => worksheetRunWidth(
                           plainLabelRun(stored, candidate, size, color),
                           scale,
@@ -7365,6 +7413,8 @@ abstract final class OfficePdfExport {
                       stored.fontSize == 11 &&
                       rich.isEmpty &&
                       (merge == null || splitMerge && merge.r0 == merge.r1);
+                  final centeredText = shown.text.trimLeft();
+                  final firstWordEnd = centeredText.indexOf(' ');
                   final centeredFractionalCalibriWrap =
                       fractionalCalibriPrintCache &&
                       sheet.hasImportedAutomaticRowHeight(r) &&
@@ -7375,9 +7425,19 @@ abstract final class OfficePdfExport {
                       textVertical == SmlVAlign.center &&
                       family == 'calibri' &&
                       stored.fontSize == 11 &&
-                      shown.text.contains(' ') &&
                       rich.isEmpty &&
-                      merge == null;
+                      merge == null &&
+                      firstWordEnd > 0 &&
+                      worksheetRunWidth(
+                            plainLabelRun(
+                              stored,
+                              centeredText.substring(0, firstWordEnd),
+                              size,
+                              shown.color,
+                            ),
+                            scale,
+                          ) <=
+                          textSpan - 4 * scale - totalIndent;
                   // A shallow native row can show the first strokes of
                   // the next line right up to its lower boundary.
                   final clipsCalibriAtRowEdge =
@@ -7855,7 +7915,15 @@ abstract final class OfficePdfExport {
                 !rtl &&
                 options.marginOverride == null &&
                 options.scalePercentOverride == null;
-            final originX = snapPictureOrigin && !setup.centerHorizontally
+            // On the fractional Calibri grid, native pictures also keep
+            // the printer margin before the one-point cell inset.
+            final snapPictureLeft =
+                snapPictureOrigin ||
+                drawing.visual.isPicture &&
+                    fractionalCalibriPrintCache &&
+                    !rtl &&
+                    options.marginOverride == null;
+            final originX = snapPictureLeft && !setup.centerHorizontally
                 ? (left / scale + 1e-9).floor() * scale - printLeft
                 : 0.0;
             final originY = snapPictureOrigin && !setup.centerVertically
@@ -7950,6 +8018,7 @@ abstract final class OfficePdfExport {
               measureChartText: sink.measureChartText,
               drawChartText: sink.drawChartText,
               nextImageName: sink.nextImageName,
+              interpolatePictureAlpha: authoredRows,
               axisLocale: book.formulaLocale,
               worksheetPageOrigin: nativeLineOrigin ? (x: x, y: y) : null,
             );

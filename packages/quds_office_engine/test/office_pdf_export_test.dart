@@ -114,7 +114,16 @@ void main() {
           offsetY: 8,
           visual: OfficeVisual(
             kind: OfficeVisualKind.picture,
-            imageBytes: PngBytes.studioCard(width: 8, height: 8),
+            imageBytes: PngBytes.rgba(
+              width: 8,
+              height: 8,
+              plot: (x, y, rgba) {
+                rgba[0] = 100;
+                rgba[1] = 120;
+                rgba[2] = 140;
+                rgba[3] = x < y ? 0 : 255;
+              },
+            ),
             width: 30,
             height: 24,
           ),
@@ -135,7 +144,12 @@ void main() {
     expect(drawing.importedOneCellPicture, isTrue);
     expect((drawing.visual.width, drawing.visual.height), (30, 24));
 
-    final content = _inflated(OfficePrint.workbook(book)).join();
+    final bytes = OfficePrint.workbook(book);
+    final content = _inflated(bytes).join();
+    expect(
+      RegExp('/Interpolate true').allMatches(String.fromCharCodes(bytes)),
+      hasLength(2),
+    );
     expect(content, contains('56 57 15 12 re\nW n'));
     expect(content, contains('0.500 0 0 0.500 56 57 cm'));
     expect(content, contains('30 0 0 -24 0 24 cm\n/Im1 Do'));
@@ -2437,7 +2451,7 @@ void main() {
         automatic: true,
       );
     sheet.row(0).nativeBaselineDescentPx = null;
-    sheet.cellA1('A1').value = 'First $word';
+    sheet.cellA1('A1').value = ' First $word';
     final narrow = PdfFile.open(
       OfficePrint.workbook(
         SmlWorkbook(sheets: [sheet], styles: styles),
@@ -4674,6 +4688,15 @@ void main() {
       closeTo(SmlWorksheet.rowHeightFromExcel(29.9), .01),
     );
     expect(sheet.hasImportedAutomaticRowHeight(1), isTrue);
+
+    sheet.columnWidths.remove(1);
+    sheet.importDefaultColumnWidth(excelWidth: 10, baseCharacters: 10);
+    sheet.cellA1('B2').value = 'First line with more words to print';
+    final inherited = PdfFile.open(OfficePrint.workbook(workbook));
+    final inheritedRuns = inherited.displayList(0).runs;
+    expect(inherited.pageCount, 2);
+    expect(inheritedRuns[2].y - inheritedRuns[1].y, greaterThan(29.9));
+    expect(inheritedRuns[3].y - inheritedRuns[2].y, closeTo(27, .01));
   });
 
   test('fixed print rows bottom-align and clip wrapped Arial notes', () {
@@ -10830,6 +10853,46 @@ void main() {
       expect(book.firstSheet.cellA1('A3').value, 123456789012345);
     },
   );
+
+  test('General print fits inherited Calibri columns at native precision', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="1"><xf fontId="0" xfId="0" numFmtId="0"/></cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final digitWidth = FontMetrics(
+      font: face,
+      fontSizePoints: 11,
+    ).characterWidth(0x30).round();
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(
+        excelWidth: 52 / digitWidth,
+        baseCharacters: 10,
+      )
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95);
+    sheet.cellA1('A1').value = 1234567890;
+    final book = SmlWorkbook(sheets: [sheet], styles: styles)
+      ..formulaLocale = 'de_DE';
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: face, family: 'Calibri')],
+    );
+    String printed() => PdfFile.open(
+      OfficePrint.workbook(book, fonts: fonts),
+    ).displayList(0).runs.map((run) => run.text).join();
+    expect(printed(), '1,2E+09');
+    sheet.importColumnWidth(0, 52 / digitWidth);
+    expect(printed(), '1,23E+09');
+    expect(sheet.cellA1('A1').value, 1234567890);
+  });
 
   test('General print uses six significant digits for long integers', () {
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
