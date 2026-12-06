@@ -563,11 +563,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   exported ODT and DOCX in LibreOffice.
   Ordinary ODT export and reimport preserve distinct positive hanging
   indents on sibling list items, including text insets narrower than the
-  default list tab. An initial export retains nested numbered indents.
-  Repeated exports of imported lists still need to retain nested list
-  ownership. The numbered and bulleted
-  picture fixtures use three different indents. Text starts and numbered
-  markers match LibreOffice within 0.2 pt in ODT and DOCX exports.
+  default list tab. Repeated ODT saves retain nested list ownership,
+  independent child lists, and the ordering of unnumbered continuation
+  paragraphs, including editable citations. Deleting the owner leaves
+  orphaned continuation text visible. Set `CRISP_WRITER_NESTED_LIST_FIXTURE`
+  for `test/odt_list_fidelity_test.dart` and use
+  `test_writer_column_separator_live.py --nested-lists`.
+  LibreOffice matches the repeatedly saved nested list's text and numbered
+  markers within 0.2 pt. The numbered and bulleted picture fixtures use
+  three different indents and also match within 0.2 pt in ODT and DOCX
+  exports.
   Other DOCX anchor references and shared anchors inside tables or
   auxiliary stories remain open.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges

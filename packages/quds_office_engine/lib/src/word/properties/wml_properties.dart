@@ -344,6 +344,14 @@ class WmlBorder {
   final String color;
 }
 
+/// Ownership of paragraphs imported from one ODT list item.
+final class WmlOdtListItem {
+  WmlOdtListItem(this.numberingId, {this.parent});
+
+  final int numberingId;
+  final WmlOdtListItem? parent;
+}
+
 /// Class WmlParagraphProps.
 class WmlParagraphProps {
   /// Original direct properties and resolved import values, for sparse export.
@@ -480,6 +488,9 @@ class WmlParagraphProps {
   /// Restart value for multilevel numbering (`null` = continue).
   int? listRestart;
 
+  /// Source ODT hierarchy shared by a label and its continuation paragraphs.
+  WmlOdtListItem? odtListItem;
+
   /// pageNumberField API.
   bool pageNumberField;
 
@@ -601,6 +612,7 @@ class WmlParagraphProps {
           endnoteRef: endnoteRef,
         )
         ..sourcePropertiesXml = sourcePropertiesXml
+        ..odtListItem = odtListItem
         ..importedParagraphMark = importedParagraphMark?.copy()
         ..importedValues = switch (importedValues) {
           final _ImportedValues values when values._edited == null =>

@@ -843,30 +843,44 @@ void main() {
         '<text:p>Outer</text:p><text:list><text:list-item>'
         '<text:p>Inner</text:p><text:p>Inner continuation '
         '${_mark(_citation(), '(Source)')}</text:p></text:list-item></text:list>'
-        '<text:p>Outer continuation</text:p></text:list-item>'
+        '<text:p>Outer continuation</text:p>'
+        '<text:list><text:list-item><text:p>Second child</text:p>'
+        '</text:list-item></text:list></text:list-item>'
         '<text:list-item><text:p>Next</text:p></text:list-item></text:list>',
         automaticStyles:
             '<text:list-style style:name="Bullets">'
             '<text:list-level-style-bullet text:level="1" text:bullet-char="•"/>'
             '<text:list-level-style-bullet text:level="2" text:bullet-char="◦"/>'
             '</text:list-style>',
+        metadata: _metadata(
+          '{"dataVersion":4,"style":{"styleID":"http://www.zotero.org/styles/apa"},'
+          '"prefs":{"fieldType":"ReferenceMark","noteType":0}}',
+        ),
       ),
     );
-    for (final current in [document, _reopen(document)]) {
+    final firstOdt = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeEditableZoteroBytes(document),
+    );
+    final secondOdt = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeEditableZoteroBytes(firstOdt),
+    );
+    for (final current in [document, _reopen(document), firstOdt, secondOdt]) {
       final paragraphs = current.paragraphs.toList();
       expect(paragraphs.map((p) => p.text), [
         'Outer',
         'Inner',
         'Inner continuation (Source)',
         'Outer continuation',
+        'Second child',
         'Next',
       ]);
-      expect(paragraphs.map((p) => p.properties.ilvl), [0, 1, 1, 0, 0]);
+      expect(paragraphs.map((p) => p.properties.ilvl), [0, 1, 1, 0, 1, 0]);
       expect(paragraphs.map((p) => p.properties.indent.left), [
         18,
         36,
         36,
         18,
+        36,
         18,
       ]);
       expect(paragraphs.map((p) => p.properties.numberingSuppressed), [
@@ -875,19 +889,43 @@ void main() {
         true,
         true,
         false,
+        false,
       ]);
       expect(paragraphs.map((p) => p.properties.listLabel?.trim()), [
         '•',
         '◦',
         null,
         null,
+        '◦',
         '•',
       ]);
+      expect(
+        paragraphs[1].properties.numId,
+        isNot(paragraphs[4].properties.numId),
+      );
       final field = WordZotero.fields(current).single;
       expect(identical(field.paragraph, paragraphs[2]), isTrue);
       expect(field.cachedText, '(Source)');
       expect(field.canEdit, isTrue);
     }
+
+    // Removing the original owner must not attach its continuation to the
+    // preceding child or to the next outer item.
+    final blocks = secondOdt.sections.single.blocks;
+    blocks.removeAt(0);
+    final edited = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeEditableZoteroBytes(secondOdt),
+    );
+    final paragraphs = edited.paragraphs.toList();
+    expect(paragraphs.map((p) => p.text), [
+      'Inner',
+      'Inner continuation (Source)',
+      'Outer continuation',
+      'Second child',
+      'Next',
+    ]);
+    expect(paragraphs[2].properties.listLabel, isNull);
+    expect(paragraphs[2].properties.odtListItem, isNull);
   });
 
   test('LibreOffice list templates must match the standard label', () async {
