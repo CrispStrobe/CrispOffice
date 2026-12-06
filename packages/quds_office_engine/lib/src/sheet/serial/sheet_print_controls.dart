@@ -1,14 +1,15 @@
 import '../../opc/opc_archive.dart';
+import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
 import '../../xml/namespaces.dart';
 import '../../xml/xml_node.dart';
 import '../model/sml_workbook.dart';
 
-typedef SheetCheckboxMarker = ({int col, int row, int colEmu, int rowEmu});
+typedef SheetControlMarker = ({int col, int row, int colEmu, int rowEmu});
 
-/// Static print appearance of a checkbox with worksheet control anchors.
-class SheetPrintCheckbox {
-  const SheetPrintCheckbox._({
+/// Static worksheet control appearance and print anchors.
+class SheetPrintControl {
+  const SheetPrintControl._({
     required this.start,
     required this.end,
     required this.label,
@@ -16,15 +17,17 @@ class SheetPrintCheckbox {
     required this.size,
     required this.color,
     required this.state,
+    this.preview,
   });
 
-  final SheetCheckboxMarker start;
-  final SheetCheckboxMarker end;
+  final SheetControlMarker start;
+  final SheetControlMarker end;
   final String label;
   final String? family;
   final double size;
   final String color;
   final int state;
+  final PackagePart? preview;
 
   static const _excelVml = 'urn:schemas-microsoft-com:office:excel';
   static const _vmlDrawing = '${OfficeNamespaces.r}/vmlDrawing';
@@ -35,7 +38,7 @@ class SheetPrintCheckbox {
   static final _space = RegExp(r'[ \t\r\n]+');
   static final _rgb = RegExp(r'^#[a-fA-F0-9]{6}$');
 
-  static List<SheetPrintCheckbox> read(OpcPackage? package, String? sheetUri) {
+  static List<SheetPrintControl> read(OpcPackage? package, String? sheetUri) {
     if (package == null || sheetUri == null) return const [];
     final links = package.relationshipsFor(sheetUri);
     if (!links
@@ -70,27 +73,30 @@ class SheetPrintCheckbox {
     };
     final controls = _worksheetChildren(sheet, 'controls').firstOrNull;
     if (controls == null) return const [];
-    final checkboxes = <SheetPrintCheckbox>[];
+    final appearances = <SheetPrintControl>[];
     final seen = <String>{};
     for (final control in _worksheetChildren(controls, 'control')) {
       final shapeId = control.getAttribute('shapeId');
       final shape = shapes['_x0000_s$shapeId'];
       if (shapeId == null || shape == null || !seen.add(shapeId)) continue;
       final data = shape.firstChild('ClientData', namespaceUri: _excelVml);
-      if (data == null ||
-          data.getAttribute('ObjectType') != 'Checkbox' ||
-          _hidden.hasMatch(shape.getAttribute('style') ?? '')) {
+      if (data == null || _hidden.hasMatch(shape.getAttribute('style') ?? '')) {
         continue;
       }
+      final controlProperties = control.firstChild(
+        'controlPr',
+        namespaceUri: OfficeNamespaces.x,
+      );
       final printObject = data
           .firstChild('PrintObject', namespaceUri: _excelVml)
           ?.text
           .trim()
           .toLowerCase();
       if (printObject == 'false' || printObject == '0') continue;
-      final anchor = control
-          .firstChild('controlPr', namespaceUri: OfficeNamespaces.x)
-          ?.firstChild('anchor', namespaceUri: OfficeNamespaces.x);
+      final anchor = controlProperties?.firstChild(
+        'anchor',
+        namespaceUri: OfficeNamespaces.x,
+      );
       final start = _marker(anchor, 'from');
       final end = _marker(anchor, 'to');
       if (start == null ||
@@ -101,6 +107,41 @@ class SheetPrintCheckbox {
           end.row < start.row) {
         continue;
       }
+      final objectType = data.getAttribute('ObjectType');
+      if (objectType == 'Pict') {
+        // Embedded controls can supply a static image in controlPr. Read
+        // only that internal image and leave the control package untouched.
+        final previewId = controlProperties?.getAttribute(
+          'id',
+          namespaceUri: OfficeNamespaces.r,
+        );
+        final imageLink = previewId == null ? null : links.byId(previewId);
+        if (imageLink == null ||
+            imageLink.type != RelationshipTypes.image ||
+            imageLink.targetMode != RelationshipTargetMode.internal) {
+          continue;
+        }
+        final preview = package.getPart(links.resolve(imageLink));
+        if (preview == null ||
+            preview.contentType != 'image/x-emf' ||
+            preview.length > 1024 * 1024) {
+          continue;
+        }
+        appearances.add(
+          SheetPrintControl._(
+            start: start,
+            end: end,
+            label: '',
+            family: null,
+            size: 0,
+            color: '',
+            state: 0,
+            preview: preview,
+          ),
+        );
+        continue;
+      }
+      if (objectType != 'Checkbox') continue;
       final textbox = shape.firstChild(
         'textbox',
         namespaceUri: OfficeNamespaces.v,
@@ -114,8 +155,8 @@ class SheetPrintCheckbox {
           .firstChild('Checked', namespaceUri: _excelVml)
           ?.text
           .trim();
-      checkboxes.add(
-        SheetPrintCheckbox._(
+      appearances.add(
+        SheetPrintControl._(
           start: start,
           end: end,
           label: label,
@@ -130,7 +171,7 @@ class SheetPrintCheckbox {
         ),
       );
     }
-    return checkboxes;
+    return appearances;
   }
 
   static Iterable<XmlElement> _worksheetChildren(
@@ -153,7 +194,7 @@ class SheetPrintCheckbox {
     }
   }
 
-  static SheetCheckboxMarker? _marker(XmlElement? anchor, String name) {
+  static SheetControlMarker? _marker(XmlElement? anchor, String name) {
     final marker = anchor?.firstChild(name, namespaceUri: OfficeNamespaces.x);
     int? value(String name) => int.tryParse(
       marker

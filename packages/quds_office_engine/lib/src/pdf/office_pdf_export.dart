@@ -17,7 +17,7 @@ import '../opc/repair/office_repair.dart';
 import '../sheet/formula/formula_eval.dart';
 import '../sheet/model/sml_conditional_format.dart';
 import '../sheet/model/sml_workbook.dart';
-import '../sheet/serial/sheet_print_checkboxes.dart';
+import '../sheet/serial/sheet_print_controls.dart';
 import '../sheet/serial/sheet_print_pictures.dart';
 import '../sheet/serial/sheet_print_shapes.dart';
 import '../sheet/serial/sheet_serial.dart';
@@ -26,6 +26,7 @@ import '../sheet/styles/sml_styles.dart';
 import '../slide/model/pml_presentation.dart';
 import '../slide/serial/slide_serial.dart';
 import '../visual/drawingml_visual_io.dart';
+import '../visual/office_emf_bitmap.dart';
 import '../visual/office_visual.dart';
 import '../word/layout/word_layout.dart';
 import '../word/math/omml_layout.dart';
@@ -1535,7 +1536,7 @@ abstract final class OfficePdfExport {
       tint: '0.4',
       themeColors: themeColors,
     );
-    final printCheckboxes = SheetPrintCheckbox.read(
+    final printControls = SheetPrintControl.read(
       book.package,
       sheet.sourcePartUri,
     );
@@ -1591,7 +1592,7 @@ abstract final class OfficePdfExport {
           showHeadings ||
           sheet.drawings.isNotEmpty ||
           printShapes.isNotEmpty ||
-          printCheckboxes.isNotEmpty ||
+          printControls.isNotEmpty ||
           sheet.headerFooter?.isEmpty == false;
       final lastFormattedRows = <int, int>{};
       for (final cell in sheet.allCells) {
@@ -1656,17 +1657,17 @@ abstract final class OfficePdfExport {
           ),
         );
       }
-      for (final checkbox in printCheckboxes) {
+      for (final control in printControls) {
         include(
-          checkbox.start.col,
-          checkbox.start.row,
+          control.start.col,
+          control.start.row,
           math.max(
-            checkbox.start.col,
-            checkbox.end.col - (checkbox.end.colEmu == 0 ? 1 : 0),
+            control.start.col,
+            control.end.col - (control.end.colEmu == 0 ? 1 : 0),
           ),
           math.max(
-            checkbox.start.row,
-            checkbox.end.row - (checkbox.end.rowEmu == 0 ? 1 : 0),
+            control.start.row,
+            control.end.row - (control.end.rowEmu == 0 ? 1 : 0),
           ),
         );
       }
@@ -2397,6 +2398,17 @@ abstract final class OfficePdfExport {
         options.paperOverride == null &&
         options.scalePercentOverride == null;
     final nativeScaledArialRows = scaledArial10Grid && fixedPrintPercent == 70;
+    final scaledMixedArialCalibriGrid =
+        nativeScaledArialRows &&
+        (gridDefault - 14.4).abs() < 1e-8 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        sheet.rows.values.any((row) => row.nativeBaselineDescentPx != null) &&
+        sheet.allCells.any(
+          (cell) =>
+              cell.fontSize == 11 &&
+              book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                  'calibri',
+        );
     final scaledArialColumnBands =
         scaledArial10Grid &&
         fixedPrintPercent == 75 &&
@@ -4281,6 +4293,24 @@ abstract final class OfficePdfExport {
       if (refitScaledArialRows && pixels > 0 && automaticHeight) {
         return refitScaledArialRow(row);
       }
+      if (scaledMixedArialCalibriGrid && automaticHeight) {
+        final sourceRow = sheet.rows[row];
+        if (sourceRow != null &&
+            sourceRow.nativeLayout?.customFormat == true &&
+            sourceRow.nativeBaselineDescentPx != null &&
+            (points - 26.4).abs() < 1e-8 &&
+            sourceRow.cells.values.every(
+              (cell) =>
+                  !cell.hasContent ||
+                  (cell.fontSize == 10 &&
+                      book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                          'arial'),
+            )) {
+          // A styled two-line Arial cache on this mixed grid includes
+          // two 13-point lines and one point at each outer edge.
+          return 28;
+        }
+      }
       if (authoredRows && pixels > 0 && automaticHeight) {
         final printCache = fractionalFiraScreenGrid
             ? projectFractionalFiraRow(row, points)
@@ -4419,6 +4449,8 @@ abstract final class OfficePdfExport {
                   normalDefaultRowHeight != null)) {
         // The scaled Arial worksheet uses the grid pitch stored in the
         // sheet, even when all its columns inherit a different font pitch.
+        // The mixed grid reserves the full Calibri line pitch.
+        if (scaledMixedArialCalibriGrid) return 15;
         if ((nativeScaledArialRows || nativeFittedArialRows) &&
             sheet.importedDefaultRowHeightPx != null) {
           return gridDefault.roundToDouble();
@@ -4704,7 +4736,7 @@ abstract final class OfficePdfExport {
     }
 
     final rowOffsets = <double>[0];
-    if (printCheckboxes.isNotEmpty ||
+    if (printControls.isNotEmpty ||
         printShapes.isNotEmpty ||
         sheet.drawings.any(
           (drawing) =>
@@ -4748,14 +4780,14 @@ abstract final class OfficePdfExport {
             ? 0
             : DrawingmlVisualIo.emuToPoints(marker.rowEmu) * scale);
 
-    final checkboxFrames = [
-      for (final checkbox in printCheckboxes)
+    final controlFrames = [
+      for (final control in printControls)
         (
-          checkbox: checkbox,
-          left: markerX(checkbox.start),
-          right: markerX(checkbox.end),
-          top: markerY(checkbox.start),
-          bottom: markerY(checkbox.end),
+          control: control,
+          left: markerX(control.start),
+          right: markerX(control.end),
+          top: markerY(control.start),
+          bottom: markerY(control.end),
         ),
     ];
     double shapeBottom(SheetPrintShape shape) {
@@ -5075,6 +5107,24 @@ abstract final class OfficePdfExport {
         options.scalePercentOverride == null &&
         hf?.scaleWithDocument == true &&
         scale <= 1;
+    // Unscaled header and footer pictures use the whole-point page
+    // coordinates even when the worksheet body prints at a reduced scale.
+    final snapUnscaledPictures =
+        useGridOrigin &&
+        headerFooterScale == 1 &&
+        (authoredFit || hf?.scaleWithDocument == false) &&
+        options.marginOverride == null &&
+        options.paperOverride == null;
+    double picturePoint(double unit) =>
+        snapUnscaledPictures ? (unit + 1e-9).floorToDouble() : unit;
+    final pictureLeft = picturePoint(headerLeft);
+    final pictureRight = picturePoint(pageW) - picturePoint(headerRight);
+    final pictureTop = picturePoint(
+      setup == null ? top : setup.headerMarginIn * 72,
+    );
+    final pictureBottom =
+        (snapUnscaledPictures ? pageH.ceilToDouble() : pageH) -
+        picturePoint(setup == null ? bottom : setup.footerMarginIn * 72);
     final placedPictures =
         <
           ({
@@ -5091,8 +5141,9 @@ abstract final class OfficePdfExport {
       }
       final source = PdfImageCodec.decode(picture.part.readBytes());
       if (source == null) continue;
-      final width = picture.width * headerFooterScale;
-      final height = picture.height * headerFooterScale;
+      final width = picturePoint(picture.width * headerFooterScale);
+      final height = picturePoint(picture.height * headerFooterScale);
+      if (width <= 0 || height <= 0) continue;
       final thumbnail = PdfImageCodec.worksheetPrintThumbnail(
         source,
         widthPoints: width,
@@ -5100,15 +5151,11 @@ abstract final class OfficePdfExport {
       );
       final raster = thumbnail ?? source;
       final x = switch (picture.slot[0]) {
-        'L' => headerLeft,
-        'C' => (headerLeft + pageW - headerRight - width) / 2,
-        _ => pageW - headerRight - width,
+        'L' => pictureLeft,
+        'C' => (pictureLeft + pictureRight - width) / 2,
+        _ => pictureRight - width,
       };
-      final y = picture.slot[1] == 'H'
-          ? (setup == null ? top : setup.headerMarginIn * 72)
-          : pageH -
-                (setup == null ? bottom : setup.footerMarginIn * 72) -
-                height;
+      final y = picture.slot[1] == 'H' ? pictureTop : pictureBottom - height;
       placedPictures.add((
         image: PdfEmbeddedImage(
           name: images.next(),
@@ -5148,7 +5195,7 @@ abstract final class OfficePdfExport {
         sheet.printTitleCols == null &&
         nativeDrawings.length == sheet.drawings.length &&
         sheet.drawings.every((drawing) => drawing.visual.isPicture) &&
-        checkboxFrames.isEmpty &&
+        controlFrames.isEmpty &&
         pageCount > 1) {
       var lastMarkedPage = 0;
       void mark(int col, int row) {
@@ -7293,6 +7340,11 @@ abstract final class OfficePdfExport {
                       family == 'arial' &&
                       stored.fontSize == 10 &&
                       merge == null;
+                  final fixedScaledArialBottom =
+                      scaledArialBottom &&
+                      sheet.rows[r]?.nativeBaselineDescentPx != null &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r);
                   final topRule = styles?.bordersAt(stored.styleIndex)?.top;
                   final cappedCalibriLeadingBlank =
                       spanH < 409.5 &&
@@ -8009,7 +8061,7 @@ abstract final class OfficePdfExport {
                     // row edges while keeping only the leading lines.
                     // A bottom-aligned merge can fit its first line in
                     // the partial space above the last complete line bands.
-                    maxWrappedLines: fixedArialBottom
+                    maxWrappedLines: fixedArialBottom || fixedScaledArialBottom
                         ? math.max(1, (spanH / lineAdvance).ceil())
                         : fixedCalibriMergedNote
                         ? (spanH / 14).ceil()
@@ -8049,6 +8101,7 @@ abstract final class OfficePdfExport {
                         styles?.isJustifiedAt(stored.styleIndex) == true,
                     keepUnicodeHyphens: nativeUnicodeHyphenLabel,
                     fitTrailingSpaces:
+                        fixedScaledArialBottom ||
                         fitTrailingSpaces ||
                         fitCalibriBreakSpace ||
                         calibriLeadingBreak,
@@ -8449,12 +8502,12 @@ abstract final class OfficePdfExport {
         if (repeatsTitles) paintPrintShapes(titleR0, titleR1, gridY + headingH);
         paintPrintShapes(bandStartAbs, bandEndAbs, bodyY);
 
-        void paintCheckboxes(int firstRow, int lastRow, double yOffset) {
-          if (checkboxFrames.isEmpty) return;
+        void paintControls(int firstRow, int lastRow, double yOffset) {
+          if (controlFrames.isEmpty) return;
           final nativeAnchor =
               useGridOrigin && options.marginOverride == null && !rtl;
           // Excel aligns form-control frames to its whole-point print grid.
-          final checkboxOrigin = nativeAnchor
+          final controlOrigin = nativeAnchor
               ? (gridLeft / scale + 1e-9).floor() * scale
               : gridLeft;
           final firstOffset = rowOffsets[firstRow - minRow];
@@ -8463,13 +8516,13 @@ abstract final class OfficePdfExport {
             yOffset + rowOffsets[lastRow - minRow + 1] - firstOffset,
           );
           final topInset = nativeAnchor ? scale : 0.0;
-          for (final frame in checkboxFrames) {
+          for (final frame in controlFrames) {
             // Both the right and top anchor include their final print point.
             final width = frame.right - frame.left + topInset;
             final height = frame.bottom - frame.top + topInset;
             final x = rtl
                 ? gridRight + bandOffset - frame.right
-                : checkboxOrigin + frame.left - bandOffset;
+                : controlOrigin + frame.left - bandOffset;
             final y = yOffset + frame.top - firstOffset - topInset;
             final clipLeft = math.max(x, printedLeft);
             final clipTop = math.max(y, yOffset);
@@ -8483,14 +8536,44 @@ abstract final class OfficePdfExport {
               clipRight - clipLeft,
               clipBottom - clipTop,
             );
-            sink.canvas.translateScale(x, y, scale);
-            _paintSheetCheckbox(sink, frame.checkbox, height / scale);
+            if (frame.control.preview case final preview?) {
+              final raster = OfficeEmfBitmap.decode(preview.readBytes());
+              if (raster != null) {
+                final imageName = sink.nextImageName();
+                sink.images.add(
+                  PdfEmbeddedImage(
+                    name: imageName,
+                    width: raster.width,
+                    height: raster.height,
+                    bytes: raster.rgb,
+                    maskBytes: raster.alpha,
+                  ),
+                );
+                // On reduced print grids the preview starts on a whole
+                // print point and leaves half a point on the far edges.
+                final snapPreview = nativeAnchor && scale < 1;
+                final previewY = snapPreview ? (y / scale).round() * scale : y;
+                final inset = topInset + (snapPreview ? scale / 2 : 0);
+                if (width > inset && height > inset) {
+                  sink.canvas.drawImage(
+                    imageName,
+                    x,
+                    previewY,
+                    width - inset,
+                    height - inset,
+                  );
+                }
+              }
+            } else {
+              sink.canvas.translateScale(x, y, scale);
+              _paintSheetCheckbox(sink, frame.control, height / scale);
+            }
             sink.canvas.restore();
           }
         }
 
-        if (repeatsTitles) paintCheckboxes(titleR0, titleR1, gridY + headingH);
-        paintCheckboxes(bandStartAbs, bandEndAbs, bodyY);
+        if (repeatsTitles) paintControls(titleR0, titleR1, gridY + headingH);
+        paintControls(bandStartAbs, bandEndAbs, bodyY);
         if (options.pageBorder) {
           final x = math.max(6.0, left);
           final y = math.max(6.0, top);
@@ -8980,7 +9063,7 @@ abstract final class OfficePdfExport {
 
   static void _paintSheetCheckbox(
     _PageSink sink,
-    SheetPrintCheckbox checkbox,
+    SheetPrintControl checkbox,
     double height,
   ) {
     final canvas = sink.canvas;

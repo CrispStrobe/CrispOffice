@@ -63,6 +63,56 @@ void main() {
       expect((image.pixelWidth, image.pixelHeight), (3, 3));
     },
   );
+  test(
+    'worksheet PDF prints the static EMF preview of an embedded control',
+    () {
+      final sheet = SmlWorksheet(name: 'Control preview', sheetId: 1)
+        ..pageSetup = SmlPageSetup()
+        ..printArea = SmlRange.parse('A1:B2');
+      final package = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+      const sheetUri = '/xl/worksheets/sheet1.xml';
+      package
+          .createPart('/xl/media/preview.emf', 'image/x-emf')
+          .writeBytes(_emf());
+      package
+          .createPart(
+            '/xl/drawings/control.vml',
+            'application/vnd.openxmlformats-officedocument.vmlDrawing',
+          )
+          .writeText('''
+<xml xmlns:v="${OfficeNamespaces.v}" xmlns:e="urn:schemas-microsoft-com:office:excel">
+  <v:shape id="_x0000_s1025"><e:ClientData ObjectType="Pict"/></v:shape>
+</xml>''');
+      final links = package.relationshipsFor(sheetUri);
+      final drawing = links.add(
+        type: '${OfficeNamespaces.r}/vmlDrawing',
+        target: '../drawings/control.vml',
+      );
+      final preview = links.add(
+        type: RelationshipTypes.image,
+        target: '../media/preview.emf',
+      );
+      final worksheet = package.getPart(sheetUri)!;
+      worksheet.writeText(
+        worksheet.readText().replaceFirst('</worksheet>', '''
+<legacyDrawing xmlns:r="${OfficeNamespaces.r}" r:id="${drawing.id}"/>
+<controls xmlns:r="${OfficeNamespaces.r}" xmlns:xdr="${OfficeNamespaces.xdr}">
+  <control shapeId="1025"><controlPr r:id="${preview.id}"><anchor>
+    <from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></from>
+    <to><xdr:col>0</xdr:col><xdr:colOff>101600</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>76200</xdr:rowOff></to>
+  </anchor></controlPr></control>
+</controls>
+</worksheet>'''),
+      );
+      final book = SheetDeserializer().readBytes(package.save());
+      final page = PdfFile.open(OfficePrint.workbook(book)).displayList(0);
+      final image = page.ops.whereType<PdfDrawImage>().single;
+      expect(image.placeholder, isFalse);
+      expect((image.pixelWidth, image.pixelHeight), (3, 3));
+      expect(image.width, closeTo(8, .01));
+      expect(image.height, closeTo(6, .01));
+    },
+  );
 }
 
 Uint8List _emf() {

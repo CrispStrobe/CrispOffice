@@ -4757,6 +4757,100 @@ void main() {
     }
   });
 
+  test('scaled Arial print keeps the opening lines of a fixed-height note', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13.2)
+      ..setColumnWidth(0, 360)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(34),
+        automatic: false,
+      );
+    sheet.row(0).nativeBaselineDescentPx = .25;
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..wrapText = true
+      ..value = 'A\nB\nC\nD\nE';
+    final workbook = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(workbook, font: font));
+    final runs = pdf.displayList(0).runs;
+    expect(runs.map((run) => run.text), ['A', 'B', 'C']);
+    expect(runs[1].y - runs[0].y, closeTo(13 * .7, .01));
+    expect(runs[2].y - runs[1].y, closeTo(13 * .7, .01));
+  });
+
+  test('scaled Arial and Calibri grids print default rows at 15 points', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="11"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Mixed grid', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, scale: 70)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.4)
+      ..setColumnWidth(0, 120)
+      ..setColumnWidth(1, 120);
+    for (final (row, label) in ['X', 'Y', 'Z'].indexed) {
+      sheet.row(row).nativeBaselineDescentPx = .3;
+      sheet.cell(SmlCellRef(0, row))
+        ..styleIndex = 0
+        ..fontSize = 10
+        ..value = label;
+      if (row != 1) {
+        sheet.cell(SmlCellRef(1, row))
+          ..styleIndex = 1
+          ..value = row + 1;
+      }
+    }
+    sheet.importRowHeight(
+      1,
+      SmlWorksheet.rowHeightFromExcel(26.4),
+      automatic: true,
+    );
+    sheet.row(1).nativeLayout = (
+      styleIndex: 0,
+      customFormat: true,
+      thickTop: false,
+      thickBottom: false,
+    );
+    final workbook = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(workbook, font: font));
+    final marks = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark.y,
+    };
+    expect(marks['Y']! - marks['X']!, closeTo(28 * .7, .01));
+    expect(marks['Z']! - marks['Y']!, closeTo(15 * .7, .01));
+  });
+
   test('width-fitted chart anchors use the projected Calibri print grid', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
