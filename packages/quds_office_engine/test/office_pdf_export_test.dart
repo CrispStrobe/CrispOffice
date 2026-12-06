@@ -7634,6 +7634,85 @@ void main() {
       expect(marks[4].y - marks[3].y, greaterThan(12));
     });
 
+    test('Arial print headings preserve the native pitch around merges', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="12"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="4">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+    <xf fontId="2" xfId="0" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+
+      double bodyPosition(double titleHeight, {required bool automatic}) {
+        final sheet =
+            SmlWorksheet(
+                name: 'Merged headings',
+                sheetId: 1,
+                pageSetup: SmlPageSetup()..importedWithoutPageSetup = true,
+                columnProperties: {
+                  0: {'style': '1'},
+                },
+              )
+              ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
+              ..printArea = SmlRange.parse('A1:B5')
+              ..setColumnWidth(0, 100)
+              ..setColumnWidth(1, 150)
+              ..mergeAndCenter(SmlRange.parse('A1:B1'))
+              ..mergeAndCenter(SmlRange.parse('A2:A4'));
+        sheet.cellA1('A1')
+          ..value = 'Title'
+          ..styleIndex = 3
+          ..fontSize = 12;
+        sheet.cellA1('A2')
+          ..value = 'Heading'
+          ..styleIndex = 2
+          ..fontSize = 10
+          ..wrapText = true;
+        sheet.cellA1('B2')
+          ..value = 'Heading'
+          ..styleIndex = 2
+          ..fontSize = 10
+          ..wrapText = true;
+        for (final ref in ['B3', 'B4', 'B5']) {
+          sheet.cellA1(ref)
+            ..styleIndex = 1
+            ..fontSize = 10;
+        }
+        sheet.cellA1('B5').value = 'Body';
+        sheet.importRowHeight(
+          0,
+          SmlWorksheet.rowHeightFromExcel(titleHeight),
+          automatic: automatic,
+        );
+        sheet.importRowHeight(
+          1,
+          SmlWorksheet.rowHeightFromExcel(14),
+          automatic: automatic,
+        );
+        final book = SmlWorkbook(sheets: [sheet], styles: styles);
+        return PdfFile.open(
+          OfficePrint.workbook(book, font: printFont),
+        ).displayList(0).runs.singleWhere((run) => run.text == 'Body').y;
+      }
+
+      final expected = bodyPosition(15, automatic: false);
+      expect(bodyPosition(16, automatic: true), closeTo(expected, .01));
+      expect(bodyPosition(16, automatic: false), closeTo(expected + 1, .01));
+    });
+
     test('projects automatic Times rows on a fractional Fira screen grid', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">

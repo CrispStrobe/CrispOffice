@@ -4134,6 +4134,50 @@ abstract final class OfficePdfExport {
           return cells.any((cell) => cell.fontSize == 12) ? 15 : 12;
         }
       }
+      if (compactArialColumnRows &&
+          automaticHeight &&
+          (points == 14 || points == 16)) {
+        final size = points == 16 ? 12.0 : 10.0;
+        var hasMergedHeading = false;
+        final cells = sheet.rows[row]?.cells.values ?? const <SmlCell>[];
+        final singleLineHeadings = cells.every((cell) {
+          if (!cell.hasContent) return true;
+          if (cell.fontSize != size ||
+              book.styles?.familyAt(cell.styleIndex)?.toLowerCase() !=
+                  'arial' ||
+              cell.richString != null ||
+              cell.asString.contains('\n')) {
+            return false;
+          }
+          final merge = sheet.mergeAtRef(cell.ref);
+          if (merge != null) {
+            if (merge.r0 == merge.r1 && wraps(cell, cell.asString)) {
+              return false;
+            }
+            hasMergedHeading |= points == 16
+                ? merge.r0 == merge.r1 && merge.c1 > merge.c0
+                : merge.r0 == row && merge.r1 > row;
+            return true;
+          }
+          if (!wraps(cell, cell.asString)) return true;
+          final col = cell.ref.col;
+          if (col < minCol || col > maxCol || sheet.isColumnHidden(col)) {
+            return true;
+          }
+          final shown = _sheetDisplay(book, sheet, cell);
+          return worksheetRunWidth(
+                plainLabelRun(cell, shown.text, size, shown.color),
+                1,
+              ) <=
+              colPts[col - minCol] - 4 - indentation(cell);
+        });
+        if (singleLineHeadings && hasMergedHeading) {
+          // A merged title uses the 15-point Arial 12 print pitch. A
+          // single-line heading at the top of a vertical merge keeps its
+          // saved height when the other headings fit at print widths.
+          return points == 16 ? 15 : points;
+        }
+      }
       if (fittedCalibriLandscape && pixels > 0) {
         final sourceRow = sheet.rows[row];
         if (explicitHeight) {
