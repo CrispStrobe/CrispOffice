@@ -692,6 +692,111 @@ void main() {
     expect(pages.last.lines.skip(2).map((line) => line.x), [30, 310, 310]);
   });
 
+  for (final (header, exactRows) in [
+    (true, true),
+    (true, false),
+    (false, true),
+  ]) {
+    test(
+      'balances continued table rows with header=$header and exact=$exactRows',
+      () async {
+        final table = _keptTable(rows: 25)..properties.keepTogether = false;
+        table.rows.first.repeatHeader = header;
+        if (!exactRows) {
+          for (final row in table.rows) {
+            row.height = null;
+            row.heightIsExact = false;
+          }
+        }
+        final original = WmlDocument(
+          sections: [
+            _section([table, _p('After')], continuous: false, balance: true)
+              ..pageSize = const WmlPageSize(width: 480, height: 230),
+          ],
+        );
+        final doc = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(original),
+        );
+        final imported = doc.sections.single.blocks
+            .whereType<WmlTable>()
+            .single;
+        final balanced = WordLayoutEngine(font: null).layout(doc);
+        doc.sections.single.balanceColumns = false;
+        final sequential = WordLayoutEngine(font: null).layout(doc);
+        doc.sections.single.balanceColumns = true;
+        expect(balanced.pages, hasLength(2));
+        expect(
+          _linePositions(balanced.pages.first),
+          _linePositions(sequential.pages.first),
+        );
+        final leftStart = header ? 19 : 20;
+        final last = balanced.pages.last;
+        expect(
+          last.lines.map((line) => (line.text, line.x, line.paragraphIndex)),
+          [
+            if (header) ('Row0', 30.0, 0),
+            for (var row = leftStart; row <= 22; row++) ('Row$row', 30.0, row),
+            if (header) ('Row0', 250.0, 0),
+            ('Row23', 250.0, 23),
+            ('Row24', 250.0, 24),
+            ('After', 250.0, 25),
+          ],
+        );
+        final boxes = last.frames.where(
+          (frame) => identical(frame.table, imported),
+        );
+        expect(
+          boxes.map(
+            (frame) => (frame.tableRow, frame.x, frame.isRepeatedTableHeader),
+          ),
+          [
+            if (header) (0, 30.0, true),
+            for (var row = leftStart; row <= 22; row++) (row, 30.0, false),
+            if (header) (0, 250.0, true),
+            (23, 250.0, false),
+            (24, 250.0, false),
+          ],
+        );
+        expect(
+          last.lines
+              .firstWhere((line) => !line.isRepeatedTableHeader)
+              .sourceParagraph,
+          same(imported.rows[leftStart].cells.single.blocks.single),
+        );
+        if (header && exactRows) _writeFixture('continued-table', doc);
+      },
+    );
+  }
+
+  test('a final page starting mid-row retains the natural table layout', () {
+    final table = WmlTable(
+      grid: [110],
+      properties: WmlTableProps(cellMargin: 0),
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(
+              blocks: [
+                _p(List.generate(24, (index) => 'Line$index').join('\n')),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        _section([table, _p('After')], continuous: false, balance: true),
+      ],
+    );
+    final balanced = WordLayoutEngine(font: null).layout(doc);
+    expect(balanced.pages, hasLength(2));
+    expect(balanced.pages.last.lines.first.text, 'Line20');
+    doc.sections.single.balanceColumns = false;
+    final sequential = WordLayoutEngine(font: null).layout(doc);
+    expect(wordLayoutFingerprint(balanced), wordLayoutFingerprint(sequential));
+  });
+
   test('a table continued onto the final page keeps its natural break', () {
     final table = _keptTable(rows: 25);
     final doc = WmlDocument(

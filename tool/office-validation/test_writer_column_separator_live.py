@@ -200,6 +200,18 @@ def verify_section_balance(args, work):
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2")),
             *((word, True) for word in ("Row0", "Row3", "Row4", "End")),
         }],
+        "continued-table": [
+            {
+                *((f"Row{row}", False) for row in range(10)),
+                ("Row0", True),
+                *((f"Row{row}", True) for row in range(10, 19)),
+            },
+            {
+                ("Row0", False),
+                *((f"Row{row}", False) for row in range(19, 23)),
+                *((word, True) for word in ("Row0", "Row23", "Row24", "After")),
+            },
+        ],
         "nested-table": [{
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2", "Row3")),
             *((word, True) for word in ("Row0", "Nested1", "Nested2", "CellEnd", "End")),
@@ -222,7 +234,7 @@ def verify_section_balance(args, work):
         tolerance = 0.51 if suffix.endswith("-table") else 0.5
         if suffix == "nested-table":
             tolerance = 2.51
-        repeated_header = suffix in ("split-table", "merged-table", "nested-table")
+        repeated_header = suffix in ("split-table", "merged-table", "nested-table", "continued-table")
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
             work / f"{source.stem}.pdf",
