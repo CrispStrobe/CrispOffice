@@ -3583,6 +3583,13 @@ abstract final class OfficePdfExport {
           stored % 16 == 0 &&
           sheet.hasImportedAutomaticRowHeight(row) &&
           sourceRow.nativeBaselineDescentPx != null;
+      // The 16-point cache includes a screen allowance even when a
+      // centered label has wrapping enabled and fits on one print line.
+      final refitSingleLineCache =
+          setup?.importedWithoutPageSetup == false &&
+          stored == 16 &&
+          sheet.hasImportedAutomaticRowHeight(row) &&
+          sourceRow.nativeBaselineDescentPx != null;
       var tallest = 0;
       var wrapsOnlyTextFormatNumbers = true;
       for (final cell in sourceRow.cells.values) {
@@ -3698,7 +3705,10 @@ abstract final class OfficePdfExport {
           continue;
         }
         if (alignment == SmlVAlign.center) {
-          if (lines == 1 && !reflowWholeLineCache) continue;
+          if (lines == 1 && !reflowWholeLineCache) {
+            if (refitSingleLineCache) tallest = math.max(tallest, 1);
+            continue;
+          }
           // A cached plain Calibri paragraph with authored line breaks uses
           // the same print row pitch when its text is vertically centered.
           if (!sheet.hasImportedAutomaticRowHeight(row) ||

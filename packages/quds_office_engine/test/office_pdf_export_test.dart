@@ -7748,6 +7748,66 @@ void main() {
       },
     );
 
+    test('fits a centered single line to the Calibri print row pitch', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(
+              name: 'Print rows',
+              sheetId: 1,
+              pageSetup: SmlPageSetup(paperSize: 9),
+            )
+            ..hasImportedWorksheetView = true
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+            ..printArea = SmlRange.parse('A1:B4')
+            ..setColumnWidth(0, 100)
+            ..setColumnWidth(1, 150);
+      for (final (row, label, automatic) in [
+        (0, 'One line', true),
+        (1, 'Two\nlines', true),
+        (2, 'Manual', false),
+      ]) {
+        sheet.row(row).nativeBaselineDescentPx = .2;
+        sheet.importRowHeight(
+          row,
+          SmlWorksheet.rowHeightFromExcel(16),
+          automatic: automatic,
+        );
+        sheet.cell(SmlCellRef(1, row))
+          ..value = label
+          ..styleIndex = 1
+          ..wrapText = true;
+      }
+      for (var row = 0; row < 4; row++) {
+        sheet.cell(SmlCellRef(0, row))
+          ..value = 'X'
+          ..styleIndex = 2;
+      }
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      final marks = PdfFile.open(
+        OfficePrint.workbook(book, font: printFont),
+      ).displayList(0).runs.where((run) => run.text == 'X').toList();
+      expect(marks, hasLength(4));
+      expect(marks[1].y - marks[0].y, closeTo(15, .01));
+      expect(marks[2].y - marks[1].y, greaterThan(16));
+      expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(16));
+    });
+
     test('Arial print headings preserve the native pitch around merges', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
