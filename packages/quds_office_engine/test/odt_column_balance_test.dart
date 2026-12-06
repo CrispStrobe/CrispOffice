@@ -1683,6 +1683,180 @@ void main() {
     },
   );
 
+  for (final prefix in ['Intro', 'Intro 🍀']) {
+    test(
+      'a middle inline column break preserves source offsets after $prefix',
+      () async {
+        final source = _p(prefix)
+          ..properties.keepTogether = true
+          ..properties.indent = const WmlIndent(firstLine: 10)
+          ..inlines.addAll([
+            WmlBreak(WmlBreakType.column),
+            WmlRun(text: 'Body1')..properties.color = '225588',
+          ]);
+        final doc = WmlDocument(
+          sections: [
+            _section(
+                [
+                  source,
+                  for (var index = 2; index <= 8; index++) _p('Body$index'),
+                ],
+                continuous: false,
+                balance: true,
+              )
+              ..pageSize = const WmlPageSize(width: 490, height: 228)
+              ..columnCount = 3,
+            _section([_p('After')])
+              ..pageSize = const WmlPageSize(width: 490, height: 228),
+          ],
+        );
+        final engine = WordLayoutEngine(font: null);
+        final original = engine.layout(doc).pages.single;
+        final reopened = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(doc),
+        );
+        expect(
+          _linePositions(engine.layout(reopened).pages.single),
+          _linePositions(original),
+        );
+        expect(original.lines.map((line) => (line.text, line.x)), [
+          (prefix, 40.0),
+          for (var index = 1; index <= 8; index++)
+            ('Body$index', index <= 4 ? 180.0 : 330.0),
+          ('After', 30.0),
+        ]);
+        final continuation = original.lines[1];
+        expect(continuation.isParagraphStart, isFalse);
+        expect(continuation.sourceParagraph, same(source));
+        expect(continuation.glyphs.first.glyph.logicalIndex, prefix.length);
+        expect(
+          continuation.glyphs.map((glyph) => glyph.color),
+          everyElement('225588'),
+        );
+        if (prefix == 'Intro') _writeFixture('middle-inline-column', doc);
+      },
+    );
+  }
+
+  test(
+    'repeated and trailing column breaks preserve empty fragments and caret offsets',
+    () async {
+      final source = _p('Left')
+        ..inlines.addAll([
+          WmlBreak(WmlBreakType.column),
+          WmlBreak(WmlBreakType.column),
+          WmlRun(text: 'Right'),
+          WmlBreak(WmlBreakType.column),
+        ]);
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [source, for (var index = 1; index <= 7; index++) _p('Body$index')],
+            continuous: false,
+            balance: true,
+          ),
+        ],
+      );
+      final engine = WordLayoutEngine(font: null);
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      final pages = engine.layout(doc).pages;
+      expect(pages, hasLength(2));
+      expect(pages.first.lines.map((line) => (line.text, line.x)), [
+        ('Left', 30.0),
+        ('', 250.0),
+      ]);
+      expect(pages.first.lines.last.emptyCaretOffset, 'Left'.length);
+      expect(pages.last.lines.map((line) => (line.text, line.x)), [
+        ('Right', 30.0),
+        ('', 250.0),
+        for (var index = 1; index <= 7; index++) ('Body$index', 250.0),
+      ]);
+      expect(pages.last.lines[1].emptyCaretOffset, 'LeftRight'.length);
+      expect(pages.last.lines[1].sourceParagraph, same(source));
+      expect(
+        engine.layout(reopened).pages.map(_linePositions),
+        pages.map(_linePositions),
+      );
+      _writeFixture('repeated-inline-column', doc);
+    },
+  );
+
+  test(
+    'a trailing column break can open a balanced page with an editable mark',
+    () {
+      final source = _p('Before')..inlines.add(WmlBreak(WmlBreakType.column));
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [
+              for (var index = 0; index < 11; index++) _p('Intro$index'),
+              source,
+              for (var index = 1; index <= 7; index++) _p('Body$index'),
+            ],
+            continuous: false,
+            balance: true,
+          ),
+        ],
+      );
+      final pages = WordLayoutEngine(font: null).layout(doc).pages;
+      expect(pages, hasLength(2));
+      expect(pages.last.lines.map((line) => (line.text, line.x)), [
+        ('', 30.0),
+        for (var index = 1; index <= 7; index++)
+          ('Body$index', index <= 3 ? 30.0 : 250.0),
+      ]);
+      expect(pages.last.lines.first.emptyCaretOffset, 'Before'.length);
+      expect(pages.last.lines.first.sourceParagraph, same(source));
+    },
+  );
+
+  test(
+    'inline page and column breaks follow source order after a page continuation',
+    () {
+      final source = _p('Intro')
+        ..inlines.addAll([
+          WmlBreak(WmlBreakType.page),
+          WmlRun(text: 'Before'),
+          WmlBreak(WmlBreakType.column),
+          WmlRun(text: 'After'),
+        ]);
+      final doc = WmlDocument(
+        sections: [
+          _section(
+              [
+                source,
+                for (var index = 1; index <= 7; index++) _p('Body$index'),
+              ],
+              continuous: false,
+              balance: true,
+            )
+            ..pageSize = const WmlPageSize(width: 490, height: 228)
+            ..columnCount = 3,
+        ],
+      );
+      final pages = WordLayoutEngine(font: null).layout(doc).pages;
+      expect(pages, hasLength(2));
+      expect(pages.first.lines.single.text, 'Intro');
+      expect(pages.last.lines.map((line) => (line.text, line.x)), [
+        ('Before', 30.0),
+        ('After', 180.0),
+        for (var index = 1; index <= 7; index++)
+          ('Body$index', index <= 3 ? 180.0 : 330.0),
+      ]);
+      final fragments = pages.last.lines.take(2);
+      expect(
+        fragments.map((line) => line.sourceParagraph),
+        everyElement(same(source)),
+      );
+      expect(fragments.map((line) => line.glyphs.first.glyph.logicalIndex), [
+        5,
+        11,
+      ]);
+    },
+  );
+
   test('an authored column break takes precedence over keep with next', () {
     final heading = _p('First')..properties.keepWithNext = true;
     final manual = _p('Manual')..properties.columnBreakBefore = true;
