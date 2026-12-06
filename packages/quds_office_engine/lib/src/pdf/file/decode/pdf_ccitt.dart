@@ -6,8 +6,8 @@ import '../cos/pdf_open_error.dart';
 /// ISO 32000-1 §7.4.6 /CCITTFaxDecode: T.4 one- and two-dimensional
 /// Group 3 and T.6 Group 4. The engine uses expanded 8-bit gray samples.
 abstract final class PdfCcitt {
-  static const int _maxPixels = 16 * 1024 * 1024;
-  static const int _maxDimension = 8192;
+  static const int _maxPixels = 256 * 1024 * 1024;
+  static const int _maxDimension = 32768;
 
   static Uint8List decode(
     Uint8List data,
@@ -58,7 +58,11 @@ abstract final class PdfCcitt {
         _invalid();
       }
       ref = oneDimensional
-          ? _g3(bits, columns)
+          ? _g3(
+              bits,
+              columns,
+              allowShortRow: k == 0 && rows > 0 && !endOfLine && !byteAlign,
+            )
           : _g4(bits, columns, ref);
       out.add(_row(columns, ref, blackIs1));
       decodedRows++;
@@ -108,11 +112,23 @@ abstract final class PdfCcitt {
     return true;
   }
 
-  static List<int> _g3(_BitIn bits, int columns) {
+  static List<int> _g3(
+    _BitIn bits,
+    int columns, {
+    required bool allowShortRow,
+  }) {
     final List<int> changes = <int>[];
     var a0 = 0;
     var white = true;
     while (a0 < columns) {
+      // Some legacy Group 3 scans terminate a partial row with an EOL.
+      // Require that marker at a run boundary and leave it for the next row.
+      if (allowShortRow && a0 > 0 && bits.atEol) {
+        if (!white) {
+          changes.removeLast();
+        }
+        break;
+      }
       final int run = _run(bits, white, columns - a0);
       // A black-leading line begins with a zero-length white run.
       if (run == 0 && !(a0 == 0 && white && changes.isEmpty)) {
@@ -296,6 +312,15 @@ class _BitIn {
     }
     position = start;
     return false;
+  }
+
+  bool get atEol {
+    final prefix = peek(12);
+    if (prefix < 0 || prefix > 1) return false;
+    final start = position;
+    final found = takeEol();
+    position = start;
+    return found;
   }
 
   void align() {
