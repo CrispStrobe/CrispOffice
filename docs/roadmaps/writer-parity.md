@@ -523,7 +523,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   follow their anchors between columns. Tests cover a picture at the start
   of the final page and a paragraph continuing from wrapped text on the
   previous page. PDF raster checks confirm picture bounds and text placement.
-  Floating picture anchors and wrap still need ODT round-trip support.
+  Editable ODT now preserves embedded PNG and JPEG pictures with dedicated
+  body anchors, their offsets and alt text. It round-trips square wrapping
+  on either side or both sides, top-and-bottom wrapping, and page-relative
+  foreground and background placement. LibreOffice resaves both balanced
+  wrap fixtures with the same column breaks. Body lines below the
+  top-and-bottom picture differ vertically by about 9 pt because CrispOffice
+  adds a trailing gap. Contours, anchors sharing a paragraph with authored
+  text, and exact vertical spacing across applications remain open.
+  [ODF frame wrapping](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#attribute-style_wrap)
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that

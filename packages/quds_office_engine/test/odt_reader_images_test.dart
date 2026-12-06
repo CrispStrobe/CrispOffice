@@ -91,6 +91,115 @@ List<WmlRun> _pictures(WmlDocument document) => [
 ];
 
 void main() {
+  for (final (mode, side) in [
+    for (final side in PictureWrapSide.values) (PictureWrap.square, side),
+    (PictureWrap.topAndBottom, PictureWrapSide.bothSides),
+    (PictureWrap.behind, PictureWrapSide.bothSides),
+    (PictureWrap.inFront, PictureWrapSide.bothSides),
+  ]) {
+    test(
+      'floating ${mode.name} ${side.name} round trips with an editable anchor',
+      () async {
+        final visual = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 48,
+          height: 36,
+          offsetX: 16,
+          offsetY: -3,
+          title: 'The picture',
+          imageBytes: _jpeg,
+          picture: PictureAdjust(
+            wrap: mode,
+            wrapSide: side,
+            wrapDistT: 2,
+            wrapDistB: 3,
+            wrapDistL: 4,
+            wrapDistR: 5,
+            altTitle: 'Title',
+            altDescription: 'Description',
+          ),
+        );
+        final source = WmlDocument(
+          sections: [
+            WmlSection(
+              blocks: [
+                WmlParagraph(inlines: [WmlRun(text: 'Before')]),
+                WmlVisual(visual: visual),
+                WmlParagraph(inlines: [WmlRun(text: 'After')]),
+              ],
+            ),
+          ],
+        );
+        final result = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(source),
+        );
+        final blocks = result.sections.single.blocks;
+        expect(blocks, hasLength(3));
+        expect((blocks.first as WmlParagraph).text, 'Before');
+        expect((blocks.last as WmlParagraph).text, 'After');
+        final picture = (blocks[1] as WmlVisual).visual;
+        expect(picture.imageBytes, orderedEquals(_jpeg));
+        expect(
+          (picture.width, picture.height, picture.offsetX, picture.offsetY),
+          (48, 36, 16, -3),
+        );
+        expect(
+          (
+            picture.title,
+            picture.picture.altTitle,
+            picture.picture.altDescription,
+          ),
+          ('The picture', 'Title', 'Description'),
+        );
+        expect((picture.picture.wrap, picture.picture.wrapSide), (mode, side));
+        if (mode == PictureWrap.square || mode == PictureWrap.topAndBottom) {
+          expect(
+            [
+              picture.picture.wrapDistT,
+              picture.picture.wrapDistB,
+              picture.picture.wrapDistL,
+              picture.picture.wrapDistR,
+            ],
+            [2, 3, 4, 5],
+          );
+        }
+      },
+    );
+  }
+
+  for (final (label, hostText, position, contour, offset) in [
+    ('authored host text', 'Do not drop', 'paragraph', '', '0pt'),
+    ('column-relative mismatch', '', 'page-content', '', '0pt'),
+    ('contour wrapping', '', 'paragraph', ' style:wrap-contour="true"', '0pt'),
+    ('oversized offset', '', 'paragraph', '', '80in'),
+  ]) {
+    test('rejects a floating picture with $label', () async {
+      const fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
+      final frame = _image(
+        anchor: 'paragraph',
+        frameAttributes: 'draw:style-name="Float" svg:x="$offset" svg:y="0pt"',
+      );
+      final bytes = _odt(
+        '<text:p text:style-name="Anchor">$hostText$frame</text:p>',
+        styles:
+            '<style:style style:name="Anchor" style:family="paragraph">'
+            '<style:paragraph-properties xmlns:fo="$fo" fo:line-height="1pt" '
+            'fo:margin-top="0pt" fo:margin-bottom="0pt"/>'
+            '<style:text-properties xmlns:fo="$fo" fo:font-size="1pt"/>'
+            '</style:style>'
+            '<style:style style:name="Float" style:family="graphic">'
+            '<style:graphic-properties style:horizontal-pos="from-left" '
+            'style:horizontal-rel="$position" style:vertical-pos="from-top" '
+            'style:vertical-rel="paragraph" style:wrap="parallel"$contour/>'
+            '</style:style>',
+      );
+      await expectLater(
+        OdtDocumentReader.readBytes(bytes),
+        throwsA(anyOf(isA<UnsupportedError>(), isA<FormatException>())),
+      );
+    });
+  }
+
   test(
     'raw inline picture preserves bytes, extents, object name, alt and hyperlink',
     () async {

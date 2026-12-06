@@ -491,6 +491,37 @@ def verify_balanced_pictures(args):
         print(f"CrispOffice PDF preserves the {wrap} picture anchor and balanced text.", flush=True)
 
 
+def verify_exported_floating_pictures(args, work):
+    for wrap, left_count in (("square", 4), ("topAndBottom", 3)):
+        stem = f"{args.prefix}-floating-picture-{wrap}"
+        source = Path(f"{stem}.odt").resolve(strict=True)
+        convert(args.soffice, work, source)
+        positions = []
+        for pdf in (Path(f"{stem}-crisp.pdf"), work / f"{source.stem}.pdf"):
+            markup = subprocess.check_output(
+                [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+            )
+            page, = ElementTree.fromstring(markup).findall(".//{*}page")
+            words = page.findall(".//{*}word")
+            assert sorted(word.text for word in words) == [
+                f"Body{i}" for i in range(1, 9)
+            ], pdf
+            positions.append({
+                word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+                for word in words
+            })
+        for i in range(1, 9):
+            word = f"Body{i}"
+            x, y = positions[0][word]
+            native_x, native_y = positions[1][word]
+            assert (native_x < 200) == (i <= left_count), (wrap, word, native_x)
+            assert abs(x - native_x) <= 0.3, (wrap, word, x, native_x)
+            # Writer's top-and-bottom flow has a built-in trailing gap.
+            vertical_tolerance = 9.1 if wrap == "topAndBottom" and i <= left_count else 1.1
+            assert abs(y - native_y) <= vertical_tolerance, (wrap, word, y, native_y)
+        print(f"LibreOffice keeps the {wrap} ODT picture's column breaks.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -515,6 +546,7 @@ def main():
             verify_balanced_footnotes(args, work)
             verify_balanced_frames(args, work)
             verify_balanced_pictures(args)
+            verify_exported_floating_pictures(args, work)
             return
         source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)

@@ -741,14 +741,35 @@ abstract final class OdtDocumentWriter {
           sectionStart?.consumed = true;
         }
       case WmlVisual():
+        final visual = block.visual;
+        final canFloat =
+            pageFlow &&
+            visual.isPicture &&
+            visual.imageBytes?.isNotEmpty == true &&
+            visual.offsetX.isFinite &&
+            visual.offsetX.abs() <= 4000 &&
+            visual.offsetY.isFinite &&
+            visual.offsetY.abs() <= 4000;
+        final floatingStyle = canFloat
+            ? layout.floatingPictureStyle(visual.picture)
+            : null;
         w.writeStartElement('p', prefix: 'text');
-        final style = _sectionParagraphStyle(
-          layout,
-          sectionStart,
-          WmlParagraphProps(),
-        );
+        final style = floatingStyle != null
+            ? layout.paragraphStyle(
+                WmlParagraphProps(),
+                sectionStart: sectionStart,
+                emptyAnchor: true,
+              )
+            : _sectionParagraphStyle(layout, sectionStart, WmlParagraphProps());
+        if (floatingStyle != null) sectionStart?.consumed = true;
         if (style != null) w.writeAttribute('text:style-name', style);
-        _writeVisual(w, block.visual, layout, inline: true);
+        _writeVisual(
+          w,
+          visual,
+          layout,
+          inline: true,
+          floatingStyle: floatingStyle,
+        );
         w.writeEndElement();
       case WmlFrame():
         // A page-relative frame needs a story anchor even after the section's
@@ -2076,12 +2097,21 @@ abstract final class OdtDocumentWriter {
     OfficeVisual visual,
     _OdtLayout layout, {
     bool inline = false,
+    String? floatingStyle,
   }) {
     final bytes = visual.imageBytes;
     if (bytes != null && bytes.isNotEmpty) {
       final path = layout.addMedia(bytes);
       w.writeStartElement('frame', prefix: 'draw');
-      w.writeAttribute('text:anchor-type', 'as-char');
+      w.writeAttribute(
+        'text:anchor-type',
+        floatingStyle == null ? 'as-char' : 'paragraph',
+      );
+      if (floatingStyle != null) {
+        w.writeAttribute('draw:style-name', floatingStyle);
+        w.writeAttribute('svg:x', '${visual.offsetX.toStringAsFixed(2)}pt');
+        w.writeAttribute('svg:y', '${visual.offsetY.toStringAsFixed(2)}pt');
+      }
       w.writeAttribute('draw:name', layout.pictureName(visual.title));
       w.writeAttribute('svg:width', '${visual.width.toStringAsFixed(2)}pt');
       w.writeAttribute('svg:height', '${visual.height.toStringAsFixed(2)}pt');
@@ -3872,6 +3902,54 @@ class _OdtLayout {
         'style:horizontal-rel="$relation" style:vertical-pos="from-top" '
         'style:vertical-rel="$relation" style:wrap="$wrap"$layer'
         '$insets/></style:style>',
+      );
+      return name;
+    });
+  }
+
+  final _floatingPictureStyles = <String, String>{};
+
+  String? floatingPictureStyle(PictureAdjust picture) {
+    final wrap = switch (picture.wrap) {
+      PictureWrap.square => switch (picture.wrapSide) {
+        PictureWrapSide.bothSides => 'parallel',
+        PictureWrapSide.left => 'left',
+        PictureWrapSide.right => 'right',
+        PictureWrapSide.largest => 'biggest',
+      },
+      PictureWrap.topAndBottom => 'none',
+      PictureWrap.behind || PictureWrap.inFront => 'run-through',
+      _ => null,
+    };
+    if (wrap == null) return null;
+    final relation = wrap == 'run-through' ? 'page' : 'paragraph';
+    final properties = StringBuffer(
+      'style:horizontal-pos="from-left" style:horizontal-rel="$relation" '
+      'style:vertical-pos="from-top" style:vertical-rel="$relation" '
+      'style:wrap="$wrap" draw:fill="none"',
+    );
+    if (wrap == 'run-through') {
+      final layer = picture.wrap == PictureWrap.behind
+          ? 'background'
+          : 'foreground';
+      properties.write(' style:run-through="$layer"');
+    } else {
+      for (final (side, value) in [
+        ('top', picture.wrapDistT),
+        ('bottom', picture.wrapDistB),
+        ('left', picture.wrapDistL),
+        ('right', picture.wrapDistR),
+      ]) {
+        final length = _paragraphDecimal(value);
+        if (length == null || value < 0 || value > 4000) return null;
+        properties.write(' fo:margin-$side="${length}pt"');
+      }
+    }
+    return _floatingPictureStyles.putIfAbsent(properties.toString(), () {
+      final name = 'FloatingPicture${_floatingPictureStyles.length + 1}';
+      _styleBuffers.add(
+        '<style:style style:name="$name" style:family="graphic">'
+        '<style:graphic-properties $properties/></style:style>',
       );
       return name;
     });

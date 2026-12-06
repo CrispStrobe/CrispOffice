@@ -509,18 +509,28 @@ final class _OdtReader {
       }
       if (node is! XmlElement) continue;
       if (isOdfParagraph(node)) {
-        final drawing = node.childElements.take(2).toList();
-        if (!inNote &&
-            tableDepth == 0 &&
-            listDepth == 0 &&
-            drawing.length == 1 &&
-            _is(drawing.single, odfDrawingNamespace, 'frame') &&
-            drawing.single.firstChild(
-                  'text-box',
-                  namespaceUri: odfDrawingNamespace,
-                ) !=
+        final children = node.childElements.take(2).toList();
+        final frame =
+            !inNote &&
+                tableDepth == 0 &&
+                listDepth == 0 &&
+                children.length == 1 &&
+                _is(children.single, odfDrawingNamespace, 'frame')
+            ? children.single
+            : null;
+        if (frame?.firstChild('text-box', namespaceUri: odfDrawingNamespace) !=
+            null) {
+          _validateDedicatedDrawingHost(node);
+          result.add(_textFrame(frame!));
+        } else if (frame != null &&
+            _attr(frame, 'anchor-type', odfTextNamespace) == 'paragraph' &&
+            frame.firstChild('image', namespaceUri: odfDrawingNamespace) !=
                 null) {
-          result.add(_textFrame(node, drawing.single));
+          _validateDedicatedDrawingHost(node);
+          final picture = images.read(frame, floating: true);
+          _recordFrameOrder(frame);
+          _recordImagePaths(frame);
+          result.add(WmlVisual(visual: picture));
         } else {
           result.add(_paragraph(node, inNote: inNote, inTable: tableDepth > 0));
         }
@@ -614,7 +624,7 @@ final class _OdtReader {
     return result;
   }
 
-  WmlFrame _textFrame(XmlElement host, XmlElement frame) {
+  void _validateDedicatedDrawingHost(XmlElement host) {
     if (host.localName != 'p') _unsupported(host);
     _attributes(host, {
       odfTextNamespace: {'style-name'},
@@ -642,7 +652,9 @@ final class _OdtReader {
         styles.paragraphRunProperties(hostStyle).fontSizeHalfPoints != 2) {
       _unsupported(host);
     }
+  }
 
+  WmlFrame _textFrame(XmlElement frame) {
     _attributes(frame, {
       odfTextNamespace: {'anchor-type'},
       odfDrawingNamespace: {'name', 'style-name', 'fill-color', 'z-index'},
@@ -655,16 +667,7 @@ final class _OdtReader {
         !_is(children.single, odfDrawingNamespace, 'text-box')) {
       _unsupported(frame);
     }
-    final order = _attr(frame, 'z-index', odfDrawingNamespace);
-    if (order != null) {
-      final index = int.tryParse(order);
-      if (index == null ||
-          index < 0 ||
-          (_lastFrameOrder != null && index <= _lastFrameOrder!)) {
-        _unsupported(frame);
-      }
-      _lastFrameOrder = index;
-    }
+    _recordFrameOrder(frame);
 
     double dimension(String name, {bool offset = false}) {
       final value = _attr(frame, name, _svg);
@@ -720,6 +723,29 @@ final class _OdtReader {
       fillColor: fill?.substring(1).toUpperCase() ?? graphic.fill,
       blocks: blocks,
     );
+  }
+
+  void _recordFrameOrder(XmlElement frame) {
+    final order = _attr(frame, 'z-index', odfDrawingNamespace);
+    if (order != null) {
+      final index = int.tryParse(order);
+      if (index == null ||
+          index < 0 ||
+          (_lastFrameOrder != null && index <= _lastFrameOrder!)) {
+        _unsupported(frame);
+      }
+      _lastFrameOrder = index;
+    }
+  }
+
+  void _recordImagePaths(XmlElement frame) {
+    final path = paths[frame]!;
+    final image = frame
+        .childrenNamed('image', namespaceUri: odfDrawingNamespace)
+        .single;
+    _drawingPaths.add(path);
+    _drawingPaths.add(paths[image]!);
+    if (!_inCoveredCell) drawingOrders.add(sourceOrder[path]!);
   }
 
   WmlParagraph _paragraph(
@@ -786,13 +812,7 @@ final class _OdtReader {
       if (node is! XmlElement) continue;
       if (_is(node, odfDrawingNamespace, 'frame')) {
         final visual = images.read(node);
-        final path = paths[node]!;
-        _drawingPaths.add(path);
-        final image = node
-            .childrenNamed('image', namespaceUri: odfDrawingNamespace)
-            .single;
-        _drawingPaths.add(paths[image]!);
-        if (!_inCoveredCell) drawingOrders.add(sourceOrder[path]!);
+        _recordImagePaths(node);
         buffer.picture(
           WmlRun(
             text: '\uFFFC',
