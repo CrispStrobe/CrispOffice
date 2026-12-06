@@ -194,8 +194,9 @@ void main() {
       final bytes = OdtDocumentWriter.writeBytes(doc);
       final prefix =
           Platform.environment['CRISP_WRITER_CONCAVE_PICTURE_FIXTURE'];
-      if (prefix != null)
+      if (prefix != null) {
         File('$prefix-${wrap.name}.odt').writeAsBytesSync(bytes);
+      }
       final native =
           Platform.environment['CRISP_WRITER_NATIVE_CONCAVE_PICTURE'];
       final documents = [
