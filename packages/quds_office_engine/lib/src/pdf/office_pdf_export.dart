@@ -3037,31 +3037,41 @@ abstract final class OfficePdfExport {
           printTitles != null &&
           row >= printTitles.minRow &&
           row <= printTitles.maxRow;
+      final compactArialWrapRow =
+          refitCompactArialTextRows &&
+          sourceRow?.nativeBaselineDescentPx != null &&
+          largestPopulatedFont == 10 &&
+          stored < 14;
       final refitTopAlignedArial =
           !fittedTitle &&
           !hasThickBorder &&
           (largestBlank?.fontSize ?? 0) <= largestPopulatedFont &&
-          cells.values.every(
-            (cell) =>
-                !cell.hasContent ||
-                (cell.fontSize == largestPopulatedFont &&
-                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
-                        'arial' &&
-                    book.styles?.verticalAlignAt(cell.styleIndex) ==
-                        SmlVAlign.top &&
-                    cell.richString == null &&
-                    cell.ref.col >= minCol &&
-                    cell.ref.col <= maxCol &&
-                    !sheet.isColumnHidden(cell.ref.col) &&
-                    sheet.mergeAtRef(cell.ref) == null),
-          );
-      final compactArialInset =
-          refitCompactArialTextRows &&
-              sourceRow?.nativeBaselineDescentPx != null &&
-              largestPopulatedFont == 10 &&
-              stored < 14
-          ? 1
-          : 2;
+          cells.values.every((cell) {
+            if (!cell.hasContent) return true;
+            final rich = cell.richString;
+            final col = cell.ref.col;
+            final printed =
+                col >= minCol && col <= maxCol && !sheet.isColumnHidden(col);
+            return cell.fontSize == largestPopulatedFont &&
+                book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                    'arial' &&
+                book.styles?.verticalAlignAt(cell.styleIndex) ==
+                    SmlVAlign.top &&
+                (rich == null ||
+                    compactArialWrapRow &&
+                        rich.runs.every(
+                          (run) =>
+                              (run.size == null || run.size == 10) &&
+                              (run.family ?? 'Arial').toLowerCase() ==
+                                  'arial' &&
+                              run.verticalPosition ==
+                                  SmlRunVerticalPosition.baseline,
+                        )) &&
+                (printed ||
+                    compactArialWrapRow && !wraps(cell, cell.asString)) &&
+                sheet.mergeAtRef(cell.ref) == null;
+          });
+      final compactArialInset = compactArialWrapRow ? 1 : 2;
       final cappedCalibri = stored >= 409.5;
       final uniformCalibri =
           nativeCalibriCache &&
@@ -6424,8 +6434,14 @@ abstract final class OfficePdfExport {
               final leadingNumberFill =
                   authoredRows &&
                   !rtl &&
-                  stored.horizontalAlign == SmlHAlign.left &&
                   shown.number != null &&
+                  (stored.horizontalAlign == SmlHAlign.left ||
+                      refitCompactArialTextRows &&
+                          stored.horizontalAlign == SmlHAlign.general &&
+                          cellWrap &&
+                          shown.number == 0 &&
+                          book.styles?.zeroDigitSpacingAt(stored.styleIndex) !=
+                              null) &&
                   (book.styles?.hasLeadingNumberSpaceFill(
                             shown.number!,
                             stored.styleIndex,
@@ -7869,6 +7885,21 @@ abstract final class OfficePdfExport {
                       mixedArial &&
                       textVertical == SmlVAlign.top &&
                       align == _TextAlign.right;
+                  final fittedTopMixedArial =
+                      refitCompactArialTextRows &&
+                      native &&
+                      wrap &&
+                      textVertical == SmlVAlign.top &&
+                      (align == _TextAlign.auto || align == _TextAlign.left) &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r) &&
+                      rich.isNotEmpty &&
+                      rich.every(
+                        (run) =>
+                            run.family?.toLowerCase() == 'arial' &&
+                            run.baselineOffset == 0,
+                      ) &&
+                      rich.any((run) => run.size != rich.first.size);
                   final inheritedArialCenter =
                       nativeArialColumnGrid &&
                       wrap &&
@@ -8248,8 +8279,15 @@ abstract final class OfficePdfExport {
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
                     firstLineInset: wrappedFormatInset,
+                    // The fixed mixed-size Arial box reserves two more
+                    // printer points at the trailing edge for line breaking.
                     lineBreakWidth: centeredFractionalCalibriWrap
                         ? math.max(1.0, textSpan * 23 / 24 - 5)
+                        : fittedTopMixedArial
+                        ? math.max(
+                            1.0,
+                            textSpan - leftInset - rightInset - 2 * scale,
+                          )
                         : refittedWholeLineWrap ||
                               legacyArialWrap ||
                               nativeArial11Wrap ||
@@ -8355,7 +8393,9 @@ abstract final class OfficePdfExport {
                         ? (spanH / 14).ceil()
                         : null,
                     centeredMixedWorksheetMetrics: centeredMixedArial,
-                    topMixedWorksheetMetrics: topMixedArial,
+                    topMixedWorksheetMetrics:
+                        topMixedArial || fittedTopMixedArial,
+                    mixedWorksheetTop: fittedTopMixedArial ? y : null,
                     snapBitmapX: fittedTopLabel,
                     richRuns: plainUnderline
                         ? [plainLabelRun(stored, shown.text, size, color)]
@@ -11548,6 +11588,7 @@ class _PageSink {
     int? maxWrappedLines,
     bool centeredMixedWorksheetMetrics = false,
     bool topMixedWorksheetMetrics = false,
+    double? mixedWorksheetTop,
     bool snapBitmapX = false,
     double? nativeScale,
     List<_SheetLabelRun> richRuns = const [],
@@ -11739,7 +11780,9 @@ class _PageSink {
         final BrokenLine line = lines[i];
         if (mixedBaselines != null) cy = y + mixedBaselines[i];
         if (topBaselines != null) {
-          cy = firstBaseline + topBaselines[i] - topBaselines.first;
+          cy =
+              (mixedWorksheetTop ?? firstBaseline - topBaselines.first) +
+              topBaselines[i];
         }
         if (line.glyphs.isEmpty) {
           cy += advance;

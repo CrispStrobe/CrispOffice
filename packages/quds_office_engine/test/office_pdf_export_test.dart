@@ -1486,18 +1486,29 @@ void main() {
   });
 
   test(
-    'fitted compact Arial grids refit wrapped text without cached heights',
+    'fitted compact Arial grids refit rich text and align accounting zeros',
     () {
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
       final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="1">
+    <numFmt numFmtId="164" formatCode="0;0;_-* &quot;-&quot;??&quot; €&quot;_-"/>
+  </numFmts>
   <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf fontId="0" xfId="0" applyAlignment="1">
       <alignment vertical="top" wrapText="1"/>
     </xf>
     <xf fontId="0" xfId="0" applyAlignment="1">
       <alignment vertical="center" wrapText="1"/>
+    </xf>
+    <xf fontId="0" xfId="0" numFmtId="164" applyAlignment="1" applyNumberFormat="1">
+      <alignment vertical="top" wrapText="1"/>
     </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
@@ -1514,9 +1525,6 @@ void main() {
       sheet.cellA1('A1')
         ..value = 'First label'
         ..fontSize = 10;
-      sheet.cellA1('A2')
-        ..value = 'Second label'
-        ..fontSize = 10;
       sheet.cellA1('A3')
         ..value = 100
         ..fontSize = 10;
@@ -1524,7 +1532,17 @@ void main() {
 <sst xmlns="${OfficeNamespaces.x}"><si>
   <r><rPr><rFont val="Arial"/><sz val="10"/><b/></rPr><t>Heading&#10;</t></r>
   <r><rPr><rFont val="Arial"/><sz val="10"/></rPr><t>One&#10;Two&#10;Three</t></r>
+</si><si>
+  <r><t xml:space="preserve">Second </t></r>
+  <r><rPr><i/></rPr><t>label</t></r>
+</si><si>
+  <r><rPr><rFont val="Arial"/><sz val="14"/></rPr><t>Q&#10;</t></r>
+  <r><rPr><rFont val="Arial"/><sz val="8"/></rPr><t>WWWWWWWWWWWWWWW JX</t></r>
 </si></sst>''');
+      sheet.cellA1('A2')
+        ..value = strings[1]
+        ..sourceRichString = strings.richAt(1)
+        ..fontSize = 10;
       sheet.importRowHeight(
         3,
         SmlWorksheet.rowHeightFromExcel(52.3),
@@ -1535,13 +1553,31 @@ void main() {
         ..sourceRichString = strings.richAt(0)
         ..styleIndex = 1
         ..fontSize = 10;
+      sheet.setRowHeight(4, SmlWorksheet.rowHeightFromExcel(45));
+      sheet.cellA1('A5')
+        ..value = strings[2]
+        ..sourceRichString = strings.richAt(2)
+        ..fontSize = 14;
+      sheet.cellA1('A6')
+        ..value = 0
+        ..styleIndex = 2
+        ..fontSize = 10;
       for (final row in sheet.rows.values) {
         row.nativeBaselineDescentPx = .25;
       }
       final workbook = SmlWorkbook(sheets: [sheet], styles: styles);
-      final pdf = PdfFile.open(OfficePrint.workbook(workbook, font: font));
-      final rows = pdf.displayList(0).ops.whereType<PdfStrokePath>().toList();
-      expect(rows, hasLength(4));
+      final pdf = PdfFile.open(
+        OfficePrint.workbook(
+          workbook,
+          fonts: OfficeFontSet(
+            primary: face,
+            faces: [OfficeFontFace(font: face, family: 'Arial')],
+          ),
+        ),
+      );
+      final ops = pdf.displayList(0).ops;
+      final rows = ops.whereType<PdfStrokePath>().toList();
+      expect(rows, hasLength(6));
       double height(PdfStrokePath path) {
         final ys = path.points
             .where((point) => point.kind != PdfPathKind.close)
@@ -1554,7 +1590,36 @@ void main() {
         closeTo(14, .001),
         closeTo(13, .001),
         closeTo(57, .001),
+        closeTo(45, .001),
+        closeTo(13, .001),
       ]);
+
+      PdfDrawText mark(String token) =>
+          ops.whereType<PdfDrawText>().firstWhere((mark) => mark.text == token);
+      double baseline(String token) => mark(token).y + mark(token).size;
+      final bigAscent = face.unitsToPoints(face.ascender, 14).ceil();
+      final bigDescent = face.unitsToPoints(-face.descender, 14).ceil();
+      final smallAscent = face.unitsToPoints(face.ascender, 8).ceil();
+      final smallDescent = face.unitsToPoints(-face.descender, 8).ceil();
+      final smallGap = math.max(0, face.unitsToPoints(face.lineGap, 8).ceil());
+      expect(baseline('Q') - rows[4].points.first.y, closeTo(bigAscent, .001));
+      expect(
+        baseline('W') - baseline('Q'),
+        closeTo(bigDescent + smallGap + smallAscent, .001),
+      );
+      expect(
+        baseline('J') - baseline('W'),
+        closeTo(smallDescent + smallGap + smallAscent, .001),
+      );
+      final metrics = FontMetrics(font: face, fontSizePoints: 10);
+      expect(
+        mark('€').x - mark('-').x,
+        closeTo(
+          metrics.characterWidth(0x2d).round() +
+              3 * metrics.characterWidth(0x20).round(),
+          .001,
+        ),
+      );
     },
   );
 
