@@ -450,6 +450,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   columns, a second trial can use the preceding row or merge-group boundary
   if the tallest column stays the same height. This matches the earlier
   break LibreOffice chooses in the tied fixture.
+- A carried-over row that spans the final page's columns can rebalance
+  from its saved cell offsets. Each trial reuses the shaped cell content
+  and can cut only between complete lines. Repeated headers and cell
+  shading stay with the row, and staggered text in adjacent cells retains
+  its source offsets. Two LibreOffice fixtures match page and column
+  breaks. Text positions match within 1.01 pt without a repeated header
+  and 1.51 pt with a header. At the tighter 228 pt page height, LibreOffice
+  fits one fewer line per column in these tables.
 - Paragraph-start page and column breaks are honored during final-page
   balancing. A break that already opened a page is applied once, and a
   continuation can reflow without replaying the break from its original
@@ -471,8 +479,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   break-before paragraph. A moved paragraph mark remains a blank paragraph
   after the break. Live LibreOffice comparisons cover leading, middle and
   trailing breaks and the moved mark.
-- Balancing carried-over row fragments, continuations inside vertical
-  merges, footnotes and wrapped objects remains open. Hard breaks in
+- Balancing continuations inside vertical merges and sections with
+  footnotes or wrapped objects remains open. Hard breaks in
   auxiliary stories and across editable Zotero field ranges remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.

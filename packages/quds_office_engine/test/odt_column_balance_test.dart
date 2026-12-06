@@ -1088,7 +1088,7 @@ void main() {
     (24, 'a completed row fragment leaves following text available to balance'),
     (
       36,
-      'a row fragment spanning both final columns keeps its original breaks',
+      'a row fragment spanning both final columns rebalances its remaining lines',
     ),
   ]) {
     test(description, () {
@@ -1114,7 +1114,8 @@ void main() {
       );
       final doc = WmlDocument(
         sections: [
-          _section([table, _p('After')], continuous: false, balance: true),
+          _section([table, _p('After')], continuous: false, balance: true)
+            ..pageSize = const WmlPageSize(width: 480, height: 232),
         ],
       );
       final balanced = WordLayoutEngine(font: null).layout(doc);
@@ -1134,13 +1135,173 @@ void main() {
           _linePositions(sequential.pages.first),
         );
       } else {
+        expect(balanced.pages.last.lines.map((line) => (line.text, line.x)), [
+          for (var index = 20; index < 36; index++)
+            ('Line$index', index < 29 ? 30.0 : 250.0),
+          ('After', 250.0),
+        ]);
         expect(
-          wordLayoutFingerprint(balanced),
-          wordLayoutFingerprint(sequential),
+          _linePositions(balanced.pages.first),
+          _linePositions(sequential.pages.first),
         );
+        doc.sections.single.balanceColumns = true;
+        _writeFixture('spanning-row-fragment-table', doc);
       }
     });
   }
+
+  test(
+    'rebalances a split row across repeated headers after ODT reopen',
+    () async {
+      final row = _p(List.generate(34, (index) => 'Line$index').join('\n'));
+      (row.inlines.single as WmlRun).properties.color = '225588';
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [
+              WmlTable(
+                grid: [110],
+                properties: WmlTableProps(cellMargin: 0),
+                rows: [
+                  WmlTableRow(
+                    repeatHeader: true,
+                    cells: [
+                      WmlTableCell(blocks: [_p('Header')]),
+                    ],
+                  ),
+                  WmlTableRow(
+                    cells: [
+                      WmlTableCell(fillColor: 'D9E8FA', blocks: [row]),
+                    ],
+                  ),
+                ],
+              ),
+              _p('After'),
+            ],
+            continuous: false,
+            balance: true,
+          )..pageSize = const WmlPageSize(width: 480, height: 232),
+        ],
+      );
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      final table = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      final rowSource =
+          table.rows.last.cells.single.blocks.single as WmlParagraph;
+      final engine = WordLayoutEngine(font: null);
+      final pages = engine.layout(reopened).pages;
+      expect(pages, hasLength(2));
+      final last = pages.last;
+      expect(
+        last.lines.map((line) => (line.text, line.x, line.paragraphIndex)),
+        [
+          ('Header', 30.0, 0),
+          for (var index = 18; index < 27; index++) ('Line$index', 30.0, 1),
+          ('Header', 250.0, 0),
+          for (var index = 27; index < 34; index++) ('Line$index', 250.0, 1),
+          ('After', 250.0, 2),
+        ],
+      );
+      final sourceLines = last.lines.where((line) => line.paragraphIndex == 1);
+      expect(
+        sourceLines.map((line) => line.sourceParagraph),
+        everyElement(same(rowSource)),
+      );
+      expect(
+        sourceLines.map((line) => line.isParagraphStart),
+        everyElement(isFalse),
+      );
+      for (final (index, line) in sourceLines.indexed) {
+        expect(
+          line.glyphs.first.glyph.logicalIndex,
+          rowSource.text.indexOf('Line${index + 18}'),
+        );
+        expect(line.glyphs.first.color, '225588');
+      }
+      final rowFrames = last.frames.where(
+        (frame) => identical(frame.table, table) && frame.tableRow == 1,
+      );
+      expect(
+        rowFrames.map((frame) => (frame.x, frame.height, frame.fillColor)),
+        [(30.0, 162.0, 'D9E8FA'), (250.0, 126.0, 'D9E8FA')],
+      );
+      expect(
+        last.lines.where((line) => line.isRepeatedTableHeader),
+        hasLength(2),
+      );
+      reopened.sections.single.balanceColumns = false;
+      final sequential = engine.layout(reopened).pages;
+      expect(_linePositions(pages.first), _linePositions(sequential.first));
+      reopened.sections.single.balanceColumns = true;
+      _writeFixture('spanning-row-header-fragment-table', reopened);
+    },
+  );
+
+  test(
+    'rebalances staggered cell text without sharing the cells source offsets',
+    () {
+      final left = _p(List.generate(35, (index) => 'Left$index').join('\n'));
+      final right = _p(List.generate(35, (index) => 'Right$index').join('\n'))
+        ..properties.spacingBefore = 9;
+      final table = WmlTable(
+        grid: [80, 90],
+        properties: WmlTableProps(cellMargin: 0),
+        rows: [
+          WmlTableRow(
+            cells: [
+              WmlTableCell(blocks: [left]),
+              WmlTableCell(blocks: [right]),
+            ],
+          ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [table, _p('After')],
+            continuous: false,
+            balance: true,
+            widths: const [
+              (relativeWidth: 250, startIndent: 0, endIndent: 20),
+              (relativeWidth: 170, startIndent: 0, endIndent: 0),
+            ],
+          ),
+        ],
+      );
+      final engine = WordLayoutEngine(font: null);
+      final balanced = engine.layout(doc).pages;
+      expect(balanced, hasLength(2));
+      for (final (label, paragraph) in [('Left', left), ('Right', right)]) {
+        final lines = balanced
+            .expand((page) => page.lines)
+            .where((line) => identical(line.sourceParagraph, paragraph));
+        expect(lines.map((line) => line.text), [
+          for (var index = 0; index < 35; index++) '$label$index',
+        ]);
+        for (final line in lines) {
+          expect(
+            line.glyphs.first.glyph.logicalIndex,
+            paragraph.text.indexOf(line.text),
+          );
+        }
+      }
+      doc.sections.single.balanceColumns = false;
+      final sequential = engine.layout(doc).pages;
+      expect(_linePositions(balanced.first), _linePositions(sequential.first));
+      expect(
+        _linePositions(balanced.last),
+        isNot(_linePositions(sequential.last)),
+      );
+      double rowBottom(LaidOutPage page) => page.frames
+          .where((frame) => identical(frame.table, table))
+          .map((frame) => frame.y + frame.height)
+          .reduce((a, b) => a > b ? a : b);
+      expect(rowBottom(balanced.last), lessThan(rowBottom(sequential.last)));
+    },
+  );
 
   test('a table continued onto the final page keeps its natural break', () {
     final table = _keptTable(rows: 25);
