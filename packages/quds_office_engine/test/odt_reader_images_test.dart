@@ -487,8 +487,53 @@ void main() {
     );
   }
 
+  test('an ODT block picture retains its margin-relative offset', () async {
+    final picture = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 40,
+      height: 36,
+      offsetX: 8,
+      imageBytes: _png,
+      picture: PictureAdjust(
+        wrap: PictureWrap.topAndBottom,
+        horizontalReference: PictureHorizontalReference.margin,
+      ),
+    );
+    final source = WmlDocument(
+      sections: [
+        WmlSection(
+          margins: const WmlPageMargins(
+            left: 30,
+            right: 30,
+            top: 24,
+            bottom: 24,
+          ),
+          blocks: [
+            WmlVisual(visual: picture),
+            WmlParagraph(inlines: [WmlRun(text: 'Following')]),
+          ],
+        ),
+      ],
+    );
+    final reopened = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(source),
+    );
+    final visual = reopened.sections.single.blocks
+        .whereType<WmlVisual>()
+        .single
+        .visual;
+    expect(
+      visual.picture.horizontalReference,
+      PictureHorizontalReference.margin,
+    );
+    expect(visual.offsetX, 8);
+    final page = WordLayoutEngine(font: null).layout(reopened).pages.single;
+    expect((page.frames.single.x, page.frames.single.y), (38, 24));
+    expect(page.lines.single.text, 'Following');
+  });
+
   for (final (label, hostText, position, contour, offset) in [
-    ('column-relative mismatch', '', 'page-content', '', '0pt'),
+    ('unsupported character reference', '', 'char', '', '0pt'),
     ('contour wrapping', '', 'paragraph', ' style:wrap-contour="true"', '0pt'),
     ('oversized offset', '', 'paragraph', '', '80in'),
   ]) {

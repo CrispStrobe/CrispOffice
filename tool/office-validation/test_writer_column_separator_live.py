@@ -625,7 +625,7 @@ def verify_nested_lists(args, work):
     print("Both readers match nested list text and marker positions within 0.2 pt.", flush=True)
 
 
-def cell_picture_ink(pdf, pdftoppm):
+def picture_ink_regions(pdf, pdftoppm):
     ppm = subprocess.check_output(
         [pdftoppm, "-r", "144", "-f", "1", "-l", "1", "-singlefile", str(pdf)],
         timeout=60,
@@ -678,7 +678,7 @@ def verify_cell_pictures(args, work):
         }
         assert words.keys() == {"Owner", "text", "Neighbor", "Second"}, (pdf, words)
         positions.append(words)
-        regions = cell_picture_ink(pdf, args.pdftoppm)
+        regions = picture_ink_regions(pdf, args.pdftoppm)
         assert len(regions) == 2, (pdf, regions)
         assert words["Owner"][1] > regions[0][3] / 2 + 5, (pdf, words, regions)
         assert words["Neighbor"][1] < regions[0][1] / 2 + 5, (pdf, words, regions)
@@ -748,13 +748,35 @@ def verify_cell_picture_flow(args, work):
             crisp, native, [{"Owner", "Following", "Below", "Neighbor"}],
             args.pdftotext, tolerance=0.6,
         )
-        ink = [cell_picture_ink(pdf, args.pdftoppm) for pdf in (crisp, native)]
+        ink = [picture_ink_regions(pdf, args.pdftoppm) for pdf in (crisp, native)]
         assert all(len(regions) == 1 for regions in ink), (case, ink)
         assert all(abs(a - b) <= 2 for a, b in zip(ink[0][0], ink[1][0])), (case, ink)
         if case == "cell-flow":
             # 72 pt page margin plus the 120 pt table column.
             assert all(regions[0][2] <= 384 for regions in ink), (case, ink)
         print(f"Matched {case} cell text and picture placement.", flush=True)
+
+
+def verify_horizontal_picture_anchors(args, work):
+    for reference in ("page", "margin"):
+        stem = f"{args.prefix}-{reference}"
+        crisp = Path(f"{stem}-crisp.pdf")
+        for suffix in ("odt", "docx"):
+            folder = work / suffix
+            folder.mkdir(exist_ok=True)
+            source = Path(f"{stem}.{suffix}").resolve(strict=True)
+            convert(args.soffice, folder, source)
+            native = folder / f"{source.stem}.pdf"
+            check_column_positions(
+                crisp, native, [{"First", "Owner", "Following"}],
+                args.pdftotext, tolerance=0.2,
+            )
+            crisp_ink, = picture_ink_regions(crisp, args.pdftoppm)
+            native_ink, = picture_ink_regions(native, args.pdftoppm)
+            assert all(abs(a - b) <= 2 for a, b in zip(crisp_ink, native_ink)), (
+                reference, suffix, crisp_ink, native_ink,
+            )
+        print(f"Matched {reference}-relative picture geometry in ODT and DOCX.", flush=True)
 
 
 def main():
@@ -769,6 +791,7 @@ def main():
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
+    mode.add_argument("--horizontal-picture-anchors", action="store_true", help="check page- and margin-relative pictures in two columns")
     mode.add_argument("--cell-picture-flow", action="store_true", help="check the cell containment and First Paragraph options")
     mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
     mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
@@ -780,6 +803,9 @@ def main():
     crisp = Path(f"{args.prefix}-crisp.pdf")
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
+        if args.horizontal_picture_anchors:
+            verify_horizontal_picture_anchors(args, work)
+            return
         if args.cell_picture_flow:
             verify_cell_picture_flow(args, work)
             return

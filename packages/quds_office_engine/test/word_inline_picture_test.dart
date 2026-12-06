@@ -261,6 +261,141 @@ void main() {
     );
   }
 
+  for (final reference in PictureHorizontalReference.values) {
+    test(
+      'a DOCX ${reference.name}-relative picture follows its body paragraph',
+      () async {
+        final image = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 50,
+          height: 36,
+          offsetX: reference == PictureHorizontalReference.page ? 254 : 224,
+          imageBytes: PngBytes.rgba(
+            width: 50,
+            height: 36,
+            plot: (x, y, rgba) {
+              rgba[0] = 68;
+              rgba[1] = 175;
+              rgba[2] = 213;
+              rgba[3] = 255;
+            },
+          ),
+          picture: PictureAdjust(
+            wrap: PictureWrap.square,
+            wrapDistL: 0,
+            wrapDistR: 4,
+          ),
+        );
+        WmlParagraph paragraph(String text, {bool newColumn = false}) =>
+            WmlParagraph(
+              properties: WmlParagraphProps(
+                columnBreakBefore: newColumn,
+                lineSpacingRule: WmlLineSpacingRule.exact,
+                lineSpacing: 18,
+                spacingBefore: 0,
+                spacingAfter: 0,
+              ),
+              inlines: [WmlRun(text: text)],
+            );
+        final host = paragraph('Owner', newColumn: true);
+        host.inlines.add(
+          WmlRun(
+            text: '',
+            inlineVisual: WmlVisual(visual: image),
+          ),
+        );
+        final document = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 24,
+              ),
+              columnCount: 2,
+              columnSpace: 20,
+              balanceColumns: false,
+              blocks: [paragraph('First'), host, paragraph('Following')],
+            ),
+          ],
+        );
+        final package = WordSerializer().write(document);
+        final part = package.getPart('/word/document.xml')!;
+        final xml = part.readText();
+        expect(xml, contains('wp:positionH relativeFrom="column"'));
+        part.writeText(
+          xml.replaceFirst(
+            'wp:positionH relativeFrom="column"',
+            'wp:positionH relativeFrom="${reference.name}"',
+          ),
+        );
+        final reopened = WordDeserializer().read(package);
+        final docx = WordSerializer().writeBytes(reopened);
+        final odt = OdtDocumentWriter.writeBytes(reopened);
+        for (final source in [
+          reopened,
+          WordDeserializer().readBytes(docx),
+          await OdtDocumentReader.readBytes(odt),
+        ]) {
+          final paragraphs = source.paragraphs.toList();
+          expect(paragraphs.map((p) => p.text), [
+            'First',
+            'Owner',
+            'Following',
+          ]);
+          final picture = paragraphs[1].inlines
+              .whereType<WmlRun>()
+              .singleWhere((run) => run.paragraphAnchoredPicture != null)
+              .paragraphAnchoredPicture!
+              .visual;
+          expect(picture.picture.horizontalReference, reference);
+          expect(picture.offsetX, image.offsetX);
+          final page = WordLayoutEngine(font: null).layout(source).pages.single;
+          final box = page.frames.singleWhere(
+            (box) => box.isParagraphAnchoredPicture,
+          );
+          expect(box.visual, same(picture));
+          expect((box.x, box.y, box.width, box.height), (254, 24, 50, 36));
+          expect(page.lines.map((line) => (line.text, line.x)), [
+            ('First', 30),
+            ('Owner', 308),
+            ('Following', 308),
+          ]);
+        }
+
+        final prefix =
+            Platform.environment['CRISP_WRITER_HORIZONTAL_PICTURE_FIXTURE'];
+        if (prefix != null) {
+          final stem = '$prefix-${reference.name}';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(reopened, font: font));
+        }
+
+        final editedHost = reopened.paragraphs.elementAt(1);
+        WmlRunEdit.replaceRange(editedHost, 0, editedHost.text.length, '');
+        final edited = WordDeserializer().readBytes(
+          WordSerializer().writeBytes(reopened),
+        );
+        expect(edited.paragraphs.elementAt(1).text, isEmpty);
+        final box = WordLayoutEngine(
+          font: null,
+        ).layout(edited).pages.single.frames.single;
+        expect(box.isParagraphAnchoredPicture, isTrue);
+        expect(box.x, 254);
+      },
+    );
+  }
+
   test('a DOCX page-aligned picture retains its block fallback', () {
     final package = _package();
     final part = package.getPart('/word/document.xml')!;

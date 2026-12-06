@@ -4101,8 +4101,13 @@ class _OdtLayout {
     };
     if (wrap == null) return null;
     final relation = wrap == 'run-through' ? 'page' : 'paragraph';
+    final horizontalRelation = switch (picture.horizontalReference) {
+      PictureHorizontalReference.page => 'page',
+      PictureHorizontalReference.margin => 'page-content',
+      null => relation,
+    };
     final properties = StringBuffer(
-      'style:horizontal-pos="from-left" style:horizontal-rel="$relation" '
+      'style:horizontal-pos="from-left" style:horizontal-rel="$horizontalRelation" '
       'style:vertical-pos="from-top" style:vertical-rel="$relation" '
       'style:wrap="$wrap" draw:fill="none"',
     );

@@ -545,8 +545,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   PDF positions agree within 0.5 pt in that fixture. DOCX now also reopens
   pictures with explicit column and paragraph offsets in their original body
   paragraph. Page-relative foreground and background pictures retain the
-  same owner. Tests cover CrispOffice and LibreOffice resaves and preserve
-  the standalone representation for a paragraph containing only drawings.
+  same owner. Body pictures with explicit horizontal page or page-margin
+  offsets retain their reference in DOCX and ODT, including in the second
+  column. Removing the anchor paragraph's text keeps its picture in place.
+  Switching the picture in front of text preserves its displayed position
+  and undo restores the reference. Set `CRISP_WRITER_HORIZONTAL_PICTURE_FIXTURE`
+  for `test/word_inline_picture_test.dart` and use
+  `test_writer_column_separator_live.py --horizontal-picture-anchors`.
+  LibreOffice matches the two-column text within 0.2 pt and the picture
+  within 1 pt. Legacy picture-only paragraphs retain their standalone
+  representation when they use the default reference.
   Column balancing moves shared picture anchors with their paragraphs
   and paints each picture only on its original page. Square, Tight, Through,
   and Top and Bottom wrapping fixtures preserve the picture in PDF and

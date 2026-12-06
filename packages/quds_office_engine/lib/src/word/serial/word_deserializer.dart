@@ -2817,7 +2817,10 @@ class WordDeserializer {
     if (pictures.isEmpty) return;
     if (!keepEmptyOwner &&
         paragraph.text.trim().isEmpty &&
-        paragraph.properties.numId == null) {
+        paragraph.properties.numId == null &&
+        !pictures.any(
+          (drawing) => drawing.visual.picture.horizontalReference != null,
+        )) {
       // The block-picture writer uses a bare host. Preserve that representation
       // and the pending sequence of mixed drawings when there is no text.
       paragraph.inlines.removeWhere(
