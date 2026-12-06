@@ -12426,7 +12426,7 @@ void main() {
     <numFmt numFmtId="171" formatCode="#,##0.00_-"/>
     <numFmt numFmtId="172" formatCode="&quot;* &quot;#,##0.00"/>
   </numFmts>
-  <cellXfs count="5">
+  <cellXfs count="6">
     <xf numFmtId="170" applyAlignment="1">
       <alignment horizontal="left" vertical="top" wrapText="1"/>
     </xf>
@@ -12440,6 +12440,9 @@ void main() {
     <xf numFmtId="170" applyAlignment="1">
       <alignment horizontal="left" vertical="top"/>
     </xf>
+    <xf numFmtId="170" applyAlignment="1">
+      <alignment horizontal="center" vertical="top" wrapText="1"/>
+    </xf>
   </cellXfs>
 </styleSheet>''');
     expect(styles.hasLeadingNumberSpaceFill(200, 0), isTrue);
@@ -12447,14 +12450,21 @@ void main() {
 
     final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
       ..pageSetup = SmlPageSetup()
-      ..printArea = SmlRange.parse('A1:A4')
+      ..printArea = SmlRange.parse('A1:A5')
       ..setColumnWidth(0, 130);
-    for (var row = 0; row < 4; row++) {
+    final alignments = [
+      SmlHAlign.left,
+      SmlHAlign.right,
+      SmlHAlign.left,
+      SmlHAlign.left,
+      SmlHAlign.center,
+    ];
+    for (var row = 0; row < alignments.length; row++) {
       sheet.cell(SmlCellRef(0, row))
         ..value = 200
-        ..styleIndex = row == 3 ? 4 : row
-        ..horizontalAlign = row == 1 ? SmlHAlign.right : SmlHAlign.left
-        ..wrapText = row == 0 || row == 2;
+        ..styleIndex = row < 3 ? row : row + 1
+        ..horizontalAlign = alignments[row]
+        ..wrapText = row == 0 || row == 2 || row == 4;
     }
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
@@ -12467,11 +12477,48 @@ void main() {
         .runs
         .where((run) => run.text.contains('200'))
         .toList();
-    expect(numbers, hasLength(4));
+    expect(numbers, hasLength(5));
     // The full first text run includes a spacer before the visible digits.
     expect(numbers[0].x, closeTo(numbers[1].x, 4));
     expect(numbers[0].x, greaterThan(numbers[2].x + 30));
     expect(numbers[3].x, closeTo(numbers[0].x, .001));
+    expect(numbers[4].x, closeTo(numbers[0].x, .001));
+  });
+
+  test('Accounting overflow hashes reserve the trailing format spacer', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <numFmts count="2">
+    <numFmt numFmtId="170" formatCode="_-* #,##0.00_-"/>
+    <numFmt numFmtId="171" formatCode="#,##0.00"/>
+  </numFmts>
+  <cellXfs count="2">
+    <xf numFmtId="170" applyNumberFormat="1"/>
+    <xf numFmtId="171" applyNumberFormat="1"/>
+  </cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1:A2')
+      ..setColumnWidth(0, 100);
+    sheet.cellA1('A1').value = 123456789012345;
+    sheet.cellA1('A2')
+      ..styleIndex = 1
+      ..value = 123456789012345;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final hashCounts = <double, int>{};
+    for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>()) {
+      final count = '#'.allMatches(mark.text).length;
+      if (count > 0)
+        hashCounts.update(mark.y, (n) => n + count, ifAbsent: () => count);
+    }
+    expect(hashCounts, hasLength(2));
+    expect(hashCounts.values.first, lessThan(hashCounts.values.last));
   });
 
   test(
@@ -12804,6 +12851,41 @@ void main() {
       _inflated(bytes).join(),
       matches(RegExp(r' m\s+[-.\d]+ [-.\d]+ l\s+S')),
     );
+  });
+
+  test('XLSX PDF resolves themed, tinted and indexed rich text colors', () {
+    final styles = SmlStyleSheet.parse(
+      '<styleSheet xmlns="${OfficeNamespaces.x}">'
+      '<colors><indexedColors><rgbColor rgb="FF112233"/></indexedColors></colors>'
+      '</styleSheet>',
+      themeColors: ['000000', 'FFFFFF', '111111', 'EEEEEE', '204060'],
+    );
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><rPr><color theme="4"/></rPr><t>A</t></r>'
+      '<r><rPr><color theme="4" tint="-0.5"/></rPr><t>B</t></r>'
+      '<r><rPr><color indexed="0"/></rPr><t>C</t></r>'
+      '<r><rPr><color rgb="FFFF0000"/></rPr><t>D</t></r>'
+      '</si></sst>',
+    );
+    final sheet = SmlWorksheet(name: 'Colors', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..printArea = SmlRange.parse('A1');
+    sheet.cellA1('A1')
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0);
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final colors = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark.color,
+    };
+    expect(colors, {
+      'A': 0xFF204060,
+      'B': 0xFF102030,
+      'C': 0xFF112233,
+      'D': 0xFFFF0000,
+    });
   });
 
   test('only the unstyled rich run inherits the cell underline', () {

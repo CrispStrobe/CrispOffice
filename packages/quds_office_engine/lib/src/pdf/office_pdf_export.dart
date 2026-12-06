@@ -2036,6 +2036,7 @@ abstract final class OfficePdfExport {
           _worksheetWebLink(cell.hyperlink) != null;
       final runs = <_SheetLabelRun>[];
       for (final run in rich.runs) {
+        final runColor = run.resolvedColor(book.styles);
         final runText = removeLayoutControls
             ? run.text.replaceAll(controls, '')
             : run.text;
@@ -2086,7 +2087,7 @@ abstract final class OfficePdfExport {
             // bold or italic flag on such a run means regular, not inherited.
             bold: run.bold ?? (run.family == null && cell.fontBold),
             italic: run.italic ?? (run.family == null && italic),
-            color: conditionalColor ?? (run.rgb.isEmpty ? color : run.rgb),
+            color: conditionalColor ?? (runColor.isEmpty ? color : runColor),
             underline: underline,
             segmentedUnderline: segmentedUnderline,
             baselineOffset: offset * scale,
@@ -6433,18 +6434,9 @@ abstract final class OfficePdfExport {
                 continue;
               }
               // A leading accounting fill keeps the amount in one line and
-              // pushes it to the trailing edge of a left-aligned cell.
-              final leadingNumberFill =
-                  authoredRows &&
-                  !rtl &&
+              // pushes it to the trailing edge even in a centered cell.
+              final hasAccountingSpaceFill =
                   shown.number != null &&
-                  (stored.horizontalAlign == SmlHAlign.left ||
-                      refitCompactArialTextRows &&
-                          stored.horizontalAlign == SmlHAlign.general &&
-                          cellWrap &&
-                          shown.number == 0 &&
-                          book.styles?.zeroDigitSpacingAt(stored.styleIndex) !=
-                              null) &&
                   (book.styles?.hasLeadingNumberSpaceFill(
                             shown.number!,
                             stored.styleIndex,
@@ -6455,6 +6447,18 @@ abstract final class OfficePdfExport {
                             stored.styleIndex,
                           ) ==
                           true);
+              final leadingNumberFill =
+                  authoredRows &&
+                  !rtl &&
+                  hasAccountingSpaceFill &&
+                  (stored.horizontalAlign == SmlHAlign.left ||
+                      stored.horizontalAlign == SmlHAlign.center ||
+                      refitCompactArialTextRows &&
+                          stored.horizontalAlign == SmlHAlign.general &&
+                          cellWrap &&
+                          shown.number == 0 &&
+                          book.styles?.zeroDigitSpacingAt(stored.styleIndex) !=
+                              null);
               final _TextAlign align = switch (stored.horizontalAlign) {
                 _ when leadingNumberFill => _TextAlign.right,
                 SmlHAlign.left => _TextAlign.left,
@@ -6838,17 +6842,19 @@ abstract final class OfficePdfExport {
                       ? math.max(cellInset, inset * scale)
                       : 3.0;
                   var available = textSpan - padding * 2 - totalIndent;
+                  var trailingSpacerWidth = 0.0;
                   if (nativeNumeric && trailingSpacer != null) {
                     final run = runs.single;
                     // The formatted text contains a regular space for this
                     // placeholder. Reserve the authored glyph's width.
+                    trailingSpacerWidth = worksheetGlyphAdvance(
+                      run,
+                      trailingSpacer.runes.single,
+                      scale,
+                    );
                     available +=
                         worksheetGlyphAdvance(run, 0x20, scale) -
-                        worksheetGlyphAdvance(
-                          run,
-                          trailingSpacer.runes.single,
-                          scale,
-                        );
+                        trailingSpacerWidth;
                   }
                   final numberFormat = styles?.numberFormatCodeAt(
                     stored.styleIndex,
@@ -6858,12 +6864,16 @@ abstract final class OfficePdfExport {
                   final fixedNumberWidth =
                       available + math.max(0, padding - 2 * scale);
                   var overflowHashes = false;
+                  final accountingHashInset =
+                      hasAccountingSpaceFill && trailingSpacerWidth > 0
+                      ? padding + trailingSpacerWidth
+                      : 0.0;
                   if (nativeNumeric &&
                       width > fixedNumberWidth + 1e-9 &&
                       numberFormat != null &&
                       numberFormat != 'General') {
-                    // Excel centers a row of hashes when a fixed number
-                    // format cannot fit, keeping five print points clear.
+                    // Excel keeps five print points clear for overflow
+                    // hashes. Accounting fills also keep their right inset.
                     final hashAdvance = worksheetGlyphAdvance(
                       runs.single,
                       0x23,
@@ -6871,7 +6881,8 @@ abstract final class OfficePdfExport {
                     );
                     if (hashAdvance > 0) {
                       final count =
-                          ((textSpan - 5 * scale + 1e-9) / hashAdvance)
+                          ((textSpan - 5 * scale - accountingHashInset + 1e-9) /
+                                  hashAdvance)
                               .floor()
                               .clamp(1, 16384);
                       runs = [plainLabelRun(stored, '#' * count, size, color)];
@@ -6955,8 +6966,11 @@ abstract final class OfficePdfExport {
                       stored.asString.contains('\n') &&
                       (runX < cellLeft || runX + width > cellRight);
                   if (overflowHashes) {
-                    runX =
-                        x + ((textSpan - width) / (2 * scale)).floor() * scale;
+                    runX = accountingHashInset > 0
+                        ? x + textSpan - width - accountingHashInset
+                        : x +
+                              ((textSpan - width) / (2 * scale)).floor() *
+                                  scale;
                   } else if (clippedCenteredArialLabel ||
                       nativeCenteredCalibriCell ||
                       inferredCalibriMergeHeading) {
@@ -7950,6 +7964,19 @@ abstract final class OfficePdfExport {
                               stored.fontSize == 11 &&
                               merge.r0 == merge.r1) ||
                           (nativeArialColumnGrid && stored.fontSize == 10));
+                  final compactMergedArial =
+                      useGridOrigin &&
+                      native &&
+                      wrap &&
+                      scale == 1 &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.center &&
+                      family == 'arial' &&
+                      stored.fontSize == 8 &&
+                      stored.fontBold &&
+                      rich.isEmpty &&
+                      merge != null &&
+                      merge.r0 != merge.r1;
                   // The 10-point Arial text on this grid starts one
                   // point farther inside the cell. So does native text
                   // with nonbreaking print hyphens.
@@ -7960,7 +7987,9 @@ abstract final class OfficePdfExport {
                   final proseInset = math.max(3, (stored.fontSize / 4).floor());
                   final leftInset =
                       (native
-                          ? (scaledArialProse
+                          ? (compactMergedArial
+                                    ? 1
+                                    : scaledArialProse
                                     ? proseInset
                                     : centeredMixedArial ||
                                           widthFittedArialWrap ||
@@ -8114,6 +8143,7 @@ abstract final class OfficePdfExport {
                   // Wrapped accounting amounts on these print bands reserve
                   // one more point at the trailing edge before scaling.
                   final nativeRightInset = switch (align) {
+                    _ when compactMergedArial => 1,
                     _ when scaledArialProse => 3,
                     _TextAlign.right
                         when bandWrappedArial &&
@@ -8355,6 +8385,8 @@ abstract final class OfficePdfExport {
                     splitMergeLabel: splitMerge,
                     lineAdvance: inheritedLargeArialWrap
                         ? 16 * scale
+                        : compactMergedArial
+                        ? 11
                         : topCalibriNote && native || fixedCalibriMergedNote
                         ? 14 * scale
                         : wrap
