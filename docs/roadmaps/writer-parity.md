@@ -589,8 +589,18 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   matches the fixture's text within 0.6 pt, except at the exact lower edge
   of the Square ODT picture, where it wraps one more line. LibreOffice
   also clips the visible ODT raster to the narrower Tight and Through
-  contour in these fixtures. Matching that painting remains open, along
-  with other cell wrap modes, DOCX anchor references, and auxiliary stories.
+  contour in these fixtures. Keep the authored dimensions and contours.
+  ODT exports now explicitly keep paragraph-anchored pictures inside their
+  table cells. An authored offset can extend past the cell edge, while
+  CrispOffice and LibreOffice keep the rendered picture inside the cell.
+  ODT First Paragraph wrapping keeps the anchor paragraph beside the
+  picture and starts the next paragraph below it. Set
+  `CRISP_WRITER_CELL_FLOW_FIXTURE` for the image tests and use
+  `test_writer_column_separator_live.py --cell-picture-flow`.
+  [ODF 1.3 graphic flow](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#a_20_267_style_flow-with-text)
+  Matching the exact-edge and contour painting differences remains open,
+  along with other cell wrap modes, DOCX anchor references, and auxiliary
+  stories.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that

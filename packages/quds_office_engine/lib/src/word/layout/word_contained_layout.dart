@@ -4,16 +4,25 @@ part of 'word_layout.dart';
 class _CellPictureFlow {
   List<LaidOutBox> pictures = const [];
   double bottom = double.negativeInfinity;
+  double firstParagraphPictureBottom = double.negativeInfinity;
 
   void add(LaidOutBox box, double below) {
     if (pictures.isEmpty) pictures = [];
     pictures.add(box);
-    bottom = math.max(bottom, box.y + box.height + below);
+    final pictureBottom = box.y + box.height + below;
+    bottom = math.max(bottom, pictureBottom);
+    if (box.visual?.picture.wrapOnlyFirstParagraph == true) {
+      firstParagraphPictureBottom = math.max(
+        firstParagraphPictureBottom,
+        pictureBottom,
+      );
+    }
   }
 
   _CellPictureFlow copy() => _CellPictureFlow()
     ..pictures = pictures.isEmpty ? const [] : [...pictures]
-    ..bottom = bottom;
+    ..bottom = bottom
+    ..firstParagraphPictureBottom = firstParagraphPictureBottom;
 }
 
 // Table cells and textboxes share a nonbreaking child layout. Measurement calls
@@ -225,7 +234,11 @@ double _placeCellParagraphPictures(
   _CellPictureFlow? cellPictures,
 ) {
   final before = paragraph.properties.spacingBefore;
-  final anchorY = y + before;
+  final openingY = y + before;
+  final anchorY = math.max(
+    openingY,
+    cellPictures?.firstParagraphPictureBottom ?? openingY,
+  );
   double? textY;
   for (final inline in paragraph.inlines.whereType<WmlRun>()) {
     final picture = inline.paragraphAnchoredPicture?.visual;
@@ -263,5 +276,5 @@ double _placeCellParagraphPictures(
       textY = math.max(textY ?? anchorY, boxY + boxHeight + below);
     }
   }
-  return textY == null ? y : textY - before;
+  return textY == null && anchorY == openingY ? y : (textY ?? anchorY) - before;
 }

@@ -986,6 +986,119 @@ void main() {
     );
   }
 
+  for (final firstParagraph in [false, true]) {
+    final label = firstParagraph ? 'first-paragraph' : 'cell-flow';
+    test('ODT $label retains its picture and cell constraints', () async {
+      final floatStyle =
+          '<style:style style:name="Float" style:family="graphic">'
+          '<style:graphic-properties style:horizontal-pos="from-left" '
+          'style:horizontal-rel="paragraph" style:vertical-pos="from-top" '
+          'style:vertical-rel="paragraph" style:wrap="parallel" '
+          'style:flow-with-text="true" '
+          'style:number-wrapped-paragraphs="${firstParagraph ? '1' : 'no-limit'}"/>'
+          '</style:style>';
+      final offset = firstParagraph ? 0.0 : 105.0;
+      final frame = _image(
+        anchor: 'paragraph',
+        width: '40pt',
+        frameAttributes:
+            'draw:style-name="Float" svg:x="${offset}pt" svg:y="0pt"',
+      );
+      const grid =
+          '<style:style style:name="Grid" style:family="table">'
+          '<style:table-properties style:width="240pt" table:align="left"/>'
+          '</style:style>'
+          '<style:style style:name="Body" style:family="paragraph">'
+          '<style:paragraph-properties '
+          'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+          'fo:margin-top="0pt" fo:margin-bottom="0pt" fo:line-height="18pt"/>'
+          '</style:style>';
+      final paragraphs =
+          '<text:p text:style-name="Body">$frame Owner</text:p>'
+          '<text:p text:style-name="Body">Following</text:p>'
+          '<text:p text:style-name="Body">Below</text:p>';
+      final body =
+          '<table:table table:style-name="Grid">'
+          '<table:table-column table:number-columns-repeated="2"/>'
+          '<table:table-row><table:table-cell>$paragraphs</table:table-cell>'
+          '<table:table-cell><text:p text:style-name="Body">Neighbor</text:p>'
+          '</table:table-cell></table:table-row></table:table>';
+      await expectLater(
+        OdtDocumentReader.readBytes(
+          _odt(paragraphs, styles: grid + floatStyle),
+        ),
+        throwsA(isA<UnsupportedError>()),
+      );
+      final pixels = PngBytes.rgba(
+        width: 40,
+        height: 36,
+        plot: (x, y, rgba) {
+          rgba[0] = 68;
+          rgba[1] = 175;
+          rgba[2] = 213;
+          rgba[3] = 255;
+        },
+      );
+      final document = await OdtDocumentReader.readBytes(
+        _odt(
+          body,
+          styles: grid + floatStyle,
+          files: {'Pictures/image.png': pixels},
+        ),
+      );
+      final odt = OdtDocumentWriter.writeBytes(document);
+      final package = OpcPackage.openBytes(odt);
+      final xml = package.getPart('/content.xml')!.readText();
+      expect(xml, contains('style:flow-with-text="true"'));
+      if (firstParagraph) {
+        expect(xml, contains('style:number-wrapped-paragraphs="1"'));
+      }
+      for (final source in [document, await OdtDocumentReader.readBytes(odt)]) {
+        final page = WordLayoutEngine(font: null).layout(source).pages.single;
+        final box = page.frames.singleWhere(
+          (box) => box.isParagraphAnchoredPicture,
+        );
+        final picture = box.visual!;
+        expect(picture.offsetX, offset);
+        expect(picture.picture.wrapOnlyFirstParagraph, firstParagraph);
+        expect(picture.imageBytes, orderedEquals(pixels));
+        final left = source.sections.single.margins.left;
+        expect(box.x, left + (firstParagraph ? 0 : 80));
+        expect(page.lines.map((line) => line.text), [
+          'Owner',
+          'Following',
+          'Below',
+          'Neighbor',
+        ]);
+        final wrappedX = firstParagraph
+            ? box.x + box.width + picture.picture.wrapDistR
+            : left;
+        expect(page.lines.map((line) => line.x), [
+          wrappedX,
+          left,
+          left,
+          left + 120,
+        ]);
+        expect(page.lines[1].y, box.y + (firstParagraph ? 36 : 18));
+        expect(page.lines.last.y, box.y);
+      }
+
+      final prefix = Platform.environment['CRISP_WRITER_CELL_FLOW_FIXTURE'];
+      if (prefix != null) {
+        final stem = '$prefix-$label';
+        File('$stem.odt').writeAsBytesSync(odt);
+        final font = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
+        File(
+          '$stem-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
+      }
+    });
+  }
+
   test(
     'pictures in body table cells and authored notes remain independently owned',
     () async {

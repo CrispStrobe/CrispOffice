@@ -193,6 +193,7 @@ class PictureAdjust {
     this.wrap = PictureWrap.inline,
     this.wrapSide = PictureWrapSide.bothSides,
     this.wrapOutline,
+    this.wrapOnlyFirstParagraph = false,
     this._wrapDistT = 0,
     this._wrapDistB = 0,
     this._wrapDistL = 9,
@@ -246,6 +247,9 @@ class PictureAdjust {
   PictureWrap wrap;
   PictureWrapSide wrapSide;
   PictureWrapOutline? wrapOutline;
+
+  /// Allow only the owning cell paragraph to wrap beside this ODT picture.
+  bool wrapOnlyFirstParagraph;
 
   double _wrapDistT;
   double _wrapDistB;
@@ -326,6 +330,7 @@ class PictureAdjust {
           wrap: wrap,
           wrapSide: wrapSide,
           wrapOutline: wrapOutline,
+          wrapOnlyFirstParagraph: wrapOnlyFirstParagraph,
           wrapDistT: wrapDistT,
           wrapDistB: wrapDistB,
           wrapDistL: wrapDistL,
@@ -356,6 +361,7 @@ class PictureAdjust {
     wrap = PictureWrap.inline;
     wrapSide = PictureWrapSide.bothSides;
     wrapOutline = null;
+    wrapOnlyFirstParagraph = false;
     wrapDistT = 0;
     wrapDistB = 0;
     wrapDistL = 9;
