@@ -1485,7 +1485,19 @@ abstract final class OfficePdfExport {
         sheet.nativeBaseColumnWidth != null &&
         !sheet.importedDefaultRowHeightIsCustom &&
         (storedGridDefault - 14.95).abs() < 1e-6;
-    final gridDefault = promotesCalibriScreenGrid ? 15.0 : storedGridDefault;
+    // A Fira Sans 11 worksheet can carry an automatic height cache from
+    // the Windows screen grid. Excel prints it on a 14-point Normal grid.
+    final fractionalFiraScreenGrid =
+        useGridOrigin &&
+        normalFontFamily == 'fira sans' &&
+        normalFont?.sizePoints == 11 &&
+        !sheet.importedDefaultRowHeightIsCustom &&
+        (storedGridDefault - 13.8).abs() < 1e-8;
+    final gridDefault = promotesCalibriScreenGrid
+        ? 15.0
+        : fractionalFiraScreenGrid
+        ? 14.0
+        : storedGridDefault;
     final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
@@ -3871,9 +3883,84 @@ abstract final class OfficePdfExport {
       return math.min(409.5, height + (borderedLabel ? 1 : 0));
     }
 
+    double projectFractionalFiraRow(int row, double points) {
+      final source = sheet.rows[row];
+      if (source == null || source.nativeBaselineDescentPx != null) {
+        return points;
+      }
+      final layout = source.nativeLayout;
+      if (layout?.thickTop != true && layout?.thickBottom != true) {
+        return points;
+      }
+      final cells = source.cells.values;
+      if ((points - 14.4).abs() < 1e-8 &&
+          cells.every((cell) => !cell.hasContent)) {
+        return 15;
+      }
+      // The Times New Roman 12 cache uses 15.6 points per line plus its
+      // border allowance. Printer rows use 17 points per line.
+      const screenPitch = 15.6;
+      const borderAllowance = .6;
+      final cachedLines = ((points - borderAllowance) / screenPitch).round();
+      if (cachedLines < 1 ||
+          (points - (cachedLines * screenPitch + borderAllowance)).abs() >=
+              1e-8) {
+        return points;
+      }
+      var lines = cachedLines;
+      var hasMatchingStyle = false;
+      var hasContent = false;
+      for (final cell in cells) {
+        if (cell.fontSize != 12 ||
+            book.styles?.familyAt(cell.styleIndex)?.trim().toLowerCase() !=
+                'times new roman') {
+          if (cell.hasContent && cell.fontSize > 12) return points;
+          continue;
+        }
+        hasMatchingStyle = true;
+        if (!cell.hasContent) continue;
+        hasContent = true;
+        final col = cell.ref.col;
+        if (col < minCol ||
+            col > maxCol ||
+            sheet.isColumnHidden(col) ||
+            sheet.mergeAtRef(cell.ref) != null ||
+            cell.richString != null) {
+          continue;
+        }
+        final shown = _sheetDisplay(book, sheet, cell);
+        if (shown.number != null || !wraps(cell, shown.text)) continue;
+        // Auto-fit budgets the side bearings and cell padding before
+        // measuring the wrap. The painter can fit more on the same line.
+        lines = math.max(
+          lines,
+          rowMeasure.lineCount(
+            shown.text,
+            cell.fontSize,
+            maxWidth: math.max(
+              1.0,
+              colPts[col - minCol] - 11 - indentation(cell),
+            ),
+            nativeScale: nativeWrappedLabel(cell, shown.text, 'times new roman')
+                ? 1
+                : null,
+            family: 'Times New Roman',
+            bold: cell.fontBold,
+            italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+            forceLayout: true,
+            preserveFinalEmptyLine: true,
+            fitTrailingSpaces: true,
+          ),
+        );
+      }
+      if (!hasMatchingStyle) return points;
+      return math.min(409.5, (lines * 17 + (hasContent ? 1 : 0)).toDouble());
+    }
+
     double printRowHeight(int row) {
       final worksheetDefaultPixels = sheet.effectiveDefaultRowHeightPx;
-      final defaultPixels = promotesCalibriScreenGrid
+      final defaultPixels =
+          promotesCalibriScreenGrid || fractionalFiraScreenGrid
           ? SmlWorksheet.rowHeightFromExcel(gridDefault)
           : worksheetDefaultPixels;
       var pixels = sheet.rowHeightAt(row);
@@ -4091,9 +4178,12 @@ abstract final class OfficePdfExport {
         return refitScaledArialRow(row);
       }
       if (authoredRows && pixels > 0 && automaticHeight) {
-        return refitShortCalibriCache(row, points) ??
-            refitCenteredCalibriCache(row, points) ??
-            automaticRowHeight(row, points);
+        final printCache = fractionalFiraScreenGrid
+            ? projectFractionalFiraRow(row, points)
+            : points;
+        return refitShortCalibriCache(row, printCache) ??
+            refitCenteredCalibriCache(row, printCache) ??
+            automaticRowHeight(row, printCache);
       }
       if (projectCachedHeight) return points;
       final usesSheetDefault = (pixels - defaultPixels).abs() < 1e-8;

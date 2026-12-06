@@ -7634,6 +7634,93 @@ void main() {
       expect(marks[4].y - marks[3].y, greaterThan(12));
     });
 
+    test('projects automatic Times rows on a fractional Fira screen grid', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Fira Sans"/></font>
+    <font><sz val="12"/><name val="Times New Roman"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+      SmlWorksheet worksheet(double normalHeight, List<double> heights) {
+        final sheet =
+            SmlWorksheet(
+                name: 'Print rows',
+                sheetId: 1,
+                pageSetup: SmlPageSetup(paperSize: 9),
+              )
+              ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+                normalHeight,
+              )
+              ..printArea = SmlRange.parse('A1:B8')
+              ..setColumnWidth(0, 100)
+              ..setColumnWidth(1, 120);
+        for (final (row, height) in heights.indexed) {
+          sheet.row(row).nativeLayout = (
+            styleIndex: null,
+            customFormat: false,
+            thickTop: false,
+            thickBottom: true,
+          );
+          sheet.importRowHeight(
+            row,
+            SmlWorksheet.rowHeightFromExcel(height),
+            automatic: row != 5,
+          );
+        }
+        for (final (row, label) in [
+          (1, 'One'),
+          (2, 'One two three four five six'),
+          (3, 'One\nTwo\nThree'),
+          (4, null),
+          (5, 'Manual'),
+        ]) {
+          sheet.cell(SmlCellRef(1, row))
+            ..value = label
+            ..styleIndex = 1
+            ..fontSize = 12
+            ..wrapText = true;
+        }
+        for (final row in [1, 2, 3, 5, 6, 7]) {
+          sheet.cell(SmlCellRef(0, row))
+            ..value = 'X'
+            ..fontSize = 11;
+        }
+        return sheet;
+      }
+
+      List<double> markPositions(SmlWorksheet sheet) {
+        final book = SmlWorkbook(sheets: [sheet], styles: styles);
+        return PdfFile.open(OfficePrint.workbook(book, font: printFont))
+            .displayList(0)
+            .runs
+            .where((run) => run.text == 'X')
+            .map((run) => run.y)
+            .toList();
+      }
+
+      final screenHeights = [14.4, 16.2, 16.2, 47.4, 16.2, 16.2];
+      final source = worksheet(13.8, screenHeights);
+      final projected = worksheet(14, [15, 18, 35, 52, 17, 16.2]);
+      final expected = markPositions(projected);
+      expect(expected, hasLength(6));
+      expect(markPositions(source), expected);
+      expect(
+        source.rowHeights.values,
+        screenHeights.map(SmlWorksheet.rowHeightFromExcel),
+      );
+    });
+
     test('inferred portrait print refits wrapped Arial screen rows', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">
