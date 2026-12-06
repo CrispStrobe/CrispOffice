@@ -12406,6 +12406,67 @@ void main() {
     expect(firstLine.last.x - firstLine.first.x, closeTo(expectedWidth, .001));
   });
 
+  test('Consolas worksheet heights project onto the print grid', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="11"/><name val="Consolas"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(
+        paperSize: 9,
+        marginTopIn: .65,
+        marginBottomIn: .65,
+      )
+      ..printArea = SmlRange.parse('A1:A5')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14);
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(96),
+      automatic: true,
+    );
+    sheet.setRowHeight(1, SmlWorksheet.rowHeightFromExcel(15));
+    sheet.importRowHeight(
+      2,
+      SmlWorksheet.rowHeightFromExcel(409.6),
+      automatic: true,
+    );
+    sheet.importRowHeight(
+      3,
+      SmlWorksheet.rowHeightFromExcel(256),
+      automatic: true,
+    );
+    for (final row in [0, 1, 2, 3, 4]) {
+      sheet.row(row).nativeBaselineDescentPx = 0.2;
+      sheet.cell(SmlCellRef(0, row))
+        ..styleIndex = 1
+        ..fontSize = 11
+        ..wrapText = true
+        ..value = 'X';
+    }
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final baselines = [
+      for (final op in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        if (op.text == 'X') op.y,
+    ];
+    expect(baselines, hasLength(5));
+    expect(baselines[1] - baselines[0], closeTo(89, .001));
+    expect(baselines[2] - baselines[1], closeTo(14, .001));
+    expect(baselines[3] - baselines[2], closeTo(382, .001));
+    expect(baselines[4] - baselines[3], closeTo(239, .001));
+  });
+
   test('Calibri 11 wraps refit automatic rows on Calibri 10 print grids', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">

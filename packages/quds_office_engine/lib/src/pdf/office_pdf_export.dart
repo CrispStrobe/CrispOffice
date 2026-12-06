@@ -4186,6 +4186,14 @@ abstract final class OfficePdfExport {
     }
 
     final projectedCappedCalibriRows = <int>{};
+    final nativeConsolasPrintRows =
+        useGridOrigin &&
+        calibri11Grid &&
+        (gridDefault == 14 || gridDefault == 15) &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        !sheet.importedDefaultRowHeightIsCustom;
+    var projectsConsolasRows = false;
     final nativeCompactCalibriGrid =
         useGridOrigin &&
         !fit &&
@@ -4350,6 +4358,13 @@ abstract final class OfficePdfExport {
             ) ??
             false);
 
+    double projectScreenRowHeight(double height) {
+      // Excel projects quarter-point heights at a 14-to-15 print pitch
+      // and truncates with a tenth-point allowance.
+      final quarterPoints = (height * 4 + 1e-9).round();
+      return ((quarterPoints * 7 + 3) ~/ 30).toDouble();
+    }
+
     double printRowHeight(int row) {
       final worksheetDefaultPixels = sheet.effectiveDefaultRowHeightPx;
       final defaultPixels =
@@ -4384,6 +4399,25 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      if (nativeConsolasPrintRows && explicitHeight) {
+        final points = _sheetPxToPt(pixels);
+        final source = sheet.rows[row];
+        if (source != null &&
+            source.nativeBaselineDescentPx != null &&
+            source.cells.values.any(
+              (cell) => isPrintFont11(cell, 'consolas'),
+            ) &&
+            source.cells.values.every(
+              (cell) => !cell.hasContent || isPrintFont11(cell, 'consolas'),
+            )) {
+          // Project the worksheet height onto the Consolas printer grid,
+          // including fractional, capped, and explicitly sized rows.
+          projectsConsolasRows = true;
+          return projectScreenRowHeight(
+            automaticHeight ? math.min(points, 409.5) : points,
+          );
+        }
+      }
       if (nativeCompactCalibriGrid && (automaticHeight || !explicitHeight)) {
         final refitted = refitArialRowsOnCompactCalibriGrid(row);
         if (refitted != null) return refitted;
@@ -4438,10 +4472,7 @@ abstract final class OfficePdfExport {
         final height = viewlessCalibriHeightCache
             ? pixels
             : _sheetPxToPt(pixels);
-        // Excel rounds to quarter points, projects the 15-point grid at a
-        // 14-point pitch, then truncates with a tenth-point allowance.
-        final quarterPoints = (height * 4 + 1e-9).round();
-        return ((quarterPoints * 7 + 3) ~/ 30).toDouble();
+        return projectScreenRowHeight(height);
       }
       final projectCachedHeight =
           projectCachedCalibriRows &&
@@ -5007,8 +5038,14 @@ abstract final class OfficePdfExport {
         pageW.floorToDouble() - left.floor() - right.floor() - gutter,
       _ => usableW,
     };
+    final snapConsolasMargins =
+        projectsConsolasRows && options.marginOverride == null;
     final double usableH =
-        pageH - top - bottom - band - (setup == null ? 16 : 0);
+        pageH -
+        (snapConsolasMargins ? top.floorToDouble() : top) -
+        (snapConsolasMargins ? bottom.floorToDouble() : bottom) -
+        band -
+        (setup == null ? 16 : 0);
     var scale = fixedPrintPercent.clamp(10, 400) / 100;
     if (fit) {
       var repeatedWidth = 0.0;
@@ -6095,6 +6132,7 @@ abstract final class OfficePdfExport {
                   setup?.centerVertically == false =>
             top.floorToDouble(),
           null when nativeStyledArialRows => top.floorToDouble(),
+          null when snapConsolasMargins => top.floorToDouble(),
           null when inferredPortraitFiraGrid => top.ceilToDouble(),
           null when inheritedArialLandscapeGrid =>
             (top.floor() / scale).floor() * scale,
