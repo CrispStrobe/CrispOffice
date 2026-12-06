@@ -7814,6 +7814,49 @@ void main() {
       },
     );
 
+    test('centers a merged Calibri heading on whole print points', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="14"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(
+              name: 'Print headings',
+              sheetId: 1,
+              pageSetup: SmlPageSetup(marginTopIn: 1)
+                ..importedWithoutPageSetup = true,
+            )
+            ..hasImportedWorksheetView = true
+            ..importDefaultColumnWidth(baseCharacters: 8)
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+            ..printArea = SmlRange.parse('A1:D1')
+            ..mergeAndCenter(SmlRange.parse('A1:D1'));
+      for (var col = 0; col < 4; col++) {
+        sheet.setColumnWidth(col, 200);
+      }
+      sheet.cellA1('A1')
+        ..value = 'Quarterly print summary'
+        ..styleIndex = 1
+        ..fontSize = 14
+        ..fontBold = true;
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      final bytes = OfficePrint.workbook(book, font: printFont);
+      expect(_inflated(bytes).join(), matches(RegExp(r'1 0 0 -1 \d+ 85 Tm')));
+    });
+
     test('fits a centered single line to the Calibri print row pitch', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">

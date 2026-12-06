@@ -6419,9 +6419,23 @@ abstract final class OfficePdfExport {
                     merge.r0 == merge.r1 &&
                     !wrap &&
                     simpleInlineLabel(stored, shown.text);
+                final inferredCalibriMergeHeading =
+                    inferredCalibriGrid &&
+                    scale == 1 &&
+                    !rtl &&
+                    merge != null &&
+                    merge.r0 == merge.r1 &&
+                    spanH == 18 &&
+                    family == 'calibri' &&
+                    stored.fontSize == 14 &&
+                    stored.fontBold &&
+                    align == _TextAlign.center &&
+                    vertical == SmlVAlign.center &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
-                    (fittedCenteredMerge ||
+                    (inferredCalibriMergeHeading ||
+                        fittedCenteredMerge ||
                         fitWrappedGeneral ||
                         (leadingNumberFill && nativeWesternLabel(shown.text)) ||
                         nativeInlineLabel(stored, shown.text) ||
@@ -6610,7 +6624,8 @@ abstract final class OfficePdfExport {
                     runX =
                         x + ((textSpan - width) / (2 * scale)).floor() * scale;
                   } else if (clippedCenteredArialLabel ||
-                      nativeCenteredCalibriCell) {
+                      nativeCenteredCalibriCell ||
+                      inferredCalibriMergeHeading) {
                     // The native printer truncates the signed text origin.
                     // A long label can start to the left of the sheet page.
                     final unscaled = runX / scale;
@@ -6883,6 +6898,9 @@ abstract final class OfficePdfExport {
                                   usesArial10OnCalibriGrid(stored, family)
                               ? 11 * scale
                               : largest,
+                        SmlVAlign.center when inferredCalibriMergeHeading =>
+                          (y + (spanH + largest * 0.65) / 2).floorToDouble() -
+                              y,
                         SmlVAlign.center
                             when nativeCenteredCalibriCell && spanH == 15 =>
                           y.roundToDouble() + 10 - y,
