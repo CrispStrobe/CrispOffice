@@ -9174,6 +9174,14 @@ void main() {
     expect(inferred.displayList(0).plainText.trim(), 'Left');
     expect(inferred.displayList(1).plainText.trim(), 'Right');
 
+    sheet.headerFooter = SmlHeaderFooter(
+      headerCenter: '&A',
+      footerCenter: 'Page &P',
+    );
+    final withPageBands = printWorkbook();
+    expect(withPageBands.pageCount, 2);
+    expect(withPageBands.displayList(1).plainText, contains('Page 2'));
+
     sheet.printArea = SmlRange.parse('A1:B3');
     expect(printWorkbook().pageCount, 6);
     sheet.printArea = null;

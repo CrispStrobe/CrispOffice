@@ -1613,14 +1613,14 @@ abstract final class OfficePdfExport {
       }
 
       // Formatting alone does not extend an inferred plain grid. Keep the
-      // stored row extent when worksheet adornments may paint that band.
+      // stored row extent when worksheet adornments may paint in the grid.
+      // A repeated page header or footer does not extend the body range.
       final keepFormattedExtent =
           showGridlines ||
           showHeadings ||
           sheet.drawings.isNotEmpty ||
           printShapes.isNotEmpty ||
-          printControls.isNotEmpty ||
-          sheet.headerFooter?.isEmpty == false;
+          printControls.isNotEmpty;
       final lastFormattedRows = <int, int>{};
       for (final cell in sheet.allCells) {
         if (sheet.isColumnHidden(cell.ref.col) || rowHidden(cell.ref.row)) {
