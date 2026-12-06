@@ -365,7 +365,7 @@ void main() {
       final right = page.lines.where((line) => line.x == 250).toList();
       if (wrap == PictureWrap.topAndBottom) {
         expect(page.lines.first.x, 30);
-        expect(page.lines.first.y, 74);
+        expect(page.lines.first.y, 64);
         expect(right, hasLength(5));
       } else {
         expect(page.lines.first.x, wrap == PictureWrap.square ? 108 : 90);
@@ -392,6 +392,95 @@ void main() {
             Platform.environment['CRISP_WRITER_COLUMN_BALANCE_FIXTURE'];
         if (prefix != null) _writePdfFixture('$prefix-$name', document);
       }
+    });
+  }
+
+  for (final (name, previous, offsetY, pictureY) in [
+    ('opening-offset', false, 12.0, 36.0),
+    ('body-offset', true, 12.0, 54.0),
+    ('body-clearance', true, 0.0, 48.0),
+  ]) {
+    test('top-and-bottom picture placement uses the authored $name', () async {
+      final picture = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 72,
+        height: 36,
+        offsetY: offsetY,
+        imageBytes: PngBytes.studioCard(width: 8, height: 8),
+        picture: PictureAdjust(
+          wrap: PictureWrap.topAndBottom,
+          wrapDistT: 6,
+          wrapDistB: 4,
+          wrapDistL: 0,
+          wrapDistR: 0,
+        ),
+      );
+      final document = WmlDocument(
+        sections: [
+          _section([
+            if (previous) _p('Before'),
+            WmlVisual(visual: picture),
+            _p('After'),
+          ], continuous: false),
+        ],
+      );
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(document),
+      );
+      for (final source in [document, reopened]) {
+        final page = WordLayoutEngine(font: null).layout(source).pages.single;
+        expect(page.frames.single.y, pictureY);
+        expect(page.lines.last.y, pictureY + 40);
+      }
+      final nativePrefix =
+          Platform.environment['CRISP_WRITER_NATIVE_PICTURE_SPACING'];
+      if (nativePrefix != null) {
+        final bytes = File('$nativePrefix-$name.odt').readAsBytesSync();
+        final native = await OdtDocumentReader.readBytes(bytes);
+        final page = WordLayoutEngine(font: null).layout(native).pages.single;
+        final box = page.frames.single;
+        expect(box.visual!.offsetY, closeTo(offsetY, 0.1));
+        expect(box.y, closeTo(pictureY, 0.1));
+        expect(page.lines.last.y, closeTo(pictureY + 40, 0.1));
+      }
+      _writeFixture('picture-spacing-$name', document);
+    });
+  }
+
+  for (final (label, balance, pageCount, x) in [
+    ('column', false, 1, 250),
+    ('page', null, 2, 30),
+  ]) {
+    test('top-and-bottom picture keeps its offset after a $label break', () {
+      final picture = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 72,
+        height: 36,
+        offsetY: 12,
+        picture: PictureAdjust(
+          wrap: PictureWrap.topAndBottom,
+          wrapDistT: 6,
+          wrapDistB: 4,
+        ),
+      );
+      final section = _section(
+        [
+          for (var index = 0; index < 10; index++) _p('Before$index'),
+          WmlVisual(visual: picture),
+          _p('After'),
+        ],
+        continuous: false,
+        balance: balance,
+      );
+      final pages = WordLayoutEngine(
+        font: null,
+      ).layout(WmlDocument(sections: [section])).pages;
+      expect(pages, hasLength(pageCount));
+      final box = pages.last.frames.single;
+      expect(box.visual, same(picture));
+      expect((box.x, box.y), (x, 36));
+      expect(pages.last.lines.last.text, 'After');
+      expect(pages.last.lines.last.y, 76);
     });
   }
 

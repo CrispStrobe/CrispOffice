@@ -470,7 +470,7 @@ def verify_balanced_pictures(args):
                 target_x = 250
             assert abs(x - target_x) <= 0.1, (pdf, word.text, x)
             if wrap == "topAndBottom" and i <= left_count:
-                assert y >= 74, (pdf, word.text, y)
+                assert y >= 64, (pdf, word.text, y)
         ppm = subprocess.check_output(
             [args.pdftoppm, "-r", "72", "-f", "1", "-l", "1", "-singlefile", str(pdf)],
             timeout=60,
@@ -516,10 +516,37 @@ def verify_exported_floating_pictures(args, work):
             native_x, native_y = positions[1][word]
             assert (native_x < 200) == (i <= left_count), (wrap, word, native_x)
             assert abs(x - native_x) <= 0.3, (wrap, word, x, native_x)
-            # Writer's top-and-bottom flow has a built-in trailing gap.
-            vertical_tolerance = 9.1 if wrap == "topAndBottom" and i <= left_count else 1.1
-            assert abs(y - native_y) <= vertical_tolerance, (wrap, word, y, native_y)
-        print(f"LibreOffice keeps the {wrap} ODT picture's column breaks.", flush=True)
+            assert abs(y - native_y) <= 1.1, (wrap, word, y, native_y)
+        print(f"LibreOffice matches the {wrap} ODT picture's text positions within 1.1 pt.", flush=True)
+
+
+def verify_floating_picture_spacing(args, work):
+    for case, expected, tolerance in (
+        ("opening-offset", {"After"}, 0.2),
+        ("body-offset", {"Before", "After"}, 0.2),
+        ("body-clearance", {"Before", "After"}, 3.2),
+    ):
+        stem = f"{args.prefix}-picture-spacing-{case}"
+        source = Path(f"{stem}.odt").resolve(strict=True)
+        convert(args.soffice, work, source)
+        positions = []
+        for pdf in (Path(f"{stem}-crisp.pdf"), work / f"{source.stem}.pdf"):
+            markup = subprocess.check_output(
+                [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+            )
+            page, = ElementTree.fromstring(markup).findall(".//{*}page")
+            words = page.findall(".//{*}word")
+            assert len(words) == len(expected), pdf
+            positions.append({
+                word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+                for word in words
+            })
+            assert positions[-1].keys() == expected, pdf
+        for word, (x, y) in positions[0].items():
+            native_x, native_y = positions[1][word]
+            assert abs(x - native_x) <= 0.2, (case, word, x, native_x)
+            assert abs(y - native_y) <= tolerance, (case, word, y, native_y)
+        print(f"ODT picture {case} text positions agree within {tolerance:g} pt.", flush=True)
 
 
 def main():
@@ -547,6 +574,7 @@ def main():
             verify_balanced_frames(args, work)
             verify_balanced_pictures(args)
             verify_exported_floating_pictures(args, work)
+            verify_floating_picture_spacing(args, work)
             return
         source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)

@@ -6928,7 +6928,14 @@ class WordLayoutEngine {
         visual.isPicture && visual.picture.wrap == PictureWrap.topAndBottom;
     final above = topBottom ? visual.picture.wrapDistT : 0.0;
     final below = topBottom ? visual.picture.wrapDistB : 0.0;
-    var cursorY = atTop ? y : y + 8 + visual.offsetY + above;
+    // Top-and-bottom wrapping uses the authored clearances. The extra block
+    // spacing used for ordinary visuals would enlarge the ODT/Word wrap band.
+    var anchorY = y;
+    var cursorY = topBottom
+        ? anchorY + (atTop ? visual.offsetY : math.max(visual.offsetY, above))
+        : atTop
+        ? anchorY
+        : anchorY + 8 + visual.offsetY;
     var idx = pageIndex;
     final startColumn = flow?.columnIndex;
     var x0 = (originX ?? section.margins.left) + visual.offsetX;
@@ -6940,7 +6947,8 @@ class WordLayoutEngine {
       if (flow != null) {
         flow.y = cursorY;
         flow.nextColumn();
-        cursorY = flow.y;
+        anchorY = flow.y;
+        cursorY = anchorY + (topBottom ? visual.offsetY : 0);
         idx = flow.pageIndex;
         x0 = flow.originX + visual.offsetX;
         width = fittedWidth(flow.colWidth);
@@ -6958,7 +6966,8 @@ class WordLayoutEngine {
         current.clear();
         currentFrames.clear();
         idx++;
-        cursorY = section.margins.top;
+        anchorY = section.margins.top;
+        cursorY = anchorY + (topBottom ? visual.offsetY : 0);
       }
     }
     currentFrames.add(_visualBox(visual, x0, cursorY, width, height));
@@ -6971,7 +6980,12 @@ class WordLayoutEngine {
         pageIndex: idx,
       );
     }
-    return (y: cursorY + height + below + 10, pageIndex: idx);
+    return (
+      y: topBottom
+          ? math.max(anchorY, cursorY + height + below)
+          : cursorY + height + 10,
+      pageIndex: idx,
+    );
   }
 
   LaidOutBox _visualBox(
