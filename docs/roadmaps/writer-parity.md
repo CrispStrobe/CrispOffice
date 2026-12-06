@@ -265,8 +265,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 - Landscape exports declare their orientation. An empty background-image
   reset from LibreOffice preserves the table cell's solid fill on import.
   Protected, hidden, linked and nested column sections remain outside
-  this import path. Native column balancing is open and can
-  change the split point between editors.
+  this import path. Plain text sections can balance at the end of the
+  section within the scope described below.
   [ODF 1.3 column geometry](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column)
 - LibreOffice Writer 26.8.2.2 resaved the two-column invoice as ODT, and
   CrispOffice reopened all seven lines on one page. To repeat, generate
@@ -283,7 +283,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   save and reopen. The editor and PDF export use the same layout geometry.
   A continuous section's rule stops above the following full-width content.
 - DOCX carries the standard separator switch. The ODT-specific styling
-  needs ODT to survive a round trip. Column balancing remains open.
+  needs ODT to survive a round trip. A balanced text section draws its
+  rule over the balanced text region.
   [ODF 1.3 column separator](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_column-sep)
 - LibreOffice Writer 26.8.2.2 resaved a centered red rule and CrispOffice
   recovered its geometry and color. The two PDF exports agreed within
@@ -328,7 +329,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 - Paper and margin changes retain the column proportions. Changing the
   column count or spacing switches to uniform columns, with undo restoring
   the imported widths. Continued tables use a grid sized to fit the
-  narrowest column. Automatic column balancing remains open.
+  narrowest column. ODT text sections use their authored widths when
+  rewrapping the balanced final page.
 - LibreOffice Writer 26.8.2.2 placed all three columns within 0.5 pt of
   CrispOffice in both formats. CrispOffice also reopened the
   LibreOffice-resaved ODT with the same widths and gutters.
@@ -376,6 +378,24 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   Set `CRISP_WRITER_COLUMN_WIDOW_FIXTURE` to an absolute output prefix for
   `test/odt_unequal_columns_test.dart`. Compare the enabled and disabled
   exports with `tool/office-validation/test_writer_column_separator_live.py --widow-control`.
+
+### L2 ODT text-section column balancing
+
+- Writer reads and writes the ODT balancing preference for a text section.
+  For plain text, the last page reflows across the authored column widths
+  while retaining paragraph order and line-keeping constraints. Earlier
+  pages stay filled in order. A continuous section begins below the full
+  height of the balanced region.
+- The balanced page must start at a paragraph boundary. Balancing tables,
+  footnotes, wrapped objects, Keep with next chains, and sections with
+  manual breaks remains open. DOCX does not yet carry this ODT preference.
+  [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)
+- LibreOffice Writer and CrispOffice agree on the enabled and disabled
+  breaks, the wrapped lines at unequal widths, and the final-page break in
+  the two-page fixture. Set `CRISP_WRITER_COLUMN_BALANCE_FIXTURE` to an
+  absolute output prefix for `test/odt_column_balance_test.dart`. Compare native PDF text positions
+  with `tool/office-validation/test_writer_column_separator_live.py --section-balance`.
+  Unit tests also cover edits before and after a balanced section.
 
 ### T2 cell selection across pages
 

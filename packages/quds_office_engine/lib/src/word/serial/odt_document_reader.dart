@@ -416,6 +416,7 @@ final class _OdtReader {
               ? page.columnSeparatorStyle
               : columns.separator,
           columnsFromPageStyle: columns == null && page.columnsFromPageStyle,
+          balanceColumns: columns?.balance,
           columnSpace: geometry?.gap ?? page.columnSpace,
           textColumns: geometry?.columns ?? page.textColumns,
         ),

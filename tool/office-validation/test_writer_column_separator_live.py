@@ -101,14 +101,31 @@ def convert(soffice, work, source):
     )
 
 
-def check_column_positions(crisp, native, expected_words, pdftotext):
+def check_column_positions(crisp, native, expected_words, pdftotext, *, column_split=None):
+    def page_positions(page):
+        words = [
+            (word.text, float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+            for word in page.findall(".//{*}word")
+        ]
+        if column_split is None:
+            return {text: (x, y) for text, x, y in words}
+        # A PDF text run may represent an entire line as one bounding box.
+        # Compare tokens and line origins per column instead of PDF segmentation.
+        columns = {}
+        for text, x, y in words:
+            columns.setdefault((x >= column_split, y), []).append((x, text))
+        return {
+            " ".join(token for _, text in sorted(words) for token in text.split()):
+                (min(x for x, _ in words), y)
+            for (_, y), words in columns.items()
+        }
+
     def positions(pdf):
         markup = subprocess.check_output(
             [pdftotext, "-bbox", str(pdf), "-"], timeout=60
         )
         return [
-            {word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
-             for word in page.findall(".//{*}word")}
+            page_positions(page)
             for page in ElementTree.fromstring(markup).findall(".//{*}page")
         ]
 
@@ -149,6 +166,33 @@ def verify_widow_control(args, work):
     print("Both formats match with widow control enabled and disabled.", flush=True)
 
 
+def verify_section_balance(args, work):
+    word_sets = {
+        "on": [{"Before", "One", "Two", "Three", "Four", "Five", "Six", "After"}],
+        "off": [{"Before", "One", "Two", "Three", "Four", "Five", "Six", "After"}],
+        "unequal": [{
+            " ".join(f"Word00{index}" for index in range(first, end))
+            for first, end in [(0, 5), (5, 10), (10, 14), (14, 16), (16, 18), (18, 19)]
+        }],
+        "multipage": [
+            {f"Line{index}" for index in range(20)},
+            {f"Line{index}" for index in range(20, 25)},
+        ],
+    }
+    for suffix, words in word_sets.items():
+        stem = f"{args.prefix}-{suffix}"
+        source = Path(f"{stem}.odt").resolve(strict=True)
+        convert(args.soffice, work, source)
+        check_column_positions(
+            Path(f"{stem}-crisp.pdf"),
+            work / f"{source.stem}.pdf",
+            words,
+            args.pdftotext,
+            column_split=300 if suffix == "unequal" else None,
+        )
+        print(f"ODT {suffix} section text positions agree within half a point.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -159,6 +203,7 @@ def main():
     mode.add_argument("--page-style", action="store_true", help="check the two-page style fixture")
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
+    mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
     args = parser.parse_args()
     crisp = Path(f"{args.prefix}-crisp.pdf")
@@ -166,6 +211,9 @@ def main():
         work = Path(directory)
         if args.widow_control:
             verify_widow_control(args, work)
+            return
+        if args.section_balance:
+            verify_section_balance(args, work)
             return
         source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)

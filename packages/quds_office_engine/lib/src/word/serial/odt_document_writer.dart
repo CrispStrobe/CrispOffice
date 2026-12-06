@@ -3839,12 +3839,16 @@ class _OdtLayout {
 
   String sectionColumnsStyle(WmlSection section) {
     final columns = columnsXml(section);
-    return _sectionColumnStyles.putIfAbsent(columns, () {
+    final balance = section.balanceColumns;
+    final properties = balance == null
+        ? '<style:section-properties>$columns</style:section-properties>'
+        : '<style:section-properties text:dont-balance-text-columns="${!balance}">'
+              '$columns</style:section-properties>';
+    return _sectionColumnStyles.putIfAbsent(properties, () {
       final name = 'Sect${_sectionColumnStyles.length + 1}';
       _styleBuffers.add(
         '<style:style style:name="$name" style:family="section">'
-        '<style:section-properties>$columns</style:section-properties>'
-        '</style:style>',
+        '$properties</style:style>',
       );
       return name;
     });

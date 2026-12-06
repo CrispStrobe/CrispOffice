@@ -1044,6 +1044,10 @@ class _BodyParagraphLines {
   }
 }
 
+class _ColumnTrialOverflow implements Exception {
+  const _ColumnTrialOverflow();
+}
+
 class _Flow {
   _Flow(
     this.section,
@@ -1051,10 +1055,11 @@ class _Flow {
     this.makePage,
     this.sectionIndex,
     this.noteReserve,
-    this.headerBodyTop,
-  ) : pageIndex = pages.length,
-      y = section.margins.top,
-      columnTop = section.margins.top;
+    this.headerBodyTop, {
+    this.columnLimit,
+  }) : pageIndex = pages.length,
+       y = section.margins.top,
+       columnTop = section.margins.top;
 
   /// section API.
   final WmlSection section;
@@ -1080,6 +1085,10 @@ class _Flow {
   final double Function(int) noteReserve;
   final double Function(int pageIndex, {required bool firstInSection})
   headerBodyTop;
+
+  /// A balancing trial may use less than the available page height.
+  final double? columnLimit;
+  bool balancedColumns = false;
 
   /// current API.
   final List<LaidOutLine> current = <LaidOutLine>[];
@@ -1107,13 +1116,17 @@ class _Flow {
 
   /// bottom API.
   double get bottom =>
-      section.pageSize.height - section.margins.bottom - noteReserve(pageIndex);
+      columnLimit ??
+      (section.pageSize.height -
+          section.margins.bottom -
+          noteReserve(pageIndex));
 
   /// hasContent API.
   bool get hasContent => current.isNotEmpty || currentFrames.isNotEmpty;
 
   /// flushPage API.
   void flushPage() {
+    if (columnLimit != null) throw const _ColumnTrialOverflow();
     pages.add(_make());
     current.clear();
     currentFrames.clear();
@@ -1196,7 +1209,7 @@ class _Flow {
   }
 
   LaidOutPage _make({bool limitSeparatorToContent = false}) {
-    _addSeparators(limitToContent: limitSeparatorToContent);
+    _addSeparators(limitToContent: limitSeparatorToContent || balancedColumns);
     final bool first = pages.every(
       (LaidOutPage page) => page.sectionIndex != sectionIndex,
     );
@@ -2209,6 +2222,12 @@ class WordLayoutEngine {
       lastCandidate = n - suffix;
       lastOffset = n - m;
     }
+    // Edits at or before a balanced section can change its earlier line
+    // positions. Checkpoints after the last such section remain reusable.
+    if (firstSection >= 0 &&
+        firstSection <= document.sections.lastIndexWhere(_hasColumnBalancing)) {
+      return null;
+    }
     _prepareLayout(document, updateFields: false, retainContentMetrics: true);
     for (final paragraph in dirtyParagraphs) {
       _contentWidths[paragraph] = null;
@@ -2579,6 +2598,20 @@ class WordLayoutEngine {
     final List<WmlBlock> blocks = WordTree.visibleBlocks(
       section.blocks,
     ).toList();
+    final canBalance =
+        _hasColumnBalancing(section) &&
+        _footnotesById.isEmpty &&
+        !flow.currentFrames.any(_excludesWordText) &&
+        blocks.every(
+          (block) =>
+              block is WmlParagraph &&
+              _canMeasureKeepParagraph(block) &&
+              !block.properties.keepWithNext,
+        );
+    final startPage = flow.pageIndex;
+    final startLine = flow.current.length;
+    final startFrame = flow.currentFrames.length;
+    final startParagraph = paragraphIndex;
     var keepGroupEnd = -1;
     for (int bi = resume?.block ?? 0; bi < blocks.length; bi++) {
       final WmlBlock block = blocks[bi];
@@ -2813,6 +2846,38 @@ class WordLayoutEngine {
             pages.length > 1 || (pages.length == 1 && flow.hasContent),
       );
     }
+    if (canBalance && flow.current.isNotEmpty) {
+      final onStartingPage = flow.pageIndex == startPage;
+      final line = onStartingPage ? startLine : 0;
+      final frame = onStartingPage ? startFrame : 0;
+      // Earlier pages already filled their columns. Reflow just the last page
+      // when it begins at a paragraph boundary, so no prefix can be duplicated.
+      final first = flow.current.elementAtOrNull(line);
+      if (first != null &&
+          first.isParagraphStart &&
+          flow.current.length > line + 1) {
+        final paragraph = first.paragraphIndex;
+        final balanced = _balanceColumnPage(
+          flow,
+          blocks.cast<WmlParagraph>().sublist(paragraph - startParagraph),
+          paragraph,
+          line,
+        );
+        if (balanced != null) {
+          flow.current.replaceRange(
+            line,
+            flow.current.length,
+            balanced.current,
+          );
+          flow.currentFrames.replaceRange(
+            frame,
+            flow.currentFrames.length,
+            balanced.currentFrames,
+          );
+          flow.balancedColumns = true;
+        }
+      }
+    }
     final sections = _layoutDoc?.sections;
     final nextIndex = sectionIndex + 1;
     flow.finish(
@@ -2822,6 +2887,125 @@ class WordLayoutEngine {
           sections[nextIndex].breakKind == WmlSectionBreakKind.continuous,
     );
     yield (paragraphIndex: paragraphIndex, firstPageSealed: pages.length > 1);
+  }
+
+  static bool _hasColumnBalancing(WmlSection section) =>
+      section.balanceColumns == true &&
+      !section.columnsFromPageStyle &&
+      section.resolvedColumnCount > 1;
+
+  _Flow? _balanceColumnPage(
+    _Flow source,
+    List<WmlParagraph> paragraphs,
+    int firstParagraph,
+    int firstLine,
+  ) {
+    final section = source.section;
+    final top = source.columnTop;
+    var low = top;
+    if (section.explicitColumns.isEmpty) {
+      // Equal-width columns have the same line breaks. The occupied text
+      // divided across all columns gives a lower bound before paragraph gaps.
+      final lines = source.current.skip(firstLine);
+      final total = lines.fold(0.0, (height, line) => height + line.height);
+      low += total / section.resolvedColumnCount;
+    }
+    var high = source.bottom;
+    _Flow? best;
+    final saveCacheReadable = _breakCacheReadable;
+    _breakCacheReadable = true;
+    try {
+      // A sub-point precision keeps the search bounded while preserving
+      // the actual painted line positions from the winning trial.
+      while (high - low > .1) {
+        final limit = (low + high) / 2;
+        final trial =
+            _Flow(
+                section,
+                [],
+                _makePage,
+                source.sectionIndex,
+                _noteReserve,
+                source.headerBodyTop,
+                columnLimit: limit,
+              )
+              ..pageIndex = source.pageIndex
+              ..columnTop = top
+              ..y = top;
+        try {
+          _AdjacentWordParagraph? previous;
+          for (final (index, paragraph) in paragraphs.indexed) {
+            final props = paragraph.properties;
+            if (previous != null) {
+              trial.y -= _paragraphGapOverlap(previous, props);
+            }
+            final layout = _layoutParagraph(
+              paragraph,
+              section,
+              trial.pages,
+              trial.current,
+              trial.currentFrames,
+              trial.pageIndex,
+              trial.y,
+              firstParagraph + index,
+              originX: trial.originX,
+              maxWidthOverride: trial.colWidth,
+              flow: trial,
+            );
+            trial.y = layout.y;
+            if (trial.y > limit && index + 1 < paragraphs.length) {
+              trial.nextColumn();
+              previous = null;
+            } else {
+              previous = _afterParagraph(props);
+            }
+          }
+        } on _ColumnTrialOverflow {
+          low = limit;
+          continue;
+        }
+        // The layout keeps a line taller than an empty column visible.
+        // Such a trial does not fit the requested height.
+        if (trial.current.any((line) => line.y + line.height > limit) ||
+            !_keepsColumnParagraphGroups(trial.current)) {
+          low = limit;
+          continue;
+        }
+        best = trial;
+        high = limit;
+      }
+    } finally {
+      _breakCacheReadable = saveCacheReadable;
+    }
+    return best;
+  }
+
+  static bool _keepsColumnParagraphGroups(List<LaidOutLine> lines) {
+    LaidOutLine? previous;
+    var linesInColumn = 0;
+    var split = false;
+    bool validClosingGroup() =>
+        !split ||
+        linesInColumn > 1 ||
+        previous?.sourceParagraph?.properties.widowControl == false;
+    for (final line in lines) {
+      if (line.paragraphIndex != previous?.paragraphIndex) {
+        if (!validClosingGroup()) return false;
+        linesInColumn = 0;
+        split = false;
+      } else if (line.boxX != previous?.boxX) {
+        final props = line.sourceParagraph!.properties;
+        if (props.keepTogether ||
+            (props.widowControl != false && linesInColumn < 2)) {
+          return false;
+        }
+        linesInColumn = 0;
+        split = true;
+      }
+      linesInColumn++;
+      previous = line;
+    }
+    return validClosingGroup();
   }
 
   static bool _canMeasureKeepParagraph(WmlBlock block) =>
@@ -3071,6 +3255,8 @@ class WordLayoutEngine {
     bool movedParagraphMark = false,
     void Function(double)? onIntrinsicWidth,
   }) {
+    double bodyBottom(int page) =>
+        flow?.columnLimit ?? _bodyBottom(section, page);
     wrapText = wrapText && !fitText;
     if (!movedParagraphMark && !measureBody && !_breakCacheReadable) {
       // Dirty blocks and full layouts cannot retain breaks from an earlier
@@ -3755,7 +3941,7 @@ class WordLayoutEngine {
         !hasFootnotes();
     double nextCapacity(_Flow currentFlow) =>
         currentFlow.columnIndex + 1 < section.resolvedColumnCount
-        ? _bodyBottom(section, idx) - currentFlow.columnTop
+        ? bodyBottom(idx) - currentFlow.columnTop
         : section.contentHeight;
     if (flow != null &&
         canPlanBreaks &&
@@ -3766,8 +3952,7 @@ class WordLayoutEngine {
         (total, line) => total + heightOfLine(line),
       );
       // An oversized paragraph can still flow across page boundaries.
-      if (cursorY + height > _bodyBottom(section, idx) &&
-          height <= nextCapacity(flow)) {
+      if (cursorY + height > bodyBottom(idx) && height <= nextCapacity(flow)) {
         flow.nextColumn();
         cursorY = flow.y;
         idx = flow.pageIndex;
@@ -3826,7 +4011,7 @@ class WordLayoutEngine {
       final here = scan(
         offset,
         maxWidth,
-        _bodyBottom(section, idx) - cursorY,
+        bodyBottom(idx) - cursorY,
         lookahead: false,
       );
       if (here.complete || here.offsets.isEmpty) return null;
@@ -3835,8 +4020,8 @@ class WordLayoutEngine {
           (currentFlow.columnIndex + 1) % section.resolvedColumnCount;
       final nextWidth = usableWidth(section.columnWidthAt(nextIndex));
       final capacity = nextIndex != 0
-          ? _bodyBottom(section, idx) - currentFlow.columnTop
-          : _bodyBottom(section, idx + 1) -
+          ? bodyBottom(idx) - currentFlow.columnTop
+          : bodyBottom(idx + 1) -
                 currentFlow.headerBodyTop(idx + 1, firstInSection: false);
       if (capacity <= 0) return null;
       final canMoveWhole =
@@ -4033,7 +4218,7 @@ class WordLayoutEngine {
               groupHeight += thirdHeight;
             }
           }
-          if (cursorY + groupHeight > _bodyBottom(section, idx) &&
+          if (cursorY + groupHeight > bodyBottom(idx) &&
               groupHeight <= capacity) {
             flow.nextColumn();
             cursorY = flow.y;
@@ -4049,10 +4234,10 @@ class WordLayoutEngine {
 
       while (allowBreak &&
           (wrappedOffset == columnBreakOffset ||
-              cursorY + lineH > _bodyBottom(section, idx) ||
+              cursorY + lineH > bodyBottom(idx) ||
               (_minimumNotes(noteIds, section, idx) > 0 &&
                   occupiedBottom() + _minimumNotes(noteIds, section, idx) >
-                      _bodyBottom(section, idx)))) {
+                      bodyBottom(idx)))) {
         if (current.isEmpty &&
             currentFrames.isEmpty &&
             _noteReserve(idx) == 0 &&
