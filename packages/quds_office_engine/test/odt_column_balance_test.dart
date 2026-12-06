@@ -344,6 +344,139 @@ void main() {
     },
   );
 
+  test('balanced tables split between rows and repeat their header', () async {
+    final table = _keptTable(rows: 5)..properties.keepTogether = false;
+    final original = WmlDocument(
+      sections: [
+        _section(
+          [_p('Intro'), table, _p('End')],
+          continuous: false,
+          balance: true,
+        ),
+      ],
+    );
+    final doc = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(original),
+    );
+    final imported = doc.sections.first.blocks.whereType<WmlTable>().single;
+    expect(WordTable.keepsTogether(imported), isFalse);
+    final page = WordLayoutEngine(font: null).layout(doc).pages.single;
+    expect(page.lines.map((line) => line.text), [
+      'Intro',
+      'Row0',
+      'Row1',
+      'Row2',
+      'Row0',
+      'Row3',
+      'Row4',
+      'End',
+    ]);
+    expect(page.lines.map((line) => line.paragraphIndex), [
+      0,
+      1,
+      2,
+      3,
+      1,
+      4,
+      5,
+      6,
+    ]);
+    expect(page.lines.map((line) => line.x), [
+      30,
+      30,
+      30,
+      30,
+      250,
+      250,
+      250,
+      250,
+    ]);
+    final repeated = page.lines.singleWhere(
+      (line) => line.isRepeatedTableHeader,
+    );
+    expect(repeated.sourceParagraph, same(page.lines[1].sourceParagraph));
+    final cells = page.frames.where(
+      (frame) => identical(frame.table, imported),
+    );
+    expect(
+      cells.map(
+        (frame) => (frame.tableRow, frame.x, frame.isRepeatedTableHeader),
+      ),
+      [
+        (0, 30.0, false),
+        (1, 30.0, false),
+        (2, 30.0, false),
+        (0, 250.0, true),
+        (3, 250.0, false),
+        (4, 250.0, false),
+      ],
+    );
+    _writeFixture('split-table', doc);
+  });
+
+  test('balancing moves an auto-height row instead of splitting its text', () {
+    final table = WmlTable(
+      grid: [110],
+      properties: WmlTableProps(cellMargin: 0),
+      rows: [
+        for (final (index, text) in [
+          'Row0',
+          'Row1a\nRow1b',
+          'Row2a\nRow2b',
+          'Row3',
+        ].indexed)
+          WmlTableRow(
+            repeatHeader: index == 0,
+            cells: [
+              WmlTableCell(blocks: [_p(text)]),
+            ],
+          ),
+      ],
+    );
+    final doc = WmlDocument(
+      sections: [
+        _section(
+          [_p('Intro'), table, _p('End')],
+          continuous: false,
+          balance: true,
+          widths: const [
+            (relativeWidth: 280, startIndent: 0, endIndent: 20),
+            (relativeWidth: 140, startIndent: 0, endIndent: 0),
+          ],
+        ),
+      ],
+    );
+    final page = WordLayoutEngine(font: null).layout(doc).pages.single;
+    expect(page.lines.map((line) => line.text), [
+      'Intro',
+      'Row0',
+      'Row1a',
+      'Row1b',
+      'Row0',
+      'Row2a',
+      'Row2b',
+      'Row3',
+      'End',
+    ]);
+    expect(page.lines.map((line) => line.x), [
+      30,
+      30,
+      30,
+      30,
+      310,
+      310,
+      310,
+      310,
+      310,
+    ]);
+    expect(
+      page.frames
+          .where((frame) => identical(frame.table, table))
+          .map((frame) => frame.tableRow),
+      [0, 1, 0, 2, 3],
+    );
+  });
+
   test('a final page can begin with a moved table in unequal columns', () {
     final table = _keptTable(center: true);
     final doc = WmlDocument(

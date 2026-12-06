@@ -403,8 +403,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   Row order, cell geometry, and the surrounding text are retained. The
   kept-table fixture matches LibreOffice's column and row positions
   within 0.51 pt, including a half-point vertical difference at the border.
-  Nested tables, tables continued from an earlier page, footnotes,
-  wrapped objects, and sections with manual breaks remain open.
+- Splittable tables with plain paragraph cells can break between rows
+  on the balanced page. Header rows repeat in each occupied column.
+  The trial reuses row heights and moves wrapped rows as units.
+  The five-row table fixture matches LibreOffice's row and repeated
+  header placement within 0.51 pt.
+- Split rows, vertical merges in splittable tables, nested tables,
+  tables continued from an earlier page, footnotes, wrapped objects,
+  and sections with manual breaks remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)
