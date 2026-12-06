@@ -50,6 +50,26 @@ List<({String text, double x, double y})> _linePositions(LaidOutPage page) => [
   for (final line in page.lines) (text: line.text, x: line.x, y: line.y),
 ];
 
+WmlTable _keptTable({int rows = 2, bool center = false}) => WmlTable(
+  grid: [110],
+  properties: WmlTableProps(
+    cellMargin: 0,
+    keepTogether: true,
+    alignment: center ? WmlJustification.center : WmlJustification.left,
+  ),
+  rows: [
+    for (var index = 0; index < rows; index++)
+      WmlTableRow(
+        height: 18,
+        heightIsExact: true,
+        repeatHeader: index == 0,
+        cells: [
+          WmlTableCell(blocks: [_p('Row$index')]),
+        ],
+      ),
+  ],
+);
+
 void main() {
   test(
     'balances continuous text and keeps surrounding blocks in place',
@@ -272,6 +292,112 @@ void main() {
         );
       }
     }
+  });
+
+  test(
+    'a kept table moves intact with balanced text after ODT reopen',
+    () async {
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [
+              _p('Intro1'),
+              _p('Intro2'),
+              _p('Intro3'),
+              _keptTable(),
+              _p('End1'),
+              _p('End2'),
+            ],
+            continuous: false,
+            balance: true,
+          ),
+          _section([_p('After')]),
+        ],
+      );
+      final opened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      final table = opened.sections.first.blocks.whereType<WmlTable>().single;
+      expect(WordTable.keepsTogether(table), isTrue);
+      final page = WordLayoutEngine(font: null).layout(opened).pages.single;
+      expect(page.lines.map((line) => line.text), [
+        'Intro1',
+        'Intro2',
+        'Intro3',
+        'Row0',
+        'Row1',
+        'End1',
+        'End2',
+        'After',
+      ]);
+      expect(
+        page.lines.map((line) => line.paragraphIndex),
+        List.generate(8, (index) => index),
+      );
+      final cells = page.frames.where((frame) => identical(frame.table, table));
+      expect(
+        cells.map((frame) => (frame.tableRow, frame.x, frame.y, frame.height)),
+        [(0, 250.0, 24.0, 18.0), (1, 250.0, 42.0, 18.0)],
+      );
+      expect(page.lines.last.y, 96);
+      _writeFixture('kept-table', opened);
+    },
+  );
+
+  test('a final page can begin with a moved table in unequal columns', () {
+    final table = _keptTable(center: true);
+    final doc = WmlDocument(
+      sections: [
+        _section(
+          [
+            for (var index = 0; index < 19; index++) _p('Intro$index'),
+            table,
+            _p('End1'),
+            _p('End2'),
+            _p('End3'),
+          ],
+          continuous: false,
+          balance: true,
+          widths: const [
+            (relativeWidth: 280, startIndent: 0, endIndent: 20),
+            (relativeWidth: 140, startIndent: 0, endIndent: 0),
+          ],
+        ),
+      ],
+    );
+    final pages = WordLayoutEngine(font: null).layout(doc).pages;
+    expect(pages, hasLength(2));
+    expect(pages.first.lines.length, 19);
+    expect(pages.last.lines.map((line) => line.text), [
+      'Row0',
+      'Row1',
+      'End1',
+      'End2',
+      'End3',
+    ]);
+    final cells = pages.last.frames.where(
+      (frame) => identical(frame.table, table),
+    );
+    expect(cells.map((frame) => frame.x), [105, 105]);
+    expect(pages.last.lines.skip(2).map((line) => line.x), [30, 310, 310]);
+  });
+
+  test('a table continued onto the final page keeps its natural break', () {
+    final table = _keptTable(rows: 25);
+    final doc = WmlDocument(
+      sections: [
+        _section([table, _p('After')], continuous: false, balance: true),
+      ],
+    );
+    final balanced = WordLayoutEngine(font: null).layout(doc);
+    expect(balanced.pages.length, greaterThan(1));
+    expect(
+      balanced.pages.last.frames.any((box) => box.isRepeatedTableHeader),
+      isTrue,
+    );
+    doc.sections.single.balanceColumns = false;
+    final sequential = WordLayoutEngine(font: null).layout(doc);
+    expect(wordLayoutFingerprint(balanced), wordLayoutFingerprint(sequential));
   });
 
   test('an edit before a balanced section invalidates its old positions', () {

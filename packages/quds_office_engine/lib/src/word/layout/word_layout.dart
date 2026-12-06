@@ -2611,7 +2611,7 @@ class WordLayoutEngine {
         _hasColumnBalancing(section) &&
         _footnotesById.isEmpty &&
         !flow.currentFrames.any(_excludesWordText) &&
-        blocks.every(_canMeasureKeepParagraph);
+        blocks.every(_canBalanceColumnBlock);
     final startPage = flow.pageIndex;
     final startLine = flow.current.length;
     final startFrame = flow.currentFrames.length;
@@ -2844,13 +2844,22 @@ class WordLayoutEngine {
           (first.isParagraphStart || continuation != null) &&
           flow.current.length > line + 1) {
         final paragraph = first.paragraphIndex;
-        final balanced = _balanceColumnPage(
-          flow,
-          blocks.cast<WmlParagraph>().sublist(paragraph - startParagraph),
-          paragraph,
-          line,
-          continuation,
+        final firstBlock = _columnBalanceStart(
+          blocks,
+          startParagraph,
+          first,
+          pages.lastOrNull,
         );
+        final balanced = firstBlock == null
+            ? null
+            : _balanceColumnPage(
+                flow,
+                blocks.sublist(firstBlock),
+                paragraph,
+                line,
+                frame,
+                continuation,
+              );
         if (balanced != null) {
           flow.current.replaceRange(
             line,
@@ -2863,7 +2872,7 @@ class WordLayoutEngine {
             balanced.currentFrames,
           );
         }
-        flow.balancedColumns = true;
+        flow.balancedColumns = firstBlock != null;
       }
     }
     final sections = _layoutDoc?.sections;
@@ -2882,11 +2891,56 @@ class WordLayoutEngine {
       !section.columnsFromPageStyle &&
       section.resolvedColumnCount > 1;
 
+  static bool _canBalanceColumnBlock(WmlBlock block) => switch (block) {
+    WmlTable() =>
+      WordTable.keepsTogether(block) &&
+          block.rows.isNotEmpty &&
+          block.rows.every(
+            (row) =>
+                row.cells.isNotEmpty &&
+                row.cells.every(
+                  (cell) =>
+                      cell.blocks.isNotEmpty &&
+                      cell.blocks.every(_canMeasureKeepParagraph),
+                ),
+          ),
+    _ => _canMeasureKeepParagraph(block),
+  };
+
+  static int? _columnBalanceStart(
+    List<WmlBlock> blocks,
+    int startParagraph,
+    LaidOutLine first,
+    LaidOutPage? previousPage,
+  ) {
+    var paragraph = startParagraph;
+    for (final (index, block) in blocks.indexed) {
+      final count = block is WmlTable ? _tableParagraphCount(block) : 1;
+      if (first.paragraphIndex < paragraph + count) {
+        // A table that already began on the previous page cannot be moved
+        // as a unit. Repeated headings can reuse the first row's indexes.
+        if (block is WmlTable &&
+            (first.paragraphIndex != paragraph ||
+                first.isRepeatedTableHeader ||
+                previousPage?.frames.any(
+                      (frame) => identical(frame.table, block),
+                    ) ==
+                    true)) {
+          return null;
+        }
+        return index;
+      }
+      paragraph += count;
+    }
+    return null;
+  }
+
   _Flow? _balanceColumnPage(
     _Flow source,
-    List<WmlParagraph> paragraphs,
+    List<WmlBlock> blocks,
     int firstParagraph,
     int firstLine,
+    int firstFrame,
     _ColumnContinuation? continuation,
   ) {
     final section = source.section;
@@ -2900,18 +2954,23 @@ class WordLayoutEngine {
       total += line.height;
       high = math.max(high, line.y + line.height);
     }
+    for (final frame in source.currentFrames.skip(firstFrame)) {
+      high = math.max(high, frame.y + frame.height);
+    }
     high = math.min(high, source.bottom);
-    if (equalWidths) {
+    final textOnly = !blocks.any((block) => block is WmlTable);
+    if (equalWidths && textOnly) {
       // Equal-width columns retain their existing breaks. Try the average
       // occupied height first, which often fits without any further passes.
       low += total / section.resolvedColumnCount;
     }
-    var tryLowerBound = equalWidths && low <= high;
+    var tryLowerBound = equalWidths && textOnly && low <= high;
     // The text and shaping context are constant across trial heights.
     final trialBreakers = equalWidths
         ? null
         : <WmlParagraph, PreparedLineBreaker>{};
     final keepHeights = <(int, int, double), double>{};
+    final tableHeights = <WmlTable, double>{};
     _Flow? best;
     final saveCacheReadable = _breakCacheReadable;
     _breakCacheReadable = true;
@@ -2937,12 +2996,20 @@ class WordLayoutEngine {
         try {
           _AdjacentWordParagraph? previous;
           var keepGroupEnd = -1;
-          for (final (index, paragraph) in paragraphs.indexed) {
+          var paragraphIndex = firstParagraph;
+          for (final (index, block) in blocks.indexed) {
+            if (block is WmlTable) {
+              _placeBalancedTable(block, trial, paragraphIndex, tableHeights);
+              paragraphIndex += _tableParagraphCount(block);
+              previous = null;
+              continue;
+            }
+            final paragraph = block as WmlParagraph;
             final props = paragraph.properties;
             if (props.keepWithNext && index > keepGroupEnd) {
-              keepGroupEnd = _endOfKeepGroup(paragraphs, index);
+              keepGroupEnd = _endOfKeepGroup(blocks, index);
               if (_advanceForKeepGroup(
-                paragraphs,
+                blocks,
                 index,
                 keepGroupEnd,
                 trial,
@@ -2963,7 +3030,7 @@ class WordLayoutEngine {
               trial.currentFrames,
               trial.pageIndex,
               trial.y,
-              firstParagraph + index,
+              paragraphIndex,
               originX: trial.originX,
               maxWidthOverride: trial.colWidth,
               flow: trial,
@@ -2971,7 +3038,8 @@ class WordLayoutEngine {
               trialBreakers: trialBreakers,
             );
             trial.y = layout.y;
-            if (trial.y > limit && index + 1 < paragraphs.length) {
+            paragraphIndex++;
+            if (trial.y > limit && index + 1 < blocks.length) {
               trial.nextColumn();
               previous = null;
             } else {
@@ -2984,7 +3052,8 @@ class WordLayoutEngine {
         }
         // The layout keeps a line taller than an empty column visible.
         // Such a trial does not fit the requested height.
-        if (trial.current.any((line) => line.y + line.height > limit) ||
+        if (_occupiedBodyBottom(top, trial.current, trial.currentFrames) >
+                limit ||
             !_keepsColumnParagraphGroups(
               trial.current,
               trial.trialColumnStarts!,
@@ -3000,6 +3069,48 @@ class WordLayoutEngine {
       _breakCacheReadable = saveCacheReadable;
     }
     return best;
+  }
+
+  void _placeBalancedTable(
+    WmlTable table,
+    _Flow flow,
+    int paragraphIndex,
+    Map<WmlTable, double> heights,
+  ) {
+    double place() => _layoutTable(
+      table,
+      flow.section,
+      flow.pages,
+      flow.current,
+      flow.currentFrames,
+      flow.pageIndex,
+      flow.y,
+      paragraphIndex,
+      originX: flow.originX,
+      maxWidthOverride: flow.colWidth,
+      flow: flow,
+      allowBreak: false,
+    ).y;
+
+    final knownHeight = heights[table];
+    if (knownHeight != null && flow.y + knownHeight > flow.bottom + .01) {
+      if (flow.columnTop + knownHeight > flow.bottom + .01) {
+        throw const _ColumnTrialOverflow();
+      }
+      flow.nextColumn();
+    }
+    final lineStart = flow.current.length;
+    final frameStart = flow.currentFrames.length;
+    var bottom = place();
+    heights[table] = bottom - flow.y;
+    if (bottom > flow.bottom + .01 && flow.y > flow.columnTop) {
+      flow.current.removeRange(lineStart, flow.current.length);
+      flow.currentFrames.removeRange(frameStart, flow.currentFrames.length);
+      flow.nextColumn();
+      bottom = place();
+    }
+    if (bottom > flow.bottom + .01) throw const _ColumnTrialOverflow();
+    flow.y = bottom;
   }
 
   static bool _keepsColumnParagraphGroups(
