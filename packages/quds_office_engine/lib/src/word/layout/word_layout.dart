@@ -1045,6 +1045,11 @@ class _BodyParagraphLines {
 }
 
 typedef _ColumnContinuation = ({int line, int offset});
+typedef _ColumnRowFragment = ({
+  double bottom,
+  List<LaidOutLine> lines,
+  List<LaidOutBox> frames,
+});
 typedef _ColumnTableContinuation = ({
   WmlTable table,
   int row,
@@ -1054,6 +1059,7 @@ typedef _ColumnTableContinuation = ({
   double headerTop,
   List<LaidOutLine> headerLines,
   List<LaidOutBox> headerFrames,
+  _ColumnRowFragment? fragment,
 });
 
 class _ColumnTrialOverflow implements Exception {
@@ -1109,7 +1115,7 @@ class _Flow {
   /// Resume the first paragraph on the current page if it began earlier.
   _ColumnContinuation? columnContinuation;
 
-  /// Resume a table at a complete row on the current page.
+  /// Resume a continued table on the current page.
   _ColumnTableContinuation? tableContinuation;
   bool trackContinuedTables = false;
 
@@ -2944,7 +2950,7 @@ class WordLayoutEngine {
     for (final (index, block) in blocks.indexed) {
       final count = block is WmlTable ? _tableParagraphCount(block) : 1;
       if (first.paragraphIndex < paragraph + count) {
-        // A table that has already started needs a complete row checkpoint.
+        // A table that has already started needs a continuation checkpoint.
         if (block is WmlTable &&
             !identical(tableContinuation?.table, block) &&
             (first.paragraphIndex != paragraph ||
@@ -4962,6 +4968,26 @@ class WordLayoutEngine {
     var tableX = (originX ?? section.margins.left) + offsetFor(storyWidth);
     final areaFrames = <Iterable<LaidOutBox>>[];
     var tableFrameStart = currentFrames.length;
+    List<LaidOutBox> copyFrames(Iterable<LaidOutBox> frames) => [
+      for (final frame in frames)
+        _noteBox(
+          frame,
+          0,
+          0,
+          double.negativeInfinity,
+          double.infinity,
+          isNoteContent: false,
+          isRepeatedTableHeader: frame.isRepeatedTableHeader,
+        ),
+    ];
+    if (resume?.fragment case final fragment?) {
+      if (fragment.bottom > flow!.bottom + .01) {
+        throw const _ColumnTrialOverflow();
+      }
+      current.addAll(fragment.lines);
+      currentFrames.addAll(copyFrames(fragment.frames));
+      cursorY = fragment.bottom;
+    }
     var area = 0;
     var areaLineStart = 0;
     var areaFrameStart = 0;
@@ -5242,45 +5268,50 @@ class WordLayoutEngine {
       return top + headerHeight;
     }
 
-    void rememberContinuation(int row, int entryPage) {
+    void rememberContinuation(int row, int entryPage, int nextParagraph) {
       if (!trackContinuation ||
           idx == entryPage ||
-          row == 0 ||
           row < headerCount ||
           joinedRows.contains(row)) {
         return;
       }
-      // A split row may advance without putting down any of its content,
-      // or it may leave a fragment behind. Only the former can be replayed.
-      var earlierRow = false;
+      var sawTable = false;
+      var splitRow = false;
       for (final frame in pages.last.frames) {
         if (!identical(frame.table, table) || frame.isRepeatedTableHeader) {
           continue;
         }
-        if (frame.tableRow == row) return;
-        earlierRow = true;
+        sawTable = true;
+        if (frame.tableRow == row) splitRow = true;
       }
-      if (!earlierRow) return;
-      flow!.tableContinuation = (
+      if (!sawTable || (!splitRow && row == 0)) return;
+      final resumeFlow = flow!;
+      // When the carried-over row fits entirely in the first column, keep
+      // its painted fragment and resume at the next complete row.
+      if (splitRow &&
+          (resumeFlow.columnIndex != 0 ||
+              table.rows[row].cells.any(
+                (cell) => cell.vMerge != WmlVMerge.none,
+              ))) {
+        return;
+      }
+      resumeFlow.tableContinuation = (
         table: table,
-        row: row,
-        paragraphIndex: para,
+        row: splitRow ? row + 1 : row,
+        paragraphIndex: splitRow ? nextParagraph : para,
         headerHeight: headerHeight,
         headerX: headerX,
         headerTop: headerTop,
         headerLines: headerLines,
-        // Snapshot before shared-border resolution mutates the opening page.
-        headerFrames: [
-          for (final frame in headerFrames)
-            _noteBox(
-              frame,
-              0,
-              0,
-              double.negativeInfinity,
-              double.infinity,
-              isNoteContent: false,
-            ),
-        ],
+        // Snapshot before shared-border resolution mutates either area.
+        headerFrames: copyFrames(headerFrames),
+        fragment: splitRow
+            ? (
+                bottom: cursorY,
+                lines: current.toList(),
+                frames: copyFrames(currentFrames),
+              )
+            : null,
       );
     }
 
@@ -5402,7 +5433,7 @@ class WordLayoutEngine {
         );
         cursorY = laid.y;
         idx = laid.pageIndex;
-        rememberContinuation(rowIndex, entryPage);
+        rememberContinuation(rowIndex, entryPage, rowParagraphEnd);
         para = rowParagraphEnd;
         continue;
       }
@@ -5844,7 +5875,7 @@ class WordLayoutEngine {
           pageBottom = _bodyBottom(section, idx);
         }
       }
-      rememberContinuation(rowIndex, entryPage);
+      rememberContinuation(rowIndex, entryPage, rowParagraphEnd);
       para = rowParagraphEnd;
     }
     if (capture == null) {
