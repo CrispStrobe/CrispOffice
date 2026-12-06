@@ -542,9 +542,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   The anchor consumes no text offset and follows the first painted line
   when pagination moves it. Text edits and wrap changes retain the owner.
   The LibreOffice resave keeps the authored bold text and its picture.
-  PDF positions agree within 0.5 pt in that fixture. Balancing columns
-  around shared anchors, DOCX reopen of shared anchors, and shared
-  anchors inside tables, lists or auxiliary stories remain open.
+  PDF positions agree within 0.5 pt in that fixture. DOCX now also reopens
+  pictures with explicit column and paragraph offsets in their original body
+  paragraph. Page-relative foreground and background pictures retain the
+  same owner. Tests cover CrispOffice and LibreOffice resaves and preserve
+  the standalone representation for a paragraph containing only drawings.
+  Column balancing around shared anchors, other DOCX anchor references,
+  and shared anchors inside tables, lists or auxiliary stories remain open.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that

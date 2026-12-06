@@ -258,6 +258,16 @@ void main() {
         }
         document = await OdtDocumentReader.readBytes(bytes);
       }
+      final exchanged = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(document),
+      );
+      expect(exchanged.paragraphs.first.text, 'Before linked after');
+      expect(
+        exchanged.paragraphs.first.inlines.whereType<WmlRun>().where(
+          (run) => run.paragraphAnchoredPicture != null,
+        ),
+        hasLength(1),
+      );
       final host = document.paragraphs.first;
       WmlRunEdit.replaceRange(host, 0, host.text.length, 'Replacement text');
       expect(host.text, 'Replacement text');
