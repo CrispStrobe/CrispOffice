@@ -178,6 +178,10 @@ def verify_section_balance(args, work):
             {f"Line{index}" for index in range(20)},
             {f"Line{index}" for index in range(20, 25)},
         ],
+        "continuation": [
+            {f"Line{index}" for index in range(20)},
+            {"After", *(f"Line{index}" for index in range(20, 25))},
+        ],
     }
     for suffix, words in word_sets.items():
         stem = f"{args.prefix}-{suffix}"
