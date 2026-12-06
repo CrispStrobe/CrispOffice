@@ -430,8 +430,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   tables without a header. The two-page LibreOffice fixtures match row
   and repeated-header text positions within 0.51 pt, or within 1.01 pt
   when the header itself contains a vertical merge.
-- Continuations that start mid-row or inside a vertical merge, split rows,
-  footnotes, wrapped objects, and sections with manual breaks remain open.
+- When the last page starts within a row and the remainder fits in its
+  first column, balancing retains that fragment and distributes the
+  complete rows or paragraphs that follow. The fragment keeps its source
+  text and cell geometry. Tests cover repeated headers and a fragment
+  that ends the table. When two breaks give the same maximum column
+  height, the editors can put a whole row in different columns.
+- Rebalancing within a carried-over row, continuations inside vertical
+  merges, footnotes, wrapped objects, and sections with manual breaks
+  remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)

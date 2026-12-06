@@ -222,6 +222,16 @@ def verify_section_balance(args, work):
                 *((word, True) for word in ("Row0", "Row23", "Row24", "After")),
             },
         ],
+        "row-fragment-table": [
+            {
+                *((f"Line{line}", False) for line in range(10)),
+                *((f"Line{line}", True) for line in range(10, 20)),
+            },
+            {
+                *((word, False) for word in ("Line20", "Line21", "Row1", "Row2", "Row3")),
+                *((word, True) for word in ("Row4", "Row5", "Row6", "After", "End")),
+            },
+        ],
         "continued-merged-table": [
             merged_table_page(range(10), (0, *range(10, 19)), {3}),
             merged_table_page((0, *range(19, 23)), (0, 23, 24), {21, 24}) | {("After", True)},
@@ -251,17 +261,17 @@ def verify_section_balance(args, work):
         tolerance = {"nested-table": 2.51, "continued-merged-header-table": 1.01}.get(
             suffix, 0.51 if suffix.endswith("-table") else 0.5,
         )
-        repeated_header = suffix in (
+        table_columns = suffix in (
             "split-table", "merged-table", "nested-table", "continued-table",
-            "continued-merged-table", "continued-merged-header-table",
+            "continued-merged-table", "continued-merged-header-table", "row-fragment-table",
         )
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
             work / f"{source.stem}.pdf",
             words,
             args.pdftotext,
-            column_split=200 if repeated_header else 300 if suffix == "unequal" else None,
-            distinguish_columns=repeated_header,
+            column_split=200 if table_columns else 300 if suffix == "unequal" else None,
+            distinguish_columns=table_columns,
             tolerance=tolerance,
         )
         print(f"ODT {suffix} section text positions agree within {tolerance:g} pt.", flush=True)

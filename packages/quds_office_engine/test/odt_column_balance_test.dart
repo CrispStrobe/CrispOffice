@@ -921,34 +921,165 @@ void main() {
     },
   );
 
-  test('a final page starting mid-row retains the natural table layout', () {
-    final table = WmlTable(
-      grid: [110],
-      properties: WmlTableProps(cellMargin: 0),
-      rows: [
-        WmlTableRow(
-          cells: [
-            WmlTableCell(
-              blocks: [
-                _p(List.generate(24, (index) => 'Line$index').join('\n')),
+  for (final header in [false, true]) {
+    test(
+      'balances after a carried-over row fragment with header=$header',
+      () async {
+        final lineCount = header ? 20 : 22;
+        final tall = _p(
+          List.generate(lineCount, (index) => 'Line$index').join('\n'),
+        );
+        final table = _keptTable(rows: 7)..properties.keepTogether = false;
+        table.rows.first.repeatHeader = false;
+        table.rows.first
+          ..height = null
+          ..heightIsExact = false;
+        table.rows.first.cells.single
+          ..fillColor = 'D9E8FA'
+          ..blocks.clear()
+          ..blocks.add(tall);
+        if (header) {
+          table.rows.insert(
+            0,
+            WmlTableRow(
+              repeatHeader: true,
+              cells: [
+                WmlTableCell(blocks: [_p('Header')]),
               ],
             ),
+          );
+        }
+        final original = WmlDocument(
+          sections: [
+            _section(
+              [table, _p('After'), _p('End')],
+              continuous: false,
+              balance: true,
+            )..pageSize = const WmlPageSize(width: 480, height: 230),
           ],
-        ),
-      ],
+        );
+        final doc = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(original),
+        );
+        final reopened = doc.sections.single.blocks
+            .whereType<WmlTable>()
+            .single;
+        final balanced = WordLayoutEngine(font: null).layout(doc);
+        doc.sections.single.balanceColumns = false;
+        final sequential = WordLayoutEngine(font: null).layout(doc);
+        doc.sections.single.balanceColumns = true;
+        expect(balanced.pages, hasLength(2));
+        expect(
+          _linePositions(balanced.pages.first),
+          _linePositions(sequential.pages.first),
+        );
+        final last = balanced.pages.last;
+        final tallRow = header ? 1 : 0;
+        final carriedText = 'Line${lineCount - 1}';
+        expect(
+          last.lines.map((line) => (line.text, line.x, line.paragraphIndex)),
+          [
+            if (header) ('Header', 30.0, 0),
+            ('Line${lineCount - 2}', 30.0, tallRow),
+            (carriedText, 30.0, tallRow),
+            for (var row = 1; row <= 3; row++) ('Row$row', 30.0, tallRow + row),
+            if (header) ('Header', 250.0, 0),
+            for (var row = 4; row <= 6; row++)
+              ('Row$row', 250.0, tallRow + row),
+            ('After', 250.0, tallRow + 7),
+            ('End', 250.0, tallRow + 8),
+          ],
+        );
+        final fragment = last.frames.singleWhere(
+          (frame) =>
+              identical(frame.table, reopened) && frame.tableRow == tallRow,
+        );
+        final originalFragment = sequential.pages.last.frames.singleWhere(
+          (frame) =>
+              identical(frame.table, reopened) && frame.tableRow == tallRow,
+        );
+        expect(
+          (fragment.x, fragment.y, fragment.width, fragment.height),
+          (
+            originalFragment.x,
+            originalFragment.y,
+            originalFragment.width,
+            originalFragment.height,
+          ),
+        );
+        expect(fragment.fillColor, 'D9E8FA');
+        final line = last.lines.singleWhere((line) => line.text == carriedText);
+        expect(line.isParagraphStart, isFalse);
+        expect(
+          line.sourceParagraph,
+          same(reopened.rows[tallRow].cells.single.blocks.single),
+        );
+        expect(
+          last.lines.where((line) => line.isRepeatedTableHeader),
+          hasLength(header ? 2 : 0),
+        );
+        if (!header) _writeFixture('row-fragment-table', doc);
+      },
     );
-    final doc = WmlDocument(
-      sections: [
-        _section([table, _p('After')], continuous: false, balance: true),
-      ],
-    );
-    final balanced = WordLayoutEngine(font: null).layout(doc);
-    expect(balanced.pages, hasLength(2));
-    expect(balanced.pages.last.lines.first.text, 'Line20');
-    doc.sections.single.balanceColumns = false;
-    final sequential = WordLayoutEngine(font: null).layout(doc);
-    expect(wordLayoutFingerprint(balanced), wordLayoutFingerprint(sequential));
-  });
+  }
+
+  for (final (lineCount, description) in [
+    (24, 'a completed row fragment leaves following text available to balance'),
+    (
+      36,
+      'a row fragment spanning both final columns keeps its original breaks',
+    ),
+  ]) {
+    test(description, () {
+      final table = WmlTable(
+        grid: [110],
+        properties: WmlTableProps(cellMargin: 0),
+        rows: [
+          WmlTableRow(
+            cells: [
+              WmlTableCell(
+                blocks: [
+                  _p(
+                    List.generate(
+                      lineCount,
+                      (index) => 'Line$index',
+                    ).join('\n'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          _section([table, _p('After')], continuous: false, balance: true),
+        ],
+      );
+      final balanced = WordLayoutEngine(font: null).layout(doc);
+      expect(balanced.pages, hasLength(2));
+      expect(balanced.pages.last.lines.first.text, 'Line20');
+      doc.sections.single.balanceColumns = false;
+      final sequential = WordLayoutEngine(font: null).layout(doc);
+      if (lineCount == 24) {
+        final page = balanced.pages.last;
+        expect(page.lines.map((line) => (line.text, line.x)), [
+          for (var index = 20; index < 24; index++) ('Line$index', 30.0),
+          ('After', 250.0),
+        ]);
+        expect(page.lines.last.paragraphIndex, 1);
+        expect(
+          _linePositions(balanced.pages.first),
+          _linePositions(sequential.pages.first),
+        );
+      } else {
+        expect(
+          wordLayoutFingerprint(balanced),
+          wordLayoutFingerprint(sequential),
+        );
+      }
+    });
+  }
 
   test('a table continued onto the final page keeps its natural break', () {
     final table = _keptTable(rows: 25);
