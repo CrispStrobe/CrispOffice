@@ -1857,6 +1857,132 @@ void main() {
     },
   );
 
+  for (final mode in ['leading', 'middle', 'trailing', 'moved-mark']) {
+    test('hard inline page break survives ODT reopen in mode $mode', () async {
+      final before = _p('Intro');
+      final after = _p('Body1');
+      final pageBreak = WmlBreak(WmlBreakType.page);
+      switch (mode) {
+        case 'leading':
+          after.inlines.insert(0, pageBreak);
+        case 'middle':
+          before.inlines.addAll([pageBreak, ...after.inlines]);
+        default:
+          before.inlines.add(pageBreak);
+      }
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [
+              before,
+              if (mode != 'middle') after,
+              for (
+                var index = 2;
+                index <= (mode == 'moved-mark' ? 7 : 8);
+                index++
+              )
+                _p('Body$index'),
+            ],
+            continuous: false,
+            balance: true,
+          ),
+        ],
+      )..sourceSplitPageBreakAndParagraphMark = mode == 'moved-mark';
+      final bytes = OdtDocumentWriter.writeBytes(doc);
+      final reopened = await OdtDocumentReader.readBytes(bytes);
+      final engine = WordLayoutEngine(font: null);
+      final expected = engine.layout(doc).pages;
+      expect(expected, hasLength(2));
+      expect(
+        engine.layout(reopened).pages.map(_linePositions),
+        expected.map(_linePositions),
+      );
+      final resaved = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(reopened),
+      );
+      expect(
+        engine.layout(resaved).pages.map(_linePositions),
+        expected.map(_linePositions),
+      );
+      if (mode == 'trailing') {
+        expect(
+          reopened.paragraphs.first.inlines.whereType<WmlBreak>().single.type,
+          WmlBreakType.page,
+        );
+      } else {
+        expect(
+          reopened.paragraphs.elementAt(1).properties.pageBreakBefore,
+          isTrue,
+        );
+      }
+      _writeFixture('inline-page-$mode', doc);
+    });
+  }
+
+  test(
+    'a leading break on the first paragraph keeps the blank page and first-line geometry',
+    () async {
+      final paragraph = _p('Intro')
+        ..properties.spacingBefore = 6
+        ..properties.indent = const WmlIndent(firstLine: 10)
+        ..inlines.insert(0, WmlBreak(WmlBreakType.page));
+      final doc = WmlDocument(
+        sections: [
+          _section([paragraph], continuous: false),
+        ],
+      );
+      final engine = WordLayoutEngine(font: null);
+      final original = engine.layout(doc).pages;
+      expect(original, hasLength(2));
+      expect(original.first.lines, isEmpty);
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      final pages = engine.layout(reopened).pages;
+      expect(pages, hasLength(2));
+      expect(
+        pages.last.lines.map((line) => (line.text, line.x, line.y)),
+        original.last.lines.map((line) => (line.text, line.x, line.y)),
+      );
+    },
+  );
+
+  test(
+    'a standalone page break reopens without adding a painted line',
+    () async {
+      final standalone = _p('')
+        ..inlines.addAll([
+          WmlBreak(WmlBreakType.page),
+          WmlBreak(WmlBreakType.page),
+        ]);
+      final doc = WmlDocument(
+        sections: [
+          _section([_p('Intro'), standalone, _p('After')], continuous: false),
+        ],
+      );
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      final pages = WordLayoutEngine(font: null).layout(reopened).pages;
+      expect(
+        pages.map((page) => page.lines.map((line) => line.text).toList()),
+        [
+          ['Intro'],
+          ['After'],
+        ],
+      );
+      expect(
+        reopened.paragraphs
+            .elementAt(1)
+            .inlines
+            .whereType<WmlBreak>()
+            .single
+            .type,
+        WmlBreakType.page,
+      );
+    },
+  );
+
   test('an authored column break takes precedence over keep with next', () {
     final heading = _p('First')..properties.keepWithNext = true;
     final manual = _p('Manual')..properties.columnBreakBefore = true;

@@ -802,8 +802,12 @@ final class OdtReaderStyles {
       }
     }
     final breakAfter = take(_fo, 'break-after');
-    if (breakAfter != null && breakAfter != 'auto') {
-      throw UnsupportedError('ODT break-after.');
+    if (breakAfter != null &&
+        breakAfter != 'auto' &&
+        (breakAfter != 'page' ||
+            result.pageBreakBefore ||
+            result.columnBreakBefore)) {
+      throw UnsupportedError('Unsupported ODT break-after: $breakAfter.');
     }
     final background = take(_fo, 'background-color');
     if (background != null && background != 'transparent') {
@@ -880,6 +884,7 @@ final class OdtReaderStyles {
           lineBreak != null,
       requiresKnownBreakLocale: punctuation == 'hanging' || lineBreak != null,
       defaultTabDistance: tabPoints,
+      pageBreakAfter: breakAfter == 'page',
     );
     _requireEmpty(values, 'paragraph');
     if (tabs != null) result.tabs = _tabs(tabs);
@@ -889,6 +894,10 @@ final class OdtReaderStyles {
     result.proofingLanguage = mark.proofingLanguage;
     return result;
   }
+
+  /// The trailing page break from a resolved paragraph style.
+  bool paragraphPageBreakAfter(String? styleName) =>
+      _paragraphContexts[styleName ?? '']?.pageBreakAfter == true;
 
   /// Qualifies conditional defaults against this paragraph's actual text.
   /// Asian typography and nonstandard implicit tabs are not represented by the
@@ -2321,9 +2330,11 @@ final class _OdtParagraphContext {
     required this.asianTypography,
     required this.requiresKnownBreakLocale,
     required this.defaultTabDistance,
+    required this.pageBreakAfter,
   });
 
   final bool asianTypography;
   final bool requiresKnownBreakLocale;
   final double? defaultTabDistance;
+  final bool pageBreakAfter;
 }

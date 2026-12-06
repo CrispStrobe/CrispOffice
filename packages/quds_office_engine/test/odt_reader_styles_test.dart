@@ -726,10 +726,29 @@ ${_paragraphStyle('Child', '', parent: 'Parent', text: 'fo:font-style="italic"')
       expect(styles.paragraphProperties(null).keepWithNext, isFalse);
     });
 
+    test('resolves inherited page breaks after paragraphs', () {
+      final styles = OdtReaderStyles(
+        _content(
+          _paragraphStyle('Inherited', '', parent: 'After') +
+              _paragraphStyle(
+                'Override',
+                'fo:break-after="auto"',
+                parent: 'After',
+              ),
+        ),
+        styles: _styles(_paragraphStyle('After', 'fo:break-after="page"')),
+      );
+      for (final name in ['Inherited', 'Override']) {
+        final properties = styles.paragraphProperties(name);
+        expect(properties.pageBreakBefore, isFalse);
+        expect(styles.paragraphPageBreakAfter(name), name == 'Inherited');
+      }
+    });
+
     test('rejects unmodeled active pagination controls', () {
       for (final attribute in [
         'fo:keep-with-next="never"',
-        'fo:break-after="page"',
+        'fo:break-after="column"',
         'fo:orphans="3"',
         'fo:orphans="2" fo:widows="1"',
         'style:writing-mode="tb-rl"',
