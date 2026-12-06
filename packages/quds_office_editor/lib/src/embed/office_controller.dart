@@ -7951,13 +7951,24 @@ class WordEditorController extends OfficeController {
 
   /// previewVisualMove API.
   void previewVisualMove(double dx, [double dy = 0]) {
-    final OfficeVisual? visual = selectedVisual?.visual;
+    final picture = selectedVisual;
+    final visual = picture?.visual;
     if (visual == null || !config.allowsMutation) {
       return;
     }
     if (visual.isPicture && visual.picture.wrap == PictureWrap.inline) return;
-    visual.offsetX = (visual.offsetX + dx).clamp(-40, 720);
-    visual.offsetY = (visual.offsetY + dy).clamp(-40, 900);
+    var x = (visual.offsetX + dx).clamp(-40.0, 720.0);
+    var y = (visual.offsetY + dy).clamp(-40.0, 900.0);
+    if ((x < 0 || y < 0) && visual.canAnchorInTableCell) {
+      final anchor = _inlinePictureHost(picture!);
+      if (anchor?.run.paragraphAnchoredPicture != null &&
+          WordTable.locationOfParagraph(document, anchor!.paragraph) != null) {
+        x = math.max(0.0, x);
+        y = math.max(0.0, y);
+      }
+    }
+    visual.offsetX = x;
+    visual.offsetY = y;
     relayout();
     notifyListeners();
   }
@@ -9592,14 +9603,30 @@ class WordEditorController extends OfficeController {
     void Function()? changeAnchor;
     void Function()? restoreAnchor;
     final sharedAnchor = inlineHost?.run.paragraphAnchoredPicture != null;
-    final canShareAnchor =
+    final inBodyParagraph =
         inlineHost != null &&
-        wrap != PictureWrap.inline &&
-        inlineHost.paragraph.text.length > inlineHost.run.text.length &&
         document.sections.any(
           (section) => section.blocks.contains(inlineHost.paragraph),
         );
-    if (inlineHost != null && (sharedAnchor || canShareAnchor)) {
+    final inCell =
+        inlineHost != null &&
+        !inBodyParagraph &&
+        WordTable.locationOfParagraph(document, inlineHost.paragraph) != null;
+    final canShareAnchor =
+        inlineHost != null &&
+        wrap != PictureWrap.inline &&
+        ((inBodyParagraph &&
+                inlineHost.paragraph.text.length >
+                    inlineHost.run.text.length) ||
+            (inCell &&
+                wrap == PictureWrap.topAndBottom &&
+                picture.visual.offsetX.isFinite &&
+                picture.visual.offsetX >= 0 &&
+                picture.visual.offsetY.isFinite &&
+                picture.visual.offsetY >= 0));
+    if (inlineHost != null &&
+        (canShareAnchor ||
+            (sharedAnchor && (!inCell || wrap == PictureWrap.inline)))) {
       final original = inlineHost.run.text;
       final replacement = wrap == PictureWrap.inline ? '\uFFFC' : '';
       if (original != replacement) {

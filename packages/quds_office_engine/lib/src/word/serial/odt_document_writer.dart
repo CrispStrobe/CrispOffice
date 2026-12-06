@@ -1070,9 +1070,14 @@ abstract final class OdtDocumentWriter {
           partIndex++;
           startParagraph();
         }
-      } else if (pageFlow &&
-          inline is WmlRun &&
-          inline.paragraphAnchoredPicture != null) {
+      } else if (inline is WmlRun &&
+          inline.paragraphAnchoredPicture != null &&
+          (pageFlow ||
+              (layout.inTableCell &&
+                  inline
+                      .paragraphAnchoredPicture!
+                      .visual
+                      .canAnchorInTableCell))) {
         final picture = inline.paragraphAnchoredPicture!.visual;
         final floating = _floatingPicture(picture, layout);
         _writeVisual(
@@ -1980,6 +1985,8 @@ abstract final class OdtDocumentWriter {
         }
         final notesAllowed = layout.noteBodiesAllowed;
         final commentsAllowed = layout.commentsAllowed;
+        final inTableCell = layout.inTableCell;
+        layout.inTableCell = !placement.covered;
         if (placement.covered) {
           layout.noteBodiesAllowed = false;
           layout.commentsAllowed = false;
@@ -2001,6 +2008,7 @@ abstract final class OdtDocumentWriter {
         } finally {
           layout.noteBodiesAllowed = notesAllowed;
           layout.commentsAllowed = commentsAllowed;
+          layout.inTableCell = inTableCell;
         }
         w.writeEndElement();
         final extraBorders = borders.coveredTail[cell];
@@ -3622,6 +3630,7 @@ class _OdtLayout {
   final OdtWriterZoteroPlan? zotero;
   bool noteBodiesAllowed;
   bool commentsAllowed = true;
+  bool inTableCell = false;
   bool inCommentBody = false;
   bool inNoteBody = false;
   bool noteReferenceSpacePending = false;
@@ -4151,6 +4160,8 @@ class _OdtLayout {
   void withStory(void Function() write) {
     final previousCounters = _listCounters;
     final previousFieldDepth = fieldDepth;
+    final previousTableCell = inTableCell;
+    inTableCell = false;
     _listCounters = <int, List<BigInt?>>{};
     fieldDepth = 0;
     try {
@@ -4158,6 +4169,7 @@ class _OdtLayout {
     } finally {
       _listCounters = previousCounters;
       fieldDepth = previousFieldDepth;
+      inTableCell = previousTableCell;
     }
   }
 

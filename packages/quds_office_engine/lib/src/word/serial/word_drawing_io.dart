@@ -630,6 +630,7 @@ abstract final class WordDrawingIo {
     WmlParagraph Function(XmlPullReader reader)? readParagraph,
     List<WmlBlock> Function(XmlPullReader reader)? readBlockContent,
     void Function(WmlVisual picture)? onParagraphPicture,
+    bool pictureInTableCell = false,
   }) {
     if (reader.localName != 'drawing') {
       return null;
@@ -655,6 +656,7 @@ abstract final class WordDrawingIo {
     var horizontalOffset = false;
     var verticalOffset = false;
     var simplePosition = false;
+    var layoutInCell = false;
     var behindDoc = false;
     var wrap = PictureWrap.inline;
     var sawShape = false;
@@ -714,6 +716,10 @@ abstract final class WordDrawingIo {
           wrap = PictureWrap.inline;
           _readWrapDist(adj, reader);
         } else if (reader.localName == 'anchor') {
+          layoutInCell = const {
+            '1',
+            'true',
+          }.contains(reader.getAttribute('layoutInCell'));
           final simple = reader.getAttribute('simplePos');
           simplePosition = simple == '1' || simple == 'true';
           behindDoc = reader.getAttribute('behindDoc') == '1';
@@ -902,6 +908,8 @@ abstract final class WordDrawingIo {
             final pageRelative =
                 wrap == PictureWrap.behind || wrap == PictureWrap.inFront;
             if (onParagraphPicture != null &&
+                (!pictureInTableCell ||
+                    (layoutInCell && picture.visual.canAnchorInTableCell)) &&
                 wrap != PictureWrap.inline &&
                 !simplePosition &&
                 horizontalOffset &&

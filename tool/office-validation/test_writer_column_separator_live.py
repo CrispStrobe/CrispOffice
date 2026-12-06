@@ -625,6 +625,67 @@ def verify_nested_lists(args, work):
     print("Both readers match nested list text and marker positions within 0.2 pt.", flush=True)
 
 
+def verify_cell_pictures(args, work):
+    source = Path(f"{args.prefix}.odt").resolve(strict=True)
+    docx = work / "docx"
+    docx.mkdir()
+    convert(args.soffice, work, source)
+    convert(args.soffice, docx, source.with_suffix(".docx"))
+    positions = []
+    picture_positions = []
+    for pdf in (
+        Path(f"{args.prefix}-crisp.pdf"),
+        work / f"{source.stem}.pdf",
+        docx / f"{source.stem}.pdf",
+    ):
+        markup = subprocess.check_output(
+            [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+        )
+        page, = ElementTree.fromstring(markup).findall(".//{*}page")
+        words = {
+            word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+            for word in page.findall(".//{*}word")
+        }
+        assert words.keys() == {"Owner", "text", "Neighbor", "Second"}, (pdf, words)
+        positions.append(words)
+        ppm = subprocess.check_output(
+            [args.pdftoppm, "-r", "144", "-f", "1", "-l", "1", "-singlefile", str(pdf)],
+            timeout=60,
+        )
+        magic, dimensions, maximum, pixels = ppm.split(b"\n", 3)
+        assert magic == b"P6" and maximum == b"255", pdf
+        width, height = map(int, dimensions.split())
+        assert len(pixels) == width * height * 3, pdf
+        color = bytes((68, 175, 213))
+        points = []
+        offset = pixels.find(color)
+        while offset >= 0:
+            if offset % 3 == 0:
+                x, y = offset // 3 % width, offset // 3 // width
+                points.append((x, y))
+            offset = pixels.find(color, offset + 1)
+        regions = []
+        for y, row in groupby(points, key=lambda point: point[1]):
+            xs = [x for x, _ in row]
+            if regions and y == regions[-1][3] + 1:
+                left, top, right, _ = regions[-1]
+                regions[-1] = (min(left, min(xs)), top, max(right, max(xs)), y)
+            else:
+                regions.append((min(xs), y, max(xs), y))
+        assert len(regions) == 2, (pdf, regions)
+        assert words["Owner"][1] > regions[0][3] / 2 + 5, (pdf, words, regions)
+        assert words["Neighbor"][1] < regions[0][1] / 2 + 5, (pdf, words, regions)
+        picture_positions.append(regions)
+    for native in positions[1:]:
+        for word, (x, y) in positions[0].items():
+            ref_x, ref_y = native[word]
+            assert abs(x - ref_x) <= 0.2 and abs(y - ref_y) <= 0.2, (word, x, y, ref_x, ref_y)
+    for native in picture_positions[1:]:
+        for crisp, expected in zip(picture_positions[0], native):
+            assert all(abs(a - b) <= 2 for a, b in zip(crisp, expected)), (crisp, expected)
+    print("Both readers paint the cell pictures within 1 pt and match text within 0.2 pt.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -637,6 +698,7 @@ def main():
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
+    mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
     mode.add_argument("--nested-lists", action="store_true", help="check the repeatedly saved nested numbered lists")
     mode.add_argument("--list-pictures", action="store_true", help="check pictures inside numbered and bulleted lists")
     mode.add_argument("--shared-picture", action="store_true", help="check the picture anchored in authored text")
@@ -645,6 +707,9 @@ def main():
     crisp = Path(f"{args.prefix}-crisp.pdf")
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
+        if args.cell_pictures:
+            verify_cell_pictures(args, work)
+            return
         if args.nested_lists:
             verify_nested_lists(args, work)
             return

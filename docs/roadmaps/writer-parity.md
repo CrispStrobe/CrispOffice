@@ -573,8 +573,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   markers within 0.2 pt. The numbered and bulleted picture fixtures use
   three different indents and also match within 0.2 pt in ODT and DOCX
   exports.
-  Other DOCX anchor references and shared anchors inside tables or
-  auxiliary stories remain open.
+  Visible body table cells support Top and Bottom pictures anchored to
+  their own paragraphs, including picture-only paragraphs. Switching
+  between Inline and Top and Bottom in the editor keeps the cell
+  paragraph, including through undo. The split-row fixture moves the
+  picture with its opening line. Set `CRISP_WRITER_CELL_PICTURE_FIXTURE`
+  for `test/odt_reader_images_test.dart` and use
+  `test_writer_column_separator_live.py --cell-pictures`. The ODT and
+  DOCX fixtures match LibreOffice within 1 pt for painted pictures and
+  0.2 pt for text. Other cell wrap modes, DOCX anchor references, and
+  shared anchors in auxiliary stories remain open.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that

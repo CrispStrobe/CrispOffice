@@ -541,7 +541,7 @@ final class _OdtReader {
               node,
               inNote: inNote,
               inTable: tableDepth > 0,
-              allowParagraphPictures: !inNote && tableDepth == 0,
+              allowParagraphPictures: !inNote && !_inCoveredCell,
               containingListStyle: inheritedListStyle,
             ),
           );
@@ -844,6 +844,7 @@ final class _OdtReader {
         final visual = images.read(node, floating: floating);
         _recordImagePaths(node);
         if (floating) {
+          if (inTable && !visual.canAnchorInTableCell) _unsupported(node);
           _recordFrameOrder(node);
           buffer.anchoredPicture(WmlVisual(visual: visual));
           continue;
