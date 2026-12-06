@@ -2902,7 +2902,7 @@ class WordLayoutEngine {
               row.cells.every(
                 (cell) =>
                     (cell.blocks.isNotEmpty || cell.vMerge == WmlVMerge.cont) &&
-                    cell.blocks.every(_canMeasureKeepParagraph),
+                    cell.blocks.every(_canBalanceColumnBlock),
               ),
         );
   }
@@ -5234,7 +5234,9 @@ class WordLayoutEngine {
       }
       final spacing = spacingOf(rowIndex);
       final rowSpacing = spacing.vertical;
-      final double fullRowHeight = rowHeight(rowIndex);
+      // Contained tables lay out each row in place. Measuring first would
+      // recursively lay out the same descendants with scratch buffers.
+      final fullRowHeight = allowBreak ? rowHeight(rowIndex) : 0.0;
       final exactHeight = row.exactHeight;
       final canSplitRow = !balanceRows && !row.cantSplit && exactHeight == null;
       if (balanceRows &&
@@ -5493,44 +5495,37 @@ class WordLayoutEngine {
             final blockY = bi == firstBlock
                 ? cellY
                 : cellY - _cellParagraphOverlap(blocks[bi - 1], block);
-            final double blockH = _estimateCellBlockHeight(
-              block,
-              section,
-              maxWidth: contentWidth,
-              wrapText: cell.noWrap != true,
-              fitText: identical(block, fittedParagraph),
-            );
-            if (allowBreak &&
-                canSplitRow &&
-                blockY + blockH > pageBottom &&
-                cellY > cellTop + 0.5) {
-              needsContinue = true;
-              break;
-            }
-            // Word-like orphan control for consecutive list items: if this
-            // block fits but the next list sibling does not, break before
-            // this block so the pair moves together (e.g. UN OCHA + CEPs).
-            if (allowBreak &&
-                canSplitRow &&
-                bi + 1 < blocks.length &&
-                cellY > cellTop + 0.5 &&
-                blockY + blockH <= pageBottom) {
-              final WmlBlock nextBlock = blocks[bi + 1];
-              if (_listOrphanPair(block, nextBlock)) {
-                final double nextH = _estimateCellBlockHeight(
-                  nextBlock,
-                  section,
-                  maxWidth: contentWidth,
-                  wrapText: cell.noWrap != true,
-                  fitText: identical(nextBlock, fittedParagraph),
-                );
-                if (blockY +
-                        blockH +
-                        nextH -
-                        _cellParagraphOverlap(block, nextBlock) >
-                    pageBottom) {
-                  needsContinue = true;
-                  break;
+            if (allowBreak && canSplitRow && cellY > cellTop + 0.5) {
+              final blockHeight = _estimateCellBlockHeight(
+                block,
+                section,
+                maxWidth: contentWidth,
+                wrapText: cell.noWrap != true,
+                fitText: identical(block, fittedParagraph),
+              );
+              final blockBottom = blockY + blockHeight;
+              if (blockBottom > pageBottom) {
+                needsContinue = true;
+                break;
+              }
+              // Keep consecutive list siblings together at the cell break.
+              if (bi + 1 < blocks.length) {
+                final nextBlock = blocks[bi + 1];
+                if (_listOrphanPair(block, nextBlock)) {
+                  final nextHeight = _estimateCellBlockHeight(
+                    nextBlock,
+                    section,
+                    maxWidth: contentWidth,
+                    wrapText: cell.noWrap != true,
+                    fitText: identical(nextBlock, fittedParagraph),
+                  );
+                  if (blockBottom +
+                          nextHeight -
+                          _cellParagraphOverlap(block, nextBlock) >
+                      pageBottom) {
+                    needsContinue = true;
+                    break;
+                  }
                 }
               }
             }

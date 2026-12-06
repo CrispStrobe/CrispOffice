@@ -477,6 +477,76 @@ void main() {
     );
   });
 
+  test('a balanced row moves its nested table to the next column', () async {
+    final inner = WmlTable(
+      grid: [80],
+      properties: WmlTableProps(cellMargin: 0),
+      rows: [
+        for (final text in ['Nested1', 'Nested2'])
+          WmlTableRow(
+            cells: [
+              WmlTableCell(blocks: [_p(text)]),
+            ],
+          ),
+      ],
+    );
+    final outer = _keptTable(rows: 5)..properties.keepTogether = false;
+    outer.rows[4]
+      ..height = null
+      ..heightIsExact = false;
+    outer.rows[4].cells.single.blocks
+      ..clear()
+      ..addAll([inner, _p('CellEnd')]);
+    final original = WmlDocument(
+      sections: [
+        _section(
+          [_p('Intro'), outer, _p('End')],
+          continuous: false,
+          balance: true,
+        ),
+      ],
+    );
+    final document = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(original),
+    );
+    final reopened = document.sections.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    final nested = reopened.rows[4].cells.single.blocks
+        .whereType<WmlTable>()
+        .single;
+    final page = WordLayoutEngine(font: null).layout(document).pages.single;
+    expect(page.lines.map((line) => (line.text, line.x, line.paragraphIndex)), [
+      ('Intro', 30.0, 0),
+      ('Row0', 30.0, 1),
+      ('Row1', 30.0, 2),
+      ('Row2', 30.0, 3),
+      ('Row3', 30.0, 4),
+      ('Row0', 250.0, 1),
+      ('Nested1', 250.0, 5),
+      ('Nested2', 250.0, 6),
+      ('CellEnd', 250.0, 7),
+      ('End', 250.0, 8),
+    ]);
+    final host = page.frames.singleWhere(
+      (frame) => identical(frame.table, reopened) && frame.tableRow == 4,
+    );
+    final children = page.frames
+        .where((frame) => identical(frame.table, nested))
+        .toList();
+    expect(children.map((frame) => (frame.y, frame.height)), [
+      (host.y, 18.0),
+      (host.y + 18, 18.0),
+    ]);
+    expect(host.height, 54);
+    expect(
+      page.lines[6].sourceParagraph,
+      same(nested.rows.first.cells.single.blocks.single),
+    );
+    expect(page.lines[5].isRepeatedTableHeader, isTrue);
+    _writeFixture('nested-table', document);
+  });
+
   for (final (firstMergeRow, leftRows, rightRows) in [
     (
       1,
