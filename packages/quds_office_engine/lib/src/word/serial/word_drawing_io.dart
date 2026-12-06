@@ -629,6 +629,7 @@ abstract final class WordDrawingIo {
     String docUri, {
     WmlParagraph Function(XmlPullReader reader)? readParagraph,
     List<WmlBlock> Function(XmlPullReader reader)? readBlockContent,
+    void Function(WmlVisual picture)? onParagraphPicture,
   }) {
     if (reader.localName != 'drawing') {
       return null;
@@ -648,6 +649,12 @@ abstract final class WordDrawingIo {
     var offsetX = 0.0;
     var offsetY = 0.0;
     var verticalPos = false;
+    var positionDepth = -1;
+    String? horizontalReference;
+    String? verticalReference;
+    var horizontalOffset = false;
+    var verticalOffset = false;
+    var simplePosition = false;
     var behindDoc = false;
     var wrap = PictureWrap.inline;
     var sawShape = false;
@@ -707,6 +714,8 @@ abstract final class WordDrawingIo {
           wrap = PictureWrap.inline;
           _readWrapDist(adj, reader);
         } else if (reader.localName == 'anchor') {
+          final simple = reader.getAttribute('simplePos');
+          simplePosition = simple == '1' || simple == 'true';
           behindDoc = reader.getAttribute('behindDoc') == '1';
           wrap = behindDoc ? PictureWrap.behind : PictureWrap.inFront;
           _readWrapDist(adj, reader);
@@ -733,20 +742,34 @@ abstract final class WordDrawingIo {
           }
         } else if (reader.localName == 'positionH') {
           verticalPos = false;
+          if (reader.namespaceUri == OfficeNamespaces.wp) {
+            positionDepth = reader.depth;
+            horizontalReference = reader.getAttribute('relativeFrom');
+            horizontalOffset = false;
+          }
           if (reader.getAttribute('relativeFrom') == 'margin') {
             frameAnchor = WmlFrameAnchor.margin;
           }
         } else if (reader.localName == 'positionV') {
           verticalPos = true;
+          if (reader.namespaceUri == OfficeNamespaces.wp) {
+            positionDepth = reader.depth;
+            verticalReference = reader.getAttribute('relativeFrom');
+            verticalOffset = false;
+          }
         } else if (reader.localName == 'posOffset') {
-          final String text = _elementText(reader);
-          final int? emu = int.tryParse(text);
+          final isWordPosition =
+              reader.namespaceUri == OfficeNamespaces.wp &&
+              reader.depth == positionDepth + 1;
+          final int? emu = int.tryParse(_elementText(reader));
           if (emu != null) {
             final double points = emuToPoints(emu);
             if (verticalPos) {
               offsetY = points;
+              verticalOffset = isWordPosition;
             } else {
               offsetX = points;
+              horizontalOffset = isWordPosition;
             }
           }
         } else if (reader.localName == 'blip') {
@@ -860,7 +883,7 @@ abstract final class WordDrawingIo {
           final Uint8List bytes = part.readBytes();
           if (bytes.isNotEmpty) {
             final ImageSize? size = ImageFit.readSize(bytes);
-            return WmlVisual(
+            final picture = WmlVisual(
               visual: OfficeVisual(
                 kind: OfficeVisualKind.picture,
                 title: name,
@@ -876,6 +899,18 @@ abstract final class WordDrawingIo {
                 picture: adj,
               ),
             );
+            final pageRelative =
+                wrap == PictureWrap.behind || wrap == PictureWrap.inFront;
+            if (onParagraphPicture != null &&
+                wrap != PictureWrap.inline &&
+                !simplePosition &&
+                horizontalOffset &&
+                verticalOffset &&
+                horizontalReference == (pageRelative ? 'page' : 'column') &&
+                verticalReference == (pageRelative ? 'page' : 'paragraph')) {
+              onParagraphPicture(picture);
+            }
+            return picture;
           }
         }
       }

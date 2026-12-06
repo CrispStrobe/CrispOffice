@@ -216,7 +216,10 @@ class WordDeserializer {
         _blockMarker(reader);
       } else if (reader.localName == 'p' &&
           reader.namespaceUri == OfficeNamespaces.w) {
-        _addParagraph(section.blocks, _readParagraph(reader, package, docUri));
+        _addParagraph(
+          section.blocks,
+          _readParagraph(reader, package, docUri, allowParagraphPictures: true),
+        );
         section = _flushParagraphSectPr(document, section);
       } else if ((reader.localName == 'oMathPara' ||
               reader.localName == 'oMath') &&
@@ -810,7 +813,12 @@ class WordDeserializer {
     }
   }
 
-  bool _takeDrawing(XmlPullReader reader, OpcPackage package, String docUri) {
+  bool _takeDrawing(
+    XmlPullReader reader,
+    OpcPackage package,
+    String docUri, {
+    void Function(WmlVisual picture)? onParagraphPicture,
+  }) {
     if (reader.localName != 'drawing') {
       return false;
     }
@@ -841,6 +849,7 @@ class WordDeserializer {
             _readParagraph(inner, package, docUri),
         readBlockContent: (XmlPullReader inner) =>
             _readBlockContent(inner, package, docUri),
+        onParagraphPicture: onParagraphPicture,
       );
     } finally {
       _drawingDepth--;
@@ -875,14 +884,23 @@ class WordDeserializer {
   WmlParagraph _readParagraph(
     XmlPullReader reader,
     OpcPackage package,
-    String docUri,
-  ) {
+    String docUri, {
+    bool allowParagraphPictures = false,
+  }) {
     final WmlParagraph paragraph = WmlParagraph()
       ..properties.sourcePropertiesXml = '';
     final previousFrames = _pendingFrames.isEmpty
         ? null
         : (Set<WmlFrame>.identity()..addAll(_pendingFrames));
-    _readParagraphContent(reader, package, docUri, paragraph, fresh: true);
+    _readParagraphContent(
+      reader,
+      package,
+      docUri,
+      paragraph,
+      fresh: true,
+      allowParagraphPictures: allowParagraphPictures,
+    );
+    if (allowParagraphPictures) _settleParagraphPictures(paragraph);
     _settleFieldSpans(paragraph);
     _settleInlinePictures(paragraph);
     final change = _paragraphFormatChanges.remove(paragraph.properties);
@@ -909,6 +927,7 @@ class WordDeserializer {
     String docUri,
     WmlParagraph paragraph, {
     bool fresh = false,
+    bool allowParagraphPictures = false,
   }) {
     if (reader.isEmptyElement) {
       return;
@@ -930,7 +949,14 @@ class WordDeserializer {
           canUseTemplate: canUseTemplate,
         );
       } else if (reader.localName == 'r') {
-        _readRunInlines(reader, package, docUri, paragraph);
+        _readRunInlines(
+          reader,
+          package,
+          docUri,
+          paragraph,
+          allowParagraphPictures:
+              allowParagraphPictures && reader.depth == depth + 1,
+        );
       } else if (reader.namespaceUri == OfficeNamespaces.w &&
           const {
             'ins',
@@ -1214,8 +1240,9 @@ class WordDeserializer {
     XmlPullReader reader,
     OpcPackage package,
     String docUri,
-    WmlParagraph paragraph,
-  ) {
+    WmlParagraph paragraph, {
+    bool allowParagraphPictures = false,
+  }) {
     if (reader.isEmptyElement) return;
     // Stage compound runs until their formatting revision has been recorded.
     List<WmlInline>? inlines;
@@ -1442,11 +1469,27 @@ class WordDeserializer {
           run.text = '';
         }
         final int pendingBefore = _pendingVisuals.length;
-        if (!_takeDrawing(reader, package, docUri)) {
+        WmlVisual? paragraphPicture;
+        if (!_takeDrawing(
+          reader,
+          package,
+          docUri,
+          onParagraphPicture:
+              allowParagraphPictures &&
+                  _openFields.isEmpty &&
+                  _openCommentIds.isEmpty &&
+                  formattingChange == null
+              ? (picture) => paragraphPicture = picture
+              : null,
+        )) {
           final WmlObject? obj = _readObject(reader, package, docUri);
           if (obj != null) {
             (inlines ??= <WmlInline>[]).add(obj);
           }
+        } else if (paragraphPicture != null) {
+          (inlines ??= <WmlInline>[]).add(
+            WmlRun(text: '', inlineVisual: paragraphPicture),
+          );
         } else if (_pendingVisuals.length == pendingBefore + 1 &&
             _pendingVisuals.last.visual.kind == OfficeVisualKind.picture &&
             !_pendingVisuals.last.visual.isDiagram &&
@@ -2747,6 +2790,26 @@ class WordDeserializer {
   }
 
   static const String _inlinePictureChar = '\uFFFC';
+
+  void _settleParagraphPictures(WmlParagraph paragraph) {
+    final pictures = paragraph.inlines
+        .whereType<WmlRun>()
+        .map((run) => run.paragraphAnchoredPicture)
+        .nonNulls
+        .toSet();
+    if (pictures.isEmpty) return;
+    if (paragraph.text.trim().isEmpty) {
+      // The block-picture writer uses a bare host. Preserve that representation
+      // and the pending sequence of mixed drawings when there is no text.
+      paragraph.inlines.removeWhere(
+        (inline) =>
+            inline is WmlRun &&
+            pictures.contains(inline.paragraphAnchoredPicture),
+      );
+    } else {
+      _pendingVisuals.removeWhere(pictures.contains);
+    }
+  }
 
   /// Keep the legacy block representation only for bare picture paragraphs.
   /// Moving an authored run out of its paragraph discards its hyperlink,

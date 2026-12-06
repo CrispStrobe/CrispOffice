@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
@@ -137,6 +138,147 @@ void main() {
       expect(xml, isNot(contains('￼')));
       doc = WordDeserializer().readBytes(await OfficeIsolateSave.word(doc));
     }
+  });
+
+  for (final wrap in [
+    PictureWrap.square,
+    PictureWrap.topAndBottom,
+    PictureWrap.behind,
+    PictureWrap.inFront,
+  ]) {
+    test(
+      'DOCX reopens a shared ${wrap.name} picture in its original paragraph',
+      () async {
+        final pageRelative =
+            wrap == PictureWrap.behind || wrap == PictureWrap.inFront;
+        final image = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 72,
+          height: 36,
+          offsetX: pageRelative ? 34 : 4,
+          offsetY: pageRelative ? 27 : 3,
+          title: 'Shared picture',
+          imageBytes: PngBytes.studioCard(width: 8, height: 8),
+          picture: PictureAdjust(
+            wrap: wrap,
+            wrapDistT: 0,
+            wrapDistB: 4,
+            wrapDistL: 0,
+            wrapDistR: 6,
+          ),
+        );
+        WmlParagraph paragraph(List<WmlInline> inlines) => WmlParagraph(
+          properties: WmlParagraphProps(
+            lineSpacingRule: WmlLineSpacingRule.exact,
+            lineSpacing: 18,
+            spacingBefore: 0,
+            spacingAfter: 0,
+          ),
+          inlines: inlines,
+        );
+        final source = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 24,
+              ),
+              blocks: [
+                paragraph([
+                  WmlRun(text: 'Before '),
+                  WmlRun(
+                    text: '',
+                    inlineVisual: WmlVisual(visual: image),
+                  ),
+                  WmlRun(text: 'bold', properties: WmlRunProps(bold: true)),
+                  WmlRun(text: ' after'),
+                ]),
+                paragraph([WmlRun(text: 'Next')]),
+              ],
+            ),
+          ],
+        );
+        final bytes = WordSerializer().writeBytes(source);
+        final prefix =
+            Platform.environment['CRISP_WRITER_DOCX_SHARED_PICTURE_FIXTURE'];
+        if (prefix != null) {
+          File('$prefix-${wrap.name}.docx').writeAsBytesSync(bytes);
+        }
+        final native =
+            Platform.environment['CRISP_WRITER_NATIVE_DOCX_SHARED_PICTURE'];
+        var doc = WordDeserializer().readBytes(
+          native == null
+              ? bytes
+              : File('$native-${wrap.name}.docx').readAsBytesSync(),
+        );
+        for (var cycle = 0; cycle < 2; cycle++) {
+          final blocks = doc.sections.single.blocks;
+          expect(blocks, hasLength(2));
+          final host = blocks.first as WmlParagraph;
+          expect(host.text, 'Before bold after');
+          final runs = host.inlines.whereType<WmlRun>().toList();
+          expect(
+            runs.singleWhere((run) => run.text == 'bold').properties.bold,
+            isTrue,
+          );
+          final marker = runs.singleWhere(
+            (run) => run.paragraphAnchoredPicture != null,
+          );
+          expect(marker.text, isEmpty);
+          final picture = marker.paragraphAnchoredPicture!.visual;
+          expect(picture.picture.wrap, wrap);
+          expect(picture.offsetX, closeTo(image.offsetX, 0.1));
+          expect(picture.offsetY, closeTo(image.offsetY, 0.1));
+          if (native == null) {
+            expect(
+              runs.indexOf(marker),
+              greaterThan(runs.indexWhere((run) => run.text == 'Before ')),
+            );
+            expect(
+              runs.indexOf(marker),
+              lessThan(runs.indexWhere((run) => run.text == 'bold')),
+            );
+          }
+          final page = WordLayoutEngine(font: null).layout(doc).pages.single;
+          expect(page.frames.single.visual, same(picture));
+          expect(page.lines.first.sourceParagraph, same(host));
+          expect(page.frames.single.x, closeTo(34, 0.1));
+          expect(page.frames.single.y, closeTo(27, 0.1));
+          expect(
+            page.lines.first.x,
+            closeTo(wrap == PictureWrap.square ? 112 : 30, 0.1),
+          );
+          expect(
+            page.lines.first.y,
+            closeTo(wrap == PictureWrap.topAndBottom ? 67 : 24, 0.1),
+          );
+          doc = WordDeserializer().readBytes(WordSerializer().writeBytes(doc));
+        }
+      },
+    );
+  }
+
+  test('a DOCX page-aligned picture retains its block fallback', () {
+    final package = _package();
+    final part = package.getPart('/word/document.xml')!;
+    final xml = part.readText();
+    final floating = _picture('rId9', 1)
+        .replaceFirst('wp:inline', 'wp:anchor behindDoc="0"')
+        .replaceFirst('</wp:inline>', '</wp:anchor>')
+        .replaceFirst(
+          '<wp:extent',
+          '<wp:positionH relativeFrom="page"><wp:align>right</wp:align></wp:positionH>'
+              '<wp:positionV relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+              '<wp:wrapSquare wrapText="bothSides"/><wp:extent',
+        );
+    part.writeText(xml.replaceFirst(_picture('rId9', 1), floating));
+    final document = WordDeserializer().read(package);
+    final blocks = document.sections.single.blocks;
+    expect((blocks.first as WmlParagraph).text, 'Click  to continue.');
+    expect((blocks[1] as WmlVisual).visual.picture.wrap, PictureWrap.square);
   });
 
   test('a picture-only paragraph keeps its block representation', () {
