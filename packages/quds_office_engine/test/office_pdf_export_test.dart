@@ -10199,14 +10199,20 @@ void main() {
         style: 'TableStyleLight1',
         stripeRows: stripes,
       );
+      final bytes = OfficePrint.workbook(workbook);
       final fills = PdfFile.open(
-        OfficePrint.workbook(workbook),
+        bytes,
       ).displayList(0).ops.whereType<PdfFillPath>();
       expect(
         fills.where((op) => op.color == 0xffd9d9d9),
         hasLength(stripes ? 3 : 0),
       );
       expect(fills.where((op) => op.color == 0xfffff2cc), hasLength(1));
+      final rules = RegExp(r'^[\d.]+ [\d.]+ [\d.]+ 1 re\nf$', multiLine: true);
+      expect(
+        rules.allMatches(_inflated(bytes).join()),
+        hasLength(stripes ? 3 : 2),
+      );
     }
   });
 
@@ -12235,14 +12241,20 @@ void main() {
     expect(text.last.x - text.first.x, closeTo(429, 0.001));
   });
 
-  test('top-aligned Calibri 10 text uses the native print inset', () {
+  test('top-aligned Calibri and Arial text use the native 10-point grid', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
-  <fonts count="1"><font><sz val="10"/><name val="Calibri"/></font></fonts>
+  <fonts count="2">
+    <font><sz val="10"/><name val="Calibri"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf xfId="0" fontId="0"/>
     <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
       <alignment vertical="top"/>
     </xf>
   </cellXfs>
@@ -12253,16 +12265,103 @@ void main() {
       ..printArea = SmlRange.parse('A1:B1')
       ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
       ..setColumnWidth(0, 100);
-    sheet.cellA1('A1')
-      ..styleIndex = 1
-      ..fontSize = 10
-      ..value = 'First label';
     sheet.cellA1('B1').value = 'Next label';
     final book = SmlWorkbook(sheets: [sheet], styles: styles);
-    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
-    final first = pdf.displayList(0).ops.whereType<PdfDrawText>().first;
-    expect(first.text, startsWith('F'));
-    expect(first.x, closeTo(53, .001));
+    for (final style in [1, 2]) {
+      sheet.cellA1('A1')
+        ..styleIndex = style
+        ..fontSize = 10
+        ..value = 'First label';
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      final first = pdf.displayList(0).ops.whereType<PdfDrawText>().first;
+      expect(first.text, startsWith('F'));
+      expect(first.x, closeTo(53, .001));
+    }
+  });
+
+  test('Arial print wrapping refits automatic rows on a Calibri 10 grid', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="3">
+    <font><sz val="10"/><name val="Calibri"/></font>
+    <font><sz val="14"/><name val="Arial"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="2" applyFont="1" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..printArea = SmlRange.parse('A1:B3')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 100);
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(36),
+      automatic: true,
+    );
+    sheet.setRowHeight(1, SmlWorksheet.rowHeightFromExcel(45));
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t>First</t></r>'
+      '<r><rPr><rFont val="Arial"/><sz val="14"/><b/></rPr>'
+      '<t xml:space="preserve">\nSecond</t></r>'
+      '</si><si>'
+      '<r><t>First</t></r>'
+      '<r><rPr><rFont val="Arial"/><sz val="8"/></rPr>'
+      '<t xml:space="preserve">\nY\nZ</t></r>'
+      '</si></sst>',
+    );
+    for (final row in [0, 1]) {
+      sheet.cell(SmlCellRef(0, row))
+        ..styleIndex = 1
+        ..fontSize = 14
+        ..wrapText = true
+        ..value = rich[row]
+        ..sourceRichString = rich.richAt(row);
+    }
+    for (final row in [0, 1, 2]) {
+      sheet.cell(SmlCellRef(1, row))
+        ..styleIndex = 2
+        ..fontSize = 10
+        ..value = 'X';
+    }
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final pdf = PdfFile.open(
+      OfficePrint.workbook(
+        book,
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Arial')],
+        ),
+      ),
+    );
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final ys = [
+      for (final op in marks)
+        if (op.text == 'X') op.y,
+    ];
+    expect(ys, hasLength(3));
+    expect(ys[1] - ys[0], closeTo(38, .001));
+    expect(ys[2] - ys[1], closeTo(45, .001));
+    final y = marks.singleWhere((op) => op.text == 'Y');
+    final z = marks.singleWhere((op) => op.text == 'Z');
+    expect(z.y - y.y, closeTo(11, .001));
   });
 
   test('Inherited Calibri 11 wraps refit automatic print rows', () {
