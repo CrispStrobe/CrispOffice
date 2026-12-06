@@ -527,10 +527,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   body anchors, their offsets and alt text. It round-trips square wrapping
   on either side or both sides, top-and-bottom wrapping, and page-relative
   foreground and background placement. LibreOffice resaves both balanced
-  wrap fixtures with the same column breaks. Body lines below the
-  top-and-bottom picture differ vertically by about 9 pt because CrispOffice
-  adds a trailing gap. Contours, anchors sharing a paragraph with authored
-  text, and exact vertical spacing across applications remain open.
+  wrap fixtures with the same column breaks. Top-and-bottom wrapping uses
+  the authored clearances and keeps the vertical offset after a column or
+  page break. Balanced body text matches LibreOffice within 1.1 pt. A
+  picture after text that requires extra clearance above it still differs
+  by up to 3.2 pt in the fixture. Contours and anchors sharing a paragraph
+  with authored text remain open.
   [ODF frame wrapping](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#attribute-style_wrap)
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
