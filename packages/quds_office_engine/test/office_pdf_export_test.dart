@@ -10160,6 +10160,33 @@ void main() {
     }
   });
 
+  test('native Light 1 prints gray body stripes only when enabled', () {
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup();
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('B1').value = 'Other';
+    sheet.cellA1('A4')
+      ..value = 'Manual shade'
+      ..fillRgb = 'FFF2CC';
+
+    for (final stripes in [true, false]) {
+      final workbook = workbookWithPrintTable(
+        sheet,
+        range: 'A1:B4',
+        style: 'TableStyleLight1',
+        stripeRows: stripes,
+      );
+      final fills = PdfFile.open(
+        OfficePrint.workbook(workbook),
+      ).displayList(0).ops.whereType<PdfFillPath>();
+      expect(
+        fills.where((op) => op.color == 0xffd9d9d9),
+        hasLength(stripes ? 3 : 0),
+      );
+      expect(fills.where((op) => op.color == 0xfffff2cc), hasLength(1));
+    }
+  });
+
   test(
     'wide wrapped Calibri merges print mathematical minus on the native grid',
     () {

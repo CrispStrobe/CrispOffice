@@ -1560,7 +1560,6 @@ abstract final class OfficePdfExport {
         book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
         book.styles?.sizeAt(firstRowStyle) == 14;
     final tables = _printTables(book.package, sheet.sourcePartUri);
-    final mediumTables = tables.where((table) => table.medium).toList();
     final themeColors = book.styles?.themeColors ?? const <String>[];
     final mediumAccent = SmlStyleSheet.resolveColor(
       theme: '4',
@@ -2223,7 +2222,7 @@ abstract final class OfficePdfExport {
           cell?.fillRgb ??
           (style == null ? '' : book.styles?.fillAt(style) ?? '');
       if (explicit.isNotEmpty) return explicit;
-      for (final table in mediumTables) {
+      for (final table in tables) {
         final range = table.range;
         if (row < range.minRow ||
             row > range.maxRow ||
@@ -2232,9 +2231,13 @@ abstract final class OfficePdfExport {
           continue;
         }
         final offset = row - range.minRow;
-        if (table.hasHeader && offset == 0) return mediumAccent;
+        if (table.hasHeader && offset == 0) {
+          return table.medium ? mediumAccent : '';
+        }
         final bodyOffset = offset - (table.hasHeader ? 1 : 0);
-        if (table.stripeRows && bodyOffset.isEven) return mediumStripe;
+        if (table.stripeRows && bodyOffset.isEven) {
+          return table.medium ? mediumStripe : 'D9D9D9';
+        }
       }
       return '';
     }
