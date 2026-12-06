@@ -532,6 +532,7 @@ class _QudsWordEditorState extends State<QudsWordEditor>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _c.input.viewId = View.of(context).viewId;
     final route = ModalRoute.of(context);
     final isCurrent = route?.isCurrent ?? true;
     final routeChanged =
@@ -565,6 +566,7 @@ class _QudsWordEditorState extends State<QudsWordEditor>
         oldWidget.controller.onThesaurusRequested = null;
       }
       oldWidget.controller.onRequestFocus = null;
+      _c.input.viewId = View.of(context).viewId;
       _c.input.inputAllowed = _inputGuard;
       _c.detachInput();
       _c.addListener(_onCtrl);
@@ -1975,6 +1977,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _c.cellEditor.bridge.viewId = View.of(context).viewId;
     _inputRoute = ModalRoute.of(context);
   }
 
@@ -1985,6 +1988,7 @@ class _QudsSheetEditorState extends State<QudsSheetEditor> {
     if (!identical(oldWidget.controller, _c)) {
       oldWidget.controller.cellEditor.bridge.inputAllowed = () => false;
       oldWidget.controller.cellEditor.bridge.detach();
+      _c.cellEditor.bridge.viewId = View.of(context).viewId;
       _c.cellEditor.bridge.inputAllowed = _inputGuard;
       _c.cellEditor.bridge.detach();
       oldWidget.controller.removeListener(_rebuild);
@@ -2979,6 +2983,7 @@ class _QudsSlideEditorState extends State<QudsSlideEditor>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _c.textEditor.bridge.viewId = View.of(context).viewId;
     _inputRoute = ModalRoute.of(context);
   }
 
@@ -2991,6 +2996,7 @@ class _QudsSlideEditorState extends State<QudsSlideEditor>
       oldWidget.controller.motionFrame.removeListener(_onMotionFrame);
       oldWidget.controller.textEditor.bridge.inputAllowed = () => false;
       oldWidget.controller.textEditor.bridge.detach();
+      _c.textEditor.bridge.viewId = View.of(context).viewId;
       _c.textEditor.bridge.inputAllowed = _inputGuard;
       _c.textEditor.bridge.detach();
       _c.addListener(_rebuild);
