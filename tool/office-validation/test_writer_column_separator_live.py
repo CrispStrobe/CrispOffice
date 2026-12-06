@@ -271,6 +271,14 @@ def verify_section_balance(args, work):
             merged_table_page(range(10), (0, 1, *range(10, 18)), {1, 3}),
             merged_table_page((0, 1, *range(18, 22)), (0, 1, 22, 23, 24), {1, 21, 24}) | {("After", True)},
         ],
+        "page-inside-merge-table": [
+            merged_table_page(range(10), (0, *range(10, 19)), {3}),
+            merged_table_page((0, *range(19, 23)), (0, 23, 24), {19, 24}) | {("After", True)},
+        ],
+        "page-inside-merge-header-table": [
+            merged_table_page(range(10), (0, 1, *range(10, 18)), {1, 3}),
+            merged_table_page((0, 1, *range(18, 22)), (0, 1, 22, 23, 24), {1, 18, 24}) | {("After", True)},
+        ],
         "nested-table": [{
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2", "Row3")),
             *((word, True) for word in ("Row0", "Nested1", "Nested2", "CellEnd", "End")),
@@ -310,6 +318,7 @@ def verify_section_balance(args, work):
         tolerance = {
             "nested-table": 2.51,
             "continued-merged-header-table": 1.01,
+            "page-inside-merge-header-table": 1.01,
             "row-fragment-table": 1.01,
             "row-fragment-tie-table": 1.01,
             "spanning-row-fragment-table": 1.01,
@@ -318,6 +327,7 @@ def verify_section_balance(args, work):
         table_columns = suffix in (
             "split-table", "merged-table", "nested-table", "continued-table",
             "continued-merged-table", "continued-merged-header-table",
+            "page-inside-merge-table", "page-inside-merge-header-table",
             "row-fragment-table", "row-fragment-tie-table",
             "spanning-row-fragment-table", "spanning-row-header-fragment-table",
         )

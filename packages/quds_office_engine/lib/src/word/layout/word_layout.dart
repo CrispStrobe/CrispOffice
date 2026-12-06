@@ -1051,6 +1051,11 @@ typedef _ColumnRowFragment = ({
   List<LaidOutLine> lines,
   List<LaidOutBox> frames,
 });
+typedef _MergedCellOwner = ({
+  String? fillColor,
+  int? paragraphIndex,
+  int? paragraphEnd,
+});
 typedef _ColumnTableContinuation = ({
   WmlTable table,
   int row,
@@ -1062,6 +1067,7 @@ typedef _ColumnTableContinuation = ({
   List<LaidOutBox> headerFrames,
   _ColumnRowFragment? fragment,
   _SplitRowContinuation? splitRow,
+  Map<WmlTableCell, _MergedCellOwner> continuedMerges,
 });
 
 class _ColumnTrialOverflow implements Exception {
@@ -5419,10 +5425,7 @@ class WordLayoutEngine {
       int nextParagraph, {
       _SplitRowContinuation? splitPosition,
     }) {
-      if (!trackContinuation ||
-          idx == entryPage ||
-          row < headerCount ||
-          joinedRows.contains(row)) {
+      if (!trackContinuation || idx == entryPage || row < headerCount) {
         return;
       }
       var sawTable = false;
@@ -5436,6 +5439,38 @@ class WordLayoutEngine {
       }
       if (!sawTable || (!splitRow && row == 0)) return;
       final resumeFlow = flow!;
+      final continuedMerges = <WmlTableCell, _MergedCellOwner>{};
+      if (joinedRows.contains(row)) {
+        if (splitRow || resumeFlow.columnIndex != 0) return;
+        final origins = {
+          for (var col = 0; col < table.rows[row].cells.length; col++)
+            if (mergeOrigins[(row, col)] case final origin?
+                when origin.row < row)
+              (origin.row, origin.col): origin.cell,
+        };
+        // The owner may be several columns or pages back. Read its raw
+        // metadata before the vertical merge pass compacts the cell boxes.
+        captureOwners:
+        for (final frames in areaFrames) {
+          for (final frame in frames) {
+            if (!identical(frame.table, table) ||
+                frame.kind != LaidOutBoxKind.tableCell ||
+                frame.height <= 0 ||
+                frame.isRepeatedTableHeader) {
+              continue;
+            }
+            final owner = origins.remove((frame.tableRow, frame.tableCol));
+            if (owner == null) continue;
+            continuedMerges[owner] = (
+              fillColor: frame.fillColor,
+              paragraphIndex: frame.paragraphIndex,
+              paragraphEnd: frame.paragraphEnd,
+            );
+            if (origins.isEmpty) break captureOwners;
+          }
+        }
+        if (origins.isNotEmpty) return;
+      }
       if (splitRow &&
           table.rows[row].cells.any((cell) => cell.vMerge != WmlVMerge.none)) {
         return;
@@ -5463,6 +5498,7 @@ class WordLayoutEngine {
               )
             : null,
         splitRow: replaySplitRow ? splitPosition : null,
+        continuedMerges: continuedMerges,
       );
     }
 
@@ -5563,9 +5599,11 @@ class WordLayoutEngine {
         continue;
       }
 
+      final startsInsideMerge =
+          rowIndex == resume?.row && resume!.continuedMerges.isNotEmpty;
       if (balanceRows &&
           rowIndex >= headerCount &&
-          !joinedRows.contains(rowIndex)) {
+          (startsInsideMerge || !joinedRows.contains(rowIndex))) {
         final groupHeight = rowGroupHeight(rowIndex);
         final repeatsHere = area > headerArea && !areaHasContent();
         final requiredHere = groupHeight + (repeatsHere ? headerHeight : 0);
@@ -5574,7 +5612,10 @@ class WordLayoutEngine {
         final earlierBreak =
             firstContinuedColumn && rowIndex == flow.forcedTableBreakRow;
         if (earlierBreak || cursorY + requiredHere > areaBottom(idx) + .01) {
-          if (areaTop() + headerHeight + groupHeight > areaBottom(idx) + .01) {
+          // Finish the merge already opened on the previous page in this
+          // column. Only complete groups can move to a later column.
+          if (startsInsideMerge ||
+              areaTop() + headerHeight + groupHeight > areaBottom(idx) + .01) {
             throw const _ColumnTrialOverflow();
           }
           if (firstContinuedColumn && flow.forcedTableBreakRow == null) {
@@ -6074,7 +6115,13 @@ class WordLayoutEngine {
       // Compact vertical merges independently in each physical lane. Two
       // fragments of the same cell may be side by side on one page.
       areaFrames.add(currentFrames.skip(tableFrameStart));
-      _applyVerticalMerges(table, areaFrames, borderCascade, mergeOrigins);
+      _applyVerticalMerges(
+        table,
+        areaFrames,
+        borderCascade,
+        mergeOrigins,
+        continuedMerges: resume?.continuedMerges ?? const {},
+      );
       _resolveSharedCellBorders(table, areaFrames, borderCascade, cols);
     }
     return (y: cursorY, pageIndex: idx);
@@ -6444,8 +6491,9 @@ class WordLayoutEngine {
     WmlTable table,
     List<Iterable<LaidOutBox>> pageFrames,
     WordTableBorderCascade borderCascade,
-    Map<(int, int), _VerticalMergeOrigin> origins,
-  ) {
+    Map<(int, int), _VerticalMergeOrigin> origins, {
+    required Map<WmlTableCell, _MergedCellOwner> continuedMerges,
+  }) {
     if (origins.isEmpty) return;
     final finalRows = {
       for (final entry in origins.entries) entry.value.cell: entry.key.$1,
@@ -6461,7 +6509,7 @@ class WordLayoutEngine {
               box,
         ],
     ];
-    final masters = <WmlTableCell, LaidOutBox>{};
+    final masters = <WmlTableCell, _MergedCellOwner>{...continuedMerges};
     final firstSlices = <(int, int), LaidOutBox>{};
     final lastSlices = <(int, int), LaidOutBox>{};
     for (final frames in pages) {
@@ -6476,7 +6524,14 @@ class WordLayoutEngine {
         if (box.tableRow == origin.row && box.tableCol == origin.col) {
           // A resumed table only has copies of its original header, but
           // each copy still contains the complete merge and its owner.
-          masters.putIfAbsent(origin.cell, () => box);
+          masters.putIfAbsent(
+            origin.cell,
+            () => (
+              fillColor: box.fillColor,
+              paragraphIndex: box.paragraphIndex,
+              paragraphEnd: box.paragraphEnd,
+            ),
+          );
         }
       }
     }
