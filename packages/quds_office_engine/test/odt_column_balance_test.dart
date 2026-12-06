@@ -70,6 +70,50 @@ WmlTable _keptTable({int rows = 2, bool center = false}) => WmlTable(
   ],
 );
 
+WmlDocument _continuedMergeDocument({
+  bool mergedHeader = false,
+  bool crossesPage = false,
+}) {
+  final mergeStarts = {2, crossesPage ? 18 : 20, 23, if (mergedHeader) 0};
+  return WmlDocument(
+    sections: [
+      _section(
+        [
+          WmlTable(
+            grid: [55, 55],
+            properties: WmlTableProps(cellMargin: 0),
+            rows: [
+              for (var row = 0; row < 25; row++)
+                WmlTableRow(
+                  height: 18,
+                  heightIsExact: true,
+                  repeatHeader: row == 0 || (row == 1 && mergedHeader),
+                  cells: [
+                    WmlTableCell(
+                      vMerge: mergeStarts.contains(row)
+                          ? WmlVMerge.restart
+                          : mergeStarts.contains(row - 1)
+                          ? WmlVMerge.cont
+                          : WmlVMerge.none,
+                      fillColor: mergeStarts.contains(row) ? 'D9E8FA' : null,
+                      blocks: [
+                        if (!mergeStarts.contains(row - 1)) _p('Left$row'),
+                      ],
+                    ),
+                    WmlTableCell(blocks: [_p('Right$row')]),
+                  ],
+                ),
+            ],
+          ),
+          _p('After'),
+        ],
+        continuous: false,
+        balance: true,
+      )..pageSize = const WmlPageSize(width: 480, height: 230),
+    ],
+  );
+}
+
 void main() {
   test(
     'balances continuous text and keeps surrounding blocks in place',
@@ -767,6 +811,115 @@ void main() {
       },
     );
   }
+
+  for (final mergedHeader in [false, true]) {
+    test(
+      'balances continued merge groups with merged header=$mergedHeader',
+      () async {
+        final doc = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(
+            _continuedMergeDocument(mergedHeader: mergedHeader),
+          ),
+        );
+        final table = doc.sections.single.blocks.whereType<WmlTable>().single;
+        final balanced = WordLayoutEngine(font: null).layout(doc);
+        doc.sections.single.balanceColumns = false;
+        final sequential = WordLayoutEngine(font: null).layout(doc);
+        doc.sections.single.balanceColumns = true;
+        expect(balanced.pages, hasLength(2));
+        expect(
+          _linePositions(balanced.pages.first),
+          _linePositions(sequential.pages.first),
+        );
+        final page = balanced.pages.last;
+        final firstBodyRow = mergedHeader ? 18 : 19;
+        final lastLeftRow = mergedHeader ? 21 : 22;
+        expect(
+          page.lines
+              .where((line) => line.x < 200 && !line.isRepeatedTableHeader)
+              .map((line) => line.text),
+          [
+            for (var row = firstBodyRow; row <= lastLeftRow; row++) ...[
+              if (row != 21) 'Left$row',
+              'Right$row',
+            ],
+          ],
+        );
+        expect(
+          page.lines
+              .where((line) => line.x >= 200 && !line.isRepeatedTableHeader)
+              .map((line) => line.text),
+          [
+            if (mergedHeader) ...['Left22', 'Right22'],
+            'Left23',
+            'Right23',
+            'Right24',
+            'After',
+          ],
+        );
+        for (final (row, x, repeated) in [
+          if (mergedHeader) ...[(0, 30.0, true), (0, 250.0, true)],
+          (20, 30.0, false),
+          (23, 250.0, false),
+        ]) {
+          final boxes = page.frames.where(
+            (frame) =>
+                identical(frame.table, table) &&
+                frame.tableCol == 0 &&
+                frame.x == x,
+          );
+          final master = boxes.singleWhere((frame) => frame.tableRow == row);
+          final covered = boxes.singleWhere(
+            (frame) => frame.tableRow == row + 1,
+          );
+          expect(master.isRepeatedTableHeader, repeated);
+          expect(master.fillColor, 'D9E8FA');
+          expect(master.height, 36);
+          expect(covered.height, 0);
+          expect(covered.paragraphIndex, isNull);
+          final line = page.lines.singleWhere(
+            (line) => line.x == x && line.text == 'Left$row',
+          );
+          expect(master.paragraphIndex, line.paragraphIndex);
+          expect(
+            line.sourceParagraph,
+            same(table.rows[row].cells.first.blocks.single),
+          );
+        }
+        _writeFixture(
+          mergedHeader
+              ? 'continued-merged-header-table'
+              : 'continued-merged-table',
+          doc,
+        );
+      },
+    );
+  }
+
+  test(
+    'a final page starting inside a vertical merge keeps its original breaks',
+    () async {
+      final doc = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(
+          _continuedMergeDocument(crossesPage: true),
+        ),
+      );
+      final balanced = WordLayoutEngine(font: null).layout(doc);
+      expect(balanced.pages, hasLength(2));
+      expect(
+        balanced.pages.last.lines
+            .firstWhere((line) => !line.isRepeatedTableHeader)
+            .text,
+        'Right19',
+      );
+      doc.sections.single.balanceColumns = false;
+      final sequential = WordLayoutEngine(font: null).layout(doc);
+      expect(
+        wordLayoutFingerprint(balanced),
+        wordLayoutFingerprint(sequential),
+      );
+    },
+  );
 
   test('a final page starting mid-row retains the natural table layout', () {
     final table = WmlTable(
