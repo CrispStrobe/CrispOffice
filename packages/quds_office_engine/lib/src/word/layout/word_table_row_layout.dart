@@ -395,7 +395,7 @@ _layoutSplitTableRow(
         cursor <= areaTop() + 0.01;
     var budget = available;
     var slices = slicesFor(budget, allowParagraphFallback: freshArea);
-    var ids = notesThrough(slices);
+    var ids = balancing ? const <int>{} : notesThrough(slices);
     var height = sliceHeight(slices);
     var occupiedBottom = cursor + height;
     while (height > 0.01) {
@@ -455,7 +455,7 @@ _layoutSplitTableRow(
       continue;
     }
 
-    owner._reserveNotes(ids, section, page, occupiedBottom);
+    if (ids.isNotEmpty) owner._reserveNotes(ids, section, page, occupiedBottom);
     if (independent) {
       // Outer cell fills and borders share one physical row height even when
       // their text and nested table content use different offsets.

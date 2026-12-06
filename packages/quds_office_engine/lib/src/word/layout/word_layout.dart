@@ -2654,7 +2654,6 @@ class WordLayoutEngine {
     ).toList();
     final canBalance =
         _hasColumnBalancing(section) &&
-        _footnotesById.isEmpty &&
         !flow.currentFrames.any(_excludesWordText) &&
         blocks.every(
           (block) => _canBalanceColumnBlock(block, allowAuthoredBreaks: true),
@@ -2962,6 +2961,7 @@ class WordLayoutEngine {
       return _canMeasureKeepParagraph(
         block,
         allowAuthoredBreaks: allowAuthoredBreaks,
+        allowFootnoteReferences: true,
       );
     }
     return block.rows.isNotEmpty &&
@@ -3045,6 +3045,26 @@ class WordLayoutEngine {
     // The grid width is fixed across the candidate columns, so their
     // complete rows have the same measured heights in every trial.
     final rowHeights = textOnly ? null : <WmlTable, Map<int, double>>{};
+    // Footnotes use a page-wide band. A trial reuses the spaces reserved by
+    // normal pagination and must keep the same reference sequence on the page.
+    final noteRuns = {
+      if (_footnotesById.isNotEmpty)
+        for (final paragraph in WordTree.paragraphs(blocks))
+          if (paragraph.inlines.whereType<WmlRun>().any(
+            (run) => run.noteRefId != null && !run.noteRefEndnote,
+          ))
+            paragraph: _LayoutRunIndex(paragraph),
+    };
+    List<int> footnotesIn(Iterable<LaidOutLine> lines) => [
+      for (final line in lines)
+        if (noteRuns[line.sourceParagraph] case final runs?)
+          ...runs.footnoteIds(
+            line.glyphs.map((glyph) => glyph.glyph.logicalIndex),
+          ),
+    ];
+    final sourceFootnotes = noteRuns.isEmpty
+        ? const <int>[]
+        : footnotesIn(lines);
     _Flow? runTrial(double limit, {int? breakBeforeRow}) {
       final trial =
           _Flow(
@@ -3153,6 +3173,15 @@ class WordLayoutEngine {
             trial.trialAuthoredColumnStarts!,
           )) {
         return null;
+      }
+      if (noteRuns.isNotEmpty) {
+        final trialFootnotes = footnotesIn(trial.current);
+        if (trialFootnotes.length != sourceFootnotes.length ||
+            sourceFootnotes.indexed.any(
+              (entry) => trialFootnotes[entry.$1] != entry.$2,
+            )) {
+          return null;
+        }
       }
       return trial;
     }
@@ -3285,6 +3314,7 @@ class WordLayoutEngine {
   static bool _canMeasureKeepParagraph(
     WmlBlock block, {
     bool allowAuthoredBreaks = false,
+    bool allowFootnoteReferences = false,
   }) =>
       block is WmlParagraph &&
       (allowAuthoredBreaks ||
@@ -3294,7 +3324,10 @@ class WordLayoutEngine {
       (allowAuthoredBreaks || !_hasBreak(block, WmlBreakType.page)) &&
       (allowAuthoredBreaks || !_hasBreak(block, WmlBreakType.column)) &&
       !block.inlines.whereType<WmlRun>().any(
-        (run) => run.noteRefId != null || run.inlineVisual != null,
+        (run) =>
+            run.inlineVisual != null ||
+            (run.noteRefId != null &&
+                (!allowFootnoteReferences || run.noteRefEndnote)),
       );
 
   static int _endOfKeepGroup(List<WmlBlock> blocks, int first) {
@@ -3615,6 +3648,7 @@ class WordLayoutEngine {
   }) {
     double bodyBottom(int page) =>
         flow?.columnLimit ?? _bodyBottom(section, page);
+    final reserveFootnotes = allowBreak && flow?.columnLimit == null;
     wrapText = wrapText && !fitText;
     if (!movedParagraphMark && !measureBody && !_breakCacheReadable) {
       // Dirty blocks and full layouts cannot retain breaks from an earlier
@@ -4654,7 +4688,7 @@ class WordLayoutEngine {
           }
         }
       }
-      var noteIds = notesOn(line);
+      var noteIds = reserveFootnotes ? notesOn(line) : const <int>[];
       double occupiedBottom() =>
           _occupiedBodyBottom(cursorY + lineH, current, currentFrames);
 
@@ -4719,9 +4753,9 @@ class WordLayoutEngine {
             : null;
         rebreakLine();
         lineH = heightOfLine(line);
-        noteIds = notesOn(line);
+        if (reserveFootnotes) noteIds = notesOn(line);
       }
-      if (allowBreak && noteIds.isNotEmpty) {
+      if (noteIds.isNotEmpty) {
         _reserveNotes(noteIds, section, idx, occupiedBottom());
       }
       final double x0 = wrapBreaker == null
@@ -5722,7 +5756,9 @@ class WordLayoutEngine {
           break;
         }
 
-        if (allowBreak && _minimumNotes(rowNotes, section, idx) > 0) {
+        if (allowBreak &&
+            !balanceRows &&
+            _minimumNotes(rowNotes, section, idx) > 0) {
           final double rowHeight = _measureTableRowHeightFrom(
             row,
             cols,
