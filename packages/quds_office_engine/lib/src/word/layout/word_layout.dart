@@ -2895,15 +2895,13 @@ class WordLayoutEngine {
 
   static bool _canBalanceColumnBlock(WmlBlock block) {
     if (block is! WmlTable) return _canMeasureKeepParagraph(block);
-    final kept = WordTable.keepsTogether(block);
     return block.rows.isNotEmpty &&
         block.rows.every(
           (row) =>
               row.cells.isNotEmpty &&
               row.cells.every(
                 (cell) =>
-                    (kept || cell.vMerge == WmlVMerge.none) &&
-                    cell.blocks.isNotEmpty &&
+                    (cell.blocks.isNotEmpty || cell.vMerge == WmlVMerge.cont) &&
                     cell.blocks.every(_canMeasureKeepParagraph),
               ),
         );
@@ -5014,6 +5012,14 @@ class WordLayoutEngine {
     // A balancing pass may reflow complete rows and repeated headers, but
     // must not invent cell continuations just to fit a shorter trial column.
     final balanceRows = allowBreak && flow?.columnLimit != null;
+    // Any live vertical merge closes the boundary before its continuation.
+    // Overlapping merges therefore keep their entire chain of rows together.
+    final joinedRows = balanceRows && mergeOrigins.isNotEmpty
+        ? {
+            for (final entry in mergeOrigins.entries)
+              if (entry.key.$1 != entry.value.row) entry.key.$1,
+          }
+        : const <int>{};
     double areaBottom(int page) =>
         flow?.columnLimit ?? _bodyBottom(section, page);
     final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;
@@ -5051,6 +5057,14 @@ class WordLayoutEngine {
         firstBlockOnly: firstBlockOnly,
       );
       if (!firstBlockOnly) measuredRows?[index] = height;
+      return height;
+    }
+
+    double rowGroupHeight(int firstRow) {
+      var height = rowHeight(firstRow);
+      for (var row = firstRow + 1; joinedRows.contains(row); row++) {
+        height += rowHeight(row);
+      }
       return height;
     }
 
@@ -5118,10 +5132,12 @@ class WordLayoutEngine {
     }
 
     if (hasBody) {
-      var requiredHeight = rowHeight(
-        headerCount,
-        firstBlockOnly: !balanceRows && !table.rows[headerCount].cantSplit,
-      );
+      var requiredHeight = balanceRows
+          ? rowGroupHeight(headerCount)
+          : rowHeight(
+              headerCount,
+              firstBlockOnly: !table.rows[headerCount].cantSplit,
+            );
       for (var index = 0; index < headerCount; index++) {
         requiredHeight += rowHeight(index);
       }
@@ -5221,12 +5237,14 @@ class WordLayoutEngine {
       final double fullRowHeight = rowHeight(rowIndex);
       final exactHeight = row.exactHeight;
       final canSplitRow = !balanceRows && !row.cantSplit && exactHeight == null;
-      if (balanceRows && rowIndex >= headerCount) {
+      if (balanceRows &&
+          rowIndex >= headerCount &&
+          !joinedRows.contains(rowIndex)) {
+        final groupHeight = rowGroupHeight(rowIndex);
         final repeatsHere = area > headerArea && !areaHasContent();
-        final requiredHere = fullRowHeight + (repeatsHere ? headerHeight : 0);
+        final requiredHere = groupHeight + (repeatsHere ? headerHeight : 0);
         if (cursorY + requiredHere > areaBottom(idx) + .01) {
-          if (areaTop() + headerHeight + fullRowHeight >
-              areaBottom(idx) + .01) {
+          if (areaTop() + headerHeight + groupHeight > areaBottom(idx) + .01) {
             throw const _ColumnTrialOverflow();
           }
           advanceArea();

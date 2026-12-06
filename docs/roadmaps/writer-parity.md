@@ -408,9 +408,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   The trial reuses row heights and moves wrapped rows as units.
   The five-row table fixture matches LibreOffice's row and repeated
   header placement within 0.51 pt.
-- Split rows, vertical merges in splittable tables, nested tables,
-  tables continued from an earlier page, footnotes, wrapped objects,
-  and sections with manual breaks remain open.
+- Splittable tables with vertical merges can also balance. Each set of
+  rows joined by a merge stays in one column, including overlapping merges.
+  The regression tests check the merged cell's geometry, formatting, and
+  editable text. In a fixture where both editors break after the complete
+  merge group, LibreOffice matches the cell and repeated-header text
+  positions within 0.51 pt. LibreOffice can also split through an overlapping
+  merge where CrispOffice keeps the group intact. Matching that split remains
+  open.
+- Split rows, nested tables, tables continued from an earlier page,
+  footnotes, wrapped objects, and sections with manual breaks remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)

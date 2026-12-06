@@ -110,18 +110,22 @@ def check_column_positions(crisp, native, expected_words, pdftotext, *,
         ]
         if column_split is None:
             return {text: (x, y) for text, x, y in words}
+        if distinguish_columns:
+            positions = {}
+            for text, x, y in words:
+                key = (text, x >= column_split)
+                assert key not in positions, key
+                positions[key] = (x, y)
+            return positions
         # A PDF text run may represent an entire line as one bounding box.
         # Compare tokens and line origins per column instead of PDF segmentation.
         columns = {}
         for text, x, y in words:
             columns.setdefault((x >= column_split, y), []).append((x, text))
         positions = {}
-        for (right_column, y), words in columns.items():
+        for (_, y), words in columns.items():
             text = " ".join(token for _, value in sorted(words) for token in value.split())
-            key = (text, right_column) if distinguish_columns else text
-            if distinguish_columns:
-                assert key not in positions, key
-            positions[key] = (min(x for x, _ in words), y)
+            positions[text] = (min(x for x, _ in words), y)
         return positions
 
     def positions(pdf):
@@ -196,21 +200,30 @@ def verify_section_balance(args, work):
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2")),
             *((word, True) for word in ("Row0", "Row3", "Row4", "End")),
         }],
+        "merged-table": [{
+            *((word, False) for word in (
+                "Intro", "Left0", "Right0", "Left1", "Right1", "Right2", "Left3",
+            )),
+            *((word, True) for word in (
+                "Left0", "Right0", "Left4", "Right4", "Left5", "Right5", "Left6", "Right6", "End",
+            )),
+        }],
     }
     for suffix, words in word_sets.items():
         stem = f"{args.prefix}-{suffix}"
         source = Path(f"{stem}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
-        # LibreOffice places this table's text and following blocks 0.5 pt
-        # lower at the border, plus the same rounding seen in the prose.
-        tolerance = 0.51 if suffix in ("kept-table", "split-table") else 0.5
+        # LibreOffice places table text and following blocks 0.5 pt lower
+        # at the border, plus the same rounding seen in the prose.
+        tolerance = 0.51 if suffix.endswith("-table") else 0.5
+        repeated_header = suffix in ("split-table", "merged-table")
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
             work / f"{source.stem}.pdf",
             words,
             args.pdftotext,
-            column_split={"unequal": 300, "split-table": 200}.get(suffix),
-            distinguish_columns=suffix == "split-table",
+            column_split=200 if repeated_header else 300 if suffix == "unequal" else None,
+            distinguish_columns=repeated_header,
             tolerance=tolerance,
         )
         print(f"ODT {suffix} section text positions agree within {tolerance:g} pt.", flush=True)

@@ -477,6 +477,113 @@ void main() {
     );
   });
 
+  for (final (firstMergeRow, leftRows, rightRows) in [
+    (
+      1,
+      'Intro Left0 Right0 Left1 Right1 Right2 Left3',
+      'Left0 Right0 Left4 Right4 Left5 Right5 Left6 Right6 End',
+    ),
+    (
+      2,
+      'Intro Left0 Right0 Left1 Right1 Left2 Right2 Right3 Left4',
+      'Left0 Right0 Left5 Right5 Left6 Right6 End',
+    ),
+  ]) {
+    test(
+      'overlapping vertical merges from row $firstMergeRow share a column after ODT reopen',
+      () async {
+        final table = WmlTable(
+          grid: [55, 55],
+          properties: WmlTableProps(cellMargin: 0),
+          rows: [
+            for (var row = 0; row <= 6; row++)
+              WmlTableRow(
+                height: 18,
+                heightIsExact: true,
+                repeatHeader: row == 0,
+                cells: [
+                  for (var col = 0; col < 2; col++)
+                    WmlTableCell(
+                      vMerge: row == firstMergeRow + col
+                          ? WmlVMerge.restart
+                          : row == firstMergeRow + col + 1
+                          ? WmlVMerge.cont
+                          : WmlVMerge.none,
+                      fillColor: row == firstMergeRow + col ? 'D9E8FA' : null,
+                      blocks: [
+                        if (row != firstMergeRow + col + 1)
+                          _p('${col == 0 ? 'Left' : 'Right'}$row'),
+                      ],
+                    ),
+                ],
+              ),
+          ],
+        );
+        final original = WmlDocument(
+          sections: [
+            _section(
+              [_p('Intro'), table, _p('End')],
+              continuous: false,
+              balance: true,
+            ),
+          ],
+        );
+        final document = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(original),
+        );
+        final opened = document.sections.single.blocks
+            .whereType<WmlTable>()
+            .single;
+        final page = WordLayoutEngine(font: null).layout(document).pages.single;
+        final left = page.lines.where((line) => line.x < 200);
+        final right = page.lines.where((line) => line.x >= 200);
+        expect(left.map((line) => line.text), leftRows.split(' '));
+        expect(right.map((line) => line.text), rightRows.split(' '));
+        expect(
+          right
+              .where((line) => line.isRepeatedTableHeader)
+              .map((line) => line.text),
+          ['Left0', 'Right0'],
+        );
+        for (final (row, column) in [
+          (firstMergeRow, 0),
+          (firstMergeRow + 1, 1),
+        ]) {
+          final master = page.frames.singleWhere(
+            (frame) =>
+                identical(frame.table, opened) &&
+                frame.tableRow == row &&
+                frame.tableCol == column,
+          );
+          final continuation = page.frames.singleWhere(
+            (frame) =>
+                identical(frame.table, opened) &&
+                frame.tableRow == row + 1 &&
+                frame.tableCol == column,
+          );
+          expect(master.fillColor, 'D9E8FA');
+          expect(master.height, 36);
+          expect(continuation.x, master.x);
+          expect(continuation.y, master.y + 18);
+          expect(continuation.height, 0);
+          expect(continuation.paragraphIndex, isNull);
+          expect(
+            master.paragraphIndex,
+            page.lines
+                .singleWhere(
+                  (line) => identical(
+                    line.sourceParagraph,
+                    opened.rows[row].cells[column].blocks.single,
+                  ),
+                )
+                .paragraphIndex,
+          );
+        }
+        if (firstMergeRow == 1) _writeFixture('merged-table', document);
+      },
+    );
+  }
+
   test('a final page can begin with a moved table in unequal columns', () {
     final table = _keptTable(center: true);
     final doc = WmlDocument(
