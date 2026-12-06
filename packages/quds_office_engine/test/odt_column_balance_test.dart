@@ -921,9 +921,14 @@ void main() {
     },
   );
 
-  for (final header in [false, true]) {
+  for (final (header, tie) in [
+    (false, false),
+    (true, false),
+    (false, true),
+    (true, true),
+  ]) {
     test(
-      'balances after a carried-over row fragment with header=$header',
+      'balances a carried-over row fragment with header=$header and tied breaks=$tie',
       () async {
         final lineCount = header ? 20 : 22;
         final tall = _p(
@@ -952,7 +957,7 @@ void main() {
         final original = WmlDocument(
           sections: [
             _section(
-              [table, _p('After'), _p('End')],
+              [table, _p('After'), if (!tie) _p('End')],
               continuous: false,
               balance: true,
             )..pageSize = const WmlPageSize(width: 480, height: 230),
@@ -975,6 +980,7 @@ void main() {
         );
         final last = balanced.pages.last;
         final tallRow = header ? 1 : 0;
+        final lastLeftRow = tie ? 2 : 3;
         final carriedText = 'Line${lineCount - 1}';
         expect(
           last.lines.map((line) => (line.text, line.x, line.paragraphIndex)),
@@ -982,12 +988,13 @@ void main() {
             if (header) ('Header', 30.0, 0),
             ('Line${lineCount - 2}', 30.0, tallRow),
             (carriedText, 30.0, tallRow),
-            for (var row = 1; row <= 3; row++) ('Row$row', 30.0, tallRow + row),
+            for (var row = 1; row <= lastLeftRow; row++)
+              ('Row$row', 30.0, tallRow + row),
             if (header) ('Header', 250.0, 0),
-            for (var row = 4; row <= 6; row++)
+            for (var row = lastLeftRow + 1; row <= 6; row++)
               ('Row$row', 250.0, tallRow + row),
             ('After', 250.0, tallRow + 7),
-            ('End', 250.0, tallRow + 8),
+            if (!tie) ('End', 250.0, tallRow + 8),
           ],
         );
         final fragment = last.frames.singleWhere(
@@ -1018,10 +1025,64 @@ void main() {
           last.lines.where((line) => line.isRepeatedTableHeader),
           hasLength(header ? 2 : 0),
         );
-        if (!header) _writeFixture('row-fragment-table', doc);
+        if (!header) {
+          _writeFixture(
+            tie ? 'row-fragment-tie-table' : 'row-fragment-table',
+            doc,
+          );
+        }
       },
     );
   }
+
+  test('an earlier tied break moves a complete vertical merge group', () async {
+    final table = _keptTable(rows: 7)..properties.keepTogether = false;
+    final tallRow = table.rows.first;
+    tallRow
+      ..repeatHeader = false
+      ..height = null
+      ..heightIsExact = false;
+    tallRow.cells.single.blocks
+      ..clear()
+      ..add(_p(List.generate(22, (index) => 'Line$index').join('\n')));
+    table.rows[1].height = 36;
+    table.rows[2].cells.single.vMerge = WmlVMerge.restart;
+    table.rows[3].cells.single.vMerge = WmlVMerge.cont;
+    final original = WmlDocument(
+      sections: [
+        _section([table, _p('After')], continuous: false, balance: true)
+          ..pageSize = const WmlPageSize(width: 480, height: 230),
+      ],
+    );
+    final doc = await OdtDocumentReader.readBytes(
+      OdtDocumentWriter.writeBytes(original),
+    );
+    final reopened = doc.sections.single.blocks.whereType<WmlTable>().single;
+    final pages = WordLayoutEngine(font: null).layout(doc).pages;
+    expect(pages, hasLength(2));
+    final last = pages.last;
+    expect(last.lines.map((line) => (line.text, line.x)), [
+      ('Line20', 30.0),
+      ('Line21', 30.0),
+      ('Row1', 30.0),
+      ('Row2', 250.0),
+      ('Row4', 250.0),
+      ('Row5', 250.0),
+      ('Row6', 250.0),
+      ('After', 250.0),
+    ]);
+    final merged = last.frames.singleWhere(
+      (frame) => identical(frame.table, reopened) && frame.tableRow == 2,
+    );
+    final covered = last.frames.singleWhere(
+      (frame) => identical(frame.table, reopened) && frame.tableRow == 3,
+    );
+    expect((merged.x, merged.height), (250.0, 36.0));
+    expect(
+      (covered.x, covered.height, covered.paragraphIndex),
+      (250.0, 0.0, null),
+    );
+  });
 
   for (final (lineCount, description) in [
     (24, 'a completed row fragment leaves following text available to balance'),

@@ -232,6 +232,16 @@ def verify_section_balance(args, work):
                 *((word, True) for word in ("Row4", "Row5", "Row6", "After", "End")),
             },
         ],
+        "row-fragment-tie-table": [
+            {
+                *((f"Line{line}", False) for line in range(10)),
+                *((f"Line{line}", True) for line in range(10, 20)),
+            },
+            {
+                *((word, False) for word in ("Line20", "Line21", "Row1", "Row2")),
+                *((word, True) for word in ("Row3", "Row4", "Row5", "Row6", "After")),
+            },
+        ],
         "continued-merged-table": [
             merged_table_page(range(10), (0, *range(10, 19)), {3}),
             merged_table_page((0, *range(19, 23)), (0, 23, 24), {21, 24}) | {("After", True)},
@@ -262,10 +272,12 @@ def verify_section_balance(args, work):
             "nested-table": 2.51,
             "continued-merged-header-table": 1.01,
             "row-fragment-table": 1.01,
+            "row-fragment-tie-table": 1.01,
         }.get(suffix, 0.51 if suffix.endswith("-table") else 0.5)
         table_columns = suffix in (
             "split-table", "merged-table", "nested-table", "continued-table",
-            "continued-merged-table", "continued-merged-header-table", "row-fragment-table",
+            "continued-merged-table", "continued-merged-header-table",
+            "row-fragment-table", "row-fragment-tie-table",
         )
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
