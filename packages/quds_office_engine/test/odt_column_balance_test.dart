@@ -167,6 +167,126 @@ void main() {
     },
   );
 
+  test('balances around fixed square and top-bottom text frames', () {
+    for (final wrap in [WmlFrameWrap.square, WmlFrameWrap.topBottom]) {
+      final frame = WmlFrame(
+        anchor: WmlFrameAnchor.margin,
+        x: 0,
+        y: 0,
+        width: 72,
+        height: 36,
+        wrap: wrap,
+        blocks: [_p('Caption')],
+      );
+      final body = [for (var index = 1; index <= 8; index++) _p('Body$index')];
+      final section = _section(
+        [frame, ...body],
+        continuous: false,
+        balance: true,
+      );
+      final document = WmlDocument(sections: [section]);
+      final page = WordLayoutEngine(font: null).layout(document).pages.single;
+      final balanced = _linePositions(page);
+      section.balanceColumns = false;
+      final normal = WordLayoutEngine(font: null).layout(document).pages.single;
+      expect(page.frames.single.frame, same(frame));
+      expect(page.frames.single.x, normal.frames.single.x);
+      expect(page.frames.single.y, normal.frames.single.y);
+      expect(balanced.first, _linePositions(normal).first);
+      expect(balanced.map((line) => line.text), [
+        'Caption',
+        for (var index = 1; index <= 8; index++) 'Body$index',
+      ]);
+      expect(
+        page.lines.skip(1).map((line) => line.paragraphIndex),
+        orderedEquals(List.generate(8, (index) => index + 1)),
+      );
+      final right = balanced.skip(1).where((line) => line.x == 250);
+      expect(right.length, wrap == WmlFrameWrap.square ? 4 : 5);
+      if (wrap == WmlFrameWrap.square) {
+        expect(balanced[1].x, 102);
+        expect(balanced[2].x, 102);
+        expect(balanced[3].x, 30);
+      } else {
+        expect(balanced[1].x, 30);
+        expect(balanced[1].y, 60);
+      }
+      section.balanceColumns = true;
+      _writeFixture('fixed-frame-${wrap.name}', document);
+    }
+  });
+
+  test('keeps a textless wrapped frame at the start of the final page', () {
+    final frame = WmlFrame(
+      x: 30,
+      y: 24,
+      width: 72,
+      height: 36,
+      wrap: WmlFrameWrap.square,
+    );
+    final document = WmlDocument(
+      sections: [
+        _section(
+          [frame, for (var index = 0; index < 8; index++) _p('Line$index')],
+          continuous: false,
+          balance: true,
+        ),
+      ],
+    );
+    final page = WordLayoutEngine(font: null).layout(document).pages.single;
+    expect(page.frames.single.frame, same(frame));
+    expect(page.lines.map((line) => line.x), [
+      102,
+      102,
+      30,
+      30,
+      250,
+      250,
+      250,
+      250,
+    ]);
+  });
+
+  test('resumes balanced text after a wrapped frame on the preceding page', () {
+    final words = [
+      for (var index = 0; index < 120; index++) 'Term${100 + index}',
+    ];
+    final paragraph = _p(words.join(' '));
+    final frame = WmlFrame(
+      x: 30,
+      y: 24,
+      width: 110,
+      height: 108,
+      wrap: WmlFrameWrap.square,
+      blocks: [_p('Caption')],
+    );
+    final section = _section(
+      [frame, paragraph],
+      continuous: false,
+      balance: true,
+    );
+    final document = WmlDocument(sections: [section]);
+    final pages = WordLayoutEngine(font: null).layout(document).pages;
+    section.balanceColumns = false;
+    final original = WordLayoutEngine(font: null).layout(document).pages;
+    expect(pages, hasLength(2));
+    expect(_linePositions(pages.first), _linePositions(original.first));
+    expect(pages.first.frames.single.frame, same(frame));
+    expect(pages.last.frames, isEmpty);
+    final finalLines = pages.last.lines;
+    expect(
+      finalLines.where((line) => line.x == 250).length,
+      greaterThan(original.last.lines.where((line) => line.x == 250).length),
+    );
+    expect(
+      pages
+          .expand((page) => page.lines)
+          .where((line) => identical(line.sourceParagraph, paragraph))
+          .expand((line) => line.text.trim().split(RegExp(r'\s+'))),
+      words,
+    );
+  });
+
   test('unequal widths rewrap the balanced text and keep every word', () {
     final words = [for (var index = 0; index < 19; index++) 'Word00$index'];
     final doc = WmlDocument(

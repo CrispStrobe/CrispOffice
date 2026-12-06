@@ -1045,7 +1045,12 @@ class _BodyParagraphLines {
 }
 
 typedef _InlineFlowBreak = ({int offset, WmlBreakType type});
-typedef _ColumnContinuation = ({int line, int offset, int nextBreak});
+typedef _ColumnContinuation = ({
+  int line,
+  int offset,
+  int nextBreak,
+  bool usesPreparedBreaks,
+});
 typedef _ColumnRowFragment = ({
   double bottom,
   List<LaidOutLine> lines,
@@ -2654,9 +2659,15 @@ class WordLayoutEngine {
     ).toList();
     final canBalance =
         _hasColumnBalancing(section) &&
-        !flow.currentFrames.any(_excludesWordText) &&
+        !flow.currentFrames.any(
+          (box) => _excludesWordText(box) && box.frame == null,
+        ) &&
         blocks.every(
-          (block) => _canBalanceColumnBlock(block, allowAuthoredBreaks: true),
+          (block) => block is WmlFrame
+              ? WordTree.visibleBlocks(
+                  block.blocks,
+                ).every(_canMeasureKeepParagraph)
+              : _canBalanceColumnBlock(block, allowAuthoredBreaks: true),
         );
     flow.trackContinuedTables = canBalance;
     final startPage = flow.pageIndex;
@@ -2899,12 +2910,18 @@ class WordLayoutEngine {
                   identical(openingMark, first.sourceParagraph))) &&
           flow.current.length > line + 1) {
         final paragraph = first.paragraphIndex;
+        final pageFrames = flow.currentFrames
+            .skip(frame)
+            .map((box) => box.frame)
+            .nonNulls
+            .toList();
         final firstBlock = _columnBalanceStart(
           blocks,
           startParagraph,
           first,
           pages.lastOrNull,
           tableContinuation,
+          pageFrames,
         );
         final tableResume =
             firstBlock != null &&
@@ -2921,6 +2938,7 @@ class WordLayoutEngine {
                 frame,
                 continuation,
                 tableResume,
+                pageFrames,
               );
         if (balanced != null) {
           flow.current.replaceRange(
@@ -2982,10 +3000,21 @@ class WordLayoutEngine {
     LaidOutLine first,
     LaidOutPage? previousPage,
     _ColumnTableContinuation? tableContinuation,
+    List<WmlFrame> pageFrames,
   ) {
     var paragraph = startParagraph;
     for (final (index, block) in blocks.indexed) {
-      final count = block is WmlTable ? _tableParagraphCount(block) : 1;
+      final count = switch (block) {
+        WmlTable() => _tableParagraphCount(block),
+        WmlFrame() => WordTree.paragraphs(block.blocks).length,
+        _ => 1,
+      };
+      if (block is WmlFrame &&
+          count == 0 &&
+          first.paragraphIndex == paragraph &&
+          pageFrames.contains(block)) {
+        return index;
+      }
       if (first.paragraphIndex < paragraph + count) {
         // A table that has already started needs a continuation checkpoint.
         if (block is WmlTable &&
@@ -3013,6 +3042,7 @@ class WordLayoutEngine {
     int firstFrame,
     _ColumnContinuation? continuation,
     _ColumnTableContinuation? tableContinuation,
+    List<WmlFrame> pageFrames,
   ) {
     final section = source.section;
     final top = source.columnTop;
@@ -3029,13 +3059,23 @@ class WordLayoutEngine {
       high = math.max(high, frame.y + frame.height);
     }
     high = math.min(high, source.bottom);
-    final textOnly = !blocks.any((block) => block is WmlTable);
-    if (equalWidths && textOnly) {
+    final prefixWrap = source.currentFrames
+        .take(firstFrame)
+        .where(_excludesWordText)
+        .toList();
+    final hasTables = blocks.any((block) => block is WmlTable);
+    final fixedLineWidths =
+        equalWidths &&
+        !hasTables &&
+        pageFrames.isEmpty &&
+        prefixWrap.isEmpty &&
+        continuation?.usesPreparedBreaks != true;
+    if (fixedLineWidths) {
       // Equal-width columns retain their existing breaks. Try the average
       // occupied height first, which often fits without any further passes.
       low += total / section.resolvedColumnCount;
     }
-    var tryLowerBound = equalWidths && textOnly && low <= high;
+    var tryLowerBound = fixedLineWidths && low <= high;
     // The text and shaping context are constant across trial heights.
     final trialBreakers = equalWidths
         ? null
@@ -3044,7 +3084,7 @@ class WordLayoutEngine {
     final tableHeights = <WmlTable, double>{};
     // The grid width is fixed across the candidate columns, so their
     // complete rows have the same measured heights in every trial.
-    final rowHeights = textOnly ? null : <WmlTable, Map<int, double>>{};
+    final rowHeights = hasTables ? <WmlTable, Map<int, double>>{} : null;
     // Footnotes use a page-wide band. A trial reuses the spaces reserved by
     // normal pagination and must keep the same reference sequence on the page.
     final noteRuns = {
@@ -3065,6 +3105,9 @@ class WordLayoutEngine {
     final sourceFootnotes = noteRuns.isEmpty
         ? const <int>[]
         : footnotesIn(lines);
+    final frameParagraphs = {
+      for (final frame in pageFrames) ...WordTree.paragraphs(frame.blocks),
+    };
     _Flow? runTrial(double limit, {int? breakBeforeRow}) {
       final trial =
           _Flow(
@@ -3081,13 +3124,32 @@ class WordLayoutEngine {
             ..pageIndex = source.pageIndex
             ..columnTop = top
             ..y = top;
+      trial.currentFrames.addAll(prefixWrap);
       try {
         _AdjacentWordParagraph? previous;
         var keepGroupEnd = -1;
         var paragraphIndex = firstParagraph;
+        var placedFrames = 0;
         for (final (index, block) in blocks.indexed) {
+          if (block is WmlFrame) {
+            // Moving a fixed frame to another page changes its anchor.
+            if (placedFrames == pageFrames.length ||
+                !identical(block, pageFrames[placedFrames++])) {
+              return null;
+            }
+            paragraphIndex = _layoutFrame(
+              block,
+              section,
+              trial,
+              paragraphIndex,
+            );
+            previous = null;
+            continue;
+          }
+          final opensPage =
+              paragraphIndex == firstParagraph && trial.current.isEmpty;
           if (block is WmlTable) {
-            final resume = index == 0 ? tableContinuation : null;
+            final resume = opensPage ? tableContinuation : null;
             _placeBalancedTable(
               block,
               trial,
@@ -3104,12 +3166,11 @@ class WordLayoutEngine {
           }
           final paragraph = block as WmlParagraph;
           final props = paragraph.properties;
-          final opensPage = index == 0;
           final movedParagraphMark =
               opensPage && identical(source.openingParagraphMark, paragraph);
           if (props.pageBreakBefore) {
             // A page break can only open the page this trial is replacing.
-            if (index != 0) throw const _ColumnTrialOverflow();
+            if (!opensPage) throw const _ColumnTrialOverflow();
           } else if (_hasColumnBreakBefore(paragraph) &&
               !(opensPage &&
                   (continuation != null ||
@@ -3160,9 +3221,11 @@ class WordLayoutEngine {
             previous = _afterParagraph(props);
           }
         }
+        if (placedFrames != pageFrames.length) return null;
       } on _ColumnTrialOverflow {
         return null;
       }
+      trial.currentFrames.removeRange(0, prefixWrap.length);
       // The layout keeps a line taller than an empty column visible.
       // Such a trial does not fit the requested height.
       if (_occupiedBodyBottom(top, trial.current, trial.currentFrames) >
@@ -3171,6 +3234,7 @@ class WordLayoutEngine {
             trial.current,
             trial.trialColumnStarts!,
             trial.trialAuthoredColumnStarts!,
+            frameParagraphs,
           )) {
         return null;
       }
@@ -3276,6 +3340,7 @@ class WordLayoutEngine {
     List<LaidOutLine> lines,
     Set<int> columnStarts,
     Set<int> authoredStarts,
+    Set<WmlParagraph> frameParagraphs,
   ) {
     LaidOutLine? previous;
     var linesInColumn = 0;
@@ -3285,6 +3350,14 @@ class WordLayoutEngine {
         linesInColumn > 1 ||
         previous?.sourceParagraph?.properties.widowControl == false;
     for (final (index, line) in lines.indexed) {
+      // A frame has its own paragraph flow and ends any body keep chain.
+      if (frameParagraphs.contains(line.sourceParagraph)) {
+        if (!validClosingGroup()) return false;
+        previous = null;
+        linesInColumn = 0;
+        split = false;
+        continue;
+      }
       final startsColumn = columnStarts.contains(index);
       final authored = authoredStarts.contains(index);
       if (authored || line.paragraphIndex != previous?.paragraphIndex) {
@@ -4103,6 +4176,11 @@ class WordLayoutEngine {
     // Wrapping uses a separate breaker and does not replace the ordinary
     // paragraph cache. Discard an older entry: a dirty paragraph may change
     // its font or text while wrapping, then later move off the frame's page.
+    final needsPreparedBreaker =
+        wrapsFrames ||
+        followsColumnWidth ||
+        splitsAcrossFlow ||
+        columnContinuation?.usesPreparedBreaks == true;
     if (wrapsFrames || followsColumnWidth) {
       _breakCache[paragraph] = null;
     }
@@ -4110,12 +4188,7 @@ class WordLayoutEngine {
     // layout (incremental layout, clean block) are reused when the width
     // environment is the same; shaping dominates layout cost.
     final _BreakCache? cachedBreaks =
-        measureBody ||
-            wrapsFrames ||
-            followsColumnWidth ||
-            splitsAcrossFlow ||
-            !wrapText ||
-            !_breakCacheReadable
+        measureBody || needsPreparedBreaker || !wrapText || !_breakCacheReadable
         ? null
         : _breakCache[paragraph];
     final List<BrokenLine>? reusedBreaks =
@@ -4175,8 +4248,6 @@ class WordLayoutEngine {
       );
     }
 
-    final needsPreparedBreaker =
-        wrapsFrames || followsColumnWidth || splitsAcrossFlow;
     var wrapBreaker = needsPreparedBreaker
         ? trialBreakers?.putIfAbsent(
                 paragraph,
@@ -4906,6 +4977,7 @@ class WordLayoutEngine {
           line: lineNumber,
           offset: wrappedOffset,
           nextBreak: nextFlowBreak,
+          usesPreparedBreaks: wrapBreaker != null,
         );
       }
       if (wrapBreaker == null) {

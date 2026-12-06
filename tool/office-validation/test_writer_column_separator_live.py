@@ -414,6 +414,39 @@ def verify_balanced_footnotes(args, work):
     print("Both readers keep the two footnotes on their reference page in order.", flush=True)
 
 
+def verify_balanced_frames(args, work):
+    for wrap, left in (("square", 4), ("topBottom", 3)):
+        stem = f"{args.prefix}-fixed-frame-{wrap}"
+        source = Path(f"{stem}.odt").resolve(strict=True)
+        convert(args.soffice, work, source)
+        positions = []
+        for pdf in (Path(f"{stem}-crisp.pdf"), work / f"{source.stem}.pdf"):
+            markup = subprocess.check_output(
+                [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+            )
+            page, = ElementTree.fromstring(markup).findall(".//{*}page")
+            words = page.findall(".//{*}word")
+            assert sorted(word.text for word in words) == [
+                *(f"Body{i}" for i in range(1, 9)), "Caption"
+            ], pdf
+            coords = {
+                word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+                for word in words
+            }
+            caption_x, caption_y = coords.pop("Caption")
+            assert 30 <= caption_x < 102 and 24 <= caption_y < 60, (pdf, caption_x, caption_y)
+            for i in range(1, 9):
+                x, y = coords[f"Body{i}"]
+                assert (x < 200) == (i <= left), (pdf, i, x, y)
+                if i <= left and y < 60:
+                    assert wrap == "square" and x >= 102, (pdf, i, x, y)
+            positions.append(coords)
+        for word, (x, y) in positions[0].items():
+            ref_x, ref_y = positions[1][word]
+            assert abs(x - ref_x) <= 1.1 and abs(y - ref_y) <= 1.1, (wrap, word)
+        print(f"ODT {wrap} frame body positions agree within 1.1 pt.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -436,6 +469,7 @@ def main():
         if args.section_balance:
             verify_section_balance(args, work)
             verify_balanced_footnotes(args, work)
+            verify_balanced_frames(args, work)
             return
         source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
