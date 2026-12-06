@@ -1946,6 +1946,11 @@ abstract final class OfficePdfExport {
               (native15PointCalibriGrid &&
                       ((family == 'calibri' && cell.fontSize == 11) ||
                           usesArial10OnCalibriGrid(cell, family)) ||
+                  normalFontFamily == 'calibri' &&
+                      normalFont?.sizePoints == 10 &&
+                      gridDefault == 12.75 &&
+                      family == 'calibri' &&
+                      cell.fontSize == 10 ||
                   refitLegacyArialRows &&
                       family == 'arial' &&
                       cell.fontSize == 10) &&
@@ -6137,8 +6142,8 @@ abstract final class OfficePdfExport {
             final hasHeader = style.hasHeader;
             final leftColumn = math.max(firstCol, table.minCol);
             final rightColumn = math.min(lastCol, table.maxCol);
-            // A horizontal rule ending at the preceding band leaves one
-            // point visible at the start of the continuation.
+            // The top rule extends one point into the continuation.
+            // The bottom rule ends with the table's last column.
             final continuesRule =
                 useGridOrigin && !rtl && table.maxCol + 1 == firstCol;
             if (leftColumn > rightColumn && !continuesRule) continue;
@@ -6218,7 +6223,7 @@ abstract final class OfficePdfExport {
                   table.minCol < firstCol &&
                   table.minRow < table.maxRow)
                 (table.minRow, true),
-              (table.maxRow, true),
+              if (!continuesRule) (table.maxRow, true),
             ]) {
               if (row < firstRow || row > lastRow || rowHAt(row) <= 0) continue;
               var y = originY;

@@ -10160,6 +10160,29 @@ void main() {
     }
   });
 
+  test('Light 1 table bottom rule stops before the next column band', () {
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..setColumnWidth(0, 320)
+      ..setColumnWidth(1, 320)
+      ..setColumnWidth(2, 320);
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('A2').value = 'Body';
+    sheet.cellA1('C1').value = 'Continuation';
+    final workbook = workbookWithPrintTable(
+      sheet,
+      range: 'A1:B2',
+      style: 'TableStyleLight1',
+    );
+    final pdf = PdfFile.open(OfficePrint.workbook(workbook));
+    expect(pdf.pageCount, 2);
+    final secondPage = String.fromCharCodes(
+      pdf.store.streamBytes(pdf.pageDict(1)['Contents'])!,
+    );
+    final continuedRule = RegExp(r'^[\d.]+ [\d.]+ 1 1 re\nf$', multiLine: true);
+    expect(continuedRule.allMatches(secondPage), hasLength(1));
+  });
+
   test('native Light 1 prints gray body stripes only when enabled', () {
     final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
       ..pageSetup = SmlPageSetup();
@@ -12210,6 +12233,36 @@ void main() {
     final text = pdf.displayList(0).runs;
     expect(text.map((run) => run.text).join(), 'FirstLast');
     expect(text.last.x - text.first.x, closeTo(429, 0.001));
+  });
+
+  test('top-aligned Calibri 10 text uses the native print inset', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginLeftIn: 0.7)
+      ..printArea = SmlRange.parse('A1:B1')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.75)
+      ..setColumnWidth(0, 100);
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..value = 'First label';
+    sheet.cellA1('B1').value = 'Next label';
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final first = pdf.displayList(0).ops.whereType<PdfDrawText>().first;
+    expect(first.text, startsWith('F'));
+    expect(first.x, closeTo(53, .001));
   });
 
   test('Inherited Calibri 11 wraps refit automatic print rows', () {
