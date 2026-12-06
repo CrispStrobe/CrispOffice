@@ -10143,6 +10143,8 @@ void main() {
   <dxfs count="2">
     <dxf/>
     <dxf><border>
+      <left style="thin"><color rgb="FF00FF00"/></left>
+      <right style="thin"><color rgb="FFFF00FF"/></right>
       <top style="thin"><color rgb="FFFF0000"/></top>
       <bottom style="thin"><color rgb="FF0000FF"/></bottom>
     </border></dxf>
@@ -10168,6 +10170,8 @@ void main() {
       ).displayList(0).ops.whereType<PdfFillPath>();
       expect(fills.where((op) => op.color == 0xffff0000), hasLength(count));
       expect(fills.where((op) => op.color == 0xff0000ff), hasLength(count));
+      expect(fills.where((op) => op.color == 0xff00ff00), hasLength(count));
+      expect(fills.where((op) => op.color == 0xffff00ff), hasLength(count));
       expect(fills.where((op) => op.color == 0xffd9d9d9), isEmpty);
     }
   });
@@ -12592,6 +12596,44 @@ void main() {
     // starts at 36 pt and its 64 pt screen height projects to 59 pt.
     expect(marks.last.y + marks.last.size, closeTo(36 + 59 - 3, .001));
     expect(marks.last.y - marks.first.y, closeTo(14, .001));
+  });
+
+  test('Consolas superscripts extend the incoming line step by two points', () {
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 100)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14);
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(64),
+      automatic: true,
+    );
+    sheet.row(0).nativeBaselineDescentPx = .2;
+    final rich = SharedStringTable.parse(
+      '<sst xmlns="${OfficeNamespaces.x}"><si>'
+      '<r><t>A&#10;B</t></r>'
+      '<r><rPr><vertAlign val="superscript"/></rPr><t>*</t></r>'
+      '<r><t>&#10;C</t></r>'
+      '</si></sst>',
+    );
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 11
+      ..wrapText = true
+      ..value = rich[0]
+      ..sourceRichString = rich.richAt(0);
+    final book = SmlWorkbook(sheets: [sheet], styles: consolasPrintStyles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final marks = {
+      for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        mark.text: mark,
+    };
+    double baseline(String label) => marks[label]!.y + marks[label]!.size;
+    expect(baseline('B') - baseline('A'), closeTo(16, .001));
+    expect(baseline('C') - baseline('B'), closeTo(14, .001));
+    expect(marks['*']!.size, 7);
+    expect(baseline('B') - baseline('*'), closeTo(4, .001));
   });
 
   test('Calibri 11 wraps refit automatic rows on Calibri 10 print grids', () {

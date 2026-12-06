@@ -2011,6 +2011,7 @@ abstract final class OfficePdfExport {
       String color, {
       String? conditionalColor,
       bool roundScriptSize = false,
+      bool nativeConsolasSuperscripts = false,
     }) {
       final rich = cell.richString;
       if (rich == null || rich.runs.isEmpty) return const [];
@@ -2065,6 +2066,11 @@ abstract final class OfficePdfExport {
               : reducedSize.floorToDouble(),
         );
         final offset = switch (position) {
+          SmlRunVerticalPosition.superscript
+              when nativeConsolasSuperscripts &&
+                  base == 11 &&
+                  familyName?.trim().toLowerCase() == 'consolas' =>
+            -4.0,
           SmlRunVerticalPosition.superscript => -(base / 2).floorToDouble(),
           SmlRunVerticalPosition.subscript => (base / 5).floorToDouble(),
           SmlRunVerticalPosition.baseline => 0.0,
@@ -6282,8 +6288,8 @@ abstract final class OfficePdfExport {
                   );
             if (x >= endX) continue;
             for (final (row, edge, bottomEdge) in [
-              (table.minRow, style.topEdge, false),
-              if (!continuesRule) (table.maxRow, style.bottomEdge, true),
+              (table.minRow, style.outline?.top, false),
+              if (!continuesRule) (table.maxRow, style.outline?.bottom, true),
             ]) {
               if (edge == null ||
                   row < firstRow ||
@@ -6306,6 +6312,56 @@ abstract final class OfficePdfExport {
                 paintNativeBorder(edge, x, y, endX, y);
               }
             }
+            final outline = style.outline;
+            final leftEdge =
+                !continuesRule &&
+                    (rtl
+                        ? rightColumn == table.maxCol
+                        : leftColumn == table.minCol) &&
+                    colWAt(rtl ? rightColumn : leftColumn) > 0
+                ? outline?.left
+                : null;
+            final rightEdge =
+                !continuesRule &&
+                    (rtl
+                        ? leftColumn == table.minCol
+                        : rightColumn == table.maxCol) &&
+                    colWAt(rtl ? leftColumn : rightColumn) > 0
+                ? outline?.right
+                : null;
+            final firstOutlineRow = math.max(firstRow, table.minRow);
+            final lastOutlineRow = math.min(lastRow, table.maxRow);
+            if ((leftEdge != null || rightEdge != null) &&
+                firstOutlineRow <= lastOutlineRow) {
+              var startY = originY;
+              for (var row = firstRow; row < firstOutlineRow; row++) {
+                startY += rowHAt(row);
+              }
+              var endY = startY;
+              for (var row = firstOutlineRow; row <= lastOutlineRow; row++) {
+                endY += rowHAt(row);
+              }
+              if (endY > startY) {
+                for (final (edge, at, outward) in [
+                  (leftEdge, x, -scale),
+                  (rightEdge, endX, 0.0),
+                ]) {
+                  if (edge == null) continue;
+                  if (useGridOrigin && edge.widthPoints == 0.75) {
+                    // The sides occupy one point just outside the cell grid.
+                    sink.canvas.fillRect(
+                      at + outward,
+                      startY,
+                      scale,
+                      endY - startY + scale,
+                      edge.color,
+                    );
+                  } else {
+                    paintNativeBorder(edge, at, startY, at, endY);
+                  }
+                }
+              }
+            }
             if (!style.hasBuiltInRules) continue;
             if (style.medium) {
               if (continuesRule) continue;
@@ -6321,7 +6377,7 @@ abstract final class OfficePdfExport {
                 if (height <= 0) continue;
                 if (row >= table.minRow && y < bottomEdge) {
                   firstEdge ??= y;
-                  if (row != table.minRow || style.topEdge == null) {
+                  if (row != table.minRow || style.outline?.top == null) {
                     sink.canvas.fillRect(x, y, endX - x, scale, mediumRule);
                   }
                 }
@@ -6330,11 +6386,12 @@ abstract final class OfficePdfExport {
               if (firstEdge == null) continue;
               final endY = math.min(y + scale, bottomEdge);
               if (y < bottomEdge &&
-                  (lastRow < table.maxRow || style.bottomEdge == null)) {
+                  (lastRow < table.maxRow || style.outline?.bottom == null)) {
                 sink.canvas.fillRect(x, y, endX - x, endY - y, mediumRule);
               }
               final nativeInset = useGridOrigin ? scale : 0.0;
-              if (leftColumn == table.minCol) {
+              if (leftColumn == table.minCol &&
+                  (rtl ? rightEdge : leftEdge) == null) {
                 sink.canvas.fillRect(
                   rtl ? endX - scale + nativeInset : x - nativeInset,
                   firstEdge,
@@ -6343,7 +6400,8 @@ abstract final class OfficePdfExport {
                   mediumRule,
                 );
               }
-              if (rightColumn == table.maxCol) {
+              if (rightColumn == table.maxCol &&
+                  (rtl ? leftEdge : rightEdge) == null) {
                 final headerOnly =
                     viewlessCalibriHeightCache && leftColumn > table.minCol;
                 // On an inferred Calibri grid, this rule closes the header
@@ -6375,7 +6433,7 @@ abstract final class OfficePdfExport {
                 ) ??
                 false;
             for (final (row, below) in [
-              if (style.topEdge == null) (table.minRow, false),
+              if (style.outline?.top == null) (table.minRow, false),
               // Striped tables and horizontal continuations outline the header.
               if (!continuesRule &&
                   hasHeader &&
@@ -6383,7 +6441,7 @@ abstract final class OfficePdfExport {
                   table.minRow < table.maxRow)
                 (table.minRow, true),
               if (!continuesRule &&
-                  style.bottomEdge == null &&
+                  style.outline?.bottom == null &&
                   !hasAuthoredBottom)
                 (table.maxRow, true),
             ]) {
@@ -6951,6 +7009,11 @@ abstract final class OfficePdfExport {
                     ? null
                     : conditional.fontRgb;
                 final color = conditionalFontColor ?? shown.color;
+                final nativeConsolasSuperscripts =
+                    nativeConsolasPrintRows &&
+                    wrap &&
+                    vertical == SmlVAlign.top &&
+                    isPrintFont11(stored, 'consolas');
                 final rich = richLabelRuns(
                   stored,
                   shown.text,
@@ -6958,6 +7021,7 @@ abstract final class OfficePdfExport {
                   shown.color,
                   conditionalColor: conditionalFontColor,
                   roundScriptSize: scaledArialProseGrid,
+                  nativeConsolasSuperscripts: nativeConsolasSuperscripts,
                 );
                 final styles = book.styles;
                 final trailingSpacer =
@@ -8713,6 +8777,14 @@ abstract final class OfficePdfExport {
                         : fittedWrappedBaseline
                         ? y + size
                         : null,
+                    // This grid advances two extra points into a line that
+                    // contains a raised run, leaving later line steps intact.
+                    superscriptLineLeading:
+                        nativeConsolasSuperscripts &&
+                            native &&
+                            rich.any((run) => run.baselineOffset < 0)
+                        ? 2 * scale
+                        : null,
                     proseScriptAscent:
                         proseAscent != null &&
                             native &&
@@ -9846,7 +9918,9 @@ abstract final class OfficePdfExport {
       if (reference == null ||
           (!hasBuiltInRules &&
               outline?.top == null &&
-              outline?.bottom == null)) {
+              outline?.bottom == null &&
+              outline?.left == null &&
+              outline?.right == null)) {
         continue;
       }
       try {
@@ -9859,9 +9933,12 @@ abstract final class OfficePdfExport {
           ranges.add((
             range: range,
             hasBuiltInRules: hasBuiltInRules,
-            topEdge: outline?.top,
-            bottomEdge: outline?.bottom,
-            lastMarkedRow: hasBuiltInRules || outline?.bottom != null
+            outline: outline,
+            lastMarkedRow:
+                hasBuiltInRules ||
+                    outline?.bottom != null ||
+                    outline?.left != null ||
+                    outline?.right != null
                 ? range.maxRow
                 : range.minRow,
             hasHeader: table?.getAttribute('headerRowCount') != '0',
@@ -11298,8 +11375,7 @@ typedef _WorksheetPrintTable = ({
   bool hasBuiltInRules,
   bool medium,
   bool stripeRows,
-  SmlBorderEdge? topEdge,
-  SmlBorderEdge? bottomEdge,
+  SmlCellBorders? outline,
   int lastMarkedRow,
 });
 
@@ -11972,6 +12048,7 @@ class _PageSink {
     bool roundTopAscent = false,
     double? firstLineBaseline,
     double? proseScriptAscent,
+    double? superscriptLineLeading,
     double? lineBreakWidth,
     double firstLineInset = 0,
     double? wrappedCenterTopBaseline,
@@ -12181,7 +12258,13 @@ class _PageSink {
           cy += advance;
           continue;
         }
-        if (proseScriptAscent != null && nativeScale != null) {
+        if (superscriptLineLeading != null) {
+          if (line.glyphs.any(
+            (glyph) => styles[glyph.logicalIndex].baselineOffset < 0,
+          )) {
+            cy += superscriptLineLeading;
+          }
+        } else if (proseScriptAscent != null && nativeScale != null) {
           var lineAscent = proseScriptAscent;
           for (final style in {
             for (final glyph in line.glyphs)
