@@ -102,7 +102,7 @@ def convert(soffice, work, source):
 
 
 def check_column_positions(crisp, native, expected_words, pdftotext, *,
-                           column_split=None, tolerance=0.5):
+                           column_split=None, distinguish_columns=False, tolerance=0.5):
     def page_positions(page):
         words = [
             (word.text, float(word.attrib["xMin"]), float(word.attrib["yMin"]))
@@ -115,11 +115,14 @@ def check_column_positions(crisp, native, expected_words, pdftotext, *,
         columns = {}
         for text, x, y in words:
             columns.setdefault((x >= column_split, y), []).append((x, text))
-        return {
-            " ".join(token for _, text in sorted(words) for token in text.split()):
-                (min(x for x, _ in words), y)
-            for (_, y), words in columns.items()
-        }
+        positions = {}
+        for (right_column, y), words in columns.items():
+            text = " ".join(token for _, value in sorted(words) for token in value.split())
+            key = (text, right_column) if distinguish_columns else text
+            if distinguish_columns:
+                assert key not in positions, key
+            positions[key] = (min(x for x, _ in words), y)
+        return positions
 
     def positions(pdf):
         markup = subprocess.check_output(
@@ -189,6 +192,10 @@ def verify_section_balance(args, work):
         "kept-table": [
             {"Intro1", "Intro2", "Intro3", "Row0", "Row1", "End1", "End2", "After"},
         ],
+        "split-table": [{
+            *((word, False) for word in ("Intro", "Row0", "Row1", "Row2")),
+            *((word, True) for word in ("Row0", "Row3", "Row4", "End")),
+        }],
     }
     for suffix, words in word_sets.items():
         stem = f"{args.prefix}-{suffix}"
@@ -196,13 +203,14 @@ def verify_section_balance(args, work):
         convert(args.soffice, work, source)
         # LibreOffice places this table's text and following blocks 0.5 pt
         # lower at the border, plus the same rounding seen in the prose.
-        tolerance = 0.51 if suffix == "kept-table" else 0.5
+        tolerance = 0.51 if suffix in ("kept-table", "split-table") else 0.5
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
             work / f"{source.stem}.pdf",
             words,
             args.pdftotext,
-            column_split=300 if suffix == "unequal" else None,
+            column_split={"unequal": 300, "split-table": 200}.get(suffix),
+            distinguish_columns=suffix == "split-table",
             tolerance=tolerance,
         )
         print(f"ODT {suffix} section text positions agree within {tolerance:g} pt.", flush=True)

@@ -1059,6 +1059,7 @@ class _Flow {
     this.noteReserve,
     this.headerBodyTop, {
     this.columnLimit,
+    this.trialTableRowHeights,
   }) : trialColumnStarts = columnLimit == null ? null : <int>{},
        pageIndex = pages.length,
        y = section.margins.top,
@@ -1092,6 +1093,7 @@ class _Flow {
   /// A balancing trial may use less than the available page height.
   final double? columnLimit;
   final Set<int>? trialColumnStarts;
+  final Map<WmlTable, Map<int, double>>? trialTableRowHeights;
   bool balancedColumns = false;
 
   /// Resume the first paragraph on the current page if it began earlier.
@@ -2891,21 +2893,21 @@ class WordLayoutEngine {
       !section.columnsFromPageStyle &&
       section.resolvedColumnCount > 1;
 
-  static bool _canBalanceColumnBlock(WmlBlock block) => switch (block) {
-    WmlTable() =>
-      WordTable.keepsTogether(block) &&
-          block.rows.isNotEmpty &&
-          block.rows.every(
-            (row) =>
-                row.cells.isNotEmpty &&
-                row.cells.every(
-                  (cell) =>
-                      cell.blocks.isNotEmpty &&
-                      cell.blocks.every(_canMeasureKeepParagraph),
-                ),
-          ),
-    _ => _canMeasureKeepParagraph(block),
-  };
+  static bool _canBalanceColumnBlock(WmlBlock block) {
+    if (block is! WmlTable) return _canMeasureKeepParagraph(block);
+    final kept = WordTable.keepsTogether(block);
+    return block.rows.isNotEmpty &&
+        block.rows.every(
+          (row) =>
+              row.cells.isNotEmpty &&
+              row.cells.every(
+                (cell) =>
+                    (kept || cell.vMerge == WmlVMerge.none) &&
+                    cell.blocks.isNotEmpty &&
+                    cell.blocks.every(_canMeasureKeepParagraph),
+              ),
+        );
+  }
 
   static int? _columnBalanceStart(
     List<WmlBlock> blocks,
@@ -2917,8 +2919,8 @@ class WordLayoutEngine {
     for (final (index, block) in blocks.indexed) {
       final count = block is WmlTable ? _tableParagraphCount(block) : 1;
       if (first.paragraphIndex < paragraph + count) {
-        // A table that already began on the previous page cannot be moved
-        // as a unit. Repeated headings can reuse the first row's indexes.
+        // This trial starts a whole table, never a repeated header or a
+        // partial row carried over from a previous page.
         if (block is WmlTable &&
             (first.paragraphIndex != paragraph ||
                 first.isRepeatedTableHeader ||
@@ -2971,6 +2973,9 @@ class WordLayoutEngine {
         : <WmlParagraph, PreparedLineBreaker>{};
     final keepHeights = <(int, int, double), double>{};
     final tableHeights = <WmlTable, double>{};
+    // The grid width is fixed across the candidate columns, so their
+    // complete rows have the same measured heights in every trial.
+    final rowHeights = textOnly ? null : <WmlTable, Map<int, double>>{};
     _Flow? best;
     final saveCacheReadable = _breakCacheReadable;
     _breakCacheReadable = true;
@@ -2989,6 +2994,7 @@ class WordLayoutEngine {
                 _noteReserve,
                 source.headerBodyTop,
                 columnLimit: limit,
+                trialTableRowHeights: rowHeights,
               )
               ..pageIndex = source.pageIndex
               ..columnTop = top
@@ -3077,7 +3083,7 @@ class WordLayoutEngine {
     int paragraphIndex,
     Map<WmlTable, double> heights,
   ) {
-    double place() => _layoutTable(
+    double place({bool allowBreak = false}) => _layoutTable(
       table,
       flow.section,
       flow.pages,
@@ -3089,8 +3095,13 @@ class WordLayoutEngine {
       originX: flow.originX,
       maxWidthOverride: flow.colWidth,
       flow: flow,
-      allowBreak: false,
+      allowBreak: allowBreak,
     ).y;
+
+    if (!WordTable.keepsTogether(table)) {
+      flow.y = place(allowBreak: true);
+      return;
+    }
 
     final knownHeight = heights[table];
     if (knownHeight != null && flow.y + knownHeight > flow.bottom + .01) {
@@ -5000,6 +5011,11 @@ class WordLayoutEngine {
       );
     }
 
+    // A balancing pass may reflow complete rows and repeated headers, but
+    // must not invent cell continuations just to fit a shorter trial column.
+    final balanceRows = allowBreak && flow?.columnLimit != null;
+    double areaBottom(int page) =>
+        flow?.columnLimit ?? _bodyBottom(section, page);
     final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;
     final hasBody = headerCount > 0 && headerCount < table.rows.length;
     var headerTop = cursorY;
@@ -5013,7 +5029,11 @@ class WordLayoutEngine {
 
     final keepTableTogether =
         allowBreak && flow != null && WordTable.keepsTogether(table);
-    final measuredRows = keepTableTogether ? <int, double>{} : null;
+    final measuredRows = balanceRows
+        ? flow?.trialTableRowHeights?.putIfAbsent(table, () => <int, double>{})
+        : keepTableTogether
+        ? <int, double>{}
+        : null;
     double rowHeight(int index, {bool firstBlockOnly = false}) {
       final measure = firstBlockOnly ? null : measuredRows?[index];
       if (measure != null) return measure;
@@ -5100,7 +5120,7 @@ class WordLayoutEngine {
     if (hasBody) {
       var requiredHeight = rowHeight(
         headerCount,
-        firstBlockOnly: !table.rows[headerCount].cantSplit,
+        firstBlockOnly: !balanceRows && !table.rows[headerCount].cantSplit,
       );
       for (var index = 0; index < headerCount; index++) {
         requiredHeight += rowHeight(index);
@@ -5109,8 +5129,11 @@ class WordLayoutEngine {
       final top = hasNextColumn()
           ? areaTop()
           : _tablePageTop(section, nextPage);
-      if (cursorY + requiredHeight > _bodyBottom(section, idx) &&
-          top + requiredHeight <= _bodyBottom(section, nextPage) &&
+      if (balanceRows && areaTop() + requiredHeight > areaBottom(idx) + .01) {
+        throw const _ColumnTrialOverflow();
+      }
+      if (cursorY + requiredHeight > areaBottom(idx) &&
+          top + requiredHeight <= areaBottom(nextPage) &&
           (areaHasContent() || _noteReserve(idx) > 0)) {
         advanceArea();
       }
@@ -5120,7 +5143,8 @@ class WordLayoutEngine {
       if (headerHeight <= 0 ||
           area <= headerArea ||
           areaHasContent() ||
-          top + headerHeight + bodyHeight > _bodyBottom(section, idx)) {
+          top + headerHeight + bodyHeight >
+              areaBottom(idx) + (balanceRows ? .01 : 0)) {
         return top;
       }
       final dx = tableX - headerX;
@@ -5196,7 +5220,18 @@ class WordLayoutEngine {
       final rowSpacing = spacing.vertical;
       final double fullRowHeight = rowHeight(rowIndex);
       final exactHeight = row.exactHeight;
-      final canSplitRow = !row.cantSplit && exactHeight == null;
+      final canSplitRow = !balanceRows && !row.cantSplit && exactHeight == null;
+      if (balanceRows && rowIndex >= headerCount) {
+        final repeatsHere = area > headerArea && !areaHasContent();
+        final requiredHere = fullRowHeight + (repeatsHere ? headerHeight : 0);
+        if (cursorY + requiredHere > areaBottom(idx) + .01) {
+          if (areaTop() + headerHeight + fullRowHeight >
+              areaBottom(idx) + .01) {
+            throw const _ColumnTrialOverflow();
+          }
+          advanceArea();
+        }
+      }
       final rowNotes = _containedFootnoteIds(
         rowBlocks.expand((blocks) => blocks),
       );
@@ -5221,7 +5256,10 @@ class WordLayoutEngine {
               rowIndex >= headerCount &&
               (fullRowHeight + minimumNotes > availableHeight + 0.01 ||
                   previousContentBlocksNotes);
-      if (allowBreak && exactHeight == null && needsContinuation) {
+      if (allowBreak &&
+          !balanceRows &&
+          exactHeight == null &&
+          needsContinuation) {
         final laid = _layoutSplitTableRow(
           this,
           table,
@@ -5303,6 +5341,7 @@ class WordLayoutEngine {
         // If the cursor is already past the usable area, advance the flow
         // before opening a new row slice.
         while (allowBreak &&
+            !balanceRows &&
             (areaHasContent() || _noteReserve(idx) > 0) &&
             cursorY + (exactHeight ?? rowInsets.top + 12) + rowSpacing >
                 pageBottom) {
@@ -5313,7 +5352,11 @@ class WordLayoutEngine {
         // When cantSplit is set, move the whole remaining row to the next
         // column or page if it will not fit. Otherwise start placing cells and allow
         // mid-row continuation (Word default for Table Grid).
-        if (allowBreak && sliceStart && !canSplitRow && areaHasContent()) {
+        if (allowBreak &&
+            !balanceRows &&
+            sliceStart &&
+            !canSplitRow &&
+            areaHasContent()) {
           final double estimated = _measureTableRowHeightFrom(
             row,
             cols,
