@@ -47,6 +47,8 @@ import 'word_table_property_io.dart';
 part 'word_paragraph_style.dart';
 part 'word_style_cascade.dart';
 
+enum _ParagraphPictureScope { body, tableCell }
+
 enum _SdtBreakLayout { none, liftLast, opaque }
 
 typedef _ImportedFieldChar = ({WmlFieldBoundaryKind? kind, String? xml});
@@ -218,7 +220,12 @@ class WordDeserializer {
           reader.namespaceUri == OfficeNamespaces.w) {
         _addParagraph(
           section.blocks,
-          _readParagraph(reader, package, docUri, allowParagraphPictures: true),
+          _readParagraph(
+            reader,
+            package,
+            docUri,
+            pictureScope: _ParagraphPictureScope.body,
+          ),
         );
         section = _flushParagraphSectPr(document, section);
       } else if ((reader.localName == 'oMathPara' ||
@@ -818,6 +825,7 @@ class WordDeserializer {
     OpcPackage package,
     String docUri, {
     void Function(WmlVisual picture)? onParagraphPicture,
+    bool pictureInTableCell = false,
   }) {
     if (reader.localName != 'drawing') {
       return false;
@@ -850,6 +858,7 @@ class WordDeserializer {
         readBlockContent: (XmlPullReader inner) =>
             _readBlockContent(inner, package, docUri),
         onParagraphPicture: onParagraphPicture,
+        pictureInTableCell: pictureInTableCell,
       );
     } finally {
       _drawingDepth--;
@@ -885,7 +894,7 @@ class WordDeserializer {
     XmlPullReader reader,
     OpcPackage package,
     String docUri, {
-    bool allowParagraphPictures = false,
+    _ParagraphPictureScope? pictureScope,
   }) {
     final WmlParagraph paragraph = WmlParagraph()
       ..properties.sourcePropertiesXml = '';
@@ -898,9 +907,14 @@ class WordDeserializer {
       docUri,
       paragraph,
       fresh: true,
-      allowParagraphPictures: allowParagraphPictures,
+      pictureScope: pictureScope,
     );
-    if (allowParagraphPictures) _settleParagraphPictures(paragraph);
+    if (pictureScope != null) {
+      _settleParagraphPictures(
+        paragraph,
+        keepEmptyOwner: pictureScope == _ParagraphPictureScope.tableCell,
+      );
+    }
     _settleFieldSpans(paragraph);
     _settleInlinePictures(paragraph);
     final change = _paragraphFormatChanges.remove(paragraph.properties);
@@ -927,7 +941,7 @@ class WordDeserializer {
     String docUri,
     WmlParagraph paragraph, {
     bool fresh = false,
-    bool allowParagraphPictures = false,
+    _ParagraphPictureScope? pictureScope,
   }) {
     if (reader.isEmptyElement) {
       return;
@@ -954,8 +968,7 @@ class WordDeserializer {
           package,
           docUri,
           paragraph,
-          allowParagraphPictures:
-              allowParagraphPictures && reader.depth == depth + 1,
+          pictureScope: reader.depth == depth + 1 ? pictureScope : null,
         );
       } else if (reader.namespaceUri == OfficeNamespaces.w &&
           const {
@@ -1241,7 +1254,7 @@ class WordDeserializer {
     OpcPackage package,
     String docUri,
     WmlParagraph paragraph, {
-    bool allowParagraphPictures = false,
+    _ParagraphPictureScope? pictureScope,
   }) {
     if (reader.isEmptyElement) return;
     // Stage compound runs until their formatting revision has been recorded.
@@ -1475,12 +1488,13 @@ class WordDeserializer {
           package,
           docUri,
           onParagraphPicture:
-              allowParagraphPictures &&
+              pictureScope != null &&
                   _openFields.isEmpty &&
                   _openCommentIds.isEmpty &&
                   formattingChange == null
               ? (picture) => paragraphPicture = picture
               : null,
+          pictureInTableCell: pictureScope == _ParagraphPictureScope.tableCell,
         )) {
           final WmlObject? obj = _readObject(reader, package, docUri);
           if (obj != null) {
@@ -2791,14 +2805,19 @@ class WordDeserializer {
 
   static const String _inlinePictureChar = '\uFFFC';
 
-  void _settleParagraphPictures(WmlParagraph paragraph) {
+  void _settleParagraphPictures(
+    WmlParagraph paragraph, {
+    required bool keepEmptyOwner,
+  }) {
     final pictures = paragraph.inlines
         .whereType<WmlRun>()
         .map((run) => run.paragraphAnchoredPicture)
         .nonNulls
         .toSet();
     if (pictures.isEmpty) return;
-    if (paragraph.text.trim().isEmpty && paragraph.properties.numId == null) {
+    if (!keepEmptyOwner &&
+        paragraph.text.trim().isEmpty &&
+        paragraph.properties.numId == null) {
       // The block-picture writer uses a bare host. Preserve that representation
       // and the pending sequence of mixed drawings when there is no text.
       paragraph.inlines.removeWhere(
@@ -3989,7 +4008,20 @@ class WordDeserializer {
       } else if (WordBookmarkIo.isMarker(reader)) {
         _blockMarker(reader);
       } else if (reader.localName == 'p') {
-        _addParagraph(cell.blocks, _readParagraph(reader, package, docUri));
+        _addParagraph(
+          cell.blocks,
+          _readParagraph(
+            reader,
+            package,
+            docUri,
+            pictureScope:
+                docUri == _docUri &&
+                    _drawingDepth == 0 &&
+                    cell.vMerge != WmlVMerge.cont
+                ? _ParagraphPictureScope.tableCell
+                : null,
+          ),
+        );
       } else if (reader.localName == 'oMathPara' ||
           reader.localName == 'oMath') {
         final OmmlEquation? math = OmmlIo.readFrom(reader);

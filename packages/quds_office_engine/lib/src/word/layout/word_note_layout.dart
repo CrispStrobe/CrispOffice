@@ -35,6 +35,18 @@ class _NoteStory {
     return spans.values.toList();
   }
 
+  late final List<({double top, double bottom})> _keepPictureSpans = [
+    for (final box in frames)
+      if (box.isParagraphAnchoredPicture && box.paragraphIndex != null)
+        if (_openingLines[box.paragraphIndex] case final line?)
+          (top: box.y, bottom: line.y + line.height),
+  ];
+
+  late final Map<int, LaidOutLine> _openingLines = {
+    for (final line in lines)
+      if (line.isParagraphStart) line.paragraphIndex: line,
+  };
+
   static List<List<LaidOutLine>> _groupWidowControlledLines(
     List<LaidOutLine> lines,
   ) {
@@ -283,9 +295,12 @@ class _NoteStory {
     for (var i = low - 1; i >= 0 && cuts[i] > start + 0.01; i--) {
       final end = cuts[i];
       if (respectKeepLines &&
-          _keepLineSpans.any(
-            (span) => span.top < end - 0.01 && span.bottom > end + 0.01,
-          )) {
+          (_keepLineSpans.any(
+                (span) => span.top < end - 0.01 && span.bottom > end + 0.01,
+              ) ||
+              _keepPictureSpans.any(
+                (span) => span.top < end - 0.01 && span.bottom > end + 0.01,
+              ))) {
         continue;
       }
       if (!_widowControlledParagraphs.any(
@@ -542,6 +557,7 @@ LaidOutBox _noteBox(
     paragraphEnd: b.paragraphEnd,
     isNoteContent: isNoteContent,
     isRepeatedTableHeader: isRepeatedTableHeader,
+    isParagraphAnchoredPicture: b.isParagraphAnchoredPicture,
   );
   if (b.y >= start) copy._topBorderPartition = b._topBorderPartition;
   if (b.y + b.height <= end) {

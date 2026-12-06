@@ -2041,6 +2041,15 @@ class OfficeVisual {
   /// isPicture API.
   bool get isPicture => kind == OfficeVisualKind.picture;
 
+  /// Whether this floating picture can be placed within its anchor's cell.
+  bool get canAnchorInTableCell =>
+      isPicture &&
+      picture.wrap == PictureWrap.topAndBottom &&
+      offsetX.isFinite &&
+      offsetX >= 0 &&
+      offsetY.isFinite &&
+      offsetY >= 0;
+
   /// copy API.
   OfficeVisual copy() => OfficeVisual(
     kind: kind,

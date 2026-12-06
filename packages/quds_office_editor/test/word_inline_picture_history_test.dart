@@ -97,6 +97,73 @@ void main() {
     expect(paragraph.inlines, contains(anchor));
   });
 
+  test('cell pictures can switch between inline and Top and Bottom', () {
+    final picture = WmlVisual(
+      visual: OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 24,
+        height: 36,
+        offsetX: 4,
+      ),
+    );
+    final anchor = WmlRun(text: '\uFFFC', inlineVisual: picture);
+    final paragraph = WmlParagraph(
+      inlines: [
+        anchor,
+        WmlRun(text: 'Owner'),
+      ],
+    );
+    final cell = WmlTableCell(blocks: [paragraph]);
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(
+            blocks: [
+              WmlTable(
+                grid: [100],
+                rows: [
+                  WmlTableRow(cells: [cell]),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    controller.selectVisual(picture);
+    controller.setSelectedPictureWrap(PictureWrap.topAndBottom);
+    expect(cell.blocks.single, same(paragraph));
+    expect(anchor.paragraphAnchoredPicture, same(picture));
+    expect(paragraph.text, 'Owner');
+    controller.previewVisualMove(-100, -100);
+    expect(picture.visual.offsetX, 0);
+    expect(
+      controller.documentLaidOut.pages.single.frames
+          .singleWhere((box) => identical(box.visual, picture.visual))
+          .isParagraphAnchoredPicture,
+      isTrue,
+    );
+
+    controller.setSelectedPictureWrap(PictureWrap.inline);
+    expect(anchor.text, '\uFFFC');
+    controller.undo();
+    expect(anchor.paragraphAnchoredPicture, same(picture));
+
+    controller.setSelectedPictureWrap(PictureWrap.square);
+    expect(cell.blocks.last, same(picture));
+    expect(
+      controller.documentLaidOut.pages.single.frames.any(
+        (box) => identical(box.visual, picture.visual),
+      ),
+      isTrue,
+    );
+    controller.undo();
+    expect(cell.blocks.single, same(paragraph));
+    expect(anchor.paragraphAnchoredPicture, same(picture));
+  });
+
   test('deleting an inline picture removes its run and undo restores it', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

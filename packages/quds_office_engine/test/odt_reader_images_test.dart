@@ -660,6 +660,185 @@ void main() {
     },
   );
 
+  test('top-and-bottom cell pictures keep their paragraph in ODT and DOCX', () async {
+    const styles =
+        '<style:style style:name="Grid" style:family="table">'
+        '<style:table-properties style:width="240pt" table:align="left"/>'
+        '</style:style>'
+        '<style:style style:name="Float" style:family="graphic">'
+        '<style:graphic-properties style:horizontal-pos="from-left" '
+        'style:horizontal-rel="paragraph" style:vertical-pos="from-top" '
+        'style:vertical-rel="paragraph" style:wrap="none" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'fo:margin-bottom="6pt"/>'
+        '</style:style>';
+    final frame = _image(
+      anchor: 'paragraph',
+      frameAttributes: 'draw:style-name="Float" svg:x="4pt" svg:y="0pt"',
+    );
+    String body(String picture) =>
+        '<table:table table:style-name="Grid"><table:table-column table:number-columns-repeated="2"/>'
+        '<table:table-row><table:table-cell><text:p>Owner $picture text</text:p>'
+        '</table:table-cell><table:table-cell><text:p>Neighbor</text:p>'
+        '</table:table-cell></table:table-row>'
+        '<table:table-row><table:table-cell><text:p>$picture</text:p>'
+        '</table:table-cell><table:table-cell><text:p>Second</text:p>'
+        '</table:table-cell></table:table-row></table:table>';
+    final pixels = PngBytes.rgba(
+      width: 24,
+      height: 36,
+      plot: (x, y, rgba) {
+        rgba[0] = 68;
+        rgba[1] = 175;
+        rgba[2] = 213;
+        rgba[3] = 255;
+      },
+    );
+    final files = {'Pictures/image.png': pixels};
+    await expectLater(
+      OdtDocumentReader.readBytes(
+        _odt(
+          body(frame),
+          files: files,
+          styles: styles.replaceFirst(
+            'style:wrap="none"',
+            'style:wrap="parallel"',
+          ),
+        ),
+      ),
+      throwsA(isA<UnsupportedError>()),
+    );
+    final document = await OdtDocumentReader.readBytes(
+      _odt(body(frame), styles: styles, files: files),
+    );
+    final odt = OdtDocumentWriter.writeBytes(document);
+    final docx = WordSerializer().writeBytes(document);
+    for (final reopened in [
+      document,
+      await OdtDocumentReader.readBytes(odt),
+      WordDeserializer().readBytes(docx),
+    ]) {
+      final table = reopened.sections.single.blocks
+          .whereType<WmlTable>()
+          .single;
+      final page = WordLayoutEngine(font: null).layout(reopened).pages.single;
+      final boxes = page.frames.where((box) => box.isParagraphAnchoredPicture);
+      expect(boxes, hasLength(2));
+      for (final (row, box) in boxes.indexed) {
+        final cell = table.rows[row].cells.first;
+        final owner = cell.blocks.single as WmlParagraph;
+        expect(owner.text, row == 0 ? 'Owner text' : '');
+        final anchor = owner.inlines.whereType<WmlRun>().singleWhere(
+          (run) => run.paragraphAnchoredPicture != null,
+        );
+        final picture = anchor.paragraphAnchoredPicture!.visual;
+        expect(box.visual, same(picture));
+        expect(picture.imageBytes, orderedEquals(pixels));
+        expect(picture.picture.wrap, PictureWrap.topAndBottom);
+        final line = page.lines.singleWhere(
+          (line) => identical(owner, line.sourceParagraph),
+        );
+        final neighbor = page.lines.singleWhere(
+          (line) => identical(
+            table.rows[row].cells.last.blocks.single,
+            line.sourceParagraph,
+          ),
+        );
+        expect(box.x, closeTo(line.x + 4, 0.051));
+        expect(line.y, closeTo(box.y + box.height + 6, 0.051));
+        expect(neighbor.y, closeTo(box.y, 0.051));
+        expect(box.paragraphIndex, line.paragraphIndex);
+      }
+    }
+    final prefix = Platform.environment['CRISP_WRITER_CELL_PICTURE_FIXTURE'];
+    if (prefix != null) {
+      File('$prefix.odt').writeAsBytesSync(odt);
+      File('$prefix.docx').writeAsBytesSync(docx);
+      final font = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
+      File(
+        '$prefix-crisp.pdf',
+      ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
+    }
+  });
+
+  test('a cell picture follows the opening line across a split row', () {
+    WmlParagraph paragraph(String text) => WmlParagraph(
+      properties: WmlParagraphProps(
+        lineSpacingRule: WmlLineSpacingRule.exact,
+        lineSpacing: 18,
+        spacingBefore: 0,
+        spacingAfter: 0,
+      ),
+      inlines: [WmlRun(text: text)],
+    );
+    final picture = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      imageBytes: _png,
+      width: 24,
+      height: 36,
+      picture: PictureAdjust(wrap: PictureWrap.topAndBottom, wrapDistB: 6),
+    );
+    final owner = paragraph('Owner')
+      ..inlines.add(
+        WmlRun(
+          text: '',
+          inlineVisual: WmlVisual(visual: picture),
+        ),
+      );
+    final table = WmlTable(
+      grid: [140],
+      properties: WmlTableProps(cellMargin: 0),
+      rows: [
+        WmlTableRow(
+          cells: [
+            WmlTableCell(
+              blocks: [
+                paragraph('First'),
+                paragraph('Second'),
+                owner,
+                for (var index = 0; index < 8; index++)
+                  paragraph('Later$index'),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: const WmlPageSize(width: 190, height: 130),
+          margins: const WmlPageMargins(
+            left: 15,
+            top: 15,
+            right: 15,
+            bottom: 15,
+          ),
+          blocks: [paragraph('Before'), table],
+        ),
+      ],
+    );
+    final pages = WordLayoutEngine(font: null).layout(document).pages;
+    expect(pages.length, greaterThan(1));
+    expect(pages.first.lines.map((line) => line.text), contains('Second'));
+    final page = pages.singleWhere(
+      (page) => page.frames.any((box) => identical(box.visual, picture)),
+    );
+    expect(page, same(pages[1]));
+    final box = page.frames.singleWhere(
+      (box) => identical(box.visual, picture),
+    );
+    final line = page.lines.singleWhere(
+      (line) => identical(owner, line.sourceParagraph),
+    );
+    expect(box.isParagraphAnchoredPicture, isTrue);
+    expect(line.y, closeTo(box.y + box.height + 6, 0.051));
+  });
+
   test(
     'pictures in body table cells and authored notes remain independently owned',
     () async {
