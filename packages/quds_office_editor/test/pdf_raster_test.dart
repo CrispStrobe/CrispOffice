@@ -61,6 +61,41 @@ void main() {
     });
   }
 
+  testWidgets('encoded images are decoded within the raster pixel budget', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      canvas.drawRect(
+        ui.Rect.fromLTWH(0, 0, 100, 100),
+        ui.Paint()..color = const ui.Color(0xff336699),
+      );
+      final picture = recorder.endRecording();
+      final source = await picture.toImage(100, 100);
+      final png = await source.toByteData(format: ui.ImageByteFormat.png);
+      source.dispose();
+      picture.dispose();
+      final image = await PdfRaster.decodeAsync(
+        PdfDrawImage(
+          x: 0,
+          y: 0,
+          width: 40,
+          height: 40,
+          bytes: png!.buffer.asUint8List(),
+        ),
+        maxPixels: 200 * 200,
+      );
+      try {
+        expect(image.width * image.height, lessThanOrEqualTo(200 * 200));
+        expect(image.width, greaterThan(0));
+        expect(image.height, greaterThan(0));
+      } finally {
+        image.dispose();
+      }
+    });
+  });
+
   testWidgets('a queued scan can be skipped and decoded on a later visit', (
     tester,
   ) async {
