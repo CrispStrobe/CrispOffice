@@ -302,6 +302,8 @@ void main() {
   for (final numbered in [false, true]) {
     final kind = numbered ? 'numbered' : 'bulleted';
     test('a $kind ODT list keeps its paragraph pictures', () async {
+      const indents = [(30.0, 14.0), (42.0, 17.0), (15.0, 14.0)];
+      const fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
       final level = numbered ? 'number' : 'bullet';
       final marker = numbered
           ? 'text:start-value="4" style:num-format="1" style:num-suffix="."'
@@ -309,21 +311,20 @@ void main() {
       final frame = _image(
         anchor: 'paragraph',
         width: '48pt',
-        frameAttributes: 'draw:style-name="Float" svg:x="100pt" svg:y="0pt"',
+        frameAttributes: 'draw:style-name="Float" svg:x="300pt" svg:y="0pt"',
       );
       final source = _odt(
         '<text:list text:style-name="Items">'
-        '<text:list-item><text:p>Before $frame after</text:p></text:list-item>'
-        '<text:list-item><text:p>$frame</text:p></text:list-item>'
-        '<text:list-item><text:p>Following</text:p></text:list-item>'
+        '<text:list-item><text:p text:style-name="Item0">Before $frame after</text:p></text:list-item>'
+        '<text:list-item><text:p text:style-name="Item1">$frame</text:p></text:list-item>'
+        '<text:list-item><text:p text:style-name="Item2">Following</text:p></text:list-item>'
         '</text:list>',
         styles:
             '<text:list-style style:name="Items">'
             '<text:list-level-style-$level text:level="1" $marker>'
             '<style:list-level-properties text:list-level-position-and-space-mode="label-alignment">'
             '<style:list-level-label-alignment text:label-followed-by="listtab" '
-            'text:list-tab-stop-position="18pt" '
-            'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+            'text:list-tab-stop-position="15pt" xmlns:fo="$fo" '
             'fo:margin-left="18pt" fo:text-indent="-18pt"/>'
             '</style:list-level-properties></text:list-level-style-$level>'
             '</text:list-style>'
@@ -331,7 +332,11 @@ void main() {
             '<style:graphic-properties style:horizontal-pos="from-left" '
             'style:horizontal-rel="paragraph" style:vertical-pos="from-top" '
             'style:vertical-rel="paragraph" style:wrap="parallel"/>'
-            '</style:style>',
+            '</style:style>'
+            '${[for (final (index, (left, hanging)) in indents.indexed) '<style:style style:name="Item$index" style:family="paragraph">'
+                  '<style:paragraph-properties xmlns:fo="$fo" '
+                  'fo:margin-left="${left}pt" fo:text-indent="-${hanging}pt"/>'
+                  '</style:style>'].join()}',
       );
       final native =
           Platform.environment['CRISP_WRITER_NATIVE_LIST_PICTURE_PREFIX'];
@@ -339,11 +344,16 @@ void main() {
         native == null ? source : File('$native-$kind.odt').readAsBytesSync(),
       );
       final odt = OdtDocumentWriter.writeBytes(document);
+      final reopenedOdt = await OdtDocumentReader.readBytes(odt);
+      final twiceReopenedOdt = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(reopenedOdt),
+      );
       final docx = WordSerializer().writeBytes(document);
-      for (final reopened in [
-        document,
-        await OdtDocumentReader.readBytes(odt),
-        WordDeserializer().readBytes(docx),
+      for (final (isOdt, reopened) in [
+        (true, document),
+        (true, reopenedOdt),
+        (true, twiceReopenedOdt),
+        (false, WordDeserializer().readBytes(docx)),
       ]) {
         final paragraphs = reopened.sections.single.blocks.cast<WmlParagraph>();
         expect(paragraphs.map((p) => p.text), [
@@ -355,7 +365,25 @@ void main() {
           paragraphs.map((p) => p.properties.listLabel?.trim()),
           numbered ? ['4.', '5.', '6.'] : ['•', '•', '•'],
         );
+        expect(paragraphs.every((p) => p.properties.numId != null), isTrue);
+        if (isOdt) {
+          expect(
+            paragraphs.map((p) => p.properties.numId).toSet(),
+            hasLength(1),
+          );
+        }
+        for (final (index, (left, hanging)) in indents.indexed) {
+          final indent = paragraphs[index].properties.indent;
+          expect(indent.left, closeTo(left, 0.051));
+          expect(indent.hanging, closeTo(hanging, 0.051));
+        }
         final page = WordLayoutEngine(font: null).layout(reopened).pages.single;
+        final margin = reopened.sections.single.margins.left;
+        for (final (index, (left, hanging)) in indents.indexed) {
+          final line = page.lines[index];
+          expect(line.x, closeTo(margin + left, 0.051));
+          expect(line.listMarkerX, closeTo(margin + left - hanging, 0.051));
+        }
         expect(page.frames, hasLength(2));
         for (final (index, box) in page.frames.indexed) {
           final owner = paragraphs[index];

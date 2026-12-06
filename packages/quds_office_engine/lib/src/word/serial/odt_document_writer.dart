@@ -696,10 +696,27 @@ abstract final class OdtDocumentWriter {
       stack.add(item);
     }
     var first = true;
-    void writeItems(List<_OdtListItem> items) {
+    void writeItems(List<_OdtListItem> items, int depth) {
+      final defaultTab = 18.0 * depth;
+      var tab = defaultTab;
+      for (final item in items) {
+        final props = item.paragraph.properties;
+        final indent = props.indent;
+        if (props.rightToLeft != true &&
+            indent.hanging > 0 &&
+            indent.hanging <= indent.left) {
+          tab = math.min(tab, indent.left);
+        }
+      }
+      // The list tab is a minimum text position in Writer. Use the smallest
+      // authored inset so the list can keep one numbering sequence while
+      // individual paragraph styles supply any larger insets.
+      final customTab = tab < defaultTab
+          ? (depth, tab.toStringAsFixed(2))
+          : null;
       String? previousStyle;
       for (final item in items) {
-        final style = layout.listStyle(item.marker);
+        final style = layout.listStyle(item.marker, customTab: customTab);
         if (previousStyle != style) {
           if (previousStyle != null) w.writeEndElement();
           w.writeStartElement('list', prefix: 'text');
@@ -719,13 +736,13 @@ abstract final class OdtDocumentWriter {
           sectionStart: start,
           pageFlow: pageFlow,
         );
-        if (item.children.isNotEmpty) writeItems(item.children);
+        if (item.children.isNotEmpty) writeItems(item.children, depth + 1);
         w.writeEndElement();
       }
       if (previousStyle != null) w.writeEndElement();
     }
 
-    writeItems(roots);
+    writeItems(roots, 1);
   }
 
   static void _writeBlock(
@@ -3550,7 +3567,8 @@ class _OdtLayout {
   final Map<String, String> _cellStyles = <String, String>{};
   final _numberStyles = <OdtFormulaNumberStyle, String>{};
   final _rowStyles = <(String?, bool, bool, int?), String>{};
-  final Map<(String?, String, String, String), String> _listStyles = {};
+  final Map<(String?, String, String, String, (int, String)?), String>
+  _listStyles = {};
   late final _listDefinitions = _OdtListDefinitions(document);
   var _listCounters = <int, List<BigInt?>>{};
   final List<String> _styleBuffers = <String>[];
@@ -4241,13 +4259,17 @@ class _OdtLayout {
 
   final Map<String, String> _sectionColumnStyles = <String, String>{};
 
-  String listStyle(_OdtListMarker marker) {
-    if (marker.bullet == '•') return 'L1';
-    if (marker.format == '1' && marker.prefix.isEmpty && marker.suffix == '.') {
-      return 'L2';
+  String listStyle(_OdtListMarker marker, {required (int, String)? customTab}) {
+    if (customTab == null) {
+      if (marker.bullet == '•') return 'L1';
+      if (marker.format == '1' &&
+          marker.prefix.isEmpty &&
+          marker.suffix == '.') {
+        return 'L2';
+      }
     }
     return _listStyles.putIfAbsent(
-      (marker.bullet, marker.format, marker.prefix, marker.suffix),
+      (marker.bullet, marker.format, marker.prefix, marker.suffix, customTab),
       () {
         final name = 'LM${_listStyles.length + 1}';
         final w = XmlWriter();
@@ -4278,7 +4300,9 @@ class _OdtLayout {
             prefix: 'style',
             attributes: {
               'text:label-followed-by': 'listtab',
-              'text:list-tab-stop-position': '${level * 0.25}in',
+              'text:list-tab-stop-position': customTab?.$1 == level
+                  ? '${customTab!.$2}pt'
+                  : '${level * 0.25}in',
               'fo:margin-left': '${level * 0.25}in',
               'fo:text-indent': '-0.25in',
             },
