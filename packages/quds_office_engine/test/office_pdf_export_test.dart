@@ -12452,10 +12452,13 @@ void main() {
     <font><sz val="11"/><name val="Consolas"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf xfId="0" fontId="0"/>
     <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
       <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment wrapText="1"/>
     </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
@@ -12507,7 +12510,7 @@ void main() {
     expect(baselines[4] - baselines[3], closeTo(239, .001));
   });
 
-  test('Consolas print wrap uses the trailing inset after a hard hyphen', () {
+  test('Consolas print wrap reserves a point except after a hard hyphen', () {
     final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
       ..pageSetup = SmlPageSetup(paperSize: 9)
       ..printArea = SmlRange.parse('A1')
@@ -12552,7 +12555,43 @@ void main() {
     final prefixWidth = 'Alpha beta-'.length * glyphWidth;
     expect(firstLine('Alpha beta-gamma', prefixWidth + 1), 'Alpha beta-');
     expect(firstLine('Alpha beta-gamma', prefixWidth), 'Alpha');
-    expect(firstLine('Alpha betas gamma', prefixWidth + 1), 'Alpha');
+    expect(firstLine('Alpha betas gamma', prefixWidth + 4), 'Alpha');
+    expect(firstLine('Alpha betas gamma', prefixWidth + 5), 'Alpha betas');
+  });
+
+  test('wrapped bottom Consolas labels end three points inside the row', () {
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9, marginTopIn: .5)
+      ..printArea = SmlRange.parse('A1')
+      ..setColumnWidth(0, 60)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14);
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(64),
+      automatic: true,
+    );
+    sheet.row(0).nativeBaselineDescentPx = .2;
+    sheet.cellA1('A1')
+      ..styleIndex = 2
+      ..fontSize = 11
+      ..wrapText = true
+      ..value = 'Alpha betas';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationMono-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      primary: face,
+      faces: [OfficeFontFace(font: face, family: 'Consolas')],
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: consolasPrintStyles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    // Display-list text positions include the glyph's font size. The row
+    // starts at 36 pt and its 64 pt screen height projects to 59 pt.
+    expect(marks.last.y + marks.last.size, closeTo(36 + 59 - 3, .001));
+    expect(marks.last.y - marks.first.y, closeTo(14, .001));
   });
 
   test('Calibri 11 wraps refit automatic rows on Calibri 10 print grids', () {

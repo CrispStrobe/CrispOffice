@@ -8597,6 +8597,8 @@ abstract final class OfficePdfExport {
                       wrap &&
                       rich.isEmpty &&
                       isPrintFont11(stored, 'consolas');
+                  final nativeConsolasBottom =
+                      nativeConsolasWrap && textVertical == SmlVAlign.bottom;
                   sink.drawText(
                     shown.text,
                     x +
@@ -8641,7 +8643,8 @@ abstract final class OfficePdfExport {
                               compactCalibriCaption ||
                               unbrokenCalibriWrap ||
                               topCalibriWrap ||
-                              (fixedCalibriWrap && native)
+                              (fixedCalibriWrap && native) ||
+                              nativeConsolasWrap
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,
@@ -8716,7 +8719,8 @@ abstract final class OfficePdfExport {
                             rich.any((run) => run.baselineOffset < 0)
                         ? proseAscent * scale
                         : null,
-                    authoredLineBottom: fixedCalibriMergedNote
+                    authoredLineBottom:
+                        nativeConsolasBottom || fixedCalibriMergedNote
                         ? y + spanH - 3
                         : authoredLineBottom,
                     anchorWrappedBottom:
@@ -8726,7 +8730,8 @@ abstract final class OfficePdfExport {
                         refittedCalibriBottom ||
                         scaledArialBottom ||
                         bandWrappedArial ||
-                        fixedArialBottom,
+                        fixedArialBottom ||
+                        nativeConsolasBottom,
                     // Excel clips the opening and closing glyphs at the
                     // row edges while keeping only the leading lines.
                     // A bottom-aligned merge can fit its first line in
@@ -8798,12 +8803,14 @@ abstract final class OfficePdfExport {
                         calibriLeadingBreak,
                     // A line ending at an authored hyphen can use the
                     // trailing inset before forcing an earlier break.
-                    hardHyphenOverhang:
-                        refittedWholeLineWrap ||
-                            nativeArial11Wrap ||
-                            topCalibriWrap ||
-                            topCalibriNote && native ||
-                            nativeConsolasWrap
+                    hardHyphenOverhang: nativeConsolasWrap
+                        // Keep the hyphen's limit after reserving a point
+                        // for ordinary soft wraps on this grid.
+                        ? (trailingNativeInset + 2) * scale
+                        : refittedWholeLineWrap ||
+                              nativeArial11Wrap ||
+                              topCalibriWrap ||
+                              topCalibriNote && native
                         ? (trailingNativeInset + 1) * scale
                         : clippedFixedArialLink || styledArialHeading
                         ? trailingNativeInset * scale
