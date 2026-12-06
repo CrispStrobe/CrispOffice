@@ -203,6 +203,9 @@ def verify_section_balance(args, work):
         "authored-column": [
             {"Intro1", "Intro2", "After", *(f"Body{index}" for index in range(1, 9))},
         ],
+        "leading-inline-column": [
+            {"Intro1", "Intro2", "After", *(f"Body{index}" for index in range(1, 9))},
+        ],
         "authored-page": [
             {f"Intro{index}" for index in range(1, 13)},
             {f"Body{index}" for index in range(1, 9)},
