@@ -422,8 +422,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   place and repeats the same header. Text positions match within 2.51 pt,
   including the accumulated border spacing in LibreOffice. Layout skips
   scratch measurement of nested content when the row cannot split.
-- Split rows, tables continued from an earlier page, footnotes, wrapped
-  objects, and sections with manual breaks remain open.
+- A splittable table without vertical merges can balance on the final page
+  when that page starts at a complete row. Earlier pages retain their
+  layout. The remaining rows retain their source positions and repeat the
+  original table headers. Tests cover fixed-height and auto-height rows
+  and tables without a header. The two-page LibreOffice fixture matches
+  row and repeated-header text positions within 0.51 pt on both pages.
+- Continuations that start mid-row or involve vertical merges, split rows,
+  footnotes, wrapped objects, and sections with manual breaks remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)

@@ -1045,6 +1045,16 @@ class _BodyParagraphLines {
 }
 
 typedef _ColumnContinuation = ({int line, int offset});
+typedef _ColumnTableContinuation = ({
+  WmlTable table,
+  int row,
+  int paragraphIndex,
+  double headerHeight,
+  double headerX,
+  double headerTop,
+  List<LaidOutLine> headerLines,
+  List<LaidOutBox> headerFrames,
+});
 
 class _ColumnTrialOverflow implements Exception {
   const _ColumnTrialOverflow();
@@ -1099,6 +1109,10 @@ class _Flow {
   /// Resume the first paragraph on the current page if it began earlier.
   _ColumnContinuation? columnContinuation;
 
+  /// Resume a table at a complete row on the current page.
+  _ColumnTableContinuation? tableContinuation;
+  bool trackContinuedTables = false;
+
   /// current API.
   final List<LaidOutLine> current = <LaidOutLine>[];
 
@@ -1142,6 +1156,7 @@ class _Flow {
     pageIndex++;
     columnIndex = 0;
     columnContinuation = null;
+    tableContinuation = null;
     y = headerBodyTop(pageIndex, firstInSection: false);
     columnTop = y;
   }
@@ -2614,6 +2629,7 @@ class WordLayoutEngine {
         _footnotesById.isEmpty &&
         !flow.currentFrames.any(_excludesWordText) &&
         blocks.every(_canBalanceColumnBlock);
+    flow.trackContinuedTables = canBalance;
     final startPage = flow.pageIndex;
     final startLine = flow.current.length;
     final startFrame = flow.currentFrames.length;
@@ -2842,8 +2858,11 @@ class WordLayoutEngine {
       // at its exact paragraph and source break, including continuations.
       final first = flow.current.elementAtOrNull(line);
       final continuation = flow.columnContinuation;
+      final tableContinuation = flow.tableContinuation;
       if (first != null &&
-          (first.isParagraphStart || continuation != null) &&
+          (first.isParagraphStart ||
+              continuation != null ||
+              tableContinuation != null) &&
           flow.current.length > line + 1) {
         final paragraph = first.paragraphIndex;
         final firstBlock = _columnBalanceStart(
@@ -2851,16 +2870,23 @@ class WordLayoutEngine {
           startParagraph,
           first,
           pages.lastOrNull,
+          tableContinuation,
         );
+        final tableResume =
+            firstBlock != null &&
+                identical(tableContinuation?.table, blocks[firstBlock])
+            ? tableContinuation
+            : null;
         final balanced = firstBlock == null
             ? null
             : _balanceColumnPage(
                 flow,
                 blocks.sublist(firstBlock),
-                paragraph,
+                tableResume?.paragraphIndex ?? paragraph,
                 line,
                 frame,
                 continuation,
+                tableResume,
               );
         if (balanced != null) {
           flow.current.replaceRange(
@@ -2912,14 +2938,15 @@ class WordLayoutEngine {
     int startParagraph,
     LaidOutLine first,
     LaidOutPage? previousPage,
+    _ColumnTableContinuation? tableContinuation,
   ) {
     var paragraph = startParagraph;
     for (final (index, block) in blocks.indexed) {
       final count = block is WmlTable ? _tableParagraphCount(block) : 1;
       if (first.paragraphIndex < paragraph + count) {
-        // This trial starts a whole table, never a repeated header or a
-        // partial row carried over from a previous page.
+        // A table that has already started needs a complete row checkpoint.
         if (block is WmlTable &&
+            !identical(tableContinuation?.table, block) &&
             (first.paragraphIndex != paragraph ||
                 first.isRepeatedTableHeader ||
                 previousPage?.frames.any(
@@ -2942,6 +2969,7 @@ class WordLayoutEngine {
     int firstLine,
     int firstFrame,
     _ColumnContinuation? continuation,
+    _ColumnTableContinuation? tableContinuation,
   ) {
     final section = source.section;
     final top = source.columnTop;
@@ -3003,8 +3031,18 @@ class WordLayoutEngine {
           var paragraphIndex = firstParagraph;
           for (final (index, block) in blocks.indexed) {
             if (block is WmlTable) {
-              _placeBalancedTable(block, trial, paragraphIndex, tableHeights);
-              paragraphIndex += _tableParagraphCount(block);
+              final resume = index == 0 ? tableContinuation : null;
+              _placeBalancedTable(
+                block,
+                trial,
+                paragraphIndex,
+                tableHeights,
+                resume: resume,
+              );
+              paragraphIndex += _tableParagraphCount(
+                block,
+                startRow: resume?.row ?? 0,
+              );
               previous = null;
               continue;
             }
@@ -3079,8 +3117,9 @@ class WordLayoutEngine {
     WmlTable table,
     _Flow flow,
     int paragraphIndex,
-    Map<WmlTable, double> heights,
-  ) {
+    Map<WmlTable, double> heights, {
+    _ColumnTableContinuation? resume,
+  }) {
     double place({bool allowBreak = false}) => _layoutTable(
       table,
       flow.section,
@@ -3094,6 +3133,7 @@ class WordLayoutEngine {
       maxWidthOverride: flow.colWidth,
       flow: flow,
       allowBreak: allowBreak,
+      resume: resume,
     ).y;
 
     if (!WordTable.keepsTogether(table)) {
@@ -3287,7 +3327,9 @@ class WordLayoutEngine {
   int _layoutParagraphCountIn(List<WmlBlock> blocks) =>
       WordTree.paragraphs(blocks).length;
 
-  static int _tableParagraphCount(WmlTable table) => table.rows
+  static int _tableParagraphCount(WmlTable table, {int startRow = 0}) => table
+      .rows
+      .skip(startRow)
       .expand((row) => row.cells)
       .map((cell) => WordTree.paragraphs(cell.blocks).length)
       .fold(0, (count, length) => count + length);
@@ -4810,6 +4852,7 @@ class WordLayoutEngine {
     double? maxWidthOverride,
     _Flow? flow,
     bool allowBreak = true,
+    _ColumnTableContinuation? resume,
   }) {
     final cellMargin = table.properties.cellMargin;
     if (!cellMargin.isFinite || cellMargin < 0) {
@@ -4846,6 +4889,7 @@ class WordLayoutEngine {
         insets: insets,
         flow: flow,
         allowBreak: allowBreak,
+        resume: resume,
       );
     } finally {
       _containedTableDepth--;
@@ -4873,6 +4917,7 @@ class WordLayoutEngine {
     required WmlTableCellInsets insets,
     _Flow? flow,
     bool allowBreak = true,
+    _ColumnTableContinuation? resume,
   }) {
     final storyWidth = maxWidthOverride ?? section.contentWidth;
     // A row's lines and border grid can continue into a narrower column.
@@ -5024,14 +5069,14 @@ class WordLayoutEngine {
         flow?.columnLimit ?? _bodyBottom(section, page);
     final headerCount = allowBreak ? WordTable.headerRowCount(table) : 0;
     final hasBody = headerCount > 0 && headerCount < table.rows.length;
-    var headerTop = cursorY;
-    var headerArea = area;
-    var headerX = tableX;
+    var headerTop = resume?.headerTop ?? cursorY;
+    var headerArea = resume == null ? area : -1;
+    var headerX = resume?.headerX ?? tableX;
     var headerLineStart = current.length;
     var headerFrameStart = currentFrames.length;
-    double headerHeight = 0;
-    List<LaidOutLine> headerLines = const [];
-    List<LaidOutBox> headerFrames = const [];
+    var headerHeight = resume?.headerHeight ?? 0.0;
+    var headerLines = resume?.headerLines ?? const <LaidOutLine>[];
+    var headerFrames = resume?.headerFrames ?? const <LaidOutBox>[];
 
     final keepTableTogether =
         allowBreak && flow != null && WordTable.keepsTogether(table);
@@ -5131,7 +5176,7 @@ class WordLayoutEngine {
       }
     }
 
-    if (hasBody) {
+    if (hasBody && resume == null) {
       var requiredHeight = balanceRows
           ? rowGroupHeight(headerCount)
           : rowHeight(
@@ -5194,7 +5239,58 @@ class WordLayoutEngine {
       return top + headerHeight;
     }
 
-    for (final (rowIndex, row) in table.rows.indexed) {
+    final trackContinuation =
+        flow?.trackContinuedTables == true &&
+        !keepTableTogether &&
+        mergeOrigins.isEmpty;
+    void rememberContinuation(int row, int entryPage) {
+      if (!trackContinuation ||
+          idx == entryPage ||
+          row == 0 ||
+          row < headerCount) {
+        return;
+      }
+      // A split row may advance without putting down any of its content,
+      // or it may leave a fragment behind. Only the former can be replayed.
+      var earlierRow = false;
+      for (final frame in pages.last.frames) {
+        if (!identical(frame.table, table) || frame.isRepeatedTableHeader) {
+          continue;
+        }
+        if (frame.tableRow == row) return;
+        earlierRow = true;
+      }
+      if (!earlierRow) return;
+      flow!.tableContinuation = (
+        table: table,
+        row: row,
+        paragraphIndex: para,
+        headerHeight: headerHeight,
+        headerX: headerX,
+        headerTop: headerTop,
+        headerLines: headerLines,
+        // Snapshot before shared-border resolution mutates the opening page.
+        headerFrames: [
+          for (final frame in headerFrames)
+            _noteBox(
+              frame,
+              0,
+              0,
+              double.negativeInfinity,
+              double.infinity,
+              isNoteContent: false,
+            ),
+        ],
+      );
+    }
+
+    for (
+      var rowIndex = resume?.row ?? 0;
+      rowIndex < table.rows.length;
+      rowIndex++
+    ) {
+      final row = table.rows[rowIndex];
+      final entryPage = idx;
       if (hasBody &&
           rowIndex == headerCount &&
           area == headerArea &&
@@ -5306,6 +5402,7 @@ class WordLayoutEngine {
         );
         cursorY = laid.y;
         idx = laid.pageIndex;
+        rememberContinuation(rowIndex, entryPage);
         para = rowParagraphEnd;
         continue;
       }
@@ -5747,6 +5844,7 @@ class WordLayoutEngine {
           pageBottom = _bodyBottom(section, idx);
         }
       }
+      rememberContinuation(rowIndex, entryPage);
       para = rowParagraphEnd;
     }
     if (capture == null) {
