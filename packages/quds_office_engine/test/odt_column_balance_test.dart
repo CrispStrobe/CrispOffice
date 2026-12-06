@@ -137,6 +137,143 @@ void main() {
     }
   });
 
+  test(
+    'balanced headings keep their chain across ODT and DOCX exchange',
+    () async {
+      final heading = _p('Heading')..properties.keepWithNext = true;
+      final subtitle = _p('Subtitle')..properties.keepWithNext = true;
+      final body = _p('Body1\nBody2')..properties.widowControl = true;
+      final doc = WmlDocument(
+        sections: [
+          _section(
+            [_p('Intro1'), _p('Intro2'), heading, subtitle, body, _p('After')],
+            continuous: false,
+            balance: true,
+          ),
+        ],
+      );
+      final opened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      final word = WordDeserializer().readBytes(
+        WordSerializer().writeBytes(opened),
+      );
+      for (final document in [opened, word]) {
+        expect(
+          document.paragraphs.elementAt(4).properties.widowControl,
+          isTrue,
+        );
+        expect(document.paragraphs.map((p) => p.properties.keepWithNext), [
+          false,
+          false,
+          true,
+          true,
+          false,
+          false,
+        ]);
+      }
+      final balanced = WordLayoutEngine(font: null).layout(opened).pages.single;
+      expect(balanced.lines.map((line) => line.text), [
+        'Intro1',
+        'Intro2',
+        'Heading',
+        'Subtitle',
+        'Body1',
+        'Body2',
+        'After',
+      ]);
+      expect(balanced.lines.map((line) => line.x), [
+        30,
+        30,
+        250,
+        250,
+        250,
+        250,
+        250,
+      ]);
+      expect(balanced.lines[2].y, 24);
+      _writeFixture('keep-next', opened);
+
+      for (final paragraph in opened.paragraphs) {
+        paragraph.properties.keepWithNext = false;
+      }
+      final independent = WordLayoutEngine(
+        font: null,
+      ).layout(opened).pages.single;
+      expect(independent.lines.map((line) => line.x), [
+        30,
+        30,
+        30,
+        30,
+        250,
+        250,
+        250,
+      ]);
+    },
+  );
+
+  test('an indented empty paragraph stays with its linked heading', () {
+    final heading = _p('Heading')..properties.keepWithNext = true;
+    final blank = _p('')..properties.indent = const WmlIndent(left: 30);
+    final doc = WmlDocument(
+      sections: [
+        _section(
+          [_p('Intro1'), _p('Intro2'), heading, blank, _p('After')],
+          continuous: false,
+          balance: true,
+        ),
+      ],
+    );
+    final lines = WordLayoutEngine(font: null).layout(doc).pages.single.lines;
+    expect(lines.map((line) => line.text), [
+      'Intro1',
+      'Intro2',
+      'Heading',
+      '',
+      'After',
+    ]);
+    expect(lines.map((line) => line.x), [30, 30, 250, 280, 250]);
+  });
+
+  test('Keep with next measures the destination column at its own width', () {
+    for (final narrowFirst in [true, false]) {
+      final heading = _p('Heading')..properties.keepWithNext = true;
+      final body = _p('Detail1 Detail2 Detail3 Detail4 Detail5 Detail6')
+        ..properties.keepTogether = true;
+      final section = _section(
+        [_p(narrowFirst ? 'Intro1' : 'Intro1\nIntro2\nIntro3'), heading, body],
+        continuous: false,
+        balance: false,
+        widths: narrowFirst
+            ? const [
+                (relativeWidth: 85, startIndent: 0, endIndent: 10),
+                (relativeWidth: 335, startIndent: 0, endIndent: 0),
+              ]
+            : const [
+                (relativeWidth: 345, startIndent: 0, endIndent: 10),
+                (relativeWidth: 75, startIndent: 0, endIndent: 0),
+              ],
+      )..pageSize = const WmlPageSize(width: 480, height: 120);
+      final doc = WmlDocument(sections: [section]);
+      final lines = WordLayoutEngine(
+        font: null,
+      ).layout(doc).pages.expand((page) => page.lines);
+      final title = lines.singleWhere(
+        (line) => line.sourceParagraph == heading,
+      );
+      expect(title.pageIndex, 0);
+      expect(title.x, narrowFirst ? 115 : 30);
+      if (narrowFirst) {
+        expect(
+          lines
+              .where((line) => line.sourceParagraph == body)
+              .map((line) => line.x),
+          everyElement(115),
+        );
+      }
+    }
+  });
+
   test('an edit before a balanced section invalidates its old positions', () {
     final before = _p('Before');
     final after = _p('After');
@@ -353,10 +490,11 @@ void main() {
   });
 
   test('authored column breaks remain in place with balancing enabled', () {
+    final heading = _p('First')..properties.keepWithNext = true;
     final manual = _p('Manual')..properties.columnBreakBefore = true;
     final doc = WmlDocument(
       sections: [
-        _section([_p('First'), manual], continuous: false, balance: true),
+        _section([heading, manual], continuous: false, balance: true),
       ],
     );
     final lines = WordLayoutEngine(font: null).layout(doc).pages.single.lines;

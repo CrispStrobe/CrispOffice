@@ -1059,7 +1059,8 @@ class _Flow {
     this.noteReserve,
     this.headerBodyTop, {
     this.columnLimit,
-  }) : pageIndex = pages.length,
+  }) : trialColumnStarts = columnLimit == null ? null : <int>{},
+       pageIndex = pages.length,
        y = section.margins.top,
        columnTop = section.margins.top;
 
@@ -1090,6 +1091,7 @@ class _Flow {
 
   /// A balancing trial may use less than the available page height.
   final double? columnLimit;
+  final Set<int>? trialColumnStarts;
   bool balancedColumns = false;
 
   /// Resume the first paragraph on the current page if it began earlier.
@@ -1146,6 +1148,7 @@ class _Flow {
   void nextColumn() {
     if (columnIndex + 1 < section.resolvedColumnCount) {
       columnIndex++;
+      trialColumnStarts?.add(current.length);
       y = columnTop;
     } else {
       flushPage();
@@ -2608,12 +2611,7 @@ class WordLayoutEngine {
         _hasColumnBalancing(section) &&
         _footnotesById.isEmpty &&
         !flow.currentFrames.any(_excludesWordText) &&
-        blocks.every(
-          (block) =>
-              block is WmlParagraph &&
-              _canMeasureKeepParagraph(block) &&
-              !block.properties.keepWithNext,
-        );
+        blocks.every(_canMeasureKeepParagraph);
     final startPage = flow.pageIndex;
     final startLine = flow.current.length;
     final startFrame = flow.currentFrames.length;
@@ -2709,33 +2707,15 @@ class WordLayoutEngine {
             }
           }
           if (block.properties.keepWithNext && bi > keepGroupEnd) {
-            keepGroupEnd = bi;
-            while (keepGroupEnd + 1 < blocks.length &&
-                (blocks[keepGroupEnd] as WmlParagraph)
-                    .properties
-                    .keepWithNext &&
-                _canMeasureKeepParagraph(blocks[keepGroupEnd + 1])) {
-              keepGroupEnd++;
-            }
-            if (keepGroupEnd > bi &&
-                flow.y > flow.columnTop &&
-                !flow.currentFrames.any(
-                  (box) =>
-                      box.frame != null && box.frame!.wrap != WmlFrameWrap.none,
-                )) {
-              final height = _measureKeepGroup(blocks, bi, keepGroupEnd, flow);
-              final overlap = adjacentParagraph == null
-                  ? 0.0
-                  : _paragraphGapOverlap(adjacentParagraph, block.properties);
-              final nextCapacity =
-                  flow.columnIndex + 1 < section.resolvedColumnCount
-                  ? flow.bottom - flow.columnTop
-                  : section.contentHeight;
-              if (flow.y - overlap + height > flow.bottom &&
-                  height <= nextCapacity) {
-                flow.nextColumn();
-                adjacentParagraph = null;
-              }
+            keepGroupEnd = _endOfKeepGroup(blocks, bi);
+            if (_advanceForKeepGroup(
+              blocks,
+              bi,
+              keepGroupEnd,
+              flow,
+              adjacentParagraph,
+            )) {
+              adjacentParagraph = null;
             }
           }
           if (adjacentParagraph != null) {
@@ -2931,6 +2911,7 @@ class WordLayoutEngine {
     final trialBreakers = equalWidths
         ? null
         : <WmlParagraph, PreparedLineBreaker>{};
+    final keepHeights = <(int, int, double), double>{};
     _Flow? best;
     final saveCacheReadable = _breakCacheReadable;
     _breakCacheReadable = true;
@@ -2955,8 +2936,22 @@ class WordLayoutEngine {
               ..y = top;
         try {
           _AdjacentWordParagraph? previous;
+          var keepGroupEnd = -1;
           for (final (index, paragraph) in paragraphs.indexed) {
             final props = paragraph.properties;
+            if (props.keepWithNext && index > keepGroupEnd) {
+              keepGroupEnd = _endOfKeepGroup(paragraphs, index);
+              if (_advanceForKeepGroup(
+                paragraphs,
+                index,
+                keepGroupEnd,
+                trial,
+                previous,
+                measuredHeights: keepHeights,
+              )) {
+                previous = null;
+              }
+            }
             if (previous != null) {
               trial.y -= _paragraphGapOverlap(previous, props);
             }
@@ -2990,7 +2985,10 @@ class WordLayoutEngine {
         // The layout keeps a line taller than an empty column visible.
         // Such a trial does not fit the requested height.
         if (trial.current.any((line) => line.y + line.height > limit) ||
-            !_keepsColumnParagraphGroups(trial.current)) {
+            !_keepsColumnParagraphGroups(
+              trial.current,
+              trial.trialColumnStarts!,
+            )) {
           low = limit;
           continue;
         }
@@ -3004,7 +3002,10 @@ class WordLayoutEngine {
     return best;
   }
 
-  static bool _keepsColumnParagraphGroups(List<LaidOutLine> lines) {
+  static bool _keepsColumnParagraphGroups(
+    List<LaidOutLine> lines,
+    Set<int> columnStarts,
+  ) {
     LaidOutLine? previous;
     var linesInColumn = 0;
     var split = false;
@@ -3012,12 +3013,17 @@ class WordLayoutEngine {
         !split ||
         linesInColumn > 1 ||
         previous?.sourceParagraph?.properties.widowControl == false;
-    for (final line in lines) {
+    for (final (index, line) in lines.indexed) {
+      final startsColumn = columnStarts.contains(index);
       if (line.paragraphIndex != previous?.paragraphIndex) {
-        if (!validClosingGroup()) return false;
+        if (!validClosingGroup() ||
+            startsColumn &&
+                previous?.sourceParagraph?.properties.keepWithNext == true) {
+          return false;
+        }
         linesInColumn = 0;
         split = false;
-      } else if (line.boxX != previous?.boxX) {
+      } else if (startsColumn) {
         final props = line.sourceParagraph!.properties;
         if (props.keepTogether ||
             (props.widowControl != false && linesInColumn < 2)) {
@@ -3043,13 +3049,70 @@ class WordLayoutEngine {
         (run) => run.noteRefId != null || run.inlineVisual != null,
       );
 
+  static int _endOfKeepGroup(List<WmlBlock> blocks, int first) {
+    var end = first;
+    while (end + 1 < blocks.length &&
+        (blocks[end] as WmlParagraph).properties.keepWithNext &&
+        _canMeasureKeepParagraph(blocks[end + 1])) {
+      end++;
+    }
+    return end;
+  }
+
+  bool _advanceForKeepGroup(
+    List<WmlBlock> blocks,
+    int first,
+    int last,
+    _Flow flow,
+    _AdjacentWordParagraph? previous, {
+    Map<(int, int, double), double>? measuredHeights,
+  }) {
+    if (last == first ||
+        flow.y <= flow.columnTop ||
+        !_canMeasureKeepParagraph(blocks[first]) ||
+        flow.currentFrames.any(
+          (box) => box.frame != null && box.frame!.wrap != WmlFrameWrap.none,
+        )) {
+      return false;
+    }
+
+    final section = flow.section;
+    final props = (blocks[first] as WmlParagraph).properties;
+    final overlap = previous == null
+        ? 0.0
+        : _paragraphGapOverlap(previous, props);
+    double groupHeight(double width) {
+      double measure() => _measureKeepGroup(blocks, first, last, flow, width);
+      return measuredHeights?.putIfAbsent((first, last, width), measure) ??
+          measure();
+    }
+
+    final height = groupHeight(flow.colWidth);
+    if (flow.y - overlap + height <= flow.bottom) return false;
+
+    final nextColumn = flow.columnIndex + 1;
+    final onSamePage = nextColumn < section.resolvedColumnCount;
+    if (!onSamePage && flow.columnLimit != null) return false;
+    final nextWidth = section.columnWidthAt(onSamePage ? nextColumn : 0);
+    final nextCapacity = onSamePage
+        ? flow.bottom - flow.columnTop
+        : _bodyBottom(section, flow.pageIndex + 1) -
+              flow.headerBodyTop(flow.pageIndex + 1, firstInSection: false);
+    final nextHeight = nextWidth == flow.colWidth
+        ? height
+        : groupHeight(nextWidth);
+    if (nextHeight > nextCapacity) return false;
+    flow.nextColumn();
+    return true;
+  }
+
   double _measureKeepGroup(
     List<WmlBlock> blocks,
     int first,
     int last,
     _Flow flow,
+    double width,
   ) {
-    if (!_canMeasureKeepParagraph(blocks[first])) return double.infinity;
     var height = 0.0;
     _AdjacentWordParagraph? previous;
     for (var i = first; i <= last; i++) {
@@ -3066,7 +3129,7 @@ class WordLayoutEngine {
         flow.pageIndex,
         0,
         0,
-        maxWidthOverride: flow.colWidth,
+        maxWidthOverride: width,
         allowBreak: false,
         measureBody: true,
       );

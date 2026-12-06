@@ -787,9 +787,7 @@ final class OdtReaderStyles {
       result.widowControl = top == 2;
     }
     final next = take(_fo, 'keep-with-next');
-    if (next != null && next != 'auto') {
-      throw UnsupportedError('ODT keep-with-next.');
-    }
+    if (next != null) result.keepWithNext = _autoAlways(next);
     final breakBefore = take(_fo, 'break-before');
     if (breakBefore != null) {
       switch (breakBefore) {

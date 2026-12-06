@@ -186,6 +186,47 @@ void main() {
     expect(controller.canUndo, isFalse);
   });
 
+  testWidgets('Keep with next preserves page breaks and saves with Undo', (
+    tester,
+  ) async {
+    final heading = _paragraph(
+      'Heading',
+      WmlParagraphProps(pageBreakBefore: true),
+    );
+    final body = _paragraph('Body');
+    final controller = await _open(
+      tester,
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [heading, body]),
+        ],
+      ),
+    );
+    expect(
+      tester.widget<CheckboxListTile>(_key('keepWithNext')).value,
+      isFalse,
+    );
+    await _check(tester, 'keepWithNext');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _frames(tester);
+    expect(_key('apply'), findsNothing);
+    expect(heading.properties.keepWithNext, isTrue);
+    expect(heading.properties.pageBreakBefore, isTrue);
+    expect(body.properties.keepWithNext, isFalse);
+    final word = WordDeserializer().readBytes(controller.saveBytes());
+    expect(word.paragraphs.first.properties.keepWithNext, isTrue);
+    final odt = await tester.runAsync(
+      () => OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(controller.document),
+      ),
+    );
+    expect(odt!.paragraphs.first.properties.keepWithNext, isTrue);
+    controller.undo();
+    expect(heading.properties.keepWithNext, isFalse);
+    expect(heading.properties.pageBreakBefore, isTrue);
+    expect(controller.canUndo, isFalse);
+  });
+
   testWidgets(
     'selected paragraphs apply precisely in one undo and round trip',
     (tester) async {

@@ -390,9 +390,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   UTF-16 break. Continued text retains its source formatting and bidi
   context. The first-line indent, paragraph spacing, and list marker
   apply at the paragraph's actual start.
-- Balancing tables, footnotes, wrapped objects, Keep with next chains, and
-  sections with manual breaks remains open. The balancing preference is
-  preserved in ODT. DOCX exchange remains open.
+- **Paragraph → Pagination → Keep with next paragraph** keeps a heading
+  or a linked chain with the opening lines of the following paragraph.
+  The setting survives ODT and DOCX exchange. Balancing measures the
+  chain at the destination width and keeps linked paragraphs together
+  when enough space is available. The LibreOffice fixture sets two-line
+  widow and orphan minima explicitly. Implicit minima can produce a
+  different break between the two editors.
+  [ODF 1.3 keep-with-next](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#property-fo_keep-with-next)
+- Balancing tables, footnotes, wrapped objects, and sections with manual
+  breaks remains open. The balancing preference is preserved in ODT.
+  DOCX exchange of that preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)
 - LibreOffice Writer and CrispOffice agree on the enabled and disabled
   breaks, the wrapped lines at unequal widths, and the final-page break in
