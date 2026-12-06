@@ -46,6 +46,10 @@ void _writeFixture(String name, WmlDocument document) {
   ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
 }
 
+List<({String text, double x, double y})> _linePositions(LaidOutPage page) => [
+  for (final line in page.lines) (text: line.text, x: line.x, y: line.y),
+];
+
 void main() {
   test(
     'balances continuous text and keeps surrounding blocks in place',
@@ -206,7 +210,149 @@ void main() {
     _writeFixture('multipage', doc);
   });
 
-  test('authored column breaks and multi-page sections keep their order', () {
+  test('balances a continued paragraph and leaves its first page intact', () {
+    final words = [for (var index = 0; index < 25; index++) 'Line$index'];
+    final paragraph = _p(words.join('\n'));
+    final doc = WmlDocument(
+      sections: [
+        _section([paragraph], continuous: false, balance: true),
+        _section([_p('After')]),
+      ],
+    );
+    final balanced = WordLayoutEngine(font: null).layout(doc).pages;
+    expect(balanced, hasLength(2));
+    expect(balanced.first.lines.map((line) => line.text), words.take(20));
+    expect(balanced.last.lines.map((line) => line.text), [
+      ...words.skip(20),
+      'After',
+    ]);
+    expect(balanced.last.lines.map((line) => line.x), [
+      30,
+      30,
+      30,
+      250,
+      250,
+      30,
+    ]);
+    expect(balanced.last.lines.last.y, 78);
+    expect(balanced.last.lines.first.isParagraphStart, isFalse);
+    expect(balanced.last.lines.first.sourceParagraph, same(paragraph));
+    _writeFixture('continuation', doc);
+
+    doc.sections.first.balanceColumns = false;
+    final sequential = WordLayoutEngine(font: null).layout(doc).pages;
+    expect(_linePositions(balanced.first), _linePositions(sequential.first));
+    expect(
+      sequential.last.lines.take(5).map((line) => line.x),
+      everyElement(30),
+    );
+  });
+
+  test('a continued paragraph does not repeat its indent or spacing', () {
+    final words = [for (var index = 0; index < 25; index++) 'Line$index'];
+    final paragraph = _p(words.join('\r\n'));
+    paragraph.properties
+      ..indent = const WmlIndent(firstLine: 12)
+      ..spacingBefore = 4
+      ..shadingFill = 'F4E4C3';
+    final doc = WmlDocument(
+      sections: [
+        _section([paragraph], continuous: false, balance: true),
+      ],
+    );
+    final pages = WordLayoutEngine(font: null).layout(doc).pages;
+    expect(pages, hasLength(2));
+    expect(pages.first.lines.first.x, 42);
+    expect(pages.first.lines.first.y, 28);
+    final finalLines = pages.last.lines;
+    expect(finalLines.map((line) => line.text), words.skip(19));
+    expect(finalLines.map((line) => line.x), [30, 30, 30, 250, 250, 250]);
+    expect(finalLines.first.y, 24);
+    expect(finalLines[3].y, 24);
+    expect(finalLines.every((line) => !line.isParagraphStart), isTrue);
+    final shades = pages.last.frames.where(
+      (frame) => frame.kind == LaidOutBoxKind.paragraphShade,
+    );
+    expect(shades.map((frame) => (frame.x, frame.y, frame.height)), [
+      (30.0, 24.0, 54.0),
+      (250.0, 24.0, 54.0),
+    ]);
+  });
+
+  test('unequal continuation preserves source offsets and styled runs', () {
+    final words = [
+      for (var index = 0; index < 110; index++)
+        'Word${index.toString().padLeft(3, '0')}',
+    ];
+    // Reflow crosses a run boundary on page two. The non-BMP character on
+    // page one must still count as two UTF-16 units in the continued offsets.
+    words[0] = '😀Word000';
+    final prefix = '${words.take(99).join(' ')} ';
+    final suffix = words.skip(99).join(' ');
+    final paragraph = _p(prefix);
+    paragraph.inlines.add(
+      WmlRun(
+        text: suffix,
+        properties: WmlRunProps(color: 'A00000'),
+      ),
+    );
+    final doc = WmlDocument(
+      sections: [
+        _section(
+          [paragraph],
+          continuous: false,
+          balance: true,
+          widths: const [
+            (relativeWidth: 280, startIndent: 0, endIndent: 20),
+            (relativeWidth: 140, startIndent: 0, endIndent: 0),
+          ],
+        ),
+      ],
+    );
+    var fullRunMeasurements = 0;
+    final pages = WordLayoutEngine(
+      font: null,
+      measureRun: (text, _, _, _) {
+        if (text.length > 500) fullRunMeasurements++;
+        return null;
+      },
+    ).layout(doc).pages;
+    expect(
+      fullRunMeasurements,
+      2,
+      reason: 'Shape once per layout and once for the shared trials',
+    );
+    expect(pages, hasLength(2));
+    final last = pages.last.lines;
+    expect(last.first.isParagraphStart, isFalse);
+    final left = last.where((line) => line.x == 30);
+    final right = last.where((line) => line.x == 310);
+    expect(left.length, greaterThan(1));
+    expect(right.length, greaterThan(1));
+    expect((left.last.y - right.last.y).abs(), lessThanOrEqualTo(18));
+    expect(
+      pages
+          .expand((page) => page.lines)
+          .expand((line) => line.text.trim().split(RegExp(r'\s+'))),
+      words,
+    );
+    for (final glyph in last.expand((line) => line.glyphs)) {
+      final offset = glyph.glyph.logicalIndex;
+      final codePoint = paragraph.text.codeUnitAt(offset);
+      expect(glyph.glyph.codePoint, codePoint);
+      expect(glyph.color == 'A00000', offset >= prefix.length);
+    }
+
+    doc.sections.single.balanceColumns = false;
+    final sequential = WordLayoutEngine(
+      font: null,
+      measureRun: (_, _, _, _) => null,
+    ).layout(doc).pages;
+    expect(_linePositions(pages.first), _linePositions(sequential.first));
+    expect(_linePositions(pages.last), isNot(_linePositions(sequential.last)));
+  });
+
+  test('authored column breaks remain in place with balancing enabled', () {
     final manual = _p('Manual')..properties.columnBreakBefore = true;
     final doc = WmlDocument(
       sections: [
@@ -215,18 +361,5 @@ void main() {
     );
     final lines = WordLayoutEngine(font: null).layout(doc).pages.single.lines;
     expect(lines.map((line) => line.x), [30, 250]);
-
-    final text = List.generate(35, (index) => 'Line$index').join('\n');
-    doc.sections.single.blocks
-      ..clear()
-      ..add(_p(text));
-    final actual = wordLayoutFingerprint(
-      WordLayoutEngine(font: null).layout(doc),
-    );
-    doc.sections.single.balanceColumns = false;
-    final sequential = wordLayoutFingerprint(
-      WordLayoutEngine(font: null).layout(doc),
-    );
-    expect(actual, sequential);
   });
 }

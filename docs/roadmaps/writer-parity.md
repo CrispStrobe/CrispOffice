@@ -386,16 +386,22 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   while retaining paragraph order and line-keeping constraints. Earlier
   pages stay filled in order. A continuous section begins below the full
   height of the balanced region.
-- The balanced page must start at a paragraph boundary. Balancing tables,
-  footnotes, wrapped objects, Keep with next chains, and sections with
-  manual breaks remains open. DOCX does not yet carry this ODT preference.
+- A final page that starts mid-paragraph resumes at the original line or
+  UTF-16 break. Continued text retains its source formatting and bidi
+  context. The first-line indent, paragraph spacing, and list marker
+  apply at the paragraph's actual start.
+- Balancing tables, footnotes, wrapped objects, Keep with next chains, and
+  sections with manual breaks remains open. The balancing preference is
+  preserved in ODT. DOCX exchange remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)
 - LibreOffice Writer and CrispOffice agree on the enabled and disabled
   breaks, the wrapped lines at unequal widths, and the final-page break in
-  the two-page fixture. Set `CRISP_WRITER_COLUMN_BALANCE_FIXTURE` to an
-  absolute output prefix for `test/odt_column_balance_test.dart`. Compare native PDF text positions
+  the two-page fixtures, including a paragraph continued from page one.
+  Set `CRISP_WRITER_COLUMN_BALANCE_FIXTURE` to an absolute output prefix
+  for `test/odt_column_balance_test.dart`. Compare native PDF text positions
   with `tool/office-validation/test_writer_column_separator_live.py --section-balance`.
-  Unit tests also cover edits before and after a balanced section.
+  Unit tests also cover edits before and after a balanced section,
+  and formatted continuations across unequal widths.
 
 ### T2 cell selection across pages
 
