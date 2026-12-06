@@ -75,6 +75,7 @@ typedef _SplitRowContinuation = ({
   _ShapedSplitRow shaped,
   List<double> offsets,
   List<_TallCellContent>? independentCells,
+  double remainingHeight,
 });
 
 _ShapedSplitRow _shapeSplitTableRow(
@@ -360,10 +361,18 @@ _layoutSplitTableRow(
     final next = advanceArea();
     if (trackContinuation && next.pageIndex != page) {
       // The next page can replay just this unpainted part of the shaped row.
+      var remainingHeight = 0.0;
+      for (final (index, content) in sources.indexed) {
+        remainingHeight = math.max(
+          remainingHeight,
+          content.bottom - starts[index],
+        );
+      }
       continuation = (
         shaped: shaped,
         offsets: starts,
         independentCells: independent ? sources : null,
+        remainingHeight: remainingHeight,
       );
     }
     page = next.pageIndex;

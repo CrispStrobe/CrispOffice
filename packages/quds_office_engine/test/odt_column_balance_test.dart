@@ -1666,6 +1666,196 @@ void main() {
     },
   );
 
+  for (final (lineCount, lastRow, ownerRow) in [
+    (20, 8, 1),
+    (30, 4, 1),
+    (30, 4, 2),
+  ]) {
+    test(
+      'balances the remaining split row inside a vertical merge with $lineCount lines and owner row $ownerRow',
+      () async {
+        final tall = _p(
+          List.generate(lineCount, (index) => 'Line$index').join('\n'),
+        );
+        (tall.inlines.single as WmlRun).properties.color = '225588';
+        final table = WmlTable(
+          grid: [65, 75],
+          properties: WmlTableProps(cellMargin: 0),
+          rows: [
+            for (var row = 0; row <= lastRow; row++)
+              WmlTableRow(
+                height: row == 2 ? null : 18,
+                heightIsExact: row != 2,
+                repeatHeader: row == 0,
+                cells: [
+                  WmlTableCell(
+                    vMerge: row == ownerRow
+                        ? WmlVMerge.restart
+                        : row > ownerRow && row <= 3
+                        ? WmlVMerge.cont
+                        : WmlVMerge.none,
+                    fillColor: row == ownerRow ? 'D9E8FA' : null,
+                    borderTop: row == ownerRow ? true : null,
+                    blocks: [if (row <= ownerRow || row > 3) _p('Left$row')],
+                  ),
+                  WmlTableCell(blocks: [row == 2 ? tall : _p('Right$row')]),
+                ],
+              ),
+          ],
+        );
+        final original = WmlDocument(
+          sections: [
+            _section([table, _p('After')], continuous: false, balance: true)
+              ..pageSize = const WmlPageSize(width: 480, height: 232),
+          ],
+        );
+        final doc = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(original),
+        );
+        final reopened = doc.sections.single.blocks
+            .whereType<WmlTable>()
+            .single;
+        final source =
+            reopened.rows[2].cells.last.blocks.single as WmlParagraph;
+        final engine = WordLayoutEngine(font: null);
+        final pages = engine.layout(doc).pages;
+        expect(pages, hasLength(2));
+        final tallLines = pages
+            .expand((page) => page.lines)
+            .where((line) => identical(line.sourceParagraph, source))
+            .toList();
+        expect(tallLines.map((line) => line.text), [
+          for (var index = 0; index < lineCount; index++) 'Line$index',
+        ]);
+        for (final line in tallLines) {
+          expect(
+            line.glyphs.first.glyph.logicalIndex,
+            source.text.indexOf(line.text),
+          );
+          expect(line.glyphs.first.color, '225588');
+        }
+        final last = pages.last;
+        final spansColumns = lineCount == 30;
+        final master = pages.first.lines.singleWhere(
+          (line) => line.text == 'Left$ownerRow',
+        );
+        final carried = last.frames.where(
+          (frame) =>
+              identical(frame.table, reopened) &&
+              frame.tableRow == ownerRow &&
+              frame.tableCol == 0,
+        );
+        expect(
+          carried.map(
+            (frame) =>
+                (frame.x, frame.height, frame.paragraphIndex, frame.fillColor),
+          ),
+          [
+            (
+              30.0,
+              spansColumns ? 144.0 : 72.0,
+              master.paragraphIndex,
+              'D9E8FA',
+            ),
+            if (spansColumns) (250.0, 108.0, master.paragraphIndex, 'D9E8FA'),
+          ],
+        );
+        expect(
+          tallLines
+              .where((line) => line.pageIndex == 1)
+              .map((line) => (line.text, line.x >= 200)),
+          [
+            for (var index = 17; index < lineCount; index++)
+              ('Line$index', spansColumns && index >= 25),
+          ],
+        );
+        expect(
+          last.lines.where((line) => line.isRepeatedTableHeader),
+          hasLength(4),
+        );
+        doc.sections.single.balanceColumns = false;
+        final sequential = engine.layout(doc).pages;
+        expect(_linePositions(pages.first), _linePositions(sequential.first));
+        expect(_linePositions(last), isNot(_linePositions(sequential.last)));
+        final sequentialFragments = sequential.last.frames.where(
+          (frame) =>
+              identical(frame.table, reopened) &&
+              frame.tableRow == ownerRow &&
+              frame.tableCol == 0,
+        );
+        expect(
+          carried.map((frame) => frame.strokeTop),
+          sequentialFragments.map((frame) => frame.strokeTop),
+        );
+        doc.sections.single.balanceColumns = true;
+        if (ownerRow == 1) {
+          _writeFixture(
+            spansColumns
+                ? 'replayed-merge-row-table'
+                : 'retained-merge-row-table',
+            doc,
+          );
+        }
+      },
+    );
+  }
+
+  test(
+    'an originating split merge keeps its top border only on the opening slice',
+    () {
+      final table = WmlTable(
+        grid: [65, 75],
+        properties: WmlTableProps(cellMargin: 0, borders: false),
+        rows: [
+          WmlTableRow(
+            cells: [
+              WmlTableCell(
+                vMerge: WmlVMerge.restart,
+                borderTop: true,
+                blocks: [_p('Master')],
+              ),
+              WmlTableCell(
+                blocks: [
+                  _p(List.generate(36, (index) => 'Line$index').join('\n')),
+                ],
+              ),
+            ],
+          ),
+          WmlTableRow(
+            height: 18,
+            heightIsExact: true,
+            cells: [
+              WmlTableCell(vMerge: WmlVMerge.cont),
+              WmlTableCell(blocks: [_p('End')]),
+            ],
+          ),
+        ],
+      );
+      final doc = WmlDocument(
+        sections: [
+          _section([table, _p('After')], continuous: false, balance: true),
+        ],
+      );
+      final pages = WordLayoutEngine(font: null).layout(doc).pages;
+      expect(pages, hasLength(2));
+      Iterable<LaidOutBox> pieces(LaidOutPage page) => page.frames.where(
+        (frame) =>
+            identical(frame.table, table) &&
+            frame.tableRow == 0 &&
+            frame.tableCol == 0 &&
+            frame.height > 0,
+      );
+      expect(pieces(pages.first).map((frame) => frame.strokeTop), [
+        true,
+        false,
+      ]);
+      expect(
+        pieces(pages.last).map((frame) => (frame.height, frame.strokeTop)),
+        [(162.0, false), (144.0, false)],
+      );
+    },
+  );
+
   test('a table continued onto the final page keeps its natural break', () {
     final table = _keptTable(rows: 25);
     final doc = WmlDocument(

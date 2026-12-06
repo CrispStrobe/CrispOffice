@@ -5285,8 +5285,8 @@ class WordLayoutEngine {
       return height;
     }
 
-    double rowGroupHeight(int firstRow) {
-      var height = rowHeight(firstRow);
+    double rowGroupHeight(int firstRow, {double? firstHeight}) {
+      var height = firstHeight ?? rowHeight(firstRow);
       for (var row = firstRow + 1; joinedRows.contains(row); row++) {
         height += rowHeight(row);
       }
@@ -5440,18 +5440,19 @@ class WordLayoutEngine {
       if (!sawTable || (!splitRow && row == 0)) return;
       final resumeFlow = flow!;
       final continuedMerges = <WmlTableCell, _MergedCellOwner>{};
-      if (joinedRows.contains(row)) {
-        if (splitRow || resumeFlow.columnIndex != 0) return;
+      if (joinedRows.contains(row) || splitRow) {
+        if (!splitRow && resumeFlow.columnIndex != 0) return;
         final origins = {
           for (var col = 0; col < table.rows[row].cells.length; col++)
             if (mergeOrigins[(row, col)] case final origin?
-                when origin.row < row)
+                when origin.row < row || splitRow)
               (origin.row, origin.col): origin.cell,
         };
         // The owner may be several columns or pages back. Read its raw
         // metadata before the vertical merge pass compacts the cell boxes.
         captureOwners:
-        for (final frames in areaFrames) {
+        for (final frames
+            in origins.isEmpty ? const <Iterable<LaidOutBox>>[] : areaFrames) {
           for (final frame in frames) {
             if (!identical(frame.table, table) ||
                 frame.kind != LaidOutBoxKind.tableCell ||
@@ -5470,10 +5471,6 @@ class WordLayoutEngine {
           }
         }
         if (origins.isNotEmpty) return;
-      }
-      if (splitRow &&
-          table.rows[row].cells.any((cell) => cell.vMerge != WmlVMerge.none)) {
-        return;
       }
       // A fragment that fits in the first column keeps its original cut.
       // A taller fragment needs to start again at the saved cell offsets.
@@ -5506,16 +5503,27 @@ class WordLayoutEngine {
     // it already needs more space, the remaining rows may use the same
     // complete-row cuts that ordinary pagination allows.
     int? spanningMergeEnd;
+    double? carriedGroupBottom;
     if (balanceRows &&
         resume != null &&
         resume.continuedMerges.isNotEmpty &&
-        cursorY + headerHeight + rowGroupHeight(resume.row) >
-            _bodyBottom(section, idx) + .01) {
-      var end = resume.row + 1;
-      while (joinedRows.contains(end)) {
-        end++;
+        resume.row < table.rows.length &&
+        (joinedRows.contains(resume.row) || resume.splitRow != null)) {
+      final startsWithHeader = resume.fragment == null;
+      carriedGroupBottom =
+          cursorY +
+          (startsWithHeader ? headerHeight : 0) +
+          rowGroupHeight(
+            resume.row,
+            firstHeight: resume.splitRow?.remainingHeight,
+          );
+      if (carriedGroupBottom > _bodyBottom(section, idx) + .01) {
+        var end = resume.row + 1;
+        while (joinedRows.contains(end)) {
+          end++;
+        }
+        spanningMergeEnd = end;
       }
-      spanningMergeEnd = end;
     }
 
     for (
@@ -5608,6 +5616,11 @@ class WordLayoutEngine {
       }
 
       if (rowIndex == resume?.row && resume?.splitRow != null) {
+        if (spanningMergeEnd == null &&
+            carriedGroupBottom != null &&
+            carriedGroupBottom > areaBottom(idx) + .01) {
+          throw const _ColumnTrialOverflow();
+        }
         final laid = placeSplitRow(splitPosition: resume!.splitRow);
         cursorY = laid.y;
         idx = laid.pageIndex;
@@ -5616,7 +5629,9 @@ class WordLayoutEngine {
       }
 
       final startsInsideMerge =
-          rowIndex == resume?.row && resume!.continuedMerges.isNotEmpty;
+          rowIndex == resume?.row &&
+          joinedRows.contains(rowIndex) &&
+          resume!.continuedMerges.isNotEmpty;
       final splitsCarriedMerge =
           spanningMergeEnd != null && rowIndex < spanningMergeEnd;
       if (balanceRows &&
@@ -6144,6 +6159,11 @@ class WordLayoutEngine {
         borderCascade,
         mergeOrigins,
         continuedMerges: resume?.continuedMerges ?? const {},
+        carriedSplitRow: resume?.fragment != null
+            ? resume!.row - 1
+            : resume?.splitRow != null
+            ? resume!.row
+            : null,
       );
       _resolveSharedCellBorders(table, areaFrames, borderCascade, cols);
     }
@@ -6516,6 +6536,7 @@ class WordLayoutEngine {
     WordTableBorderCascade borderCascade,
     Map<(int, int), _VerticalMergeOrigin> origins, {
     required Map<WmlTableCell, _MergedCellOwner> continuedMerges,
+    int? carriedSplitRow,
   }) {
     if (origins.isEmpty) return;
     final finalRows = {
@@ -6587,7 +6608,11 @@ class WordLayoutEngine {
         // interior page cuts must remain open even with explicit true borders.
         final firstSlice =
             first.isRepeatedTableHeader ||
-            identical(firstSlices[(first.tableRow, first.tableCol)], first);
+            (first.tableRow != carriedSplitRow &&
+                identical(
+                  firstSlices[(first.tableRow, first.tableCol)],
+                  first,
+                ));
         final lastSlice =
             last.isRepeatedTableHeader ||
             identical(lastSlices[(last.tableRow, last.tableCol)], last);
