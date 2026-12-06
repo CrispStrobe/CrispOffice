@@ -7219,6 +7219,106 @@ void main() {
     );
   });
 
+  group('unscaled Calibri worksheet note heights', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment wrapText="1"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+
+    SmlWorksheet makeNotes() => SmlWorksheet(name: 'Notes', sheetId: 1)
+      ..pageSetup = (SmlPageSetup(paperSize: 9)
+        ..importedWithoutPageSetup = true)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importColumnWidth(0, 63);
+
+    test('projects a tall automatic top-aligned row to the print grid', () {
+      final sheet = makeNotes();
+      sheet.row(0)
+        ..nativeBaselineDescentPx = .25
+        ..nativeLayout = (
+          styleIndex: 1,
+          customFormat: true,
+          thickTop: false,
+          thickBottom: false,
+        );
+      sheet.importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(390),
+        automatic: true,
+      );
+      sheet.cellA1('A1')
+        ..value = ['First', ...List.filled(23, 'Line')].join('\n')
+        ..styleIndex = 1
+        ..wrapText = true;
+      sheet.cellA1('A2')
+        ..value = 'Next'
+        ..styleIndex = 1
+        ..wrapText = true;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      book.firstSheet.pageSetup!.importedWithoutPageSetup = true;
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      final marks = pdf.displayList(0).runs;
+      final first = marks.firstWhere((run) => run.text.startsWith('F'));
+      final next = marks.firstWhere((run) => run.text.startsWith('N'));
+      expect(next.y - first.y, closeTo(354, .5));
+    });
+
+    test('capped notes preserve empty pages in the final column band', () {
+      final sheet = makeNotes()..importColumnWidth(1, 63);
+      sheet.row(0).nativeBaselineDescentPx = .25;
+      sheet.importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(409.5),
+        automatic: true,
+      );
+      sheet.setRowHeight(2, SmlWorksheet.rowHeightFromExcel(450));
+      sheet.setRowHeight(3, SmlWorksheet.rowHeightFromExcel(180));
+      sheet.cellA1('A1')
+        ..value = 'First'
+        ..styleIndex = 1
+        ..wrapText = true;
+      sheet.cellA1('A2')
+        ..value = 'Next'
+        ..styleIndex = 1
+        ..wrapText = true;
+      sheet.cellA1('A4').value = 'Last';
+      sheet.cellA1('B1')
+        ..value = [...List.filled(25, 'Line'), '', '', '', '', ''].join('\n')
+        ..styleIndex = 2
+        ..wrapText = true;
+      final book = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(
+          SmlWorkbook(sheets: [sheet], styles: styles),
+        ),
+      );
+      book.firstSheet.pageSetup!.importedWithoutPageSetup = true;
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      expect(pdf.pageCount, 4);
+      final marks = pdf.displayList(0).runs;
+      final first = marks.firstWhere((run) => run.text.startsWith('F'));
+      final next = marks.firstWhere((run) => run.text.startsWith('N'));
+      expect(next.y - first.y, closeTo(382, .5));
+      expect(pdf.displayList(1).plainText.trim(), 'Last');
+      expect(pdf.displayList(2).plainText, contains('Line'));
+      expect(pdf.displayList(3).plainText.trim(), isEmpty);
+    });
+  });
+
   test('automatic row height survives save and refits wrapped print text', () {
     final sheet = SmlWorksheet(name: 'Auto rows', sheetId: 1)
       ..printArea = SmlRange.parse('A1:A2')

@@ -3756,7 +3756,21 @@ abstract final class OfficePdfExport {
       // A number in a wrapped text-format cell uses the same automatic
       // print height as an unwrapped value when it fits on one line.
       final minimumHeight = compactNumberRow ? 14 : 15;
-      final height = math.max(minimumHeight, tallest * 15 - 1 + edgeAllowance);
+      // Tall notes with a row format use the taller screen line box
+      // before Excel projects the resulting row to the print grid.
+      final tallTopAlignedRow =
+          inferredCalibriGrid &&
+          tallest >= 24 &&
+          sourceRow.nativeLayout?.customFormat == true &&
+          sourceRow.cells.values.every(
+            (cell) =>
+                !cell.hasContent ||
+                book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.top,
+          );
+      final height = tallTopAlignedRow
+          ? ((tallest * 15.75 + 2) * 14 / 15).floor()
+          : math.max(minimumHeight, tallest * 15 - 1 + edgeAllowance);
+
       if (reflowWholeLineCache) wholeLineCalibriRows.add(row);
       return math.min(409.5, height.toDouble());
     }
@@ -4009,6 +4023,23 @@ abstract final class OfficePdfExport {
       return math.min(409.5, (lines * 17 + (hasContent ? 1 : 0)).toDouble());
     }
 
+    final projectedCappedCalibriRows = <int>{};
+    bool projectsCappedCalibriRow(int row) =>
+        inferredCalibriGrid &&
+        nativeCalibriPrintRows &&
+        sheet.hasImportedAutomaticRowHeight(row) &&
+        _sheetPxToPt(sheet.rowHeightAt(row)) >= 409.5 &&
+        sheet.rows[row]?.nativeBaselineDescentPx != null &&
+        (sheet.rows[row]?.cells.values.any(
+              (cell) =>
+                  isPrintFont11(cell, 'calibri') &&
+                  wraps(cell, cell.asString) &&
+                  (book.styles?.verticalAlignAt(cell.styleIndex) ??
+                          SmlVAlign.bottom) ==
+                      SmlVAlign.bottom,
+            ) ??
+            false);
+
     double printRowHeight(int row) {
       final worksheetDefaultPixels = sheet.effectiveDefaultRowHeightPx;
       final defaultPixels =
@@ -4057,6 +4088,10 @@ abstract final class OfficePdfExport {
           }
           return cached;
         }
+      }
+      if (projectsCappedCalibriRow(row)) {
+        projectedCappedCalibriRows.add(row);
+        return (_sheetPxToPt(pixels) * 14 / 15).floorToDouble();
       }
       if (nativeCalibriPrintRows && (automaticHeight || !explicitHeight)) {
         final refitted = refitCalibriPrintRow(row);
@@ -5182,7 +5217,10 @@ abstract final class OfficePdfExport {
     // This authored print grid keeps the rectangular set of automatic
     // bands, including unmarked pages at the end of the last column band.
     final preserveAutomaticBands =
-        nativeCustomArialGrid &&
+        (nativeCustomArialGrid ||
+            (rowBands.length > 1 &&
+                colBands.length > 1 &&
+                projectedCappedCalibriRows.isNotEmpty)) &&
         sheet.importedRowPageBreaks.isEmpty &&
         sheet.importedColumnPageBreaks.isEmpty;
     if (options.useWorksheetPageSetup &&
@@ -7372,6 +7410,13 @@ abstract final class OfficePdfExport {
                       family == 'calibri' &&
                       stored.fontSize == 11 &&
                       shown.text.startsWith('\n');
+                  final boundedCalibriBottom =
+                      projectedCappedCalibriRows.contains(r) &&
+                      merge == null &&
+                      wrap &&
+                      textVertical == SmlVAlign.bottom &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11;
                   final fittedRichHeading =
                       singlePageArialLandscapeFit &&
                       wrap &&
@@ -7417,8 +7462,9 @@ abstract final class OfficePdfExport {
                   // baseline two points inward, including neighboring cells.
                   final calibriBottomInset =
                       sheet.rows[r]?.nativeLayout?.thickBottom == true ? 5 : 3;
-                  final authoredLineBottom =
-                      inferredCalibriBottom || refittedCalibriBottom
+                  final authoredLineBottom = boundedCalibriBottom
+                      ? y.roundToDouble() + spanH - 4
+                      : inferredCalibriBottom || refittedCalibriBottom
                       ? y + spanH - calibriBottomInset * scale
                       : splitCalibriMathLabel
                       ? y + spanH - 5 * scale
@@ -7768,7 +7814,14 @@ abstract final class OfficePdfExport {
                       merge == null &&
                       spanH < 2 * lineAdvance;
                   final compactInkLeft = math.max(printedLeft, x);
-                  if (clippedCompactCalibriCenter) {
+                  if (boundedCalibriBottom) {
+                    sink.canvas.clipRect(
+                      cellLeft,
+                      (y + cellInset).floorToDouble(),
+                      cellRight - cellLeft,
+                      spanH - cellInset,
+                    );
+                  } else if (clippedCompactCalibriCenter) {
                     sink.canvas.clipRect(
                       compactInkLeft,
                       y.roundToDouble(),
@@ -8069,6 +8122,7 @@ abstract final class OfficePdfExport {
                         ? y + spanH - 3
                         : authoredLineBottom,
                     anchorWrappedBottom:
+                        boundedCalibriBottom ||
                         fixedCalibriMergedNote ||
                         inferredCalibriBottom ||
                         refittedCalibriBottom ||
@@ -8079,7 +8133,10 @@ abstract final class OfficePdfExport {
                     // row edges while keeping only the leading lines.
                     // A bottom-aligned merge can fit its first line in
                     // the partial space above the last complete line bands.
-                    maxWrappedLines: fixedArialBottom || fixedScaledArialBottom
+                    maxWrappedLines:
+                        boundedCalibriBottom ||
+                            fixedArialBottom ||
+                            fixedScaledArialBottom
                         ? math.max(1, (spanH / lineAdvance).ceil())
                         : fixedCalibriMergedNote
                         ? (spanH / 14).ceil()
@@ -8119,6 +8176,15 @@ abstract final class OfficePdfExport {
                         styles?.isJustifiedAt(stored.styleIndex) == true,
                     keepUnicodeHyphens: nativeUnicodeHyphenLabel,
                     fitTrailingSpaces:
+                        (oversizedNativeBand &&
+                            nativeCalibriPrintRows &&
+                            (rowBands.length > 1 ||
+                                !setup.importedWithoutPageSetup) &&
+                            wrap &&
+                            native &&
+                            family == 'calibri' &&
+                            size == 11 &&
+                            textVertical == SmlVAlign.bottom) ||
                         (fixedScaledArialBottom &&
                             (gridDefault != 13 || borderedNote)) ||
                         fitTrailingSpaces ||
