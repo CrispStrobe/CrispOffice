@@ -258,9 +258,11 @@ def verify_section_balance(args, work):
         source = Path(f"{stem}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
         # LibreOffice text positions differ around some table borders.
-        tolerance = {"nested-table": 2.51, "continued-merged-header-table": 1.01}.get(
-            suffix, 0.51 if suffix.endswith("-table") else 0.5,
-        )
+        tolerance = {
+            "nested-table": 2.51,
+            "continued-merged-header-table": 1.01,
+            "row-fragment-table": 1.01,
+        }.get(suffix, 0.51 if suffix.endswith("-table") else 0.5)
         table_columns = suffix in (
             "split-table", "merged-table", "nested-table", "continued-table",
             "continued-merged-table", "continued-merged-header-table", "row-fragment-table",

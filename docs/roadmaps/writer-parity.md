@@ -434,8 +434,10 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   first column, balancing retains that fragment and distributes the
   complete rows or paragraphs that follow. The fragment keeps its source
   text and cell geometry. Tests cover repeated headers and a fragment
-  that ends the table. When two breaks give the same maximum column
-  height, the editors can put a whole row in different columns.
+  that ends the table. The two-page LibreOffice fixture matches column
+  breaks and text positions within 1.01 pt. When two breaks give the same
+  maximum column height, the editors can put a whole row in different
+  columns.
 - Rebalancing within a carried-over row, continuations inside vertical
   merges, footnotes, wrapped objects, and sections with manual breaks
   remain open.
