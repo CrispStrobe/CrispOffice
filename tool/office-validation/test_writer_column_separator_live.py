@@ -101,7 +101,8 @@ def convert(soffice, work, source):
     )
 
 
-def check_column_positions(crisp, native, expected_words, pdftotext, *, column_split=None):
+def check_column_positions(crisp, native, expected_words, pdftotext, *,
+                           column_split=None, tolerance=0.5):
     def page_positions(page):
         words = [
             (word.text, float(word.attrib["xMin"]), float(word.attrib["yMin"]))
@@ -134,7 +135,7 @@ def check_column_positions(crisp, native, expected_words, pdftotext, *, column_s
     ):
         assert actual.keys() == expected.keys() == words
         assert all(
-            abs(a - b) <= 0.5
+            abs(a - b) <= tolerance
             for key, actual_point in actual.items()
             for a, b in zip(actual_point, expected[key])
         ), (actual, expected)
@@ -185,19 +186,26 @@ def verify_section_balance(args, work):
         "keep-next": [
             {"Intro1", "Intro2", "Heading", "Subtitle", "Body1", "Body2", "After"},
         ],
+        "kept-table": [
+            {"Intro1", "Intro2", "Intro3", "Row0", "Row1", "End1", "End2", "After"},
+        ],
     }
     for suffix, words in word_sets.items():
         stem = f"{args.prefix}-{suffix}"
         source = Path(f"{stem}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
+        # LibreOffice places this table's text and following blocks 0.5 pt
+        # lower at the border, plus the same rounding seen in the prose.
+        tolerance = 0.51 if suffix == "kept-table" else 0.5
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
             work / f"{source.stem}.pdf",
             words,
             args.pdftotext,
             column_split=300 if suffix == "unequal" else None,
+            tolerance=tolerance,
         )
-        print(f"ODT {suffix} section text positions agree within half a point.", flush=True)
+        print(f"ODT {suffix} section text positions agree within {tolerance:g} pt.", flush=True)
 
 
 def main():

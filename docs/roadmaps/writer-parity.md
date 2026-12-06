@@ -398,9 +398,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   widow and orphan minima explicitly. Implicit minima can produce a
   different break between the two editors.
   [ODF 1.3 keep-with-next](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#property-fo_keep-with-next)
-- Balancing tables, footnotes, wrapped objects, and sections with manual
-  breaks remains open. The balancing preference is preserved in ODT.
-  DOCX exchange of that preference remains open.
+- A table marked **Keep table together** moves as a unit during balancing
+  when it fits in one column and its cells contain plain paragraphs.
+  Row order, cell geometry, and the surrounding text are retained. The
+  kept-table fixture matches LibreOffice's column and row positions
+  within 0.51 pt, including a half-point vertical difference at the border.
+  Nested tables, tables continued from an earlier page, footnotes,
+  wrapped objects, and sections with manual breaks remain open.
+  ODT preserves the balancing preference. DOCX exchange of that
+  preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)
 - LibreOffice Writer and CrispOffice agree on the enabled and disabled
   breaks, the wrapped lines at unequal widths, and the final-page break in
