@@ -10079,9 +10079,12 @@ void main() {
     required String range,
     required String style,
     bool stripeRows = false,
+    SmlStyleSheet? styles,
   }) {
     final package = OpcPackage.openBytes(
-      SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
     );
     const sheetUri = '/xl/worksheets/sheet1.xml';
     final table = package.createPart(
@@ -10181,6 +10184,37 @@ void main() {
     );
     final continuedRule = RegExp(r'^[\d.]+ [\d.]+ 1 1 re\nf$', multiLine: true);
     expect(continuedRule.allMatches(secondPage), hasLength(1));
+  });
+
+  test('Light 1 table keeps an authored bottom border', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <borders count="2">
+    <border/>
+    <border><bottom style="hair"><color rgb="FFFF0000"/></bottom></border>
+  </borders>
+  <cellXfs count="2"><xf borderId="0"/><xf borderId="1" applyBorder="1"/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9);
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('A2')
+      ..value = 'Body'
+      ..styleIndex = 1;
+    final workbook = workbookWithPrintTable(
+      sheet,
+      range: 'A1:B2',
+      style: 'TableStyleLight1',
+      stripeRows: true,
+      styles: styles,
+    );
+    final bytes = OfficePrint.workbook(workbook);
+    final rules = RegExp(r'^[\d.]+ [\d.]+ [\d.]+ 1 re\nf$', multiLine: true);
+    expect(rules.allMatches(_inflated(bytes).join()), hasLength(2));
+    final paths = PdfFile.open(
+      bytes,
+    ).displayList(0).ops.whereType<PdfStrokePath>();
+    expect(paths.any((path) => path.color == 0xffff0000), isTrue);
   });
 
   test('native Light 1 prints gray body stripes only when enabled', () {
@@ -12318,8 +12352,8 @@ void main() {
       '<t xml:space="preserve">\nSecond</t></r>'
       '</si><si>'
       '<r><t>First</t></r>'
-      '<r><rPr><rFont val="Arial"/><sz val="8"/></rPr>'
-      '<t xml:space="preserve">\nY\nZ</t></r>'
+      '<r><rPr><rFont val="Arial"/><sz val="8"/><u/></rPr>'
+      '<t xml:space="preserve">\nY \nZ</t></r>'
       '</si></sst>',
     );
     for (final row in [0, 1]) {
@@ -12362,9 +12396,17 @@ void main() {
     final y = marks.singleWhere((op) => op.text == 'Y');
     final z = marks.singleWhere((op) => op.text == 'Z');
     expect(z.y - y.y, closeTo(11, .001));
+    final lines = pdf.displayList(0).ops.whereType<PdfStrokePath>().toList();
+    expect(lines, hasLength(2));
+    final metrics = FontMetrics(font: face, fontSizePoints: 8);
+    final expectedWidth =
+        metrics.characterWidth(0x59).round() +
+        metrics.characterWidth(0x20).round();
+    final firstLine = lines.first.points;
+    expect(firstLine.last.x - firstLine.first.x, closeTo(expectedWidth, .001));
   });
 
-  test('Inherited Calibri 11 wraps refit automatic print rows', () {
+  test('Calibri 11 wraps refit automatic rows on Calibri 10 print grids', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
   <fonts count="2">
@@ -12372,13 +12414,16 @@ void main() {
     <font><sz val="11"/><name val="Calibri"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="4">
     <xf xfId="0" fontId="0"/>
     <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
       <alignment horizontal="left" vertical="top" wrapText="1"/>
     </xf>
     <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
       <alignment horizontal="left" vertical="top"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment wrapText="1"/>
     </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
@@ -12412,14 +12457,25 @@ void main() {
         ..value = 'X';
     }
     final book = SmlWorkbook(sheets: [sheet], styles: styles);
-    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
-    final baselines = [
-      for (final op in pdf.displayList(0).ops.whereType<PdfDrawText>())
-        if (op.text == 'X') op.y,
-    ];
-    expect(baselines, hasLength(3));
-    expect(baselines[1] - baselines[0], closeTo(48, .001));
-    expect(baselines[2] - baselines[1], closeTo(40, .001));
+    for (final inherited in [true, false]) {
+      if (!inherited) {
+        sheet.columnProperties.remove(0);
+        sheet.importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(
+          12.75,
+        );
+        sheet.cellA1('A1')
+          ..styleIndex = 3
+          ..horizontalAlign = SmlHAlign.general;
+      }
+      final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+      final baselines = [
+        for (final op in pdf.displayList(0).ops.whereType<PdfDrawText>())
+          if (op.text == 'X') op.y,
+      ];
+      expect(baselines, hasLength(3));
+      expect(baselines[1] - baselines[0], closeTo(48, .001));
+      expect(baselines[2] - baselines[1], closeTo(40, .001));
+    }
   });
 
   test('Legacy anchored cover pictures follow the saved grid dimensions', () {

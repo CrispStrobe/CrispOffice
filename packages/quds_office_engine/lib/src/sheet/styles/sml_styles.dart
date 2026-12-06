@@ -680,6 +680,12 @@ class SmlStyleSheet {
       code,
       displayDecimalSeparator: symbols.DECIMAL_SEP,
       displayGroupSeparator: symbols.GROUP_SEP,
+      displayDateSeparator: code.contains('/')
+          ? _shortDateSeparator
+                    .firstMatch(_regionalShortDate(verified).pattern ?? '')
+                    ?.group(1) ??
+                '/'
+          : '/',
       uses1904Dates: uses1904Dates,
     );
   }
@@ -1787,6 +1793,7 @@ class SmlStyleSheet {
 }
 
 final _shortDateFormats = <String, DateFormat>{};
+final _shortDateSeparator = RegExp(r'[dyM]+([^dyM]+)[dyM]+');
 
 DateFormat _regionalShortDate(String locale) =>
     _shortDateFormats.putIfAbsent(locale, () {
@@ -1865,6 +1872,7 @@ String applyNumberFormat(
   String groupSeparator = ',',
   String? displayDecimalSeparator,
   String? displayGroupSeparator,
+  String displayDateSeparator = '/',
   bool uses1904Dates = false,
 }) {
   if (value == null) {
@@ -1905,6 +1913,7 @@ String applyNumberFormat(
       serial: shown,
       calendarDay: calendar.day,
       calendarWeekday: calendar.weekday,
+      dateSeparator: displayDateSeparator,
     );
   } else {
     out = _formatNumberSection(
@@ -2179,6 +2188,7 @@ String formatExcelDate(
   double? serial,
   int? calendarDay,
   int? calendarWeekday,
+  String dateSeparator = '/',
 }) {
   const List<String> shortMonths = <String>[
     'Jan',
@@ -2445,7 +2455,7 @@ String formatExcelDate(
       i += 1;
       continue;
     }
-    out.write(protected[i]);
+    out.write(protected[i] == '/' ? dateSeparator : protected[i]);
     i += 1;
   }
   return out.toString().replaceAllMapped(
