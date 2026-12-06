@@ -3823,7 +3823,10 @@ class WordLayoutEngine {
             paragraph.properties.noteId == null &&
             !(allowBreak &&
                 flow != null &&
-                paragraph.inlines.whereType<WmlBreak>().take(2).length > 1))) {
+                (paragraph.inlines.whereType<WmlBreak>().take(2).length > 1 ||
+                    paragraph.inlines.whereType<WmlRun>().any(
+                      (run) => run.paragraphAnchoredPicture != null,
+                    ))))) {
       if (onIntrinsicWidth != null) {
         onIntrinsicWidth(0);
         return (y: y, pageIndex: pageIndex);

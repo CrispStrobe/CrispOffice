@@ -30,6 +30,8 @@ const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _xlink = 'http://www.w3.org/1999/xlink';
 const _xml = 'http://www.w3.org/XML/1998/namespace';
 const _meta = 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0';
+const _loext =
+    'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0';
 const _tableNumericTypes = {'float', 'percentage', 'currency'};
 
 /// Converts a bounded native ODT into an editable Word document.
@@ -538,8 +540,8 @@ final class _OdtReader {
               node,
               inNote: inNote,
               inTable: tableDepth > 0,
-              allowParagraphPictures:
-                  !inNote && tableDepth == 0 && listDepth == 0,
+              allowParagraphPictures: !inNote && tableDepth == 0,
+              containingListStyle: inheritedListStyle,
             ),
           );
         }
@@ -769,6 +771,7 @@ final class _OdtReader {
     required bool inNote,
     required bool inTable,
     bool allowParagraphPictures = false,
+    String? containingListStyle,
   }) {
     if (paragraphs.length + _generatedParagraphs >= limits.maxParagraphs) {
       throw const OdfZoteroLimitException('paragraphs');
@@ -778,7 +781,10 @@ final class _OdtReader {
       _xml: {'id'},
     });
     final styleName = _attr(element, 'style-name', odfTextNamespace);
-    final properties = styles.paragraphProperties(styleName);
+    final properties = styles.paragraphProperties(
+      styleName,
+      containingListStyle: containingListStyle,
+    );
     if (element.localName == 'h') {
       styles.validateHeadingConfiguration();
       final level = int.tryParse(
@@ -2082,7 +2088,16 @@ final class _OdtReader {
     _attributes(level, {
       odfTextNamespace: {'level', 'start-value', 'bullet-char'},
       _style: {'num-format', 'num-prefix', 'num-suffix'},
+      _loext: {'num-list-format'},
     });
+    // Writer also emits a template for an ordinary single-level label.
+    // Accept it only when it represents the same marker as the ODF attributes.
+    final format = _attr(level, 'num-list-format', _loext);
+    final placeholder = '%${depth + 1}%';
+    if (format != null &&
+        format != (numbered ? '$placeholder.' : placeholder)) {
+      _unsupported(level);
+    }
     final start = int.tryParse(
       _attr(level, 'start-value', odfTextNamespace) ?? '1',
     );

@@ -890,6 +890,55 @@ void main() {
     }
   });
 
+  test('LibreOffice list templates must match the standard label', () async {
+    const extension =
+        'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0';
+    for (final (kind, marker, template, label) in [
+      ('number', 'style:num-format="1" style:num-suffix="."', '%1%.', '1.'),
+      ('bullet', 'text:bullet-char="•"', '%1%', '•'),
+    ]) {
+      Future<WmlDocument> read(String format) => OdtDocumentReader.readBytes(
+        _package(
+          '<text:list text:style-name="Items"><text:list-item>'
+          '<text:p>Item</text:p></text:list-item></text:list>',
+          automaticStyles:
+              '<text:list-style style:name="Items">'
+              '<text:list-level-style-$kind text:level="1" $marker '
+              'xmlns:loext="$extension" loext:num-list-format="$format"/>'
+              '</text:list-style>',
+        ),
+      );
+      final document = await read(template);
+      expect(document.paragraphs.single.properties.listLabel?.trim(), label);
+      await expectLater(read('%2%.'), _refused);
+      await expectLater(read('Label $template'), _refused);
+    }
+  });
+
+  test('paragraph style numbering must match its containing list', () async {
+    const item = '<text:p text:style-name="Item">Item</text:p>';
+    const list =
+        '<text:list text:style-name="Items"><text:list-item>'
+        '$item</text:list-item></text:list>';
+    Future<WmlDocument> read(String body, String listStyle) =>
+        OdtDocumentReader.readBytes(
+          _package(
+            body,
+            automaticStyles:
+                '<text:list-style style:name="Items">'
+                '<text:list-level-style-number text:level="1" '
+                'style:num-format="1" style:num-suffix="."/>'
+                '</text:list-style>'
+                '<style:style style:name="Item" style:family="paragraph" '
+                'style:list-style-name="$listStyle"/>',
+          ),
+        );
+    final document = await read(list, 'Items');
+    expect(document.paragraphs.single.properties.listLabel?.trim(), '1.');
+    await expectLater(read(item, 'Items'), _refused);
+    await expectLater(read(list, 'Different'), _refused);
+  });
+
   test('unsupported used list definition semantics are refused', () async {
     for (final attribute in [
       'text:consecutive-numbering="true"',
