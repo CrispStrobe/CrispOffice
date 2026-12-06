@@ -552,7 +552,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   and Top and Bottom wrapping fixtures preserve the picture in PDF and
   match LibreOffice body text positions within 0.2 pt. Tests cover a
   picture changing columns and a paragraph continuing onto another page.
-  Other DOCX anchor references and shared anchors inside tables, lists or
+  Numbered and bulleted body items can own a floating picture, including
+  items whose only content is the picture. ODT and DOCX round trips
+  retain list labels and keep the drawing in its item. CrispOffice also
+  reopens the two LibreOffice-resaved ODT fixtures. Deleting the text from
+  an ordinary anchor paragraph keeps its picture visible.
+  Set `CRISP_WRITER_LIST_PICTURE_FIXTURE_PREFIX` for
+  `test/odt_reader_images_test.dart` and use
+  `test_writer_column_separator_live.py --list-pictures` to check the
+  exported ODT and DOCX in LibreOffice.
+  Ordinary ODT export and reimport with nonstandard list hanging indents,
+  other DOCX anchor references, and shared anchors inside tables or
   auxiliary stories remain open.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.

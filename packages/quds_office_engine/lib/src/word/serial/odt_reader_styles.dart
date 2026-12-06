@@ -727,13 +727,22 @@ final class OdtReaderStyles {
     return result;
   }
 
-  WmlParagraphProps paragraphProperties(String? styleName) {
+  WmlParagraphProps paragraphProperties(
+    String? styleName, {
+    String? containingListStyle,
+  }) {
     final values = <String, String>{};
     XmlElement? tabs;
     String? master;
     int? heading;
     for (final definition in styleChain('paragraph', styleName)) {
       _checkDefinition(definition, 'paragraph');
+      final list = _attr(definition, _style, 'list-style-name');
+      if (list != null && list.isNotEmpty && list != containingListStyle) {
+        throw UnsupportedError(
+          'ODT paragraph style numbering is not supported.',
+        );
+      }
       master = _attr(definition, _style, 'master-page-name') ?? master;
       final outline = _attr(definition, _style, 'default-outline-level');
       if (outline != null) {
@@ -1525,10 +1534,6 @@ final class OdtReaderStyles {
       },
       _xml: {'id'},
     });
-    final list = _attr(definition, _style, 'list-style-name');
-    if (list != null && list.isNotEmpty) {
-      throw UnsupportedError('ODT paragraph style numbering is not supported.');
-    }
     final update = _attr(definition, _style, 'auto-update');
     if (update != null && _boolean(update)) {
       throw UnsupportedError(

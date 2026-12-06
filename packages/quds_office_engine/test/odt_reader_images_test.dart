@@ -288,8 +288,107 @@ void main() {
         ),
         hasLength(1),
       );
+      final emptyHost = edited.paragraphs.first;
+      WmlRunEdit.replaceRange(emptyHost, 0, emptyHost.text.length, '');
+      expect(emptyHost.text, isEmpty);
+      final emptyPage = WordLayoutEngine(
+        font: null,
+      ).layout(edited).pages.single;
+      expect(emptyPage.frames, hasLength(1));
+      expect(emptyPage.lines.first.sourceParagraph, same(emptyHost));
     },
   );
+
+  for (final numbered in [false, true]) {
+    final kind = numbered ? 'numbered' : 'bulleted';
+    test('a $kind ODT list keeps its paragraph pictures', () async {
+      final level = numbered ? 'number' : 'bullet';
+      final marker = numbered
+          ? 'text:start-value="4" style:num-format="1" style:num-suffix="."'
+          : 'text:bullet-char="•"';
+      final frame = _image(
+        anchor: 'paragraph',
+        width: '48pt',
+        frameAttributes: 'draw:style-name="Float" svg:x="100pt" svg:y="0pt"',
+      );
+      final source = _odt(
+        '<text:list text:style-name="Items">'
+        '<text:list-item><text:p>Before $frame after</text:p></text:list-item>'
+        '<text:list-item><text:p>$frame</text:p></text:list-item>'
+        '<text:list-item><text:p>Following</text:p></text:list-item>'
+        '</text:list>',
+        styles:
+            '<text:list-style style:name="Items">'
+            '<text:list-level-style-$level text:level="1" $marker>'
+            '<style:list-level-properties text:list-level-position-and-space-mode="label-alignment">'
+            '<style:list-level-label-alignment text:label-followed-by="listtab" '
+            'text:list-tab-stop-position="18pt" '
+            'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+            'fo:margin-left="18pt" fo:text-indent="-18pt"/>'
+            '</style:list-level-properties></text:list-level-style-$level>'
+            '</text:list-style>'
+            '<style:style style:name="Float" style:family="graphic">'
+            '<style:graphic-properties style:horizontal-pos="from-left" '
+            'style:horizontal-rel="paragraph" style:vertical-pos="from-top" '
+            'style:vertical-rel="paragraph" style:wrap="parallel"/>'
+            '</style:style>',
+      );
+      final native =
+          Platform.environment['CRISP_WRITER_NATIVE_LIST_PICTURE_PREFIX'];
+      final document = await OdtDocumentReader.readBytes(
+        native == null ? source : File('$native-$kind.odt').readAsBytesSync(),
+      );
+      final odt = OdtDocumentWriter.writeBytes(document);
+      final docx = WordSerializer().writeBytes(document);
+      for (final reopened in [
+        document,
+        await OdtDocumentReader.readBytes(odt),
+        WordDeserializer().readBytes(docx),
+      ]) {
+        final paragraphs = reopened.sections.single.blocks.cast<WmlParagraph>();
+        expect(paragraphs.map((p) => p.text), [
+          'Before after',
+          '',
+          'Following',
+        ]);
+        expect(
+          paragraphs.map((p) => p.properties.listLabel?.trim()),
+          numbered ? ['4.', '5.', '6.'] : ['•', '•', '•'],
+        );
+        final page = WordLayoutEngine(font: null).layout(reopened).pages.single;
+        expect(page.frames, hasLength(2));
+        for (final (index, box) in page.frames.indexed) {
+          final owner = paragraphs[index];
+          final run = owner.inlines.whereType<WmlRun>().singleWhere(
+            (run) => run.paragraphAnchoredPicture != null,
+          );
+          final picture = run.paragraphAnchoredPicture!.visual;
+          expect(picture.imageBytes, orderedEquals(_png));
+          expect(picture.picture.wrap, PictureWrap.square);
+          expect(box.visual, same(picture));
+          final line = page.lines.singleWhere(
+            (line) => identical(line.sourceParagraph, owner),
+          );
+          expect(line.listLabel, owner.properties.listLabel);
+          expect(box.y, closeTo(line.y, 0.1));
+        }
+      }
+      final prefix =
+          Platform.environment['CRISP_WRITER_LIST_PICTURE_FIXTURE_PREFIX'];
+      if (prefix != null) {
+        File('$prefix-$kind.odt').writeAsBytesSync(odt);
+        File('$prefix-$kind.docx').writeAsBytesSync(docx);
+        final font = SfntFont.parse(
+          File(
+            '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+          ).readAsBytesSync(),
+        );
+        File(
+          '$prefix-$kind-crisp.pdf',
+        ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
+      }
+    });
+  }
 
   for (final wrap in [PictureWrap.square, PictureWrap.topAndBottom]) {
     test(

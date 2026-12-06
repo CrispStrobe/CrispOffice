@@ -551,23 +551,63 @@ def verify_floating_picture_spacing(args, work):
         print(f"ODT picture {case} text positions agree within {tolerance:g} pt.", flush=True)
 
 
+def verify_list_pictures(args, work):
+    for kind in ("bulleted", "numbered"):
+        stem = f"{args.prefix}-{kind}"
+        source = Path(f"{stem}.odt").resolve(strict=True)
+        for folder, document in (
+            (work / "odt", source), (work / "docx", source.with_suffix(".docx")),
+        ):
+            folder.mkdir(exist_ok=True)
+            convert(args.soffice, folder, document)
+        for pdf in (
+            Path(f"{stem}-crisp.pdf"),
+            work / "odt" / f"{source.stem}.pdf",
+            work / "docx" / f"{source.stem}.pdf",
+        ):
+            markup = subprocess.check_output(
+                [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+            )
+            page, = ElementTree.fromstring(markup).findall(".//{*}page")
+            words = [word.text for word in page.findall(".//{*}word")]
+            assert [word for word in words if word in ("Before", "after", "Following")] == [
+                "Before", "after", "Following",
+            ], (pdf, words)
+            if kind == "numbered":
+                assert [word for word in words if word in ("4.", "5.", "6.")] == [
+                    "4.", "5.", "6.",
+                ], (pdf, words)
+            images = subprocess.check_output(
+                [args.pdfimages, "-list", str(pdf)], text=True, timeout=60
+            )
+            rasters = [row for line in images.splitlines()[2:]
+                       if (row := line.split()) and row[2] == "image"]
+            assert len(rasters) == 2 and all(row[0] == "1" for row in rasters), (pdf, images)
+        print(f"Both readers render two pictures in the {kind} list.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
     parser.add_argument("--pdftoppm", default="pdftoppm")
     parser.add_argument("--pdftotext", default="pdftotext")
+    parser.add_argument("--pdfimages", default="pdfimages")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--patterns", action="store_true", help="also check the patterned rules")
     mode.add_argument("--page-style", action="store_true", help="check the two-page style fixture")
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
+    mode.add_argument("--list-pictures", action="store_true", help="check pictures inside numbered and bulleted lists")
     mode.add_argument("--shared-picture", action="store_true", help="check the picture anchored in authored text")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
     args = parser.parse_args()
     crisp = Path(f"{args.prefix}-crisp.pdf")
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
+        if args.list_pictures:
+            verify_list_pictures(args, work)
+            return
         if args.widow_control:
             verify_widow_control(args, work)
             return
