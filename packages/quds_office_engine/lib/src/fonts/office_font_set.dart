@@ -131,7 +131,7 @@ class OfficeFontSet {
   /// Optional faces the host should supply for native worksheet printing.
   static List<String> worksheetPrintFallbackFamilies(String family) =>
       switch (family.trim().toLowerCase()) {
-        '-webkit-standard' => const ['Times New Roman'],
+        '-webkit-standard' || 'ms sans serif' => const ['Times New Roman'],
         _quotedHelveticaNeue => const ['Times New Roman', 'Helvetica'],
         _quotedGoogleSansText => const ['Helvetica'],
         _ => const [],

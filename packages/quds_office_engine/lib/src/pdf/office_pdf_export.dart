@@ -1510,12 +1510,14 @@ abstract final class OfficePdfExport {
     final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
+    final msSansSerifPrintGrid =
+        useGridOrigin &&
+        normalFontFamily == 'ms sans serif' &&
+        normalFont?.sizePoints == 10;
     // On an image-only legacy grid, Excel projects two-cell anchors on the
     // saved default row height instead of measuring an inherited cell face.
     final legacyPictureGrid =
-        useGridOrigin &&
-        normalFontFamily == 'ms sans serif' &&
-        normalFont?.sizePoints == 10 &&
+        msSansSerifPrintGrid &&
         sheet.rows.isEmpty &&
         sheet.drawings.isNotEmpty &&
         sheet.drawings.every(
@@ -2255,7 +2257,14 @@ abstract final class OfficePdfExport {
         final runs = rich.isEmpty && nativeInlineLabel(cell, shown.text)
             ? [plainLabelRun(cell, shown.text, cell.fontSize, shown.color)]
             : rich;
-        final width = runs.isEmpty
+        // This legacy grid determines the print area with fractional Arial
+        // advances. The page painter still uses whole-point character spacing.
+        final fractionalExtent =
+            msSansSerifPrintGrid &&
+            !fit &&
+            rich.isEmpty &&
+            family?.trim().toLowerCase() == 'arial';
+        final width = runs.isEmpty || fractionalExtent
             ? labelWidth(
                 shown.text,
                 cell.fontSize,
@@ -2583,6 +2592,65 @@ abstract final class OfficePdfExport {
                     0x2265,
                   }.contains(cp),
             ));
+
+    final refitLegacyArialRows =
+        msSansSerifPrintGrid &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        gridDefault == 12.5 &&
+        !sheet.importedDefaultRowHeightIsCustom;
+    double? legacyArialRowHeight(int row) {
+      final source = sheet.rows[row];
+      if (source == null ||
+          source.nativeLayout?.thickTop == true ||
+          source.nativeLayout?.thickBottom == true) {
+        return null;
+      }
+      var lines = 0;
+      for (final cell in source.cells.values) {
+        final col = cell.ref.col;
+        if (!cell.hasContent ||
+            col < minCol ||
+            col > maxCol ||
+            sheet.isColumnHidden(col)) {
+          continue;
+        }
+        final family = book.styles?.familyAt(cell.styleIndex);
+        if (family?.trim().toLowerCase() != 'arial' ||
+            cell.fontSize != 10 ||
+            cell.richString != null) {
+          return null;
+        }
+        if (!wraps(cell, cell.asString) || sheet.mergeAtRef(cell.ref) != null) {
+          continue;
+        }
+        final shown = _sheetDisplay(book, sheet, cell);
+        if (shown.number != null ||
+            (shown.text.isNotEmpty && !nativeWesternLabel(shown.text))) {
+          continue;
+        }
+        // Excel allocates 14 points per automatic line. Its reflow uses the
+        // 12.5-to-13-point grid projection and a four-point text inset.
+        final wrapWidth =
+            colPts[col - minCol] * (12.5 / 13) - 4 - indentation(cell);
+        lines = math.max(
+          lines,
+          rowMeasure.lineCount(
+            shown.text,
+            cell.fontSize,
+            maxWidth: math.max(1, wrapWidth),
+            family: family,
+            bold: cell.fontBold,
+            italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+            nativeScale: 1,
+            forceLayout: true,
+            preserveFinalEmptyLine: true,
+            fitTrailingSpaces: true,
+          ),
+        );
+      }
+      return lines > 0 ? math.min(409.5, 14.0 * lines) : null;
+    }
 
     // The native row descent distinguishes this worksheet grid from grids
     // with the same default height but no saved baseline metrics.
@@ -3262,6 +3330,13 @@ abstract final class OfficePdfExport {
                   fixedPrintPercent == 100) ||
               compactInheritedArialRows)) {
         return (height: 12, nativeArial: true);
+      }
+      if (refitLegacyArialRows &&
+          family == 'arial' &&
+          size == 10 &&
+          !bold &&
+          !italic) {
+        return (height: 13, nativeArial: false);
       }
       final stored = _sheetPxToPt(sheet.effectiveDefaultRowHeightPx);
       if (family == 'arial narrow') {
@@ -4095,6 +4170,10 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      if (refitLegacyArialRows && (automaticHeight || !explicitHeight)) {
+        final height = legacyArialRowHeight(row);
+        if (height != null) return height;
+      }
       if (fractionalCalibriPrintCache &&
           (automaticHeight || !explicitHeight) &&
           sheet.rows[row]?.nativeBaselineDescentPx == null) {
@@ -5128,6 +5207,8 @@ abstract final class OfficePdfExport {
     var pageCount = colBands.length * rowBands.length;
     final SmlHeaderFooter? hf = sheet.headerFooter;
     final headerFooterFont = hf == null ? null : book.styles?.normalFont;
+    final legacySerifPageBands =
+        hf != null && msSansSerifPrintGrid && !fit && scale == 1;
 
     final pictureTemplates = hf == null
         ? const <String, String>{}
@@ -5393,7 +5474,9 @@ abstract final class OfficePdfExport {
           final initial = (
             size: baseSize,
             color: '000000',
-            family: headerFooterFont?.family,
+            family: legacySerifPageBands
+                ? 'Times New Roman'
+                : headerFooterFont?.family,
             bold: false,
             italic: false,
           );
@@ -5468,6 +5551,15 @@ abstract final class OfficePdfExport {
                   (run) =>
                       run.style.size == 10 &&
                       run.style.family?.toLowerCase() == 'aptos narrow',
+                );
+            final nativeSerifBand =
+                legacySerifPageBands &&
+                slot == 1 &&
+                lines.length == 1 &&
+                lines.single.every(
+                  (run) =>
+                      run.style.size == 10 &&
+                      run.style.family?.toLowerCase() == 'times new roman',
                 );
             // The fitted Calibri sheet prints an 8-point footer on the
             // same whole-point grid, including its glyph advances.
@@ -5547,7 +5639,9 @@ abstract final class OfficePdfExport {
               final totalWidth = widths.fold(0.0, (sum, width) => sum + width);
               // The scaled right footer aligns the rounded glyph advances
               // to a grid edge. Trailing empty lines still reserve baselines.
-              var x = nativeDefaultFooter
+              var x = nativeSerifBand
+                  ? ((pageW - totalWidth) / 2).roundToDouble()
+                  : nativeDefaultFooter
                   ? switch (slot) {
                       1 => ((pageW - totalWidth) / 2).floorToDouble(),
                       2 => (pageW - headerRight).floor() - totalWidth,
@@ -5615,7 +5709,9 @@ abstract final class OfficePdfExport {
                 sink.drawText(
                   run.text,
                   x,
-                  nativeDefaultFooter
+                  nativeSerifBand
+                      ? edge.floorToDouble() + (footer ? -3 : 11)
+                      : nativeDefaultFooter
                       ? edge.floorToDouble() - 4
                       : fittedCalibriFooter
                       ? ((edge / textScale).floor() - 3) * textScale

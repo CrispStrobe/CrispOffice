@@ -11692,9 +11692,12 @@ void main() {
     <font><sz val="10"/><name val="Arial"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="3">
     <xf fontId="0" xfId="0" numFmtId="0"/>
     <xf fontId="1" xfId="0" numFmtId="0" applyFont="1"/>
+    <xf fontId="1" xfId="0" numFmtId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>''');
@@ -11753,6 +11756,120 @@ void main() {
     expect(content, contains('1 0 0 1 50 56 cm'));
     expect(content, contains('1 0 0 1 -406 56 cm'));
     expect(content, contains('753 0 0 -445.500 0 445.500 cm'));
+  });
+
+  test('Legacy Arial overflow paginates at fractional glyph advances', () {
+    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginRightIn: 0.7)
+      ..importDefaultColumnWidth(excelWidth: 11.453125, baseCharacters: 10)
+      ..importColumnWidth(0, 5.7265625)
+      ..importColumnWidth(1, 29)
+      ..importColumnWidth(2, 72.81640625)
+      ..importColumnWidth(3, 5.7265625);
+    sheet.cellA1('D1').value = 'Notes';
+    final label = sheet.cellA1('B2')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..value = 'n' * 105;
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles);
+
+    expect(_pageCount(OfficePrint.workbook(book, fonts: fonts)), 2);
+    label.value = 'n' * 115;
+    expect(_pageCount(OfficePrint.workbook(book, fonts: fonts)), 3);
+  });
+
+  test('Legacy Arial print refits automatic wrapped rows only', () {
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginRightIn: 0.7)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.5)
+      ..importColumnWidth(0, 5.7265625)
+      ..importColumnWidth(1, 85.7265625);
+    for (var col = 0; col < SmlWorksheet.excelColumnCount; col++) {
+      sheet.columnProperties[col] = const {'style': '1'};
+    }
+    for (final row in [0, 1, 3]) {
+      sheet.cell(SmlCellRef(0, row))
+        ..styleIndex = 2
+        ..fontSize = 10
+        ..value = 'M';
+      if (row < 2) {
+        sheet.cell(SmlCellRef(1, row))
+          ..styleIndex = 2
+          ..fontSize = 10;
+      }
+    }
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles);
+    List<double> rowOffsets() {
+      final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+      final ys = [
+        for (final run in pdf.displayList(0).runs)
+          if (run.text == 'M') run.y,
+      ];
+      return [ys[1] - ys[0], ys[2] - ys[1]];
+    }
+
+    for (final (columnWidth, fits, wraps) in [
+      (85.7265625, '${'X' * 58}i', '${'X' * 57}iiiii'),
+      (49.0, 'X' * 33, '${'X' * 32}iiii'),
+      (13.0, '${'X' * 8}i', '${'X' * 7}iiiii'),
+    ]) {
+      sheet.importColumnWidth(1, columnWidth);
+      sheet.cellA1('B1').value = fits;
+      sheet.cellA1('B2').value = wraps;
+      // The automatic row uses 28 points, then the blank row uses 13.
+      expect(rowOffsets(), [closeTo(14, 0.001), closeTo(41, 0.001)]);
+    }
+    sheet.setRowHeight(1, SmlWorksheet.rowHeightFromExcel(19));
+    expect(rowOffsets(), [closeTo(14, 0.001), closeTo(32, 0.001)]);
+  });
+
+  test('Legacy worksheet page bands use native serif text and origins', () {
+    final sheet = SmlWorksheet(name: 'Amounts', sheetId: 1)
+      ..pageSetup = SmlPageSetup(headerMarginIn: 0.5, footerMarginIn: 0.5)
+      ..headerFooter = SmlHeaderFooter(
+        headerCenter: '&A',
+        footerCenter: 'Page &P',
+      );
+    sheet.cellA1('A1').value = 'Body';
+    final serif = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSerif-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: serif, family: 'Times New Roman')],
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles);
+    final bytes = OfficePrint.workbook(book, fonts: fonts);
+    final content = _inflated(bytes).join();
+    final metrics = FontMetrics(font: serif, fontSizePoints: 10);
+    for (final (label, baseline) in [('Amounts', 47), ('Page 1', 802)]) {
+      final width = label.runes.fold<double>(
+        0,
+        (sum, rune) => sum + metrics.characterWidth(rune),
+      );
+      final x = ((210 / 25.4 * 72 - width) / 2).round();
+      expect(content, contains('1 0 0 -1 $x $baseline Tm'));
+    }
+    expect(OfficeFontSet.worksheetPrintFallbackFamilies('MS Sans Serif'), [
+      'Times New Roman',
+    ]);
   });
 
   test('General print uses six significant digits for long integers', () {
