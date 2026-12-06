@@ -7808,6 +7808,50 @@ void main() {
       expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(16));
     });
 
+    test('snaps a short centered Times heading in a default Calibri row', () {
+      final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><sz val="11"/><name val="Times New Roman"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+      final sheet =
+          SmlWorksheet(
+              name: 'Print headings',
+              sheetId: 1,
+              pageSetup: SmlPageSetup(paperSize: 9),
+            )
+            ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+            ..printArea = SmlRange.parse('A1')
+            ..setColumnWidth(0, 180);
+      sheet.cellA1('A1')
+        ..value = 'Order_reference'
+        ..styleIndex = 1
+        ..horizontalAlign = SmlHAlign.center
+        ..wrapText = true;
+      final book = SmlWorkbook(sheets: [sheet], styles: styles);
+      final fonts = OfficeFontSet(
+        primary: printFont,
+        faces: [OfficeFontFace(font: printFont, family: 'Times New Roman')],
+      );
+      final bytes = OfficePrint.workbook(book, fonts: fonts);
+      expect(
+        _inflated(bytes).join(),
+        matches(RegExp(r'1 0 0 -1 [\d.]+ 68(?:\.0+)? Tm')),
+      );
+    });
+
     test('Arial print headings preserve the native pitch around merges', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">

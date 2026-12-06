@@ -7715,6 +7715,33 @@ abstract final class OfficePdfExport {
                   final rightInset =
                       (native ? trailingNativeInset * scale : 3 * cellInset) +
                       trailingIndent;
+                  // The native default row centers a short Times
+                  // label on a whole-point print baseline.
+                  final compactTimesCenter =
+                      nativeCalibriPrintRows &&
+                      !setup.importedWithoutPageSetup &&
+                      setup.paperSize == 9 &&
+                      setup.orientation == SmlPageOrientation.portrait &&
+                      options.marginOverride == null &&
+                      options.paperOverride == null &&
+                      !rtl &&
+                      native &&
+                      scale == 1 &&
+                      spanH == 14 &&
+                      wrap &&
+                      merge == null &&
+                      !sheet.rowHeights.containsKey(r) &&
+                      textVertical == SmlVAlign.center &&
+                      align == _TextAlign.center &&
+                      family == 'times new roman' &&
+                      stored.fontSize == 11 &&
+                      rich.isEmpty &&
+                      !shown.text.contains('\n') &&
+                      worksheetRunWidth(
+                            plainLabelRun(stored, shown.text, size, color),
+                            scale,
+                          ) <=
+                          textSpan - leftInset - rightInset;
                   // This scaled grid reserves one point for the trailing
                   // rule when wrapping a top-aligned Arial caption.
                   final borderedArialWrap =
@@ -7880,7 +7907,9 @@ abstract final class OfficePdfExport {
                         ? lineAdvance
                         : null,
                     roundTopAscent: clipsCalibriAtRowEdge,
-                    firstLineBaseline: clippedCompactCalibriCenter
+                    firstLineBaseline: compactTimesCenter
+                        ? y.roundToDouble() + 11
+                        : clippedCompactCalibriCenter
                         ? y.roundToDouble() + 10
                         : nativeCompactCalibriCenter
                         // Align these short centered labels to the native
