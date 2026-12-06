@@ -492,7 +492,9 @@ def verify_balanced_pictures(args):
 
 
 def verify_exported_floating_pictures(args, work):
-    for wrap, left_count in (("square", 4), ("topAndBottom", 3)):
+    for wrap, left_count in (
+        ("square", 4), ("tight", 4), ("through", 4), ("topAndBottom", 3),
+    ):
         stem = f"{args.prefix}-floating-picture-{wrap}"
         source = Path(f"{stem}.odt").resolve(strict=True)
         convert(args.soffice, work, source)

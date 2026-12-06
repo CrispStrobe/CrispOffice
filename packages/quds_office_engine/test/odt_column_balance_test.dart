@@ -44,10 +44,7 @@ void _writeFixture(
         ? OdtDocumentWriter.writeEditableZoteroBytes(document)
         : OdtDocumentWriter.writeBytes(document),
   );
-  _writePdfFixture(stem, document);
-}
 
-void _writePdfFixture(String stem, WmlDocument document) {
   final font = SfntFont.parse(
     File(
       '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
@@ -321,8 +318,8 @@ void main() {
         width: 72,
         height: 36,
         imageBytes: PngBytes.rgba(
-          width: 8,
-          height: 8,
+          width: 48,
+          height: 48,
           plot: (x, y, rgba) {
             rgba[0] = 68;
             rgba[1] = 175;
@@ -375,23 +372,24 @@ void main() {
         expect(right, hasLength(4));
       }
       final name = 'floating-picture-${wrap.name}';
-      if (wrap == PictureWrap.square || wrap == PictureWrap.topAndBottom) {
-        final imported = await OdtDocumentReader.readBytes(
-          OdtDocumentWriter.writeBytes(document),
+      final imported = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(document),
+      );
+      final openedPage = WordLayoutEngine(
+        font: null,
+      ).layout(imported).pages.single;
+      expect(_linePositions(openedPage), _linePositions(page));
+      final openedPicture = openedPage.frames.single.visual!.picture;
+      expect(openedPicture.wrap, wrap);
+      expect(openedPicture.wrapDistB, 4);
+      expect(openedPicture.wrapDistR, 6);
+      if (wrap == PictureWrap.tight || wrap == PictureWrap.through) {
+        expect(
+          openedPicture.wrapOutline!.points.take(4),
+          picture.picture.wrapOutline!.points,
         );
-        final openedPage = WordLayoutEngine(
-          font: null,
-        ).layout(imported).pages.single;
-        expect(_linePositions(openedPage), _linePositions(page));
-        expect(openedPage.frames.single.visual!.picture.wrap, wrap);
-        expect(openedPage.frames.single.visual!.picture.wrapDistB, 4);
-        expect(openedPage.frames.single.visual!.picture.wrapDistR, 6);
-        _writeFixture(name, document);
-      } else {
-        final prefix =
-            Platform.environment['CRISP_WRITER_COLUMN_BALANCE_FIXTURE'];
-        if (prefix != null) _writePdfFixture('$prefix-$name', document);
       }
+      _writeFixture(name, document);
     });
   }
 
@@ -489,6 +487,8 @@ void main() {
   if (nativePictures != null) {
     for (final (wrap, leftCount) in [
       (PictureWrap.square, 4),
+      (PictureWrap.tight, 4),
+      (PictureWrap.through, 4),
       (PictureWrap.topAndBottom, 3),
     ]) {
       test('reopens LibreOffice-resaved ${wrap.name} picture', () async {
@@ -507,12 +507,21 @@ void main() {
         expect(picture.picture.wrapDistR, closeTo(6, 0.1));
         expect(picture.width, closeTo(72, 0.1));
         expect(picture.height, closeTo(36, 0.1));
+        if (wrap == PictureWrap.tight || wrap == PictureWrap.through) {
+          expect(
+            picture.picture.wrapOutline!.points,
+            contains((x: 16200, y: 21600)),
+          );
+        }
         final page = WordLayoutEngine(font: null).layout(document).pages.single;
         expect(page.frames.single.visual, same(picture));
         expect(page.lines.map((line) => line.text), [
           for (var index = 1; index <= 8; index++) 'Body$index',
         ]);
         expect(page.lines.where((line) => line.x < 200), hasLength(leftCount));
+        if (wrap == PictureWrap.tight || wrap == PictureWrap.through) {
+          expect(page.lines.first.x, closeTo(90, 0.15));
+        }
       });
     }
   }

@@ -200,6 +200,60 @@ void main() {
     });
   }
 
+  for (final (name, points, viewBox, fails) in [
+    ('bounded viewport', '10,20 40,20 40,50 10,50', '10 20 60 60', false),
+    ('self-intersection', '0,0 60,60 0,60 60,0', '0 0 60 60', true),
+    ('zero-width viewport', '0,0 60,0 60,60 0,60', '0 0 0 60', true),
+    ('nonfinite coordinates', '0,0 Infinity,0 60,60 0,60', '0 0 60 60', true),
+  ]) {
+    test('floating contour import handles $name', () async {
+      const fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
+      final frame = _image(
+        anchor: 'paragraph',
+        frameAttributes: 'draw:style-name="Float" svg:x="0pt" svg:y="0pt"',
+        children:
+            '<draw:contour-polygon svg:width="2px" svg:height="3px" '
+            'svg:viewBox="$viewBox" draw:points="$points"/>',
+      );
+      final bytes = _odt(
+        '<text:p text:style-name="Anchor">$frame</text:p>',
+        styles:
+            '<style:style style:name="Anchor" style:family="paragraph">'
+            '<style:paragraph-properties xmlns:fo="$fo" fo:line-height="1pt" '
+            'fo:margin-top="0pt" fo:margin-bottom="0pt"/>'
+            '<style:text-properties xmlns:fo="$fo" fo:font-size="1pt"/>'
+            '</style:style>'
+            '<style:style style:name="Float" style:family="graphic">'
+            '<style:graphic-properties style:horizontal-pos="from-left" '
+            'style:horizontal-rel="paragraph" style:vertical-pos="from-top" '
+            'style:vertical-rel="paragraph" style:wrap="right" '
+            'style:wrap-contour="true" style:wrap-contour-mode="outside"/>'
+            '</style:style>',
+      );
+      if (fails) {
+        await expectLater(
+          OdtDocumentReader.readBytes(bytes),
+          throwsA(isA<UnsupportedError>()),
+        );
+      } else {
+        final doc = await OdtDocumentReader.readBytes(bytes);
+        final picture =
+            (doc.sections.single.blocks.single as WmlVisual).visual.picture;
+        expect(
+          (picture.wrap, picture.wrapSide),
+          (PictureWrap.tight, PictureWrapSide.right),
+        );
+        expect(picture.wrapOutline!.points, [
+          (x: 0, y: 0),
+          (x: 10800, y: 0),
+          (x: 10800, y: 10800),
+          (x: 0, y: 10800),
+          (x: 0, y: 0),
+        ]);
+      }
+    });
+  }
+
   test(
     'raw inline picture preserves bytes, extents, object name, alt and hyperlink',
     () async {

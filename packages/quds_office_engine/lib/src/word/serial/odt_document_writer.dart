@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import '../../builders/image_fit.dart';
 import '../../odf/odf_text.dart';
 import '../../opc/package_part.dart';
 import '../../opc/relationships.dart';
@@ -322,6 +323,16 @@ abstract final class OdtDocumentWriter {
         prefix: 'style',
         attributes: {
           'style:name': _OdtLayout._pageFrameParentStyle,
+          'style:family': 'graphic',
+        },
+      );
+    }
+    if (layout._hasPictureContours) {
+      w.writeEmptyElement(
+        'style',
+        prefix: 'style',
+        attributes: {
+          'style:name': _OdtLayout._contourPictureParentStyle,
           'style:family': 'graphic',
         },
       );
@@ -750,8 +761,12 @@ abstract final class OdtDocumentWriter {
             visual.offsetX.abs() <= 4000 &&
             visual.offsetY.isFinite &&
             visual.offsetY.abs() <= 4000;
+        final contour = canFloat ? _pictureContour(visual) : null;
         final floatingStyle = canFloat
-            ? layout.floatingPictureStyle(visual.picture)
+            ? layout.floatingPictureStyle(
+                visual.picture,
+                contour: contour != null,
+              )
             : null;
         w.writeStartElement('p', prefix: 'text');
         final style = floatingStyle != null
@@ -769,6 +784,7 @@ abstract final class OdtDocumentWriter {
           layout,
           inline: true,
           floatingStyle: floatingStyle,
+          contour: floatingStyle == null ? null : contour,
         );
         w.writeEndElement();
       case WmlFrame():
@@ -2092,12 +2108,36 @@ abstract final class OdtDocumentWriter {
     w.writeEndElement();
   }
 
+  static ({PictureWrapOutline outline, ImageSize raster})? _pictureContour(
+    OfficeVisual visual,
+  ) {
+    final adjustment = visual.picture;
+    if (adjustment.wrap != PictureWrap.tight &&
+        adjustment.wrap != PictureWrap.through) {
+      return null;
+    }
+    final raster = ImageFit.readSize(visual.imageBytes!);
+    if (raster == null) return null;
+    const extent = PictureWrapOutline.extent;
+    final outline = PictureWrapOutline.manual(
+      adjustment.wrapOutline?.points ??
+          const [
+            (x: 0, y: 0),
+            (x: extent, y: 0),
+            (x: extent, y: extent),
+            (x: 0, y: extent),
+          ],
+    );
+    return outline == null ? null : (outline: outline, raster: raster);
+  }
+
   static void _writeVisual(
     XmlWriter w,
     OfficeVisual visual,
     _OdtLayout layout, {
     bool inline = false,
     String? floatingStyle,
+    ({PictureWrapOutline outline, ImageSize raster})? contour,
   }) {
     final bytes = visual.imageBytes;
     if (bytes != null && bytes.isNotEmpty) {
@@ -2120,6 +2160,23 @@ abstract final class OdtDocumentWriter {
         prefix: 'draw',
         attributes: {'xlink:href': path, 'xlink:type': 'simple'},
       );
+      if (contour != null) {
+        const extent = PictureWrapOutline.extent;
+        w.writeEmptyElement(
+          'contour-polygon',
+          prefix: 'draw',
+          attributes: {
+            'svg:width': '${contour.raster.widthPx}px',
+            'svg:height': '${contour.raster.heightPx}px',
+            'svg:viewBox': '0 0 $extent $extent',
+            'draw:recreate-on-edit': 'false',
+            'draw:points': contour.outline.points
+                .take(contour.outline.points.length - 1)
+                .map((point) => '${point.x},${point.y}')
+                .join(' '),
+          },
+        );
+      }
       if (visual.picture.altTitle.isNotEmpty) {
         w.writeStartElement('title', prefix: 'svg');
         w.writeText(visual.picture.altTitle);
@@ -3907,11 +3964,15 @@ class _OdtLayout {
     });
   }
 
+  static const _contourPictureParentStyle = 'QudsPictureContour';
   final _floatingPictureStyles = <String, String>{};
+  bool _hasPictureContours = false;
 
-  String? floatingPictureStyle(PictureAdjust picture) {
+  String? floatingPictureStyle(PictureAdjust picture, {required bool contour}) {
     final wrap = switch (picture.wrap) {
-      PictureWrap.square => switch (picture.wrapSide) {
+      PictureWrap.square ||
+      PictureWrap.tight ||
+      PictureWrap.through => switch (picture.wrapSide) {
         PictureWrapSide.bothSides => 'parallel',
         PictureWrapSide.left => 'left',
         PictureWrapSide.right => 'right',
@@ -3928,6 +3989,12 @@ class _OdtLayout {
       'style:vertical-pos="from-top" style:vertical-rel="$relation" '
       'style:wrap="$wrap" draw:fill="none"',
     );
+    if (contour) {
+      final mode = picture.wrap == PictureWrap.through ? 'full' : 'outside';
+      properties.write(
+        ' style:wrap-contour="true" style:wrap-contour-mode="$mode"',
+      );
+    }
     if (wrap == 'run-through') {
       final layer = picture.wrap == PictureWrap.behind
           ? 'background'
@@ -3947,8 +4014,14 @@ class _OdtLayout {
     }
     return _floatingPictureStyles.putIfAbsent(properties.toString(), () {
       final name = 'FloatingPicture${_floatingPictureStyles.length + 1}';
+      final parent = contour
+          ? ' style:parent-style-name="$_contourPictureParentStyle"'
+          : '';
+      // LibreOffice stores the contour on a Writer graphic object.
+      // A common graphic parent keeps the frame in that representation.
+      if (contour) _hasPictureContours = true;
       _styleBuffers.add(
-        '<style:style style:name="$name" style:family="graphic">'
+        '<style:style style:name="$name" style:family="graphic"$parent>'
         '<style:graphic-properties $properties/></style:style>',
       );
       return name;

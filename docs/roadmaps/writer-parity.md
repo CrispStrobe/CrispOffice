@@ -531,8 +531,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   the authored clearances and keeps the vertical offset after a column or
   page break. Balanced body text matches LibreOffice within 1.1 pt. A
   picture after text that requires extra clearance above it still differs
-  by up to 3.2 pt in the fixture. Contours and anchors sharing a paragraph
-  with authored text remain open.
+  by up to 3.2 pt in the fixture. Editable ODT preserves simple polygon
+  contours for Tight and Through wrapping, including the opening in a
+  concave outline. LibreOffice resaves both contour fixtures and their
+  balanced body text matches within 1.1 pt. Curved and compound contours,
+  raster transforms, and anchors sharing a paragraph with authored text
+  remain open.
+  [ODF contour polygons](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#element-draw_contour-polygon)
   [ODF frame wrapping](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#attribute-style_wrap)
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
