@@ -3555,6 +3555,16 @@ abstract final class OfficePdfExport {
     }
 
     final refittedCalibriRows = <int>{};
+    final wholeLineCalibriRows = <int>{};
+
+    bool extendedLatinPrintLabel(String text) => text.runes.every(
+      (cp) =>
+          cp == 0x0a ||
+          cp == 0x0d ||
+          cp == 0x09 ||
+          _PageSink._isWinAnsi(cp) ||
+          cp >= 0x0100 && cp <= 0x024f,
+    );
 
     double? refitCalibriPrintRow(int row) {
       final sourceRow = sheet.rows[row];
@@ -3562,6 +3572,15 @@ abstract final class OfficePdfExport {
       final stored = _sheetPxToPt(sheet.rowHeightAt(row));
       final reflowCachedCenteredText =
           stored == 3 * gridDefault &&
+          sheet.hasImportedAutomaticRowHeight(row) &&
+          sourceRow.nativeBaselineDescentPx != null;
+      // Some imported sheets store one 16-point screen box per line.
+      // Refit those automatic heights at the print widths, since the
+      // stored line count can reflect the worksheet's earlier column widths.
+      final reflowWholeLineCache =
+          inferredCalibriGrid &&
+          stored >= 16 &&
+          stored % 16 == 0 &&
           sheet.hasImportedAutomaticRowHeight(row) &&
           sourceRow.nativeBaselineDescentPx != null;
       var tallest = 0;
@@ -3630,8 +3649,13 @@ abstract final class OfficePdfExport {
               insets.trailing;
           if (worksheetRunWidth(run, 1) <= available) continue;
         }
+        // A numeric cell uses a single display line even with wrap enabled.
+        if (shown.number != null && reflowWholeLineCache) continue;
         if (shown.number != null ||
-            !nativeWrappedLabel(cell, shown.text, family)) {
+            !(nativeWrappedLabel(cell, shown.text, family) ||
+                reflowWholeLineCache &&
+                    calibri &&
+                    extendedLatinPrintLabel(shown.text))) {
           return null;
         }
         final rich = richLabelRuns(cell, shown.text, 1, shown.color);
@@ -3674,12 +3698,14 @@ abstract final class OfficePdfExport {
           continue;
         }
         if (alignment == SmlVAlign.center) {
-          if (lines == 1) continue;
+          if (lines == 1 && !reflowWholeLineCache) continue;
           // A cached plain Calibri paragraph with authored line breaks uses
           // the same print row pitch when its text is vertically centered.
           if (!sheet.hasImportedAutomaticRowHeight(row) ||
               rich.isNotEmpty ||
-              (!reflowCachedCenteredText && !shown.text.contains('\n'))) {
+              (!reflowWholeLineCache &&
+                  !reflowCachedCenteredText &&
+                  !shown.text.contains('\n'))) {
             return null;
           }
         }
@@ -3706,6 +3732,7 @@ abstract final class OfficePdfExport {
       // print height as an unwrapped value when it fits on one line.
       final minimumHeight = compactNumberRow ? 14 : 15;
       final height = math.max(minimumHeight, tallest * 15 - 1 + edgeAllowance);
+      if (reflowWholeLineCache) wholeLineCalibriRows.add(row);
       return math.min(409.5, height.toDouble());
     }
 
@@ -7395,6 +7422,11 @@ abstract final class OfficePdfExport {
                       nativeUnicodeHyphenLabel ||
                       nativeArialProseLabel ||
                       fixedCalibriMergedNote ||
+                      (wholeLineCalibriRows.contains(r) &&
+                          wrap &&
+                          family == 'calibri' &&
+                          rich.isEmpty &&
+                          extendedLatinPrintLabel(shown.text)) ||
                       // Extended Latin letters use the same print advances
                       // as the surrounding text in these fixed-height cells.
                       (topCalibriNote &&
@@ -7549,6 +7581,17 @@ abstract final class OfficePdfExport {
                       (merge == null || splitMerge && merge.r0 == merge.r1);
                   final centeredText = shown.text.trimLeft();
                   final firstWordEnd = centeredText.indexOf(' ');
+                  final refittedWholeLineWrap =
+                      wholeLineCalibriRows.contains(r) &&
+                      native &&
+                      scale == 1 &&
+                      wrap &&
+                      textVertical == SmlVAlign.center &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      rich.isEmpty &&
+                      merge == null &&
+                      shown.number == null;
                   final centeredFractionalCalibriWrap =
                       fractionalCalibriPrintCache &&
                       sheet.hasImportedAutomaticRowHeight(r) &&
@@ -7772,7 +7815,8 @@ abstract final class OfficePdfExport {
                     firstLineInset: wrappedFormatInset,
                     lineBreakWidth: centeredFractionalCalibriWrap
                         ? math.max(1.0, textSpan * 23 / 24 - 5)
-                        : nativeArial11Wrap ||
+                        : refittedWholeLineWrap ||
+                              nativeArial11Wrap ||
                               inheritedArialCenter ||
                               borderedArialWrap ||
                               narrowArialHeading ||
@@ -7907,7 +7951,8 @@ abstract final class OfficePdfExport {
                     // A line ending at an authored hyphen can use the
                     // trailing inset before forcing an earlier break.
                     hardHyphenOverhang:
-                        nativeArial11Wrap ||
+                        refittedWholeLineWrap ||
+                            nativeArial11Wrap ||
                             topCalibriWrap ||
                             topCalibriNote && native
                         ? (trailingNativeInset + 1) * scale

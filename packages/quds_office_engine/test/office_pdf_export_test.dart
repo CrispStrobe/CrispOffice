@@ -7634,6 +7634,120 @@ void main() {
       expect(marks[4].y - marks[3].y, greaterThan(12));
     });
 
+    test(
+      'refits whole-line Calibri caches with wrapped amounts and Latin text',
+      () {
+        final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+        final sheet =
+            SmlWorksheet(
+                name: 'Wrapped rows',
+                sheetId: 1,
+                pageSetup: SmlPageSetup()..importedWithoutPageSetup = true,
+              )
+              ..hasImportedWorksheetView = true
+              ..importDefaultColumnWidth(baseCharacters: 10)
+              ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+              ..printArea = SmlRange.parse('A1:C4')
+              ..setColumnWidth(0, 100)
+              ..setColumnWidth(1, 150)
+              ..setColumnWidth(2, 60);
+        for (final (row, label, cachedHeight, automatic) in [
+          (0, 'Ą short', 64.0, true),
+          (1, 'First\nSecond', 80.0, true),
+          (2, 'Manual', 48.0, false),
+        ]) {
+          sheet.row(row).nativeBaselineDescentPx = .2;
+          sheet.importRowHeight(
+            row,
+            SmlWorksheet.rowHeightFromExcel(cachedHeight),
+            automatic: automatic,
+          );
+          sheet.cell(SmlCellRef(1, row))
+            ..value = label
+            ..styleIndex = 1
+            ..wrapText = true;
+          sheet.cell(SmlCellRef(2, row))
+            ..value = 123
+            ..styleIndex = 1
+            ..wrapText = true;
+        }
+        for (var row = 0; row < 4; row++) {
+          sheet.cell(SmlCellRef(0, row))
+            ..value = 'X'
+            ..styleIndex = 2;
+        }
+
+        final book = SmlWorkbook(sheets: [sheet], styles: styles);
+        final runs = PdfFile.open(
+          OfficePrint.workbook(book, font: printFont),
+        ).displayList(0).runs;
+        final marks = runs.where((run) => run.text == 'X').toList();
+        expect(marks, hasLength(4));
+        for (final (row, height) in [15, 29, 44].indexed) {
+          expect(marks[row + 1].y - marks[row].y, closeTo(height, .01));
+        }
+        expect(sheet.rowHeightAt(0), SmlWorksheet.rowHeightFromExcel(64));
+        expect(sheet.rowHeightAt(1), SmlWorksheet.rowHeightFromExcel(80));
+
+        final hyphenSheet =
+            SmlWorksheet(
+                name: 'Hyphen',
+                sheetId: 2,
+                pageSetup: SmlPageSetup()..importedWithoutPageSetup = true,
+              )
+              ..hasImportedWorksheetView = true
+              ..importDefaultColumnWidth(baseCharacters: 10)
+              ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+              ..printArea = SmlRange.parse('A1')
+              ..importRowHeight(
+                0,
+                SmlWorksheet.rowHeightFromExcel(48),
+                automatic: true,
+              );
+        hyphenSheet.row(0).nativeBaselineDescentPx = .2;
+        hyphenSheet.cellA1('A1')
+          ..value = 'Alpha beta-gamma delta'
+          ..styleIndex = 1
+          ..wrapText = true;
+        final hyphenBook = SmlWorkbook(sheets: [hyphenSheet], styles: styles);
+        final metrics = FontMetrics(font: printFont, fontSizePoints: 11);
+        final prefixWidth = 'Alpha beta-'.runes.fold(
+          0,
+          (width, cp) => width + metrics.characterWidth(cp).round(),
+        );
+        String firstLine(int padding) {
+          hyphenSheet.setColumnWidth(0, (prefixWidth + padding) * 4 / 3);
+          final printed = PdfFile.open(
+            OfficePrint.workbook(hyphenBook, font: printFont),
+          ).displayList(0).runs;
+          return printed
+              .where((run) => run.y == printed.first.y)
+              .map((run) => run.text)
+              .join()
+              .trim();
+        }
+
+        expect(firstLine(2), 'Alpha beta-');
+        expect(firstLine(1), 'Alpha');
+      },
+    );
+
     test('Arial print headings preserve the native pitch around merges', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">

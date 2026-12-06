@@ -667,6 +667,13 @@ class SmlStyleSheet {
       final clock = _numberFormatCalendar(serial, uses1904Dates).date;
       return '$date ${DateFormat.Hm(verified).format(clock)}';
     }
+    // Excel's German built-in day/month format pads the day and uses a
+    // period and a space. An authored number format keeps its separators.
+    if (numFmtId == 16 &&
+        code == _builtIn[16] &&
+        (verified == 'de' || verified == 'de_DE')) {
+      return applyNumberFormat(value, 'dd. mmm', uses1904Dates: uses1904Dates);
+    }
     final symbols = NumberFormat.decimalPattern(verified).symbols;
     return applyNumberFormat(
       value,
