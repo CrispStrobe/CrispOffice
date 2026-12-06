@@ -5102,9 +5102,12 @@ abstract final class OfficePdfExport {
       for (int r = dataMinRow; r <= maxRow; r++) rowPts[r - minRow],
     ];
 
-    // Excel ignores the saved orthogonal span of a manual break and applies
-    // it across the print area. Fit-to-page replaces manual pagination.
-    final useManualBreaks = options.useWorksheetPageSetup && !fit;
+    // Fit replaces manual pagination only on an axis with a page count.
+    // A manual break applies across the print area on its other axis.
+    final useColumnBreaks =
+        options.useWorksheetPageSetup && (!fit || fitWidth == 0);
+    final useRowBreaks =
+        options.useWorksheetPageSetup && (!fit || fitHeight == 0);
     final firstPackedRow = dataRowPts.isEmpty ? minRow : dataMinRow;
     final nativePrintLeft = (left + 1e-9).floorToDouble() + 1;
     // The printer truncates the paper and far margin separately. The grid
@@ -5128,7 +5131,7 @@ abstract final class OfficePdfExport {
     List<({int start, int end})> packColumns() => _packSheetAxis(
       colPts,
       nativeColumnBudget,
-      breaksBefore: useManualBreaks
+      breaksBefore: useColumnBreaks
           ? sheet.importedColumnPageBreaks
                 .map((column) => column - minCol)
                 .toSet()
@@ -5266,7 +5269,7 @@ abstract final class OfficePdfExport {
       repeatAfter: hasRowsAboveTitles
           ? (lastRow: titleR1 - dataMinRow, height: titleRowsHeight)
           : null,
-      breaksBefore: useManualBreaks
+      breaksBefore: useRowBreaks
           ? sheet.importedRowPageBreaks
                 .map((row) => row - firstPackedRow)
                 .toSet()
@@ -6748,11 +6751,25 @@ abstract final class OfficePdfExport {
                     align == _TextAlign.center &&
                     vertical == SmlVAlign.center &&
                     simpleInlineLabel(stored, shown.text);
+                final fittedArialSpill =
+                    authoredFit &&
+                    !rtl &&
+                    merge == null &&
+                    vertical == SmlVAlign.top &&
+                    family == 'arial' &&
+                    shown.number == null &&
+                    (align == _TextAlign.right && stored.fontSize < 10 ||
+                        (align == _TextAlign.auto ||
+                                align == _TextAlign.left) &&
+                            stored.fontSize == 10 &&
+                            textSpan > spanW) &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
                     (inferredCalibriMergeHeading ||
                         fittedCenteredMerge ||
                         fittedCenteredCalibriNumber ||
+                        fittedArialSpill ||
                         fitWrappedGeneral ||
                         (leadingNumberFill && nativeWesternLabel(shown.text)) ||
                         nativeInlineLabel(stored, shown.text) ||

@@ -3036,6 +3036,35 @@ void main() {
       ),
     );
     expect(_pageCount(fit), 1);
+
+    final setup = reopened.firstSheet.pageSetup!
+      ..fitToPage = true
+      ..fitToWidth = 1
+      ..fitToHeight = 0;
+    final widthFit = PdfFile.open(OfficePrint.workbook(reopened));
+    expect(widthFit.pageCount, 2);
+    expect(
+      widthFit.displayList(0).runs.map((run) => run.text),
+      unorderedEquals(['TopLeft', 'TopRight']),
+    );
+    expect(
+      widthFit.displayList(1).runs.map((run) => run.text),
+      unorderedEquals(['BottomLeft', 'BottomRight']),
+    );
+
+    setup
+      ..fitToWidth = 0
+      ..fitToHeight = 1;
+    final heightFit = PdfFile.open(OfficePrint.workbook(reopened));
+    expect(heightFit.pageCount, 2);
+    expect(
+      heightFit.displayList(0).runs.map((run) => run.text),
+      unorderedEquals(['TopLeft', 'BottomLeft']),
+    );
+    expect(
+      heightFit.displayList(1).runs.map((run) => run.text),
+      unorderedEquals(['TopRight', 'BottomRight']),
+    );
   });
 
   test('merged PDF labels emit only visible text on horizontal pages', () {
@@ -10879,6 +10908,59 @@ void main() {
     final blockedPage = printPage();
     expect(blockedPage.plainText, contains('Stop'));
     expect(blockedPage.plainText, isNot(contains(label)));
+    final freeLastGlyph = freePage.ops.whereType<PdfDrawText>().last;
+    final blockedLastGlyph = blockedPage.ops.whereType<PdfDrawText>().last;
+    expect(blockedLastGlyph.text, freeLastGlyph.text);
+    expect(blockedLastGlyph.x, closeTo(freeLastGlyph.x, .001));
+  });
+
+  test('fitted top-aligned Arial labels spill into adjacent blank cells', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Arial"/></font>
+    <font><sz val="7"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>
+    <xf fontId="1" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Spill', sheetId: 1)
+      ..pageSetup = SmlPageSetup(fitToPage: true, fitToHeight: 0)
+      ..printArea = SmlRange.parse('A1:D2')
+      ..setColumnWidth(0, 40)
+      ..setColumnWidth(1, 140)
+      ..setColumnWidth(2, 140)
+      ..setColumnWidth(3, 40);
+    const leftLabel = 'Copyright and publication information';
+    const rightLabel = 'Dates are subject to change';
+    sheet.cellA1('A1')
+      ..value = leftLabel
+      ..fontSize = 10
+      ..horizontalAlign = SmlHAlign.left;
+    sheet.cellA1('D2')
+      ..value = rightLabel
+      ..fontSize = 7
+      ..styleIndex = 1
+      ..horizontalAlign = SmlHAlign.right;
+    final book = SheetDeserializer().readBytes(
+      SheetSerializer().writeBytes(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+      ),
+    );
+    PdfDisplayList printPage() =>
+        PdfFile.open(OfficePrint.workbook(book, font: font)).displayList(0);
+    final freePage = printPage();
+    expect(freePage.plainText, contains(leftLabel));
+    expect(freePage.plainText, contains(rightLabel));
+
+    book.firstSheet.cellA1('C2').value = 'Stop';
+    final blockedPage = printPage();
+    expect(blockedPage.plainText, contains('Stop'));
+    expect(blockedPage.plainText, isNot(contains(rightLabel)));
     final freeLastGlyph = freePage.ops.whereType<PdfDrawText>().last;
     final blockedLastGlyph = blockedPage.ops.whereType<PdfDrawText>().last;
     expect(blockedLastGlyph.text, freeLastGlyph.text);
