@@ -601,6 +601,30 @@ def verify_list_pictures(args, work):
         )
 
 
+def verify_nested_lists(args, work):
+    source = Path(f"{args.prefix}.odt").resolve(strict=True)
+    convert(args.soffice, work, source)
+    positions = []
+    for pdf in (Path(f"{args.prefix}-crisp.pdf"), work / f"{source.stem}.pdf"):
+        markup = subprocess.check_output(
+            [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+        )
+        page, = ElementTree.fromstring(markup).findall(".//{*}page")
+        words = page.findall(".//{*}word")
+        assert [word.text for word in words] == [
+            "1.", "Item0", "1.", "Item1", "2.", "Item2", "2.", "Item3",
+        ], (pdf, [word.text for word in words])
+        positions.append([
+            (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+            for word in words
+        ])
+    for (x, y), (native_x, native_y) in zip(*positions):
+        assert abs(x - native_x) <= 0.2 and abs(y - native_y) <= 0.2, (
+            x, y, native_x, native_y,
+        )
+    print("Both readers match nested list text and marker positions within 0.2 pt.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -613,6 +637,7 @@ def main():
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
+    mode.add_argument("--nested-lists", action="store_true", help="check the repeatedly saved nested numbered lists")
     mode.add_argument("--list-pictures", action="store_true", help="check pictures inside numbered and bulleted lists")
     mode.add_argument("--shared-picture", action="store_true", help="check the picture anchored in authored text")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
@@ -620,6 +645,9 @@ def main():
     crisp = Path(f"{args.prefix}-crisp.pdf")
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
+        if args.nested_lists:
+            verify_nested_lists(args, work)
+            return
         if args.list_pictures:
             verify_list_pictures(args, work)
             return

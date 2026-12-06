@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
@@ -122,7 +123,7 @@ void main() {
           (1, 43.0, 17.0, '2.'),
           (0, 21.0, 11.0, '2.'),
         ];
-        final document = WmlDocument(
+        var document = WmlDocument(
           sections: [
             WmlSection(
               blocks: [
@@ -137,27 +138,49 @@ void main() {
             ),
           ],
         );
-        final reopened = await OdtDocumentReader.readBytes(
-          OdtDocumentWriter.writeBytes(document),
-        );
-        final paragraphs = reopened.paragraphs.toList();
-        expect(
-          paragraphs.map(
-            (p) => (
-              p.properties.ilvl,
-              p.properties.indent.left,
-              p.properties.indent.hanging,
-              p.properties.listLabel?.trim(),
+        for (var cycle = 0; cycle < 3; cycle++) {
+          document = await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(document),
+          );
+          final paragraphs = document.paragraphs.toList();
+          expect(
+            paragraphs.map(
+              (p) => (
+                p.properties.ilvl,
+                p.properties.indent.left,
+                p.properties.indent.hanging,
+                p.properties.listLabel?.trim(),
+              ),
             ),
-          ),
-          expected,
-        );
-        expect(paragraphs[0].properties.numId, paragraphs[3].properties.numId);
-        expect(paragraphs[1].properties.numId, paragraphs[2].properties.numId);
-        expect(
-          paragraphs[0].properties.numId,
-          isNot(paragraphs[1].properties.numId),
-        );
+            expected,
+          );
+          expect(
+            paragraphs[0].properties.numId,
+            paragraphs[3].properties.numId,
+          );
+          expect(
+            paragraphs[1].properties.numId,
+            paragraphs[2].properties.numId,
+          );
+          expect(
+            paragraphs[0].properties.numId,
+            isNot(paragraphs[1].properties.numId),
+          );
+        }
+        final prefix = Platform.environment['CRISP_WRITER_NESTED_LIST_FIXTURE'];
+        if (prefix != null) {
+          File(
+            '$prefix.odt',
+          ).writeAsBytesSync(OdtDocumentWriter.writeBytes(document));
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$prefix-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
+        }
       },
     );
 

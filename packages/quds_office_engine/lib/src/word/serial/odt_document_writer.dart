@@ -647,23 +647,16 @@ abstract final class OdtDocumentWriter {
       final block = blocks[index];
       layout.zotero?.beforeBlock(w, block);
       final start = sectionStart?.consumed == false ? sectionStart : null;
-      if (block is WmlParagraph &&
-          block.properties.numId != null &&
-          block.properties.numId != 0 &&
-          !block.properties.numberingSuppressed) {
-        final list = <WmlParagraph>[block];
-        while (index + 1 < blocks.length) {
-          final next = blocks[index + 1];
-          if (next is! WmlParagraph ||
-              next.properties.numId != block.properties.numId ||
-              next.properties.numId == 0 ||
-              next.properties.numberingSuppressed) {
-            break;
-          }
-          list.add(next);
-          index++;
-        }
-        _writeList(w, list, layout, sectionStart: start, pageFlow: pageFlow);
+      if (block is WmlParagraph && _isListLabel(block.properties)) {
+        final list = _collectList(blocks, index, block, layout);
+        index = list.end - 1;
+        _writeList(
+          w,
+          list.items,
+          layout,
+          sectionStart: start,
+          pageFlow: pageFlow,
+        );
       } else {
         _writeBlock(w, block, layout, sectionStart: start, pageFlow: pageFlow);
       }
@@ -671,32 +664,79 @@ abstract final class OdtDocumentWriter {
     }
   }
 
+  static bool _isListLabel(WmlParagraphProps props) =>
+      props.numId != null && props.numId != 0 && !props.numberingSuppressed;
+
+  static ({int end, List<_OdtListItem> items}) _collectList(
+    List<WmlBlock> blocks,
+    int start,
+    WmlParagraph first,
+    _OdtLayout layout,
+  ) {
+    final roots = <_OdtListItem>[];
+    final stack = <_OdtListItem>[];
+    final rootId = first.properties.numId;
+    final rootParent = first.properties.odtListItem?.parent;
+    var index = start;
+    for (; index < blocks.length; index++) {
+      final paragraph = blocks[index];
+      if (paragraph is! WmlParagraph) break;
+      final props = paragraph.properties;
+      final ownership = props.odtListItem;
+      final level = props.ilvl.clamp(0, 8);
+      if (!_isListLabel(props)) {
+        if (ownership == null ||
+            !props.numberingSuppressed ||
+            props.numId != null ||
+            layout.zotero?.isBibliographyParagraph(paragraph) == true) {
+          break;
+        }
+        final owner = stack.lastIndexWhere(
+          (item) => item.ownership == ownership && item.level == level,
+        );
+        if (owner < 0) break;
+        stack.removeRange(owner + 1, stack.length);
+        stack.last.continuations.add((
+          beforeChild: stack.last.children.length,
+          paragraph: paragraph,
+        ));
+        continue;
+      }
+
+      if (ownership == null || ownership.numberingId != props.numId) {
+        if (props.numId != rootId) break;
+        // A skipped authored level must not invent an ancestor.
+        while (stack.isNotEmpty && stack.last.level >= level) {
+          stack.removeLast();
+        }
+      } else {
+        final parent = ownership.parent;
+        final owner = parent == null
+            ? -1
+            : stack.lastIndexWhere(
+                (item) => item.ownership == parent && item.level < level,
+              );
+        // Earlier source parents can disappear after editing. An orphaned
+        // list can start at the outer level and retain its own siblings.
+        if (owner < 0 && (props.numId != rootId || parent != rootParent)) break;
+        stack.removeRange(owner + 1, stack.length);
+      }
+      final item = _OdtListItem(paragraph, layout.listMarker(paragraph));
+      (stack.lastOrNull?.children ?? roots).add(item);
+      stack.add(item);
+    }
+    return (end: index, items: roots);
+  }
+
   static void _writeList(
     XmlWriter w,
-    List<WmlParagraph> paragraphs,
+    List<_OdtListItem> roots,
     _OdtLayout layout, {
     _OdtSectionStart? sectionStart,
     required bool pageFlow,
   }) {
-    final roots = <_OdtListItem>[];
-    final stack = <_OdtListItem>[];
-    for (final paragraph in paragraphs) {
-      final item = _OdtListItem(paragraph, layout.listMarker(paragraph));
-      // Compare authored levels, not their normalized output depth. Otherwise
-      // a skipped level such as 0,3,3 accidentally turns the second level-3
-      // paragraph into a grandchild. A missing ancestor needs no invented item.
-      while (stack.isNotEmpty && stack.last.level >= item.level) {
-        stack.removeLast();
-      }
-      if (stack.isEmpty) {
-        roots.add(item);
-      } else {
-        stack.last.children.add(item);
-      }
-      stack.add(item);
-    }
     var first = true;
-    void writeItems(List<_OdtListItem> items, int depth) {
+    void writeItems(Iterable<_OdtListItem> items, int depth) {
       final defaultTab = 18.0 * depth;
       var tab = defaultTab;
       for (final item in items) {
@@ -707,6 +747,10 @@ abstract final class OdtDocumentWriter {
             indent.hanging <= indent.left) {
           tab = math.min(tab, indent.left);
         }
+        for (final continuation in item.continuations) {
+          final inset = continuation.paragraph.properties.indent.left;
+          if (inset > 0) tab = math.min(tab, inset);
+        }
       }
       // The list tab is a minimum text position in Writer. Use the smallest
       // authored inset so the list can keep one numbering sequence while
@@ -715,13 +759,16 @@ abstract final class OdtDocumentWriter {
           ? (depth, tab.toStringAsFixed(2))
           : null;
       String? previousStyle;
+      int? previousId;
       for (final item in items) {
         final style = layout.listStyle(item.marker, customTab: customTab);
-        if (previousStyle != style) {
+        final id = item.paragraph.properties.numId;
+        if (previousStyle != style || previousId != id) {
           if (previousStyle != null) w.writeEndElement();
           w.writeStartElement('list', prefix: 'text');
           w.writeAttribute('text:style-name', style);
           previousStyle = style;
+          previousId = id;
         }
         w.writeStartElement('list-item', prefix: 'text');
         if (item.marker.start case final start?) {
@@ -736,7 +783,25 @@ abstract final class OdtDocumentWriter {
           sectionStart: start,
           pageFlow: pageFlow,
         );
-        if (item.children.isNotEmpty) writeItems(item.children, depth + 1);
+        var childStart = 0;
+        for (final continuation in item.continuations) {
+          if (childStart < continuation.beforeChild) {
+            writeItems(
+              item.children.getRange(childStart, continuation.beforeChild),
+              depth + 1,
+            );
+          }
+          _writeParagraph(
+            w,
+            continuation.paragraph,
+            layout,
+            pageFlow: pageFlow,
+          );
+          childStart = continuation.beforeChild;
+        }
+        if (childStart < item.children.length) {
+          writeItems(item.children.skip(childStart), depth + 1);
+        }
         w.writeEndElement();
       }
       if (previousStyle != null) w.writeEndElement();
@@ -4491,6 +4556,12 @@ class _OdtListItem {
   final int level;
   final _OdtListMarker marker;
   final List<_OdtListItem> children = <_OdtListItem>[];
+  final continuations = <({int beforeChild, WmlParagraph paragraph})>[];
+
+  WmlOdtListItem? get ownership {
+    final source = paragraph.properties.odtListItem;
+    return source?.numberingId == paragraph.properties.numId ? source : null;
+  }
 }
 
 class _OdtListMarker {

@@ -500,6 +500,7 @@ final class _OdtReader {
     int tableDepth = 0,
     int listDepth = 0,
     String? inheritedListStyle,
+    WmlOdtListItem? containingListItem,
     void Function(XmlElement, List<WmlBlock>)? onColumnSection,
   }) {
     final result = <WmlBlock>[];
@@ -555,6 +556,7 @@ final class _OdtReader {
             tableDepth: tableDepth,
             depth: listDepth,
             inheritedStyle: inheritedListStyle,
+            containingListItem: containingListItem,
           ),
         );
       } else if (_is(node, odfTextNamespace, 'section')) {
@@ -2059,6 +2061,7 @@ final class _OdtReader {
     required int tableDepth,
     required int depth,
     String? inheritedStyle,
+    WmlOdtListItem? containingListItem,
   }) {
     _structuralText(element);
     if (depth >= 9 || ++_listCount > 1000) {
@@ -2108,12 +2111,10 @@ final class _OdtReader {
             (_attr(level, 'num-suffix', _style) ?? '.') != '.')) {
       _unsupported(level);
     }
-    final bullet = switch (depth) {
-      0 => '•',
-      1 => '◦',
-      _ => '▪',
-    };
-    if (!numbered && _attr(level, 'bullet-char', odfTextNamespace) != bullet) {
+    final bullet = _attr(level, 'bullet-char', odfTextNamespace);
+    // A formerly nested item can move to the outer list after an edit.
+    // Keep its stock glyph when depth and marker are no longer paired.
+    if (!numbered && !const {'•', '◦', '▪'}.contains(bullet)) {
       _unsupported(level);
     }
     if (!numbered &&
@@ -2203,12 +2204,14 @@ final class _OdtReader {
           (restart == null || restart < 1 || restart > 1000000)) {
         _unsupported(item);
       }
+      final ownership = WmlOdtListItem(id, parent: containingListItem);
       final blocks = _blocks(
         item,
         inNote: inNote,
         tableDepth: tableDepth,
         listDepth: depth + 1,
         inheritedListStyle: name,
+        containingListItem: ownership,
       );
       if (blocks.isEmpty || blocks.first is! WmlParagraph) _unsupported(item);
       if (listParagraphs.contains(blocks.first) ||
@@ -2236,7 +2239,7 @@ final class _OdtReader {
               hasAuthoredLabelIndent ||
               (alignedLabel &&
                   block.properties.explicitIndent &&
-                  sourceIndent.left >= left &&
+                  sourceIndent.left + 0.000001 >= (first ? left : labelTab) &&
                   (sourceIndent.hanging - expectedHanging).abs() <= 0.000001);
           if (sourceIndent.firstLine != 0 ||
               (sourceIndent.hanging != 0 && !hasProjectedIndent)) {
@@ -2253,6 +2256,7 @@ final class _OdtReader {
             );
           }
           block.properties
+            ..odtListItem = ownership
             ..numId = first ? id : null
             ..numberingSuppressed = !first
             ..ilvl = depth
