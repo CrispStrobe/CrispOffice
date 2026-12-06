@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:quds_office_engine/quds_office_engine.dart';
 import 'package:test/test.dart';
@@ -925,6 +926,35 @@ ${sharedPosition == null ? '' : '<c:dLbls><c:dLblPos val="$sharedPosition"/></c:
       expect(layout.legend, hasLength(4));
     },
   );
+
+  test('broad worksheet percentages use the rounded horizontal position', () {
+    final visual = OfficeVisual(
+      kind: OfficeVisualKind.chartPie,
+      chart: ChartDisplay(spreadsheetPieLayout: true, showPercent: true),
+      points: [
+        ChartPoint(label: 'A', value: 31.3),
+        ChartPoint(label: 'B', value: 33.6),
+        ChartPoint(label: 'C', value: 35.1),
+      ],
+    );
+    final layout = OfficePieLayout(visual, 400, 300);
+    final slice = layout.slices[1];
+    final label = layout.dataLabels[1];
+    final distance = layout.radius * .83;
+    expect(slice.sweep, closeTo(2 * math.pi * .336, 1e-8));
+    expect(label.text, '34%');
+    expect(
+      label.x,
+      closeTo(layout.cx + distance * math.cos(82.8 * math.pi / 180), 1e-8),
+    );
+    expect(
+      label.y,
+      closeTo(
+        layout.cy + distance * math.sin(slice.start + slice.sweep / 2),
+        1e-8,
+      ),
+    );
+  });
 
   test('measured chart titles and narrow legends retain their contents', () {
     final chart = OfficeVisual(

@@ -5351,6 +5351,11 @@ void main() {
   test(
     'worksheet pie paths are outside the PDF title and label text objects',
     () {
+      final face = SfntFont.parse(
+        File(
+          '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+        ).readAsBytesSync(),
+      );
       final sheet = SmlWorksheet(name: 'Drawing', sheetId: 1)
         ..drawings.add(
           SmlDrawing(
@@ -5364,6 +5369,9 @@ void main() {
               chart: ChartDisplay(
                 spreadsheetPieLayout: true,
                 showPercent: true,
+                dataLabelSize: 10,
+                dataLabelFamily: 'Calibri',
+                titleBold: false,
               ),
               points: [
                 ChartPoint(label: 'A', value: 3, color: 'C0504D'),
@@ -5372,8 +5380,14 @@ void main() {
             ),
           ),
         );
-      final bytes = OfficePrint.workbook(SmlWorkbook(sheets: [sheet]));
-      final content = _inflated(bytes).single;
+      final bytes = OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet]),
+        fonts: OfficeFontSet(
+          primary: face,
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      );
+      final content = _inflated(bytes).join();
       final textObjects = RegExp(r'^BT\n([\s\S]*?)^ET$', multiLine: true);
       final curve = RegExp(r' c$', multiLine: true);
       expect(textObjects.allMatches(content), hasLength(greaterThan(1)));
@@ -5389,6 +5403,26 @@ void main() {
       final page = PdfFile.open(bytes).displayList(0);
       expect(page.plainText, contains('Market share'));
       expect(page.plainText, contains('75%'));
+      final glyphs = page.ops
+          .whereType<PdfDrawText>()
+          .where((glyph) => glyph.color == 0xFF000000)
+          .toList();
+      final firstDigit = glyphs.indexWhere((glyph) => glyph.text == '7');
+      expect(firstDigit, isNonNegative);
+      expect(glyphs[firstDigit + 1].text, '5');
+      expect(glyphs[firstDigit + 2].text, '%');
+      final digitAdvance = FontMetrics(
+        font: face,
+        fontSizePoints: 10,
+      ).characterWidth(0x37).roundToDouble();
+      expect(
+        glyphs[firstDigit + 1].x - glyphs[firstDigit].x,
+        closeTo(digitAdvance, .001),
+      );
+      expect(
+        glyphs[firstDigit + 2].x - glyphs[firstDigit + 1].x,
+        closeTo(digitAdvance, .001),
+      );
     },
   );
 

@@ -45,6 +45,7 @@ abstract final class OfficePdfVisuals {
     String Function()? nextImageName,
     ChartTextMeasure? measureChartText,
     PdfChartText? drawChartText,
+    PdfChartText? drawWorksheetPiePercentage,
     String? axisLocale,
     ({double x, double y})? worksheetPageOrigin,
     bool interpolatePictureAlpha = false,
@@ -157,6 +158,7 @@ abstract final class OfficePdfVisuals {
           drawText,
           measureChartText,
           drawChartText,
+          drawWorksheetPiePercentage,
         );
       case OfficeVisualKind.chartLine:
         _line(
@@ -419,6 +421,7 @@ abstract final class OfficePdfVisuals {
     void Function(String, double, double, double, String) drawText,
     ChartTextMeasure? measure,
     PdfChartText? styled,
+    PdfChartText? drawWorksheetPiePercentage,
   ) {
     final layout = OfficePieLayout(visual, w, h, measure: measure);
     canvas.fillRect(x, y, w, h, 'FFFFFF');
@@ -496,9 +499,12 @@ abstract final class OfficePdfVisuals {
       canvas.closePath();
       canvas.fill();
     }
+    final drawLabel = worksheet && visual.chart.showPercent
+        ? drawWorksheetPiePercentage ?? chartText
+        : chartText;
     for (final label in layout.dataLabels) {
       final size = visual.chart.dataLabelSize ?? 9;
-      chartText(
+      drawLabel(
         label.text,
         x + label.x - label.width / 2,
         y + label.y + size / 3,

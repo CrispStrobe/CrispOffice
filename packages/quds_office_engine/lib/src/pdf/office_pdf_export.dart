@@ -8713,6 +8713,7 @@ abstract final class OfficePdfExport {
               drawText: sink.drawText,
               measureChartText: sink.measureChartText,
               drawChartText: sink.drawChartText,
+              drawWorksheetPiePercentage: sink.drawWorksheetPiePercentage,
               nextImageName: sink.nextImageName,
               interpolatePictureAlpha: authoredRows,
               alternateSvg: switch (drawing.importedSvgPicture) {
@@ -8758,6 +8759,7 @@ abstract final class OfficePdfExport {
             drawText: sink.drawText,
             measureChartText: sink.measureChartText,
             drawChartText: sink.drawChartText,
+            drawWorksheetPiePercentage: sink.drawWorksheetPiePercentage,
             nextImageName: sink.nextImageName,
             axisLocale: book.formulaLocale,
           );
@@ -12564,6 +12566,27 @@ class _PageSink {
     bool bold,
     String? family,
   ) => drawText(text, x, y, size, color, bold: bold, family: family);
+
+  // Percentage digits use whole chart-point advances before the sheet
+  // print scale is applied. Keep the fractional label placement.
+  void drawWorksheetPiePercentage(
+    String text,
+    double x,
+    double y,
+    double size,
+    String color,
+    bool bold,
+    String? family,
+  ) => drawText(
+    text,
+    x,
+    y,
+    size,
+    color,
+    bold: bold,
+    family: family,
+    nativeScale: 1,
+  );
 
   /// Advance width of a single space for line layout.
   double spaceWidth(

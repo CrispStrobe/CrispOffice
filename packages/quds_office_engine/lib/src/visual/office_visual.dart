@@ -795,7 +795,14 @@ class OfficePieLayout {
       }
       start += sweep;
     }
-    _placeDataLabels(chart, width, height, measure, bestFit: nativeBottom);
+    _placeDataLabels(
+      chart,
+      width,
+      height,
+      measure,
+      bestFit: nativeBottom,
+      percentages: percentages,
+    );
   }
 
   void _placeDataLabels(
@@ -804,13 +811,13 @@ class OfficePieLayout {
     double height,
     ChartTextMeasure? measure, {
     required bool bestFit,
+    required List<int> percentages,
   }) {
     final size = chart.dataLabelSize ?? 9;
     // The labels on evenly divided pies sit closer to the outer arc
     // because their wedges leave enough space for the full text there.
-    final innerRadius =
-        radius *
-        (slices.every((slice) => slice.sweep >= math.pi / 2) ? .83 : .79);
+    final evenlyDivided = slices.every((slice) => slice.sweep >= math.pi / 2);
+    final innerRadius = radius * (evenlyDivided ? .83 : .79);
     // On overlaid plots, Excel keeps inside labels a font-relative distance
     // from the arc as the plot grows. Keep the usual fit test for narrow slices.
     final insideDistance = chart.titleOverlay != false && titleLines.isNotEmpty
@@ -818,9 +825,17 @@ class OfficePieLayout {
         : innerRadius;
     final exterior = <(int, double)>[];
     final occupied = <({String text, double x, double y, double width})>[];
-    for (final slice in slices) {
+    final usePercentageAngles =
+        bestFit && evenlyDivided && percentages.isNotEmpty;
+    var percentageStart = slices.firstOrNull?.start ?? 0;
+    for (final (index, slice) in slices.indexed) {
       if (slice.label.isEmpty) continue;
+      final percentageSweep = usePercentageAngles
+          ? percentages[index] * math.pi / 50
+          : 0.0;
       final angle = slice.start + slice.sweep / 2;
+      final percentageAngle = percentageStart + percentageSweep / 2;
+      percentageStart += percentageSweep;
       final advance =
           bestFit ||
               chart.dataLabelSize != null ||
@@ -842,8 +857,14 @@ class OfficePieLayout {
                 ? radius + size
                 : insideDistance
           : radius * (outside ? 1.10 : .73);
-      final radialX = distance * math.cos(angle);
       final radialY = distance * math.sin(angle);
+      final exactX = distance * math.cos(angle);
+      // On broad worksheet slices facing up or down, the printed
+      // percentage controls the horizontal inset from the vertical axis.
+      // Keep height tied to the slice geometry.
+      final radialX = usePercentageAngles && radialY.abs() > exactX.abs()
+          ? distance * math.cos(percentageAngle)
+          : exactX;
       // On an overlaid worksheet pie, wide slices pointing toward either
       // side inset the label and move it away from the horizontal diameter.
       final sideLabelWeight =
