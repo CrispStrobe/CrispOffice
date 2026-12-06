@@ -11878,6 +11878,37 @@ void main() {
     expect(i.y - x.y, closeTo(13, 0.001));
   });
 
+  test('Legacy worksheet Arial keeps native advances for Latin Extended A', () {
+    final sheet = SmlWorksheet(name: 'Names', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(13)
+      ..importColumnWidth(0, 40);
+    const label = 'WłśWW';
+    sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..fontSize = 10
+      ..value = label;
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+    final marks = pdf.displayList(0).ops.whereType<PdfDrawText>().toList();
+    expect(marks.map((mark) => mark.text).join(), label);
+    final metrics = FontMetrics(font: face, fontSizePoints: 10);
+    for (var i = 1; i < marks.length; i++) {
+      expect(
+        marks[i].x - marks[i - 1].x,
+        closeTo(metrics.characterWidth(label.codeUnitAt(i - 1)).round(), 0.001),
+      );
+    }
+  });
+
   test('General print uses six significant digits for long integers', () {
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
       ..pageSetup = SmlPageSetup()

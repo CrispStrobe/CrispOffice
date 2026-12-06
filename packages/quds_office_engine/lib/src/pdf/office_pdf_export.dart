@@ -1862,6 +1862,15 @@ abstract final class OfficePdfExport {
     bool nativeWesternLabel(String text) =>
         authoredRows && _PageSink._winAnsiOnly(text, allowTabs: true);
 
+    bool usesNativeExtendedLatin(SmlCell cell) {
+      final family = book.styles?.familyAt(cell.styleIndex)?.toLowerCase();
+      return (calibri11Grid &&
+              (storedGridDefault - 14.95).abs() < 1e-8 &&
+              cell.fontSize == 11 &&
+              family == 'calibri') ||
+          (msSansSerifPrintGrid && cell.fontSize == 10 && family == 'arial');
+    }
+
     bool simpleInlineLabel(SmlCell cell, String text) =>
         !wraps(cell, text) &&
         !text.contains('\r') &&
@@ -1874,13 +1883,7 @@ abstract final class OfficePdfExport {
                   cp == 0x0394 || // Greek capital delta.
                   cp == 0x2212 || // Mathematical minus.
                   (cp >= 0x25a0 && cp <= 0x25ff) ||
-                  (cp >= 0x100 &&
-                      cp <= 0x17f &&
-                      calibri11Grid &&
-                      (storedGridDefault - 14.95).abs() < 1e-8 &&
-                      cell.fontSize == 11 &&
-                      book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
-                          'calibri'),
+                  (cp >= 0x100 && cp <= 0x17f && usesNativeExtendedLatin(cell)),
             ));
 
     bool isFranklinGothicBook(String? family) =>
