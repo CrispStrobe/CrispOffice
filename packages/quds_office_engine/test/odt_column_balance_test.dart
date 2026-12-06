@@ -38,16 +38,20 @@ void _writeFixture(
 }) {
   final prefix = Platform.environment['CRISP_WRITER_COLUMN_BALANCE_FIXTURE'];
   if (prefix == null) return;
-  final font = SfntFont.parse(
-    File(
-      '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-    ).readAsBytesSync(),
-  );
   final stem = '$prefix-$name';
   File('$stem.odt').writeAsBytesSync(
     editableNotes
         ? OdtDocumentWriter.writeEditableZoteroBytes(document)
         : OdtDocumentWriter.writeBytes(document),
+  );
+  _writePdfFixture(stem, document);
+}
+
+void _writePdfFixture(String stem, WmlDocument document) {
+  final font = SfntFont.parse(
+    File(
+      '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+    ).readAsBytesSync(),
   );
   File(
     '$stem-crisp.pdf',
@@ -304,6 +308,214 @@ void main() {
       words,
     );
   });
+
+  for (final wrap in [
+    PictureWrap.square,
+    PictureWrap.tight,
+    PictureWrap.through,
+    PictureWrap.topAndBottom,
+  ]) {
+    test('balances around a ${wrap.name} picture on the page', () {
+      final picture = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 72,
+        height: 36,
+        imageBytes: PngBytes.rgba(
+          width: 8,
+          height: 8,
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        ),
+        picture: PictureAdjust(
+          wrap: wrap,
+          wrapDistL: 0,
+          wrapDistR: 6,
+          wrapDistB: 4,
+          wrapOutline: PictureWrapOutline(const [
+            (x: 0, y: 0),
+            (x: 16200, y: 0),
+            (x: 16200, y: 21600),
+            (x: 0, y: 21600),
+          ]),
+        ),
+      );
+      final section = _section(
+        [
+          WmlVisual(visual: picture),
+          for (var index = 1; index <= 8; index++) _p('Body$index'),
+        ],
+        continuous: false,
+        balance: true,
+      );
+      final document = WmlDocument(sections: [section]);
+      final page = WordLayoutEngine(font: null).layout(document).pages.single;
+      final box = page.frames.single;
+      expect(box.visual, same(picture));
+      expect((box.x, box.y, box.width, box.height), (30, 24, 72, 36));
+      expect(page.lines.map((line) => line.text), [
+        for (var index = 1; index <= 8; index++) 'Body$index',
+      ]);
+      expect(page.lines.map((line) => line.paragraphIndex), [
+        for (var index = 0; index < 8; index++) index,
+      ]);
+      final right = page.lines.where((line) => line.x == 250).toList();
+      if (wrap == PictureWrap.topAndBottom) {
+        expect(page.lines.first.x, 30);
+        expect(page.lines.first.y, 74);
+        expect(right, hasLength(5));
+      } else {
+        expect(page.lines.first.x, wrap == PictureWrap.square ? 108 : 90);
+        expect(page.lines[1].x, page.lines.first.x);
+        expect(page.lines[2].x, page.lines.first.x);
+        expect(page.lines[3].x, 30);
+        expect(right, hasLength(4));
+      }
+      final prefix =
+          Platform.environment['CRISP_WRITER_COLUMN_BALANCE_FIXTURE'];
+      if (prefix != null) {
+        _writePdfFixture('$prefix-floating-picture-${wrap.name}', document);
+      }
+    });
+  }
+
+  test('a floating picture can follow its anchor into the next column', () {
+    final picture = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 80,
+      height: 42,
+      picture: PictureAdjust(wrap: PictureWrap.square, wrapDistR: 6),
+    );
+    final section = _section(
+      [
+        for (var index = 1; index <= 4; index++) _p('Body$index'),
+        WmlVisual(visual: picture),
+        for (var index = 5; index <= 8; index++) _p('Body$index'),
+      ],
+      continuous: false,
+      balance: true,
+    );
+    final page = WordLayoutEngine(
+      font: null,
+    ).layout(WmlDocument(sections: [section])).pages.single;
+    expect(page.frames.single.visual, same(picture));
+    expect((page.frames.single.x, page.frames.single.y), (250, 24));
+    expect(page.lines.map((line) => line.x), [
+      30,
+      30,
+      30,
+      30,
+      336,
+      336,
+      336,
+      250,
+    ]);
+  });
+
+  test('a picture that changes columns fits the destination column', () {
+    final picture = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 180,
+      height: 36,
+      picture: PictureAdjust(wrap: PictureWrap.square, wrapDistB: 0),
+    );
+    final section = _section(
+      [
+        for (var index = 1; index <= 4; index++) _p('Body$index'),
+        WmlVisual(visual: picture),
+        for (var index = 5; index <= 8; index++) _p('Body$index'),
+      ],
+      continuous: false,
+      balance: true,
+      widths: const [
+        (relativeWidth: 280, startIndent: 0, endIndent: 20),
+        (relativeWidth: 140, startIndent: 0, endIndent: 0),
+      ],
+    );
+    final page = WordLayoutEngine(
+      font: null,
+    ).layout(WmlDocument(sections: [section])).pages.single;
+    final box = page.frames.single;
+    expect((box.x, box.y, box.width), (310, 24, 140));
+    expect(page.lines.skip(4).map((line) => line.x), everyElement(310));
+    expect(page.lines[4].y, 60);
+  });
+
+  test('balancing keeps a picture placed at the start of the final page', () {
+    final picture = OfficeVisual(
+      kind: OfficeVisualKind.picture,
+      width: 72,
+      height: 36,
+      picture: PictureAdjust(wrap: PictureWrap.square, wrapDistR: 6),
+    );
+    final section = _section(
+      [
+        for (var index = 0; index < 20; index++) _p('Earlier$index'),
+        WmlVisual(visual: picture),
+        for (var index = 0; index < 8; index++) _p('Final$index'),
+      ],
+      continuous: false,
+      balance: true,
+    );
+    final document = WmlDocument(sections: [section]);
+    final pages = WordLayoutEngine(font: null).layout(document).pages;
+    section.balanceColumns = false;
+    final ordinary = WordLayoutEngine(font: null).layout(document).pages;
+    expect(pages, hasLength(2));
+    expect(_linePositions(pages.first), _linePositions(ordinary.first));
+    expect(pages.first.frames, isEmpty);
+    expect(pages.last.frames.single.visual, same(picture));
+    expect(pages.last.lines.map((line) => line.x), [
+      108,
+      108,
+      30,
+      30,
+      250,
+      250,
+      250,
+      250,
+    ]);
+  });
+
+  test(
+    'a continued paragraph keeps every word after a picture wraps its opening',
+    () {
+      final words = [for (var index = 100; index < 220; index++) 'Word$index'];
+      final paragraph = _p(words.join(' '));
+      final picture = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 110,
+        height: 108,
+        picture: PictureAdjust(wrap: PictureWrap.square, wrapDistR: 8),
+      );
+      final section = _section(
+        [WmlVisual(visual: picture), paragraph],
+        continuous: false,
+        balance: true,
+      );
+      final document = WmlDocument(sections: [section]);
+      final pages = WordLayoutEngine(font: null).layout(document).pages;
+      section.balanceColumns = false;
+      final ordinary = WordLayoutEngine(font: null).layout(document).pages;
+      expect(pages, hasLength(2));
+      expect(pages.first.frames.single.visual, same(picture));
+      expect(pages.last.frames, isEmpty);
+      expect(_linePositions(pages.first), _linePositions(ordinary.first));
+      expect(
+        pages.last.lines.where((line) => line.x == 250).length,
+        greaterThan(ordinary.last.lines.where((line) => line.x == 250).length),
+      );
+      expect(
+        pages
+            .expand((page) => page.lines)
+            .expand((line) => line.text.trim().split(RegExp(r'\s+'))),
+        words,
+      );
+    },
+  );
 
   test('unequal widths rewrap the balanced text and keep every word', () {
     final words = [for (var index = 0; index < 19; index++) 'Word00$index'];

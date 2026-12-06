@@ -515,9 +515,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   fixed page- and margin-relative text boxes with a dedicated anchor
   paragraph. The four insets and wrap mode survive export and reopen,
   including both wrap fixtures resaved by LibreOffice. Text-relative anchors,
-  linked text boxes, balancing around floating pictures, and importing
-  fixed-label footnotes from ordinary ODT exports remain open.
+  linked text boxes, and importing fixed-label footnotes from ordinary ODT
+  exports remain open.
   [ODF frame and text-box schema](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#element-draw_text-box)
+- Writer also balances around floating pictures with square, tight, through,
+  and top-and-bottom wrapping. Pictures stay on their original page and
+  follow their anchors between columns. Tests cover a picture at the start
+  of the final page and a paragraph continuing from wrapped text on the
+  previous page. PDF raster checks confirm picture bounds and text placement.
+  Floating picture anchors and wrap still need ODT round-trip support.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that
