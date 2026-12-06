@@ -97,7 +97,7 @@ void main() {
     expect(paragraph.inlines, contains(anchor));
   });
 
-  test('cell pictures can switch between inline and Top and Bottom', () {
+  test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(
         kind: OfficeVisualKind.picture,
@@ -151,7 +151,22 @@ void main() {
     controller.undo();
     expect(anchor.paragraphAnchoredPicture, same(picture));
 
-    controller.setSelectedPictureWrap(PictureWrap.square);
+    for (final wrap in [
+      PictureWrap.square,
+      PictureWrap.tight,
+      PictureWrap.through,
+    ]) {
+      controller.setSelectedPictureWrap(wrap);
+      expect(cell.blocks.single, same(paragraph));
+      expect(anchor.paragraphAnchoredPicture, same(picture));
+      expect(
+        controller.documentLaidOut.pages.single.frames
+            .singleWhere((box) => identical(box.visual, picture.visual))
+            .isParagraphAnchoredPicture,
+        isTrue,
+      );
+    }
+    controller.setSelectedPictureWrap(PictureWrap.behind);
     expect(cell.blocks.last, same(picture));
     expect(
       controller.documentLaidOut.pages.single.frames.any(

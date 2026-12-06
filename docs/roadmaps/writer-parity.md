@@ -581,8 +581,16 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   for `test/odt_reader_images_test.dart` and use
   `test_writer_column_separator_live.py --cell-pictures`. The ODT and
   DOCX fixtures match LibreOffice within 1 pt for painted pictures and
-  0.2 pt for text. Other cell wrap modes, DOCX anchor references, and
-  shared anchors in auxiliary stories remain open.
+  0.2 pt for text. Square, Tight, and Through now also wrap within their
+  owning cells, including subsequent paragraphs beside the same picture.
+  Rows grow to contain the drawing and sibling cells keep their geometry.
+  Set `CRISP_WRITER_CELL_SIDE_WRAP_FIXTURE` for the image tests and use
+  `test_writer_column_separator_live.py --cell-side-wrap`. LibreOffice
+  matches the fixture's text within 0.6 pt, except at the exact lower edge
+  of the Square ODT picture, where it wraps one more line. LibreOffice
+  also clips the visible ODT raster to the narrower Tight and Through
+  contour in these fixtures. Matching that painting remains open, along
+  with other cell wrap modes, DOCX anchor references, and auxiliary stories.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that

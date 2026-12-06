@@ -698,12 +698,9 @@ void main() {
     await expectLater(
       OdtDocumentReader.readBytes(
         _odt(
-          body(frame),
+          body(frame.replaceFirst('svg:x="4pt"', 'svg:x="-4pt"')),
           files: files,
-          styles: styles.replaceFirst(
-            'style:wrap="none"',
-            'style:wrap="parallel"',
-          ),
+          styles: styles,
         ),
       ),
       throwsA(isA<UnsupportedError>()),
@@ -765,79 +762,229 @@ void main() {
     }
   });
 
-  test('a cell picture follows the opening line across a split row', () {
-    WmlParagraph paragraph(String text) => WmlParagraph(
-      properties: WmlParagraphProps(
-        lineSpacingRule: WmlLineSpacingRule.exact,
-        lineSpacing: 18,
-        spacingBefore: 0,
-        spacingAfter: 0,
-      ),
-      inlines: [WmlRun(text: text)],
-    );
-    final picture = OfficeVisual(
-      kind: OfficeVisualKind.picture,
-      imageBytes: _png,
-      width: 24,
-      height: 36,
-      picture: PictureAdjust(wrap: PictureWrap.topAndBottom, wrapDistB: 6),
-    );
-    final owner = paragraph('Owner')
-      ..inlines.add(
-        WmlRun(
-          text: '',
-          inlineVisual: WmlVisual(visual: picture),
-        ),
-      );
-    final table = WmlTable(
-      grid: [140],
-      properties: WmlTableProps(cellMargin: 0),
-      rows: [
-        WmlTableRow(
-          cells: [
-            WmlTableCell(
-              blocks: [
-                paragraph('First'),
-                paragraph('Second'),
-                owner,
-                for (var index = 0; index < 8; index++)
-                  paragraph('Later$index'),
+  for (final wrap in [
+    PictureWrap.square,
+    PictureWrap.tight,
+    PictureWrap.through,
+  ]) {
+    test(
+      '${wrap.name} cell pictures wrap only their cell across round trips',
+      () async {
+        final image = PngBytes.rgba(
+          width: 40,
+          height: 36,
+          plot: (x, y, rgba) {
+            rgba[0] = 68;
+            rgba[1] = 175;
+            rgba[2] = 213;
+            rgba[3] = 255;
+          },
+        );
+        final picture = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 40,
+          height: 36,
+          imageBytes: image,
+          picture: PictureAdjust(
+            wrap: wrap,
+            wrapDistR: 4,
+            wrapOutline: wrap == PictureWrap.square
+                ? null
+                : PictureWrapOutline(const [
+                    (x: 0, y: 0),
+                    (x: 16200, y: 0),
+                    (x: 16200, y: 21600),
+                    (x: 0, y: 21600),
+                  ]),
+          ),
+        );
+        WmlParagraph paragraph(String text) => WmlParagraph(
+          properties: WmlParagraphProps(
+            lineSpacingRule: WmlLineSpacingRule.exact,
+            lineSpacing: 18,
+            spacingBefore: 0,
+            spacingAfter: 0,
+          ),
+          inlines: [WmlRun(text: text)],
+        );
+        final owner = paragraph('Owner')
+          ..inlines.add(
+            WmlRun(
+              text: '',
+              inlineVisual: WmlVisual(visual: picture),
+            ),
+          );
+        final table = WmlTable(
+          grid: [120, 120],
+          properties: WmlTableProps(cellMargin: 0, fixedLayout: true),
+          rows: [
+            WmlTableRow(
+              cells: [
+                WmlTableCell(
+                  blocks: [owner, paragraph('Beside'), paragraph('Below')],
+                ),
+                WmlTableCell(blocks: [paragraph('Neighbor')]),
               ],
             ),
           ],
-        ),
-      ],
+        );
+        final document = WmlDocument(
+          sections: [
+            WmlSection(blocks: [table]),
+          ],
+        );
+        final odt = OdtDocumentWriter.writeBytes(document);
+        final docx = WordSerializer().writeBytes(document);
+        for (final reopened in [
+          document,
+          await OdtDocumentReader.readBytes(odt),
+          WordDeserializer().readBytes(docx),
+        ]) {
+          final page = WordLayoutEngine(
+            font: null,
+          ).layout(reopened).pages.single;
+          final box = page.frames.singleWhere(
+            (box) => box.isParagraphAnchoredPicture,
+          );
+          expect(box.visual!.picture.wrap, wrap);
+          expect(box.visual!.imageBytes, orderedEquals(image));
+          expect(page.lines.map((line) => line.text), [
+            'Owner',
+            'Beside',
+            'Below',
+            'Neighbor',
+          ]);
+          final margin = reopened.sections.single.margins.left;
+          final wrappedX = margin + (wrap == PictureWrap.square ? 44 : 34);
+          expect(page.lines.map((line) => line.x), [
+            wrappedX,
+            wrappedX,
+            margin,
+            margin + 120,
+          ]);
+          expect(page.lines.map((line) => line.y), [
+            box.y,
+            box.y + 18,
+            box.y + 36,
+            box.y,
+          ]);
+        }
+
+        final prefix =
+            Platform.environment['CRISP_WRITER_CELL_SIDE_WRAP_FIXTURE'];
+        if (prefix != null) {
+          final stem = '$prefix-${wrap.name}';
+          File('$stem.odt').writeAsBytesSync(odt);
+          File('$stem.docx').writeAsBytesSync(docx);
+          final font = SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+            ).readAsBytesSync(),
+          );
+          File(
+            '$stem-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(document, font: font));
+        }
+
+        // The cell border encloses the drawing even if its text ends sooner.
+        table.rows.first.cells.first.blocks.removeRange(1, 3);
+        final shortPage = WordLayoutEngine(
+          font: null,
+        ).layout(document).pages.single;
+        final cell = shortPage.frames.firstWhere(
+          (box) => box.kind == LaidOutBoxKind.tableCell,
+        );
+        final ink = shortPage.frames.singleWhere(
+          (box) => box.isParagraphAnchoredPicture,
+        );
+        expect(cell.y + cell.height, greaterThanOrEqualTo(ink.y + ink.height));
+      },
     );
-    final document = WmlDocument(
-      sections: [
-        WmlSection(
-          pageSize: const WmlPageSize(width: 190, height: 130),
-          margins: const WmlPageMargins(
-            left: 15,
-            top: 15,
-            right: 15,
-            bottom: 15,
+  }
+
+  for (final wrap in [PictureWrap.topAndBottom, PictureWrap.square]) {
+    test(
+      '${wrap.name} picture follows its cell paragraph across a split row',
+      () {
+        WmlParagraph paragraph(String text) => WmlParagraph(
+          properties: WmlParagraphProps(
+            lineSpacingRule: WmlLineSpacingRule.exact,
+            lineSpacing: 18,
+            spacingBefore: 0,
+            spacingAfter: 0,
           ),
-          blocks: [paragraph('Before'), table],
-        ),
-      ],
+          inlines: [WmlRun(text: text)],
+        );
+        final picture = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          imageBytes: _png,
+          width: 24,
+          height: 36,
+          offsetY: wrap == PictureWrap.square ? 18 : 0,
+          picture: PictureAdjust(wrap: wrap, wrapDistB: 6),
+        );
+        final owner = paragraph('Owner')
+          ..inlines.add(
+            WmlRun(
+              text: '',
+              inlineVisual: WmlVisual(visual: picture),
+            ),
+          );
+        final table = WmlTable(
+          grid: [140],
+          properties: WmlTableProps(cellMargin: 0),
+          rows: [
+            WmlTableRow(
+              cells: [
+                WmlTableCell(
+                  blocks: [
+                    paragraph('First'),
+                    paragraph('Second'),
+                    owner,
+                    for (var index = 0; index < 8; index++)
+                      paragraph('Later$index'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        );
+        final document = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 190, height: 130),
+              margins: const WmlPageMargins(
+                left: 15,
+                top: 15,
+                right: 15,
+                bottom: 15,
+              ),
+              blocks: [paragraph('Before'), table],
+            ),
+          ],
+        );
+        final pages = WordLayoutEngine(font: null).layout(document).pages;
+        expect(pages.length, greaterThan(1));
+        expect(pages.first.lines.map((line) => line.text), contains('Second'));
+        final page = pages.singleWhere(
+          (page) => page.frames.any((box) => identical(box.visual, picture)),
+        );
+        expect(page, same(pages[1]));
+        final box = page.frames.singleWhere(
+          (box) => identical(box.visual, picture),
+        );
+        final line = page.lines.singleWhere(
+          (line) => identical(owner, line.sourceParagraph),
+        );
+        expect(box.isParagraphAnchoredPicture, isTrue);
+        if (wrap == PictureWrap.square) {
+          expect(box.y, closeTo(line.y + 18, 0.051));
+        } else {
+          expect(line.y, closeTo(box.y + box.height + 6, 0.051));
+        }
+      },
     );
-    final pages = WordLayoutEngine(font: null).layout(document).pages;
-    expect(pages.length, greaterThan(1));
-    expect(pages.first.lines.map((line) => line.text), contains('Second'));
-    final page = pages.singleWhere(
-      (page) => page.frames.any((box) => identical(box.visual, picture)),
-    );
-    expect(page, same(pages[1]));
-    final box = page.frames.singleWhere(
-      (box) => identical(box.visual, picture),
-    );
-    final line = page.lines.singleWhere(
-      (line) => identical(owner, line.sourceParagraph),
-    );
-    expect(box.isParagraphAnchoredPicture, isTrue);
-    expect(line.y, closeTo(box.y + box.height + 6, 0.051));
-  });
+  }
 
   test(
     'pictures in body table cells and authored notes remain independently owned',

@@ -3730,6 +3730,7 @@ class WordLayoutEngine {
     bool measureBody = false,
     bool wrapText = true,
     bool fitText = false,
+    List<LaidOutBox>? cellWrapBoxes,
     bool movedParagraphMark = false,
     void Function(double)? onIntrinsicWidth,
     _ColumnContinuation? columnContinuation,
@@ -3818,6 +3819,7 @@ class WordLayoutEngine {
     // Several flow breaks can give a textless paragraph multiple fragments.
     if (movedParagraphMark ||
         (text.isEmpty &&
+            cellWrapBoxes?.isNotEmpty != true &&
             listLabel == null &&
             !paragraph.properties.pageNumberField &&
             paragraph.properties.noteId == null &&
@@ -4200,15 +4202,16 @@ class WordLayoutEngine {
 
     final anchoredPictures = paragraphPictures;
     final bool wrapsFrames =
-        allowBreak &&
-        flow != null &&
-        (anchoredPictures?.any(
-                  (picture) =>
-                      _wrapsPicture(picture) ||
-                      picture.picture.wrap == PictureWrap.topAndBottom,
-                ) ==
-                true ||
-            currentFrames.any(_excludesWordText));
+        cellWrapBoxes?.isNotEmpty == true ||
+        (allowBreak &&
+            flow != null &&
+            (anchoredPictures?.any(
+                      (picture) =>
+                          _wrapsPicture(picture) ||
+                          picture.picture.wrap == PictureWrap.topAndBottom,
+                    ) ==
+                    true ||
+                currentFrames.any(_excludesWordText)));
     // Wrapping uses a separate breaker and does not replace the ordinary
     // paragraph cache. Discard an older entry: a dirty paragraph may change
     // its font or text while wrapping, then later move off the frame's page.
@@ -4733,9 +4736,11 @@ class WordLayoutEngine {
         final available = lineNumber == 0 ? firstLineWidth : maxWidth;
         final rtl = paragraph.properties.bidiBaseLevel == 1;
         final left = lineOrigin + textLeft + shift;
-        final wrapBoxes = tentativePictures.isEmpty
-            ? currentFrames
-            : [...currentFrames, ...tentativePictures];
+        final wrapBoxes =
+            cellWrapBoxes ??
+            (tentativePictures.isEmpty
+                ? currentFrames
+                : [...currentFrames, ...tentativePictures]);
         var band = wrapsFrames
             ? _frameWrapBand(
                 wrapBoxes,
@@ -6050,6 +6055,8 @@ class WordLayoutEngine {
           final int cellParagraphCount = blockParagraphOffsets[c].last;
           var cellPara = cellParaStart + blockParagraphOffsets[c][nextBlock[c]];
           final cellTop = rowStartY + spacing.top + cellInsets.top;
+          final cellX = x + leftSpacing + cellInsets.left;
+          final cellPictures = _CellPictureFlow();
           var cellY = cellTop;
           if (sliceStart && hiddenCells.contains(c)) {
             cellY += _estimateCellBlockHeight(
@@ -6070,15 +6077,19 @@ class WordLayoutEngine {
                 ? cellY
                 : cellY - _cellParagraphOverlap(blocks[bi - 1], block);
             if (allowBreak && canSplitRow && cellY > cellTop + 0.5) {
+              final probePictures = cellPictures.copy();
               final blockHeight = _estimateCellBlockHeight(
                 block,
                 section,
                 maxWidth: contentWidth,
+                x: cellX,
+                y: blockY,
+                cellPictures: probePictures,
                 wrapText: cell.noWrap != true,
                 fitText: identical(block, fittedParagraph),
               );
               final blockBottom = blockY + blockHeight;
-              if (blockBottom > pageBottom) {
+              if (math.max(blockBottom, probePictures.bottom) > pageBottom) {
                 needsContinue = true;
                 break;
               }
@@ -6086,16 +6097,19 @@ class WordLayoutEngine {
               if (bi + 1 < blocks.length) {
                 final nextBlock = blocks[bi + 1];
                 if (_listOrphanPair(block, nextBlock)) {
+                  final nextY =
+                      blockBottom - _cellParagraphOverlap(block, nextBlock);
                   final nextHeight = _estimateCellBlockHeight(
                     nextBlock,
                     section,
                     maxWidth: contentWidth,
+                    x: cellX,
+                    y: nextY,
+                    cellPictures: probePictures,
                     wrapText: cell.noWrap != true,
                     fitText: identical(nextBlock, fittedParagraph),
                   );
-                  if (blockBottom +
-                          nextHeight -
-                          _cellParagraphOverlap(block, nextBlock) >
+                  if (math.max(nextY + nextHeight, probePictures.bottom) >
                       pageBottom) {
                     needsContinue = true;
                     break;
@@ -6113,7 +6127,8 @@ class WordLayoutEngine {
               idx,
               blockY,
               cellPara,
-              originX: x + leftSpacing + cellInsets.left,
+              originX: cellX,
+              cellPictures: cellPictures,
               maxWidth: contentWidth,
               wrapText: cell.noWrap != true,
               fitText: identical(block, fittedParagraph),
@@ -6123,7 +6138,10 @@ class WordLayoutEngine {
             bi++;
           }
           nextBlock[c] = bi;
-          final usedBottom = cellY + cellInsets.bottom + spacing.bottom;
+          final usedBottom =
+              math.max(cellY, cellPictures.bottom) +
+              cellInsets.bottom +
+              spacing.bottom;
           rowBottom = math.max(rowBottom, usedBottom);
           final alignment = cell.verticalAlignment;
           if (alignment != null && alignment != WmlCellVerticalAlignment.top) {
@@ -6423,26 +6441,31 @@ class WordLayoutEngine {
     WmlBlock block,
     WmlSection section, {
     required double maxWidth,
+    double x = 0,
+    double y = 0,
+    _CellPictureFlow? cellPictures,
     bool wrapText = true,
     bool fitText = false,
   }) {
     _containedMeasureDepth++;
     try {
       return _layoutContainedBlock(
-        this,
-        block,
-        section,
-        <LaidOutPage>[],
-        <LaidOutLine>[],
-        <LaidOutBox>[],
-        0,
-        0,
-        0,
-        originX: 0,
-        maxWidth: maxWidth,
-        wrapText: wrapText,
-        fitText: fitText,
-      ).y;
+            this,
+            block,
+            section,
+            <LaidOutPage>[],
+            <LaidOutLine>[],
+            <LaidOutBox>[],
+            0,
+            y,
+            0,
+            originX: x,
+            cellPictures: cellPictures,
+            maxWidth: maxWidth,
+            wrapText: wrapText,
+            fitText: fitText,
+          ).y -
+          y;
     } finally {
       _containedMeasureDepth--;
     }
@@ -6497,6 +6520,7 @@ class WordLayoutEngine {
         cellInsets.horizontal,
       );
       var cellY = cellInsets.top;
+      final cellPictures = _CellPictureFlow();
       final blocks = hiddenCells.contains(c)
           ? [_continuationPlaceholder(cell)]
           : WordTree.visibleBlocks(cell.blocks).toList();
@@ -6513,11 +6537,16 @@ class WordLayoutEngine {
           block,
           section,
           maxWidth: contentWidth,
+          y: cellY,
+          cellPictures: cellPictures,
           wrapText: cell.noWrap != true,
           fitText: identical(block, fittedParagraph),
         );
       }
-      rowBottom = math.max(rowBottom, cellY + cellInsets.bottom);
+      rowBottom = math.max(
+        rowBottom,
+        math.max(cellY, cellPictures.bottom) + cellInsets.bottom,
+      );
       gridCol += span;
     }
     return math.max(row.height ?? 0, rowBottom) + rowSpacing;
