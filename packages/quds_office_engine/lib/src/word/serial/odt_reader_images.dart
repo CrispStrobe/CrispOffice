@@ -278,6 +278,7 @@ final class OdtReaderImages {
       visual.picture
         ..wrap = adjustment.wrap
         ..wrapSide = adjustment.wrapSide
+        ..horizontalReference = adjustment.horizontalReference
         ..wrapOnlyFirstParagraph = adjustment.wrapOnlyFirstParagraph
         ..wrapOutline = outline
         ..wrapDistT = adjustment.wrapDistT
@@ -388,9 +389,16 @@ final class OdtReaderImages {
     if (floating) {
       final wrap = take(_style, 'wrap');
       final relation = wrap == 'run-through' ? 'page' : 'paragraph';
+      final horizontalReference = horizontalRelative == relation || inTableCell
+          ? null
+          : switch (horizontalRelative) {
+              'page' => PictureHorizontalReference.page,
+              'page-content' => PictureHorizontalReference.margin,
+              _ => null,
+            };
       if (horizontal != 'from-left' ||
           vertical != 'from-top' ||
-          horizontalRelative != relation ||
+          (horizontalRelative != relation && horizontalReference == null) ||
           verticalRelative != relation) {
         _unsupported();
       }
@@ -441,11 +449,16 @@ final class OdtReaderImages {
           adjustedMode == PictureWrap.through) {
         oneOf(_fo, 'background-color', {'transparent'});
       }
-      adjustment = PictureAdjust(wrap: adjustedMode, wrapSide: side)
-        ..wrapDistT = distance('top')
-        ..wrapDistB = distance('bottom')
-        ..wrapDistL = distance('left')
-        ..wrapDistR = distance('right');
+      adjustment =
+          PictureAdjust(
+              wrap: adjustedMode,
+              wrapSide: side,
+              horizontalReference: horizontalReference,
+            )
+            ..wrapDistT = distance('top')
+            ..wrapDistB = distance('bottom')
+            ..wrapDistL = distance('left')
+            ..wrapDistR = distance('right');
     } else {
       if ((horizontal != null || horizontalRelative != null) &&
           !(inheritedAnchor == 'paragraph' &&

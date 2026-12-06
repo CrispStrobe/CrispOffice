@@ -97,6 +97,54 @@ void main() {
     expect(paragraph.inlines, contains(anchor));
   });
 
+  test('a margin-relative anchor keeps its position when moved in front', () {
+    final picture = WmlVisual(
+      visual: OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 40,
+        height: 24,
+        offsetX: 12,
+        picture: PictureAdjust(
+          wrap: PictureWrap.square,
+          horizontalReference: PictureHorizontalReference.margin,
+        ),
+      ),
+    );
+    final anchor = WmlRun(text: '', inlineVisual: picture);
+    final paragraph = WmlParagraph(
+      inlines: [
+        anchor,
+        WmlRun(text: 'Owner'),
+      ],
+    );
+    final controller = WordEditorController(
+      document: WmlDocument(
+        sections: [
+          WmlSection(blocks: [paragraph]),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    double x() => controller.documentLaidOut.pages.single.frames
+        .singleWhere((box) => identical(box.visual, picture.visual))
+        .x;
+    final originalX = x();
+    controller.selectVisual(picture);
+    controller.setSelectedPictureWrap(PictureWrap.inFront);
+    expect(x(), originalX);
+    expect(picture.visual.picture.horizontalReference, isNull);
+    expect(anchor.paragraphAnchoredPicture, same(picture));
+
+    controller.undo();
+    expect(
+      picture.visual.picture.horizontalReference,
+      PictureHorizontalReference.margin,
+    );
+    expect(picture.visual.offsetX, 12);
+    expect(x(), originalX);
+  });
+
   test('cell pictures can switch between inline and floating wraps', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

@@ -400,9 +400,10 @@ abstract final class WordDrawingIo {
     w.writeStartElement('positionH', prefix: 'wp');
     w.writeAttribute(
       'relativeFrom',
-      adj.wrap == PictureWrap.behind || adj.wrap == PictureWrap.inFront
-          ? 'page'
-          : 'column',
+      adj.horizontalReference?.name ??
+          (adj.wrap == PictureWrap.behind || adj.wrap == PictureWrap.inFront
+              ? 'page'
+              : 'column'),
     );
     w.writeStartElement('posOffset', prefix: 'wp');
     w.writeText('${offsetToEmu(visual.offsetX)}');
@@ -907,15 +908,27 @@ abstract final class WordDrawingIo {
             );
             final pageRelative =
                 wrap == PictureWrap.behind || wrap == PictureWrap.inFront;
+            final defaultReference = pageRelative ? 'page' : 'column';
+            final nondefaultReference = horizontalReference == defaultReference
+                ? null
+                : switch (horizontalReference) {
+                    'page' => PictureHorizontalReference.page,
+                    'margin' => PictureHorizontalReference.margin,
+                    _ => null,
+                  };
             if (onParagraphPicture != null &&
                 (!pictureInTableCell ||
-                    (layoutInCell && picture.visual.canAnchorInTableCell)) &&
+                    (layoutInCell &&
+                        nondefaultReference == null &&
+                        picture.visual.canAnchorInTableCell)) &&
                 wrap != PictureWrap.inline &&
                 !simplePosition &&
                 horizontalOffset &&
                 verticalOffset &&
-                horizontalReference == (pageRelative ? 'page' : 'column') &&
+                (horizontalReference == defaultReference ||
+                    nondefaultReference != null) &&
                 verticalReference == (pageRelative ? 'page' : 'paragraph')) {
+              adj.horizontalReference = nondefaultReference;
               onParagraphPicture(picture);
             }
             return picture;

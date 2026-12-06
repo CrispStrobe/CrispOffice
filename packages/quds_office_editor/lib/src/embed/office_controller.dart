@@ -9681,6 +9681,7 @@ class WordEditorController extends OfficeController {
     if (previous == wrap && changeAnchor == null && outline == null) return;
     final visual = picture.visual;
     final previousOutline = visual.picture.wrapOutline;
+    final previousReference = visual.picture.horizontalReference;
     final previousOffset = (visual.offsetX, visual.offsetY);
     final toPagePosition =
         (wrap == PictureWrap.behind || wrap == PictureWrap.inFront) &&
@@ -9698,6 +9699,7 @@ class WordEditorController extends OfficeController {
         _CallbackCommand(
           executeFn: () {
             visual.picture.wrap = wrap;
+            if (toPagePosition) visual.picture.horizontalReference = null;
             visual.picture.wrapOutline = outline ?? previousOutline;
             visual.offsetX = offset.$1;
             visual.offsetY = offset.$2;
@@ -9706,6 +9708,7 @@ class WordEditorController extends OfficeController {
           },
           undoFn: () {
             visual.picture.wrap = previous;
+            visual.picture.horizontalReference = previousReference;
             visual.picture.wrapOutline = previousOutline;
             visual.offsetX = previousOffset.$1;
             visual.offsetY = previousOffset.$2;

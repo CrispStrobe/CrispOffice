@@ -7009,7 +7009,12 @@ class WordLayoutEngine {
         visual.picture.wrap == PictureWrap.inFront;
     double fittedWidth(double limit) =>
         visual.width.clamp(math.min(24, limit), limit);
-    var width = fittedWidth(absolute ? section.pageSize.width : maxW);
+    (double, double) bounds(double x, double width) =>
+        _pictureHorizontalBounds(visual, section, x, width);
+    final (referenceX, referenceWidth) = absolute
+        ? bounds(0, section.pageSize.width)
+        : bounds(originX ?? section.margins.left, maxW);
+    var width = fittedWidth(referenceWidth);
     final double heightLimit = absolute
         ? section.pageSize.height
         : maxHeightOverride ?? section.contentHeight;
@@ -7019,7 +7024,13 @@ class WordLayoutEngine {
     );
     if (absolute) {
       currentFrames.add(
-        _visualBox(visual, visual.offsetX, visual.offsetY, width, height),
+        _visualBox(
+          visual,
+          referenceX + visual.offsetX,
+          visual.offsetY,
+          width,
+          height,
+        ),
       );
       return (y: y, pageIndex: pageIndex);
     }
@@ -7038,7 +7049,7 @@ class WordLayoutEngine {
         : anchorY + 8 + visual.offsetY;
     var idx = pageIndex;
     final startColumn = flow?.columnIndex;
-    var x0 = (originX ?? section.margins.left) + visual.offsetX;
+    var x0 = referenceX + visual.offsetX;
     while (allowBreak &&
         cursorY + height > (flow?.columnLimit ?? _bodyBottom(section, idx)) &&
         (current.isNotEmpty ||
@@ -7050,8 +7061,9 @@ class WordLayoutEngine {
         anchorY = flow.y;
         cursorY = anchorY + (topBottom ? visual.offsetY : 0);
         idx = flow.pageIndex;
-        x0 = flow.originX + visual.offsetX;
-        width = fittedWidth(flow.colWidth);
+        final (nextX, nextWidth) = bounds(flow.originX, flow.colWidth);
+        x0 = nextX + visual.offsetX;
+        width = fittedWidth(nextWidth);
       } else {
         pages.add(
           _makePage(
@@ -7092,19 +7104,39 @@ class WordLayoutEngine {
     final absolute =
         picture.picture.wrap == PictureWrap.behind ||
         picture.picture.wrap == PictureWrap.inFront;
-    final maxWidth = absolute ? flow.section.pageSize.width : flow.colWidth;
+    final section = flow.section;
+    final (referenceX, maxWidth) = _pictureHorizontalBounds(
+      picture,
+      section,
+      absolute ? 0 : flow.originX,
+      absolute ? section.pageSize.width : flow.colWidth,
+    );
     final maxHeight = absolute
         ? flow.section.pageSize.height
         : flow.section.contentHeight;
     return _visualBox(
       picture,
-      (absolute ? 0 : flow.originX) + picture.offsetX,
+      referenceX + picture.offsetX,
       (absolute ? 0 : y) + picture.offsetY,
       picture.width.clamp(math.min(24, maxWidth), maxWidth),
       picture.height.clamp(math.min(24, maxHeight), maxHeight),
       paragraphAnchor: true,
     );
   }
+
+  static (double, double) _pictureHorizontalBounds(
+    OfficeVisual picture,
+    WmlSection section,
+    double defaultX,
+    double defaultWidth,
+  ) => switch (picture.picture.horizontalReference) {
+    PictureHorizontalReference.page => (0, section.pageSize.width),
+    PictureHorizontalReference.margin => (
+      section.margins.left,
+      section.contentWidth,
+    ),
+    null => (defaultX, defaultWidth),
+  };
 
   LaidOutBox _visualBox(
     OfficeVisual visual,

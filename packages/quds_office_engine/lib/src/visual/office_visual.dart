@@ -35,6 +35,9 @@ enum PictureWrapDistanceEdge { top, bottom, left, right }
 /// Which side of a floating picture can contain text.
 enum PictureWrapSide { bothSides, left, right, largest }
 
+/// A horizontal base outside the anchor's own column.
+enum PictureHorizontalReference { page, margin }
+
 typedef PictureWrapPoint = ({int x, int y});
 
 /// A bounded, one-bit sample of a picture before cropping.
@@ -192,6 +195,7 @@ class PictureAdjust {
     this.lockAspect = true,
     this.wrap = PictureWrap.inline,
     this.wrapSide = PictureWrapSide.bothSides,
+    this.horizontalReference,
     this.wrapOutline,
     this.wrapOnlyFirstParagraph = false,
     this._wrapDistT = 0,
@@ -246,6 +250,9 @@ class PictureAdjust {
   /// wrap API.
   PictureWrap wrap;
   PictureWrapSide wrapSide;
+
+  /// Authored page or margin base. Null uses the wrap mode's default base.
+  PictureHorizontalReference? horizontalReference;
   PictureWrapOutline? wrapOutline;
 
   /// Allow only the owning cell paragraph to wrap beside this ODT picture.
@@ -329,6 +336,7 @@ class PictureAdjust {
           lockAspect: lockAspect,
           wrap: wrap,
           wrapSide: wrapSide,
+          horizontalReference: horizontalReference,
           wrapOutline: wrapOutline,
           wrapOnlyFirstParagraph: wrapOnlyFirstParagraph,
           wrapDistT: wrapDistT,
@@ -360,6 +368,7 @@ class PictureAdjust {
     lockAspect = true;
     wrap = PictureWrap.inline;
     wrapSide = PictureWrapSide.bothSides;
+    horizontalReference = null;
     wrapOutline = null;
     wrapOnlyFirstParagraph = false;
     wrapDistT = 0;
@@ -2053,6 +2062,7 @@ class OfficeVisual {
   /// Whether changing the wrap can keep this picture in its cell paragraph.
   bool canAnchorInTableCellWith(PictureWrap wrap) =>
       isPicture &&
+      picture.horizontalReference == null &&
       switch (wrap) {
         PictureWrap.square ||
         PictureWrap.tight ||
