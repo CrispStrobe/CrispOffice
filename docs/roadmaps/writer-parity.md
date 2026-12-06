@@ -66,6 +66,17 @@ versions and tested formats with the relevant item. Preserve unsupported
 native document structures when they can be retained safely and identify
 downgrades explicitly.
 
+### E2 File commands on desktop and touch
+
+- The desktop File menus and the File ribbon use the same commands and
+  availability rules. On touch layouts, File opens, saves, saves under a new
+  name, shares, prints, exports, and closes the active file. PDF-specific
+  properties and page organization stay available from File.
+- Share uses a copy of the active revision. Sharing preserves the document's
+  existing path and unsaved state. Linux offers a save dialog for the copy.
+- Report Studio keeps Print in File and supports the keyboard shortcut.
+  Its File menu also shares the active report package.
+
 ### L1 manual line breaks
 
 - Writer uses one editable newline for Shift+Enter, pasted HTML and RTF

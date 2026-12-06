@@ -83,6 +83,11 @@ class StudioStrings {
     'Save': 'حفظ',
     'Save as…': 'حفظ باسم…',
     'Print…': 'طباعة…',
+    'Share…': 'مشاركة…',
+    'Save a copy to share': 'حفظ نسخة للمشاركة',
+    'Choose a different file for the shared copy.':
+        'اختر ملفًا آخر للنسخة المُشاركة.',
+    'Cannot share: {error}': 'تعذّرت المشاركة: {error}',
     'Save as template': 'حفظ كقالب',
     'My templates': 'قوالبي',
     'Open templates folder': 'فتح مجلد القوالب',

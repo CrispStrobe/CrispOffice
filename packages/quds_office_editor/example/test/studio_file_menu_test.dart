@@ -64,9 +64,10 @@ Future<void> _frames(WidgetTester tester) async {
 Future<WordEditorController> _studio(
   WidgetTester tester, {
   StudioRecentFiles? recentFiles,
+  Size size = const Size(1440, 1000),
 }) async {
   final preferences = StudioRibbonPreferences(persist: false);
-  await tester.binding.setSurfaceSize(const Size(1440, 1000));
+  await tester.binding.setSurfaceSize(size);
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await _frames(tester);
@@ -106,6 +107,122 @@ void main() {
     StudioWindow.supported = false;
     StudioWindow.fullscreen = false;
   });
+
+  testWidgets(
+    'tablet File ribbon exposes the desktop actions in every editor',
+    (tester) async {
+      final picker = _Picker();
+      FilePicker.platform = picker;
+      await _studio(tester, size: const Size(760, 960));
+      var expectedPickers = 0;
+      for (final (label, icon) in [
+        ('Documents', Icons.description_outlined),
+        ('Spreadsheets', Icons.grid_on_outlined),
+        ('Presentations', Icons.slideshow_outlined),
+        ('PDF', Icons.picture_as_pdf_outlined),
+      ]) {
+        final switcher = find.byWidgetPredicate(
+          (widget) => widget is StudioAppSwitcher && widget.icon == icon,
+        );
+        await tester.ensureVisible(switcher);
+        await tester.tap(switcher);
+        await _frames(tester);
+        await tester.tap(find.byKey(const ValueKey('ribbon-tab-file')));
+        await _frames(tester);
+        final native = tester.widget<StudioNativeMenus>(
+          find.byType(StudioNativeMenus),
+        );
+        final actions = native.fileGroups.expand((group) => group);
+        for (final action in actions) {
+          final command = find.byKey(ValueKey('ribbon-file-${action.id}'));
+          expect(command, findsOneWidget, reason: '$label ${action.id}');
+          expect(
+            tester.widget<StudioCmd>(command).onPressed != null,
+            action.onSelected != null,
+            reason: '$label ${action.id} availability',
+          );
+        }
+        final saveAs = find.byKey(const ValueKey('ribbon-file-save-as'));
+        await tester.ensureVisible(saveAs);
+        expectedPickers++;
+        await tester.runAsync(() async {
+          await tester.tap(saveAs);
+          for (
+            var index = 0;
+            index < 160 && picker.saves < expectedPickers;
+            index++
+          ) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+            await tester.pump();
+          }
+        });
+        await _frames(tester);
+        expect(picker.saves, expectedPickers, reason: label);
+      }
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('the Windows File menu owns Print in the window', (tester) async {
+    await _studio(tester);
+    await tester.tap(find.byKey(const ValueKey('ribbon-tab-file')));
+    await _frames(tester);
+    expect(find.byKey(const ValueKey('ribbon-file-print')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('desktop-file-menu')));
+    await _frames(tester);
+    final print = find.byKey(const ValueKey('desktop-file-print'));
+    expect(print, findsOneWidget);
+    expect(tester.widget<MenuItemButton>(print).onPressed, isNotNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets(
+    'touch Share hands a copy of the active edits to the share sheet',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync('crisp-file-share');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
+      MethodCall? shared;
+      messenger.setMockMethodCallHandler(pathChannel, (_) async => dir.path);
+      messenger.setMockMethodCallHandler(shareChannel, (call) async {
+        shared = call;
+        return '';
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(pathChannel, null);
+        messenger.setMockMethodCallHandler(shareChannel, null);
+      });
+      final word = await _studio(tester, size: const Size(760, 960));
+      word.insertText('Shared revision');
+      await _frames(tester);
+      await tester.tap(find.byKey(const ValueKey('ribbon-tab-file')));
+      await _frames(tester);
+      final share = find.byKey(const ValueKey('ribbon-file-share'));
+      await tester.ensureVisible(share);
+      await tester.runAsync(() async {
+        await tester.tap(share);
+        for (var index = 0; index < 120 && shared == null; index++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      expect(shared?.method, 'share');
+      final arguments = shared!.arguments as Map<Object?, Object?>;
+      expect(arguments['originWidth'], greaterThan(0));
+      final path = (arguments['paths'] as List<Object?>).single! as String;
+      final package = OpcPackage.openBytes(File(path).readAsBytesSync());
+      expect(
+        package.getPart('/word/document.xml')!.readText(),
+        contains('Shared revision'),
+      );
+      expect(path, endsWith('.docx'));
+      expect(word.isDirty, isTrue);
+      expect(word.canUndo, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   test('recent files persist in order and de-duplicate opened paths', () async {
     final backend = MemoryStudioSettingsBackend();

@@ -8,6 +8,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   irondash_engine_context
   printing
   screen_retriever_windows
+  share_plus
   super_native_extensions
   url_launcher_windows
   window_manager
