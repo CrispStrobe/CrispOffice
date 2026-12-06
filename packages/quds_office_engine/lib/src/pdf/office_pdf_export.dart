@@ -1442,7 +1442,20 @@ abstract final class OfficePdfExport {
 
     final left = margin(setup?.marginLeftIn, pageW);
     final right = margin(setup?.marginRightIn, pageW);
-    final top = margin(setup?.marginTopIn, pageH);
+    final authoredTop = margin(setup?.marginTopIn, pageH);
+    // The A4 portrait printer grid starts at least 14 points from the top.
+    // Excel applies this to the imported print layout without rewriting the
+    // workbook's margins. Explicit print overrides keep their own origin.
+    final nativeMinimumTop =
+        book.package != null &&
+        setup?.paperSize == 9 &&
+        pageW < pageH &&
+        setup?.centerVertically == false &&
+        options.paperOverride == null &&
+        options.marginOverride == null &&
+        options.landscapeOverride == null &&
+        authoredTop < 15;
+    final top = nativeMinimumTop ? 14.0 : authoredTop;
     final bottom = margin(setup?.marginBottomIn, pageH);
     final showHeadings =
         options.headingsOverride ??
@@ -1805,6 +1818,11 @@ abstract final class OfficePdfExport {
         setup.paperSize == 9 &&
         options.marginOverride == null &&
         options.paperOverride == null;
+    final refitCompactArialTextRows =
+        nativeFittedArialRows &&
+        setup.orientation == SmlPageOrientation.portrait &&
+        (gridDefault - 12.8).abs() < 1e-8 &&
+        !sheet.importedDefaultRowHeightIsCustom;
     final singlePageArialLandscapeFit =
         nativeFittedArialRows &&
         setup.orientation == SmlPageOrientation.landscape &&
@@ -3037,6 +3055,13 @@ abstract final class OfficePdfExport {
                     !sheet.isColumnHidden(cell.ref.col) &&
                     sheet.mergeAtRef(cell.ref) == null),
           );
+      final compactArialInset =
+          refitCompactArialTextRows &&
+              sourceRow?.nativeBaselineDescentPx != null &&
+              largestPopulatedFont == 10 &&
+              stored < 14
+          ? 1
+          : 2;
       final cappedCalibri = stored >= 409.5;
       final uniformCalibri =
           nativeCalibriCache &&
@@ -3161,6 +3186,22 @@ abstract final class OfficePdfExport {
             lines > 1 &&
             family?.trim().toLowerCase() == 'calibri' &&
             book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.center;
+        final centeredCompactArial =
+            refitCompactArialTextRows &&
+            sourceRow?.nativeBaselineDescentPx != null &&
+            native &&
+            shown.number == null &&
+            lines > 1 &&
+            alignment == SmlVAlign.center &&
+            cell.fontSize == 10 &&
+            family?.trim().toLowerCase() == 'arial' &&
+            rich.isNotEmpty &&
+            rich.every(
+              (run) =>
+                  run.size == 10 &&
+                  run.baselineOffset == 0 &&
+                  run.family?.toLowerCase() == 'arial',
+            );
         // A number that fits on one print line does not need the extra
         // wrapped-paragraph padding. Growing it can move the page break.
         final singleLineNumber =
@@ -3199,6 +3240,10 @@ abstract final class OfficePdfExport {
             ? lines * (isPrintFont11(cell, 'calibri') ? 16 : 15)
             : centeredCalibri
             ? lines * nativeLineAdvance(largest)
+            // Same-size rich runs share the centered paragraph's baseline
+            // advance and leave one point at the outer edge of the row.
+            : centeredCompactArial
+            ? lines * (nativeLineAdvance(largest) + 1) + 1
             : (cachedGridAllowance && native && lines == 1) || singleLineNumber
             ? nativeLineAdvance(largest) + 1
             : explicitLines
@@ -3247,7 +3292,9 @@ abstract final class OfficePdfExport {
         if (refitTopAlignedArial) {
           refittedHeight = math.max(
             refittedHeight,
-            (native ? lines * nativeLineAdvance(largest) + 2 : measured)
+            (native
+                    ? lines * nativeLineAdvance(largest) + compactArialInset
+                    : measured)
                 .toDouble(),
           );
         }
@@ -4426,6 +4473,27 @@ abstract final class OfficePdfExport {
       }
       if (refitScaledArialRows && pixels > 0 && automaticHeight) {
         return refitScaledArialRow(row);
+      }
+      if (refitCompactArialTextRows &&
+          !explicitHeight &&
+          sheet.rows[row]?.nativeBaselineDescentPx != null &&
+          (sheet.rows[row]?.cells.values.any(
+                (cell) =>
+                    cell.value is String &&
+                    cell.asString.isNotEmpty &&
+                    cell.fontSize == 10 &&
+                    book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                        'arial' &&
+                    book.styles?.verticalAlignAt(cell.styleIndex) ==
+                        SmlVAlign.top &&
+                    wraps(cell, cell.asString) &&
+                    sheet.mergeAtRef(cell.ref) == null &&
+                    cell.ref.col >= minCol &&
+                    cell.ref.col <= maxCol &&
+                    !sheet.isColumnHidden(cell.ref.col),
+              ) ??
+              false)) {
+        return automaticRowHeight(row, points);
       }
       if (scaledMixedArialCalibriGrid && automaticHeight) {
         final sourceRow = sheet.rows[row];
@@ -5825,6 +5893,8 @@ abstract final class OfficePdfExport {
         final gridRight =
             (rtl ? pageW - right - gutter : pageW - right) - horizontalInset;
         final gridTop = switch (options.marginOverride) {
+          null when nativeMinimumTop =>
+            scale == 1 ? top : ((top / scale + 1e-9).floor() + 1) * scale,
           null when fittedHelveticaGrid && setup?.centerVertically == false =>
             (scaledRowTop + 1) * scale,
           null when snapScaledChartGrid && setup?.centerVertically == false =>

@@ -99,6 +99,55 @@ void main() {
     },
   );
 
+  test('imported A4 grids snap the narrow top margin at print scale', () {
+    for (final (scale, inches, expected) in [
+      (100, 0.0, 14.0),
+      (54, .198, 14.04),
+      (56, 4 / 25.4, 14.56),
+      (57, 0.1, 14.25),
+      (60, .2, 14.4),
+    ]) {
+      final sheet = SmlWorksheet(name: 'Margins', sheetId: 1)
+        ..pageSetup = SmlPageSetup(
+          marginTopIn: inches,
+          scale: scale,
+          printGridlines: true,
+        );
+      sheet.cellA1('A1').value = 'First row';
+      final workbook = SheetDeserializer().readBytes(
+        SheetSerializer().writeBytes(SmlWorkbook(sheets: [sheet])),
+      );
+      double firstGridY(PdfSheetPrintOptions options) {
+        final pdf = PdfFile.open(
+          OfficePrint.workbook(workbook, options: options),
+        );
+        return pdf
+            .displayList(0)
+            .ops
+            .whereType<PdfStrokePath>()
+            .first
+            .points
+            .first
+            .y;
+      }
+
+      expect(
+        firstGridY(const PdfSheetPrintOptions(useWorksheetPageSetup: true)),
+        closeTo(expected, .001),
+      );
+      expect(
+        firstGridY(
+          const PdfSheetPrintOptions(
+            useWorksheetPageSetup: true,
+            marginOverride: 6,
+          ),
+        ),
+        closeTo(6, .001),
+      );
+      expect(workbook.firstSheet.pageSetup!.marginTopIn, inches);
+    }
+  });
+
   test('XLSX one-cell pictures use authored offsets and scaled extents', () {
     final sheet = SmlWorksheet(name: 'Pictures', sheetId: 1)
       ..printArea = SmlRange.parse('A1:D6')
@@ -1435,6 +1484,79 @@ void main() {
     expect(second.y - first.y, closeTo(14 * .84, .01));
     expect(third.y - second.y, closeTo(13 * .84, .01));
   });
+
+  test(
+    'fitted compact Arial grids refit wrapped text without cached heights',
+    () {
+      final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="10"/><name val="Arial"/></font></fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="center" wrapText="1"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+      final sheet = SmlWorksheet(name: 'Rows', sheetId: 1)
+        ..pageSetup = SmlPageSetup(fitToPage: true, printGridlines: true)
+        ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.8)
+        ..setColumnWidth(0, 180)
+        ..importRowHeight(
+          1,
+          SmlWorksheet.rowHeightFromExcel(13.35),
+          automatic: true,
+        );
+      sheet.cellA1('A1')
+        ..value = 'First label'
+        ..fontSize = 10;
+      sheet.cellA1('A2')
+        ..value = 'Second label'
+        ..fontSize = 10;
+      sheet.cellA1('A3')
+        ..value = 100
+        ..fontSize = 10;
+      final strings = SharedStringTable.parse('''
+<sst xmlns="${OfficeNamespaces.x}"><si>
+  <r><rPr><rFont val="Arial"/><sz val="10"/><b/></rPr><t>Heading&#10;</t></r>
+  <r><rPr><rFont val="Arial"/><sz val="10"/></rPr><t>One&#10;Two&#10;Three</t></r>
+</si></sst>''');
+      sheet.importRowHeight(
+        3,
+        SmlWorksheet.rowHeightFromExcel(52.3),
+        automatic: true,
+      );
+      sheet.cellA1('A4')
+        ..value = strings[0]
+        ..sourceRichString = strings.richAt(0)
+        ..styleIndex = 1
+        ..fontSize = 10;
+      for (final row in sheet.rows.values) {
+        row.nativeBaselineDescentPx = .25;
+      }
+      final workbook = SmlWorkbook(sheets: [sheet], styles: styles);
+      final pdf = PdfFile.open(OfficePrint.workbook(workbook, font: font));
+      final rows = pdf.displayList(0).ops.whereType<PdfStrokePath>().toList();
+      expect(rows, hasLength(4));
+      double height(PdfStrokePath path) {
+        final ys = path.points
+            .where((point) => point.kind != PdfPathKind.close)
+            .map((point) => point.y);
+        return ys.reduce(math.max) - ys.reduce(math.min);
+      }
+
+      expect(rows.map(height), [
+        closeTo(14, .001),
+        closeTo(14, .001),
+        closeTo(13, .001),
+        closeTo(57, .001),
+      ]);
+    },
+  );
 
   test(
     'scaled Arial column bands retain row heights and the opening spacer',
