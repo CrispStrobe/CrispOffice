@@ -12212,6 +12212,64 @@ void main() {
     expect(text.last.x - text.first.x, closeTo(429, 0.001));
   });
 
+  test('Inherited Calibri 11 wraps refit automatic print rows', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="Calibri"/></font>
+    <font><sz val="11"/><name val="Calibri"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="3">
+    <xf xfId="0" fontId="0"/>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="top" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..printArea = SmlRange.parse('A1:B3')
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+      ..setColumnWidth(0, 100)
+      ..setColumnWidth(1, 100);
+    sheet.columnProperties[0] = const {'style': '2'};
+    sheet.importRowHeight(
+      0,
+      SmlWorksheet.rowHeightFromExcel(30.75),
+      automatic: true,
+    );
+    sheet.setRowHeight(1, SmlWorksheet.rowHeightFromExcel(40));
+    for (final row in [0, 1]) {
+      sheet.cell(SmlCellRef(0, row))
+        ..styleIndex = 1
+        ..fontSize = 11
+        ..wrapText = true
+        ..horizontalAlign = SmlHAlign.left
+        ..value = 'One\nTwo\nThree';
+    }
+    for (final row in [0, 1, 2]) {
+      sheet.cell(SmlCellRef(1, row))
+        ..styleIndex = 2
+        ..fontSize = 11
+        ..horizontalAlign = SmlHAlign.left
+        ..value = 'X';
+    }
+    final book = SmlWorkbook(sheets: [sheet], styles: styles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, font: font));
+    final baselines = [
+      for (final op in pdf.displayList(0).ops.whereType<PdfDrawText>())
+        if (op.text == 'X') op.y,
+    ];
+    expect(baselines, hasLength(3));
+    expect(baselines[1] - baselines[0], closeTo(48, .001));
+    expect(baselines[2] - baselines[1], closeTo(40, .001));
+  });
+
   test('Legacy anchored cover pictures follow the saved grid dimensions', () {
     final sheet = SmlWorksheet(name: 'Cover', sheetId: 1)
       ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginRightIn: 0.7)

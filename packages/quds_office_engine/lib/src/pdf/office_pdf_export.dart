@@ -4180,6 +4180,77 @@ abstract final class OfficePdfExport {
     }
 
     final projectedCappedCalibriRows = <int>{};
+    final inheritedCalibriWrapGrid =
+        useGridOrigin &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        gridDefault == 15 &&
+        normalFontFamily == 'calibri' &&
+        normalFont?.sizePoints == 10;
+
+    bool hasCalibri11ColumnStyle(int col) {
+      final style = int.tryParse(sheet.columnProperties[col]?['style'] ?? '');
+      return style != null &&
+          book.styles?.familyAt(style)?.trim().toLowerCase() == 'calibri' &&
+          book.styles?.sizeAt(style) == 11;
+    }
+
+    bool inheritedCalibriWrapCell(SmlCell cell, String label) =>
+        cell.richString == null &&
+        cell.horizontalAlign == SmlHAlign.left &&
+        book.styles?.verticalAlignAt(cell.styleIndex) == SmlVAlign.top &&
+        isPrintFont11(cell, 'calibri') &&
+        hasCalibri11ColumnStyle(cell.ref.col) &&
+        nativeWrappedLabel(cell, label, 'calibri');
+
+    double? inheritedCalibriWrapHeight(int row) {
+      var lines = 0;
+      for (final cell in sheet.rows[row]?.cells.values ?? const <SmlCell>[]) {
+        final col = cell.ref.col;
+        if (!cell.hasContent ||
+            col < minCol ||
+            col > maxCol ||
+            sheet.isColumnHidden(col) ||
+            sheet.mergeAtRef(cell.ref) != null) {
+          continue;
+        }
+        if (cell.fontSize > 11) return null;
+        final display = _sheetDisplay(book, sheet, cell);
+        final label = display.text;
+        if (!wraps(cell, label)) continue;
+        if (!inheritedCalibriWrapCell(cell, label)) return null;
+        if (display.number != null) {
+          final run = plainLabelRun(cell, label, cell.fontSize, display.color);
+          if (worksheetRunWidth(run, 1) >
+              colPts[col - minCol] - 4 - indentation(cell)) {
+            return null;
+          }
+          lines = math.max(lines, 1);
+          continue;
+        }
+        // Auto-fit budgets a narrower line than the painter. The row
+        // advances by a 16-point screen box for each fitted line.
+        lines = math.max(
+          lines,
+          rowMeasure.lineCount(
+            label,
+            cell.fontSize,
+            maxWidth: math.max(
+              1.0,
+              colPts[col - minCol] * 29 / 30 - 4 - indentation(cell),
+            ),
+            nativeScale: 1,
+            family: 'Calibri',
+            bold: cell.fontBold,
+            italic: book.styles?.italicAt(cell.styleIndex) ?? false,
+            forceLayout: true,
+            preserveFinalEmptyLine: true,
+          ),
+        );
+      }
+      return lines > 0 ? math.min(409.5, 16.0 * lines) : null;
+    }
+
     bool projectsCappedCalibriRow(int row) =>
         inferredCalibriGrid &&
         nativeCalibriPrintRows &&
@@ -4230,6 +4301,15 @@ abstract final class OfficePdfExport {
       // fractional screen pixel, then rounds its 0.7-point print advance
       // to a whole point, with half points rounding down.
       final automaticHeight = sheet.hasImportedAutomaticRowHeight(row);
+      if (inheritedCalibriWrapGrid && (automaticHeight || !explicitHeight)) {
+        final wrapped = inheritedCalibriWrapHeight(row);
+        if (wrapped != null) return wrapped;
+        if (!explicitHeight &&
+            sheet.rows[row] == null &&
+            hasCalibri11ColumnStyle(minCol)) {
+          return gridDefault;
+        }
+      }
       if (refitLegacyArialRows && (automaticHeight || !explicitHeight)) {
         final height = legacyArialRowHeight(row);
         if (height != null) return height;
@@ -8148,6 +8228,13 @@ abstract final class OfficePdfExport {
                   final nativeRightInset = switch (align) {
                     _ when compactMergedArial => 1,
                     _ when scaledArialProse => 3,
+                    _
+                        when inheritedCalibriWrapGrid &&
+                            wrap &&
+                            shown.number == null &&
+                            merge == null &&
+                            inheritedCalibriWrapCell(stored, shown.text) =>
+                      3,
                     _TextAlign.right
                         when bandWrappedArial &&
                             shown.number != null &&
