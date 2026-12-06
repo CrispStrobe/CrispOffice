@@ -1514,6 +1514,12 @@ abstract final class OfficePdfExport {
         useGridOrigin &&
         normalFontFamily == 'ms sans serif' &&
         normalFont?.sizePoints == 10;
+    final refitLegacyArialRows =
+        msSansSerifPrintGrid &&
+        !fit &&
+        fixedPrintPercent == 100 &&
+        gridDefault == 12.5 &&
+        !sheet.importedDefaultRowHeightIsCustom;
     // On an image-only legacy grid, Excel projects two-cell anchors on the
     // saved default row height instead of measuring an inherited cell face.
     final legacyPictureGrid =
@@ -1916,10 +1922,13 @@ abstract final class OfficePdfExport {
       // Horizontally centered Franklin labels and pasted captions also
       // use separate alignment and paint advances.
       return vertical == null ||
-          (native15PointCalibriGrid &&
-              vertical == SmlVAlign.top &&
-              (family == 'calibri' && cell.fontSize == 11 ||
-                  usesArial10OnCalibriGrid(cell, family)) &&
+          (vertical == SmlVAlign.top &&
+              (native15PointCalibriGrid &&
+                      ((family == 'calibri' && cell.fontSize == 11) ||
+                          usesArial10OnCalibriGrid(cell, family)) ||
+                  refitLegacyArialRows &&
+                      family == 'arial' &&
+                      cell.fontSize == 10) &&
               cell.value is String &&
               (cell.horizontalAlign == SmlHAlign.general ||
                   cell.horizontalAlign == SmlHAlign.left)) ||
@@ -2257,14 +2266,7 @@ abstract final class OfficePdfExport {
         final runs = rich.isEmpty && nativeInlineLabel(cell, shown.text)
             ? [plainLabelRun(cell, shown.text, cell.fontSize, shown.color)]
             : rich;
-        // This legacy grid determines the print area with fractional Arial
-        // advances. The page painter still uses whole-point character spacing.
-        final fractionalExtent =
-            msSansSerifPrintGrid &&
-            !fit &&
-            rich.isEmpty &&
-            family?.trim().toLowerCase() == 'arial';
-        final width = runs.isEmpty || fractionalExtent
+        final width = runs.isEmpty
             ? labelWidth(
                 shown.text,
                 cell.fontSize,
@@ -2593,12 +2595,6 @@ abstract final class OfficePdfExport {
                   }.contains(cp),
             ));
 
-    final refitLegacyArialRows =
-        msSansSerifPrintGrid &&
-        !fit &&
-        fixedPrintPercent == 100 &&
-        gridDefault == 12.5 &&
-        !sheet.importedDefaultRowHeightIsCustom;
     double? legacyArialRowHeight(int row) {
       final source = sheet.rows[row];
       if (source == null ||
@@ -7900,6 +7896,16 @@ abstract final class OfficePdfExport {
                       rich.isEmpty &&
                       merge == null &&
                       shown.number == null;
+                  final legacyArialWrap =
+                      refitLegacyArialRows &&
+                      native &&
+                      wrap &&
+                      textVertical == SmlVAlign.top &&
+                      family == 'arial' &&
+                      stored.fontSize == 10 &&
+                      rich.isEmpty &&
+                      merge == null &&
+                      shown.number == null;
                   final centeredFractionalCalibriWrap =
                       fractionalCalibriPrintCache &&
                       sheet.hasImportedAutomaticRowHeight(r) &&
@@ -8158,6 +8164,7 @@ abstract final class OfficePdfExport {
                     lineBreakWidth: centeredFractionalCalibriWrap
                         ? math.max(1.0, textSpan * 23 / 24 - 5)
                         : refittedWholeLineWrap ||
+                              legacyArialWrap ||
                               nativeArial11Wrap ||
                               inheritedArialCenter ||
                               borderedArialWrap ||

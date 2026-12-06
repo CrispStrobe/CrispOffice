@@ -11692,11 +11692,14 @@ void main() {
     <font><sz val="10"/><name val="Arial"/></font>
   </fonts>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="4">
     <xf fontId="0" xfId="0" numFmtId="0"/>
     <xf fontId="1" xfId="0" numFmtId="0" applyFont="1"/>
     <xf fontId="1" xfId="0" numFmtId="0" applyFont="1" applyAlignment="1">
       <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf fontId="1" xfId="0" numFmtId="0" applyFont="1" applyAlignment="1">
+      <alignment vertical="top"/>
     </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
@@ -11756,34 +11759,6 @@ void main() {
     expect(content, contains('1 0 0 1 50 56 cm'));
     expect(content, contains('1 0 0 1 -406 56 cm'));
     expect(content, contains('753 0 0 -445.500 0 445.500 cm'));
-  });
-
-  test('Legacy Arial overflow paginates at fractional glyph advances', () {
-    final sheet = SmlWorksheet(name: 'Notes', sheetId: 1)
-      ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginRightIn: 0.7)
-      ..importDefaultColumnWidth(excelWidth: 11.453125, baseCharacters: 10)
-      ..importColumnWidth(0, 5.7265625)
-      ..importColumnWidth(1, 29)
-      ..importColumnWidth(2, 72.81640625)
-      ..importColumnWidth(3, 5.7265625);
-    sheet.cellA1('D1').value = 'Notes';
-    final label = sheet.cellA1('B2')
-      ..styleIndex = 1
-      ..fontSize = 10
-      ..value = 'n' * 105;
-    final face = SfntFont.parse(
-      File(
-        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
-      ).readAsBytesSync(),
-    );
-    final fonts = OfficeFontSet(
-      faces: [OfficeFontFace(font: face, family: 'Arial')],
-    );
-    final book = SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles);
-
-    expect(_pageCount(OfficePrint.workbook(book, fonts: fonts)), 2);
-    label.value = 'n' * 115;
-    expect(_pageCount(OfficePrint.workbook(book, fonts: fonts)), 3);
   });
 
   test('Legacy Arial print refits automatic wrapped rows only', () {
@@ -11870,6 +11845,37 @@ void main() {
     expect(OfficeFontSet.worksheetPrintFallbackFamilies('MS Sans Serif'), [
       'Times New Roman',
     ]);
+  });
+
+  test('Legacy Arial top-aligned labels use native advances and wrapping', () {
+    final sheet = SmlWorksheet(name: 'Wrap', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginRightIn: 0.7)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(12.5)
+      ..importColumnWidth(0, 85.7265625);
+    sheet.cellA1('A1')
+      ..styleIndex = 3
+      ..fontSize = 10
+      ..value = 'WWW';
+    sheet.cellA1('A2')
+      ..styleIndex = 2
+      ..fontSize = 10
+      ..value = '${'X' * 60} i';
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final fonts = OfficeFontSet(
+      faces: [OfficeFontFace(font: face, family: 'Arial')],
+    );
+    final book = SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book, fonts: fonts));
+    final glyphs = pdf.displayList(0).ops.whereType<PdfDrawText>();
+    final widths = glyphs.where((g) => g.text == 'W').map((g) => g.x).toList();
+    expect(widths[1] - widths[0], closeTo(9, 0.001));
+    final x = glyphs.firstWhere((g) => g.text == 'X');
+    final i = glyphs.singleWhere((g) => g.text == 'i');
+    expect(i.y - x.y, closeTo(13, 0.001));
   });
 
   test('General print uses six significant digits for long integers', () {
