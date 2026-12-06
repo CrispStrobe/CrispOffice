@@ -328,8 +328,7 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
 - Paper and margin changes retain the column proportions. Changing the
   column count or spacing switches to uniform columns, with undo restoring
   the imported widths. Continued tables use a grid sized to fit the
-  narrowest column. Balancing and widow and orphan control across unequal
-  columns remain open.
+  narrowest column. Automatic column balancing remains open.
 - LibreOffice Writer 26.8.2.2 placed all three columns within 0.5 pt of
   CrispOffice in both formats. CrispOffice also reopened the
   LibreOffice-resaved ODT with the same widths and gutters.
@@ -357,6 +356,26 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test/studio_page_layout_dialog_test.dart`. The authored layout's text
   positions agree within 0.5 pt in CrispOffice and LibreOffice using
   `tool/office-validation/test_writer_column_separator_live.py --unequal-columns`.
+
+### L2 widow and orphan control across unequal columns
+
+- **Paragraph → Pagination** controls whether a text paragraph can leave a
+  single opening or closing line at a page or column break. Writer measures
+  the next column at its own width and can move more than one line if a
+  wider column would otherwise combine them into a single line. If two-line
+  groups cannot fit, text continues at the natural break.
+- The setting round-trips through the DOCX widow switch and through ODT
+  with symmetric one-line or two-line minima. Independent ODT counts
+  remain open. Adaptive pagination around footnotes, floating wraps,
+  inline images, drop caps and authored page breaks retains its existing
+  behavior.
+  [ODF 1.3 paragraph widow control](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#property-fo_widows)
+- Engine tests exercise wider and narrower destination columns, page
+  boundaries, CRLF and final blank lines. A Studio test verifies that
+  changing the control repaginates and Undo restores the previous breaks.
+  Set `CRISP_WRITER_COLUMN_WIDOW_FIXTURE` to an absolute output prefix for
+  `test/odt_unequal_columns_test.dart`. Compare the enabled and disabled
+  exports with `tool/office-validation/test_writer_column_separator_live.py --widow-control`.
 
 ### T2 cell selection across pages
 

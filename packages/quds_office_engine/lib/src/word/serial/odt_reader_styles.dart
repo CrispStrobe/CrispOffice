@@ -766,6 +766,19 @@ final class OdtReaderStyles {
     }
     final keep = take(_fo, 'keep-together');
     if (keep != null) result.keepTogether = _autoAlways(keep);
+    final widows = take(_fo, 'widows');
+    final orphans = take(_fo, 'orphans');
+    if (widows != null || orphans != null) {
+      final top = int.tryParse(widows ?? '2');
+      final bottom = int.tryParse(orphans ?? '2');
+      if (top == null || top < 0 || bottom == null || bottom < 0) {
+        throw const FormatException('Invalid ODT widow or orphan count.');
+      }
+      if (top > 2 || bottom > 2 || (top == 2) != (bottom == 2)) {
+        throw UnsupportedError('ODT widow and orphan counts: $top, $bottom.');
+      }
+      result.widowControl = top == 2;
+    }
     final next = take(_fo, 'keep-with-next');
     if (next != null && next != 'auto') {
       throw UnsupportedError('ODT keep-with-next.');
