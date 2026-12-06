@@ -1061,6 +1061,7 @@ typedef _ColumnTableContinuation = ({
   List<LaidOutLine> headerLines,
   List<LaidOutBox> headerFrames,
   _ColumnRowFragment? fragment,
+  _SplitRowContinuation? splitRow,
 });
 
 class _ColumnTrialOverflow implements Exception {
@@ -5412,7 +5413,12 @@ class WordLayoutEngine {
       return top + headerHeight;
     }
 
-    void rememberContinuation(int row, int entryPage, int nextParagraph) {
+    void rememberContinuation(
+      int row,
+      int entryPage,
+      int nextParagraph, {
+      _SplitRowContinuation? splitPosition,
+    }) {
       if (!trackContinuation ||
           idx == entryPage ||
           row < headerCount ||
@@ -5430,32 +5436,33 @@ class WordLayoutEngine {
       }
       if (!sawTable || (!splitRow && row == 0)) return;
       final resumeFlow = flow!;
-      // When the carried-over row fits entirely in the first column, keep
-      // its painted fragment and resume at the next complete row.
       if (splitRow &&
-          (resumeFlow.columnIndex != 0 ||
-              table.rows[row].cells.any(
-                (cell) => cell.vMerge != WmlVMerge.none,
-              ))) {
+          table.rows[row].cells.any((cell) => cell.vMerge != WmlVMerge.none)) {
         return;
       }
+      // A fragment that fits in the first column keeps its original cut.
+      // A taller fragment needs to start again at the saved cell offsets.
+      final replaySplitRow = splitRow && resumeFlow.columnIndex != 0;
+      if (replaySplitRow && splitPosition == null) return;
+      final keepFragment = splitRow && !replaySplitRow;
       resumeFlow.tableContinuation = (
         table: table,
-        row: splitRow ? row + 1 : row,
-        paragraphIndex: splitRow ? nextParagraph : para,
+        row: keepFragment ? row + 1 : row,
+        paragraphIndex: keepFragment ? nextParagraph : para,
         headerHeight: headerHeight,
         headerX: headerX,
         headerTop: headerTop,
         headerLines: headerLines,
         // Snapshot before shared-border resolution mutates either area.
         headerFrames: copyFrames(headerFrames),
-        fragment: splitRow
+        fragment: keepFragment
             ? (
                 bottom: cursorY,
                 lines: current.toList(),
                 frames: copyFrames(currentFrames),
               )
             : null,
+        splitRow: replaySplitRow ? splitPosition : null,
       );
     }
 
@@ -5510,6 +5517,52 @@ class WordLayoutEngine {
       final fullRowHeight = allowBreak ? rowHeight(rowIndex) : 0.0;
       final exactHeight = row.exactHeight;
       final canSplitRow = !balanceRows && !row.cantSplit && exactHeight == null;
+      ({double y, int pageIndex, _SplitRowContinuation? continuation})
+      placeSplitRow({_SplitRowContinuation? splitPosition}) {
+        return _layoutSplitTableRow(
+          this,
+          table,
+          rowIndex,
+          cols,
+          section,
+          pages,
+          current,
+          currentFrames,
+          idx,
+          cursorY,
+          para,
+          tableX,
+          tableWidth,
+          advanceArea,
+          areaHasContent: areaHasContent,
+          areaTop: areaTop,
+          availableWidth: availableWidth,
+          spacing: spacing,
+          rowInsets: rowInsets,
+          borderCascade: borderCascade,
+          hiddenCells: hiddenCells,
+          repeatHeader: (top, bodyHeight) {
+            final bottom = repeatHeader(top, bodyHeight);
+            if (balanceRows && headerHeight > 0 && bottom == top) {
+              throw const _ColumnTrialOverflow();
+            }
+            return bottom;
+          },
+          areaBottom: areaBottom,
+          trackContinuation: trackContinuation,
+          resume: splitPosition,
+          balancing: balanceRows,
+        );
+      }
+
+      if (rowIndex == resume?.row && resume?.splitRow != null) {
+        final laid = placeSplitRow(splitPosition: resume!.splitRow);
+        cursorY = laid.y;
+        idx = laid.pageIndex;
+        para = rowParagraphEnd;
+        continue;
+      }
+
       if (balanceRows &&
           rowIndex >= headerCount &&
           !joinedRows.contains(rowIndex)) {
@@ -5564,33 +5617,15 @@ class WordLayoutEngine {
           !balanceRows &&
           exactHeight == null &&
           needsContinuation) {
-        final laid = _layoutSplitTableRow(
-          this,
-          table,
-          rowIndex,
-          cols,
-          section,
-          pages,
-          current,
-          currentFrames,
-          idx,
-          cursorY,
-          para,
-          tableX,
-          tableWidth,
-          advanceArea,
-          areaHasContent: areaHasContent,
-          areaTop: areaTop,
-          availableWidth: availableWidth,
-          spacing: spacing,
-          rowInsets: rowInsets,
-          borderCascade: borderCascade,
-          hiddenCells: hiddenCells,
-          repeatHeader: repeatHeader,
-        );
+        final laid = placeSplitRow();
         cursorY = laid.y;
         idx = laid.pageIndex;
-        rememberContinuation(rowIndex, entryPage, rowParagraphEnd);
+        rememberContinuation(
+          rowIndex,
+          entryPage,
+          rowParagraphEnd,
+          splitPosition: laid.continuation,
+        );
         para = rowParagraphEnd;
         continue;
       }

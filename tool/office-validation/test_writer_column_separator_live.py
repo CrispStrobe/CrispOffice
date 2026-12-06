@@ -284,6 +284,19 @@ def verify_section_balance(args, work):
             )),
         }],
     }
+    for suffix, ranges, header in (
+        ("spanning-row-fragment-table", [(0, 10, 20), (20, 29, 36)], False),
+        ("spanning-row-header-fragment-table", [(0, 9, 18), (18, 27, 34)], True),
+    ):
+        word_sets[suffix] = [
+            {
+                *((f"Line{line}", False) for line in range(start, split)),
+                *((f"Line{line}", True) for line in range(split, end)),
+                *({("Header", False), ("Header", True)} if header else set()),
+                *({("After", True)} if page == 1 else set()),
+            }
+            for page, (start, split, end) in enumerate(ranges)
+        ]
     for mode in ("leading", "middle", "trailing", "moved-mark"):
         word_sets[f"inline-page-{mode}"] = [
             {"Intro"},
@@ -299,11 +312,14 @@ def verify_section_balance(args, work):
             "continued-merged-header-table": 1.01,
             "row-fragment-table": 1.01,
             "row-fragment-tie-table": 1.01,
+            "spanning-row-fragment-table": 1.01,
+            "spanning-row-header-fragment-table": 1.51,
         }.get(suffix, 0.51 if suffix.endswith("-table") else 0.5)
         table_columns = suffix in (
             "split-table", "merged-table", "nested-table", "continued-table",
             "continued-merged-table", "continued-merged-header-table",
             "row-fragment-table", "row-fragment-tie-table",
+            "spanning-row-fragment-table", "spanning-row-header-fragment-table",
         )
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
