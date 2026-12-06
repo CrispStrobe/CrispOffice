@@ -200,6 +200,10 @@ def verify_section_balance(args, work):
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2")),
             *((word, True) for word in ("Row0", "Row3", "Row4", "End")),
         }],
+        "nested-table": [{
+            *((word, False) for word in ("Intro", "Row0", "Row1", "Row2", "Row3")),
+            *((word, True) for word in ("Row0", "Nested1", "Nested2", "CellEnd", "End")),
+        }],
         "merged-table": [{
             *((word, False) for word in (
                 "Intro", "Left0", "Right0", "Left1", "Right1", "Right2", "Left3",
@@ -213,10 +217,12 @@ def verify_section_balance(args, work):
         stem = f"{args.prefix}-{suffix}"
         source = Path(f"{stem}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
-        # LibreOffice places table text and following blocks 0.5 pt lower
-        # at the border, plus the same rounding seen in the prose.
+        # LibreOffice shifts the table text at borders, accumulating up to
+        # 2.5 pt through the inner table and its enclosing row.
         tolerance = 0.51 if suffix.endswith("-table") else 0.5
-        repeated_header = suffix in ("split-table", "merged-table")
+        if suffix == "nested-table":
+            tolerance = 2.51
+        repeated_header = suffix in ("split-table", "merged-table", "nested-table")
         check_column_positions(
             Path(f"{stem}-crisp.pdf"),
             work / f"{source.stem}.pdf",
