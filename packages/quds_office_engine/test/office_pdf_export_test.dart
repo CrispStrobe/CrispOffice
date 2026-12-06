@@ -12514,8 +12514,9 @@ void main() {
     final hashCounts = <double, int>{};
     for (final mark in pdf.displayList(0).ops.whereType<PdfDrawText>()) {
       final count = '#'.allMatches(mark.text).length;
-      if (count > 0)
+      if (count > 0) {
         hashCounts.update(mark.y, (n) => n + count, ifAbsent: () => count);
+      }
     }
     expect(hashCounts, hasLength(2));
     expect(hashCounts.values.first, lessThan(hashCounts.values.last));
