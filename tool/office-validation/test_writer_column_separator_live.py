@@ -135,6 +135,20 @@ def check_page_style(crisp, native, args):
     print("Both pages retain the text columns and dashed rule within half a point.", flush=True)
 
 
+def verify_widow_control(args, work):
+    words = [{"Intro1", "Intro2", *(f"Closing{index}" for index in range(1, 6))}]
+    for suffix in ("on", "off"):
+        stem = f"{args.prefix}-{suffix}"
+        crisp = Path(f"{stem}-crisp.pdf")
+        for format_name in ("odt", "docx"):
+            output = work / format_name
+            output.mkdir(exist_ok=True)
+            source = Path(f"{stem}.{format_name}").resolve(strict=True)
+            convert(args.soffice, output, source)
+            check_column_positions(crisp, output / f"{source.stem}.pdf", words, args.pdftotext)
+    print("Both formats match with widow control enabled and disabled.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -144,12 +158,16 @@ def main():
     mode.add_argument("--patterns", action="store_true", help="also check the patterned rules")
     mode.add_argument("--page-style", action="store_true", help="check the two-page style fixture")
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
+    mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
     args = parser.parse_args()
     crisp = Path(f"{args.prefix}-crisp.pdf")
-    source = Path(f"{args.prefix}.odt").resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
+        if args.widow_control:
+            verify_widow_control(args, work)
+            return
+        source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
         native = work / f"{source.stem}.pdf"
         if args.page_style:

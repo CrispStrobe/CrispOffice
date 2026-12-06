@@ -132,6 +132,60 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('widow control changes pagination and can be undone', (
+    tester,
+  ) async {
+    WmlParagraph line(String text) => _paragraph(
+      text,
+      WmlParagraphProps(
+        lineSpacingRule: WmlLineSpacingRule.exact,
+        lineSpacing: 18,
+        spacingBefore: 0,
+        spacingAfter: 0,
+      ),
+    );
+    final target = line('Closing1\nClosing2\nClosing3\nClosing4\nClosing5');
+    final section = WmlSection(
+      pageSize: const WmlPageSize(width: 480, height: 156),
+      margins: const WmlPageMargins(left: 30, right: 30, top: 24, bottom: 24),
+      columnCount: 2,
+      textColumns: const [
+        (relativeWidth: 218, startIndent: 0.0, endIndent: 18.0),
+        (relativeWidth: 202, startIndent: 0.0, endIndent: 0.0),
+      ],
+      blocks: [line('Intro1'), line('Intro2'), target],
+    );
+    final controller = await _open(
+      tester,
+      document: WmlDocument(sections: [section]),
+      prepare: (controller) => controller.caret.paragraphIndex = 2,
+    );
+    double fourthLineX() => controller.documentLaidOut.pages.single.lines
+        .singleWhere((line) => line.text == 'Closing4')
+        .x;
+    expect(fourthLineX(), 248);
+    expect(tester.widget<CheckboxListTile>(_key('widowControl')).value, isTrue);
+    await _check(tester, 'widowControl');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _frames(tester);
+    expect(_key('apply'), findsNothing);
+    expect(target.properties.widowControl, isFalse);
+    expect(fourthLineX(), 30);
+    expect(
+      WordDeserializer()
+          .readBytes(controller.saveBytes())
+          .paragraphs
+          .last
+          .properties
+          .widowControl,
+      isFalse,
+    );
+    controller.undo();
+    expect(fourthLineX(), 248);
+    expect(target.properties.widowControl, isNull);
+    expect(controller.canUndo, isFalse);
+  });
+
   testWidgets(
     'selected paragraphs apply precisely in one undo and round trip',
     (tester) async {

@@ -31,7 +31,7 @@ enum _Metric { before, after, left, right, line, special }
 
 enum _SpecialIndent { none, firstLine, hanging }
 
-enum _Pagination { pageBreak, columnBreak }
+enum _Pagination { pageBreak, columnBreak, widowControl }
 
 String _translate(StudioLanguage language, String en, String de, String ar) =>
     switch (language) {
@@ -94,6 +94,7 @@ Object _formatIdentity(WmlParagraphProps props) => (
   firstLine: props.indent.firstLine,
   hanging: props.indent.hanging,
   keep: props.keepTogether,
+  widowControl: props.widowControl,
   page: props.pageBreakBefore,
   column: props.columnBreakBefore,
   explicitBefore: props.explicitSpacingBefore,
@@ -299,6 +300,10 @@ final class _ParagraphPatch {
           props.pageBreakBefore = value;
         case _Pagination.columnBreak:
           props.columnBreakBefore = value;
+        case _Pagination.widowControl:
+          if ((props.widowControl != false) != value) {
+            props.widowControl = value;
+          }
       }
     }
   }
@@ -361,6 +366,7 @@ class _StudioParagraphDialogState extends State<_StudioParagraphDialog> {
     _pagination.addAll({
       _Pagination.pageBreak: _common((props) => props.pageBreakBefore),
       _Pagination.columnBreak: _common((props) => props.columnBreakBefore),
+      _Pagination.widowControl: _common((props) => props.widowControl != false),
     });
     _exact.addAll({
       _Metric.before: _common((props) => props.spacingBefore),
@@ -833,6 +839,14 @@ class _StudioParagraphDialogState extends State<_StudioParagraphDialog> {
                           'فاصل عمود قبل الفقرة',
                         ),
                       ),
+                      _check(
+                        _Pagination.widowControl,
+                        _t(
+                          'Prevent single lines at a page or column break',
+                          'Einzelne Zeilen am Seiten- oder Spaltenumbruch vermeiden',
+                          'منع بقاء سطر منفرد عند فاصل صفحة أو عمود',
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -995,7 +1009,7 @@ class _StudioParagraphDialogState extends State<_StudioParagraphDialog> {
     onChanged: (value) => _changed(() {
       _pagination[setting] = value;
       _paginationEdited.add(setting);
-      if (value == true) {
+      if (value == true && setting != _Pagination.widowControl) {
         final other = setting == _Pagination.pageBreak
             ? _Pagination.columnBreak
             : _Pagination.pageBreak;

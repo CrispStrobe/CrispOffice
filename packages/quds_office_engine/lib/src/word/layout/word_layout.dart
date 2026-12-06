@@ -3774,45 +3774,113 @@ class WordLayoutEngine {
         lineOrigin = flow.originX;
       }
     }
-    if (followsColumnWidth &&
-        wrapBreaker != null &&
+    final widowControl =
+        paragraph.properties.widowControl != false && dropLines == 0;
+    final planUnequalColumns =
+        followsColumnWidth &&
         !wrapsFrames &&
         !splitsAcrossPages &&
-        paragraph.properties.keepTogether &&
-        y > flow.columnTop &&
+        (widowControl || paragraph.properties.keepTogether) &&
         (inlinePictures?.isEmpty ?? true) &&
-        !hasFootnotes()) {
-      final breaker = wrapBreaker;
-      double heightAt(double width, double capacity) {
-        var offset = 0;
+        !hasFootnotes();
+    // Discard the probe's shaped lines after this column. The painter can use
+    // the same lines measured here, including exact metrics and trailing breaks.
+    final plannedLines = planUnequalColumns
+        ? <int, ({BrokenLine line, int nextOffset})>{}
+        : null;
+
+    final hasTrailingEmptyLine = text.endsWith('\n') || text.endsWith('\r');
+    int? planColumn(_Flow currentFlow, int offset, int lineNumber) {
+      final breaker = wrapBreaker!;
+      ({List<int> offsets, bool complete}) scan(
+        int start,
+        double width,
+        double capacity, {
+        required bool lookahead,
+        int? maxLines,
+      }) {
+        final ends = <int>[];
         var height = 0.0;
-        while (offset < text.length && height <= capacity) {
-          final next = breaker.breakNext(
-            start: offset,
-            maxWidth: offset == 0 ? firstWidth(width) : width,
+        var lineStart = start;
+        while (true) {
+          final first = lineNumber == 0 && lineStart == 0;
+          final candidate = breaker.breakNext(
+            start: lineStart,
+            maxWidth: first ? firstWidth(width) : width,
+            lookahead: lookahead,
           );
-          height += heightOfLine(next.line);
-          if (next.nextOffset <= offset) break;
-          offset = next.nextOffset;
+          height += heightOfLine(candidate.line);
+          if (height > capacity) return (offsets: ends, complete: false);
+          if (!lookahead) plannedLines![lineStart] = candidate;
+          ends.add(candidate.nextOffset);
+          if (candidate.nextOffset == lineStart ||
+              candidate.nextOffset == text.length && !hasTrailingEmptyLine) {
+            return (offsets: ends, complete: true);
+          }
+          if (ends.length == maxLines) return (offsets: ends, complete: false);
+          lineStart = candidate.nextOffset;
         }
-        if (text.endsWith('\n') || text.endsWith('\r')) height += lineHeight;
-        return height;
       }
 
-      final remaining = _bodyBottom(section, idx) - cursorY;
-      if (heightAt(maxWidth, remaining) > remaining) {
-        final nextIndex = (flow.columnIndex + 1) % section.resolvedColumnCount;
-        final capacity = nextCapacity(flow);
-        if (heightAt(usableWidth(section.columnWidthAt(nextIndex)), capacity) <=
-            capacity) {
-          flow.nextColumn();
-          updateColumnWidth();
-          cursorY = flow.y;
-          idx = flow.pageIndex;
-          lineOrigin = flow.originX;
-        }
+      plannedLines!.clear();
+      final here = scan(
+        offset,
+        maxWidth,
+        _bodyBottom(section, idx) - cursorY,
+        lookahead: false,
+      );
+      if (here.complete || here.offsets.isEmpty) return null;
+
+      final nextIndex =
+          (currentFlow.columnIndex + 1) % section.resolvedColumnCount;
+      final nextWidth = usableWidth(section.columnWidthAt(nextIndex));
+      final capacity = nextIndex != 0
+          ? _bodyBottom(section, idx) - currentFlow.columnTop
+          : _bodyBottom(section, idx + 1) -
+                currentFlow.headerBodyTop(idx + 1, firstInSection: false);
+      if (capacity <= 0) return null;
+      final canMoveWhole =
+          lineNumber == 0 &&
+          y > currentFlow.columnTop &&
+          cursorY > currentFlow.columnTop;
+      if (canMoveWhole &&
+          paragraph.properties.keepTogether &&
+          scan(offset, nextWidth, capacity, lookahead: true).complete) {
+        return offset;
       }
+      if (!widowControl) return null;
+
+      // A wide destination can absorb several short lines into one. Work
+      // backwards from the last fitting line until the tail forms two lines
+      // at its destination. Leave at least two lines in this column too.
+      for (var index = here.offsets.length - 1; index >= 1; index--) {
+        final end = here.offsets[index];
+        final tail = scan(
+          end,
+          nextWidth,
+          capacity,
+          lookahead: true,
+          maxLines: 2,
+        );
+        if (tail.offsets.length == 2) {
+          return index == here.offsets.length - 1 ? null : end;
+        }
+        if (!tail.complete) break;
+      }
+      if (!canMoveWhole) return null;
+      final beginning = scan(
+        offset,
+        nextWidth,
+        capacity,
+        lookahead: true,
+        maxLines: here.offsets.length == 1 ? 2 : null,
+      );
+      return beginning.complete ||
+              here.offsets.length == 1 && beginning.offsets.length >= 2
+          ? offset
+          : null;
     }
+
     var lineStart = current.length;
     var paraTop = cursorY;
     var isFirstFragment = true;
@@ -3863,7 +3931,8 @@ class WordLayoutEngine {
     var lineNumber = 0;
     var segmentStartLine = 0;
     var wrappedOffset = 0;
-    var wrappedFinalEmptyLine = text.endsWith('\n') || text.endsWith('\r');
+    var wrappedFinalEmptyLine = hasTrailingEmptyLine;
+    var columnBreakOffset = planUnequalColumns ? planColumn(flow, 0, 0) : null;
     while (wrapBreaker == null
         ? lineNumber < broken.length
         : wrappedOffset < text.length ||
@@ -3916,10 +3985,9 @@ class WordLayoutEngine {
                 rightToLeft: rtl,
               )
             : (left: left, width: available, y: cursorY);
-        var candidate = breaker.breakNext(
-          start: wrappedOffset,
-          maxWidth: band.width,
-        );
+        var candidate =
+            plannedLines?.remove(wrappedOffset) ??
+            breaker.breakNext(start: wrappedOffset, maxWidth: band.width);
         // An unbreakable word must clear the frame before using the ordinary
         // oversized-word behavior; it must not paint through a narrow band.
         if (candidate.line.width > band.width + 0.001 &&
@@ -3949,8 +4017,7 @@ class WordLayoutEngine {
       var lineH = heightOfLine(line);
       if (flow != null &&
           canPlanBreaks &&
-          paragraph.properties.widowControl != false &&
-          dropLines == 0 &&
+          widowControl &&
           (lineNumber > 0 || y > flow.columnTop) &&
           cursorY > flow.columnTop) {
         final remaining = broken.length - lineNumber;
@@ -3981,7 +4048,8 @@ class WordLayoutEngine {
           _occupiedBodyBottom(cursorY + lineH, current, currentFrames);
 
       while (allowBreak &&
-          (cursorY + lineH > _bodyBottom(section, idx) ||
+          (wrappedOffset == columnBreakOffset ||
+              cursorY + lineH > _bodyBottom(section, idx) ||
               (_minimumNotes(noteIds, section, idx) > 0 &&
                   occupiedBottom() + _minimumNotes(noteIds, section, idx) >
                       _bodyBottom(section, idx)))) {
@@ -4036,6 +4104,9 @@ class WordLayoutEngine {
           cursorY = section.margins.top;
         }
         segmentStartLine = lineNumber;
+        columnBreakOffset = planUnequalColumns
+            ? planColumn(flow, wrappedOffset, lineNumber)
+            : null;
         rebreakLine();
         lineH = heightOfLine(line);
         noteIds = notesOn(line);
