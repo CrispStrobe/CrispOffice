@@ -5502,6 +5502,22 @@ class WordLayoutEngine {
       );
     }
 
+    // Keep a carried merge together whenever it fits a full column. If
+    // it already needs more space, the remaining rows may use the same
+    // complete-row cuts that ordinary pagination allows.
+    int? spanningMergeEnd;
+    if (balanceRows &&
+        resume != null &&
+        resume.continuedMerges.isNotEmpty &&
+        cursorY + headerHeight + rowGroupHeight(resume.row) >
+            _bodyBottom(section, idx) + .01) {
+      var end = resume.row + 1;
+      while (joinedRows.contains(end)) {
+        end++;
+      }
+      spanningMergeEnd = end;
+    }
+
     for (
       var rowIndex = resume?.row ?? 0;
       rowIndex < table.rows.length;
@@ -5601,26 +5617,33 @@ class WordLayoutEngine {
 
       final startsInsideMerge =
           rowIndex == resume?.row && resume!.continuedMerges.isNotEmpty;
+      final splitsCarriedMerge =
+          spanningMergeEnd != null && rowIndex < spanningMergeEnd;
       if (balanceRows &&
           rowIndex >= headerCount &&
-          (startsInsideMerge || !joinedRows.contains(rowIndex))) {
-        final groupHeight = rowGroupHeight(rowIndex);
+          (startsInsideMerge ||
+              splitsCarriedMerge ||
+              !joinedRows.contains(rowIndex))) {
+        final groupHeight = splitsCarriedMerge
+            ? fullRowHeight
+            : rowGroupHeight(rowIndex);
         final repeatsHere = area > headerArea && !areaHasContent();
         final requiredHere = groupHeight + (repeatsHere ? headerHeight : 0);
         final firstContinuedColumn =
-            resume?.fragment != null && flow!.columnIndex == 0;
+            (resume?.fragment != null || splitsCarriedMerge) &&
+            flow!.columnIndex == 0;
         final earlierBreak =
             firstContinuedColumn && rowIndex == flow.forcedTableBreakRow;
         if (earlierBreak || cursorY + requiredHere > areaBottom(idx) + .01) {
-          // Finish the merge already opened on the previous page in this
-          // column. Only complete groups can move to a later column.
+          // The carried merge must start in this column, even when some
+          // of its rows can move to the next column.
           if (startsInsideMerge ||
               areaTop() + headerHeight + groupHeight > areaBottom(idx) + .01) {
             throw const _ColumnTrialOverflow();
           }
           if (firstContinuedColumn && flow.forcedTableBreakRow == null) {
             var previousRow = rowIndex - 1;
-            while (joinedRows.contains(previousRow)) {
+            while (!splitsCarriedMerge && joinedRows.contains(previousRow)) {
               previousRow--;
             }
             if (previousRow >= resume!.row) {

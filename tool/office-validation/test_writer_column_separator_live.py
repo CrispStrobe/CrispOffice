@@ -279,6 +279,14 @@ def verify_section_balance(args, work):
             merged_table_page(range(10), (0, 1, *range(10, 18)), {1, 3}),
             merged_table_page((0, 1, *range(18, 22)), (0, 1, 22, 23, 24), {1, 18, 24}) | {("After", True)},
         ],
+        "spanning-merge-table": [
+            merged_table_page(range(10), (0, *range(10, 19)), {3}),
+            merged_table_page((0, *range(19, 26)), (0, *range(26, 33)), set(range(19, 31))) | {("After", True)},
+        ],
+        "spanning-merge-header-table": [
+            merged_table_page(range(10), (0, 1, *range(10, 18)), {1, 3}),
+            merged_table_page((0, 1, *range(18, 25)), (0, 1, *range(25, 31)), {1, *range(18, 29)}) | {("After", True)},
+        ],
         "nested-table": [{
             *((word, False) for word in ("Intro", "Row0", "Row1", "Row2", "Row3")),
             *((word, True) for word in ("Row0", "Nested1", "Nested2", "CellEnd", "End")),
@@ -319,6 +327,8 @@ def verify_section_balance(args, work):
             "nested-table": 2.51,
             "continued-merged-header-table": 1.01,
             "page-inside-merge-header-table": 1.01,
+            "spanning-merge-table": 1.01,
+            "spanning-merge-header-table": 1.01,
             "row-fragment-table": 1.01,
             "row-fragment-tie-table": 1.01,
             "spanning-row-fragment-table": 1.01,
@@ -328,6 +338,7 @@ def verify_section_balance(args, work):
             "split-table", "merged-table", "nested-table", "continued-table",
             "continued-merged-table", "continued-merged-header-table",
             "page-inside-merge-table", "page-inside-merge-header-table",
+            "spanning-merge-table", "spanning-merge-header-table",
             "row-fragment-table", "row-fragment-tie-table",
             "spanning-row-fragment-table", "spanning-row-header-fragment-table",
         )
