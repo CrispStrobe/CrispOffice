@@ -3836,34 +3836,46 @@ class _OdtLayout {
   }
 
   static const _pageFrameParentStyle = 'QudsTextFrame';
-  final _pageFrameStyles = <(WmlFrameAnchor, WmlFrameWrap), String>{};
+  final _pageFrameStyles = <(WmlFrameAnchor, WmlFrameWrap, String), String>{};
 
-  String pageFrameStyle(WmlFrame frame) => _pageFrameStyles.putIfAbsent(
-    (frame.anchor, frame.wrap),
-    () {
-      final name =
-          frame.anchor == WmlFrameAnchor.page && frame.wrap == WmlFrameWrap.none
-          ? 'SectionFrame'
-          : 'SectionFrame${frame.anchor.name}${frame.wrap.name}';
+  String pageFrameStyle(WmlFrame frame) {
+    final padding = StringBuffer();
+    for (final (side, inset) in [
+      ('left', frame.insetLeft),
+      ('top', frame.insetTop),
+      ('right', frame.insetRight),
+      ('bottom', frame.insetBottom),
+    ]) {
+      if (_paragraphDecimal(inset) case final points?) {
+        padding.write(' fo:padding-$side="${points}pt"');
+      }
+    }
+    final insets = padding.toString();
+    return _pageFrameStyles.putIfAbsent((frame.anchor, frame.wrap, insets), () {
+      final name = 'SectionFrame${_pageFrameStyles.length + 1}';
       final relation = switch (frame.anchor) {
         WmlFrameAnchor.page => 'page',
         WmlFrameAnchor.margin => 'page-content',
       };
       final wrap = switch (frame.wrap) {
-        WmlFrameWrap.none => 'none',
+        WmlFrameWrap.none => 'run-through',
         WmlFrameWrap.square => 'parallel',
         WmlFrameWrap.topBottom => 'none',
       };
+      final layer = frame.wrap == WmlFrameWrap.none
+          ? ' style:run-through="foreground"'
+          : '';
       _styleBuffers.add(
         '<style:style style:name="$name" style:family="graphic" '
         'style:parent-style-name="$_pageFrameParentStyle">'
         '<style:graphic-properties style:horizontal-pos="from-left" '
         'style:horizontal-rel="$relation" style:vertical-pos="from-top" '
-        'style:vertical-rel="$relation" style:wrap="$wrap"/></style:style>',
+        'style:vertical-rel="$relation" style:wrap="$wrap"$layer'
+        '$insets/></style:style>',
       );
       return name;
-    },
-  );
+    });
+  }
 
   String? columnStyle(double width) {
     final key = _paragraphDecimal(width);

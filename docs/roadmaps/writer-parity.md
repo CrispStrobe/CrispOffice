@@ -511,11 +511,15 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   frames with square or top-and-bottom wrapping. The frame stays on its page,
   and continued paragraphs resume at the same text offset. ODT export preserves
   the two wrap modes and anchor positions. LibreOffice matches the body text
-  positions within 1.1 pt in both fixtures. Text-box inset exchange, importing
-  floating text frames from ODT, balancing around floating pictures, and
-  importing fixed-label footnotes from ordinary ODT exports remain open.
-  Hard breaks in auxiliary
-  stories and across editable Zotero field ranges remain open.
+  positions within 1.1 pt in both fixtures. Editable ODT import supports
+  fixed page- and margin-relative text boxes with a dedicated anchor
+  paragraph. The four insets and wrap mode survive export and reopen,
+  including both wrap fixtures resaved by LibreOffice. Text-relative anchors,
+  linked text boxes, balancing around floating pictures, and importing
+  fixed-label footnotes from ordinary ODT exports remain open.
+  [ODF frame and text-box schema](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#element-draw_text-box)
+- Hard breaks in auxiliary stories and across editable Zotero field ranges
+  remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)

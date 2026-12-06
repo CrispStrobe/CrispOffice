@@ -24,6 +24,7 @@ import 'odt_reader_styles.dart';
 import 'odt_reader_text_style.dart';
 import 'odt_table_borders.dart';
 
+const _svg = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
 const _style = 'urn:oasis:names:tc:opendocument:xmlns:style:1.0';
 const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _xlink = 'http://www.w3.org/1999/xlink';
@@ -55,7 +56,7 @@ abstract final class OdtDocumentReader {
     for (final issue in inventory.issues) {
       // Drawing observations remain conservative in the read-only inventory.
       // The rich reader must account for their exact paths after successfully
-      // validating and materializing complete embedded picture frames.
+      // validating and materializing complete supported drawing frames.
       if (issue.code != OdfZoteroIssueCode.unsupportedContent ||
           issue.location?.part != 'content.xml') {
         throw UnsupportedError(issue.message);
@@ -280,8 +281,8 @@ final class _OdtReader {
   final markOffsets = <String, _RichAnchor>{};
   final noteOrders = <int>[];
   final noteRunOrders = Map<WmlRun, int>.identity();
-  final imageOrders = <int>[];
-  final _imagePaths = <String>{};
+  final drawingOrders = <int>[];
+  final _drawingPaths = <String>{};
   final listParagraphs = Set<WmlParagraph>.identity();
   final paragraphs = <String, WmlParagraph>{};
   final _bibliographySections = <String>{};
@@ -293,6 +294,7 @@ final class _OdtReader {
   var _listCount = 0;
   var _generatedParagraphs = 0;
   var _inCoveredCell = false;
+  int? _lastFrameOrder;
 
   void _index(XmlElement element, String path) {
     paths[element] = path;
@@ -382,7 +384,7 @@ final class _OdtReader {
       regions.add((blocks: tail, columns: null));
     }
     for (final issue in inventory.issues) {
-      if (!_imagePaths.contains(issue.location?.path)) {
+      if (!_drawingPaths.contains(issue.location?.path)) {
         throw UnsupportedError(issue.message);
       }
     }
@@ -507,7 +509,21 @@ final class _OdtReader {
       }
       if (node is! XmlElement) continue;
       if (isOdfParagraph(node)) {
-        result.add(_paragraph(node, inNote: inNote, inTable: tableDepth > 0));
+        final drawing = node.childElements.take(2).toList();
+        if (!inNote &&
+            tableDepth == 0 &&
+            listDepth == 0 &&
+            drawing.length == 1 &&
+            _is(drawing.single, odfDrawingNamespace, 'frame') &&
+            drawing.single.firstChild(
+                  'text-box',
+                  namespaceUri: odfDrawingNamespace,
+                ) !=
+                null) {
+          result.add(_textFrame(node, drawing.single));
+        } else {
+          result.add(_paragraph(node, inNote: inNote, inTable: tableDepth > 0));
+        }
       } else if (_is(node, odfTableNamespace, 'table')) {
         result.add(_table(node, inNote: inNote, depth: tableDepth + 1));
       } else if (_is(node, odfTextNamespace, 'list')) {
@@ -598,6 +614,114 @@ final class _OdtReader {
     return result;
   }
 
+  WmlFrame _textFrame(XmlElement host, XmlElement frame) {
+    if (host.localName != 'p') _unsupported(host);
+    _attributes(host, {
+      odfTextNamespace: {'style-name'},
+    });
+    for (final node in host.children) {
+      final text = node is XmlText
+          ? node.text
+          : node is XmlCdata
+          ? node.text
+          : '';
+      if (!text.codeUnits.every(_whitespace)) _unsupported(host);
+    }
+    final hostStyle = _attr(host, 'style-name', odfTextNamespace);
+    final hostProps = styles.paragraphProperties(hostStyle);
+    if (hostProps.lineSpacingRule != WmlLineSpacingRule.exact ||
+        (hostProps.lineSpacing - 1).abs() > 0.01 ||
+        hostProps.spacingBefore != 0 ||
+        hostProps.spacingAfter != 0 ||
+        hostProps.pageBreakBefore ||
+        hostProps.columnBreakBefore ||
+        hostProps.keepWithNext ||
+        hostProps.shadingFill != null ||
+        hostProps.borderColor != null ||
+        styles.paragraphPageBreakAfter(hostStyle) ||
+        styles.paragraphRunProperties(hostStyle).fontSizeHalfPoints != 2) {
+      _unsupported(host);
+    }
+
+    _attributes(frame, {
+      odfTextNamespace: {'anchor-type'},
+      odfDrawingNamespace: {'name', 'style-name', 'fill-color', 'z-index'},
+      _svg: {'x', 'y', 'width', 'height'},
+    });
+    _structuralText(frame);
+    final children = frame.childElements.take(2).toList();
+    if (_attr(frame, 'anchor-type', odfTextNamespace) != 'paragraph' ||
+        children.length != 1 ||
+        !_is(children.single, odfDrawingNamespace, 'text-box')) {
+      _unsupported(frame);
+    }
+    final order = _attr(frame, 'z-index', odfDrawingNamespace);
+    if (order != null) {
+      final index = int.tryParse(order);
+      if (index == null ||
+          index < 0 ||
+          (_lastFrameOrder != null && index <= _lastFrameOrder!)) {
+        _unsupported(frame);
+      }
+      _lastFrameOrder = index;
+    }
+
+    double dimension(String name, {bool offset = false}) {
+      final value = _attr(frame, name, _svg);
+      if (value == null) _unsupported(frame);
+      final points = _length(value, allowNegative: offset);
+      if (!offset && points <= 0) _unsupported(frame);
+      return points;
+    }
+
+    final graphic = styles.textFrameProperties(
+      _attr(frame, 'style-name', odfDrawingNamespace),
+    );
+    final box = children.single;
+    _attributes(box, {});
+    _structuralText(box);
+    final blocks = <WmlBlock>[];
+    for (final child in box.childElements) {
+      if (!isOdfParagraph(child)) _unsupported(child);
+      final paragraph = _paragraph(child, inNote: false, inTable: false);
+      if (paragraph.properties.pageBreakBefore ||
+          paragraph.properties.columnBreakBefore ||
+          paragraph.inlines.any(
+            (inline) =>
+                (inline is WmlRun &&
+                    (inline.noteRefId != null ||
+                        inline.inlineVisual != null)) ||
+                (inline is WmlBreak &&
+                    inline.type != WmlBreakType.textWrapping),
+          )) {
+        _unsupported(child);
+      }
+      blocks.add(paragraph);
+    }
+    final fill = _attr(frame, 'fill-color', odfDrawingNamespace);
+    if (fill != null && !RegExp(r'^#[a-fA-F0-9]{6}$').hasMatch(fill)) {
+      _unsupported(frame);
+    }
+    final path = paths[frame]!;
+    _drawingPaths.add(path);
+    _drawingPaths.add(paths[box]!);
+    drawingOrders.add(sourceOrder[path]!);
+    return WmlFrame(
+      x: dimension('x', offset: true),
+      y: dimension('y', offset: true),
+      width: dimension('width'),
+      height: dimension('height'),
+      anchor: graphic.anchor,
+      wrap: graphic.wrap,
+      insetLeft: graphic.padding.left,
+      insetTop: graphic.padding.top,
+      insetRight: graphic.padding.right,
+      insetBottom: graphic.padding.bottom,
+      fillColor: fill?.substring(1).toUpperCase() ?? graphic.fill,
+      blocks: blocks,
+    );
+  }
+
   WmlParagraph _paragraph(
     XmlElement element, {
     required bool inNote,
@@ -663,12 +787,12 @@ final class _OdtReader {
       if (_is(node, odfDrawingNamespace, 'frame')) {
         final visual = images.read(node);
         final path = paths[node]!;
-        _imagePaths.add(path);
+        _drawingPaths.add(path);
         final image = node
             .childrenNamed('image', namespaceUri: odfDrawingNamespace)
             .single;
-        _imagePaths.add(paths[image]!);
-        if (!_inCoveredCell) imageOrders.add(sourceOrder[path]!);
+        _drawingPaths.add(paths[image]!);
+        if (!_inCoveredCell) drawingOrders.add(sourceOrder[path]!);
         buffer.picture(
           WmlRun(
             text: '\uFFFC',
@@ -2087,7 +2211,7 @@ final class _OdtReader {
       textByParagraph[entry.key] = entry.value.text;
     }
     noteOrders.sort();
-    imageOrders.sort();
+    drawingOrders.sort();
     var identity = 0;
     for (final field in inventory.fields) {
       if (field.ranges.isEmpty) {
@@ -2128,10 +2252,11 @@ final class _OdtReader {
           );
         }
       }
-      // Pictures are atomic native characters outside field caches. The
-      // inventory deliberately omits their drawing content; never reconstruct
-      // a citation/bibliography by silently discarding a picture inside it.
-      if (imageOrders.any((order) => order > firstOrder && order < lastOrder) ||
+      // The inventory leaves drawings outside the text ranges. Preserve
+      // their ownership by refusing field caches that cross a drawing.
+      if (drawingOrders.any(
+            (order) => order > firstOrder && order < lastOrder,
+          ) ||
           (field.storage == OdfZoteroStorage.section &&
               field.ranges.any(
                 (range) => paragraphs[range.location.paragraphPath]!.inlines
@@ -2139,7 +2264,7 @@ final class _OdtReader {
                     .any((run) => run.inlineVisual != null),
               ))) {
         throw const FormatException(
-          'A native Zotero field contains a picture.',
+          'A native Zotero field contains a drawing.',
         );
       }
       for (var rangeIndex = 0; rangeIndex < field.ranges.length; rangeIndex++) {
