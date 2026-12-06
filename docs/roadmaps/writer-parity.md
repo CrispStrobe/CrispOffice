@@ -435,9 +435,10 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   complete rows or paragraphs that follow. The fragment keeps its source
   text and cell geometry. Tests cover repeated headers and a fragment
   that ends the table. The two-page LibreOffice fixture matches column
-  breaks and text positions within 1.01 pt. When two breaks give the same
-  maximum column height, the editors can put a whole row in different
-  columns.
+  breaks and text positions within 1.01 pt. For two standard equal-width
+  columns, a second trial can use the preceding row or merge-group boundary
+  if the tallest column stays the same height. This matches the earlier
+  break LibreOffice chooses in the tied fixture.
 - Rebalancing within a carried-over row, continuations inside vertical
   merges, footnotes, wrapped objects, and sections with manual breaks
   remain open.

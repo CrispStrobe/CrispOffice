@@ -1076,6 +1076,7 @@ class _Flow {
     this.headerBodyTop, {
     this.columnLimit,
     this.trialTableRowHeights,
+    this.forcedTableBreakRow,
   }) : trialColumnStarts = columnLimit == null ? null : <int>{},
        pageIndex = pages.length,
        y = section.margins.top,
@@ -1110,6 +1111,8 @@ class _Flow {
   final double? columnLimit;
   final Set<int>? trialColumnStarts;
   final Map<WmlTable, Map<int, double>>? trialTableRowHeights;
+  final int? forcedTableBreakRow;
+  int? earlierTableBreakRow;
   bool balancedColumns = false;
 
   /// Resume the first paragraph on the current page if it began earlier.
@@ -3008,6 +3011,101 @@ class WordLayoutEngine {
     // The grid width is fixed across the candidate columns, so their
     // complete rows have the same measured heights in every trial.
     final rowHeights = textOnly ? null : <WmlTable, Map<int, double>>{};
+    _Flow? runTrial(double limit, {int? breakBeforeRow}) {
+      final trial =
+          _Flow(
+              section,
+              [],
+              _makePage,
+              source.sectionIndex,
+              _noteReserve,
+              source.headerBodyTop,
+              columnLimit: limit,
+              trialTableRowHeights: rowHeights,
+              forcedTableBreakRow: breakBeforeRow,
+            )
+            ..pageIndex = source.pageIndex
+            ..columnTop = top
+            ..y = top;
+      try {
+        _AdjacentWordParagraph? previous;
+        var keepGroupEnd = -1;
+        var paragraphIndex = firstParagraph;
+        for (final (index, block) in blocks.indexed) {
+          if (block is WmlTable) {
+            final resume = index == 0 ? tableContinuation : null;
+            _placeBalancedTable(
+              block,
+              trial,
+              paragraphIndex,
+              tableHeights,
+              resume: resume,
+            );
+            paragraphIndex += _tableParagraphCount(
+              block,
+              startRow: resume?.row ?? 0,
+            );
+            previous = null;
+            continue;
+          }
+          final paragraph = block as WmlParagraph;
+          final props = paragraph.properties;
+          if (props.keepWithNext && index > keepGroupEnd) {
+            keepGroupEnd = _endOfKeepGroup(blocks, index);
+            if (_advanceForKeepGroup(
+              blocks,
+              index,
+              keepGroupEnd,
+              trial,
+              previous,
+              measuredHeights: keepHeights,
+            )) {
+              previous = null;
+            }
+          }
+          if (previous != null) {
+            trial.y -= _paragraphGapOverlap(previous, props);
+          }
+          final layout = _layoutParagraph(
+            paragraph,
+            section,
+            trial.pages,
+            trial.current,
+            trial.currentFrames,
+            trial.pageIndex,
+            trial.y,
+            paragraphIndex,
+            originX: trial.originX,
+            maxWidthOverride: trial.colWidth,
+            flow: trial,
+            columnContinuation: index == 0 ? continuation : null,
+            trialBreakers: trialBreakers,
+          );
+          trial.y = layout.y;
+          paragraphIndex++;
+          if (trial.y > limit && index + 1 < blocks.length) {
+            trial.nextColumn();
+            previous = null;
+          } else {
+            previous = _afterParagraph(props);
+          }
+        }
+      } on _ColumnTrialOverflow {
+        return null;
+      }
+      // The layout keeps a line taller than an empty column visible.
+      // Such a trial does not fit the requested height.
+      if (_occupiedBodyBottom(top, trial.current, trial.currentFrames) >
+              limit ||
+          !_keepsColumnParagraphGroups(
+            trial.current,
+            trial.trialColumnStarts!,
+          )) {
+        return null;
+      }
+      return trial;
+    }
+
     _Flow? best;
     final saveCacheReadable = _breakCacheReadable;
     _breakCacheReadable = true;
@@ -3017,101 +3115,27 @@ class WordLayoutEngine {
       while (tryLowerBound || high - low > .1) {
         final limit = tryLowerBound ? low : (low + high) / 2;
         tryLowerBound = false;
-        final trial =
-            _Flow(
-                section,
-                [],
-                _makePage,
-                source.sectionIndex,
-                _noteReserve,
-                source.headerBodyTop,
-                columnLimit: limit,
-                trialTableRowHeights: rowHeights,
-              )
-              ..pageIndex = source.pageIndex
-              ..columnTop = top
-              ..y = top;
-        try {
-          _AdjacentWordParagraph? previous;
-          var keepGroupEnd = -1;
-          var paragraphIndex = firstParagraph;
-          for (final (index, block) in blocks.indexed) {
-            if (block is WmlTable) {
-              final resume = index == 0 ? tableContinuation : null;
-              _placeBalancedTable(
-                block,
-                trial,
-                paragraphIndex,
-                tableHeights,
-                resume: resume,
-              );
-              paragraphIndex += _tableParagraphCount(
-                block,
-                startRow: resume?.row ?? 0,
-              );
-              previous = null;
-              continue;
-            }
-            final paragraph = block as WmlParagraph;
-            final props = paragraph.properties;
-            if (props.keepWithNext && index > keepGroupEnd) {
-              keepGroupEnd = _endOfKeepGroup(blocks, index);
-              if (_advanceForKeepGroup(
-                blocks,
-                index,
-                keepGroupEnd,
-                trial,
-                previous,
-                measuredHeights: keepHeights,
-              )) {
-                previous = null;
-              }
-            }
-            if (previous != null) {
-              trial.y -= _paragraphGapOverlap(previous, props);
-            }
-            final layout = _layoutParagraph(
-              paragraph,
-              section,
-              trial.pages,
-              trial.current,
-              trial.currentFrames,
-              trial.pageIndex,
-              trial.y,
-              paragraphIndex,
-              originX: trial.originX,
-              maxWidthOverride: trial.colWidth,
-              flow: trial,
-              columnContinuation: index == 0 ? continuation : null,
-              trialBreakers: trialBreakers,
-            );
-            trial.y = layout.y;
-            paragraphIndex++;
-            if (trial.y > limit && index + 1 < blocks.length) {
-              trial.nextColumn();
-              previous = null;
-            } else {
-              previous = _afterParagraph(props);
-            }
-          }
-        } on _ColumnTrialOverflow {
-          low = limit;
-          continue;
-        }
-        // The layout keeps a line taller than an empty column visible.
-        // Such a trial does not fit the requested height.
-        if (_occupiedBodyBottom(top, trial.current, trial.currentFrames) >
-                limit ||
-            !_keepsColumnParagraphGroups(
-              trial.current,
-              trial.trialColumnStarts!,
-            )) {
+        final trial = runTrial(limit);
+        if (trial == null) {
           low = limit;
           continue;
         }
         if (limit == low) return trial;
         best = trial;
         high = limit;
+      }
+      final earlierBreak = best?.earlierTableBreakRow;
+      if (equalWidths &&
+          section.resolvedColumnCount == 2 &&
+          earlierBreak != null) {
+        // Both breaks can reach the same maximum height. Prefer the earlier
+        // row boundary only if another trial fits the winning painted height.
+        final bottom = _occupiedBodyBottom(
+          top,
+          best!.current,
+          best.currentFrames,
+        );
+        best = runTrial(bottom + .01, breakBeforeRow: earlierBreak) ?? best;
       }
     } finally {
       _breakCacheReadable = saveCacheReadable;
@@ -5372,9 +5396,22 @@ class WordLayoutEngine {
         final groupHeight = rowGroupHeight(rowIndex);
         final repeatsHere = area > headerArea && !areaHasContent();
         final requiredHere = groupHeight + (repeatsHere ? headerHeight : 0);
-        if (cursorY + requiredHere > areaBottom(idx) + .01) {
+        final firstContinuedColumn =
+            resume?.fragment != null && flow!.columnIndex == 0;
+        final earlierBreak =
+            firstContinuedColumn && rowIndex == flow.forcedTableBreakRow;
+        if (earlierBreak || cursorY + requiredHere > areaBottom(idx) + .01) {
           if (areaTop() + headerHeight + groupHeight > areaBottom(idx) + .01) {
             throw const _ColumnTrialOverflow();
+          }
+          if (firstContinuedColumn && flow.forcedTableBreakRow == null) {
+            var previousRow = rowIndex - 1;
+            while (joinedRows.contains(previousRow)) {
+              previousRow--;
+            }
+            if (previousRow >= resume!.row) {
+              flow.earlierTableBreakRow = previousRow;
+            }
           }
           advanceArea();
         }
