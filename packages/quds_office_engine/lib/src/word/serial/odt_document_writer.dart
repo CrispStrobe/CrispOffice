@@ -313,7 +313,8 @@ abstract final class OdtDocumentWriter {
         );
       }
     }
-    if (layout._pageFrameStyleWritten || stories._pageFrameStyleWritten) {
+    if (layout._pageFrameStyles.isNotEmpty ||
+        stories._pageFrameStyles.isNotEmpty) {
       // Desktop consumers need a common graphic parent to retain text-box
       // bookmark ranges when converting floating frames to DOCX.
       w.writeEmptyElement(
@@ -762,7 +763,7 @@ abstract final class OdtDocumentWriter {
           ),
         );
         sectionStart?.consumed = true;
-        _writeFrame(w, block, layout, inParagraph: true);
+        _writeFrame(w, block, layout);
         w.writeEndElement();
       case WmlEquation():
         break;
@@ -2047,17 +2048,10 @@ abstract final class OdtDocumentWriter {
     w.writeEndElement();
   }
 
-  static void _writeFrame(
-    XmlWriter w,
-    WmlFrame frame,
-    _OdtLayout layout, {
-    bool inParagraph = false,
-  }) {
+  static void _writeFrame(XmlWriter w, WmlFrame frame, _OdtLayout layout) {
     w.writeStartElement('frame', prefix: 'draw');
-    w.writeAttribute('text:anchor-type', inParagraph ? 'paragraph' : 'page');
-    if (inParagraph) {
-      w.writeAttribute('draw:style-name', layout.pageFrameStyle());
-    }
+    w.writeAttribute('text:anchor-type', 'paragraph');
+    w.writeAttribute('draw:style-name', layout.pageFrameStyle(frame));
     w.writeAttribute('svg:x', '${frame.x.toStringAsFixed(2)}pt');
     w.writeAttribute('svg:y', '${frame.y.toStringAsFixed(2)}pt');
     w.writeAttribute('svg:width', '${frame.width.toStringAsFixed(2)}pt');
@@ -3842,22 +3836,34 @@ class _OdtLayout {
   }
 
   static const _pageFrameParentStyle = 'QudsTextFrame';
-  bool _pageFrameStyleWritten = false;
+  final _pageFrameStyles = <(WmlFrameAnchor, WmlFrameWrap), String>{};
 
-  String pageFrameStyle() {
-    const name = 'SectionFrame';
-    if (!_pageFrameStyleWritten) {
-      _pageFrameStyleWritten = true;
+  String pageFrameStyle(WmlFrame frame) => _pageFrameStyles.putIfAbsent(
+    (frame.anchor, frame.wrap),
+    () {
+      final name =
+          frame.anchor == WmlFrameAnchor.page && frame.wrap == WmlFrameWrap.none
+          ? 'SectionFrame'
+          : 'SectionFrame${frame.anchor.name}${frame.wrap.name}';
+      final relation = switch (frame.anchor) {
+        WmlFrameAnchor.page => 'page',
+        WmlFrameAnchor.margin => 'page-content',
+      };
+      final wrap = switch (frame.wrap) {
+        WmlFrameWrap.none => 'none',
+        WmlFrameWrap.square => 'parallel',
+        WmlFrameWrap.topBottom => 'none',
+      };
       _styleBuffers.add(
         '<style:style style:name="$name" style:family="graphic" '
         'style:parent-style-name="$_pageFrameParentStyle">'
         '<style:graphic-properties style:horizontal-pos="from-left" '
-        'style:horizontal-rel="page" style:vertical-pos="from-top" '
-        'style:vertical-rel="page" style:wrap="none"/></style:style>',
+        'style:horizontal-rel="$relation" style:vertical-pos="from-top" '
+        'style:vertical-rel="$relation" style:wrap="$wrap"/></style:style>',
       );
-    }
-    return name;
-  }
+      return name;
+    },
+  );
 
   String? columnStyle(double width) {
     final key = _paragraphDecimal(width);

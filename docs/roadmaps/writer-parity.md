@@ -507,8 +507,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   fixture keeps both notes on their reference page in CrispOffice and
   LibreOffice. LibreOffice distributes the fixture's body text
   differently across the columns.
-- Balancing around wrapped objects and importing fixed-label footnotes
-  from ordinary ODT exports remain open. Hard breaks in auxiliary
+- Final-page balancing works around fixed page- or margin-relative text
+  frames with square or top-and-bottom wrapping. The frame stays on its page,
+  and continued paragraphs resume at the same text offset. ODT export preserves
+  the two wrap modes and anchor positions. LibreOffice matches the body text
+  positions within 1.1 pt in both fixtures. Text-box inset exchange, importing
+  floating text frames from ODT, balancing around floating pictures, and
+  importing fixed-label footnotes from ordinary ODT exports remain open.
+  Hard breaks in auxiliary
   stories and across editable Zotero field ranges remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
