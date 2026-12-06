@@ -10080,6 +10080,7 @@ void main() {
     required String style,
     bool stripeRows = false,
     SmlStyleSheet? styles,
+    int? borderDxfId,
   }) {
     final package = OpcPackage.openBytes(
       SheetSerializer().writeBytes(
@@ -10091,8 +10092,11 @@ void main() {
       '/xl/tables/table1.xml',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml',
     );
+    final border = borderDxfId == null
+        ? ''
+        : ' tableBorderDxfId="$borderDxfId"';
     table.writeText('''
-<table xmlns="${OfficeNamespaces.x}" id="1" name="Table1" displayName="Table1" ref="$range">
+<table xmlns="${OfficeNamespaces.x}" id="1" name="Table1" displayName="Table1" ref="$range"$border>
   <tableColumns count="2"><tableColumn id="1" name="Header"/><tableColumn id="2" name="Other"/></tableColumns>
   <tableStyleInfo name="$style" showRowStripes="${stripeRows ? 1 : 0}"/>
 </table>''');
@@ -10131,6 +10135,41 @@ void main() {
     final oversized = _inflated(OfficePrint.workbook(book)).join();
     expect(oversized, matches(r'51 0 536 [\d.]+ re\nW n'));
     expect(oversized, matches(r'51 [\d.]+ 544\.276 1 re\nf'));
+  });
+
+  test('authored differential perimeter rules print on an imported table', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <dxfs count="2">
+    <dxf/>
+    <dxf><border>
+      <top style="thin"><color rgb="FFFF0000"/></top>
+      <bottom style="thin"><color rgb="FF0000FF"/></bottom>
+    </border></dxf>
+  </dxfs>
+  <cellXfs count="1"><xf/></cellXfs>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Table', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9);
+    sheet.cellA1('A1').value = 'Header';
+    sheet.cellA1('A2').value = 'Body';
+    sheet.cellA1('A3').value = 'Another row';
+    for (final (id, count) in [(1, 1), (2, 0)]) {
+      final workbook = workbookWithPrintTable(
+        sheet,
+        range: 'A1:B3',
+        style: 'TableStyleMedium4',
+        stripeRows: true,
+        styles: styles,
+        borderDxfId: id,
+      );
+      final fills = PdfFile.open(
+        OfficePrint.workbook(workbook),
+      ).displayList(0).ops.whereType<PdfFillPath>();
+      expect(fills.where((op) => op.color == 0xffff0000), hasLength(count));
+      expect(fills.where((op) => op.color == 0xff0000ff), hasLength(count));
+      expect(fills.where((op) => op.color == 0xffd9d9d9), isEmpty);
+    }
   });
 
   test('native Medium 2 table prints banding and honors cell shading', () {

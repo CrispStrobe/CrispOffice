@@ -1561,7 +1561,7 @@ abstract final class OfficePdfExport {
         firstRowStyle != null &&
         book.styles?.familyAt(firstRowStyle)?.trim().toLowerCase() == 'arial' &&
         book.styles?.sizeAt(firstRowStyle) == 14;
-    final tables = _printTables(book.package, sheet.sourcePartUri);
+    final tables = _printTables(book.package, sheet.sourcePartUri, book.styles);
     final themeColors = book.styles?.themeColors ?? const <String>[];
     final mediumAccent = SmlStyleSheet.resolveColor(
       theme: '4',
@@ -1717,7 +1717,7 @@ abstract final class OfficePdfExport {
           table.range.minCol,
           table.range.minRow,
           table.range.maxCol,
-          table.range.maxRow,
+          table.lastMarkedRow,
         );
       }
       for (final merge in sheet.merges) {
@@ -2229,6 +2229,7 @@ abstract final class OfficePdfExport {
           (style == null ? '' : book.styles?.fillAt(style) ?? '');
       if (explicit.isNotEmpty) return explicit;
       for (final table in tables) {
+        if (!table.hasBuiltInRules) continue;
         final range = table.range;
         if (row < range.minRow ||
             row > range.maxRow ||
@@ -5658,7 +5659,7 @@ abstract final class OfficePdfExport {
         if (anchor != null && hasInk(anchor)) mark(merge.c1, merge.r1);
       }
       for (final table in tables) {
-        mark(table.range.maxCol, table.range.maxRow);
+        mark(table.range.maxCol, table.lastMarkedRow);
       }
       // A native picture contributes its painted extent, rather than
       // forcing every unused band in its worksheet to be printed.
@@ -6280,6 +6281,32 @@ abstract final class OfficePdfExport {
                     colX(edgeColumn) + colWAt(edgeColumn),
                   );
             if (x >= endX) continue;
+            for (final (row, edge, bottomEdge) in [
+              (table.minRow, style.topEdge, false),
+              if (!continuesRule) (table.maxRow, style.bottomEdge, true),
+            ]) {
+              if (edge == null ||
+                  row < firstRow ||
+                  row > lastRow ||
+                  rowHAt(row) <= 0) {
+                continue;
+              }
+              var y = originY;
+              for (var r = firstRow; r < row; r++) {
+                y += rowHAt(r);
+              }
+              if (bottomEdge) y += rowHAt(row);
+              if (useGridOrigin && edge.widthPoints == 0.75) {
+                // Thin perimeter rules occupy one point inside the table.
+                if (bottomEdge) y -= scale;
+                if (y < pageH - bottom) {
+                  sink.canvas.fillRect(x, y, endX - x, scale, edge.color);
+                }
+              } else if (y <= pageH - bottom) {
+                paintNativeBorder(edge, x, y, endX, y);
+              }
+            }
+            if (!style.hasBuiltInRules) continue;
             if (style.medium) {
               if (continuesRule) continue;
               var y = originY;
@@ -6294,13 +6321,16 @@ abstract final class OfficePdfExport {
                 if (height <= 0) continue;
                 if (row >= table.minRow && y < bottomEdge) {
                   firstEdge ??= y;
-                  sink.canvas.fillRect(x, y, endX - x, scale, mediumRule);
+                  if (row != table.minRow || style.topEdge == null) {
+                    sink.canvas.fillRect(x, y, endX - x, scale, mediumRule);
+                  }
                 }
                 y += height;
               }
               if (firstEdge == null) continue;
               final endY = math.min(y + scale, bottomEdge);
-              if (y < bottomEdge) {
+              if (y < bottomEdge &&
+                  (lastRow < table.maxRow || style.bottomEdge == null)) {
                 sink.canvas.fillRect(x, y, endX - x, endY - y, mediumRule);
               }
               final nativeInset = useGridOrigin ? scale : 0.0;
@@ -6345,14 +6375,17 @@ abstract final class OfficePdfExport {
                 ) ??
                 false;
             for (final (row, below) in [
-              (table.minRow, false),
+              if (style.topEdge == null) (table.minRow, false),
               // Striped tables and horizontal continuations outline the header.
               if (!continuesRule &&
                   hasHeader &&
                   (style.stripeRows || !rtl && table.minCol < firstCol) &&
                   table.minRow < table.maxRow)
                 (table.minRow, true),
-              if (!continuesRule && !hasAuthoredBottom) (table.maxRow, true),
+              if (!continuesRule &&
+                  style.bottomEdge == null &&
+                  !hasAuthoredBottom)
+                (table.maxRow, true),
             ]) {
               if (row < firstRow || row > lastRow || rowHAt(row) <= 0) continue;
               var y = originY;
@@ -9769,12 +9802,14 @@ abstract final class OfficePdfExport {
 
   static final _invalidSheetUrlCharacter = RegExp(r'[\x00-\x20\x7f\\]');
 
-  static List<({SmlRange range, bool hasHeader, bool medium, bool stripeRows})>
-  _printTables(OpcPackage? package, String? sheetUri) {
+  static List<_WorksheetPrintTable> _printTables(
+    OpcPackage? package,
+    String? sheetUri,
+    SmlStyleSheet? styles,
+  ) {
     if (package == null || sheetUri == null) return const [];
     final relationships = package.relationshipsFor(sheetUri);
-    final ranges =
-        <({SmlRange range, bool hasHeader, bool medium, bool stripeRows})>[];
+    final ranges = <_WorksheetPrintTable>[];
     for (final link in relationships.byType('${OfficeNamespaces.r}/table')) {
       if (link.targetMode != RelationshipTargetMode.internal) continue;
       final part = package.getPart(relationships.resolve(link));
@@ -9786,8 +9821,18 @@ abstract final class OfficePdfExport {
       );
       final reference = table?.getAttribute('ref');
       final name = style?.getAttribute('name');
+      final hasBuiltInRules =
+          name == 'TableStyleLight1' || name == 'TableStyleMedium2';
+      final borderId = int.tryParse(
+        table?.getAttribute('tableBorderDxfId') ?? '',
+      );
+      final outline = borderId == null
+          ? null
+          : styles?.differentialBordersAt(borderId);
       if (reference == null ||
-          (name != 'TableStyleLight1' && name != 'TableStyleMedium2')) {
+          (!hasBuiltInRules &&
+              outline?.top == null &&
+              outline?.bottom == null)) {
         continue;
       }
       try {
@@ -9799,6 +9844,12 @@ abstract final class OfficePdfExport {
           final stripes = style?.getAttribute('showRowStripes');
           ranges.add((
             range: range,
+            hasBuiltInRules: hasBuiltInRules,
+            topEdge: outline?.top,
+            bottomEdge: outline?.bottom,
+            lastMarkedRow: hasBuiltInRules || outline?.bottom != null
+                ? range.maxRow
+                : range.minRow,
             hasHeader: table?.getAttribute('headerRowCount') != '0',
             medium: name == 'TableStyleMedium2',
             stripeRows: stripes == '1' || stripes == 'true',
@@ -11226,6 +11277,17 @@ abstract final class OfficePdfExport {
     return (0.299 * r + 0.587 * g + 0.114 * b) < 140 ? 'FFFFFF' : '1A1A1A';
   }
 }
+
+typedef _WorksheetPrintTable = ({
+  SmlRange range,
+  bool hasHeader,
+  bool hasBuiltInRules,
+  bool medium,
+  bool stripeRows,
+  SmlBorderEdge? topEdge,
+  SmlBorderEdge? bottomEdge,
+  int lastMarkedRow,
+});
 
 typedef _WorksheetPrintPlan = ({
   int pageCount,

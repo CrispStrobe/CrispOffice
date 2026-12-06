@@ -72,6 +72,7 @@ class SmlStyleSheet {
   final Set<int> _explicitFontColors = {};
   final Map<int, int> _xfBases = {};
   final List<SmlCellBorders> _borders = [];
+  final List<SmlCellBorders?> _dxfBorders = [];
   final List<int> _cellXfsBorderIds = [];
   final List<String?> _verticalAlignments = [];
   final List<int> _textRotations = [];
@@ -389,26 +390,6 @@ class SmlStyleSheet {
       );
     }
 
-    for (final dxf in entries('dxfs', 'dxf')) {
-      final pattern = dxf
-          .firstChild('fill', namespaceUri: namespace)
-          ?.firstChild('patternFill', namespaceUri: namespace);
-      final fill = color(
-        pattern?.firstChild('fgColor', namespaceUri: namespace),
-      );
-      sheet.dxfFills.add(
-        fill.isNotEmpty
-            ? fill
-            : color(pattern?.firstChild('bgColor', namespaceUri: namespace)),
-      );
-      sheet.dxfFonts.add(
-        color(
-          dxf
-              .firstChild('font', namespaceUri: namespace)
-              ?.firstChild('color', namespaceUri: namespace),
-        ),
-      );
-    }
     SmlBorderEdge? edge(XmlElement border, String side) {
       final node = border.firstChild(side, namespaceUri: namespace);
       if (node == null) return null;
@@ -430,13 +411,37 @@ class SmlStyleSheet {
       );
     }
 
+    SmlCellBorders borderEdges(XmlElement border) => (
+      left: edge(border, 'left'),
+      top: edge(border, 'top'),
+      right: edge(border, 'right'),
+      bottom: edge(border, 'bottom'),
+    );
+
+    for (final dxf in entries('dxfs', 'dxf')) {
+      final pattern = dxf
+          .firstChild('fill', namespaceUri: namespace)
+          ?.firstChild('patternFill', namespaceUri: namespace);
+      final fill = color(
+        pattern?.firstChild('fgColor', namespaceUri: namespace),
+      );
+      final border = dxf.firstChild('border', namespaceUri: namespace);
+      sheet._dxfBorders.add(border == null ? null : borderEdges(border));
+      sheet.dxfFills.add(
+        fill.isNotEmpty
+            ? fill
+            : color(pattern?.firstChild('bgColor', namespaceUri: namespace)),
+      );
+      sheet.dxfFonts.add(
+        color(
+          dxf
+              .firstChild('font', namespaceUri: namespace)
+              ?.firstChild('color', namespaceUri: namespace),
+        ),
+      );
+    }
     for (final border in entries('borders', 'border')) {
-      sheet._borders.add((
-        left: edge(border, 'left'),
-        top: edge(border, 'top'),
-        right: edge(border, 'right'),
-        bottom: edge(border, 'bottom'),
-      ));
+      sheet._borders.add(borderEdges(border));
     }
     String? vertical(XmlElement? alignment) =>
         alignment == null ? null : _attribute(alignment, 'vertical');
@@ -689,6 +694,10 @@ class SmlStyleSheet {
       uses1904Dates: uses1904Dates,
     );
   }
+
+  /// Returns the borders in a differential style such as a table border.
+  SmlCellBorders? differentialBordersAt(int id) =>
+      id >= 0 && id < _dxfBorders.length ? _dxfBorders[id] : null;
 
   /// Returns the visible borders associated with a native cell style.
   SmlCellBorders? bordersAt(int styleIndex) {
