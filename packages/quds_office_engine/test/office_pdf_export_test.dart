@@ -2414,6 +2414,40 @@ void main() {
     );
     final label = pdf.displayList(0).runs.singleWhere((r) => r.text == 'After');
     expect(label.y, closeTo(100.693, .02));
+
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final metrics = FontMetrics(font: face, fontSizePoints: 11);
+    const word = 'ABCDEFG';
+    final wordWidth = word.runes
+        .map((cp) => metrics.characterWidth(cp).round())
+        .reduce((a, b) => a + b);
+    final digitWidth = metrics.characterWidth(0x30).round();
+    sheet
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95)
+      ..importColumnWidth(0, (wordWidth + 4) / digitWidth)
+      ..importRowHeight(
+        0,
+        SmlWorksheet.rowHeightFromExcel(44.8),
+        automatic: true,
+      );
+    sheet.row(0).nativeBaselineDescentPx = null;
+    sheet.cellA1('A1').value = 'First $word';
+    final narrow = PdfFile.open(
+      OfficePrint.workbook(
+        SmlWorkbook(sheets: [sheet], styles: styles),
+        fonts: OfficeFontSet(
+          faces: [OfficeFontFace(font: face, family: 'Calibri')],
+        ),
+      ),
+    );
+    final baselines = narrow.displayList(0).runs.map((run) => run.y).toSet();
+    expect(baselines, hasLength(4));
   });
 
   test('inferred print projects short centered Calibri header rows', () {
@@ -4564,6 +4598,21 @@ void main() {
     ).displayList(0).runs;
     expect(fittedRuns[1].y - fittedRuns[0].y, closeTo(15, .01));
     expect(book.firstSheet.hasImportedAutomaticRowHeight(0), isTrue);
+
+    book.firstSheet
+      ..printArea = SmlRange.parse('A1:B8')
+      ..importColumnWidth(1, 10)
+      ..importManualPageBreak(1, rows: false);
+    final number = book.firstSheet.cellA1('B1')..wrapText = true;
+    double rowAdvance() {
+      final rows = PdfFile.open(OfficePrint.workbook(book)).displayList(0).runs;
+      return rows[1].y - rows[0].y;
+    }
+
+    number.value = 123;
+    expect(rowAdvance(), closeTo(15, .01));
+    number.value = 123456789012;
+    expect(rowAdvance(), closeTo(29, .01));
   });
 
   test('wrapped text in another column band grows automatic print rows', () {
@@ -9783,6 +9832,49 @@ void main() {
     },
   );
 
+  test('a centered print label clears the inferred trailing separator', () {
+    final styles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <borders count="2">
+    <border/><border><right style="thin"><color rgb="FFFF0000"/></right></border>
+  </borders>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="0" xfId="0" borderId="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+    final sheet = SmlWorksheet(name: 'Labels', sheetId: 1)
+      ..pageSetup = SmlPageSetup(paperSize: 9)
+      ..hasImportedWorksheetView = true
+      ..importDefaultColumnWidth(baseCharacters: 10)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.95)
+      ..importColumnWidth(0, 7);
+    final heading = sheet.cellA1('A1')
+      ..styleIndex = 1
+      ..horizontalAlign = SmlHAlign.center
+      ..value = 'Centered title';
+    final workbook = SmlWorkbook(sheets: [sheet], styles: styles);
+    Set<int> borders() => PdfFile.open(OfficePrint.workbook(workbook))
+        .displayList(0)
+        .ops
+        .whereType<PdfStrokePath>()
+        .map((stroke) => stroke.color)
+        .toSet();
+
+    expect(borders(), isEmpty);
+    sheet.printArea = SmlRange.parse('A1:A1');
+    expect(borders(), {0xFFFF0000});
+
+    sheet.printArea = null;
+    heading.value = 'Short';
+    expect(borders(), {0xFFFF0000});
+  });
+
   test('XLSX labels overflow into absent cells with inherited row styling', () {
     final styles = SmlStyleSheet.parse('''
 <styleSheet xmlns="${OfficeNamespaces.x}">
@@ -10698,13 +10790,16 @@ void main() {
     () {
       final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
         ..pageSetup = SmlPageSetup()
-        ..printArea = SmlRange.parse('A1:B2');
+        ..printArea = SmlRange.parse('A1:B3');
       sheet.setColumnWidth(0, 65 * 4 / 3);
       sheet.setColumnWidth(1, 82 * 4 / 3);
       sheet.cellA1('A1').value = 1234567890;
       sheet.cellA1('A2').value = 123456789012345;
       sheet.cellA1('B1').value = 123456789012345;
       sheet.cellA1('B2').value = 123456789012.5;
+      sheet.cellA1('A3')
+        ..wrapText = true
+        ..value = 123456789012345;
       final styles = SmlStyleSheet.parse(
         '<styleSheet xmlns="${OfficeNamespaces.x}">'
         '<cellXfs count="1"><xf numFmtId="0"/></cellXfs></styleSheet>',
@@ -10729,8 +10824,10 @@ void main() {
             '1,23457E+14',
         '1,2346E+14'
             '1,23457E+11',
+        '1,235E+14',
       ]);
       expect(book.firstSheet.cellA1('A2').value, 123456789012345);
+      expect(book.firstSheet.cellA1('A3').value, 123456789012345);
     },
   );
 

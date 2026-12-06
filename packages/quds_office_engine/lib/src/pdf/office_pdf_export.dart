@@ -1833,7 +1833,14 @@ abstract final class OfficePdfExport {
                   cp == 0x202f || // Narrow nonbreaking space.
                   cp == 0x0394 || // Greek capital delta.
                   cp == 0x2212 || // Mathematical minus.
-                  (cp >= 0x25a0 && cp <= 0x25ff),
+                  (cp >= 0x25a0 && cp <= 0x25ff) ||
+                  (cp >= 0x100 &&
+                      cp <= 0x17f &&
+                      calibri11Grid &&
+                      (storedGridDefault - 14.95).abs() < 1e-8 &&
+                      cell.fontSize == 11 &&
+                      book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                          'calibri'),
             ));
 
     bool isFranklinGothicBook(String? family) =>
@@ -3478,7 +3485,7 @@ abstract final class OfficePdfExport {
         if (lines * 15 - 1 > cached && lines > tallest) {
           // A forced split inside a single word contributes only if the
           // word also spills out of the wider paint box.
-          final hasWordBreak = text.contains(RegExp(r'[\s-]'));
+          final hasWordBreak = text.contains(RegExp(r'[\s@-]'));
           // Leave half a point for rounding at a natural break boundary.
           final roundedWidth = hasWordBreak ? width + .5 : columnWidth - inset;
           tallest = math.max(
@@ -3549,6 +3556,27 @@ abstract final class OfficePdfExport {
               colPts[column - minCol]) {
             continue;
           }
+        }
+        if (fractionalCalibriPrintCache &&
+            shown.number != null &&
+            alignment == SmlVAlign.top &&
+            calibri &&
+            cell.richString == null &&
+            nativeWesternLabel(shown.text)) {
+          final insets = textFormatInsets(cell, cell.fontSize, 1);
+          final run = plainLabelRun(
+            cell,
+            shown.text,
+            cell.fontSize,
+            shown.color,
+          );
+          final available =
+              colPts[column - minCol] * 29 / 30 -
+              5 -
+              indentation(cell) -
+              insets.leading -
+              insets.trailing;
+          if (worksheetRunWidth(run, 1) <= available) continue;
         }
         if (shown.number != null ||
             !nativeWrappedLabel(cell, shown.text, family)) {
@@ -5897,7 +5925,22 @@ abstract final class OfficePdfExport {
                 SmlHAlign.general =>
                   shown.number != null ? _TextAlign.right : _TextAlign.auto,
               };
-              final wrap = cellWrap && !leadingNumberFill;
+              // Excel fits a General number on one print line, even
+              // when the cell would wrap an equivalent text label.
+              final fitWrappedGeneral =
+                  authoredRows &&
+                  cellWrap &&
+                  align == _TextAlign.right &&
+                  shown.number != null &&
+                  stored.richString == null &&
+                  book.styles?.numberFormatCodeAt(stored.styleIndex) ==
+                      'General' &&
+                  worksheetRunWidth(
+                        plainLabelRun(stored, shown.text, size, shown.color),
+                        scale,
+                      ) >
+                      spanW - 5 * scale - indentation(stored) * scale;
+              final wrap = cellWrap && !leadingNumberFill && !fitWrappedGeneral;
               final indent = indentation(stored) * scale;
               final insets = wrap || shown.number != null
                   ? (leading: 0.0, trailing: 0.0)
@@ -6026,6 +6069,28 @@ abstract final class OfficePdfExport {
               }
               final centeredSpill =
                   labelFirstCol < anchor || labelLastCol > anchor;
+              if (fractionalCalibriPrintCache &&
+                  area == null &&
+                  !rtl &&
+                  anchor == maxCol &&
+                  anchor + 1 < SmlWorksheet.excelColumnCount &&
+                  !sheet.isColumnHidden(anchor + 1) &&
+                  merge == null &&
+                  !wrap &&
+                  align == _TextAlign.center &&
+                  shown.number == null &&
+                  stored.richString == null &&
+                  worksheetRunWidth(
+                        plainLabelRun(stored, shown.text, size, shown.color),
+                        scale,
+                      ) >
+                      spanW + 2 * trailingIndent &&
+                  !blocksOverflow(anchor + 1, r, cellFill(anchor, r, stored))) {
+                // A centered label over the last inferred column can
+                // cover its outside separator just like an internal one.
+                (overflowBoundaries[r] ??= {}).add(anchor + 1);
+              }
+
               final cellLeft = centeredSpill
                   ? math.max(printedLeft, colX(labelFirstCol) + cellInset)
                   : x + cellInset;
@@ -6126,6 +6191,7 @@ abstract final class OfficePdfExport {
                 final nativePlain =
                     rich.isEmpty &&
                     (fittedCenteredMerge ||
+                        fitWrappedGeneral ||
                         (leadingNumberFill && nativeWesternLabel(shown.text)) ||
                         nativeInlineLabel(stored, shown.text) ||
                         ((nativeScaledArialRows && family == 'arial' ||
@@ -6262,7 +6328,9 @@ abstract final class OfficePdfExport {
                       final fitted = _fitSheetGeneralNumber(
                         shown.text,
                         separator,
-                        available,
+                        // Wrapped General cells allow more fitting
+                        // clearance without moving the right-aligned ink.
+                        fitWrappedGeneral ? available - 4 * scale : available,
                         (candidate) => worksheetRunWidth(
                           plainLabelRun(stored, candidate, size, color),
                           scale,
@@ -7297,6 +7365,19 @@ abstract final class OfficePdfExport {
                       stored.fontSize == 11 &&
                       rich.isEmpty &&
                       (merge == null || splitMerge && merge.r0 == merge.r1);
+                  final centeredFractionalCalibriWrap =
+                      fractionalCalibriPrintCache &&
+                      sheet.hasImportedAutomaticRowHeight(r) &&
+                      spanH >= 44 &&
+                      scale == 1 &&
+                      native &&
+                      wrap &&
+                      textVertical == SmlVAlign.center &&
+                      family == 'calibri' &&
+                      stored.fontSize == 11 &&
+                      shown.text.contains(' ') &&
+                      rich.isEmpty &&
+                      merge == null;
                   // A shallow native row can show the first strokes of
                   // the next line right up to its lower boundary.
                   final clipsCalibriAtRowEdge =
@@ -7495,15 +7576,16 @@ abstract final class OfficePdfExport {
                     color,
                     maxWidth: textSpan - leftInset - rightInset,
                     firstLineInset: wrappedFormatInset,
-                    lineBreakWidth:
-                        nativeArial11Wrap ||
-                            inheritedArialCenter ||
-                            borderedArialWrap ||
-                            narrowArialHeading ||
-                            compactCalibriCaption ||
-                            unbrokenCalibriWrap ||
-                            topCalibriWrap ||
-                            (fixedCalibriWrap && native)
+                    lineBreakWidth: centeredFractionalCalibriWrap
+                        ? math.max(1.0, textSpan * 23 / 24 - 5)
+                        : nativeArial11Wrap ||
+                              inheritedArialCenter ||
+                              borderedArialWrap ||
+                              narrowArialHeading ||
+                              compactCalibriCaption ||
+                              unbrokenCalibriWrap ||
+                              topCalibriWrap ||
+                              (fixedCalibriWrap && native)
                         ? math.max(
                             1.0,
                             textSpan - leftInset - rightInset - scale,
