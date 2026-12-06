@@ -707,9 +707,28 @@ ${_paragraphStyle('Child', '', parent: 'Parent', text: 'fo:font-style="italic"')
       );
     });
 
+    test('inherits Keep with next and honors an explicit auto override', () {
+      final styles = OdtReaderStyles(
+        _content(
+          _paragraphStyle('Inherited', '', parent: 'Heading') +
+              _paragraphStyle(
+                'Override',
+                'fo:keep-with-next="auto"',
+                parent: 'Heading',
+              ),
+        ),
+        styles: _styles(
+          _paragraphStyle('Heading', 'fo:keep-with-next="always"'),
+        ),
+      );
+      expect(styles.paragraphProperties('Inherited').keepWithNext, isTrue);
+      expect(styles.paragraphProperties('Override').keepWithNext, isFalse);
+      expect(styles.paragraphProperties(null).keepWithNext, isFalse);
+    });
+
     test('rejects unmodeled active pagination controls', () {
       for (final attribute in [
-        'fo:keep-with-next="always"',
+        'fo:keep-with-next="never"',
         'fo:break-after="page"',
         'fo:orphans="3"',
         'fo:orphans="2" fo:widows="1"',

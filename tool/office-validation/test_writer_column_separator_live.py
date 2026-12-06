@@ -182,6 +182,9 @@ def verify_section_balance(args, work):
             {f"Line{index}" for index in range(20)},
             {"After", *(f"Line{index}" for index in range(20, 25))},
         ],
+        "keep-next": [
+            {"Intro1", "Intro2", "Heading", "Subtitle", "Body1", "Body2", "After"},
+        ],
     }
     for suffix, words in word_sets.items():
         stem = f"{args.prefix}-{suffix}"
