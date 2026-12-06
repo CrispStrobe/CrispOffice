@@ -306,13 +306,17 @@ void main() {
     );
   });
 
-  for (final wrap in [
-    PictureWrap.square,
-    PictureWrap.tight,
-    PictureWrap.through,
-    PictureWrap.topAndBottom,
+  for (final (wrap, shared) in [
+    for (final wrap in [
+      PictureWrap.square,
+      PictureWrap.tight,
+      PictureWrap.through,
+      PictureWrap.topAndBottom,
+    ])
+      for (final shared in [false, true]) (wrap, shared),
   ]) {
-    test('balances around a ${wrap.name} picture on the page', () async {
+    final anchor = shared ? 'shared' : 'standalone';
+    test('balances ${wrap.name} with a $anchor anchor', () async {
       final picture = OfficeVisual(
         kind: OfficeVisualKind.picture,
         width: 72,
@@ -340,10 +344,16 @@ void main() {
           ]),
         ),
       );
+      final owner = _p('Body1');
+      final drawing = WmlVisual(visual: picture);
+      if (shared) {
+        owner.inlines.insert(0, WmlRun(text: '', inlineVisual: drawing));
+      }
       final section = _section(
         [
-          WmlVisual(visual: picture),
-          for (var index = 1; index <= 8; index++) _p('Body$index'),
+          if (!shared) drawing,
+          owner,
+          for (var index = 2; index <= 8; index++) _p('Body$index'),
         ],
         continuous: false,
         balance: true,
@@ -371,7 +381,7 @@ void main() {
         expect(page.lines[3].x, 30);
         expect(right, hasLength(4));
       }
-      final name = 'floating-picture-${wrap.name}';
+      final name = '${shared ? 'shared' : 'floating'}-picture-${wrap.name}';
       final imported = await OdtDocumentReader.readBytes(
         OdtDocumentWriter.writeBytes(document),
       );
@@ -526,38 +536,47 @@ void main() {
     }
   }
 
-  test('a floating picture can follow its anchor into the next column', () {
-    final picture = OfficeVisual(
-      kind: OfficeVisualKind.picture,
-      width: 80,
-      height: 42,
-      picture: PictureAdjust(wrap: PictureWrap.square, wrapDistR: 6),
-    );
-    final section = _section(
-      [
-        for (var index = 1; index <= 4; index++) _p('Body$index'),
-        WmlVisual(visual: picture),
-        for (var index = 5; index <= 8; index++) _p('Body$index'),
-      ],
-      continuous: false,
-      balance: true,
-    );
-    final page = WordLayoutEngine(
-      font: null,
-    ).layout(WmlDocument(sections: [section])).pages.single;
-    expect(page.frames.single.visual, same(picture));
-    expect((page.frames.single.x, page.frames.single.y), (250, 24));
-    expect(page.lines.map((line) => line.x), [
-      30,
-      30,
-      30,
-      30,
-      336,
-      336,
-      336,
-      250,
-    ]);
-  });
+  for (final shared in [false, true]) {
+    final anchor = shared ? 'shared' : 'standalone';
+    test('moves a $anchor anchor into the next column', () {
+      final picture = OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 80,
+        height: 42,
+        picture: PictureAdjust(wrap: PictureWrap.square, wrapDistR: 6),
+      );
+      final owner = _p('Body5');
+      final drawing = WmlVisual(visual: picture);
+      if (shared) {
+        owner.inlines.insert(0, WmlRun(text: '', inlineVisual: drawing));
+      }
+      final section = _section(
+        [
+          for (var index = 1; index <= 4; index++) _p('Body$index'),
+          if (!shared) drawing,
+          owner,
+          for (var index = 6; index <= 8; index++) _p('Body$index'),
+        ],
+        continuous: false,
+        balance: true,
+      );
+      final page = WordLayoutEngine(
+        font: null,
+      ).layout(WmlDocument(sections: [section])).pages.single;
+      expect(page.frames.single.visual, same(picture));
+      expect((page.frames.single.x, page.frames.single.y), (250, 24));
+      expect(page.lines.map((line) => line.x), [
+        30,
+        30,
+        30,
+        30,
+        336,
+        336,
+        336,
+        250,
+      ]);
+    });
+  }
 
   test('a picture that changes columns fits the destination column', () {
     final picture = OfficeVisual(
@@ -624,42 +643,53 @@ void main() {
     ]);
   });
 
-  test(
-    'a continued paragraph keeps every word after a picture wraps its opening',
-    () {
-      final words = [for (var index = 100; index < 220; index++) 'Word$index'];
-      final paragraph = _p(words.join(' '));
-      final picture = OfficeVisual(
-        kind: OfficeVisualKind.picture,
-        width: 110,
-        height: 108,
-        picture: PictureAdjust(wrap: PictureWrap.square, wrapDistR: 8),
-      );
-      final section = _section(
-        [WmlVisual(visual: picture), paragraph],
-        continuous: false,
-        balance: true,
-      );
-      final document = WmlDocument(sections: [section]);
-      final pages = WordLayoutEngine(font: null).layout(document).pages;
-      section.balanceColumns = false;
-      final ordinary = WordLayoutEngine(font: null).layout(document).pages;
-      expect(pages, hasLength(2));
-      expect(pages.first.frames.single.visual, same(picture));
-      expect(pages.last.frames, isEmpty);
-      expect(_linePositions(pages.first), _linePositions(ordinary.first));
-      expect(
-        pages.last.lines.where((line) => line.x == 250).length,
-        greaterThan(ordinary.last.lines.where((line) => line.x == 250).length),
-      );
-      expect(
-        pages
-            .expand((page) => page.lines)
-            .expand((line) => line.text.trim().split(RegExp(r'\s+'))),
-        words,
-      );
-    },
-  );
+  for (final shared in [false, true]) {
+    final anchor = shared ? 'shared' : 'standalone';
+    test(
+      'a continued paragraph keeps every word after wrapping a $anchor picture',
+      () {
+        final words = [
+          for (var index = 100; index < 220; index++) 'Word$index',
+        ];
+        final paragraph = _p(words.join(' '));
+        final picture = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 110,
+          height: 108,
+          picture: PictureAdjust(wrap: PictureWrap.square, wrapDistR: 8),
+        );
+        final drawing = WmlVisual(visual: picture);
+        if (shared) {
+          paragraph.inlines.insert(0, WmlRun(text: '', inlineVisual: drawing));
+        }
+        final section = _section(
+          [if (!shared) drawing, paragraph],
+          continuous: false,
+          balance: true,
+        );
+        final document = WmlDocument(sections: [section]);
+        final pages = WordLayoutEngine(font: null).layout(document).pages;
+        section.balanceColumns = false;
+        final ordinary = WordLayoutEngine(font: null).layout(document).pages;
+        expect(pages, hasLength(2));
+        expect(pages.first.frames.single.visual, same(picture));
+        expect(pages.last.frames, isEmpty);
+        expect(_linePositions(pages.first), _linePositions(ordinary.first));
+        expect(
+          pages.last.lines.where((line) => line.x == 250).length,
+          greaterThan(
+            ordinary.last.lines.where((line) => line.x == 250).length,
+          ),
+        );
+        expect(
+          pages
+              .expand((page) => page.lines)
+              .expand((line) => line.text.trim().split(RegExp(r'\s+'))),
+          words,
+        );
+      },
+    );
+  }
 
   test('unequal widths rewrap the balanced text and keep every word', () {
     final words = [for (var index = 0; index < 19; index++) 'Word00$index'];
