@@ -4221,17 +4221,37 @@ abstract final class OfficePdfExport {
       if (fittedCalibriLandscape && pixels > 0) {
         final sourceRow = sheet.rows[row];
         if (explicitHeight) {
+          final cells = sourceRow?.cells.values ?? const <SmlCell>[];
           final wrappedBottomBorder =
               automaticHeight &&
               sourceRow?.nativeLayout?.thickBottom == true &&
-              sourceRow!.cells.values.any(
+              cells.any((cell) => cell.hasContent && cell.fontSize >= 11) &&
+              cells.any(
                 (cell) => cell.hasContent && wraps(cell, cell.asString),
               );
-          // The whole-point fit projects saved screen rows to the 14-point
-          // Calibri pitch. A wrapped row with a medium bottom rule includes
-          // a separate screen cache for the resolved text block.
+          final wholeLineCache =
+              automaticHeight &&
+              points >= 32 &&
+              points % 16 == 0 &&
+              sourceRow?.nativeBaselineDescentPx != null &&
+              cells.any(
+                (cell) => cell.hasContent && wraps(cell, cell.asString),
+              ) &&
+              cells.every(
+                (cell) =>
+                    !cell.hasContent ||
+                    (cell.fontSize == 11 &&
+                        book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                            'calibri' &&
+                        cell.richString == null),
+              );
+          // Excel prints whole 16-point screen lines at the 14-point
+          // Calibri pitch. A wrapped row with a medium bottom rule and
+          // standard-size text already includes the resolved text block.
           return wrappedBottomBorder
               ? points.ceilToDouble()
+              : wholeLineCache
+              ? points * 14 / 16
               : (points * 14 / 15).roundToDouble();
         }
         if (sheet.rows[row - 1]?.nativeLayout?.thickBottom == true &&
@@ -6432,10 +6452,20 @@ abstract final class OfficePdfExport {
                     align == _TextAlign.center &&
                     vertical == SmlVAlign.center &&
                     simpleInlineLabel(stored, shown.text);
+                // Center fitted amounts using the worksheet's whole-point
+                // glyph advances before applying the page scale.
+                final fittedCenteredCalibriNumber =
+                    fittedCalibriLandscape &&
+                    family == 'calibri' &&
+                    shown.number != null &&
+                    align == _TextAlign.center &&
+                    vertical == SmlVAlign.center &&
+                    simpleInlineLabel(stored, shown.text);
                 final nativePlain =
                     rich.isEmpty &&
                     (inferredCalibriMergeHeading ||
                         fittedCenteredMerge ||
+                        fittedCenteredCalibriNumber ||
                         fitWrappedGeneral ||
                         (leadingNumberFill && nativeWesternLabel(shown.text)) ||
                         nativeInlineLabel(stored, shown.text) ||
@@ -6631,6 +6661,7 @@ abstract final class OfficePdfExport {
                     final unscaled = runX / scale;
                     runX = (unscaled + 1e-9 * unscaled.sign).truncate() * scale;
                   } else if (fittedCenteredMerge ||
+                      fittedCenteredCalibriNumber ||
                       align == _TextAlign.center &&
                           nativePlain &&
                           (usesFractionalAdvances(runs.single) ||

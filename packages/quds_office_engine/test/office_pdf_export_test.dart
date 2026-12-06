@@ -5838,13 +5838,20 @@ void main() {
   </fonts>
   <borders count="2"><border/><border><bottom style="thin"/></border></borders>
   <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="5">
     <xf xfId="0" fontId="0" applyAlignment="1"><alignment vertical="top"/></xf>
     <xf xfId="0" fontId="0" borderId="1" applyBorder="1" applyAlignment="1">
       <alignment vertical="top"/>
     </xf>
     <xf xfId="0" fontId="1" applyFont="1" applyAlignment="1">
       <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf xfId="0" fontId="1" numFmtId="2" applyFont="1" applyNumberFormat="1"
+        applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
     </xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
@@ -5860,12 +5867,14 @@ void main() {
       ..setColumnWidth(0, 430)
       ..setColumnWidth(1, 430)
       ..setColumnWidth(2, 430)
-      ..printArea = SmlRange.parse('A1:C7');
+      ..printArea = SmlRange.parse('A1:C10');
     for (final (row, screen, automatic) in [
       (0, 30.0, false),
       (1, 30.0, true),
       (2, 23.25, true),
       (3, 15.75, true),
+      (7, 32.0, true),
+      (8, 25.0, true),
     ]) {
       sheet.importRowHeight(
         row,
@@ -5873,7 +5882,7 @@ void main() {
         automatic: automatic,
       );
     }
-    for (final row in [2, 3]) {
+    for (final row in [2, 3, 8]) {
       sheet.row(row).nativeLayout = (
         styleIndex: null,
         customFormat: false,
@@ -5890,6 +5899,27 @@ void main() {
       ..value = 'A\nB'
       ..styleIndex = 2
       ..fontSize = 8;
+    sheet.row(7).nativeBaselineDescentPx = .2;
+    sheet.cellA1('A8')
+      ..value = 'X'
+      ..styleIndex = 0;
+    sheet.cellA1('B8')
+      ..value = 'C\nD'
+      ..styleIndex = 3
+      ..wrapText = true;
+    sheet.cellA1('A9')
+      ..value = 'X'
+      ..styleIndex = 2
+      ..fontSize = 8
+      ..wrapText = true;
+    sheet.cellA1('A10')
+      ..value = 'X'
+      ..styleIndex = 0;
+    sheet.cellA1('C10')
+      ..value = 1234.56
+      ..styleIndex = 4
+      ..fontSize = 8
+      ..horizontalAlign = SmlHAlign.center;
     final book = SheetDeserializer().readBytes(
       SheetSerializer().writeBytes(
         SmlWorkbook(sheets: [sheet], styles: styles),
@@ -5905,7 +5935,7 @@ void main() {
         .whereType<PdfDrawText>()
         .where((mark) => mark.text == 'X')
         .toList();
-    expect(marks, hasLength(7));
+    expect(marks, hasLength(10));
     final scale = marks.first.size / 11;
     expect(scale, closeTo(.75, .001));
     final filename = pdf
@@ -5923,10 +5953,19 @@ void main() {
       filename.y + filename.size,
       closeTo(((footerEdge / scale).floor() - 3) * scale, .01),
     );
-    const heights = [28, 28, 24, 15, 13, 14];
+    const heights = [28, 28, 24, 15, 13, 14, 14];
     for (final (index, height) in heights.indexed) {
       expect(marks[index + 1].y - marks[index].y, closeTo(height * scale, .01));
     }
+    // Row 8 prints as two whole Calibri lines. Row 9 uses small captions
+    // and projects its automatic height despite the medium bottom rule.
+    expect(marks[9].y - marks[7].y, closeTo((28 + 23) * scale, .01));
+    final amount = pdf
+        .displayList(0)
+        .ops
+        .whereType<PdfDrawText>()
+        .singleWhere((mark) => mark.text == '1');
+    expect(amount.x / scale, closeTo((amount.x / scale).round(), .001));
   });
 
   for (final (titleHeight, otherHeight) in [(19.0, 16.0), (18.75, 15.75)]) {
