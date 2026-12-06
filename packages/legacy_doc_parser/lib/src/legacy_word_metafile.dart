@@ -175,6 +175,8 @@ class _ExactMetafileOutput extends OutputMemoryStream {
 /// Validates a raw EMF/WMF record stream without calling GDI or native code.
 /// Unsupported GDI operations are retained. Escape records disable native
 /// embedding as well, so original escape payloads remain inert evidence.
+/// [allowWmfGdiFallback] permits replay of the vector records alongside
+/// recognized WMF escape records, without interpreting their payloads.
 LegacyWordMetafileInfo parseLegacyWordMetafile(
   Uint8List bytes, {
   required LegacyWordImageFormat format,
@@ -182,6 +184,7 @@ LegacyWordMetafileInfo parseLegacyWordMetafile(
   int? widthEmu,
   int? heightEmu,
   int maxPreviewCharacters = 8 * 1024 * 1024,
+  bool allowWmfGdiFallback = false,
 }) => _parseLegacyWordMetafile(
   bytes,
   format: format,
@@ -189,6 +192,7 @@ LegacyWordMetafileInfo parseLegacyWordMetafile(
   widthEmu: widthEmu,
   heightEmu: heightEmu,
   maxPreviewCharacters: maxPreviewCharacters,
+  allowWmfGdiFallback: allowWmfGdiFallback,
 );
 
 /// Recheck actual immutable image bytes at the native output boundary. Public
@@ -223,6 +227,7 @@ LegacyWordMetafileInfo _parseLegacyWordMetafile(
   int? widthEmu,
   int? heightEmu,
   int maxPreviewCharacters = 8 * 1024 * 1024,
+  bool allowWmfGdiFallback = false,
 }) {
   final input = _MetaBytes(bytes);
   final scan = _scanLegacyWordMetafile(bytes, format, bounds);
@@ -230,6 +235,8 @@ LegacyWordMetafileInfo _parseLegacyWordMetafile(
     throw ArgumentError.value(maxPreviewCharacters, 'maxPreviewCharacters');
   }
   final selectedBounds = bounds ?? scan.bounds;
+  final useGdiFallback =
+      allowWmfGdiFallback && format == LegacyWordImageFormat.wmf;
   final preview =
       scan.boundsKnown && selectedBounds.width > 0 && selectedBounds.height > 0
       ? _MetafileRenderer(
@@ -238,6 +245,7 @@ LegacyWordMetafileInfo _parseLegacyWordMetafile(
           format,
           selectedBounds,
           maxPreviewCharacters,
+          useWmfGdiFallback: useGdiFallback,
         ).render()
       : const _MetafilePreview(null, []);
   return LegacyWordMetafileInfo(

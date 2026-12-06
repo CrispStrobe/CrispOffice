@@ -265,6 +265,78 @@ void main() {
     expect(_inflated(malformed).join(), contains('/Im1 Do'));
   });
 
+  test('XLSX prints WMF vector fallback with printer data kept inert', () {
+    final sheet = SmlWorksheet(name: 'Vectors', sheetId: 1)
+      ..drawings.add(
+        SmlDrawing(
+          col: 0,
+          row: 0,
+          visual: OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            title: 'Vector preview',
+            width: 100,
+            height: 100,
+            imageBytes: PngBytes.studioCard(width: 8, height: 8),
+          ),
+        ),
+      );
+    final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    const drawingUri = '/xl/drawings/sheet1_drawing.xml';
+    const pictureUri = '/xl/media/vector.wmf';
+    final drawingPart = source.getPart(drawingUri)!;
+    drawingPart.writeText(
+      drawingPart.readText().replaceFirstMapped(
+        RegExp(r'(<a:blip\b[^>]*\br:embed=")[^"]+"'),
+        (match) => '${match[1]}rIdVector"',
+      ),
+    );
+    source
+        .relationshipsFor(drawingUri)
+        .add(
+          type: RelationshipTypes.image,
+          target: '../media/vector.wmf',
+          id: 'rIdVector',
+        );
+    final picture = source.createPart(pictureUri, 'image/x-wmf');
+    final wmf = _placeableWmfFixture();
+    picture.writeBytes(wmf);
+    final decoded = parseLegacyWordMetafile(
+      wmf,
+      format: LegacyWordImageFormat.wmf,
+      allowWmfGdiFallback: true,
+    );
+    expect(decoded.nativeEmbeddingAllowed, isFalse);
+    expect(decoded.previewSvg, contains('viewBox="0 0 100 100"'));
+    expect(decoded.previewSvg, isNot(contains('x="-20"')));
+    final workbook = SheetDeserializer().read(source);
+    final pdf = OfficePrint.workbook(workbook);
+    final content = _inflated(pdf).join();
+    expect(content, contains('0 0 1 rg'));
+    expect(content, contains('B\n'));
+    expect(content, isNot(contains('/Im1 Do')));
+    expect(
+      PdfFile.open(pdf).displayList(0).plainText,
+      isNot(contains('Vector preview')),
+    );
+    expect(
+      SheetSerializer().write(workbook).getPart(pictureUri)?.readBytes(),
+      orderedEquals(wmf),
+    );
+
+    for (final invalid in [
+      _placeableWmfFixture(escape: 9),
+      _placeableWmfFixture(payloadLength: 4),
+    ]) {
+      picture.writeBytes(invalid);
+      final rejected = OfficePrint.workbook(SheetDeserializer().read(source));
+      expect(
+        PdfFile.open(rejected).displayList(0).plainText,
+        contains('Vector preview'),
+      );
+      expect(_inflated(rejected).join(), isNot(contains('0 0 1 rg')));
+    }
+  });
+
   for (final bool cropped in <bool>[false, true]) {
     test('PPT PDF draws the authored picture border after crop=$cropped', () {
       final OfficeVisual picture = OfficeVisual(
@@ -12951,4 +13023,35 @@ List<double> _autofitBaselines(PmlShape shape, SfntFont font) {
       .toSet()
       .toList()
     ..sort();
+}
+
+Uint8List _placeableWmfFixture({int escape = 37, int payloadLength = 2}) {
+  final records = <List<int>>[
+    [0x020b, -10, -20], // Window origin at the placeable bounds.
+    [0x0107, 3], // Bitmap stretch mode.
+    [0x012e, 25], // Text alignment.
+    [0x0626, escape, payloadLength, 0x254d],
+    [0x0104, 11], // R2_NOP.
+    [0x041b, 80, 60, -10, -20],
+    [0x0104, 13], // R2_COPYPEN.
+    [0x02fc, 0, 0, 255, 0], // Solid blue brush.
+    [0x012d, 0],
+    [0x041b, 50, 50, 0, -10],
+    [0],
+  ];
+  final recordsWords = records.fold<int>(
+    0,
+    (n, record) => n + 2 + record.length,
+  );
+  final words = <int>[0xcdd7, 0x9ac6, 0, -20, -10, 80, 90, 1440, 0, 0];
+  words.add(words.fold(0, (checksum, word) => checksum ^ (word & 0xffff)));
+  words.addAll([1, 9, 0x300, 9 + recordsWords, 0, 1, 7, 0, 0]);
+  for (final record in records) {
+    words.addAll([record.length + 2, 0, ...record]);
+  }
+  final data = ByteData(words.length * 2);
+  for (var i = 0; i < words.length; i++) {
+    data.setUint16(i * 2, words[i], Endian.little);
+  }
+  return data.buffer.asUint8List();
 }

@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
+
+import 'package:legacy_doc_parser/legacy_doc_parser.dart';
 
 import '../builders/office_markup.dart';
 import '../visual/office_visual.dart';
@@ -219,8 +222,8 @@ abstract final class OfficePdfVisuals {
     Uint8List? alternateSvg,
   ) {
     final adj = visual.picture;
-    if (alternateSvg != null &&
-        adj.cropLeft == 0 &&
+    final bytes = visual.imageBytes;
+    if (adj.cropLeft == 0 &&
         adj.cropTop == 0 &&
         adj.cropRight == 0 &&
         adj.cropBottom == 0 &&
@@ -233,13 +236,14 @@ abstract final class OfficePdfVisuals {
         !adj.flipV &&
         !adj.shadow &&
         adj.outerShadow == null) {
-      final svg = OfficePdfSvg.tryParse(alternateSvg);
+      final svg =
+          (alternateSvg == null ? null : OfficePdfSvg.tryParse(alternateSvg)) ??
+          (bytes == null ? null : _wmfVector(bytes));
       if (svg != null) {
         svg.paint(canvas, x, y, w, h);
         return;
       }
     }
-    final Uint8List? bytes = visual.imageBytes;
     if (bytes == null) {
       canvas.fillRect(x, y, w, h, 'F3F6FB');
       canvas.strokeRect(x, y, w, h, '8FAADC');
@@ -320,6 +324,30 @@ abstract final class OfficePdfVisuals {
       canvas.setLineWidth(adj.borderWidth);
       canvas.strokeRect(x, y, w, h, adj.borderColor);
       canvas.restore();
+    }
+  }
+
+  static OfficePdfSvg? _wmfVector(Uint8List bytes) {
+    if (bytes.length < 40 ||
+        bytes.length > 1024 * 1024 ||
+        ByteData.sublistView(bytes).getUint32(0, Endian.little) != 0x9ac6cdd7) {
+      return null;
+    }
+    try {
+      final preview = parseLegacyWordMetafile(
+        bytes,
+        format: LegacyWordImageFormat.wmf,
+        allowWmfGdiFallback: true,
+        maxPreviewCharacters: 256 * 1024,
+      ).previewSvg;
+      return preview == null
+          ? null
+          : OfficePdfSvg.tryParse(
+              utf8.encode(preview),
+              generatedMetafile: true,
+            );
+    } on FormatException {
+      return null;
     }
   }
 

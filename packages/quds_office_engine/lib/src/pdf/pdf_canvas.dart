@@ -336,7 +336,8 @@ class PdfCanvas {
   }
 
   /// fillAndStroke API.
-  void fillAndStroke() => _buf.writeln('B');
+  void fillAndStroke({bool evenOdd = false}) =>
+      _buf.writeln(evenOdd ? 'B*' : 'B');
 
   /// fillRect API.
   void fillRect(double x, double y, double w, double h, String hex) {
