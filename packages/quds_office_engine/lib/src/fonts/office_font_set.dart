@@ -239,6 +239,7 @@ class OfficeFontSet {
       if (selected == null) {
         final replacement = switch (requested) {
           '-webkit-standard' => 'times new roman',
+          'ms sans serif' when _worksheetPrint => 'times new roman',
           // Pasted browser styles can leave the quotes in the font name.
           // The native worksheet printer substitutes different faces by weight.
           _quotedHelveticaNeue when _worksheetPrint && !italic =>
