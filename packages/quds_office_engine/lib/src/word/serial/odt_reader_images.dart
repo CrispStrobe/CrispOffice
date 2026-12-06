@@ -14,6 +14,8 @@ const _style = 'urn:oasis:names:tc:opendocument:xmlns:style:1.0';
 const _fo = 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0';
 const _xlink = 'http://www.w3.org/1999/xlink';
 const _xml = 'http://www.w3.org/XML/1998/namespace';
+const _loext =
+    'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0';
 
 /// Shared bounded raster qualification for native ODT pictures.
 ///
@@ -99,9 +101,8 @@ final class OdtInlineImageValidator {
   }
 }
 
-/// Reads only complete, embedded, character-anchored raster picture frames.
-/// Floating drawings, external URLs, transformations, image maps, OLE, SVG,
-/// text boxes and multiple image alternatives remain explicit refusals.
+/// Reads complete embedded rasters with supported inline or floating anchors.
+/// The body parser qualifies the dedicated anchor before allowing a float.
 final class OdtReaderImages {
   OdtReaderImages(this.zip, this.styles);
 
@@ -140,20 +141,30 @@ final class OdtReaderImages {
     return content(link) && frames > 0;
   }
 
-  OfficeVisual read(XmlElement frame) {
+  OfficeVisual read(XmlElement frame, {bool floating = false}) {
     _attributes(frame, {
       odfTextNamespace: {'anchor-type'},
-      _draw: {'name', 'style-name'},
-      _svg: {'width', 'height'},
+      _draw: {
+        'name',
+        'style-name',
+        if (floating) ...{'z-index', 'text-style-name'},
+      },
+      _svg: {
+        'width',
+        'height',
+        if (floating) ...{'x', 'y'},
+      },
       _xml: {'id'},
     });
-    if (frame.getAttribute('anchor-type', namespaceUri: odfTextNamespace) !=
-        'as-char') {
-      throw UnsupportedError(
-        'Only character-anchored ODT pictures are supported.',
-      );
-    }
-    _graphicStyle(frame.getAttribute('style-name', namespaceUri: _draw));
+    final anchor = frame.getAttribute(
+      'anchor-type',
+      namespaceUri: odfTextNamespace,
+    );
+    if (anchor != (floating ? 'paragraph' : 'as-char')) _unsupported();
+    final adjustment = _graphicStyle(
+      frame.getAttribute('style-name', namespaceUri: _draw),
+      floating: floating,
+    );
     final width = _dimension(frame.getAttribute('width', namespaceUri: _svg));
     final height = _dimension(frame.getAttribute('height', namespaceUri: _svg));
     XmlElement? image;
@@ -188,9 +199,24 @@ final class OdtReaderImages {
       _xlink: {'href', 'type', 'show', 'actuate'},
       _draw: {'mime-type'},
     });
-    if (image.childElements.isNotEmpty || !_xmlWhitespace(image.text)) {
-      _unsupported();
+    final fallback = image.childElements.take(2).toList();
+    if (!_xmlWhitespace(image.text)) _unsupported();
+    if (fallback.isNotEmpty) {
+      // LibreOffice saves an empty fallback paragraph under the raster.
+      if (!floating || fallback.length != 1) _unsupported();
+      final paragraph = fallback.single;
+      if (paragraph.namespaceUri != odfTextNamespace ||
+          paragraph.localName != 'p' ||
+          paragraph.childElements.isNotEmpty) {
+        _unsupported();
+      }
+      _attributes(paragraph, {});
     }
+    final textStyle = frame.getAttribute(
+      'text-style-name',
+      namespaceUri: _draw,
+    );
+    if (textStyle != null && fallback.isEmpty) _unsupported();
     for (final entry in {
       'type': 'simple',
       'show': 'embed',
@@ -223,10 +249,27 @@ final class OdtReaderImages {
     }
     visual.title =
         frame.getAttribute('name', namespaceUri: _draw) ?? title ?? '';
+    if (adjustment != null) {
+      visual.offsetX = _floatingLength(
+        frame.getAttribute('x', namespaceUri: _svg),
+        signed: true,
+      );
+      visual.offsetY = _floatingLength(
+        frame.getAttribute('y', namespaceUri: _svg),
+        signed: true,
+      );
+      visual.picture
+        ..wrap = adjustment.wrap
+        ..wrapSide = adjustment.wrapSide
+        ..wrapDistT = adjustment.wrapDistT
+        ..wrapDistB = adjustment.wrapDistB
+        ..wrapDistL = adjustment.wrapDistL
+        ..wrapDistR = adjustment.wrapDistR;
+    }
     return visual;
   }
 
-  void _graphicStyle(String? name) {
+  PictureAdjust? _graphicStyle(String? name, {required bool floating}) {
     final values = <String, String>{};
     for (final definition in styles.styleChain('graphic', name)) {
       for (final properties in definition.childElements) {
@@ -318,26 +361,78 @@ final class OdtReaderImages {
     final horizontalRelative = take(_style, 'horizontal-rel');
     final vertical = take(_style, 'vertical-pos');
     final verticalRelative = take(_style, 'vertical-rel');
-    if ((horizontal != null || horizontalRelative != null) &&
-        !(inheritedAnchor == 'paragraph' &&
-            horizontal == 'center' &&
-            horizontalRelative == 'paragraph')) {
-      _unsupported();
+    PictureAdjust? adjustment;
+    if (floating) {
+      final wrap = take(_style, 'wrap');
+      final relation = wrap == 'run-through' ? 'page' : 'paragraph';
+      if (horizontal != 'from-left' ||
+          vertical != 'from-top' ||
+          horizontalRelative != relation ||
+          verticalRelative != relation) {
+        _unsupported();
+      }
+      // The layer value applies only to run-through wrap. LibreOffice
+      // also writes its default value on ordinary floating pictures.
+      final layer = take(_style, 'run-through');
+      if (layer != null && !{'background', 'foreground'}.contains(layer)) {
+        _unsupported();
+      }
+      final (mode, side) = switch ((
+        wrap,
+        wrap == 'run-through' ? layer : null,
+      )) {
+        ('none', null) => (PictureWrap.topAndBottom, PictureWrapSide.bothSides),
+        ('parallel', null) => (PictureWrap.square, PictureWrapSide.bothSides),
+        ('left', null) => (PictureWrap.square, PictureWrapSide.left),
+        ('right', null) => (PictureWrap.square, PictureWrapSide.right),
+        ('biggest', null) => (PictureWrap.square, PictureWrapSide.largest),
+        ('run-through', 'background') => (
+          PictureWrap.behind,
+          PictureWrapSide.bothSides,
+        ),
+        ('run-through', 'foreground') => (
+          PictureWrap.inFront,
+          PictureWrapSide.bothSides,
+        ),
+        _ => _unsupported(),
+      };
+      oneOf(_fo, 'border', {'none'});
+      oneOf(_draw, 'wrap-influence-on-position', {'once-concurrent'});
+      oneOf(_loext, 'decorative', {'false'});
+      oneOf(_loext, 'allow-overlap', {'true'});
+      final margin = take(_fo, 'margin');
+      double distance(String side) {
+        final value = take(_fo, 'margin-$side') ?? margin;
+        return value == null ? 0 : _floatingLength(value);
+      }
+
+      adjustment = PictureAdjust(wrap: mode, wrapSide: side)
+        ..wrapDistT = distance('top')
+        ..wrapDistB = distance('bottom')
+        ..wrapDistL = distance('left')
+        ..wrapDistR = distance('right');
+    } else {
+      if ((horizontal != null || horizontalRelative != null) &&
+          !(inheritedAnchor == 'paragraph' &&
+              horizontal == 'center' &&
+              horizontalRelative == 'paragraph')) {
+        _unsupported();
+      }
+      if ((vertical != null || verticalRelative != null) &&
+          !(inheritedAnchor == 'paragraph' &&
+              vertical == 'top' &&
+              verticalRelative == 'paragraph')) {
+        _unsupported();
+      }
+      oneOf(_style, 'wrap', {'dynamic', 'none'});
+      for (final side in ['top', 'bottom', 'left', 'right']) {
+        zeroLength(_fo, 'margin-$side');
+      }
     }
-    if ((vertical != null || verticalRelative != null) &&
-        !(inheritedAnchor == 'paragraph' &&
-            vertical == 'top' &&
-            verticalRelative == 'paragraph')) {
-      _unsupported();
-    }
-    oneOf(_style, 'wrap', {'dynamic', 'none'});
     oneOf(_style, 'number-wrapped-paragraphs', {'no-limit'});
     oneOf(_style, 'wrap-contour', {'false'});
     oneOf(_style, 'flow-with-text', {'false'});
     oneOf(_fo, 'wrap-option', {'no-wrap'});
-    for (final side in ['top', 'bottom', 'left', 'right']) {
-      zeroLength(_fo, 'margin-$side');
-    }
 
     oneOf(_style, 'mirror', {'none'});
     final clip = take(_fo, 'clip');
@@ -356,6 +451,18 @@ final class OdtReaderImages {
     oneOf(_draw, 'color-inversion', {'false'});
     oneOf(_draw, 'color-mode', {'standard'});
     if (values.isNotEmpty) _unsupported();
+    return adjustment;
+  }
+
+  static double _floatingLength(String? value, {bool signed = false}) {
+    if (value == null || value.length > 32) _unsupported();
+    final points = OdtReaderStyles.lengthPoints(value, allowNegative: signed);
+    if (points.abs() > 4000) {
+      throw const FormatException(
+        'ODT floating picture length is out of bounds.',
+      );
+    }
+    return points;
   }
 
   static String _packagePath(String? href) {
@@ -444,5 +551,5 @@ bool _boundedLength(String value) {
 }
 
 Never _unsupported() => throw UnsupportedError(
-  'Native ODT inline picture properties or package reference are unsupported.',
+  'Native ODT picture properties or package reference are unsupported.',
 );

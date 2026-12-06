@@ -315,7 +315,7 @@ void main() {
     PictureWrap.through,
     PictureWrap.topAndBottom,
   ]) {
-    test('balances around a ${wrap.name} picture on the page', () {
+    test('balances around a ${wrap.name} picture on the page', () async {
       final picture = OfficeVisual(
         kind: OfficeVisualKind.picture,
         width: 72,
@@ -374,12 +374,58 @@ void main() {
         expect(page.lines[3].x, 30);
         expect(right, hasLength(4));
       }
-      final prefix =
-          Platform.environment['CRISP_WRITER_COLUMN_BALANCE_FIXTURE'];
-      if (prefix != null) {
-        _writePdfFixture('$prefix-floating-picture-${wrap.name}', document);
+      final name = 'floating-picture-${wrap.name}';
+      if (wrap == PictureWrap.square || wrap == PictureWrap.topAndBottom) {
+        final imported = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        );
+        final openedPage = WordLayoutEngine(
+          font: null,
+        ).layout(imported).pages.single;
+        expect(_linePositions(openedPage), _linePositions(page));
+        expect(openedPage.frames.single.visual!.picture.wrap, wrap);
+        expect(openedPage.frames.single.visual!.picture.wrapDistB, 4);
+        expect(openedPage.frames.single.visual!.picture.wrapDistR, 6);
+        _writeFixture(name, document);
+      } else {
+        final prefix =
+            Platform.environment['CRISP_WRITER_COLUMN_BALANCE_FIXTURE'];
+        if (prefix != null) _writePdfFixture('$prefix-$name', document);
       }
     });
+  }
+
+  final nativePictures =
+      Platform.environment['CRISP_WRITER_NATIVE_FLOATING_PICTURES'];
+  if (nativePictures != null) {
+    for (final (wrap, leftCount) in [
+      (PictureWrap.square, 4),
+      (PictureWrap.topAndBottom, 3),
+    ]) {
+      test('reopens LibreOffice-resaved ${wrap.name} picture', () async {
+        final bytes = File(
+          '$nativePictures-${wrap.name}.odt',
+        ).readAsBytesSync();
+        final document = await OdtDocumentReader.readBytes(bytes);
+        final picture = document.sections
+            .singleWhere((section) => section.balanceColumns == true)
+            .blocks
+            .whereType<WmlVisual>()
+            .single
+            .visual;
+        expect(picture.picture.wrap, wrap);
+        expect(picture.picture.wrapDistB, closeTo(4, 0.1));
+        expect(picture.picture.wrapDistR, closeTo(6, 0.1));
+        expect(picture.width, closeTo(72, 0.1));
+        expect(picture.height, closeTo(36, 0.1));
+        final page = WordLayoutEngine(font: null).layout(document).pages.single;
+        expect(page.frames.single.visual, same(picture));
+        expect(page.lines.map((line) => line.text), [
+          for (var index = 1; index <= 8; index++) 'Body$index',
+        ]);
+        expect(page.lines.where((line) => line.x < 200), hasLength(leftCount));
+      });
+    }
   }
 
   test('a floating picture can follow its anchor into the next column', () {
