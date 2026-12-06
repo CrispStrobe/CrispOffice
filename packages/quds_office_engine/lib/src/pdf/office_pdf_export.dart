@@ -8537,30 +8537,39 @@ abstract final class OfficePdfExport {
               clipBottom - clipTop,
             );
             if (frame.control.preview case final preview?) {
-              final raster = OfficeEmfBitmap.decode(preview.readBytes());
-              if (raster != null) {
-                final imageName = sink.nextImageName();
-                sink.images.add(
-                  PdfEmbeddedImage(
-                    name: imageName,
-                    width: raster.width,
-                    height: raster.height,
-                    bytes: raster.rgb,
-                    maskBytes: raster.alpha,
-                  ),
-                );
-                // On reduced print grids the preview starts on a whole
-                // print point and leaves half a point on the far edges.
-                final snapPreview = nativeAnchor && scale < 1;
-                final previewY = snapPreview ? (y / scale).round() * scale : y;
-                final inset = topInset + (snapPreview ? scale / 2 : 0);
-                if (width > inset && height > inset) {
+              // On reduced print grids the preview starts on a whole point.
+              // Its extent uses half points, including trailing clearance.
+              final snapPreview = nativeAnchor && scale < 1;
+              final previewY = snapPreview ? (y / scale).round() * scale : y;
+              final halfPoint = scale / 2;
+              double previewExtent(double frameExtent) {
+                final extent = frameExtent - topInset;
+                return snapPreview
+                    ? ((extent / halfPoint).round() - 1) * halfPoint
+                    : extent;
+              }
+
+              final previewWidth = previewExtent(width);
+              final previewHeight = previewExtent(height);
+              if (previewWidth > 0 && previewHeight > 0) {
+                final raster = OfficeEmfBitmap.decode(preview.readBytes());
+                if (raster != null) {
+                  final imageName = sink.nextImageName();
+                  sink.images.add(
+                    PdfEmbeddedImage(
+                      name: imageName,
+                      width: raster.width,
+                      height: raster.height,
+                      bytes: raster.rgb,
+                      maskBytes: raster.alpha,
+                    ),
+                  );
                   sink.canvas.drawImage(
                     imageName,
                     x,
                     previewY,
-                    width - inset,
-                    height - inset,
+                    previewWidth,
+                    previewHeight,
                   );
                 }
               }

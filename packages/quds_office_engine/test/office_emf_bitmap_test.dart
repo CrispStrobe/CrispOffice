@@ -99,7 +99,7 @@ void main() {
 <controls xmlns:r="${OfficeNamespaces.r}" xmlns:xdr="${OfficeNamespaces.xdr}">
   <control shapeId="1025"><controlPr r:id="${preview.id}"><anchor>
     <from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></from>
-    <to><xdr:col>0</xdr:col><xdr:colOff>101600</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>76200</xdr:rowOff></to>
+    <to><xdr:col>0</xdr:col><xdr:colOff>104140</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>78740</xdr:rowOff></to>
   </anchor></controlPr></control>
 </controls>
 </worksheet>'''),
@@ -109,8 +109,14 @@ void main() {
       final image = page.ops.whereType<PdfDrawImage>().single;
       expect(image.placeholder, isFalse);
       expect((image.pixelWidth, image.pixelHeight), (3, 3));
-      expect(image.width, closeTo(8, .01));
-      expect(image.height, closeTo(6, .01));
+      expect(image.width, closeTo(8.2, .01));
+      expect(image.height, closeTo(6.2, .01));
+
+      book.firstSheet.pageSetup!.scale = 70;
+      final scaled = PdfFile.open(OfficePrint.workbook(book)).displayList(0);
+      final scaledImage = scaled.ops.whereType<PdfDrawImage>().single;
+      expect(scaledImage.width, closeTo(5.25, .01));
+      expect(scaledImage.height, closeTo(3.85, .01));
     },
   );
 }
