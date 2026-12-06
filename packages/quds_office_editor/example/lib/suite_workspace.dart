@@ -16,6 +16,7 @@ import 'package:printing/printing.dart' show Printing;
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_proofing_harper/quds_proofing_harper.dart';
 import 'package:quds_proofing_spacy/quds_proofing_spacy_grammar.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'sample_library.dart';
 import 'studio_about.dart';
@@ -821,7 +822,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               'حول CrispOffice',
             ),
             settingsLabel: '${_strings.settings}…',
-            fileGroups: _desktopFileGroups,
+            fileGroups: _fileMenuGroups,
             editGroups: _desktopEditGroups,
             viewGroups: _desktopViewGroups,
             onAbout: () => _showNativeDialog(_showAbout),
@@ -1804,7 +1805,9 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       _fileActionIdle && (ModalRoute.isCurrentOf(context) ?? true);
 
   bool get _fileActionIdle =>
-      !_opening && !_isSaving && !_mailOpen && !_tasksOpen && !_calendarOpen;
+      !_opening && !_isSaving && !_sharing && !_productivityActive;
+
+  bool get _hasTitleFileMenu => StudioWindow.isDesktop && !StudioWindow.isMacOS;
 
   List<List<StudioMenuAction>> get _desktopViewGroups => _app == SuiteApp.pdf
       ? [
@@ -1825,9 +1828,18 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           ],
         ];
 
-  List<List<StudioMenuAction>> get _desktopFileGroups {
+  List<List<StudioMenuAction>> get _fileMenuGroups {
+    final groups = _fileCommandGroups;
+    return [...groups, if (_app == SuiteApp.pdf) _pdfFileActions];
+  }
+
+  List<List<StudioMenuAction>> get _fileCommandGroups {
     final bool enabled = _fileActionsAvailable;
     final bool hasFile = enabled && _hasActiveFile;
+    final bindings = StudioShortcutCatalog.menuBindings(
+      _acceptedShortcutOverrides(_baseShortcutBindings()),
+      mac: StudioWindow.isMacOS,
+    );
     return <List<StudioMenuAction>>[
       <StudioMenuAction>[
         StudioMenuAction(
@@ -1840,7 +1852,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
               ? _t('New Message', 'Neue Nachricht', 'رسالة جديدة')
               : _t('New', 'Neu', 'جديد'),
           icon: Icons.note_add_outlined,
-          shortcut: _menuBinding('file.new'),
+          shortcut: bindings['file.new']?.activator,
           onSelected: _productivityActive
               ? _createProductivityItem
               : enabled
@@ -1851,7 +1863,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           id: 'open',
           label: _t('Open…', 'Öffnen…', 'فتح…'),
           icon: Icons.folder_open,
-          shortcut: _menuBinding('file.open'),
+          shortcut: bindings['file.open']?.activator,
           onSelected: enabled ? _openFile : null,
         ),
         if (!kIsWeb)
@@ -1867,42 +1879,36 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           id: 'save',
           label: _strings.save,
           icon: Icons.save_outlined,
-          shortcut: _menuBinding('file.save'),
+          shortcut: bindings['file.save']?.activator,
           onSelected: hasFile ? _saveFile : null,
         ),
         StudioMenuAction(
           id: 'save-as',
           label: _t('Save As…', 'Speichern unter…', 'حفظ باسم…'),
           icon: Icons.save_as_outlined,
-          shortcut: _menuBinding('file.saveAs'),
+          shortcut: bindings['file.saveAs']?.activator,
           onSelected: hasFile ? _saveFileAs : null,
+        ),
+        StudioMenuAction(
+          id: 'share',
+          label: _t('Share…', 'Teilen…', 'مشاركة…'),
+          icon: Icons.ios_share_outlined,
+          onSelected: _canShareFile ? _shareFile : null,
         ),
         StudioMenuAction(
           id: 'print',
           label: _t('Print…', 'Drucken…', 'طباعة…'),
           icon: Icons.print_outlined,
-          shortcut: _menuBinding('file.print'),
+          shortcut: bindings['file.print']?.activator,
           onSelected: hasFile && _canPrintActive ? _printFile : null,
         ),
         StudioMenuAction(
           id: 'export-pdf',
           label: _t('Export PDF…', 'PDF exportieren…', 'تصدير PDF…'),
           icon: Icons.picture_as_pdf_outlined,
-          shortcut: _menuBinding('file.exportPdf'),
+          shortcut: bindings['file.exportPdf']?.activator,
           onSelected: hasFile ? _exportPdf : null,
         ),
-        if (_app == SuiteApp.pdf)
-          StudioMenuAction(
-            id: 'pdf-properties',
-            label: _pdfPropertiesLabel,
-            icon: Icons.info_outline,
-            shortcut: _pdfPropertiesShortcut,
-            onSelected: hasFile && _pdf.file != null
-                ? _openPdfProperties
-                : null,
-          ),
-        if (_app == SuiteApp.pdf) _pdfOrganizeAction(),
-        if (_app == SuiteApp.pdf && StudioWindow.isMacOS) _pdfRedactionAction(),
         if (_app == SuiteApp.word)
           StudioMenuAction(
             id: 'export-odt',
@@ -1929,14 +1935,52 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
           id: 'close',
           label: _t('Close File', 'Datei schließen', 'إغلاق الملف'),
           icon: Icons.close,
-          shortcut: _menuBinding('file.close'),
-          onSelected: hasFile && !_mailOpen && !_tasksOpen && !_calendarOpen
-              ? _closeActiveFile
+          shortcut: bindings['file.close']?.activator,
+          onSelected: hasFile ? _closeActiveFile : null,
+        ),
+        StudioMenuAction(
+          id: 'reload-sample',
+          label: _t(
+            'Reload sample',
+            StudioStrings.de('Reload sample'),
+            'إعادة العينة',
+          ),
+          icon: Icons.refresh,
+          onSelected: hasFile
+              ? () => _reloadSample(switch (_app) {
+                  SuiteApp.word => _resetWord,
+                  SuiteApp.excel => _resetSheet,
+                  SuiteApp.powerpoint => _resetSlides,
+                  SuiteApp.pdf => _resetPdf,
+                })
               : null,
         ),
       ],
     ];
   }
+
+  List<StudioMenuAction> get _pdfFileActions => [
+    StudioMenuAction(
+      id: 'pdf-properties',
+      label: _pdfPropertiesLabel,
+      icon: Icons.info_outline,
+      shortcut: _pdfPropertiesShortcut,
+      onSelected: _hasActiveFile && _fileActionsAvailable && _pdf.file != null
+          ? _openPdfProperties
+          : null,
+    ),
+    _pdfOrganizeAction(),
+    if (StudioWindow.isMacOS) _pdfRedactionAction(),
+  ];
+
+  StudioCmd _ribbonFileCommand(StudioMenuAction action) => StudioCmd(
+    key: ValueKey('ribbon-file-${action.id}'),
+    icon: action.icon,
+    label: action.label,
+    accent: _accent,
+    foreground: _officeTheme.chromeText,
+    onPressed: action.onSelected,
+  );
 
   void _dispatchTextAction<T extends Intent>(T intent, VoidCallback fallback) {
     final BuildContext? focusContext =
@@ -2036,7 +2080,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         ],
       ];
 
-  Future<void> _newActiveFile({VoidCallback? create}) async {
+  Future<void> _newActiveFile() async {
     final SuiteApp requestedApp = _app;
     await StudioWindow.show();
     if (!_fileActionsAvailable ||
@@ -2045,19 +2089,15 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _app != requestedApp) {
       return;
     }
-    if (create != null) {
-      create();
-    } else {
-      switch (_app) {
-        case SuiteApp.word:
-          _newWord();
-        case SuiteApp.excel:
-          _newSheet();
-        case SuiteApp.powerpoint:
-          _newSlides();
-        case SuiteApp.pdf:
-          _newPdf();
-      }
+    switch (_app) {
+      case SuiteApp.word:
+        _newWord();
+      case SuiteApp.excel:
+        _newSheet();
+      case SuiteApp.powerpoint:
+        _newSlides();
+      case SuiteApp.pdf:
+        _newPdf();
     }
     if (_app != SuiteApp.pdf) {
       _active.commands.clear();
@@ -2361,12 +2401,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                               ],
                             ),
                           ),
-                          if (document &&
-                              StudioWindow.isDesktop &&
-                              !StudioWindow.isMacOS)
+                          if (document && _hasTitleFileMenu)
                             StudioFileMenu(
                               label: _t('File', 'Datei', 'ملف'),
-                              groups: _desktopFileGroups,
+                              groups: _fileMenuGroups,
                             ),
                           if (document && _hasActiveFile) _titleQuickAccess(),
                           Row(
@@ -2550,7 +2588,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
         _titleQat(
           Icons.save_outlined,
           _strings.save,
-          _isSaving || _opening ? null : _saveFile,
+          _fileActionsAvailable ? _saveFile : null,
         ),
         _titleQat(
           Icons.undo,
@@ -3705,23 +3743,20 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
 
   List<StudioRibbonGroup> _defaultRibbonGroups(_RibbonTab tab) {
     final groups = switch ((_app, tab)) {
-      (SuiteApp.word, _RibbonTab.file) => _fileGroups(_resetWord, _newWord),
+      (SuiteApp.word, _RibbonTab.file) => _fileGroups(),
       (SuiteApp.word, _RibbonTab.home) => _wordHome(),
       (SuiteApp.word, _RibbonTab.insert) => _wordInsert(),
       (SuiteApp.word, _RibbonTab.design) => _wordEquationTools(),
       (SuiteApp.word, _RibbonTab.layout) => _wordLayout(),
       (SuiteApp.word, _RibbonTab.review) => _wordReview(),
       (SuiteApp.word, _RibbonTab.view) => _wordView(),
-      (SuiteApp.excel, _RibbonTab.file) => _fileGroups(_resetSheet, _newSheet),
+      (SuiteApp.excel, _RibbonTab.file) => _fileGroups(),
       (SuiteApp.excel, _RibbonTab.home) => _sheetHome(),
       (SuiteApp.excel, _RibbonTab.insert) => _sheetInsert(),
       (SuiteApp.excel, _RibbonTab.formulas) => _sheetFormulas(),
       (SuiteApp.excel, _RibbonTab.data) => _sheetData(),
       (SuiteApp.excel, _RibbonTab.view) => _sheetView(),
-      (SuiteApp.powerpoint, _RibbonTab.file) => _fileGroups(
-        _resetSlides,
-        _newSlides,
-      ),
+      (SuiteApp.powerpoint, _RibbonTab.file) => _fileGroups(),
       (SuiteApp.powerpoint, _RibbonTab.home) => _slideHome(),
       (SuiteApp.powerpoint, _RibbonTab.insert) => _slideInsert(),
       (SuiteApp.powerpoint, _RibbonTab.design) => _slideDesign(),
@@ -3732,7 +3767,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       (SuiteApp.pdf, _RibbonTab.review) => _pdfAnnotate(),
       (SuiteApp.pdf, _RibbonTab.insert) => _pdfForm(),
       (SuiteApp.pdf, _) => _pdfView(),
-      _ => _fileGroups(_resetWord, _newWord),
+      _ => _fileGroups(),
     };
     return _compactRibbonGroups(tab, groups);
   }
@@ -3992,28 +4027,12 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   List<StudioRibbonGroup> _pdfFileGroups() {
-    final redact = _pdfRedactionAction();
     return <StudioRibbonGroup>[
-      ..._fileGroups(_resetPdf, _newPdf),
+      ..._fileGroups(),
       StudioRibbonGroup(
         id: 'pdf-properties',
         title: _t('Document', 'Dokument', 'المستند'),
-        children: [
-          _cmd(
-            Icons.info_outline,
-            _pdfPropertiesLabel,
-            _hasActiveFile && _fileActionsAvailable && _pdf.file != null
-                ? _openPdfProperties
-                : null,
-          ),
-          _cmd(
-            Icons.dashboard_customize_outlined,
-            _pdfOrganizeLabel,
-            _canOrganizePdf ? _openPdfOrganizer : null,
-          ),
-          if (StudioWindow.isMacOS)
-            _cmd(redact.icon, redact.label, redact.onSelected),
-        ],
+        children: _pdfFileActions.map(_ribbonFileCommand).toList(),
       ),
       StudioRibbonGroup(
         id: 'sample-lab',
@@ -5526,78 +5545,19 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
     ];
   }
 
-  List<StudioRibbonGroup> _fileGroups(
-    VoidCallback reset,
-    VoidCallback createNew,
-  ) {
-    return <StudioRibbonGroup>[
-      StudioRibbonGroup(
-        id: 'file',
-        title: _t('File', StudioStrings.de('File'), 'ملف'),
-        children: <Widget>[
-          _cmd(
-            Icons.note_add_outlined,
-            _t('New', StudioStrings.de('New'), 'جديد'),
-            _fileActionsAvailable
-                ? () => _newActiveFile(create: createNew)
-                : null,
-          ),
-          _cmd(
-            Icons.folder_open,
-            _t('Open', StudioStrings.de('Open'), 'فتح'),
-            _opening || _isSaving ? null : _openFile,
-          ),
-          if (!kIsWeb)
-            _cmd(
-              Icons.history,
-              _recentFilesLabel,
-              _fileActionsAvailable ? _openRecentFiles : null,
-            ),
-          _cmd(
-            Icons.save_outlined,
-            _strings.save,
-            _isSaving || _opening ? null : _saveFile,
-          ),
-          _cmd(
-            Icons.print_outlined,
-            _t('Print…', 'Drucken…', 'طباعة…'),
-            _fileActionsAvailable && _canPrintActive ? _printFile : null,
-          ),
-          _cmd(
-            Icons.picture_as_pdf_outlined,
-            _t('Export PDF', StudioStrings.de('Export PDF'), 'تصدير PDF'),
-            _exportPdf,
-          ),
-          if (_app == SuiteApp.word)
-            _cmd(
-              Icons.file_download_outlined,
-              _t('Export ODT', 'ODT exportieren', 'تصدير ODT'),
-              _canExportOdt ? _exportOdt : null,
-            ),
-          if (_app == SuiteApp.word)
-            _cmd(
-              Icons.file_download_outlined,
-              _t(
-                'Export Zotero ODT',
-                'Zotero-ODT exportieren',
-                'تصدير ODT مع بيانات Zotero',
-              ),
-              _canExportOdt ? () => _exportOdt(editableZotero: true) : null,
-            ),
-          _cmd(
-            Icons.refresh,
-            _t(
-              'Reload sample',
-              StudioStrings.de('Reload sample'),
-              'إعادة العينة',
-            ),
-            _fileActionsAvailable ? () => _reloadSample(reset) : null,
-          ),
-        ],
-      ),
-      _documentModeGroup(),
-    ];
-  }
+  List<StudioRibbonGroup> _fileGroups() => [
+    StudioRibbonGroup(
+      id: 'file',
+      title: _t('File', StudioStrings.de('File'), 'ملف'),
+      children: [
+        for (final group in _fileCommandGroups)
+          for (final action in group)
+            if (action.id != 'print' || !_hasTitleFileMenu)
+              _ribbonFileCommand(action),
+      ],
+    ),
+    _documentModeGroup(),
+  ];
 
   List<StudioRibbonGroup> _wordHome() {
     final activeStyle = WordStyles.ofParagraph(
@@ -7310,7 +7270,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
             _studioCompareDocument,
           ),
           _cmd(
-            Icons.print,
+            Icons.preview_outlined,
             _t(
               'Print preview',
               StudioStrings.de('Print preview'),
@@ -7971,7 +7931,7 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
                 : null,
           ),
           _cmd(
-            Icons.print_outlined,
+            Icons.crop_free,
             _t('Print area', StudioStrings.de('Print area'), 'منطقة طباعة'),
             _canMutate ? () => _sheet.setPrintArea(null) : null,
           ),
@@ -9917,7 +9877,10 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
   }
 
   bool get _canExportOdt =>
-      _app == SuiteApp.word && _fileActionsAvailable && !_zoteroOpen;
+      _app == SuiteApp.word &&
+      _hasActiveFile &&
+      _fileActionsAvailable &&
+      !_zoteroOpen;
 
   Future<void> _exportOdt({bool editableZotero = false}) async {
     if (!_canExportOdt) return;
@@ -9981,6 +9944,72 @@ class _SuiteWorkspaceState extends State<SuiteWorkspace> {
       }
     } finally {
       if (mounted) setState(() => _savePhase = _SavePhase.idle);
+    }
+  }
+
+  bool _sharing = false;
+
+  bool get _canShareFile =>
+      _fileActionsAvailable &&
+      _hasActiveFile &&
+      (_app != SuiteApp.pdf || _pdf.file?.redactions.isEmpty == true);
+
+  Future<void> _shareFile() async {
+    if (!_canShareFile) return;
+    final app = _app;
+    final leaf = _defaultSaveName.split(RegExp(r'[/\\]')).last;
+    final name = leaf.isEmpty || leaf == '.' || leaf == '..'
+        ? _untitledName
+        : leaf;
+    final sourcePath = _activePath;
+    final box = context.findRenderObject();
+    final origin = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
+    setState(() => _sharing = true);
+    try {
+      final bytes = app == SuiteApp.pdf
+          ? await _pdf.saveBytesAsync()
+          : await _active.saveBytesAsync();
+      if (!mounted ||
+          _app != app ||
+          !(ModalRoute.isCurrentOf(context) ?? true)) {
+        return;
+      }
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
+        await StudioFiles.save(
+          bytes: bytes,
+          fileName: name,
+          dialogTitle: _t(
+            'Save a copy to share',
+            'Kopie zum Teilen speichern',
+            'حفظ نسخة للمشاركة',
+          ),
+          ensureExtension: true,
+          sourcePath: sourcePath,
+        );
+      } else {
+        await SharePlus.instance.share(
+          ShareParams(
+            subject: name,
+            files: [XFile.fromData(bytes, name: name)],
+            fileNameOverrides: [name],
+            sharePositionOrigin: origin,
+          ),
+        );
+      }
+    } on Object {
+      if (mounted) {
+        _toast(
+          _t(
+            'Could not share the file.',
+            'Die Datei konnte nicht geteilt werden.',
+            'تعذّرت مشاركة الملف.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
     }
   }
 

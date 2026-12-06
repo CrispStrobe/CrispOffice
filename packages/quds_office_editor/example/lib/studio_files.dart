@@ -676,6 +676,7 @@ abstract final class StudioFiles {
   static Future<bool> save({
     required Uint8List bytes,
     required String fileName,
+    String? dialogTitle,
     bool ensureExtension = false,
     String? sourcePath,
     Iterable<String> additionalSourcePaths = const [],
@@ -685,6 +686,7 @@ abstract final class StudioFiles {
     onStage?.call(StudioSaveStage.picking);
     final String? path = await FilePicker.platform.saveFile(
       fileName: fileName,
+      dialogTitle: dialogTitle,
       bytes: kIsWeb ? bytes : null,
       type: FileType.custom,
       allowedExtensions: <String>[ext],

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'file_association.dart';
 import 'recent_files.dart';
@@ -414,17 +415,69 @@ class ReportStudioPageState extends State<ReportStudioPage> {
   }
 
   bool _printing = false;
+  bool _sharing = false;
+
+  Future<void> _shareReport() async {
+    if (_sharing || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+    final box = context.findRenderObject();
+    final origin = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : null;
+    setState(() => _sharing = true);
+    try {
+      _finishEdits();
+      final name = ReportDocument.baseName(_doc.fileName);
+      final bytes = _doc.controller.toPackage();
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
+        final sourcePath = _doc.path;
+        final picked = await FilePicker.platform.saveFile(
+          dialogTitle: _s.t('Save a copy to share'),
+          fileName: name,
+          type: FileType.custom,
+          allowedExtensions: const ['qrep'],
+        );
+        if (picked == null || !mounted) return;
+        final target = File(
+          picked.toLowerCase().endsWith('.qrep') ? picked : '$picked.qrep',
+        );
+        if (sourcePath != null &&
+            await target.exists() &&
+            await FileSystemEntity.identical(sourcePath, target.path)) {
+          _toast(
+            _s.t('Choose a different file for the shared copy.'),
+            error: true,
+          );
+          return;
+        }
+        await target.writeAsBytes(bytes, flush: true);
+      } else {
+        await SharePlus.instance.share(
+          ShareParams(
+            subject: name,
+            files: [XFile.fromData(bytes, name: name)],
+            fileNameOverrides: [name],
+            sharePositionOrigin: origin,
+          ),
+        );
+      }
+    } on Object catch (error) {
+      if (mounted) _cannot('Cannot share: {error}', '', '$error');
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
 
   /// Asks for [ReportVariable.prompt] values. Cancel leaves the current mode.
   Future<bool> _promptParameters(List<ReportVariable> prompts) async {
-    final Map<String, Object?>? answers = await showDialog<Map<String, Object?>>(
-      context: context,
-      builder: (BuildContext context) => _ParameterDialog(
-        strings: _s,
-        prompts: prompts,
-        previous: _doc.controller.runtimeVariables,
-      ),
-    );
+    final Map<String, Object?>? answers =
+        await showDialog<Map<String, Object?>>(
+          context: context,
+          builder: (BuildContext context) => _ParameterDialog(
+            strings: _s,
+            prompts: prompts,
+            previous: _doc.controller.runtimeVariables,
+          ),
+        );
     if (answers == null) {
       return false;
     }
@@ -434,39 +487,29 @@ class ReportStudioPageState extends State<ReportStudioPage> {
 
   /// Renders the report with the preview data and opens the print dialog.
   Future<void> printReport() async {
-    _finishEdits();
-    final List<ReportVariable> prompts = _doc.controller.promptVariables;
-    if (prompts.isNotEmpty && !await _promptParameters(prompts)) {
-      return;
-    }
+    if (_printing || !(ModalRoute.isCurrentOf(context) ?? true)) return;
+    setState(() => _printing = true);
     try {
-      await _print(await _doc.controller.export(ReportExportFormat.pdf));
-    } on Object catch (e) {
-      _cannot('Cannot print: {error}', '', '$e');
-    }
-  }
-
-  Future<void> _print(Uint8List document) async {
-    if (_printing) {
-      return;
-    }
-    _printing = true;
-    try {
-      final ReportTemplate t = _doc.controller.template;
+      _finishEdits();
+      final prompts = _doc.controller.promptVariables;
+      if (prompts.isNotEmpty && !await _promptParameters(prompts)) return;
+      if (!mounted) return;
+      final template = _doc.controller.template;
+      final name = _doc.name;
+      final pdf = await _doc.controller.export(ReportExportFormat.pdf);
+      if (!mounted) return;
       await widget.printer(
-        document,
-        name: _doc.name,
-        width: t.pageWidth,
-        height: t.pageHeight,
+        pdf,
+        name: name,
+        width: template.pageWidth,
+        height: template.pageHeight,
       );
-    } on Object catch (e) {
-      _cannot('Cannot print: {error}', '', '$e');
+    } on Object catch (error) {
+      if (mounted) _cannot('Cannot print: {error}', '', '$error');
     } finally {
-      _printing = false;
+      if (mounted) setState(() => _printing = false);
     }
   }
-
-  // ------------------------------------------------------------ build
 
   @override
   Widget build(BuildContext context) {
@@ -487,6 +530,9 @@ class ReportStudioPageState extends State<ReportStudioPage> {
               save(saveAs: true),
           const SingleActivator(LogicalKeyboardKey.keyP, control: true):
               printReport,
+          if (defaultTargetPlatform == TargetPlatform.macOS)
+            const SingleActivator(LogicalKeyboardKey.keyP, meta: true):
+                printReport,
         },
         child: Scaffold(
           body: Column(
@@ -503,7 +549,6 @@ class ReportStudioPageState extends State<ReportStudioPage> {
                   initialInspectorWidth: _startInspectorWidth,
                   onInspectorWidthChanged: widget.settings.setInspectorWidth,
                   onExport: _export,
-                  onPrint: _print,
                   onPickImage: _pickImage,
                   onPickFont: _pickFonts,
                   onPickData: _pickData,
@@ -558,13 +603,6 @@ class ReportStudioPageState extends State<ReportStudioPage> {
                   ink: ink,
                   hover: p.titleHover,
                   onPressed: save,
-                ),
-                _QuickButton(
-                  icon: Icons.print_outlined,
-                  tooltip: _s.t('Print (Ctrl+P)'),
-                  ink: ink,
-                  hover: p.titleHover,
-                  onPressed: printReport,
                 ),
                 Expanded(
                   child: WindowDragArea(
@@ -882,12 +920,18 @@ class ReportStudioPageState extends State<ReportStudioPage> {
           ),
         const Divider(height: 8),
         MenuItemButton(
+          leadingIcon: const Icon(Icons.ios_share_outlined, size: 18),
+          onPressed: _sharing ? null : _shareReport,
+          child: Text(_s.t('Share…')),
+        ),
+        MenuItemButton(
           leadingIcon: const Icon(Icons.print_outlined, size: 18),
-          shortcut: const SingleActivator(
+          shortcut: SingleActivator(
             LogicalKeyboardKey.keyP,
-            control: true,
+            control: defaultTargetPlatform != TargetPlatform.macOS,
+            meta: defaultTargetPlatform == TargetPlatform.macOS,
           ),
-          onPressed: printReport,
+          onPressed: _printing ? null : printReport,
           child: Text(_s.t('Print…')),
         ),
         if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) ...<Widget>[
@@ -1023,47 +1067,58 @@ class ReportStudioPageState extends State<ReportStudioPage> {
                   style: style.copyWith(color: p.statusMuted),
                 ),
               ),
-              _StatusChip(
-                icon: Icons.layers_outlined,
-                text:
-                    '${s.count(t.bands.length, 'band')} · '
-                    '${s.count(elements, 'element')}',
-                color: p.statusInk,
-              ),
-              _StatusChip(
-                icon: Icons.data_object,
-                text: s.count(t.variables.length, 'variable'),
-                color: p.statusInk,
-              ),
-              _StatusChip(
-                icon: errors > 0
-                    ? Icons.error_outline
-                    : warnings > 0
-                    ? Icons.warning_amber_rounded
-                    : Icons.verified_outlined,
-                text: errors + warnings == 0
-                    ? s.t('No problems')
-                    : '${s.count(errors, 'error')} · '
-                          '${s.count(warnings, 'warning')}',
-                color: errors > 0
-                    ? p.error
-                    : warnings > 0
-                    ? p.warning
-                    : p.ok,
-                tooltip: s.t(
-                  c.problemsOpen ? 'Hide problems' : 'Show problems',
+              Flexible(
+                flex: 3,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _StatusChip(
+                        icon: Icons.layers_outlined,
+                        text:
+                            '${s.count(t.bands.length, 'band')} · '
+                            '${s.count(elements, 'element')}',
+                        color: p.statusInk,
+                      ),
+                      _StatusChip(
+                        icon: Icons.data_object,
+                        text: s.count(t.variables.length, 'variable'),
+                        color: p.statusInk,
+                      ),
+                      _StatusChip(
+                        icon: errors > 0
+                            ? Icons.error_outline
+                            : warnings > 0
+                            ? Icons.warning_amber_rounded
+                            : Icons.verified_outlined,
+                        text: errors + warnings == 0
+                            ? s.t('No problems')
+                            : '${s.count(errors, 'error')} · '
+                                  '${s.count(warnings, 'warning')}',
+                        color: errors > 0
+                            ? p.error
+                            : warnings > 0
+                            ? p.warning
+                            : p.ok,
+                        tooltip: s.t(
+                          c.problemsOpen ? 'Hide problems' : 'Show problems',
+                        ),
+                        active: c.problemsOpen,
+                        hover: p.statusInk.withValues(alpha: 0.08),
+                        onPressed: () => c.problemsOpen = !c.problemsOpen,
+                      ),
+                      _StatusChip(
+                        icon: Icons.straighten,
+                        text:
+                            '${s.designer.option(t.pageSize.name)} · '
+                            '${s.designer.option(t.orientation.name)} · '
+                            '${s.designer.option(t.unit.name)}',
+                        color: p.statusInk,
+                      ),
+                    ],
+                  ),
                 ),
-                active: c.problemsOpen,
-                hover: p.statusInk.withValues(alpha: 0.08),
-                onPressed: () => c.problemsOpen = !c.problemsOpen,
-              ),
-              _StatusChip(
-                icon: Icons.straighten,
-                text:
-                    '${s.designer.option(t.pageSize.name)} · '
-                    '${s.designer.option(t.orientation.name)} · '
-                    '${s.designer.option(t.unit.name)}',
-                color: p.statusInk,
               ),
             ],
           ),

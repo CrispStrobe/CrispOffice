@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quds_office_editor/quds_office_editor.dart';
 import 'package:quds_report_studio/main.dart';
@@ -497,7 +498,11 @@ void main() {
         .toList();
     expect(state.document.controller.promptVariables, isNotEmpty);
 
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    expect(find.byTooltip('Print (Ctrl+P)'), findsNothing);
+    expect(find.byTooltip('Print with preview data (Ctrl+P)'), findsNothing);
+    await tester.tap(find.text('File'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Print…'));
     await tester.pumpAndSettle();
     expect(find.text('Report parameters'), findsOneWidget);
     expect(jobs, isEmpty);
@@ -506,7 +511,9 @@ void main() {
     expect(jobs, isEmpty);
     expect(state.document.controller.runtimeVariables, isEmpty);
 
-    await tester.tap(find.byTooltip('Print (Ctrl+P)'));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     final Finder parameterFields = find.descendant(
       of: find.byType(Dialog),
@@ -544,6 +551,61 @@ void main() {
     await tester.tap(find.text('Continue'));
     await settleIo(tester, done: () => jobs.length == 2);
     expect(jobs, hasLength(2));
+  });
+
+  testWidgets('File Share sends a report snapshot and keeps unsaved changes', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+    const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
+    MethodCall? shared;
+    messenger.setMockMethodCallHandler(pathChannel, (_) async => temp.path);
+    messenger.setMockMethodCallHandler(shareChannel, (call) async {
+      shared = call;
+      return '';
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(pathChannel, null);
+      messenger.setMockMethodCallHandler(shareChannel, null);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReportStudioPage(
+          recent: RecentFiles(store: File('${temp.path}/recent.json')),
+          settings: StudioSettings(persist: false),
+          templates: _catalog(),
+        ),
+      ),
+    );
+    final state = tester.state<ReportStudioPageState>(
+      find.byType(ReportStudioPage),
+    );
+    state.document.controller.addVariable(
+      name: 'sharedRevision',
+      value: 'Shared value',
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(state.document.dirty, isTrue);
+    await tester.tap(find.text('File'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share…'));
+    await settleIo(tester, done: () => shared != null);
+    expect(shared?.method, 'share');
+    final arguments = shared!.arguments as Map<Object?, Object?>;
+    final path = (arguments['paths'] as List<Object?>).single! as String;
+    expect(path, endsWith('.qrep'));
+    final copy = ReportDocument();
+    addTearDown(copy.dispose);
+    copy.loadBytes(File(path).readAsBytesSync(), name: 'copy.qrep');
+    expect(
+      copy.controller.template.variables
+          .singleWhere((variable) => variable.name == 'sharedRevision')
+          .value,
+      'Shared value',
+    );
+    expect(state.document.path, isNull);
+    expect(state.document.dirty, isTrue);
   });
 
   test('user templates save, reload, and accept plain report files', () async {
