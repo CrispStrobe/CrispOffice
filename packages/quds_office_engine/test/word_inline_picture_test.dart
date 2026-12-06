@@ -204,8 +204,9 @@ void main() {
         final bytes = WordSerializer().writeBytes(source);
         final prefix =
             Platform.environment['CRISP_WRITER_DOCX_SHARED_PICTURE_FIXTURE'];
-        if (prefix != null)
+        if (prefix != null) {
           File('$prefix-${wrap.name}.docx').writeAsBytesSync(bytes);
+        }
         final native =
             Platform.environment['CRISP_WRITER_NATIVE_DOCX_SHARED_PICTURE'];
         var doc = WordDeserializer().readBytes(
