@@ -2124,6 +2124,7 @@ final class _OdtReader {
     var left = 18.0 * (depth + 1);
     var hanging = 9.0;
     var alignedLabel = false;
+    var labelTab = 0.0;
     for (final props in level.childElements) {
       if (!_is(props, _style, 'list-level-properties')) _unsupported(props);
       final mode = _attr(
@@ -2163,11 +2164,12 @@ final class _OdtReader {
         }
         left = _length(margin);
         hanging = -_length(indent, allowNegative: true);
+        labelTab = _length(tab);
         alignedLabel = true;
         if (left < 0 ||
             hanging < 0 ||
             hanging > left ||
-            (_length(tab) - left).abs() > 0.000001) {
+            labelTab > left + 0.000001) {
           _unsupported(alignment);
         }
         continue;
@@ -2218,13 +2220,24 @@ final class _OdtReader {
         if (block is WmlParagraph && !listParagraphs.contains(block)) {
           final sourceIndent = block.properties.indent;
           final expectedHanging = first ? hanging : 0.0;
-          // An exported paragraph may already carry the projected list inset.
-          // Reapplying it on every reopen would push the text farther inward.
-          final hasProjectedIndent =
+          // Writer uses the paragraph's explicit margin and negative first-line
+          // indent as the complete geometry for a label-aligned item. This
+          // also lets siblings share a numbered list while positioning their
+          // markers independently.
+          final hasAuthoredLabelIndent =
               alignedLabel &&
-              block.properties.explicitIndent &&
-              sourceIndent.left >= left &&
-              (sourceIndent.hanging - expectedHanging).abs() <= 0.000001;
+              first &&
+              sourceIndent.hanging > 0 &&
+              sourceIndent.hanging <= sourceIndent.left &&
+              sourceIndent.left + 0.000001 >= labelTab;
+          // Exported continuation paragraphs can carry the projected inset
+          // without a marker. Do not accumulate the list margin on reopen.
+          final hasProjectedIndent =
+              hasAuthoredLabelIndent ||
+              (alignedLabel &&
+                  block.properties.explicitIndent &&
+                  sourceIndent.left >= left &&
+                  (sourceIndent.hanging - expectedHanging).abs() <= 0.000001);
           if (sourceIndent.firstLine != 0 ||
               (sourceIndent.hanging != 0 && !hasProjectedIndent)) {
             throw UnsupportedError(
@@ -2252,7 +2265,9 @@ final class _OdtReader {
             ..indent = WmlIndent(
               left: paragraphLeft,
               right: sourceIndent.right,
-              hanging: expectedHanging,
+              hanging: hasAuthoredLabelIndent
+                  ? sourceIndent.hanging
+                  : expectedHanging,
             )
             ..explicitIndent = true;
           listParagraphs.add(block);

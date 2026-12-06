@@ -113,6 +113,54 @@ void main() {
       });
     }
 
+    test(
+      'nested numbered siblings share one sequence with varied indents',
+      () async {
+        const expected = [
+          (0, 30.0, 14.0, '1.'),
+          (1, 24.0, 12.0, '1.'),
+          (1, 43.0, 17.0, '2.'),
+          (0, 21.0, 11.0, '2.'),
+        ];
+        final document = WmlDocument(
+          sections: [
+            WmlSection(
+              blocks: [
+                for (final (index, (level, left, hanging, label))
+                    in expected.indexed)
+                  _item('Item$index', level: level, label: label)
+                    ..properties.indent = WmlIndent(
+                      left: left,
+                      hanging: hanging,
+                    ),
+              ],
+            ),
+          ],
+        );
+        final reopened = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(document),
+        );
+        final paragraphs = reopened.paragraphs.toList();
+        expect(
+          paragraphs.map(
+            (p) => (
+              p.properties.ilvl,
+              p.properties.indent.left,
+              p.properties.indent.hanging,
+              p.properties.listLabel?.trim(),
+            ),
+          ),
+          expected,
+        );
+        expect(paragraphs[0].properties.numId, paragraphs[3].properties.numId);
+        expect(paragraphs[1].properties.numId, paragraphs[2].properties.numId);
+        expect(
+          paragraphs[0].properties.numId,
+          isNot(paragraphs[1].properties.numId),
+        );
+      },
+    );
+
     test('mixed bullets and numbers use their own list styles', () {
       final body = _body([
         _item('Numbered parent', label: '1. '),

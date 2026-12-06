@@ -560,6 +560,7 @@ def verify_list_pictures(args, work):
         ):
             folder.mkdir(exist_ok=True)
             convert(args.soffice, folder, document)
+        positions = []
         for pdf in (
             Path(f"{stem}-crisp.pdf"),
             work / "odt" / f"{source.stem}.pdf",
@@ -569,7 +570,13 @@ def verify_list_pictures(args, work):
                 [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
             )
             page, = ElementTree.fromstring(markup).findall(".//{*}page")
-            words = [word.text for word in page.findall(".//{*}word")]
+            entries = page.findall(".//{*}word")
+            words = [word.text for word in entries]
+            measured = {"Before", "Following", "4.", "5.", "6."}
+            positions.append({
+                word.text: float(word.attrib["xMin"])
+                for word in entries if word.text in measured
+            })
             assert [word for word in words if word in ("Before", "after", "Following")] == [
                 "Before", "after", "Following",
             ], (pdf, words)
@@ -583,7 +590,15 @@ def verify_list_pictures(args, work):
             rasters = [row for line in images.splitlines()[2:]
                        if (row := line.split()) and row[2] == "image"]
             assert len(rasters) == 2 and all(row[0] == "1" for row in rasters), (pdf, images)
-        print(f"Both readers render two pictures in the {kind} list.", flush=True)
+        crisp, odt, docx = positions
+        for native in (odt, docx):
+            assert crisp.keys() == native.keys(), (kind, crisp, native)
+            for word, x in crisp.items():
+                assert abs(x - native[word]) <= 0.2, (kind, word, x, native[word])
+        print(
+            f"Both readers render two pictures and match {kind} list positions within 0.2 pt.",
+            flush=True,
+        )
 
 
 def main():

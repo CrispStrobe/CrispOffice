@@ -561,8 +561,14 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   `test/odt_reader_images_test.dart` and use
   `test_writer_column_separator_live.py --list-pictures` to check the
   exported ODT and DOCX in LibreOffice.
-  Ordinary ODT export and reimport with nonstandard list hanging indents,
-  other DOCX anchor references, and shared anchors inside tables or
+  Ordinary ODT export and reimport preserve distinct positive hanging
+  indents on sibling list items, including text insets narrower than the
+  default list tab. An initial export retains nested numbered indents.
+  Repeated exports of imported lists still need to retain nested list
+  ownership. The numbered and bulleted
+  picture fixtures use three different indents. Text starts and numbered
+  markers match LibreOffice within 0.2 pt in ODT and DOCX exports.
+  Other DOCX anchor references and shared anchors inside tables or
   auxiliary stories remain open.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
