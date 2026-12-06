@@ -753,38 +753,24 @@ abstract final class OdtDocumentWriter {
         }
       case WmlVisual():
         final visual = block.visual;
-        final canFloat =
-            pageFlow &&
-            visual.isPicture &&
-            visual.imageBytes?.isNotEmpty == true &&
-            visual.offsetX.isFinite &&
-            visual.offsetX.abs() <= 4000 &&
-            visual.offsetY.isFinite &&
-            visual.offsetY.abs() <= 4000;
-        final contour = canFloat ? _pictureContour(visual) : null;
-        final floatingStyle = canFloat
-            ? layout.floatingPictureStyle(
-                visual.picture,
-                contour: contour != null,
-              )
-            : null;
+        final floating = pageFlow ? _floatingPicture(visual, layout) : null;
         w.writeStartElement('p', prefix: 'text');
-        final style = floatingStyle != null
+        final style = floating != null
             ? layout.paragraphStyle(
                 WmlParagraphProps(),
                 sectionStart: sectionStart,
                 emptyAnchor: true,
               )
             : _sectionParagraphStyle(layout, sectionStart, WmlParagraphProps());
-        if (floatingStyle != null) sectionStart?.consumed = true;
+        if (floating != null) sectionStart?.consumed = true;
         if (style != null) w.writeAttribute('text:style-name', style);
         _writeVisual(
           w,
           visual,
           layout,
           inline: true,
-          floatingStyle: floatingStyle,
-          contour: floatingStyle == null ? null : contour,
+          floatingStyle: floating?.style,
+          contour: floating?.contour,
         );
         w.writeEndElement();
       case WmlFrame():
@@ -1002,6 +988,19 @@ abstract final class OdtDocumentWriter {
           partIndex++;
           startParagraph();
         }
+      } else if (pageFlow &&
+          inline is WmlRun &&
+          inline.paragraphAnchoredPicture != null) {
+        final picture = inline.paragraphAnchoredPicture!.visual;
+        final floating = _floatingPicture(picture, layout);
+        _writeVisual(
+          w,
+          picture,
+          layout,
+          inline: true,
+          floatingStyle: floating?.style,
+          contour: floating?.contour,
+        );
       } else {
         _writeInline(
           w,
@@ -2106,6 +2105,27 @@ abstract final class OdtDocumentWriter {
     }
     w.writeEndElement();
     w.writeEndElement();
+  }
+
+  static ({
+    String style,
+    ({PictureWrapOutline outline, ImageSize raster})? contour,
+  })?
+  _floatingPicture(OfficeVisual visual, _OdtLayout layout) {
+    if (!visual.isPicture ||
+        visual.imageBytes?.isNotEmpty != true ||
+        !visual.offsetX.isFinite ||
+        visual.offsetX.abs() > 4000 ||
+        !visual.offsetY.isFinite ||
+        visual.offsetY.abs() > 4000) {
+      return null;
+    }
+    final contour = _pictureContour(visual);
+    final style = layout.floatingPictureStyle(
+      visual.picture,
+      contour: contour != null,
+    );
+    return style == null ? null : (style: style, contour: contour);
   }
 
   static ({PictureWrapOutline outline, ImageSize raster})? _pictureContour(

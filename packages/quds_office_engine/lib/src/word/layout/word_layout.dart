@@ -466,7 +466,11 @@ class LaidOutBox {
     this.strokePattern = 'single',
     this.isNoteContent = false,
     this.isRepeatedTableHeader = false,
+    this.isParagraphAnchoredPicture = false,
   });
+
+  /// Shares the first painted line's anchor and wrap band.
+  final bool isParagraphAnchoredPicture;
 
   /// Nonempty for patterned column separators only. The pairs alternate
   /// painted and empty lengths in layout points.
@@ -1836,7 +1840,11 @@ class WordLayoutEngine {
   ) {
     if (lines.isEmpty) return null;
     for (final WmlInline inline in paragraph.inlines) {
-      if (inline is WmlRun && inline.noteRefId != null) return null;
+      if (inline is WmlRun &&
+          (inline.noteRefId != null ||
+              inline.paragraphAnchoredPicture != null)) {
+        return null;
+      }
     }
     final int idx = flow.pageIndex;
     final double bottom = _bodyBottom(section, idx);
@@ -3866,6 +3874,7 @@ class WordLayoutEngine {
     // painter draws a character there; the picture itself becomes a box on
     // the baseline once the line is placed.
     Map<int, OfficeVisual>? pictures;
+    List<OfficeVisual>? paragraphPictures;
     Map<int, ({String text, int end, double scale, bool note})>? labels;
     var hasCapitalizedRuns = false;
     List<_InlineFlowBreak>? inlineFlowBreaks;
@@ -3883,7 +3892,13 @@ class WordLayoutEngine {
         }
         if (inline is! WmlRun) continue;
         final WmlVisual? picture = inline.inlineVisual;
-        if (picture != null) (pictures ??= {})[offset] = picture.visual;
+        if (inline.paragraphAnchoredPicture case final anchor?) {
+          if (allowBreak && flow != null) {
+            (paragraphPictures ??= []).add(anchor.visual);
+          }
+        } else if (picture != null) {
+          (pictures ??= {})[offset] = picture.visual;
+        }
         hasCapitalizedRuns =
             hasCapitalizedRuns ||
             inline.properties.smallCaps ||
@@ -4167,8 +4182,17 @@ class WordLayoutEngine {
       return GposMarkToBase.fnFor(baseFace, baseSize)(base, mark);
     }
 
+    final anchoredPictures = paragraphPictures;
     final bool wrapsFrames =
-        allowBreak && flow != null && currentFrames.any(_excludesWordText);
+        allowBreak &&
+        flow != null &&
+        (anchoredPictures?.any(
+                  (picture) =>
+                      _wrapsPicture(picture) ||
+                      picture.picture.wrap == PictureWrap.topAndBottom,
+                ) ==
+                true ||
+            currentFrames.any(_excludesWordText));
     // Wrapping uses a separate breaker and does not replace the ordinary
     // paragraph cache. Discard an older entry: a dirty paragraph may change
     // its font or text while wrapping, then later move off the frame's page.
@@ -4611,6 +4635,8 @@ class WordLayoutEngine {
     var lineNumber = columnContinuation?.line ?? 0;
     var segmentStartLine = lineNumber;
     var wrappedOffset = columnContinuation?.offset ?? 0;
+    List<LaidOutBox> tentativePictures = const [];
+    (int, int)? pictureColumn;
     bool fragmentEndsWithBlankLine() {
       if (fragmentStart == fragmentEnd) {
         // Consecutive and trailing column breaks leave an editable blank
@@ -4673,15 +4699,30 @@ class WordLayoutEngine {
       var lineLeft = lineOrigin + textLeft;
       var lineWidth = lineNumber == 0 ? firstLineWidth : maxWidth;
       void rebreakLine() {
+        // A float belongs to the paragraph's first painted line. Try it in
+        // the candidate column, then commit it only when that line fits.
+        if (lineNumber == 0 && anchoredPictures != null) {
+          final column = (idx, flow!.columnIndex);
+          if (pictureColumn != column) {
+            pictureColumn = column;
+            tentativePictures = [
+              for (final picture in anchoredPictures)
+                _paragraphPictureBox(picture, flow, cursorY),
+            ];
+          }
+        }
         final breaker = wrapBreaker;
         if (breaker == null) return;
         final shift = lineNumber == 0 ? firstLineShift : 0.0;
         final available = lineNumber == 0 ? firstLineWidth : maxWidth;
         final rtl = paragraph.properties.bidiBaseLevel == 1;
         final left = lineOrigin + textLeft + shift;
+        final wrapBoxes = tentativePictures.isEmpty
+            ? currentFrames
+            : [...currentFrames, ...tentativePictures];
         var band = wrapsFrames
             ? _frameWrapBand(
-                currentFrames,
+                wrapBoxes,
                 left: left,
                 width: available,
                 y: cursorY,
@@ -4697,7 +4738,7 @@ class WordLayoutEngine {
         if (candidate.line.width > band.width + 0.001 &&
             band.width < available) {
           band = _frameWrapBand(
-            currentFrames,
+            wrapBoxes,
             left: lineOrigin + textLeft + shift,
             width: available,
             y: cursorY,
@@ -4756,19 +4797,29 @@ class WordLayoutEngine {
         }
       }
       var noteIds = reserveFootnotes ? notesOn(line) : const <int>[];
-      double occupiedBottom() =>
-          _occupiedBodyBottom(cursorY + lineH, current, currentFrames);
+      double occupiedBottom() => _occupiedBodyBottom(
+        _occupiedBodyBottom(cursorY + lineH, current, currentFrames),
+        const [],
+        tentativePictures,
+      );
 
       while (allowBreak &&
           (wrappedOffset == columnBreakOffset ||
               cursorY + lineH > bodyBottom(idx) ||
+              tentativePictures.any(
+                (box) =>
+                    _excludesWordText(box) &&
+                    box.y + box.height > bodyBottom(idx),
+              ) ||
               (_minimumNotes(noteIds, section, idx) > 0 &&
                   occupiedBottom() + _minimumNotes(noteIds, section, idx) >
                       bodyBottom(idx)))) {
         if (current.isEmpty &&
             currentFrames.isEmpty &&
             _noteReserve(idx) == 0 &&
-            cursorY <= (flow?.columnTop ?? section.margins.top) + 0.01) {
+            (cursorY <= (flow?.columnTop ?? section.margins.top) + 0.01 ||
+                tentativePictures.isNotEmpty &&
+                    flow!.y <= flow.columnTop + 0.01)) {
           if (_minimumNotes(noteIds, section, idx) > 0) {
             throw StateError(
               'A note reference and its first line cannot fit the page',
@@ -4824,6 +4875,10 @@ class WordLayoutEngine {
       }
       if (noteIds.isNotEmpty) {
         _reserveNotes(noteIds, section, idx, occupiedBottom());
+      }
+      if (tentativePictures.isNotEmpty) {
+        currentFrames.addAll(tentativePictures);
+        tentativePictures = const [];
       }
       final double x0 = wrapBreaker == null
           ? lineOrigin + textLeft + (lineNumber == 0 ? firstLineShift : 0)
@@ -6988,13 +7043,32 @@ class WordLayoutEngine {
     );
   }
 
+  LaidOutBox _paragraphPictureBox(OfficeVisual picture, _Flow flow, double y) {
+    final absolute =
+        picture.picture.wrap == PictureWrap.behind ||
+        picture.picture.wrap == PictureWrap.inFront;
+    final maxWidth = absolute ? flow.section.pageSize.width : flow.colWidth;
+    final maxHeight = absolute
+        ? flow.section.pageSize.height
+        : flow.section.contentHeight;
+    return _visualBox(
+      picture,
+      (absolute ? 0 : flow.originX) + picture.offsetX,
+      (absolute ? 0 : y) + picture.offsetY,
+      picture.width.clamp(math.min(24, maxWidth), maxWidth),
+      picture.height.clamp(math.min(24, maxHeight), maxHeight),
+      paragraphAnchor: true,
+    );
+  }
+
   LaidOutBox _visualBox(
     OfficeVisual visual,
     double x,
     double y,
     double width,
-    double height,
-  ) {
+    double height, {
+    bool paragraphAnchor = false,
+  }) {
     return LaidOutBox(
       x: x,
       y: y,
@@ -7008,6 +7082,7 @@ class WordLayoutEngine {
           ? LaidOutBoxKind.picture
           : LaidOutBoxKind.chart,
       visual: visual,
+      isParagraphAnchoredPicture: paragraphAnchor,
     );
   }
 

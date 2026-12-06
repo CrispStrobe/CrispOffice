@@ -525,14 +525,23 @@ final class _OdtReader {
         } else if (frame != null &&
             _attr(frame, 'anchor-type', odfTextNamespace) == 'paragraph' &&
             frame.firstChild('image', namespaceUri: odfDrawingNamespace) !=
-                null) {
+                null &&
+            _isDedicatedDrawingHost(node)) {
           _validateDedicatedDrawingHost(node);
           final picture = images.read(frame, floating: true);
           _recordFrameOrder(frame);
           _recordImagePaths(frame);
           result.add(WmlVisual(visual: picture));
         } else {
-          result.add(_paragraph(node, inNote: inNote, inTable: tableDepth > 0));
+          result.add(
+            _paragraph(
+              node,
+              inNote: inNote,
+              inTable: tableDepth > 0,
+              allowParagraphPictures:
+                  !inNote && tableDepth == 0 && listDepth == 0,
+            ),
+          );
         }
       } else if (_is(node, odfTableNamespace, 'table')) {
         result.add(_table(node, inNote: inNote, depth: tableDepth + 1));
@@ -625,33 +634,35 @@ final class _OdtReader {
   }
 
   void _validateDedicatedDrawingHost(XmlElement host) {
-    if (host.localName != 'p') _unsupported(host);
     _attributes(host, {
       odfTextNamespace: {'style-name'},
     });
+    if (!_isDedicatedDrawingHost(host)) _unsupported(host);
+  }
+
+  bool _isDedicatedDrawingHost(XmlElement host) {
+    if (host.localName != 'p' || _attr(host, 'id', _xml) != null) return false;
     for (final node in host.children) {
       final text = node is XmlText
           ? node.text
           : node is XmlCdata
           ? node.text
           : '';
-      if (!text.codeUnits.every(_whitespace)) _unsupported(host);
+      if (!text.codeUnits.every(_whitespace)) return false;
     }
     final hostStyle = _attr(host, 'style-name', odfTextNamespace);
     final hostProps = styles.paragraphProperties(hostStyle);
-    if (hostProps.lineSpacingRule != WmlLineSpacingRule.exact ||
-        (hostProps.lineSpacing - 1).abs() > 0.01 ||
-        hostProps.spacingBefore != 0 ||
-        hostProps.spacingAfter != 0 ||
-        hostProps.pageBreakBefore ||
-        hostProps.columnBreakBefore ||
-        hostProps.keepWithNext ||
-        hostProps.shadingFill != null ||
-        hostProps.borderColor != null ||
-        styles.paragraphPageBreakAfter(hostStyle) ||
-        styles.paragraphRunProperties(hostStyle).fontSizeHalfPoints != 2) {
-      _unsupported(host);
-    }
+    return hostProps.lineSpacingRule == WmlLineSpacingRule.exact &&
+        (hostProps.lineSpacing - 1).abs() <= 0.01 &&
+        hostProps.spacingBefore == 0 &&
+        hostProps.spacingAfter == 0 &&
+        !hostProps.pageBreakBefore &&
+        !hostProps.columnBreakBefore &&
+        !hostProps.keepWithNext &&
+        hostProps.shadingFill == null &&
+        hostProps.borderColor == null &&
+        !styles.paragraphPageBreakAfter(hostStyle) &&
+        styles.paragraphRunProperties(hostStyle).fontSizeHalfPoints == 2;
   }
 
   WmlFrame _textFrame(XmlElement frame) {
@@ -757,6 +768,7 @@ final class _OdtReader {
     XmlElement element, {
     required bool inNote,
     required bool inTable,
+    bool allowParagraphPictures = false,
   }) {
     if (paragraphs.length + _generatedParagraphs >= limits.maxParagraphs) {
       throw const OdfZoteroLimitException('paragraphs');
@@ -787,6 +799,7 @@ final class _OdtReader {
       null,
       inNote: inNote,
       inTable: inTable,
+      allowParagraphPictures: allowParagraphPictures,
     );
     buffer.finish();
     styles.validateParagraphContent(styleName, paragraph);
@@ -804,6 +817,7 @@ final class _OdtReader {
     WmlHyperlink? hyperlink, {
     required bool inNote,
     required bool inTable,
+    bool allowParagraphPictures = false,
   }) {
     for (final node in parent.children) {
       if (node is XmlText || node is XmlCdata) {
@@ -816,8 +830,16 @@ final class _OdtReader {
       }
       if (node is! XmlElement) continue;
       if (_is(node, odfDrawingNamespace, 'frame')) {
-        final visual = images.read(node);
+        final floating =
+            _attr(node, 'anchor-type', odfTextNamespace) == 'paragraph';
+        if (floating && !allowParagraphPictures) _unsupported(node);
+        final visual = images.read(node, floating: floating);
         _recordImagePaths(node);
+        if (floating) {
+          _recordFrameOrder(node);
+          buffer.anchoredPicture(WmlVisual(visual: visual));
+          continue;
+        }
         buffer.picture(
           WmlRun(
             text: '\uFFFC',
@@ -2573,6 +2595,14 @@ final class _RichText {
       ),
     );
     length += text.length;
+  }
+
+  void anchoredPicture(WmlVisual picture) {
+    // A paragraph anchor has no inline character. In particular it must not
+    // turn XML whitespace at either end of the paragraph into authored text.
+    _finishRun();
+    runBudget.consume();
+    paragraph.inlines.add(WmlRun(text: '', inlineVisual: picture));
   }
 
   void picture(WmlRun value) {

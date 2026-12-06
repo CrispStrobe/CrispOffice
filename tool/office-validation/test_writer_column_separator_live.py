@@ -562,6 +562,7 @@ def main():
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
+    mode.add_argument("--shared-picture", action="store_true", help="check the picture anchored in authored text")
     parser.add_argument("prefix", type=Path, help="CRISP_WRITER_COLUMN_RULE_FIXTURE path")
     args = parser.parse_args()
     crisp = Path(f"{args.prefix}-crisp.pdf")
@@ -581,6 +582,25 @@ def main():
         source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)
         native = work / f"{source.stem}.pdf"
+        if args.shared_picture:
+            check_column_positions(
+                crisp, native, [{"Before", "linked", "after", "Next"}],
+                args.pdftotext, tolerance=0.5,
+            )
+            for pdf in (crisp, native):
+                ppm = subprocess.check_output(
+                    [args.pdftoppm, "-r", "72", "-f", "1", "-l", "1",
+                     "-singlefile", str(pdf)], timeout=60,
+                )
+                magic, dimensions, maximum, pixels = ppm.split(b"\n", 3)
+                assert magic == b"P6" and maximum == b"255", pdf
+                width, height = map(int, dimensions.split())
+                assert len(pixels) == width * height * 3, pdf
+                for x, y in ((73, 73), (94, 73), (73, 106), (94, 106)):
+                    offset = (y * width + x) * 3
+                    assert pixels[offset:offset + 3] == b"\0\0\0", (pdf, x, y)
+            print("Both readers keep the picture and its host text within 0.5 pt.", flush=True)
+            return
         if args.page_style:
             check_page_style(crisp, native, args)
             return

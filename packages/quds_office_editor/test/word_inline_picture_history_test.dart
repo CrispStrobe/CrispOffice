@@ -52,6 +52,51 @@ void main() {
     expect(section.blocks.last, same(paragraph));
   });
 
+  test('changing a picture wrap keeps it with the surrounding text', () {
+    final picture = WmlVisual(
+      visual: OfficeVisual(
+        kind: OfficeVisualKind.picture,
+        width: 40,
+        height: 24,
+      ),
+    );
+    final anchor = WmlRun(text: '\uFFFC', inlineVisual: picture);
+    final paragraph = WmlParagraph(
+      inlines: [
+        WmlRun(text: 'Before '),
+        anchor,
+        WmlRun(text: 'after'),
+      ],
+    );
+    final section = WmlSection(blocks: [paragraph]);
+    final controller = WordEditorController(
+      document: WmlDocument(sections: [section]),
+    );
+    addTearDown(controller.dispose);
+
+    controller.selectVisual(picture);
+    controller.setSelectedPictureWrap(PictureWrap.square);
+    expect(section.blocks.single, same(paragraph));
+    expect(anchor.paragraphAnchoredPicture, same(picture));
+    expect(paragraph.text, 'Before after');
+    controller.setSelectedPictureWrap(PictureWrap.topAndBottom);
+    expect(anchor.paragraphAnchoredPicture, same(picture));
+    expect(
+      controller.documentLaidOut.pages.single.frames.single.visual,
+      same(picture.visual),
+    );
+    controller.setSelectedPictureWrap(PictureWrap.inline);
+    expect(anchor.text, '\uFFFC');
+    expect(paragraph.text, 'Before \uFFFCafter');
+    controller.undo();
+    expect(picture.visual.picture.wrap, PictureWrap.topAndBottom);
+    expect(anchor.paragraphAnchoredPicture, same(picture));
+    controller.deleteSelectedVisual();
+    expect(paragraph.inlines, isNot(contains(anchor)));
+    controller.undo();
+    expect(paragraph.inlines, contains(anchor));
+  });
+
   test('deleting an inline picture removes its run and undo restores it', () {
     final picture = WmlVisual(
       visual: OfficeVisual(

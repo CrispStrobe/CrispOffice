@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as raster;
@@ -167,8 +168,189 @@ void main() {
     );
   }
 
+  test(
+    'a shared ODT anchor owns no text offsets and stays with its paragraph',
+    () async {
+      const graphic =
+          '<style:style style:name="Float" style:family="graphic">'
+          '<style:graphic-properties style:horizontal-pos="from-left" '
+          'style:horizontal-rel="paragraph" style:vertical-pos="from-top" '
+          'style:vertical-rel="paragraph" style:wrap="parallel"/>'
+          '</style:style><style:style style:name="Strong" style:family="text">'
+          '<style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:font-weight="bold"/>'
+          '</style:style>';
+      final frame = _image(
+        anchor: 'paragraph',
+        frameAttributes: 'draw:style-name="Float" svg:x="0pt" svg:y="0pt"',
+      );
+      final source = _odt(
+        '<text:p>Before <text:a xlink:href="https://example.test/">'
+        '<text:span text:style-name="Strong">linked</text:span></text:a>'
+        '$frame after </text:p><text:p>Next</text:p>',
+        styles: graphic,
+      );
+      final native = Platform.environment['CRISP_WRITER_NATIVE_SHARED_PICTURE'];
+      var document = await OdtDocumentReader.readBytes(
+        native == null ? source : File(native).readAsBytesSync(),
+      );
+      for (var cycle = 0; cycle < 2; cycle++) {
+        final blocks = document.sections.single.blocks;
+        expect(blocks, hasLength(2));
+        final host = blocks.first as WmlParagraph;
+        expect(host.text, 'Before linked after');
+        expect((blocks.last as WmlParagraph).text, 'Next');
+        final runs = host.inlines.whereType<WmlRun>().toList();
+        final anchor = runs.singleWhere(
+          (run) => run.paragraphAnchoredPicture != null,
+        );
+        expect(anchor.text, isEmpty);
+        final styled = runs.singleWhere((run) => run.text == 'linked');
+        expect(styled.properties.bold, isTrue);
+        expect(
+          styled.hyperlink?.url,
+          native == null ? 'https://example.test/' : null,
+        );
+        expect(
+          runs.indexOf(anchor),
+          lessThan(runs.indexWhere((run) => run.text.contains('after'))),
+        );
+        final page = WordLayoutEngine(font: null).layout(document).pages.single;
+        final picture = page.frames.single;
+        expect(picture.visual, same(anchor.paragraphAnchoredPicture!.visual));
+        expect(
+          page.lines.first.x,
+          greaterThanOrEqualTo(picture.x + picture.width),
+        );
+        expect(page.lines.first.sourceParagraph, same(host));
+        final bytes = OdtDocumentWriter.writeBytes(document);
+        final prefix =
+            Platform.environment['CRISP_WRITER_SHARED_PICTURE_FIXTURE'];
+        if (cycle == 0 && prefix != null) {
+          // The cross-application fixture isolates picture anchoring and
+          // authored run styling from Writer's separate visited-link style.
+          final fixture = WmlDocument(
+            sections: [WmlClone.section(document.sections.single)],
+          );
+          for (final run
+              in fixture.paragraphs.first.inlines.whereType<WmlRun>()) {
+            run.hyperlink = null;
+          }
+          File(
+            '$prefix.odt',
+          ).writeAsBytesSync(OdtDocumentWriter.writeBytes(fixture));
+          SfntFont face(String suffix) => SfntFont.parse(
+            File(
+              '../quds_office_editor/fonts/LiberationSans-$suffix.ttf',
+            ).readAsBytesSync(),
+          );
+          final regular = face('Regular');
+          final fonts = OfficeFontSet(
+            primary: regular,
+            defaultFamily: 'Arial',
+            faces: [
+              OfficeFontFace(family: 'Arial', font: regular),
+              OfficeFontFace(family: 'Arial', font: face('Bold'), weight: 700),
+            ],
+          );
+          File(
+            '$prefix-crisp.pdf',
+          ).writeAsBytesSync(OfficePdfExport.word(fixture, fonts: fonts));
+        }
+        document = await OdtDocumentReader.readBytes(bytes);
+      }
+      final host = document.paragraphs.first;
+      WmlRunEdit.replaceRange(host, 0, host.text.length, 'Replacement text');
+      expect(host.text, 'Replacement text');
+      expect(
+        host.inlines
+            .whereType<WmlRun>()
+            .singleWhere((run) => run.paragraphAnchoredPicture != null)
+            .text,
+        isEmpty,
+      );
+      final edited = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(document),
+      );
+      expect(edited.paragraphs.first.text, 'Replacement text');
+      expect(
+        edited.paragraphs.first.inlines.whereType<WmlRun>().where(
+          (run) => run.paragraphAnchoredPicture != null,
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
+  for (final wrap in [PictureWrap.square, PictureWrap.topAndBottom]) {
+    test(
+      'a shared ${wrap.name} picture follows its owner onto a new page',
+      () async {
+        final picture = OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: 72,
+          height: 36,
+          imageBytes: _png,
+          picture: PictureAdjust(wrap: wrap, wrapDistB: 4, wrapDistR: 6),
+        );
+        WmlParagraph paragraph(String text) => WmlParagraph(
+          properties: WmlParagraphProps(
+            lineSpacingRule: WmlLineSpacingRule.exact,
+            lineSpacing: 18,
+            spacingBefore: 0,
+            spacingAfter: 0,
+          ),
+          inlines: [WmlRun(text: text)],
+        );
+        final host = paragraph('Owner');
+        host.inlines.insert(
+          0,
+          WmlRun(
+            text: '',
+            inlineVisual: WmlVisual(visual: picture),
+          ),
+        );
+        final source = WmlDocument(
+          sections: [
+            WmlSection(
+              pageSize: const WmlPageSize(width: 480, height: 228),
+              margins: const WmlPageMargins(
+                left: 30,
+                right: 30,
+                top: 24,
+                bottom: 24,
+              ),
+              blocks: [
+                for (var index = 0; index < 9; index++)
+                  paragraph('Before$index'),
+                host,
+                paragraph('Following'),
+              ],
+            ),
+          ],
+        );
+        for (final document in [
+          source,
+          await OdtDocumentReader.readBytes(
+            OdtDocumentWriter.writeBytes(source),
+          ),
+        ]) {
+          final pages = WordLayoutEngine(font: null).layout(document).pages;
+          expect(pages, hasLength(2));
+          expect(pages.first.frames, isEmpty);
+          final last = pages.last;
+          final box = last.frames.single;
+          expect((box.x, box.y), (30, 24));
+          expect(last.lines.map((line) => line.text), ['Owner', 'Following']);
+          expect((
+            last.lines.first.x,
+            last.lines.first.y,
+          ), wrap == PictureWrap.square ? (108, 24) : (30, 64));
+        }
+      },
+    );
+  }
+
   for (final (label, hostText, position, contour, offset) in [
-    ('authored host text', 'Do not drop', 'paragraph', '', '0pt'),
     ('column-relative mismatch', '', 'page-content', '', '0pt'),
     ('contour wrapping', '', 'paragraph', ' style:wrap-contour="true"', '0pt'),
     ('oversized offset', '', 'paragraph', '', '80in'),
