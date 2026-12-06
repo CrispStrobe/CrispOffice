@@ -352,8 +352,8 @@ abstract final class OfficePdfExport {
     }
     final normalFont = book.styles?.normalFont;
     final normalDigitPoints = _normalDigitWidthPoints(normalFont, set);
-    // These Normal faces have a six-point print digit at 11 pt. Preserve
-    // the column projection when the authored face is unavailable.
+    // Keep the native column projection for Normal faces with known print
+    // digits when the authored face is unavailable.
     final printDigitPoints =
         normalDigitPoints?.round() ??
         switch (normalFont) {
@@ -363,6 +363,14 @@ abstract final class OfficePdfExport {
                 'fira sans',
               }.contains(family.trim().toLowerCase()) =>
             6,
+          SmlNormalFont(
+            family: final family,
+            sizePoints: 10,
+            bold: false,
+            italic: false,
+          )
+              when family.trim().toLowerCase() == 'ms sans serif' =>
+            5,
           _ => null,
         };
     final measuredPixels = ((normalDigitPoints ?? 0) * 96 / 72).round();
@@ -1502,6 +1510,17 @@ abstract final class OfficePdfExport {
     final fit = options.fitOverride ?? setup?.fitToPage ?? options.fitToPage;
     final fixedPrintPercent =
         options.scalePercentOverride ?? setup?.scale ?? 100;
+    // On an image-only legacy grid, Excel projects two-cell anchors on the
+    // saved default row height instead of measuring an inherited cell face.
+    final legacyPictureGrid =
+        useGridOrigin &&
+        normalFontFamily == 'ms sans serif' &&
+        normalFont?.sizePoints == 10 &&
+        sheet.rows.isEmpty &&
+        sheet.drawings.isNotEmpty &&
+        sheet.drawings.every(
+          (drawing) => drawing.visual.isPicture && drawing.twoCellEnd != null,
+        );
     final firstRowLayout = sheet.rows[0]?.nativeLayout;
     final firstRowStyle = firstRowLayout?.styleIndex;
     final nativeStyledArialRows =
@@ -3279,7 +3298,9 @@ abstract final class OfficePdfExport {
       return (height: height, nativeArial: false);
     }
 
-    final styledRows = authoredRows ? columnDefaultRowMetrics() : null;
+    final styledRows = authoredRows && !legacyPictureGrid
+        ? columnDefaultRowMetrics()
+        : null;
     final styledDefaultRowHeight = styledRows?.height;
     final nativeArialColumnGrid = styledRows?.nativeArial == true;
     // These Normal fonts use Excel print heights independently of the
@@ -8329,10 +8350,10 @@ abstract final class OfficePdfExport {
             // Fixed-scale native pictures start at the page margin snapped
             // to a whole point before scaling, independent of the cell grid.
             final snapPictureOrigin =
-                nativeOneCellPicture(drawing) &&
+                ((nativeOneCellPicture(drawing) && scale != 1) ||
+                    (legacyPictureGrid && scale == 1)) &&
                 useGridOrigin &&
                 !fit &&
-                scale != 1 &&
                 !rtl &&
                 options.marginOverride == null &&
                 options.scalePercentOverride == null;
@@ -8372,7 +8393,12 @@ abstract final class OfficePdfExport {
                 ? drawingTop
                 : drawingTop - inset;
             final clipTop = math.max(y, clipBandTop);
-            final clipRight = math.min(x + width, drawingLeft + printedWidth);
+            final clipRight = math.min(
+              x + width,
+              drawingLeft +
+                  printedWidth +
+                  (legacyPictureGrid && snapPictureOrigin ? 1 : 0),
+            );
             final clipBottom = math.min(
               y + height,
               math.min(

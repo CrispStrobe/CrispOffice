@@ -11685,6 +11685,76 @@ void main() {
     expect(sheet.cellA1('A1').value, 1234567890);
   });
 
+  final legacyPrintStyles = SmlStyleSheet.parse('''
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="10"/><name val="MS Sans Serif"/></font>
+    <font><sz val="10"/><name val="Arial"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf fontId="0" xfId="0" numFmtId="0"/>
+    <xf fontId="1" xfId="0" numFmtId="0" applyFont="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>''');
+
+  test('Unavailable MS Sans Serif keeps native print column widths', () {
+    final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginRightIn: 0.7)
+      ..printArea = SmlRange.parse('A1:C1')
+      ..importColumnWidth(0, 5.7265625)
+      ..importColumnWidth(1, 85.7265625)
+      ..importColumnWidth(2, 5.7265625);
+    sheet.cellA1('B1').value = 'First';
+    sheet.cellA1('C1').value = 'Last';
+    final book = SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles);
+    final pdf = PdfFile.open(OfficePrint.workbook(book));
+
+    expect(pdf.pageCount, 1);
+    final text = pdf.displayList(0).runs;
+    expect(text.map((run) => run.text).join(), 'FirstLast');
+    expect(text.last.x - text.first.x, closeTo(429, 0.001));
+  });
+
+  test('Legacy anchored cover pictures follow the saved grid dimensions', () {
+    final sheet = SmlWorksheet(name: 'Cover', sheetId: 1)
+      ..pageSetup = SmlPageSetup(marginLeftIn: 0.7, marginRightIn: 0.7)
+      ..importDefaultColumnWidth(excelWidth: 11.453125, baseCharacters: 10)
+      ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(14.5);
+    for (var col = 0; col < SmlWorksheet.excelColumnCount; col++) {
+      sheet.columnProperties[col] = const {'style': '1'};
+    }
+    sheet.drawings.add(
+      SmlDrawing(
+        col: 0,
+        row: 0,
+        importedEndMarker: (col: 13, row: 29, colEmu: 152400, rowEmu: 133350),
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          imageBytes: PngBytes.studioCard(width: 8, height: 8),
+        ),
+      ),
+    );
+    final face = SfntFont.parse(
+      File(
+        '../quds_office_editor/fonts/LiberationSans-Regular.ttf',
+      ).readAsBytesSync(),
+    );
+    final bytes = OfficePrint.workbook(
+      SmlWorkbook(sheets: [sheet], styles: legacyPrintStyles),
+      fonts: OfficeFontSet(
+        faces: [OfficeFontFace(font: face, family: 'Arial')],
+      ),
+    );
+
+    expect(PdfFile.open(bytes).pageCount, 2);
+    final content = _inflated(bytes).join();
+    expect(content, contains('1 0 0 1 50 56 cm'));
+    expect(content, contains('1 0 0 1 -406 56 cm'));
+    expect(content, contains('753 0 0 -445.500 0 445.500 cm'));
+  });
+
   test('General print uses six significant digits for long integers', () {
     final sheet = SmlWorksheet(name: 'Print', sheetId: 1)
       ..pageSetup = SmlPageSetup()
