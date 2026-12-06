@@ -447,6 +447,50 @@ def verify_balanced_frames(args, work):
         print(f"ODT {wrap} frame body positions agree within 1.1 pt.", flush=True)
 
 
+def verify_balanced_pictures(args):
+    for wrap, beside_x, left_count in (
+        ("square", 108, 4), ("tight", 90, 4), ("through", 90, 4),
+        ("topAndBottom", 30, 3),
+    ):
+        pdf = Path(f"{args.prefix}-floating-picture-{wrap}-crisp.pdf")
+        markup = subprocess.check_output(
+            [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+        )
+        page, = ElementTree.fromstring(markup).findall(".//{*}page")
+        words = page.findall(".//{*}word")
+        assert sorted(word.text for word in words) == [
+            f"Body{i}" for i in range(1, 9)
+        ], pdf
+        for word in words:
+            i = int(word.text.removeprefix("Body"))
+            x = float(word.attrib["xMin"])
+            y = float(word.attrib["yMin"])
+            target_x = beside_x if i <= 3 else 30 if i == 4 else 250
+            if i > left_count:
+                target_x = 250
+            assert abs(x - target_x) <= 0.1, (pdf, word.text, x)
+            if wrap == "topAndBottom" and i <= left_count:
+                assert y >= 74, (pdf, word.text, y)
+        ppm = subprocess.check_output(
+            [args.pdftoppm, "-r", "72", "-f", "1", "-l", "1", "-singlefile", str(pdf)],
+            timeout=60,
+        )
+        magic, dimensions, maximum, pixels = ppm.split(b"\n", 3)
+        assert magic == b"P6" and maximum == b"255", pdf
+        width, height = map(int, dimensions.split())
+        assert len(pixels) == width * height * 3, pdf
+        ink = bytes((68, 175, 213))
+        points = [
+            (i % width, i // width)
+            for i in range(width * height)
+            if pixels[i * 3 : i * 3 + 3] == ink
+        ]
+        xs, ys = zip(*points)
+        bounds = min(xs), min(ys), max(xs), max(ys)
+        assert all(abs(a - b) <= 1 for a, b in zip(bounds, (30, 24, 101, 59))), (pdf, bounds)
+        print(f"CrispOffice PDF preserves the {wrap} picture anchor and balanced text.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -470,6 +514,7 @@ def main():
             verify_section_balance(args, work)
             verify_balanced_footnotes(args, work)
             verify_balanced_frames(args, work)
+            verify_balanced_pictures(args)
             return
         source = Path(f"{args.prefix}.odt").resolve(strict=True)
         convert(args.soffice, work, source)

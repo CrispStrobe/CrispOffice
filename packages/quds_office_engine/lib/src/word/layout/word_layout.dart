@@ -2659,15 +2659,17 @@ class WordLayoutEngine {
     ).toList();
     final canBalance =
         _hasColumnBalancing(section) &&
-        !flow.currentFrames.any(
-          (box) => _excludesWordText(box) && box.frame == null,
-        ) &&
         blocks.every(
-          (block) => block is WmlFrame
-              ? WordTree.visibleBlocks(
-                  block.blocks,
-                ).every(_canMeasureKeepParagraph)
-              : _canBalanceColumnBlock(block, allowAuthoredBreaks: true),
+          (block) => switch (block) {
+            WmlFrame() => WordTree.visibleBlocks(
+              block.blocks,
+            ).every(_canMeasureKeepParagraph),
+            WmlVisual() =>
+              _wrapsPicture(block.visual) ||
+                  block.visual.isPicture &&
+                      block.visual.picture.wrap == PictureWrap.topAndBottom,
+            _ => _canBalanceColumnBlock(block, allowAuthoredBreaks: true),
+          },
         );
     flow.trackContinuedTables = canBalance;
     final startPage = flow.pageIndex;
@@ -2834,20 +2836,7 @@ class WordLayoutEngine {
           paragraphIndex += _tableParagraphCount(block);
         case WmlVisual():
           adjacentParagraph = null;
-          final ({double y, int pageIndex}) visual = _layoutVisual(
-            block.visual,
-            section,
-            pages,
-            flow.current,
-            flow.currentFrames,
-            flow.pageIndex,
-            flow.y,
-            originX: flow.originX,
-            maxWidthOverride: flow.colWidth,
-            flow: flow,
-          );
-          flow.y = visual.y;
-          flow.pageIndex = visual.pageIndex;
+          _placeFlowVisual(block.visual, flow);
         case WmlFrame():
           adjacentParagraph = null;
           paragraphIndex = _layoutFrame(block, section, flow, paragraphIndex);
@@ -2910,9 +2899,9 @@ class WordLayoutEngine {
                   identical(openingMark, first.sourceParagraph))) &&
           flow.current.length > line + 1) {
         final paragraph = first.paragraphIndex;
-        final pageFrames = flow.currentFrames
+        final pageDrawings = flow.currentFrames
             .skip(frame)
-            .map((box) => box.frame)
+            .map((box) => box.frame ?? box.visual)
             .nonNulls
             .toList();
         final firstBlock = _columnBalanceStart(
@@ -2921,7 +2910,7 @@ class WordLayoutEngine {
           first,
           pages.lastOrNull,
           tableContinuation,
-          pageFrames,
+          pageDrawings,
         );
         final tableResume =
             firstBlock != null &&
@@ -2938,7 +2927,7 @@ class WordLayoutEngine {
                 frame,
                 continuation,
                 tableResume,
-                pageFrames,
+                pageDrawings,
               );
         if (balanced != null) {
           flow.current.replaceRange(
@@ -3000,19 +2989,19 @@ class WordLayoutEngine {
     LaidOutLine first,
     LaidOutPage? previousPage,
     _ColumnTableContinuation? tableContinuation,
-    List<WmlFrame> pageFrames,
+    List<Object> pageDrawings,
   ) {
     var paragraph = startParagraph;
     for (final (index, block) in blocks.indexed) {
       final count = switch (block) {
         WmlTable() => _tableParagraphCount(block),
         WmlFrame() => WordTree.paragraphs(block.blocks).length,
+        WmlVisual() => 0,
         _ => 1,
       };
-      if (block is WmlFrame &&
-          count == 0 &&
+      if (count == 0 &&
           first.paragraphIndex == paragraph &&
-          pageFrames.contains(block)) {
+          pageDrawings.contains(block is WmlVisual ? block.visual : block)) {
         return index;
       }
       if (first.paragraphIndex < paragraph + count) {
@@ -3042,7 +3031,7 @@ class WordLayoutEngine {
     int firstFrame,
     _ColumnContinuation? continuation,
     _ColumnTableContinuation? tableContinuation,
-    List<WmlFrame> pageFrames,
+    List<Object> pageDrawings,
   ) {
     final section = source.section;
     final top = source.columnTop;
@@ -3064,12 +3053,12 @@ class WordLayoutEngine {
         .where(_excludesWordText)
         .toList();
     final hasTables = blocks.any((block) => block is WmlTable);
-    final fixedLineWidths =
-        equalWidths &&
-        !hasTables &&
-        pageFrames.isEmpty &&
-        prefixWrap.isEmpty &&
-        continuation?.usesPreparedBreaks != true;
+    final mayRewrap =
+        !equalWidths ||
+        pageDrawings.isNotEmpty ||
+        prefixWrap.isNotEmpty ||
+        continuation?.usesPreparedBreaks == true;
+    final fixedLineWidths = !mayRewrap && !hasTables;
     if (fixedLineWidths) {
       // Equal-width columns retain their existing breaks. Try the average
       // occupied height first, which often fits without any further passes.
@@ -3077,9 +3066,9 @@ class WordLayoutEngine {
     }
     var tryLowerBound = fixedLineWidths && low <= high;
     // The text and shaping context are constant across trial heights.
-    final trialBreakers = equalWidths
-        ? null
-        : <WmlParagraph, PreparedLineBreaker>{};
+    final trialBreakers = mayRewrap
+        ? <WmlParagraph, PreparedLineBreaker>{}
+        : null;
     final keepHeights = <(int, int, double), double>{};
     final tableHeights = <WmlTable, double>{};
     // The grid width is fixed across the candidate columns, so their
@@ -3106,7 +3095,8 @@ class WordLayoutEngine {
         ? const <int>[]
         : footnotesIn(lines);
     final frameParagraphs = {
-      for (final frame in pageFrames) ...WordTree.paragraphs(frame.blocks),
+      for (final frame in pageDrawings.whereType<WmlFrame>())
+        ...WordTree.paragraphs(frame.blocks),
     };
     _Flow? runTrial(double limit, {int? breakBeforeRow}) {
       final trial =
@@ -3129,20 +3119,26 @@ class WordLayoutEngine {
         _AdjacentWordParagraph? previous;
         var keepGroupEnd = -1;
         var paragraphIndex = firstParagraph;
-        var placedFrames = 0;
+        var placedDrawings = 0;
         for (final (index, block) in blocks.indexed) {
-          if (block is WmlFrame) {
-            // Moving a fixed frame to another page changes its anchor.
-            if (placedFrames == pageFrames.length ||
-                !identical(block, pageFrames[placedFrames++])) {
+          if (block is WmlFrame || block is WmlVisual) {
+            // Replay only drawings on this page, in their original order.
+            final drawing = block is WmlVisual ? block.visual : block;
+            if (placedDrawings == pageDrawings.length ||
+                !identical(drawing, pageDrawings[placedDrawings])) {
               return null;
             }
-            paragraphIndex = _layoutFrame(
-              block,
-              section,
-              trial,
-              paragraphIndex,
-            );
+            placedDrawings++;
+            if (block is WmlFrame) {
+              paragraphIndex = _layoutFrame(
+                block,
+                section,
+                trial,
+                paragraphIndex,
+              );
+            } else {
+              _placeFlowVisual((block as WmlVisual).visual, trial);
+            }
             previous = null;
             continue;
           }
@@ -3221,7 +3217,7 @@ class WordLayoutEngine {
             previous = _afterParagraph(props);
           }
         }
-        if (placedFrames != pageFrames.length) return null;
+        if (placedDrawings != pageDrawings.length) return null;
       } on _ColumnTrialOverflow {
         return null;
       }
@@ -6876,6 +6872,23 @@ class WordLayoutEngine {
     return para;
   }
 
+  void _placeFlowVisual(OfficeVisual visual, _Flow flow) {
+    final placement = _layoutVisual(
+      visual,
+      flow.section,
+      flow.pages,
+      flow.current,
+      flow.currentFrames,
+      flow.pageIndex,
+      flow.y,
+      originX: flow.originX,
+      maxWidthOverride: flow.colWidth,
+      flow: flow,
+    );
+    flow.y = placement.y;
+    flow.pageIndex = placement.pageIndex;
+  }
+
   ({double y, int pageIndex}) _layoutVisual(
     OfficeVisual visual,
     WmlSection section,
@@ -6894,11 +6907,9 @@ class WordLayoutEngine {
     final bool absolute =
         visual.picture.wrap == PictureWrap.behind ||
         visual.picture.wrap == PictureWrap.inFront;
-    final double widthLimit = absolute ? section.pageSize.width : maxW;
-    final double width = visual.width.clamp(
-      math.min(24, widthLimit),
-      widthLimit,
-    );
+    double fittedWidth(double limit) =>
+        visual.width.clamp(math.min(24, limit), limit);
+    var width = fittedWidth(absolute ? section.pageSize.width : maxW);
     final double heightLimit = absolute
         ? section.pageSize.height
         : maxHeightOverride ?? section.contentHeight;
@@ -6922,7 +6933,7 @@ class WordLayoutEngine {
     final startColumn = flow?.columnIndex;
     var x0 = (originX ?? section.margins.left) + visual.offsetX;
     while (allowBreak &&
-        cursorY + height > _bodyBottom(section, idx) &&
+        cursorY + height > (flow?.columnLimit ?? _bodyBottom(section, idx)) &&
         (current.isNotEmpty ||
             currentFrames.isNotEmpty ||
             _noteReserve(idx) > 0)) {
@@ -6932,6 +6943,7 @@ class WordLayoutEngine {
         cursorY = flow.y;
         idx = flow.pageIndex;
         x0 = flow.originX + visual.offsetX;
+        width = fittedWidth(flow.colWidth);
       } else {
         pages.add(
           _makePage(
