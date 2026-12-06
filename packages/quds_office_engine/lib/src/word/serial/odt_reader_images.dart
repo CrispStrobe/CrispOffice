@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../builders/image_fit.dart';
 import '../../odf/odf_text.dart';
 import '../../opc/zip/zip_reader.dart';
 import '../../visual/office_visual.dart';
@@ -168,6 +169,7 @@ final class OdtReaderImages {
     final width = _dimension(frame.getAttribute('width', namespaceUri: _svg));
     final height = _dimension(frame.getAttribute('height', namespaceUri: _svg));
     XmlElement? image;
+    XmlElement? contour;
     String? title;
     String? description;
     for (final child in frame.children) {
@@ -178,6 +180,11 @@ final class OdtReaderImages {
         if (child.namespaceUri == _draw && child.localName == 'image') {
           if (image != null) _unsupported();
           image = child;
+        } else if (floating &&
+            child.namespaceUri == _draw &&
+            child.localName == 'contour-polygon') {
+          if (contour != null) _unsupported();
+          contour = child;
         } else if (child.namespaceUri == _svg &&
             (child.localName == 'title' || child.localName == 'desc')) {
           _attributes(child, {});
@@ -195,6 +202,10 @@ final class OdtReaderImages {
       }
     }
     if (image == null) _unsupported();
+    final contourMode =
+        adjustment?.wrap == PictureWrap.tight ||
+        adjustment?.wrap == PictureWrap.through;
+    if (contourMode != (contour != null)) _unsupported();
     _attributes(image, {
       _xlink: {'href', 'type', 'show', 'actuate'},
       _draw: {'mime-type'},
@@ -250,6 +261,7 @@ final class OdtReaderImages {
     visual.title =
         frame.getAttribute('name', namespaceUri: _draw) ?? title ?? '';
     if (adjustment != null) {
+      final outline = contour == null ? null : _readContour(contour, visual);
       visual.offsetX = _floatingLength(
         frame.getAttribute('x', namespaceUri: _svg),
         signed: true,
@@ -261,6 +273,7 @@ final class OdtReaderImages {
       visual.picture
         ..wrap = adjustment.wrap
         ..wrapSide = adjustment.wrapSide
+        ..wrapOutline = outline
         ..wrapDistT = adjustment.wrapDistT
         ..wrapDistB = adjustment.wrapDistB
         ..wrapDistL = adjustment.wrapDistL
@@ -406,7 +419,19 @@ final class OdtReaderImages {
         return value == null ? 0 : _floatingLength(value);
       }
 
-      adjustment = PictureAdjust(wrap: mode, wrapSide: side)
+      final contour = take(_style, 'wrap-contour');
+      final contourMode = take(_style, 'wrap-contour-mode');
+      final adjustedMode = switch ((contour, contourMode, mode)) {
+        (null || 'false' || '0', null, _) => mode,
+        ('true' || '1', 'outside', PictureWrap.square) => PictureWrap.tight,
+        ('true' || '1', 'full', PictureWrap.square) => PictureWrap.through,
+        _ => _unsupported(),
+      };
+      if (adjustedMode == PictureWrap.tight ||
+          adjustedMode == PictureWrap.through) {
+        oneOf(_fo, 'background-color', {'transparent'});
+      }
+      adjustment = PictureAdjust(wrap: adjustedMode, wrapSide: side)
         ..wrapDistT = distance('top')
         ..wrapDistB = distance('bottom')
         ..wrapDistL = distance('left')
@@ -425,12 +450,12 @@ final class OdtReaderImages {
         _unsupported();
       }
       oneOf(_style, 'wrap', {'dynamic', 'none'});
+      oneOf(_style, 'wrap-contour', {'false'});
       for (final side in ['top', 'bottom', 'left', 'right']) {
         zeroLength(_fo, 'margin-$side');
       }
     }
     oneOf(_style, 'number-wrapped-paragraphs', {'no-limit'});
-    oneOf(_style, 'wrap-contour', {'false'});
     oneOf(_style, 'flow-with-text', {'false'});
     oneOf(_fo, 'wrap-option', {'no-wrap'});
 
@@ -452,6 +477,96 @@ final class OdtReaderImages {
     oneOf(_draw, 'color-mode', {'standard'});
     if (values.isNotEmpty) _unsupported();
     return adjustment;
+  }
+
+  static PictureWrapOutline _readContour(
+    XmlElement element,
+    OfficeVisual visual,
+  ) {
+    _attributes(element, {
+      _svg: {'width', 'height', 'viewBox'},
+      _draw: {'points', 'recreate-on-edit'},
+    });
+    final recreate = element.getAttribute(
+      'recreate-on-edit',
+      namespaceUri: _draw,
+    );
+    if (element.childElements.isNotEmpty ||
+        !_xmlWhitespace(element.text) ||
+        (recreate != null && recreate != 'false' && recreate != '0')) {
+      _unsupported();
+    }
+    final width = element.getAttribute('width', namespaceUri: _svg);
+    final height = element.getAttribute('height', namespaceUri: _svg);
+    final inPixels = width?.endsWith('px') == true;
+    if (inPixels != (height?.endsWith('px') == true)) _unsupported();
+    double pixelLength(String value) {
+      if (value.length > 32) _unsupported();
+      final parsed = double.tryParse(value.substring(0, value.length - 2));
+      if (parsed == null || !parsed.isFinite || parsed <= 0) _unsupported();
+      return parsed;
+    }
+
+    // LibreOffice may resave a reduced viewport around the outline. Its
+    // pixel extents are relative to the original raster, not the viewport.
+    final imageSize = inPixels ? ImageFit.readSize(visual.imageBytes!) : null;
+    if (inPixels && imageSize == null) _unsupported();
+    final scales = imageSize == null
+        ? [
+            _floatingLength(width) / visual.width,
+            _floatingLength(height) / visual.height,
+          ]
+        : [
+            pixelLength(width!) / imageSize.widthPx,
+            pixelLength(height!) / imageSize.heightPx,
+          ];
+    if (scales.any((scale) => scale <= 0 || scale > 16)) _unsupported();
+
+    List<double> numbers(String? raw, int limit) {
+      if (raw == null || raw.length > 16000) _unsupported();
+      final tokens = raw.trim().split(RegExp(r'[\s,]+'));
+      if (tokens.length > limit) _unsupported();
+      return [
+        for (final token in tokens)
+          if (double.tryParse(token) case final value?
+              when value.isFinite && value.abs() <= 1e9)
+            value
+          else
+            _unsupported(),
+      ];
+    }
+
+    final view = numbers(
+      element.getAttribute('viewBox', namespaceUri: _svg),
+      4,
+    );
+    if (view.length != 4 || view[2] <= 0 || view[3] <= 0) _unsupported();
+    final points = numbers(
+      element.getAttribute('points', namespaceUri: _draw),
+      (PictureWrapOutline.maxEditableVertices + 1) * 2,
+    );
+    if (points.length < 6 || points.length.isOdd) _unsupported();
+    int coordinate(double point, int axis) {
+      final normalized =
+          (point - view[axis]) /
+          view[axis + 2] *
+          scales[axis] *
+          PictureWrapOutline.extent;
+      if (!normalized.isFinite ||
+          normalized.abs() > PictureWrapOutline.maxEditableCoordinate) {
+        _unsupported();
+      }
+      return normalized.round();
+    }
+
+    return PictureWrapOutline.manual([
+          for (var index = 0; index < points.length; index += 2)
+            (
+              x: coordinate(points[index], 0),
+              y: coordinate(points[index + 1], 1),
+            ),
+        ]) ??
+        _unsupported();
   }
 
   static double _floatingLength(String? value, {bool signed = false}) {

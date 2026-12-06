@@ -745,6 +745,11 @@ final class _OdtReader {
         .single;
     _drawingPaths.add(path);
     _drawingPaths.add(paths[image]!);
+    final contour = frame.firstChild(
+      'contour-polygon',
+      namespaceUri: odfDrawingNamespace,
+    );
+    if (contour != null) _drawingPaths.add(paths[contour]!);
     if (!_inCoveredCell) drawingOrders.add(sourceOrder[path]!);
   }
 
