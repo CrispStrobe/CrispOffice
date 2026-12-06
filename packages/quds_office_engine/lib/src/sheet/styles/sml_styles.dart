@@ -1968,6 +1968,11 @@ List<String> _numberFormatSections(String code) {
 String _literalFree(String code) =>
     code.replaceAll(RegExp(r'\\.|"[^"]*"|\[[^\]]*\]'), '');
 
+final _literalGroupingSpace = RegExp(r'\\ |" "');
+final _literalGroupingPattern = RegExp(
+  r'^#+(?:(?:\\ |" ")#{3})*(?:\\ |" ")#{2}0$',
+);
+
 /// Formats one numeric section: `0` / `#` / `?` digits, `,` grouping and
 /// thousands scaling, `.` decimals, `%`, and literal prefix / suffix text.
 String _formatNumberSection(
@@ -1979,6 +1984,24 @@ String _formatNumberSection(
   String displayGroupSeparator, {
   void Function(int offset, int count)? onBlankDigits,
 }) {
+  // Escaped or quoted spaces between integer digit groups are literal
+  // positions. Extra digits extend the first group without adding spaces.
+  if ((code.contains(r'\ ') || code.contains('" "')) &&
+      _literalGroupingPattern.hasMatch(code) &&
+      n.abs() < 1e21) {
+    final whole = n.abs().toStringAsFixed(0);
+    final groups = code.split(_literalGroupingSpace);
+    final parts = List<String>.filled(groups.length, '');
+    var end = whole.length;
+    for (var group = parts.length - 1; group > 0; group--) {
+      final start = (end - 3).clamp(0, end);
+      parts[group] = whole.substring(start, end);
+      end = start;
+    }
+    parts[0] = whole.substring(0, end);
+    final sign = n < 0 && whole != '0' ? '-' : '';
+    return '$sign${parts.join(' ')}';
+  }
   final StringBuffer literal = StringBuffer();
   final StringBuffer pattern = StringBuffer();
   var prefix = '';

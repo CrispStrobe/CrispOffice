@@ -7,6 +7,21 @@ import 'package:test/test.dart';
 /// write that id's `<numFmt>` entry, otherwise strict readers (openpyxl,
 /// Open XML SDK) index past the end of `<numFmts>` and reject the package.
 void main() {
+  test('escaped and quoted spaces separate fixed Excel digit groups', () {
+    for (final code in [r'##\ ###\ ##0', '##" "###" "##0']) {
+      expect(applyNumberFormat(0, code), '  0');
+      expect(applyNumberFormat(568, code), '  568');
+      expect(applyNumberFormat(1234.5, code), ' 1 235');
+      expect(applyNumberFormat(-12345.6, code), '- 12 346');
+      expect(
+        applyNumberFormat(82719540, code, displayGroupSeparator: '.'),
+        '82 719 540',
+      );
+      expect(applyNumberFormat(1234567890, code), '1234 567 890');
+    }
+    expect(applyNumberFormat(82719540, r'##\ ##0'), '82719 540');
+  });
+
   test('a numeric style preserves number-like XLSX text', () {
     expect(applyNumberFormat('6.000', '#,##0'), '6.000');
     expect(applyNumberFormat('00012', '0'), '00012');
