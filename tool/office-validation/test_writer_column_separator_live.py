@@ -200,6 +200,17 @@ def verify_section_balance(args, work):
             {f"Line{index}" for index in range(20)},
             {"After", *(f"Line{index}" for index in range(20, 25))},
         ],
+        "authored-column": [
+            {"Intro1", "Intro2", "After", *(f"Body{index}" for index in range(1, 9))},
+        ],
+        "authored-page": [
+            {f"Intro{index}" for index in range(1, 13)},
+            {f"Body{index}" for index in range(1, 9)},
+        ],
+        "page-opening-column": [
+            {f"Intro{index}" for index in range(1, 13)},
+            {f"Body{index}" for index in range(1, 9)},
+        ],
         "keep-next": [
             {"Intro1", "Intro2", "Heading", "Subtitle", "Body1", "Body2", "After"},
         ],

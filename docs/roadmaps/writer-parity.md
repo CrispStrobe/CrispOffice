@@ -450,8 +450,13 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   columns, a second trial can use the preceding row or merge-group boundary
   if the tallest column stays the same height. This matches the earlier
   break LibreOffice chooses in the tied fixture.
+- Paragraph-start page and column breaks are honored during final-page
+  balancing. A break that already opened a page is applied once, and a
+  continuation can reflow without replaying the break from its original
+  paragraph start. Three LibreOffice fixtures cover a column break within
+  a page, a page break, and a column break that opens a page.
 - Rebalancing within a carried-over row, continuations inside vertical
-  merges, footnotes, wrapped objects, and sections with manual breaks
+  merges, footnotes, wrapped objects, and inline page or column breaks
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.

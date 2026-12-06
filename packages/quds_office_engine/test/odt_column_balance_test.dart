@@ -1375,15 +1375,136 @@ void main() {
     expect(_linePositions(pages.last), isNot(_linePositions(sequential.last)));
   });
 
-  test('authored column breaks remain in place with balancing enabled', () {
+  test(
+    'balances the columns after an authored break in a three-column section',
+    () async {
+      final firstBody = _p('Body1')..properties.columnBreakBefore = true;
+      final doc = WmlDocument(
+        sections: [
+          _section(
+              [
+                _p('Intro1'),
+                _p('Intro2'),
+                firstBody,
+                for (var index = 2; index <= 8; index++) _p('Body$index'),
+              ],
+              continuous: false,
+              balance: true,
+            )
+            ..pageSize = const WmlPageSize(width: 490, height: 228)
+            ..columnCount = 3,
+          _section([_p('After')])
+            ..pageSize = const WmlPageSize(width: 490, height: 228),
+        ],
+      );
+      final reopened = await OdtDocumentReader.readBytes(
+        OdtDocumentWriter.writeBytes(doc),
+      );
+      final header = reopened.sections.first.blocks
+          .whereType<WmlParagraph>()
+          .elementAt(2);
+      expect(header.properties.columnBreakBefore, isTrue);
+      final page = WordLayoutEngine(font: null).layout(reopened).pages.single;
+      expect(page.lines.map((line) => (line.text, line.x)), [
+        ('Intro1', 30.0),
+        ('Intro2', 30.0),
+        for (var index = 1; index <= 4; index++) ('Body$index', 180.0),
+        for (var index = 5; index <= 8; index++) ('Body$index', 330.0),
+        ('After', 30.0),
+      ]);
+      expect(page.lines.last.y, 96);
+      _writeFixture('authored-column', reopened);
+    },
+  );
+
+  for (final pageBreak in [true, false]) {
+    test(
+      'balances after an authored ${pageBreak ? 'page' : 'column'} break opens the last page',
+      () async {
+        final firstBody = _p('Body1');
+        firstBody.properties
+          ..pageBreakBefore = pageBreak
+          ..columnBreakBefore = !pageBreak;
+        final doc = WmlDocument(
+          sections: [
+            _section(
+              [
+                for (var index = 1; index <= 12; index++) _p('Intro$index'),
+                firstBody,
+                for (var index = 2; index <= 8; index++) _p('Body$index'),
+              ],
+              continuous: false,
+              balance: true,
+            ),
+          ],
+        );
+        final reopened = await OdtDocumentReader.readBytes(
+          OdtDocumentWriter.writeBytes(doc),
+        );
+        final balanced = WordLayoutEngine(font: null).layout(reopened);
+        expect(balanced.pages, hasLength(2));
+        expect(
+          balanced.pages.last.lines.map(
+            (line) => (line.text, line.x, line.paragraphIndex),
+          ),
+          [
+            for (var index = 1; index <= 8; index++)
+              ('Body$index', index <= 4 ? 30.0 : 250.0, index + 11),
+          ],
+        );
+        reopened.sections.single.balanceColumns = false;
+        final sequential = WordLayoutEngine(font: null).layout(reopened);
+        expect(
+          _linePositions(balanced.pages.first),
+          _linePositions(sequential.pages.first),
+        );
+        reopened.sections.single.balanceColumns = true;
+        _writeFixture(
+          pageBreak ? 'authored-page' : 'page-opening-column',
+          reopened,
+        );
+      },
+    );
+  }
+
+  test('a continued paragraph does not replay its authored column break', () {
+    final paragraph = _p(List.generate(18, (index) => 'Line$index').join('\n'))
+      ..properties.columnBreakBefore = true;
+    final doc = WmlDocument(
+      sections: [
+        _section([paragraph], continuous: false, balance: true),
+      ],
+    );
+    final pages = WordLayoutEngine(font: null).layout(doc).pages;
+    expect(pages, hasLength(2));
+    expect(pages.first.lines.map((line) => line.x), everyElement(250));
+    expect(pages.last.lines.map((line) => (line.text, line.x)), [
+      for (var index = 10; index < 18; index++)
+        ('Line$index', index < 14 ? 30.0 : 250.0),
+    ]);
+  });
+
+  test('an authored column break takes precedence over keep with next', () {
     final heading = _p('First')..properties.keepWithNext = true;
     final manual = _p('Manual')..properties.columnBreakBefore = true;
     final doc = WmlDocument(
       sections: [
-        _section([heading, manual], continuous: false, balance: true),
+        _section(
+            [heading, manual, _p('Second'), _p('Third'), _p('Fourth')],
+            continuous: false,
+            balance: true,
+          )
+          ..pageSize = const WmlPageSize(width: 490, height: 228)
+          ..columnCount = 3,
       ],
     );
     final lines = WordLayoutEngine(font: null).layout(doc).pages.single.lines;
-    expect(lines.map((line) => line.x), [30, 250]);
+    expect(lines.map((line) => (line.text, line.x)), [
+      ('First', 30.0),
+      ('Manual', 180.0),
+      ('Second', 180.0),
+      ('Third', 330.0),
+      ('Fourth', 330.0),
+    ]);
   });
 }

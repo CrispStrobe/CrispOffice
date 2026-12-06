@@ -1118,6 +1118,9 @@ class _Flow {
   /// Resume the first paragraph on the current page if it began earlier.
   _ColumnContinuation? columnContinuation;
 
+  /// The authored column break that already opened this page.
+  WmlParagraph? openingColumnBreak;
+
   /// Resume a continued table on the current page.
   _ColumnTableContinuation? tableContinuation;
   bool trackContinuedTables = false;
@@ -1165,6 +1168,7 @@ class _Flow {
     pageIndex++;
     columnIndex = 0;
     columnContinuation = null;
+    openingColumnBreak = null;
     tableContinuation = null;
     y = headerBodyTop(pageIndex, firstInSection: false);
     columnTop = y;
@@ -2637,7 +2641,9 @@ class WordLayoutEngine {
         _hasColumnBalancing(section) &&
         _footnotesById.isEmpty &&
         !flow.currentFrames.any(_excludesWordText) &&
-        blocks.every(_canBalanceColumnBlock);
+        blocks.every(
+          (block) => _canBalanceColumnBlock(block, allowBreakBefore: true),
+        );
     flow.trackContinuedTables = canBalance;
     final startPage = flow.pageIndex;
     final startLine = flow.current.length;
@@ -2702,7 +2708,11 @@ class WordLayoutEngine {
             flow.breakPage();
             adjacentParagraph = null;
           } else if (columnBreakBefore) {
+            final previousPage = flow.pageIndex;
             flow.nextColumn();
+            if (canBalance && flow.pageIndex != previousPage) {
+              flow.openingColumnBreak = block;
+            }
             adjacentParagraph = null;
           }
           if (_hasBreak(block, WmlBreakType.page)) {
@@ -2928,8 +2938,16 @@ class WordLayoutEngine {
       !section.columnsFromPageStyle &&
       section.resolvedColumnCount > 1;
 
-  static bool _canBalanceColumnBlock(WmlBlock block) {
-    if (block is! WmlTable) return _canMeasureKeepParagraph(block);
+  static bool _canBalanceColumnBlock(
+    WmlBlock block, {
+    bool allowBreakBefore = false,
+  }) {
+    if (block is! WmlTable) {
+      return _canMeasureKeepParagraph(
+        block,
+        allowBreakBefore: allowBreakBefore,
+      );
+    }
     return block.rows.isNotEmpty &&
         block.rows.every(
           (row) =>
@@ -3050,6 +3068,16 @@ class WordLayoutEngine {
           }
           final paragraph = block as WmlParagraph;
           final props = paragraph.properties;
+          if (props.pageBreakBefore) {
+            // A page break can only open the page this trial is replacing.
+            if (index != 0) throw const _ColumnTrialOverflow();
+          } else if (props.columnBreakBefore &&
+              !(index == 0 &&
+                  (continuation != null ||
+                      identical(source.openingColumnBreak, paragraph)))) {
+            trial.nextColumn();
+            previous = null;
+          }
           if (props.keepWithNext && index > keepGroupEnd) {
             keepGroupEnd = _endOfKeepGroup(blocks, index);
             if (_advanceForKeepGroup(
@@ -3208,6 +3236,7 @@ class WordLayoutEngine {
       if (line.paragraphIndex != previous?.paragraphIndex) {
         if (!validClosingGroup() ||
             startsColumn &&
+                line.sourceParagraph?.properties.columnBreakBefore != true &&
                 previous?.sourceParagraph?.properties.keepWithNext == true) {
           return false;
         }
@@ -3228,10 +3257,14 @@ class WordLayoutEngine {
     return validClosingGroup();
   }
 
-  static bool _canMeasureKeepParagraph(WmlBlock block) =>
+  static bool _canMeasureKeepParagraph(
+    WmlBlock block, {
+    bool allowBreakBefore = false,
+  }) =>
       block is WmlParagraph &&
-      !block.properties.pageBreakBefore &&
-      !block.properties.columnBreakBefore &&
+      (allowBreakBefore ||
+          (!block.properties.pageBreakBefore &&
+              !block.properties.columnBreakBefore)) &&
       block.properties.dropCapLines == 0 &&
       !_hasBreak(block, WmlBreakType.page) &&
       !_hasBreak(block, WmlBreakType.column) &&
