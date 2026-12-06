@@ -1,5 +1,21 @@
 part of 'word_layout.dart';
 
+/// Side-wrap exclusions and occupied height for one cell slice.
+class _CellPictureFlow {
+  List<LaidOutBox> pictures = const [];
+  double bottom = double.negativeInfinity;
+
+  void add(LaidOutBox box, double below) {
+    if (pictures.isEmpty) pictures = [];
+    pictures.add(box);
+    bottom = math.max(bottom, box.y + box.height + below);
+  }
+
+  _CellPictureFlow copy() => _CellPictureFlow()
+    ..pictures = pictures.isEmpty ? const [] : [...pictures]
+    ..bottom = bottom;
+}
+
 // Table cells and textboxes share a nonbreaking child layout. Measurement calls
 // this same dispatcher with scratch buffers, so rich block height and visible
 // placement cannot diverge. An anchored frame has children but consumes no flow
@@ -18,11 +34,15 @@ part of 'word_layout.dart';
   required double maxWidth,
   bool wrapText = true,
   bool fitText = false,
+  _CellPictureFlow? cellPictures,
 }) {
   if (owner._containedTableDepth > 64 || owner._containedMeasureDepth > 128) {
     throw const FormatException(
       'Word contained-block nesting exceeds the safe limit',
     );
+  }
+  if (block is! WmlParagraph && block is! WmlContentControlBlock) {
+    y = math.max(y, cellPictures?.bottom ?? y);
   }
   var cursor = y;
   var nextParagraph = paragraphIndex;
@@ -38,6 +58,7 @@ part of 'word_layout.dart';
           y,
           originX,
           maxWidth,
+          wrapText && !fitText ? cellPictures : null,
         );
       }
       cursor = owner
@@ -55,6 +76,7 @@ part of 'word_layout.dart';
             allowBreak: false,
             wrapText: wrapText,
             fitText: fitText,
+            cellWrapBoxes: wrapText && !fitText ? cellPictures?.pictures : null,
           )
           .y;
       nextParagraph++;
@@ -179,6 +201,8 @@ part of 'word_layout.dart';
           nextParagraph,
           originX: originX,
           maxWidth: maxWidth,
+          wrapText: wrapText,
+          cellPictures: cellPictures,
         );
         cursor = result.y;
         nextParagraph = result.nextParagraphIndex;
@@ -198,6 +222,7 @@ double _placeCellParagraphPictures(
   double y,
   double x,
   double width,
+  _CellPictureFlow? cellPictures,
 ) {
   final before = paragraph.properties.spacingBefore;
   final anchorY = y + before;
@@ -223,17 +248,20 @@ double _placeCellParagraphPictures(
         .toDouble();
     final boxHeight = math.min(picture.height, budget - offset - below);
     final boxX = x + math.min(picture.offsetX, width - boxWidth);
-    frames.add(
-      owner._visualBox(
-        picture,
-        boxX,
-        boxY,
-        boxWidth,
-        boxHeight,
-        paragraphAnchor: true,
-      )..paragraphIndex = paragraphIndex,
-    );
-    textY = math.max(textY ?? anchorY, boxY + boxHeight + below);
+    final box = owner._visualBox(
+      picture,
+      boxX,
+      boxY,
+      boxWidth,
+      boxHeight,
+      paragraphAnchor: true,
+    )..paragraphIndex = paragraphIndex;
+    frames.add(box);
+    if (cellPictures != null && _wrapsPicture(picture)) {
+      cellPictures.add(box, below);
+    } else {
+      textY = math.max(textY ?? anchorY, boxY + boxHeight + below);
+    }
   }
   return textY == null ? y : textY - before;
 }

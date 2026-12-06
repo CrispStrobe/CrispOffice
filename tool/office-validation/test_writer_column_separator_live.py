@@ -686,6 +686,50 @@ def verify_cell_pictures(args, work):
     print("Both readers paint the cell pictures within 1 pt and match text within 0.2 pt.", flush=True)
 
 
+def verify_cell_side_wrap(args, work):
+    for wrap in ("square", "tight", "through"):
+        stem = f"{args.prefix}-{wrap}"
+        source = Path(f"{stem}.odt").resolve(strict=True)
+        for suffix in ("odt", "docx"):
+            folder = work / suffix
+            folder.mkdir(exist_ok=True)
+            convert(args.soffice, folder, source.with_suffix(f".{suffix}"))
+        positions = {}
+        for label, pdf in (
+            ("crisp", Path(f"{stem}-crisp.pdf")),
+            ("odt", work / "odt" / f"{source.stem}.pdf"),
+            ("docx", work / "docx" / f"{source.stem}.pdf"),
+        ):
+            markup = subprocess.check_output(
+                [args.pdftotext, "-bbox", str(pdf), "-"], timeout=60
+            )
+            page, = ElementTree.fromstring(markup).findall(".//{*}page")
+            positions[label] = {
+                word.text: (float(word.attrib["xMin"]), float(word.attrib["yMin"]))
+                for word in page.findall(".//{*}word")
+            }
+            assert positions[label].keys() == {"Owner", "Beside", "Below", "Neighbor"}, pdf
+            rasters = subprocess.check_output(
+                [args.pdfimages, "-list", str(pdf)], text=True, timeout=60
+            )
+            images = [row for line in rasters.splitlines()[2:]
+                      if (row := line.split()) and row[2] == "image"]
+            assert len(images) == 1 and images[0][0] == "1", pdf
+        crisp = positions["crisp"]
+        for label in ("odt", "docx"):
+            native = positions[label]
+            for word, (x, y) in crisp.items():
+                ref_x, ref_y = native[word]
+                assert abs(y - ref_y) <= 0.6, (label, wrap, word, y, ref_y)
+                if label == "odt" and wrap == "square" and word == "Below":
+                    # Writer's ODT conversion can quantize the picture bottom
+                    # past this exact boundary. That line can still wrap.
+                    assert min(abs(x - ref_x), abs(native["Beside"][0] - ref_x)) <= 0.2
+                else:
+                    assert abs(x - ref_x) <= 0.2, (label, wrap, word, x, ref_x)
+        print(f"Matched {wrap} cell text and verified the exported picture.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", default="soffice")
@@ -698,6 +742,7 @@ def main():
     mode.add_argument("--unequal-columns", action="store_true", help="check explicit ODT and DOCX widths")
     mode.add_argument("--widow-control", action="store_true", help="check paragraph breaks with widow control")
     mode.add_argument("--section-balance", action="store_true", help="check balanced and sequential ODT sections")
+    mode.add_argument("--cell-side-wrap", action="store_true", help="check the Square, Tight and Through cells")
     mode.add_argument("--cell-pictures", action="store_true", help="check the pictures anchored inside table cells")
     mode.add_argument("--nested-lists", action="store_true", help="check the repeatedly saved nested numbered lists")
     mode.add_argument("--list-pictures", action="store_true", help="check pictures inside numbered and bulleted lists")
@@ -707,6 +752,9 @@ def main():
     crisp = Path(f"{args.prefix}-crisp.pdf")
     with tempfile.TemporaryDirectory(prefix="crisp-writer-column-rule-live-") as directory:
         work = Path(directory)
+        if args.cell_side_wrap:
+            verify_cell_side_wrap(args, work)
+            return
         if args.cell_pictures:
             verify_cell_pictures(args, work)
             return

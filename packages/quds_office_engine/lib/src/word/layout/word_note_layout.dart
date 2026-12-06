@@ -39,7 +39,10 @@ class _NoteStory {
     for (final box in frames)
       if (box.isParagraphAnchoredPicture && box.paragraphIndex != null)
         if (_openingLines[box.paragraphIndex] case final line?)
-          (top: box.y, bottom: line.y + line.height),
+          (
+            top: math.min(box.y, line.y),
+            bottom: math.max(box.y + box.height, line.y + line.height),
+          ),
   ];
 
   late final Map<int, LaidOutLine> _openingLines = {

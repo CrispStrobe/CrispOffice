@@ -9618,12 +9618,7 @@ class WordEditorController extends OfficeController {
         ((inBodyParagraph &&
                 inlineHost.paragraph.text.length >
                     inlineHost.run.text.length) ||
-            (inCell &&
-                wrap == PictureWrap.topAndBottom &&
-                picture.visual.offsetX.isFinite &&
-                picture.visual.offsetX >= 0 &&
-                picture.visual.offsetY.isFinite &&
-                picture.visual.offsetY >= 0));
+            (inCell && picture.visual.canAnchorInTableCellWith(wrap)));
     if (inlineHost != null &&
         (canShareAnchor ||
             (sharedAnchor && (!inCell || wrap == PictureWrap.inline)))) {

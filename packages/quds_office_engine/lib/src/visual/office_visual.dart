@@ -2042,13 +2042,19 @@ class OfficeVisual {
   bool get isPicture => kind == OfficeVisualKind.picture;
 
   /// Whether this floating picture can be placed within its anchor's cell.
-  bool get canAnchorInTableCell =>
+  bool get canAnchorInTableCell => canAnchorInTableCellWith(picture.wrap);
+
+  /// Whether changing the wrap can keep this picture in its cell paragraph.
+  bool canAnchorInTableCellWith(PictureWrap wrap) =>
       isPicture &&
-      picture.wrap == PictureWrap.topAndBottom &&
-      offsetX.isFinite &&
-      offsetX >= 0 &&
-      offsetY.isFinite &&
-      offsetY >= 0;
+      switch (wrap) {
+        PictureWrap.square ||
+        PictureWrap.tight ||
+        PictureWrap.through ||
+        PictureWrap.topAndBottom =>
+          offsetX.isFinite && offsetX >= 0 && offsetY.isFinite && offsetY >= 0,
+        _ => false,
+      };
 
   /// copy API.
   OfficeVisual copy() => OfficeVisual(
