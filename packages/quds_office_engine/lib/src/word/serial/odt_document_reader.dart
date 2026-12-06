@@ -841,7 +841,11 @@ final class _OdtReader {
         final floating =
             _attr(node, 'anchor-type', odfTextNamespace) == 'paragraph';
         if (floating && !allowParagraphPictures) _unsupported(node);
-        final visual = images.read(node, floating: floating);
+        final visual = images.read(
+          node,
+          floating: floating,
+          inTableCell: inTable,
+        );
         _recordImagePaths(node);
         if (floating) {
           if (inTable && !visual.canAnchorInTableCell) _unsupported(node);

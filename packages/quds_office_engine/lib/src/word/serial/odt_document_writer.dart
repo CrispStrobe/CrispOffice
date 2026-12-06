@@ -2214,6 +2214,7 @@ abstract final class OdtDocumentWriter {
     final style = layout.floatingPictureStyle(
       visual.picture,
       contour: contour != null,
+      inTableCell: layout.inTableCell,
     );
     return style == null ? null : (style: style, contour: contour);
   }
@@ -4080,7 +4081,11 @@ class _OdtLayout {
   final _floatingPictureStyles = <String, String>{};
   bool _hasPictureContours = false;
 
-  String? floatingPictureStyle(PictureAdjust picture, {required bool contour}) {
+  String? floatingPictureStyle(
+    PictureAdjust picture, {
+    required bool contour,
+    required bool inTableCell,
+  }) {
     final wrap = switch (picture.wrap) {
       PictureWrap.square ||
       PictureWrap.tight ||
@@ -4101,6 +4106,15 @@ class _OdtLayout {
       'style:vertical-pos="from-top" style:vertical-rel="$relation" '
       'style:wrap="$wrap" draw:fill="none"',
     );
+    if (inTableCell) {
+      properties.write(' style:flow-with-text="true"');
+      if (picture.wrapOnlyFirstParagraph &&
+          (picture.wrap == PictureWrap.square ||
+              picture.wrap == PictureWrap.tight ||
+              picture.wrap == PictureWrap.through)) {
+        properties.write(' style:number-wrapped-paragraphs="1"');
+      }
+    }
     if (contour) {
       final mode = picture.wrap == PictureWrap.through ? 'full' : 'outside';
       properties.write(

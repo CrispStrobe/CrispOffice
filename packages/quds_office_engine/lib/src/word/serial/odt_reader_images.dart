@@ -142,7 +142,11 @@ final class OdtReaderImages {
     return content(link) && frames > 0;
   }
 
-  OfficeVisual read(XmlElement frame, {bool floating = false}) {
+  OfficeVisual read(
+    XmlElement frame, {
+    bool floating = false,
+    bool inTableCell = false,
+  }) {
     _attributes(frame, {
       odfTextNamespace: {'anchor-type'},
       _draw: {
@@ -165,6 +169,7 @@ final class OdtReaderImages {
     final adjustment = _graphicStyle(
       frame.getAttribute('style-name', namespaceUri: _draw),
       floating: floating,
+      inTableCell: inTableCell,
     );
     final width = _dimension(frame.getAttribute('width', namespaceUri: _svg));
     final height = _dimension(frame.getAttribute('height', namespaceUri: _svg));
@@ -273,6 +278,7 @@ final class OdtReaderImages {
       visual.picture
         ..wrap = adjustment.wrap
         ..wrapSide = adjustment.wrapSide
+        ..wrapOnlyFirstParagraph = adjustment.wrapOnlyFirstParagraph
         ..wrapOutline = outline
         ..wrapDistT = adjustment.wrapDistT
         ..wrapDistB = adjustment.wrapDistB
@@ -282,7 +288,11 @@ final class OdtReaderImages {
     return visual;
   }
 
-  PictureAdjust? _graphicStyle(String? name, {required bool floating}) {
+  PictureAdjust? _graphicStyle(
+    String? name, {
+    required bool floating,
+    required bool inTableCell,
+  }) {
     final values = <String, String>{};
     for (final definition in styles.styleChain('graphic', name)) {
       for (final properties in definition.childElements) {
@@ -455,8 +465,23 @@ final class OdtReaderImages {
         zeroLength(_fo, 'margin-$side');
       }
     }
-    oneOf(_style, 'number-wrapped-paragraphs', {'no-limit'});
-    oneOf(_style, 'flow-with-text', {'false'});
+    final cellFloat = floating && inTableCell;
+    final paragraphLimit = take(_style, 'number-wrapped-paragraphs');
+    if (paragraphLimit == '1' &&
+        cellFloat &&
+        adjustment != null &&
+        (adjustment.wrap == PictureWrap.square ||
+            adjustment.wrap == PictureWrap.tight ||
+            adjustment.wrap == PictureWrap.through)) {
+      adjustment.wrapOnlyFirstParagraph = true;
+    } else if (paragraphLimit != null && paragraphLimit != 'no-limit') {
+      _unsupported();
+    }
+    oneOf(_style, 'flow-with-text', {
+      'false',
+      '0',
+      if (cellFloat) ...{'true', '1'},
+    });
     oneOf(_fo, 'wrap-option', {'no-wrap'});
 
     oneOf(_style, 'mirror', {'none'});
