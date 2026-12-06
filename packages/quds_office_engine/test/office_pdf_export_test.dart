@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -184,6 +185,84 @@ void main() {
       contains('First band'),
     );
     expect(_inflated(OfficePrint.workbook(book)).join(), contains('/Im1 Do'));
+  });
+
+  test('XLSX print uses supported SVG artwork and retains its PNG preview', () {
+    final sheet = SmlWorksheet(name: 'Cover', sheetId: 1)
+      ..pageSetup = SmlPageSetup()
+      ..drawings.add(
+        SmlDrawing(
+          col: 0,
+          row: 0,
+          visual: OfficeVisual(
+            kind: OfficeVisualKind.picture,
+            width: 100,
+            height: 100,
+            imageBytes: PngBytes.studioCard(width: 8, height: 8),
+          ),
+        ),
+      );
+    final source = SheetSerializer().write(SmlWorkbook(sheets: [sheet]));
+    const drawingUri = '/xl/drawings/sheet1_drawing.xml';
+    const imageUri = '/xl/media/alternate.svg';
+    final drawingPart = source.getPart(drawingUri)!;
+    final markup = drawingPart.readText();
+    final blip = RegExp(r'<a:blip[^>]+/>').firstMatch(markup)!.group(0)!;
+    drawingPart.writeText(
+      markup.replaceFirst(
+        blip,
+        '${blip.substring(0, blip.length - 2)}>'
+        '<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">'
+        '<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>'
+        '</a:ext></a:extLst></a:blip>',
+      ),
+    );
+    source
+        .relationshipsFor(drawingUri)
+        .add(
+          type: RelationshipTypes.image,
+          target: '../media/alternate.svg',
+          id: 'rIdSvg',
+        );
+    const svg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="5" y1="10" x2="95" y2="90">
+      <stop offset="0" stop-color="#FF0000"/>
+      <stop offset="0.5" stop-color="#00FF00"/>
+      <stop offset="1" stop-color="#0000FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="100" height="100" fill="url(#a)"/>
+  <path d="M 0 0 C 0 0 10 5 10 10 L 0 10 Z" fill="#404040"/>
+  <g opacity="0.15"><rect x="20" y="20" width="5" height="5" fill="#FFFFFF"/></g>
+</svg>''';
+    final alternate = source.createPart(
+      imageUri,
+      'image/svg+xml',
+      utf8.encode(svg),
+    );
+    final workbook = SheetDeserializer().read(source);
+    final bytes = OfficePrint.workbook(workbook);
+    final contents = _inflated(bytes).join();
+    expect(contents, contains('/Sh1 sh'));
+    expect(contents, contains('0 0 10 5 10 10 c'));
+    expect(contents, contains('/GS150 gs'));
+    final marks = PdfFile.open(bytes).displayList(0).ops;
+    expect(marks.whereType<PdfDrawImage>(), isEmpty);
+    expect(
+      marks.whereType<PdfFillPath>().any((mark) => mark.color == 0xFFFF0000),
+      isTrue,
+    );
+    final reopened = SheetSerializer().write(workbook);
+    expect(reopened.getPart(imageUri)?.readText(), svg);
+
+    alternate.writeText(svg.replaceFirst('</svg>', '<foreignObject/></svg>'));
+    final fallback = OfficePrint.workbook(SheetDeserializer().read(source));
+    expect(_inflated(fallback).join(), contains('/Im1 Do'));
+    alternate.writeText(svg.replaceFirst('</svg>', '</bad>'));
+    final malformed = OfficePrint.workbook(SheetDeserializer().read(source));
+    expect(_inflated(malformed).join(), contains('/Im1 Do'));
   });
 
   for (final bool cropped in <bool>[false, true]) {
@@ -11819,7 +11898,9 @@ void main() {
       expect(rowOffsets(), [closeTo(14, 0.001), closeTo(41, 0.001)]);
     }
     sheet.setRowHeight(1, SmlWorksheet.rowHeightFromExcel(19));
-    expect(rowOffsets(), [closeTo(14, 0.001), closeTo(32, 0.001)]);
+    // The marker inside the fixed row snaps to a whole-point baseline.
+    // The two outer markers still span 14 + 19 + 13 points.
+    expect(rowOffsets().reduce((a, b) => a + b), closeTo(46, 0.001));
   });
 
   test('Legacy worksheet page bands use native serif text and origins', () {
@@ -11884,6 +11965,11 @@ void main() {
     final x = glyphs.firstWhere((g) => g.text == 'X');
     final i = glyphs.singleWhere((g) => g.text == 'i');
     expect(i.y - x.y, closeTo(13, 0.001));
+
+    sheet.setRowHeight(1, SmlWorksheet.rowHeightFromExcel(29));
+    final fixed = _inflated(OfficePrint.workbook(book, fonts: fonts)).join();
+    expect(fixed, contains('51 70 428 28 re\nW n'));
+    expect(fixed, contains('1 0 0 -1 53 80 Tm'));
   });
 
   test('Legacy worksheet Arial keeps native advances for Latin Extended A', () {

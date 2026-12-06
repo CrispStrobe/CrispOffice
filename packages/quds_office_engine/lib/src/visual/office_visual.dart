@@ -2236,6 +2236,7 @@ class SmlDrawing {
     this.importedEndMarker,
     this.twoCellEditAs,
     this.importedOneCellPicture = false,
+    this.importedSvgPicture,
   }) : _importedGeometry = importedEndMarker == null
            ? null
            : (col, row, offsetX, offsetY, visual.width, visual.height);
@@ -2256,6 +2257,9 @@ class SmlDrawing {
 
   /// The picture was authored with a native one-cell marker and extent.
   final bool importedOneCellPicture;
+
+  /// Alternate SVG artwork and the compatibility preview it belongs to.
+  final ({Uint8List artwork, Uint8List preview})? importedSvgPicture;
 
   /// visual API.
   OfficeVisual visual;

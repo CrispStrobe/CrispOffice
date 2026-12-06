@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../builders/office_markup.dart';
 import '../visual/office_visual.dart';
+import 'office_pdf_svg.dart';
 import 'pdf_canvas.dart';
 import 'pdf_document.dart';
 import 'pdf_image.dart';
@@ -44,6 +45,7 @@ abstract final class OfficePdfVisuals {
     String? axisLocale,
     ({double x, double y})? worksheetPageOrigin,
     bool interpolatePictureAlpha = false,
+    Uint8List? alternateSvg,
   }) {
     switch (visual.kind) {
       case OfficeVisualKind.picture:
@@ -58,6 +60,7 @@ abstract final class OfficePdfVisuals {
           drawText,
           nextImageName,
           interpolatePictureAlpha,
+          alternateSvg,
         );
       case OfficeVisualKind.chartColumn:
         _column(canvas, x, y, width, height, visual, drawText);
@@ -213,7 +216,29 @@ abstract final class OfficePdfVisuals {
     void Function(String, double, double, double, String) drawText,
     String Function()? nextImageName,
     bool interpolateAlpha,
+    Uint8List? alternateSvg,
   ) {
+    final adj = visual.picture;
+    if (alternateSvg != null &&
+        adj.cropLeft == 0 &&
+        adj.cropTop == 0 &&
+        adj.cropRight == 0 &&
+        adj.cropBottom == 0 &&
+        adj.rotationDeg == 0 &&
+        adj.brightness == 0 &&
+        adj.contrast == 1 &&
+        adj.transparency == 0 &&
+        adj.borderWidth == 0 &&
+        !adj.flipH &&
+        !adj.flipV &&
+        !adj.shadow &&
+        adj.outerShadow == null) {
+      final svg = OfficePdfSvg.tryParse(alternateSvg);
+      if (svg != null) {
+        svg.paint(canvas, x, y, w, h);
+        return;
+      }
+    }
     final Uint8List? bytes = visual.imageBytes;
     if (bytes == null) {
       canvas.fillRect(x, y, w, h, 'F3F6FB');
@@ -252,7 +277,6 @@ abstract final class OfficePdfVisuals {
         interpolate: interpolateAlpha && raster.alpha != null,
       ),
     );
-    final PictureAdjust adj = visual.picture;
     if (adj.shadow) {
       canvas.save();
       canvas.setFillColor('B0B0B0');

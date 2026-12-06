@@ -7909,6 +7909,10 @@ abstract final class OfficePdfExport {
                       rich.isEmpty &&
                       merge == null &&
                       shown.number == null;
+                  final legacyFixedArialWrap =
+                      legacyArialWrap &&
+                      sheet.rowHeights.containsKey(r) &&
+                      !sheet.hasImportedAutomaticRowHeight(r);
                   final centeredFractionalCalibriWrap =
                       fractionalCalibriPrintCache &&
                       sheet.hasImportedAutomaticRowHeight(r) &&
@@ -7940,7 +7944,17 @@ abstract final class OfficePdfExport {
                       merge == null &&
                       spanH < 2 * lineAdvance;
                   final compactInkLeft = math.max(printedLeft, x);
-                  if (boundedCalibriBottom) {
+                  if (legacyFixedArialWrap) {
+                    // Fixed rows clip a partially visible final line at the
+                    // whole-point edge of the printer's row box.
+                    final clipTop = (y + cellInset).floorToDouble();
+                    sink.canvas.clipRect(
+                      x,
+                      clipTop,
+                      cellRight - x,
+                      (y + spanH).floorToDouble() - clipTop,
+                    );
+                  } else if (boundedCalibriBottom) {
                     sink.canvas.clipRect(
                       cellLeft,
                       (y + cellInset).floorToDouble(),
@@ -8236,6 +8250,8 @@ abstract final class OfficePdfExport {
                         ? y + 11 * scale
                         : inheritedLargeArialWrap
                         ? y + 13 * scale
+                        : legacyFixedArialWrap
+                        ? y.floorToDouble() + 11
                         : fittedWrappedBaseline
                         ? y + size
                         : null,
@@ -8572,6 +8588,12 @@ abstract final class OfficePdfExport {
               drawChartText: sink.drawChartText,
               nextImageName: sink.nextImageName,
               interpolatePictureAlpha: authoredRows,
+              alternateSvg: switch (drawing.importedSvgPicture) {
+                final source?
+                    when identical(source.preview, drawing.visual.imageBytes) =>
+                  source.artwork,
+                _ => null,
+              },
               axisLocale: book.formulaLocale,
               worksheetPageOrigin: nativeLineOrigin ? (x: x, y: y) : null,
             );
@@ -12475,6 +12497,7 @@ class _PageSink {
         images: List<PdfEmbeddedImage>.from(images),
         links: List<PdfLinkAnnot>.from(links),
         extGStates: canvas.alphaStates,
+        axialGradients: canvas.axialGradients,
       ),
     );
   }
