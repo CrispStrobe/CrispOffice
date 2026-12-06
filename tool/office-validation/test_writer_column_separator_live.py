@@ -206,6 +206,13 @@ def verify_section_balance(args, work):
         "leading-inline-column": [
             {"Intro1", "Intro2", "After", *(f"Body{index}" for index in range(1, 9))},
         ],
+        "middle-inline-column": [
+            {"Intro", "After", *(f"Body{index}" for index in range(1, 9))},
+        ],
+        "repeated-inline-column": [
+            {"Left"},
+            {"Right", *(f"Body{index}" for index in range(1, 8))},
+        ],
         "authored-page": [
             {f"Intro{index}" for index in range(1, 13)},
             {f"Body{index}" for index in range(1, 9)},

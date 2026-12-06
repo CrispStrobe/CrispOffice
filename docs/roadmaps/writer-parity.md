@@ -455,16 +455,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   continuation can reflow without replaying the break from its original
   paragraph start. Three LibreOffice fixtures cover a column break within
   a page, a page break, and a column break that opens a page.
-- Final-page balancing also honors a single leading inline column break
-  and inline page breaks carried by the source paragraph. Continuations
-  retain their UTF-16 offsets, styles and paragraph identity. When the
-  source moves a trailing paragraph mark across a page break, the mark
-  remains available for caret placement. The leading column break
-  survives ODT reopen and matches LibreOffice in the live comparison.
-- Rebalancing within a carried-over row, continuations inside vertical
-  merges, footnotes, wrapped objects, and middle, trailing or repeated
-  inline column breaks remain open. Hard inline page-break exchange
-  through ODT remains open.
+- Final-page balancing honors inline page and column breaks carried by
+  the source paragraph. Continuations retain their UTF-16 offsets, styles
+  and paragraph identity. Consecutive and trailing column breaks leave
+  editable blank fragments. When a trailing page break moves the
+  paragraph mark, the mark remains available for caret placement.
+  Leading, middle, repeated and trailing column breaks retain their
+  layout after ODT reopen. Live LibreOffice fixtures compare page and
+  column placement and the coordinates of the surrounding text.
+- Balancing carried-over row fragments, continuations inside vertical
+  merges, footnotes and wrapped objects remains open. Hard inline
+  page-break exchange through ODT remains open.
   ODT preserves the balancing preference. DOCX exchange of that
   preference remains open.
   [ODF 1.3 section properties](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#element-style_section-properties)

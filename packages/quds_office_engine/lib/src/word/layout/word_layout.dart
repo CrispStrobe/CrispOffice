@@ -1044,7 +1044,8 @@ class _BodyParagraphLines {
   }
 }
 
-typedef _ColumnContinuation = ({int line, int offset});
+typedef _InlineFlowBreak = ({int offset, WmlBreakType type});
+typedef _ColumnContinuation = ({int line, int offset, int nextBreak});
 typedef _ColumnRowFragment = ({
   double bottom,
   List<LaidOutLine> lines,
@@ -1078,6 +1079,7 @@ class _Flow {
     this.trialTableRowHeights,
     this.forcedTableBreakRow,
   }) : trialColumnStarts = columnLimit == null ? null : <int>{},
+       trialAuthoredColumnStarts = columnLimit == null ? null : <int>{},
        pageIndex = pages.length,
        y = section.margins.top,
        columnTop = section.margins.top;
@@ -1110,6 +1112,7 @@ class _Flow {
   /// A balancing trial may use less than the available page height.
   final double? columnLimit;
   final Set<int>? trialColumnStarts;
+  final Set<int>? trialAuthoredColumnStarts;
   final Map<WmlTable, Map<int, double>>? trialTableRowHeights;
   final int? forcedTableBreakRow;
   int? earlierTableBreakRow;
@@ -1179,10 +1182,11 @@ class _Flow {
   }
 
   /// nextColumn API.
-  void nextColumn() {
+  void nextColumn({bool authored = false}) {
     if (columnIndex + 1 < section.resolvedColumnCount) {
       columnIndex++;
       trialColumnStarts?.add(current.length);
+      if (authored) trialAuthoredColumnStarts?.add(current.length);
       y = columnTop;
     } else {
       flushPage();
@@ -2711,7 +2715,7 @@ class WordLayoutEngine {
             adjacentParagraph = null;
           } else if (columnBreakBefore) {
             final previousPage = flow.pageIndex;
-            flow.nextColumn();
+            flow.nextColumn(authored: true);
             if (canBalance && flow.pageIndex != previousPage) {
               flow.openingAuthoredBreak = block;
             }
@@ -3084,7 +3088,7 @@ class WordLayoutEngine {
                   (continuation != null ||
                       movedParagraphMark ||
                       identical(source.openingAuthoredBreak, paragraph)))) {
-            trial.nextColumn();
+            trial.nextColumn(authored: true);
             previous = null;
           }
           if (props.keepWithNext && index > keepGroupEnd) {
@@ -3139,6 +3143,7 @@ class WordLayoutEngine {
           !_keepsColumnParagraphGroups(
             trial.current,
             trial.trialColumnStarts!,
+            trial.trialAuthoredColumnStarts!,
           )) {
         return null;
       }
@@ -3234,6 +3239,7 @@ class WordLayoutEngine {
   static bool _keepsColumnParagraphGroups(
     List<LaidOutLine> lines,
     Set<int> columnStarts,
+    Set<int> authoredStarts,
   ) {
     LaidOutLine? previous;
     var linesInColumn = 0;
@@ -3244,11 +3250,12 @@ class WordLayoutEngine {
         previous?.sourceParagraph?.properties.widowControl == false;
     for (final (index, line) in lines.indexed) {
       final startsColumn = columnStarts.contains(index);
-      if (line.paragraphIndex != previous?.paragraphIndex) {
+      final authored = authoredStarts.contains(index);
+      if (authored || line.paragraphIndex != previous?.paragraphIndex) {
         if (!validClosingGroup() ||
             startsColumn &&
-                previous?.sourceParagraph?.properties.keepWithNext == true &&
-                !_hasColumnBreakBefore(line.sourceParagraph)) {
+                !authored &&
+                previous?.sourceParagraph?.properties.keepWithNext == true) {
           return false;
         }
         linesInColumn = 0;
@@ -3278,8 +3285,7 @@ class WordLayoutEngine {
               !block.properties.columnBreakBefore)) &&
       block.properties.dropCapLines == 0 &&
       (allowAuthoredBreaks || !_hasBreak(block, WmlBreakType.page)) &&
-      (!_hasBreak(block, WmlBreakType.column) ||
-          allowAuthoredBreaks && _hasSingleLeadingColumnBreak(block)) &&
+      (allowAuthoredBreaks || !_hasBreak(block, WmlBreakType.column)) &&
       !block.inlines.whereType<WmlRun>().any(
         (run) => run.noteRefId != null || run.inlineVisual != null,
       );
@@ -3386,28 +3392,18 @@ class WordLayoutEngine {
     return height;
   }
 
-  static bool _hasColumnBreakBefore(WmlParagraph? paragraph) =>
-      paragraph != null &&
-      (paragraph.properties.columnBreakBefore ||
-          _hasBreak(paragraph, WmlBreakType.column));
+  static bool _hasColumnBreakBefore(WmlParagraph paragraph) =>
+      paragraph.properties.columnBreakBefore ||
+      _hasLeadingInlineColumnBreak(paragraph);
 
-  static bool _hasSingleLeadingColumnBreak(WmlParagraph paragraph) {
-    var hasText = false;
-    var hasColumnBreak = false;
+  static bool _hasLeadingInlineColumnBreak(WmlParagraph paragraph) {
     for (final inline in paragraph.inlines) {
-      if (inline is WmlBreak) {
-        if (inline.type == WmlBreakType.column) {
-          if (hasText || hasColumnBreak) return false;
-          hasColumnBreak = true;
-        } else {
-          hasText = true;
-        }
-      } else if (inline is WmlRun &&
-          (inline.text.isNotEmpty || inline.isAtomic)) {
-        hasText = true;
+      if (inline is WmlBreak) return inline.type == WmlBreakType.column;
+      if (inline is WmlRun && (inline.text.isNotEmpty || inline.isAtomic)) {
+        return false;
       }
     }
-    return hasColumnBreak;
+    return false;
   }
 
   static bool _hasBreak(WmlParagraph paragraph, WmlBreakType type) {
@@ -3688,11 +3684,15 @@ class WordLayoutEngine {
     }
 
     // Empty paragraphs are a full blank line in Word. A tab is content.
+    // Several flow breaks can give a textless paragraph multiple fragments.
     if (movedParagraphMark ||
         (text.isEmpty &&
             listLabel == null &&
             !paragraph.properties.pageNumberField &&
-            paragraph.properties.noteId == null)) {
+            paragraph.properties.noteId == null &&
+            !(allowBreak &&
+                flow != null &&
+                paragraph.inlines.whereType<WmlBreak>().take(2).length > 1))) {
       if (onIntrinsicWidth != null) {
         onIntrinsicWidth(0);
         return (y: y, pageIndex: pageIndex);
@@ -3758,16 +3758,18 @@ class WordLayoutEngine {
     Map<int, OfficeVisual>? pictures;
     Map<int, ({String text, int end, double scale, bool note})>? labels;
     var hasCapitalizedRuns = false;
-    List<int>? inlinePageBreaks;
+    List<_InlineFlowBreak>? inlineFlowBreaks;
     {
       var offset = 0;
       for (final WmlInline inline in paragraph.inlines) {
-        if (inline is WmlBreak &&
-            allowBreak &&
-            flow != null &&
-            inline.type == WmlBreakType.page &&
-            inlinePageBreaks?.lastOrNull != offset) {
-          (inlinePageBreaks ??= []).add(offset);
+        if (inline is WmlBreak && allowBreak && flow != null) {
+          final type = inline.type;
+          final last = inlineFlowBreaks?.lastOrNull;
+          if (type == WmlBreakType.column ||
+              type == WmlBreakType.page &&
+                  last != (offset: offset, type: type)) {
+            (inlineFlowBreaks ??= []).add((offset: offset, type: type));
+          }
         }
         if (inline is! WmlRun) continue;
         final WmlVisual? picture = inline.inlineVisual;
@@ -3788,33 +3790,42 @@ class WordLayoutEngine {
         offset += inline.text.length;
       }
     }
-    final pageBreaks = inlinePageBreaks ?? const <int>[];
-    final trailingPageBreak = pageBreaks.lastOrNull == text.length;
+    final flowBreaks = inlineFlowBreaks ?? const <_InlineFlowBreak>[];
+    final trailingPageBreak =
+        flowBreaks.lastOrNull == (offset: text.length, type: WmlBreakType.page);
     final movesMark =
         trailingPageBreak &&
         _layoutDoc?.sourceSplitPageBreakAndParagraphMark == true;
-    var nextPageBreak = 0;
-    var fragmentStart = 0;
-    if (inlinePageBreakAlreadyApplied) {
-      // Resume within the same shaped fragment as the sequential layout.
-      final offset = columnContinuation?.offset ?? 0;
-      while (nextPageBreak < pageBreaks.length &&
-          pageBreaks[nextPageBreak] <= offset) {
-        fragmentStart = pageBreaks[nextPageBreak++];
-      }
-    } else if (pageBreaks.firstOrNull == 0) {
+    final breakCount = flowBreaks.length - (trailingPageBreak ? 1 : 0);
+    // Outer paragraph flow handles its first leading column break, including
+    // precedence when both paragraph-start page and column breaks are set.
+    final firstBreak =
+        flowBreaks.firstOrNull == (offset: 0, type: WmlBreakType.column) &&
+            _hasLeadingInlineColumnBreak(paragraph)
+        ? 1
+        : 0;
+    final startsAfterPageBreak =
+        firstBreak < breakCount &&
+        flowBreaks[firstBreak] == (offset: 0, type: WmlBreakType.page);
+    final firstTextBreak = firstBreak + (startsAfterPageBreak ? 1 : 0);
+    if (startsAfterPageBreak &&
+        columnContinuation == null &&
+        !inlinePageBreakAlreadyApplied) {
       flow!.flushPage();
       if (_hasColumnBalancing(section)) flow.openingAuthoredBreak = paragraph;
       updateColumnWidth();
-      nextPageBreak++;
       y = flow.y;
       pageIndex = flow.pageIndex;
       originX = flow.originX;
     }
-    var fragmentEnd = nextPageBreak < pageBreaks.length
-        ? pageBreaks[nextPageBreak]
+    var nextFlowBreak = columnContinuation?.nextBreak ?? firstTextBreak;
+    var fragmentStart = nextFlowBreak == 0
+        ? 0
+        : flowBreaks[nextFlowBreak - 1].offset;
+    var fragmentEnd = nextFlowBreak < breakCount
+        ? flowBreaks[nextFlowBreak].offset
         : text.length;
-    final splitsAcrossPages = fragmentEnd < text.length || fragmentStart > 0;
+    final splitsAcrossFlow = breakCount > firstTextBreak;
     final inlinePictures = pictures;
     List<int> notesOn(BrokenLine line) =>
         runIndex.footnoteIds(line.glyphs.map((glyph) => glyph.logicalIndex));
@@ -4061,7 +4072,7 @@ class WordLayoutEngine {
         measureBody ||
             wrapsFrames ||
             followsColumnWidth ||
-            splitsAcrossPages ||
+            splitsAcrossFlow ||
             !wrapText ||
             !_breakCacheReadable
         ? null
@@ -4098,7 +4109,7 @@ class WordLayoutEngine {
         paragraph.properties.justification == WmlJustification.distributed;
     late final fragmentBaseLevel =
         paragraph.properties.bidiBaseLevel ??
-        (splitsAcrossPages ? Uax9Bidi.paragraphLevel(text) : null);
+        (splitsAcrossFlow ? Uax9Bidi.paragraphLevel(text) : null);
     PreparedLineBreaker prepareFragment(int start, int end) {
       final fragment = start == 0 && end == text.length
           ? text
@@ -4124,7 +4135,7 @@ class WordLayoutEngine {
     }
 
     final needsPreparedBreaker =
-        wrapsFrames || followsColumnWidth || splitsAcrossPages;
+        wrapsFrames || followsColumnWidth || splitsAcrossFlow;
     var wrapBreaker = needsPreparedBreaker
         ? trialBreakers?.putIfAbsent(
                 paragraph,
@@ -4336,7 +4347,7 @@ class WordLayoutEngine {
     final planUnequalColumns =
         followsColumnWidth &&
         !wrapsFrames &&
-        !splitsAcrossPages &&
+        !splitsAcrossFlow &&
         (widowControl || paragraph.properties.keepTogether) &&
         (inlinePictures?.isEmpty ?? true) &&
         !hasFootnotes();
@@ -4442,7 +4453,7 @@ class WordLayoutEngine {
     var paraTop = cursorY;
     var isFirstFragment = columnContinuation == null;
     final trackColumnFragments =
-        splitsAcrossPages ||
+        splitsAcrossFlow ||
         followsColumnWidth ||
         flow != null && _hasColumnBalancing(section);
     final shade = paragraph.properties.shadingFill;
@@ -4492,7 +4503,20 @@ class WordLayoutEngine {
     var lineNumber = columnContinuation?.line ?? 0;
     var segmentStartLine = lineNumber;
     var wrappedOffset = columnContinuation?.offset ?? 0;
-    var wrappedFinalEmptyLine = hasTrailingEmptyLine;
+    bool fragmentEndsWithBlankLine() {
+      if (fragmentStart == fragmentEnd) {
+        // Consecutive and trailing column breaks leave an editable blank
+        // fragment, as they do when exchanged as ODT paragraphs.
+        return nextFlowBreak > 0 &&
+            flowBreaks[nextFlowBreak - 1].type == WmlBreakType.column;
+      }
+      if (fragmentEnd == text.length) return hasTrailingEmptyLine;
+      if (flowBreaks[nextFlowBreak].type != WmlBreakType.column) return false;
+      final last = text.codeUnitAt(fragmentEnd - 1);
+      return last == 0x0A || last == 0x0D;
+    }
+
+    var wrappedFinalEmptyLine = fragmentEndsWithBlankLine();
     var columnBreakOffset = planUnequalColumns
         ? planColumn(flow, wrappedOffset, lineNumber)
         : null;
@@ -4500,12 +4524,19 @@ class WordLayoutEngine {
         ? lineNumber < broken.length
         : wrappedOffset < text.length ||
               lineNumber == 0 ||
-              wrappedFinalEmptyLine) {
-      if (wrappedOffset == text.length) {
-        wrappedFinalEmptyLine = false;
-      } else if (wrapBreaker != null && wrappedOffset == fragmentEnd) {
-        finishFragment();
-        flow!.flushPage();
+              wrappedFinalEmptyLine ||
+              nextFlowBreak < breakCount) {
+      while (wrapBreaker != null &&
+          !wrappedFinalEmptyLine &&
+          nextFlowBreak < breakCount &&
+          wrappedOffset == fragmentEnd) {
+        if (current.length > lineStart) finishFragment();
+        final authoredBreak = flowBreaks[nextFlowBreak++];
+        if (authoredBreak.type == WmlBreakType.column) {
+          flow!.nextColumn(authored: true);
+        } else {
+          flow!.flushPage();
+        }
         updateColumnWidth();
         idx = flow.pageIndex;
         lineOrigin = flow.originX;
@@ -4513,12 +4544,14 @@ class WordLayoutEngine {
         lineStart = current.length;
         isFirstFragment = false;
         segmentStartLine = lineNumber;
-        nextPageBreak++;
-        fragmentEnd = nextPageBreak < pageBreaks.length
-            ? pageBreaks[nextPageBreak]
+        fragmentStart = wrappedOffset;
+        fragmentEnd = nextFlowBreak < breakCount
+            ? flowBreaks[nextFlowBreak].offset
             : text.length;
-        wrapBreaker = prepareFragment(wrappedOffset, fragmentEnd);
+        wrapBreaker = prepareFragment(fragmentStart, fragmentEnd);
+        wrappedFinalEmptyLine = fragmentEndsWithBlankLine();
       }
+      if (wrappedOffset == fragmentEnd) wrappedFinalEmptyLine = false;
       var line = wrapBreaker == null
           ? broken[lineNumber]
           : BrokenLine(
@@ -4828,7 +4861,11 @@ class WordLayoutEngine {
           _hasColumnBalancing(section)) {
         // The prepared breaker consumes UTF-16 source offsets, including
         // invisible controls and hard breaks. Equal widths reuse line indexes.
-        flow.columnContinuation = (line: lineNumber, offset: wrappedOffset);
+        flow.columnContinuation = (
+          line: lineNumber,
+          offset: wrappedOffset,
+          nextBreak: nextFlowBreak,
+        );
       }
       if (wrapBreaker == null) {
         laid._baseline = (leading: baselineLeading, ascent: baselineAscent);
