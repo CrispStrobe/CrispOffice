@@ -22,6 +22,17 @@ void main() {
     expect(applyNumberFormat(82719540, r'##\ ##0'), '82719 540');
   });
 
+  test('literal digit groups preserve nonbreaking spaces', () {
+    const format = '##\\\u00a0###\\\u00a0##0';
+    expect(applyNumberFormat(174, format), '\u00a0\u00a0174');
+    expect(applyNumberFormat(18901, format), '\u00a018\u00a0901');
+    expect(applyNumberFormat(82719540, format), '82\u00a0719\u00a0540');
+    expect(
+      applyNumberFormat(82719540, '##"\u202f"###"\u00a0"##0'),
+      '82\u202f719\u00a0540',
+    );
+  });
+
   test('a numeric style preserves number-like XLSX text', () {
     expect(applyNumberFormat('6.000', '#,##0'), '6.000');
     expect(applyNumberFormat('00012', '0'), '00012');
