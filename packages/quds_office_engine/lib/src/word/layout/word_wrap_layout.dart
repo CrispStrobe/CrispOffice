@@ -140,7 +140,12 @@ bool _wrapsPicture(OfficeVisual? visual) =>
 
 bool _excludesWordText(LaidOutBox box) =>
     (box.frame != null && box.frame!.wrap != WmlFrameWrap.none) ||
-    _wrapsPicture(box.visual);
+    _wrapsPicture(box.visual) ||
+    _paragraphPictureTopBottom(box);
+
+bool _paragraphPictureTopBottom(LaidOutBox box) =>
+    box.isParagraphAnchoredPicture &&
+    box.visual?.picture.wrap == PictureWrap.topAndBottom;
 
 /// Exclude already anchored frames and pictures from subsequent body flow.
 ///
@@ -181,7 +186,8 @@ _WrapBand _frameWrapBand(
         continue;
       }
 
-      if (box.frame?.wrap == WmlFrameWrap.topBottom) {
+      if (box.frame?.wrap == WmlFrameWrap.topBottom ||
+          _paragraphPictureTopBottom(box)) {
         if (box.x + box.width > left && box.x < right) {
           intervals.clear();
           nextBottom = math.min(nextBottom, boxBottom);

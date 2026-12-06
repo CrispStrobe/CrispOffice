@@ -9591,7 +9591,36 @@ class WordEditorController extends OfficeController {
     final previousCaret = (caret.paragraphIndex, caret.logicalIndex);
     void Function()? changeAnchor;
     void Function()? restoreAnchor;
-    if (wrap == PictureWrap.inline && slot != null) {
+    final sharedAnchor = inlineHost?.run.paragraphAnchoredPicture != null;
+    final canShareAnchor =
+        inlineHost != null &&
+        wrap != PictureWrap.inline &&
+        inlineHost.paragraph.text.length > inlineHost.run.text.length &&
+        document.sections.any(
+          (section) => section.blocks.contains(inlineHost.paragraph),
+        );
+    if (inlineHost != null && (sharedAnchor || canShareAnchor)) {
+      final original = inlineHost.run.text;
+      final replacement = wrap == PictureWrap.inline ? '\uFFFC' : '';
+      if (original != replacement) {
+        final revisions = WordRevisions.capture(document);
+        changeAnchor = () {
+          WordRevisions.rebaseEdit(
+            document,
+            inlineHost.paragraph,
+            start: inlineHost.offset,
+            end: inlineHost.offset + original.length,
+            insertedLength: replacement.length,
+          );
+          inlineHost.run.text = replacement;
+          _pointCaretAtInlinePicture(picture);
+        };
+        restoreAnchor = () {
+          inlineHost.run.text = original;
+          revisions.restore(document);
+        };
+      }
+    } else if (wrap == PictureWrap.inline && slot != null) {
       final paragraph = WmlParagraph(
         inlines: [WmlRun(text: '\uFFFC', inlineVisual: picture)],
       );

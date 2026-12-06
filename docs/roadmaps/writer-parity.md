@@ -534,11 +534,17 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   by up to 3.2 pt in the fixture. Editable ODT preserves simple polygon
   contours for Tight and Through wrapping, including the opening in a
   concave outline. LibreOffice resaves both contour fixtures and their
-  balanced body text matches within 1.1 pt. Curved and compound contours,
-  raster transforms, and anchors sharing a paragraph with authored text
-  remain open.
+  balanced body text matches within 1.1 pt. Curved contours, compound
+  contours, and raster transforms remain open.
   [ODF contour polygons](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#element-draw_contour-polygon)
   [ODF frame wrapping](https://oasis-tcs.github.io/odf-tc/odf1.3/content.odf13-schema.html#attribute-style_wrap)
+- A floating picture can share an editable ODT body paragraph with text.
+  The anchor consumes no text offset and follows the first painted line
+  when pagination moves it. Text edits and wrap changes retain the owner.
+  The LibreOffice resave keeps the authored bold text and its picture.
+  PDF positions agree within 0.5 pt in that fixture. Balancing columns
+  around shared anchors, DOCX reopen of shared anchors, and shared
+  anchors inside tables, lists or auxiliary stories remain open.
 - Hard breaks in auxiliary stories and across editable Zotero field ranges
   remain open.
   ODT preserves the balancing preference. DOCX exchange of that
