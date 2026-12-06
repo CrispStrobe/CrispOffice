@@ -7748,6 +7748,72 @@ void main() {
       },
     );
 
+    test(
+      'fits uncached Calibri headings and wrapped rows with extended Latin',
+      () {
+        final styles = SmlStyleSheet.parse("""
+<styleSheet xmlns="${OfficeNamespaces.x}">
+  <fonts count="2">
+    <font><sz val="11"/><name val="Calibri"/></font>
+    <font><b/><sz val="16"/></font>
+  </fonts>
+  <cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs>
+  <cellXfs count="4">
+    <xf fontId="0" xfId="0"/>
+    <xf fontId="1" xfId="0" applyFont="1"/>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top" wrapText="1"/>
+    </xf>
+    <xf fontId="0" xfId="0" applyAlignment="1">
+      <alignment vertical="top"/>
+    </xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>""");
+        final sheet =
+            SmlWorksheet(
+                name: 'Print rows',
+                sheetId: 1,
+                pageSetup: SmlPageSetup()..importedWithoutPageSetup = true,
+              )
+              ..hasImportedWorksheetView = true
+              ..importDefaultColumnWidth(baseCharacters: 8)
+              ..importedDefaultRowHeightPx = SmlWorksheet.rowHeightFromExcel(15)
+              ..printArea = SmlRange.parse('A1:C3')
+              ..setColumnWidth(0, 60)
+              ..setColumnWidth(1, 150)
+              ..setColumnWidth(2, 145);
+        sheet.cellA1('B1')
+          ..value = 'Heading'
+          ..styleIndex = 1
+          ..fontSize = 16
+          ..fontBold = true;
+        sheet.cellA1('B2')
+          ..value = 'Ş short'
+          ..styleIndex = 2
+          ..wrapText = true;
+        sheet.cellA1('C2')
+          ..value = 'Alpha beta gamma delta epsilon'
+          ..styleIndex = 2
+          ..wrapText = true;
+        for (var row = 0; row < 3; row++) {
+          sheet.cell(SmlCellRef(0, row))
+            ..value = 'X'
+            ..styleIndex = 3;
+        }
+        final book = SmlWorkbook(sheets: [sheet], styles: styles);
+        final marks = PdfFile.open(
+          OfficePrint.workbook(book, font: printFont),
+        ).displayList(0).runs.where((run) => run.text == 'X').toList();
+        expect(marks, hasLength(3));
+        expect(marks[1].y - marks[0].y, closeTo(19, .01));
+        expect(marks[2].y - marks[1].y, closeTo(29, .01));
+        expect(sheet.rowHeights, isEmpty);
+      },
+    );
+
     test('fits a centered single line to the Calibri print row pitch', () {
       final styles = SmlStyleSheet.parse("""
 <styleSheet xmlns="${OfficeNamespaces.x}">

@@ -3660,8 +3660,11 @@ abstract final class OfficePdfExport {
         if (shown.number != null && reflowWholeLineCache) continue;
         if (shown.number != null ||
             !(nativeWrappedLabel(cell, shown.text, family) ||
-                reflowWholeLineCache &&
-                    calibri &&
+                calibri &&
+                    (reflowWholeLineCache ||
+                        inferredCalibriGrid &&
+                            !sheet.rowHeights.containsKey(row) &&
+                            alignment == SmlVAlign.top) &&
                     extendedLatinPrintLabel(shown.text))) {
           return null;
         }
@@ -4433,6 +4436,23 @@ abstract final class OfficePdfExport {
                 _ => 0.0,
               };
               height = math.max(height, advance);
+            } else if (inferredCalibriGrid &&
+                cell.hasContent &&
+                book.styles?.familyAt(cell.styleIndex)?.toLowerCase() ==
+                    'calibri' &&
+                !wraps(cell, cell.asString)) {
+              final merge = sheet.mergeAtRef(cell.ref);
+              if (merge == null || merge.r0 == merge.r1) {
+                // A larger single-line label can set the implicit row
+                // height even when the file has no automatic height cache.
+                final advance = switch (cell.fontSize) {
+                  12 => 15.0,
+                  14 => 18.0,
+                  16 => 19.0,
+                  _ => 0.0,
+                };
+                height = math.max(height, advance);
+              }
             } else if (fitsSingleWrappedCalibriLine(cell)) {
               // Excel reserves the wrap inset even when a label fits on
               // one line and the sheet hasn't saved an automatic height.
@@ -7432,22 +7452,18 @@ abstract final class OfficePdfExport {
                       nativeUnicodeHyphenLabel ||
                       nativeArialProseLabel ||
                       fixedCalibriMergedNote ||
-                      (wholeLineCalibriRows.contains(r) &&
+                      ((wholeLineCalibriRows.contains(r) ||
+                              (inferredCalibriGrid &&
+                                  refittedCalibriRows.contains(r) &&
+                                  !sheet.rowHeights.containsKey(r) &&
+                                  textVertical == SmlVAlign.top)) &&
                           wrap &&
                           family == 'calibri' &&
                           rich.isEmpty &&
                           extendedLatinPrintLabel(shown.text)) ||
                       // Extended Latin letters use the same print advances
                       // as the surrounding text in these fixed-height cells.
-                      (topCalibriNote &&
-                          shown.text.runes.every(
-                            (cp) =>
-                                cp == 0x0a ||
-                                cp == 0x0d ||
-                                cp == 0x09 ||
-                                _PageSink._isWinAnsi(cp) ||
-                                cp >= 0x0100 && cp <= 0x024f,
-                          )) ||
+                      (topCalibriNote && extendedLatinPrintLabel(shown.text)) ||
                       splitCalibriMathLabel ||
                       splitArialMathLabel ||
                       (fixedCalibriWrap &&
