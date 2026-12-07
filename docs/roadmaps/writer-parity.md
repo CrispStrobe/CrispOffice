@@ -663,8 +663,8 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   fixtures in both formats.
   Square, Tight, and Through can also wrap the anchor line when the
   picture's horizontal reference is independent of the text and the
-  narrower line still contains its anchor. If the picture would move the
-  anchor off the line or require moving the line vertically, the layout
+  available text band still contains its anchor. If the picture would move
+  the anchor off the line or require moving the line vertically, the layout
   retains the anchor position and applies wrapping to the following text.
   Rewrapping earlier text, solving character-relative positions on the
   anchor line, and supporting these anchors in auxiliary stories remain open.

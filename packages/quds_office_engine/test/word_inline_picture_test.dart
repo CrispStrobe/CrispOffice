@@ -2588,6 +2588,63 @@ void main() {
     });
   }
 
+  test('an anchor can use an equally wide band on the opposite side', () {
+    WmlRun drawing(double x, double width, {required bool fromLine}) => WmlRun(
+      text: '',
+      inlineVisual: WmlVisual(
+        visual: OfficeVisual(
+          kind: OfficeVisualKind.picture,
+          width: width,
+          height: 24,
+          offsetX: x,
+          offsetY: fromLine ? 0 : 18,
+          picture: PictureAdjust(
+            wrap: PictureWrap.square,
+            verticalReference: fromLine ? PictureVerticalReference.line : null,
+            wrapDistL: 0,
+            wrapDistR: 0,
+          ),
+        ),
+      ),
+    );
+    final anchor = drawing(0, 54, fromLine: true);
+    final owner = WmlParagraph(
+      properties: WmlParagraphProps(
+        lineSpacingRule: WmlLineSpacingRule.exact,
+        lineSpacing: 18,
+      ),
+      inlines: [
+        drawing(54, 48, fromLine: false),
+        WmlRun(text: 'Lead\n'),
+        anchor,
+        WmlRun(text: 'Anchor'),
+      ],
+    );
+    final document = WmlDocument(
+      sections: [
+        WmlSection(
+          pageSize: const WmlPageSize(width: 216, height: 228),
+          margins: const WmlPageMargins(
+            left: 30,
+            right: 30,
+            top: 24,
+            bottom: 38,
+          ),
+          blocks: [owner],
+        ),
+      ],
+    );
+    final page = WordLayoutEngine(font: null).layout(document).pages.single;
+    expect(page.lines.map((line) => (line.text, line.x, line.y)), [
+      ('Lead', 30, 24),
+      ('Anchor', 132, 42),
+    ]);
+    final box = page.frames.singleWhere(
+      (frame) => identical(frame.visual, anchor.inlineVisual!.visual),
+    );
+    expect((box.x, box.y), (30, 42));
+  });
+
   for (final width in [100.0, 156.0]) {
     test(
       'an anchor stays on its line if a picture leaves $width points occupied',

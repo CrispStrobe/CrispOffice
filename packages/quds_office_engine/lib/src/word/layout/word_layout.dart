@@ -4845,8 +4845,8 @@ class WordLayoutEngine {
             maxWidth: band.width,
           );
         }
-        // A picture positioned from the line can narrow its own line if
-        // the anchor still fits in the narrower band. A character-relative
+        // A picture positioned from the line can change its own line if
+        // the anchor still fits in the available band. A character-relative
         // x would itself move with that band, so leave it to subsequent lines.
         if (flow != null &&
             lineAnchors != null &&
@@ -4886,7 +4886,8 @@ class WordLayoutEngine {
               height: height,
               rightToLeft: rtl,
             );
-            if (narrowed.y == band.y && narrowed.width < band.width) {
+            if (narrowed.y == band.y &&
+                (narrowed.left != band.left || narrowed.width < band.width)) {
               final wrapped = breaker.breakNext(
                 start: wrappedOffset,
                 maxWidth: narrowed.width,
