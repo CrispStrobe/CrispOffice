@@ -4903,21 +4903,15 @@ class WordLayoutEngine {
         lineAnchors?.any((anchor) => canReachEarlierLine(anchor.picture)) ==
             true;
     final wrapOffsets = trackWrapOffsets ? <int>[] : null;
-    Map<LaidOutLine, List<int>>? characterPictureIndices;
+    Map<LaidOutLine, List<int>>? attachedPictureIndices;
     Set<LaidOutLine>? protectedWrapLines;
 
     void startWrapFragment() {
       wrapStart = current.length;
       wrapOffsets?.clear();
-      characterPictureIndices?.clear();
+      attachedPictureIndices?.clear();
       protectedWrapLines?.clear();
     }
-
-    bool hasInlinePicture(LaidOutLine line) =>
-        inlinePictures != null &&
-        line.glyphs.any(
-          (glyph) => inlinePictures.containsKey(glyph.glyph.logicalIndex),
-        );
 
     ({double leading, double ascent}) lineBaseline(BrokenLine line) {
       final pictureAscent =
@@ -4930,7 +4924,7 @@ class WordLayoutEngine {
       final leading = switch (paragraph.properties.lineSpacingRule) {
         WmlLineSpacingRule.exact => lineHeight * 0.8 - ascent,
         WmlLineSpacingRule.atLeast =>
-          heightOfLine(line) - metricsOn(line).height,
+          textHeightOfLine(line) - metricsOn(line).height,
         WmlLineSpacingRule.auto => 0.0,
       };
       return (leading: leading, ascent: ascent);
@@ -4954,8 +4948,7 @@ class WordLayoutEngine {
         line.overlayText != null ||
         line.tocTargetParagraph != null ||
         line.tocLeader ||
-        protectedWrapLines?.contains(line) == true ||
-        hasInlinePicture(line);
+        protectedWrapLines?.contains(line) == true;
 
     int? rebreakEarlierLines(int first, int stop) {
       final offsets = wrapOffsets;
@@ -5076,15 +5069,14 @@ class WordLayoutEngine {
           replayStart = i + 1;
           triedRebreak = false;
         }
-        final attached = characterPictureIndices?[earlier];
+        final attached = attachedPictureIndices?[earlier];
         // Moving an exclusion would change the free bands of other rows.
-        // Foreground and background drawings only need to follow the text.
+        // Inline, foreground, and background pictures can follow the text.
         if ((attached?.any(
                   (index) => _excludesWordText(currentFrames[index]),
                 ) ??
                 false) ||
-            earlier.glyphs.isEmpty ||
-            ((wrapOffsets == null || boundary) && hasInlinePicture(earlier))) {
+            earlier.glyphs.isEmpty) {
           continue;
         }
         final band = earlierWrapBand(
@@ -5115,13 +5107,17 @@ class WordLayoutEngine {
           if (attached != null && dx != 0) {
             for (final index in attached) {
               final box = currentFrames[index];
-              currentFrames[index] = _paragraphPictureBox(
-                box.visual!,
-                flow!,
-                earlier.y,
-                indent: paragraph.properties.indent,
-                characterX: box.pictureHorizontalOffsetOrigin! + dx,
-              );
+              if (box.isParagraphAnchoredPicture) {
+                currentFrames[index] = _paragraphPictureBox(
+                  box.visual!,
+                  flow!,
+                  earlier.y,
+                  indent: paragraph.properties.indent,
+                  characterX: box.pictureHorizontalOffsetOrigin! + dx,
+                );
+              } else {
+                box.x += dx;
+              }
             }
           }
         }
@@ -5476,12 +5472,8 @@ class WordLayoutEngine {
       final (leading: baselineLeading, ascent: baselineAscent) = lineBaseline(
         line,
       );
-      final glyphs = placeGlyphs(
-        line,
-        x,
-        scale,
-        cursorY + baselineLeading + baselineAscent,
-      );
+      final baseline = cursorY + baselineLeading + baselineAscent;
+      final glyphs = placeGlyphs(line, x, scale, baseline);
       final double markerX = listLabel == null
           ? 0
           : (paraRtl ? lineLeft + lineWidth + 2 : lineLeft - markerSlot);
@@ -5567,7 +5559,7 @@ class WordLayoutEngine {
               adjustment.horizontalReference ==
               PictureHorizontalReference.character;
           if (fromCharacter) {
-            ((characterPictureIndices ??= {})[laid] ??= []).add(
+            ((attachedPictureIndices ??= {})[laid] ??= []).add(
               currentFrames.length,
             );
           }
@@ -5596,16 +5588,18 @@ class WordLayoutEngine {
           final OfficeVisual? picture =
               inlinePictures[placed.glyph.logicalIndex];
           if (picture == null) continue;
+          if (wrapOffsets != null) {
+            (protectedWrapLines ??= {}).add(laid);
+          }
+          if (lineAnchors != null && wrapsFrames) {
+            ((attachedPictureIndices ??= {})[laid] ??= []).add(
+              currentFrames.length,
+            );
+          }
           final double width = math.min(picture.width, lineWidth);
           final double height = inlinePictureHeight(picture, lineWidth);
           currentFrames.add(
-            _visualBox(
-              picture,
-              placed.x,
-              cursorY + baselineAscent - height,
-              width,
-              height,
-            ),
+            _visualBox(picture, placed.x, baseline - height, width, height),
           );
         }
       }

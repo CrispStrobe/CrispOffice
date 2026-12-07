@@ -840,28 +840,32 @@ def verify_measured_picture_wrap(args, work):
 def verify_pinned_earlier_wrap(args, work):
     words = {"One two three", "four five six seven", "Pinned",
              "Eight nine ten red", "green blue plum", "Anchor", "Tail"}
-    crisp = Path(f"{args.prefix}-pinned-crisp.pdf")
     for suffix in ("docx", "odt"):
-        source = Path(f"{args.prefix}-pinned.{suffix}").resolve(strict=True)
+        sources = [
+            Path(f"{args.prefix}-{variant}.{suffix}").resolve(strict=True)
+            for variant in ("pinned", "inline")
+        ]
         folder = work / suffix
         folder.mkdir()
-        convert(args.soffice, folder, source)
-        native = folder / f"{source.stem}.pdf"
-        check_column_positions(
-            crisp, native, [words], args.pdftotext, tolerance=0.2,
-            column_split=0.0,
-        )
-        for options in ({}, {"colors": ((161, 53, 71),)}):
-            bounds = []
-            for pdf in (crisp, native):
-                regions = picture_ink_regions(pdf, args.pdftoppm, **options)
-                assert regions, (pdf, options)
-                bounds.append((
-                    min(region[0] for region in regions), regions[0][1],
-                    max(region[2] for region in regions), regions[-1][3],
-                ))
-            assert all(abs(a - b) <= 2 for a, b in zip(*bounds)), (source, bounds)
-        print(f"Matched the text and both pictures for {source.name}.", flush=True)
+        convert(args.soffice, folder, *sources)
+        for source in sources:
+            crisp = source.with_name(f"{source.stem}-crisp.pdf")
+            native = folder / f"{source.stem}.pdf"
+            check_column_positions(
+                crisp, native, [words], args.pdftotext, tolerance=0.2,
+                column_split=0.0,
+            )
+            for options in ({}, {"colors": ((161, 53, 71),)}):
+                bounds = []
+                for pdf in (crisp, native):
+                    regions = picture_ink_regions(pdf, args.pdftoppm, **options)
+                    assert regions, (pdf, options)
+                    bounds.append((
+                        min(region[0] for region in regions), regions[0][1],
+                        max(region[2] for region in regions), regions[-1][3],
+                    ))
+                assert all(abs(a - b) <= 2 for a, b in zip(*bounds)), (source, bounds)
+            print(f"Matched the text and both pictures for {source.name}.", flush=True)
 
 
 def verify_earlier_wrap_row_count(args, work):

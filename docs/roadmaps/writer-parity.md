@@ -689,10 +689,12 @@ python3 tool/office-validation/test_writer_table_headers_live.py \
   use `test_writer_column_separator_live.py --pinned-earlier-wrap` to
   compare the text and both pictures in DOCX and ODT. An earlier row can
   shift horizontally when its existing text fits beside the upward picture.
-  Foreground and background drawings anchored to characters on that row
-  move with it. Small drawings in these layers retain their authored width
-  and height. Rows with a character-anchored text exclusion still bound
-  the replay and keep their original position.
+  Inline pictures and character-anchored foreground and background
+  drawings move with the row. Inline pictures share the text baseline in
+  automatic, exact, and minimum line spacing. Small foreground and
+  background drawings retain their authored width and height. Rows with a
+  character-anchored text exclusion still bound the replay and keep their
+  original position.
   Generate `CRISP_WRITER_REBREAK_PRIOR_FIXTURE` and use
   `test_writer_column_separator_live.py --rebreak-prior-lines`.
   Generate `CRISP_WRITER_VARIABLE_WRAP_HEIGHT_FIXTURE` and use
